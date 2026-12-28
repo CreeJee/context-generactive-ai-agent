@@ -17,7 +17,7 @@ import { decodeRevisionPlan, PlanStep, WorkflowStorageError } from "./workflow.t
 /** Cards in each column of a board. */
 export type BoardColumnCounts = Readonly<Record<CardStatus, number>>;
 
-export type { BoardCard, BoardRevision, BoardView, ProjectBoard };
+export type { BoardView, ProjectBoard };
 
 /** The latest revisions whose changes attribute cards. */
 const revisionWindow = 200;

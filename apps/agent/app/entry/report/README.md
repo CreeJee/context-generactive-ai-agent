@@ -11,7 +11,7 @@
 - `report-copy`: 클립보드 복사
 - 문구: 쓰이는 자리에 Lingui 메시지(`<Trans>`, `` t`…` ``)로 쓰고, `app/locales/ko.po`로 추출되며 `lint/wording`이 검사한다.
 
-스키마와 타입(`ReportBundle`, `ReportDiagnosis`, `ReportDeliveryStatus` 등)은 `memory-agent/definitions`에서 가져온다.
+스키마와 타입(`ReportBundle`, `ReportDiagnosis`, `ReportDeliveryStatus` 등)은 `memory-agent/app-api`에서 가져온다.
 
 ## Interface
 

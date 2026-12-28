@@ -13,8 +13,8 @@ import {
   Semaphore,
 } from "effect";
 
-export const ExecutionAdmissionKind = Schema.Literals(["workflow", "model", "tool"]);
-export type ExecutionAdmissionKind = typeof ExecutionAdmissionKind.Type;
+const ExecutionAdmissionKind = Schema.Literals(["workflow", "model", "tool"]);
+type ExecutionAdmissionKind = typeof ExecutionAdmissionKind.Type;
 
 const GateLimits = Schema.Struct({
   active: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_024 })),

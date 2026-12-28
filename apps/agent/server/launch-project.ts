@@ -105,14 +105,8 @@ export const isThisApp = (baseUrl: string) =>
  * Registers the folder as a project on the running app, or finds it if it is registered already.
  * Goes through the app's own API, so the same path checks apply as when adding in the browser.
  */
-// Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-export const openProject: {
-  (root: string): (baseUrl: string) => ReturnType<typeof openProjectBody>;
-} & typeof openProjectBody = EffectFunction.dual(2, openProjectBody);
-function openProjectBody(baseUrl: string, root: string): Promise<OpenedProject> {
-  return launchRuntime.runPromise(openProjectEffect(baseUrl, root));
-}
-export const openProjectEffect = Effect.fn("launch.openProject")(function* (
+
+export const openProject = Effect.fn("launch.openProject")(function* (
   baseUrl: string,
   root: string,
 ) {

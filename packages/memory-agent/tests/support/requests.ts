@@ -150,7 +150,7 @@ export const requestBodies = ({
   }));
 
 /** The request each subscription provider gets for a one-message thread that offers `modelTools`. */
-export const subscriptionToolRequestBodies = (modelTools: ReadonlyArray<Tool.Any>) =>
+const subscriptionToolRequestBodies = (modelTools: ReadonlyArray<Tool.Any>) =>
   subscriptionBodies("thread-1", [next], modelTools);
 
 /** The same for every provider; the compatible one is null when the model refused it. */

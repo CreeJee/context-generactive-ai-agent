@@ -1,4 +1,4 @@
-/** Subagent state as the chat page sees it. Safe to import in the browser. */
+/** Subagent state as the app API and the editor bridge send it. */
 import { Schema } from "effect";
 import { QueuedMessage } from "../queue/queue-state.ts";
 import { CardStatus } from "../workflow/card.ts";
@@ -51,7 +51,7 @@ export const SubagentView = Schema.Struct({
 export type SubagentView = typeof SubagentView.Type;
 
 /** A board agent with the title of its card, so a screen names the card without reading the Plan. */
-export const TitledBoardAgent = Schema.Struct({
+const TitledBoardAgent = Schema.Struct({
   ...BoardAgent.fields,
   /**
    * The card's title in the conversation's Plan. Null for the Goal's own agents, and for a card the
@@ -59,7 +59,7 @@ export const TitledBoardAgent = Schema.Struct({
    */
   cardTitle: Schema.NullOr(Schema.String),
 });
-export type TitledBoardAgent = typeof TitledBoardAgent.Type;
+type TitledBoardAgent = typeof TitledBoardAgent.Type;
 
 /**
  * Where one subagent stands, without its task or answer (decisions.md "서브에이전트의 상태를 본문

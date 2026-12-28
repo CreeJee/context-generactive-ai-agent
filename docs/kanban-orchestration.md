@@ -1,6 +1,6 @@
 # 칸반 오케스트레이션 설계 (2026-10-18)
 
-상태: 구현됨(슬라이스 A·B·C·D·F, 전체 흐름 검증 E, 보드 UI G 2026-10-18). 결정은 [decisions.md](decisions.md)에 있다. 확정(2026-10-18): DurableQueue, 동시 실행 수 사용자 설정과 기본값, worktree 위치, `goalInstanceId` 기준 식별, Goal 변경 시 카드별 영향 분류, squash·자동 merge 브랜치 흐름, 프로젝트 스케줄러.
+상태: 구현됨(슬라이스 A·B·C·D·F, 전체 흐름 검증 E, 보드 의도 G 2026-10-18). 결정은 [decisions.md](decisions.md)에 있다. 확정(2026-10-18): DurableQueue, 동시 실행 수 사용자 설정과 기본값, worktree 위치, `goalInstanceId` 기준 식별, Goal 변경 시 카드별 영향 분류, squash·자동 merge 브랜치 흐름, 프로젝트 스케줄러.
 배경 논의: 세션 `c872e018`(2026-10-10~11). 현재 구현 범위 밖으로 둔 결정: decisions.md "Plan step 의존성 기반 스케줄링 (2026-10-13)".
 
 ## 목표
@@ -10,7 +10,7 @@ Goal 하나를 카드(Plan step) 보드로 운영한다. 상위 오케스트레�
 ## 이미 있는 기반
 
 - `GoalExecution` Workflow, SQLite 기반 `OwnerWorkflowEngine`, `DurableDeferred`·`DurableClock`
-- provider 요청 전 transport 실패의 durable 재시도, 재시작 후 이어가기 fence(`endedWithKnownEffectsSql`)
+- provider 요청 전 transport 실패의 durable 재시도, 재시작 후 이어가기 fence
 - `PlanStep.dependsOn` Ready 계산, `PlanDependenciesRejected`, `dependency_stalled`
 - `ExecutionAdmission`(workflow·worker·model·tool 동시성 Semaphore), owner side-effect ledger
 - 서브에이전트 실행 기록 `work_tasks`·`agent_run_attempts`
@@ -63,7 +63,7 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
 - 매핑이 없는 드롭(진행 중·검증·판단 필요·완료·막힘 열로, 판단 필요·검증·완료 카드에서)은 드래그 중 비활성과 이유를 보인다. 판단 필요 카드는 판단 응답으로 처리한다.
 - 보류는 재시작·같은 id의 replan 뒤에도 유지된다(Plan과 함께 `workflow_state_revisions`에 저장). 이유는 decisions.md "드래그는 의도, 상태는 서버 (2026-10-18)".
 - 실행 중인 보드에 계획자가 더한 카드(`edit_plan`의 add, `update_plan`의 새 step id)는 `PlanStep.approval { requestedBy, at, review? }`를 달고 backlog에서 승인을 기다린다. 사용자가 더한 카드와 기존 카드를 대신하는 카드(split·merge·충돌 해결)는 기다리지 않는다. 승인은 프로젝트 권한 모드가 정한다. full은 다음 look이 승인하고, ask는 사용자를 기다리고, auto는 `CardApprovalReviewer`(계획자 모델의 `PermissionClassifier`)가 대기 카드를 한 번에 검토한다. 허용하지 않으면 그 판정을 `review`로 남기고 사용자를 기다린다. 이미 승인된 카드는 그동안 계속 돈다. 거절은 카드 취소다. decisions.md "outcome 장부와 이어 쓰는 Plan", "새 카드 승인은 보드를 누가 시작했는지가 아니라 프로젝트 권한 모드가 정한다".
-- 화면은 채팅의 요약과 전체 폭 보드 Sheet(`?board`), 카드 peek(`?card`)로 나눈다. 상호작용은 decisions.md "칸반 보드 화면 (2026-10-18)". 프로젝트의 실행 중인 Plan은 사이드바 "칸반 보드"의 전체 보드(`?boards`, 한 보드에 실행 중인 Plan의 카드, 카드 peek은 `?boardCard`)에서 함께 보고, 실행 전 Plan은 거기서 이름만 보인다. decisions.md "프로젝트 보드를 한 보드로 합치고 카드를 다른 대화로 옮기기 (2026-10-22)", "우선순위 트리 (2026-10-22)".
+- 이 저장소에는 보드 화면이 없다. 2026-12-13에 채팅 화면과 함께 없앴다. 보드는 Context Agent 앱(context-generactive-t3code)의 보드 패널과 ACP의 `/board` 명령, 엔진 MCP 도구가 같은 서비스로 읽고 바꾼다. decisions.md "t3code 보드 패널(4단계)의 동작을 정한다 (2026-12-06)", "우선순위 트리 (2026-10-22)".
 
 ## 실행
 
@@ -164,17 +164,17 @@ Goal 오케스트레이터만으로는 여러 Goal을 끝까지 자동으로 돌
 
 ## 슬라이스 (Orca worker별 worktree)
 
-경로는 `packages/memory-agent/src` 기준이다(앱은 `apps/agent/app`).
+경로는 `packages/memory-agent/src` 기준이다. HTTP 계약은 `api/app-api/{sessions,projects,settings}.ts`, 그 구현은 `apps/agent/app/.server/api`에 있다. 화면 파일은 없앴으므로 적지 않는다.
 
-| ID  | 내용                                                                                                         | 의존    | 구현 위치                                                                                                                                                                                                                                |
-| --- | ------------------------------------------------------------------------------------------------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A   | 카드 상태·계약 필드·`BoardAuthor` 기록, 마이그레이션, 수정 가능한 보드 API·UI                                | —       | `workflow/card.ts`, `workflow/board.ts`, `workflow/board-edit.ts`, `workflow/workflow.ts`, `db/migrations.ts`, 앱 `routes/api/sessions.$session.board.tsx`, `entry/chat/board-panel.tsx`                                                 |
-| B   | 카드 worktree 실행기(생성·정리·도구 루트 고정), PersistedQueue store 어댑터, 동시 실행 설정                  | —       | `kanban/worktree.ts`(계약), `kanban/git-worktrees.ts`(git 구현), `kanban/persisted-queue-store.ts`, `kanban/card-queue.ts`, `config/kanban-settings.ts`, `tools/outside.ts`, `files/paths.ts`                                            |
-| C   | Goal 오케스트레이터 루프, DurableQueue 배정, verify·squash 통합, 재계획·영향 분류 도구, `UserChangeRequest`  | A, B    | `kanban/orchestrator.ts`, `kanban/card-attempts.ts`, `kanban/board-actions.ts`, `kanban/board-ops.ts`, `kanban/tools.ts`, `kanban/card-agent.ts`, `kanban/subagent-card-agent.ts`, `agent/chat.ts`                                       |
-| D   | `developer_decision` DurableDeferred 대기·재개, 보드 응답, 통합 inbox                                        | A       | `kanban/developer-decision.ts`, 앱 `routes/api/sessions.$session.decisions.*.tsx`, `routes/api/projects.$project.decisions.tsx`, `entry/chat/decision-prompt.tsx`, `entry/navigation/decision-inbox.tsx`                                 |
-| F   | 프로젝트 스케줄러: round-robin offer, Goal 간 `dependsOn`, merge queue·보호 브랜치, upstream 신호, 파일 겹침 | C, D    | `kanban/scheduler.ts`, `kanban/goal-schedules.ts`, `kanban/merge-queue.ts`, 앱 `routes/api/settings.kanban.tsx`, `routes/api/projects.$project.kanban.tsx`, `routes/api/sessions.$session.kanban.tsx`, `entry/settings/pages/kanban.tsx` |
-| E   | 전체 흐름 검증(재전달·재시작·충돌·dead-letter requeue·다중 Goal), decisions.md 기록                          | C, D, F | `kanban/kanban-flow.test.ts`, 기존 슬라이스 테스트(아래 표)                                                                                                                                                                              |
-| G   | 전체 폭 칸반 보드 UI(dnd-kit, 키보드·스크린 리더), 보드 의도(`BoardIntent`)와 카드 보류                      | A, C, F | `workflow/board-edit.ts`, `workflow/plan-schedule.ts`, `kanban/board-actions.ts`, 앱 `entry/chat/board/*`, `entry/chat/board-panel.tsx`                                                                                                  |
+| ID  | 내용                                                                                                         | 의존    | 구현 위치                                                                                                                                                                                          |
+| --- | ------------------------------------------------------------------------------------------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A   | 카드 상태·계약 필드·`BoardAuthor` 기록, 마이그레이션, 수정 가능한 보드 API·UI                                | —       | `workflow/card.ts`, `workflow/board.ts`, `workflow/board-edit.ts`, `workflow/workflow.ts`, `db/migrations.ts`                                                                                      |
+| B   | 카드 worktree 실행기(생성·정리·도구 루트 고정), PersistedQueue store 어댑터, 동시 실행 설정                  | —       | `kanban/worktree.ts`(계약), `kanban/git-worktrees.ts`(git 구현), `kanban/persisted-queue-store.ts`, `kanban/card-queue.ts`, `config/kanban-settings.ts`, `tools/outside.ts`, `files/paths.ts`      |
+| C   | Goal 오케스트레이터 루프, DurableQueue 배정, verify·squash 통합, 재계획·영향 분류 도구, `UserChangeRequest`  | A, B    | `kanban/orchestrator.ts`, `kanban/card-attempts.ts`, `kanban/board-actions.ts`, `kanban/board-ops.ts`, `kanban/tools.ts`, `kanban/card-agent.ts`, `kanban/subagent-card-agent.ts`, `agent/chat.ts` |
+| D   | `developer_decision` DurableDeferred 대기·재개, 보드 응답, 통합 inbox                                        | A       | `kanban/developer-decision.ts`                                                                                                                                                                     |
+| F   | 프로젝트 스케줄러: round-robin offer, Goal 간 `dependsOn`, merge queue·보호 브랜치, upstream 신호, 파일 겹침 | C, D    | `kanban/scheduler.ts`, `kanban/goal-schedules.ts`, `kanban/merge-queue.ts`                                                                                                                         |
+| E   | 전체 흐름 검증(재전달·재시작·충돌·dead-letter requeue·다중 Goal), decisions.md 기록                          | C, D, F | `kanban/kanban-flow.test.ts`, 기존 슬라이스 테스트(아래 표)                                                                                                                                        |
+| G   | 보드 의도(`BoardIntent`)와 카드 보류. 함께 만든 전체 폭 보드 화면은 없앴다                                   | A, C, F | `workflow/board-edit.ts`, `workflow/plan-schedule.ts`, `kanban/board-actions.ts`                                                                                                                   |
 
 ## 전체 흐름 검증 (슬라이스 E, 2026-10-18)
 

@@ -1,7 +1,7 @@
 // Minimal differential fixture for native read-session tests, not an application DB initializer.
 import { DatabaseSync } from "node:sqlite";
 import { Effect } from "effect";
-import { migrateDatabase } from "../../db/database.ts";
+import { migrateDatabase } from "../db/database.ts";
 
 const rows = [
   [1, "alpha", "user", "allowed", "sqlite 로그 포맷"],

@@ -347,5 +347,3 @@ export const memoryRunLogs = Effect.gen(function* () {
         : Effect.fail(RunLogFailed.make({ reason: "invalid_offset" })),
   };
 });
-
-export type MemoryRunLogs = Effect.Success<typeof memoryRunLogs>;

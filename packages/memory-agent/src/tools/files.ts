@@ -46,15 +46,6 @@ import { optionalProperty } from "../optional-property.ts";
 import { guardedChange, guardedEffect } from "./failure.ts";
 import { runTool } from "./run-tool.ts";
 
-export const fileToolNames = [
-  "list_files",
-  "search_files",
-  "read_file",
-  "write_file",
-  "edit_file",
-  "delete_file",
-] as const;
-
 const directoryField = Schema.optionalKey(
   Schema.String.annotate({
     description:

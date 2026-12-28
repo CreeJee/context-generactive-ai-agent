@@ -2,7 +2,7 @@ import { i18n, type MessageDescriptor } from "@lingui/core";
 import { msg, t } from "@lingui/core/macro";
 import { Data, Match, Option, Record, Schema } from "effect";
 import { deliveryFailureStatus } from "memory-agent/app-api";
-import type { ReportDeliveryFailure, ReportDeliveryStatus } from "memory-agent/definitions";
+import type { ReportDeliveryFailure, ReportDeliveryStatus } from "memory-agent/app-api";
 import { koreanLocalTime } from "../shared/local-time";
 import type { ReportRequestFailed } from "./report-client";
 

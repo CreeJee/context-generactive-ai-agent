@@ -9,7 +9,7 @@ import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import {
   MemoryTools,
-  memoryReadRunTools,
+  memoryRunTools,
   type MemoryToolEnvironment,
   MemoryToolScope,
 } from "../../src/tools/memory.ts";
@@ -40,9 +40,15 @@ const callers = (tools: ReadonlyArray<RunTool>) => {
 /** Every project cross recall allows, with no other project for find_memory to name. */
 const everyAllowedProject = MemoryToolScope.AllowedProjects({ others: [] });
 
-/** The read-only tools over `env`'s memory of every project cross recall allows. */
+/** A run's memory tools over `env`'s memory of every project cross recall allows. */
 const reads = (env: MemoryToolEnvironment, projectId: string) =>
-  callers(memoryReadRunTools({ env, projectId, scope: everyAllowedProject }));
+  callers(
+    memoryRunTools({
+      env,
+      binding: { projectId, sessionId: "reader" },
+      scope: everyAllowedProject,
+    }),
+  );
 
 /** Each test gets its own session in the shared agent; run IDs are global, so they carry it. */
 const freshSession = Effect.gen(function* () {
@@ -451,7 +457,11 @@ testAgent()("structured memory evidence", (it) => {
       });
       const shared = reads(env, project.id).read;
       const scoped = callers(
-        memoryReadRunTools({ env, projectId: project.id, scope: MemoryToolScope.Project() }),
+        memoryRunTools({
+          env,
+          binding: { projectId: project.id, sessionId: "reader" },
+          scope: MemoryToolScope.Project(),
+        }),
       ).read;
       expect(yield* shared({ id: hidden.id })).toMatchObject({
         id: hidden.id,

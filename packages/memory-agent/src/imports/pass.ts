@@ -93,7 +93,7 @@ type Cursor = typeof Cursor.Type;
  * The import records could not be read or written. The reason names the step, so a log shows where
  * a pass stopped without the SQL or a path; the cause stays with the error.
  */
-export const ImportStoreReason = Schema.TaggedUnion({
+const ImportStoreReason = Schema.TaggedUnion({
   // Folders a repository makes worktrees in, read at the start and kept at the end.
   WorktreeParents: {},
   // Moving a worktree project's sessions and nodes into its repository's project.

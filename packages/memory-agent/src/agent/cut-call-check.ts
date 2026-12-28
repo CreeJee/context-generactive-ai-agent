@@ -17,9 +17,6 @@ import {
 } from "../tools/definitions.ts";
 import { deleteFileInput, editFileInput, writeFileInput } from "../tools/files.ts";
 
-/** Checks nothing: the cut call is told as unknown. */
-export const uncheckedCutCall = (_call: CutCall) => Effect.succeed(CutCallCheck.NotChecked());
-
 /** A file as the server reads it: the sha256 of its bytes, or none when there is no file. */
 type FileState = Option.Option<string>;
 

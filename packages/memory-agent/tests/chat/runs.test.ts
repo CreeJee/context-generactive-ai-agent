@@ -12,7 +12,7 @@ import {
   scriptedSource,
   shownScriptedFailure,
 } from "../../src/testing/scripted-model.ts";
-import type { UserContent } from "../../src/api/chat-session.ts";
+import type { UserContent } from "../support/chat-client.ts";
 import { chatApi } from "../support/chat-api.ts";
 import { eventsOf, openPage, streamedText } from "../support/chat-client.ts";
 import { tinyPng } from "../support/images.ts";

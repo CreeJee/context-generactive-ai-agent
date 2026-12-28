@@ -8,7 +8,7 @@ import {
   createApplicationReadFixture,
   createReadFixture,
   lexicalDocuments,
-} from "./read-fixture.ts";
+} from "../../testing/native-read-fixture.ts";
 import type { NativeReadInput } from "./read-protocol.ts";
 
 it("refuses an unmigrated DB before cache writes or native reader initialization", () =>

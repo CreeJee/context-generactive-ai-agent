@@ -122,7 +122,6 @@ minimumReleaseAgeExclude:
   - "@effect/tsgo-win32-x64@0.78.0"
   - "@effect/tsgo@0.78.0"
   - "@effect/ai-openai-compat@4.2.0"
-  - "@effect/atom-react@4.2.0"
   - "@effect/platform-node-shared@4.2.0"
   - "@effect/platform-node@4.2.0"
   - "@effect/vitest@4.2.0"

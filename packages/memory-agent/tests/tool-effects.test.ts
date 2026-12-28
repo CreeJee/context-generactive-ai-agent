@@ -15,7 +15,7 @@ import {
   readOnlyToolNames,
 } from "../src/tools/effects.ts";
 import { FileTools } from "../src/tools/files.ts";
-import { kagiToolNames } from "../src/tools/kagi.ts";
+
 import { MemoryToolScope, MemoryTools } from "../src/tools/memory.ts";
 import { OutsideTools } from "../src/tools/outside.ts";
 import { SkillTools } from "../src/tools/skills.ts";
@@ -85,7 +85,8 @@ testAgent()("builtin tool effects", (it) => {
           terms.tool.name,
           ...children.tools.map((entry) => entry.tool.name),
           programs.runCode.tool.name,
-          ...kagiToolNames,
+          "kagi_search",
+          "kagi_extract",
           recordCardVerdict.name,
           yieldCard.name,
           recordAssumption.name,

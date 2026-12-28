@@ -7,11 +7,11 @@ const RevisionId = Schema.Natural;
 const ExecutionId = Schema.String.pipe(Schema.check(Schema.isPattern(/^[0-9a-f]{32}$/)));
 
 /** Identifies the owner process generation allowed to admit and resume this execution. */
-export const GoalExecutionOwnerIdentity = Schema.Struct({
+const GoalExecutionOwnerIdentity = Schema.Struct({
   ownerId: Identifier,
   generation: Identifier,
 });
-export type GoalExecutionOwnerIdentity = typeof GoalExecutionOwnerIdentity.Type;
+type GoalExecutionOwnerIdentity = typeof GoalExecutionOwnerIdentity.Type;
 
 /** Stable inputs that uniquely identify one owner-bound Goal execution. */
 export const GoalExecutionIdentity = Schema.Struct({
@@ -66,24 +66,6 @@ export class GoalExecutionError extends Schema.TaggedError<
   executionId: ExecutionId,
   reason: GoalExecutionErrorReason,
 }) {}
-
-/** Only a succeeded receipt is replayable. Pending and uncertain operations stop execution. */
-export const GoalExecutionSideEffectState = Schema.TaggedUnion({
-  Succeeded: {
-    operationId: Identifier,
-    replay: Schema.Literal("reuse_receipt"),
-    receipt: Schema.Json,
-  },
-  Pending: {
-    operationId: Identifier,
-    disposition: Schema.Literal("stop"),
-  },
-  Uncertain: {
-    operationId: Identifier,
-    disposition: Schema.Literal("stop"),
-  },
-});
-export type GoalExecutionSideEffectState = typeof GoalExecutionSideEffectState.Type;
 
 const GoalExecutionIdentityTuple = Schema.Tuple([Identifier, Identifier, Identifier, RevisionId]);
 const encodeIdentity = EffectFunction.flow(

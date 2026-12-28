@@ -70,7 +70,7 @@ const unroutedNote =
  * How the model finds and treats skills. They are not listed: a list made as a run starts goes
  * stale as skills are saved and deleted, and the same instructions every run keep the prompt cache.
  */
-export const skillsInstructions = `Before a task with steps or a format of its own (tests, a build, a check, release notes, a document), call find_skill with what the task is about. When a description fits, read_skill and follow it before you do the task or ask about it. Skills are saved and deleted while a conversation goes on, so none are listed here.`;
+const skillsInstructions = `Before a task with steps or a format of its own (tests, a build, a check, release notes, a document), call find_skill with what the task is about. When a description fits, read_skill and follow it before you do the task or ask about it. Skills are saved and deleted while a conversation goes on, so none are listed here.`;
 
 /** What skills add to a run. */
 export interface SkillToolset {

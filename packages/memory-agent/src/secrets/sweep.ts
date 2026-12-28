@@ -127,8 +127,6 @@ interface SweptRow {
   readonly values: Option.Option<Record<string, string | null>>;
 }
 
-export { RedactionFailed } from "./redact-protocol.ts";
-
 /** Secrets hidden in a batch of texts, one redaction per text in order. */
 type Redact = (
   kind: RedactKind,

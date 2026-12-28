@@ -57,7 +57,7 @@ const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.ma
  * reads the answer itself for what to do next (for example `wait` and `proceed` both make the
  * card ready again).
  */
-export const decisionChoices = {
+const decisionChoices = {
   IntegrationConflict: { resolved: "verify", rework: "ready", stop: "blocked" },
   ImpactUnclear: { continue: "ready", replace: "blocked", stop: "blocked" },
   RetryExhausted: { requeue: "ready", stop: "blocked" },
@@ -73,17 +73,16 @@ export const decisionChoices = {
   >;
 };
 
-export const answeredCardStatus: (answer: DecisionAnswer) => CardStatus | null =
-  DecisionAnswer.match({
-    IntegrationConflict: ({ choice }) => decisionChoices.IntegrationConflict[choice],
-    ImpactUnclear: ({ choice }) => decisionChoices.ImpactUnclear[choice],
-    RetryExhausted: ({ choice }) => decisionChoices.RetryExhausted[choice],
-    ProtectedBranchMerge: ({ choice }) => decisionChoices.ProtectedBranchMerge[choice],
-    MergeConflict: ({ choice }) => decisionChoices.MergeConflict[choice],
-    FileOverlap: ({ choice }) => decisionChoices.FileOverlap[choice],
-    SpecCheckRejected: ({ choice }) => decisionChoices.SpecCheckRejected[choice],
-    PreReleaseReview: ({ choice }) => decisionChoices.PreReleaseReview[choice],
-  });
+const answeredCardStatus: (answer: DecisionAnswer) => CardStatus | null = DecisionAnswer.match({
+  IntegrationConflict: ({ choice }) => decisionChoices.IntegrationConflict[choice],
+  ImpactUnclear: ({ choice }) => decisionChoices.ImpactUnclear[choice],
+  RetryExhausted: ({ choice }) => decisionChoices.RetryExhausted[choice],
+  ProtectedBranchMerge: ({ choice }) => decisionChoices.ProtectedBranchMerge[choice],
+  MergeConflict: ({ choice }) => decisionChoices.MergeConflict[choice],
+  FileOverlap: ({ choice }) => decisionChoices.FileOverlap[choice],
+  SpecCheckRejected: ({ choice }) => decisionChoices.SpecCheckRejected[choice],
+  PreReleaseReview: ({ choice }) => decisionChoices.PreReleaseReview[choice],
+});
 
 /** Where a request stands (`contracts.ts`). */
 export type DecisionState = DecisionStateCases;

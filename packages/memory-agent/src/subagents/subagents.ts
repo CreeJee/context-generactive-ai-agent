@@ -117,7 +117,7 @@ export const subagentInstructions = `You can delegate with run_subagent (a one-o
 - A child that failed with ContextLimitExceeded left its work in the workspace; give the rest as smaller tasks instead of resuming it.`;
 
 /** What the child is told about itself. Its task comes from the parent agent, not the user. */
-export const childInstructions: {
+const childInstructions: {
   (instructions: string | null): (name: string | null) => ReturnType<typeof childInstructionsBody>;
 } & typeof childInstructionsBody = EffectFunction.dual(2, childInstructionsBody);
 function childInstructionsBody(name: string | null, instructions: string | null) {

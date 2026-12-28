@@ -77,7 +77,7 @@ export const AgentFailureCode = Schema.Literals([
 ]);
 export type AgentFailureCode = typeof AgentFailureCode.Type;
 
-export const WorktreeFailureReason = Schema.Literals([
+const WorktreeFailureReason = Schema.Literals([
   "SequentialRequired",
   "InvalidId",
   "UnsafeWorktreeBase",

@@ -15,14 +15,14 @@ export const projectAgentsFile = (projectRoot: string) =>
   join(projectRoot, ".agents", "agents.json");
 
 /** An ACP agent the app starts and talks to over stdin/stdout, like Zed's `agent_servers`. */
-export const AgentCommand = Schema.Struct({
+const AgentCommand = Schema.Struct({
   command: Schema.NonEmptyString,
   args: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
   env: Schema.Record(Schema.String, Schema.String).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed({})),
   ),
 });
-export type AgentCommand = typeof AgentCommand.Type;
+type AgentCommand = typeof AgentCommand.Type;
 
 const AgentsFile = Schema.Struct({
   agents: Schema.Record(Schema.String, AgentCommand),
@@ -45,7 +45,7 @@ export interface AgentsFileRead {
   readonly error: ShownFailure<ConfigFileFailureCode> | null;
 }
 
-export const agentFingerprint = (command: AgentCommand) =>
+const agentFingerprint = (command: AgentCommand) =>
   hashSha256(
     JSON.stringify([
       command.command,

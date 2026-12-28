@@ -77,7 +77,7 @@ export const contextView = ({
   leaveOutAtTokens,
 });
 
-export const ContextUsageReason = Schema.TaggedUnion({ ReadFailed: {}, WriteFailed: {} });
+const ContextUsageReason = Schema.TaggedUnion({ ReadFailed: {}, WriteFailed: {} });
 
 export class ContextUsageFailed extends Schema.TaggedError<
   ContextUsageFailed,

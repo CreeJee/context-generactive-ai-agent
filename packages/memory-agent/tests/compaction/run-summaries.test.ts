@@ -4,10 +4,10 @@ import {
   compactionHook,
   estimateConversation,
   type ConversationMessage,
-  lookupSources,
   messageText,
   type SummaryRequest,
 } from "../../src/agent/compaction.ts";
+import { lookupSources } from "../../src/testing/compaction.ts";
 import { idleInputTokens, summaryFailureLimit } from "../../src/agent/compaction-policy.ts";
 import { compactionEvent, CompactionReport } from "../../src/agent/run-state.ts";
 import { summaryPrompt } from "../../src/agent/session-summary.ts";

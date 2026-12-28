@@ -314,7 +314,7 @@ export interface McpFileRead {
  * The hash of the configuration with its case under `_tag`, as releases up to 0.2.0 hashed it, so
  * trust given before keeps its fingerprint.
  */
-export const fingerprintOf = (config: McpServerConfig) =>
+const fingerprintOf = (config: McpServerConfig) =>
   hashSha256(
     JSON.stringify(
       EffectFunction.flow(

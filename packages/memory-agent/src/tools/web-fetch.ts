@@ -4,10 +4,8 @@ import { WebFetch, WebFetchFailed } from "../web-fetch/web-fetch.ts";
 import { cleanPage } from "../web-fetch/clean.ts";
 import { runTool } from "./run-tool.ts";
 
-export const webFetchToolNames = ["web_fetch"] as const;
-
 /** Longest page Markdown handed to the model; the rest is cut and marked (as kagi_extract does). */
-export const maxFetchCharacters = 40_000;
+const maxFetchCharacters = 40_000;
 
 const WebFetchInput = Schema.Struct({
   url: Schema.NonEmptyString.annotate({ description: "The http(s) URL of the page to read." }),

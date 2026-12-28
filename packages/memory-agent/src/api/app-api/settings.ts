@@ -53,12 +53,12 @@ export const InterpretationOverview = Schema.Struct({
 export type InterpretationOverview = typeof InterpretationOverview.Type;
 
 /** Each role's own model; null runs it on the selected model. */
-export const RoleModels = Schema.Struct({
+const RoleModels = Schema.Struct({
   planner: Schema.NullOr(ModelSelection),
   executor: Schema.NullOr(ModelSelection),
   verifier: Schema.NullOr(ModelSelection),
 });
-export type RoleModels = typeof RoleModels.Type;
+type RoleModels = typeof RoleModels.Type;
 
 /**
  * Kanban cards run at once across every Goal: the user's value, if any, and the one in use; the
@@ -172,15 +172,6 @@ const KagiRefusals = [
 
 /** `reason` is `storage` or `report`, as the scan names it. */
 const ImprovementFailed = appRefusal(500, ["improvement_failed"]);
-
-/** Every refusal of the group, for `appRefusalStatus`. */
-export const settingsRefusals = [
-  SettingsFailed,
-  ...KanbanRefusals,
-  ...SkillRouterRefusals,
-  ...KagiRefusals,
-  ImprovementFailed,
-];
 
 /** The app's release, as its build named it (`0.0.0-dev` when run from a checkout). */
 export const AppVersion = Schema.Struct({ release: Schema.String });

@@ -81,7 +81,6 @@ const PromotedCopyRow = Schema.Struct({
   contentSha256: Schema.String,
   copySha256: Schema.NullOr(Schema.String),
 });
-export type PromotedCopy = typeof PromotedCopyRow.Type;
 
 /** The folders found now, as the JSON array `syncFound` reads back with json_each. */
 const encodeFoundFolders = Schema.encodeEffect(

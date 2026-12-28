@@ -1,6 +1,6 @@
 import { ph } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { ReportDiagnosis } from "memory-agent/definitions";
+import type { ReportDiagnosis } from "memory-agent/app-api";
 import { DiagnosisState, diagnosisFailureReason } from "./report-diagnosis-model";
 
 function EditableList({

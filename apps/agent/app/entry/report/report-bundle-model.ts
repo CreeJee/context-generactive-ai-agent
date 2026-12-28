@@ -1,7 +1,7 @@
 import { i18n, type MessageDescriptor } from "@lingui/core";
 import { msg, t } from "@lingui/core/macro";
 import { Array as Arr, Match } from "effect";
-import { BundleEvent, type BundleText, type ReportBundle } from "memory-agent/definitions";
+import { BundleEvent, type BundleText, type ReportBundle } from "memory-agent/app-api";
 
 const bundleSections = [
   "integrations",

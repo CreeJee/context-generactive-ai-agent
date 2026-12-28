@@ -47,7 +47,7 @@ export const noMcpHints: McpHintValues = {
 };
 
 /** The spec's value for a hint the server leaves out: the cautious assumption. */
-export const mcpHintDefaults = {
+const mcpHintDefaults = {
   readOnly: false,
   destructive: true,
   idempotent: false,

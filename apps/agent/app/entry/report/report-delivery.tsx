@@ -1,7 +1,7 @@
 import { ph } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { Effect, Fiber } from "effect";
-import type { ReportBundle } from "memory-agent/definitions";
+import type { ReportBundle } from "memory-agent/app-api";
 import { useEffect, useRef, useState } from "react";
 import { readDeliveryStatus, sendReport, setDefectReports } from "./report-client";
 import {

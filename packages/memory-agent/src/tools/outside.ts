@@ -19,12 +19,6 @@ import { guardedChange, guardedEffect } from "./failure.ts";
 import { FileTools, listPage } from "./files.ts";
 import { runTool } from "./run-tool.ts";
 
-export const outsideReadToolNames = [
-  "list_outside_files",
-  "read_outside_file",
-  "search_outside_file",
-] as const;
-
 const absolutePath = (description: string) => Schema.String.annotate({ description });
 
 const listOutsideInput = Schema.Struct({

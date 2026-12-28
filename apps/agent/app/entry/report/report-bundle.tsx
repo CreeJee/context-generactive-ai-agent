@@ -10,7 +10,7 @@ import {
   type BundleRun,
   type BundleText,
   type ReportBundle,
-} from "memory-agent/definitions";
+} from "memory-agent/app-api";
 import { memo, type ReactNode } from "react";
 import { Badge } from "~/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "~/components/ui/collapsible";

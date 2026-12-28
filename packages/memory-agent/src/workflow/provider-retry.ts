@@ -41,8 +41,6 @@ export const providerRetryDelay = Effect.map(Random.next, (random) =>
   ),
 );
 
-export type { ProviderRetryView } from "./contracts.ts";
-
 const Identifier = Schema.NonEmptyString.pipe(Schema.check(Schema.isTrimmed()));
 
 /**

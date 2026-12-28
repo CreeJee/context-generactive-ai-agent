@@ -22,7 +22,7 @@ const notSelfContained =
   /\b(?:src|packages)\/|\.(?:ts|tsx)\b|\bwiki:|\[\[[^\]]*\]\]|\b[0-9a-f]{7,40}\b/i;
 
 /** The first field shown to whoever answers the question that is not self-contained. */
-export const selfContainmentProblem = (
+const selfContainmentProblem = (
   question: DomainQuestionInput,
 ): Option.Option<{ readonly field: string; readonly matched: string }> => {
   const fields: ReadonlyArray<readonly [string, string]> = [

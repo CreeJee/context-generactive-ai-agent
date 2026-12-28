@@ -378,7 +378,7 @@ const checkpointsCommand = Command.make("checkpoints").pipe(
  * The commands under one parent, named for the entry point that runs them: `memory` inside the
  * executable, the bin's own name standalone.
  */
-export const memoryCommands = (name: string) =>
+const memoryCommands = (name: string) =>
   Command.make(name).pipe(
     Command.withDescription("context-agent's memory without the app"),
     Command.withSubcommands([

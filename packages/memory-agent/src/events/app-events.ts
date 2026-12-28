@@ -23,14 +23,6 @@ import type {
   SessionEventTopic,
 } from "./contracts.ts";
 
-export type {
-  AppChangedEvent,
-  AppEventFrame,
-  GlobalEventTopic,
-  ProjectEventTopic,
-  SessionEventTopic,
-};
-
 export type AppEventInput =
   | Omit<Extract<AppChangedEvent, { scope: "session" }>, "revision">
   | Omit<Extract<AppChangedEvent, { scope: "project" }>, "revision">

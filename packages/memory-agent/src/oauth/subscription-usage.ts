@@ -1,28 +1,11 @@
 import { Cause, DateTime, Duration, Effect, Option, Schema } from "effect";
-import { providerProtocols, type OAuthProvider } from "./protocol.ts";
+import type { OAuthProvider } from "./protocol.ts";
 import { SubscriptionOAuthError, type SubscriptionOAuthClient } from "./subscription-oauth.ts";
-
-/** The internal usage endpoints third-party clients call (docs/subscription-quota-research.md). */
-export const anthropicUsageUrl = providerProtocols.anthropic.usageUrl;
-/** The ChatGPT backend usage endpoint Codex's backend client reads for its rate-limit status. */
-export const openAiUsageUrl = providerProtocols.openai.usageUrl;
 
 /** The one client method a usage lookup needs: the account's own usage request. */
 export type SubscriptionUsageClient = Pick<SubscriptionOAuthClient, "subscriptionUsage">;
 
 const UsageObject = Schema.Record(Schema.String, Schema.Unknown);
-const decodeUsageWindow = Schema.decodeUnknownOption(
-  Schema.StructWithRest(Schema.Struct({ utilization: Schema.NullOr(Schema.Finite) }), [
-    UsageObject,
-  ]),
-);
-
-/** Secret-free shape of one usage response: names only, never values, tokens or account details. */
-export interface SubscriptionUsageProbe {
-  readonly status: number;
-  readonly fieldNames: readonly string[];
-  readonly windows: readonly { readonly name: string; readonly fieldNames: readonly string[] }[];
-}
 
 /** One provider-reported window; `usedPercent` is the provider's own percentage of that window. */
 export interface SubscriptionUsageWindow {
@@ -87,24 +70,6 @@ const requestUsage = Effect.fn("requestSubscriptionUsage")(function* (options: {
   );
   return { status: response.status, body };
 });
-
-/** V1 evidence probe: one request, reporting only field names. */
-export const anthropicSubscriptionUsageProbe = Effect.fn("anthropicSubscriptionUsageProbe")(
-  function* (options: { readonly client: SubscriptionUsageClient }) {
-    const { status, body } = yield* requestUsage({ ...options, provider: "anthropic" });
-    const fields = Object.entries(body);
-    return {
-      status,
-      fieldNames: fields.map(([name]) => name),
-      windows: fields.flatMap(([name, value]) =>
-        Option.match(decodeUsageWindow(value), {
-          onNone: () => [],
-          onSome: (window) => [{ name, fieldNames: Object.keys(window) }],
-        }),
-      ),
-    } satisfies SubscriptionUsageProbe;
-  },
-);
 
 /** The windows the sidebar shows, with their fixed lengths; other usage fields are undocumented. */
 const anthropicQuotaWindows = { five_hour: 5 * 60 * 60, seven_day: 7 * 24 * 60 * 60 } as const;

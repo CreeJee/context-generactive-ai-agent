@@ -110,7 +110,7 @@ const WikiEdit = Schema.Union([
 export const EditWikiOverlayInput = Schema.Struct({ edit: WikiEdit });
 export type EditWikiOverlayInput = typeof EditWikiOverlayInput.Type;
 
-export const ResolvePlanGraphInput = Schema.Struct({
+const ResolvePlanGraphInput = Schema.Struct({
   cards: Schema.optional(Schema.Array(PlanCard)).annotate({
     description: "Candidate cards to check instead of the stored Plan's steps.",
   }),

@@ -31,12 +31,12 @@ export const PassEvent = Schema.TaggedUnion({
 export type PassEvent = typeof PassEvent.Type;
 
 /** Transcripts on disk per source. */
-export const Count = Rpc.make("Count", { success: TranscriptCounts, error: ImportWorkerFailed });
+const Count = Rpc.make("Count", { success: TranscriptCounts, error: ImportWorkerFailed });
 /** One pass over every transcript. */
-export const Run = Rpc.make("Run", { success: PassEvent, error: ImportWorkerFailed, stream: true });
+const Run = Rpc.make("Run", { success: PassEvent, error: ImportWorkerFailed, stream: true });
 /** One event per piece of a pass that asks for its write slot (`write-slots.ts`). */
-export const WriteSlots = Rpc.make("WriteSlots", { stream: true });
+const WriteSlots = Rpc.make("WriteSlots", { stream: true });
 /** Lets the oldest asking piece write; it returns once that piece is written. */
-export const WriteSlot = Rpc.make("WriteSlot");
+const WriteSlot = Rpc.make("WriteSlot");
 
 export const ImportRpcs = RpcGroup.make(Count, Run, WriteSlots, WriteSlot);

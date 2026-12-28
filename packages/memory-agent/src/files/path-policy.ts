@@ -1,4 +1,4 @@
-import { Array as Arr, Data, Effect, FileSystem, Function as EffectFunction, Option } from "effect";
+import { Array as Arr, Data, Effect, FileSystem, Option } from "effect";
 import { homeDirectory, temporaryDirectory } from "../runtime/host-system.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import {
@@ -299,8 +299,6 @@ const escapeForPattern = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g
  */
 const mentionSource = (spellings: ReadonlyArray<string>) =>
   `(?<![\\w.~/$])(?<!(?<!:)-)(?:${spellings.map(escapeForPattern).join("|")})(?![\\w.-])`;
-const mentionPattern = (spellings: ReadonlyArray<string>, flags: string) =>
-  new RegExp(mentionSource(spellings), flags);
 
 /** Longest first, so `/work/app` never cuts into `/work/app/src`'s real path. */
 const longestFirst = (mentions: ReadonlyArray<FolderMention>) =>
@@ -353,28 +351,13 @@ export const folderMentions = Effect.fn("PathPolicy.folderMentions")(function* (
     ([folder, spelled]) =>
       Effect.map(spellings(spelled), (candidates) =>
         candidates
-          .filter((spelling) => mentionPattern([spelling], "").test(text))
+          .filter((spelling) => new RegExp(mentionSource([spelling])).test(text))
           .map((spelling): FolderMention => ({ folder, spelling })),
       ),
     { concurrency: 1 },
   );
   return found.flat();
 });
-
-/**
- * `text` with each of `mentions` written as `folder`. A longer spelling is replaced before one it
- * starts with, so `/work/app` never cuts into `/work/app/src`'s real path.
- */
-export const replaceFolderMentions: {
-  (mentions: ReadonlyArray<FolderMention>, folder: string): (text: string) => string;
-  (text: string, mentions: ReadonlyArray<FolderMention>, folder: string): string;
-} = EffectFunction.dual(
-  3,
-  (text: string, mentions: ReadonlyArray<FolderMention>, folder: string): string =>
-    Arr.isReadonlyArrayNonEmpty(mentions)
-      ? text.replace(mentionPattern(longestFirst(mentions), "g"), () => folder)
-      : text,
-);
 
 /**
  * The rest of a path after a folder's spelling: `/` and what follows up to a space, a quote or a

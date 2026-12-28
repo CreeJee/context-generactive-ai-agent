@@ -39,7 +39,7 @@ export type SessionSetting = Pick<Session, "permissionMode" | "worktreePath" | "
  * tool's record of where it ran, which nothing checked when it was written: it is no folder here,
  * and a run asks git about it instead (`runFolder` in `run-project.ts`).
  */
-export const sessionFolder = (session: Pick<Session, "worktreePath" | "importedFrom">) =>
+const sessionFolder = (session: Pick<Session, "worktreePath" | "importedFrom">) =>
   session.importedFrom === null ? session.worktreePath : null;
 
 /**

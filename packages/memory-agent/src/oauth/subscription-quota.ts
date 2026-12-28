@@ -25,14 +25,12 @@ import {
   anthropicSubscriptionUsage,
   openAiSubscriptionUsage,
   type SubscriptionUsageRateLimited,
-} from "./subscription-usage-probe.ts";
+} from "./subscription-usage.ts";
 import { invalidatesStoredCredential, type SubscriptionOAuthError } from "./subscription-oauth.ts";
 
 export {
-  SubscriptionAccountQuota,
   SubscriptionQuotaReport,
   SubscriptionQuotaStatus,
-  SubscriptionQuotaUnavailableReason,
   SubscriptionQuotaWindow,
 } from "./contracts.ts";
 

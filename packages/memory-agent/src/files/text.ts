@@ -65,7 +65,7 @@ const binary = (path: string) =>
   Effect.fail(TextFileRejected.make({ path, reason: rejection.binary.make({}) }));
 
 /** The file operation that failed and its system code; see {@link TextFileIoFailed}. */
-export const TextFileIoReason = Schema.TaggedStruct("IoFailed", {
+const TextFileIoReason = Schema.TaggedStruct("IoFailed", {
   operation: Schema.Literals([
     "open",
     "stat",
@@ -110,23 +110,9 @@ const fileIo = <A, R>(
     }),
   );
 
-export interface TextFile {
-  readonly text: string;
-  readonly sha256: string;
-  readonly bytes: number;
-  /** Permission bits, kept when the file is rewritten. */
-  readonly mode: number;
-}
-
 export { sha256 } from "../runtime/synchronous-crypto.ts";
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-/** A file's raw bytes, with a rejected linked leaf and at most {@link maxTextBytes}. */
-export interface FileBytes {
-  readonly bytes: Buffer;
-  readonly mode: number;
-}
 
 interface FileReadOptions {
   readonly absolute: string;

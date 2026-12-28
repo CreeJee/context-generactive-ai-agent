@@ -6,8 +6,8 @@ import { edgeWeights } from "./edges.ts";
 import { nodeJsonSql } from "./nodes.ts";
 import { Node } from "./nodes.ts";
 
-export const InterpretedKind = Schema.Literals(["about", "corrects", "retracts", "related"]);
-export type InterpretedKind = typeof InterpretedKind.Type;
+const InterpretedKind = Schema.Literals(["about", "corrects", "retracts", "related"]);
+type InterpretedKind = typeof InterpretedKind.Type;
 
 /** A conclusion of llm-interpret about one statement. */
 export const Interpretation = Schema.Struct({

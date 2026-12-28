@@ -156,13 +156,13 @@ export class KanbanStartRefused extends Schema.TaggedError<
 }) {}
 
 /** How a repeated failure of a card is answered, by its place on the ladder. */
-export type FailureStep = Data.TaggedEnum<{
+type FailureStep = Data.TaggedEnum<{
   Retry: {};
   Backoff: { readonly delay: Duration.Duration };
   Replan: {};
   DeveloperDecision: {};
 }>;
-export const FailureStep = Data.taggedEnum<FailureStep>();
+const FailureStep = Data.taggedEnum<FailureStep>();
 
 /**
  * Retry, then a longer backoff, then a request to replan the card, then a person. The streak

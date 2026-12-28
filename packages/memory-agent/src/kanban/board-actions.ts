@@ -64,14 +64,6 @@ import {
   type KanbanScheduleView,
 } from "./contracts.ts";
 
-export type {
-  CardFolderView,
-  KanbanBoardView,
-  KanbanCardView,
-  KanbanGoalOption,
-  KanbanScheduleView,
-} from "./contracts.ts";
-
 /**
  * What the orchestrator model does on a kanban board (docs/kanban-orchestration.md "수정 권한",
  * "식별자와 Goal 변경"): split, merge, cancel and move cards, resolve users' change requests to

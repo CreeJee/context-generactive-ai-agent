@@ -17,8 +17,8 @@ import { oneLine } from "./one-line.ts";
 export const maxVocabularyTerms = 80;
 
 /** Where a term's meaning was found. A guess is not a source: it is a question for the user. */
-export const TermSource = Schema.Literals(["user", "code", "document", "web"]);
-export type TermSource = typeof TermSource.Type;
+const TermSource = Schema.Literals(["user", "code", "document", "web"]);
+type TermSource = typeof TermSource.Type;
 
 export const VocabularyTermEntry = Schema.Struct({
   term: oneLine(80).annotate({

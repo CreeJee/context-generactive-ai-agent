@@ -5,33 +5,33 @@ import { Schema } from "effect";
  * goal_questions and goal_assumptions apart from the Goal artifact's assumptions and openQuestions.
  */
 
-export const QuestionOrigin = Schema.Literals(["new_spec", "legacy_behavior_confirmation"]);
-export type QuestionOrigin = typeof QuestionOrigin.Type;
+const QuestionOrigin = Schema.Literals(["new_spec", "legacy_behavior_confirmation"]);
+type QuestionOrigin = typeof QuestionOrigin.Type;
 
 /** One answer option: what whoever answers will see happen and what it costs to build. */
-export const QuestionChoice = Schema.Struct({
+const QuestionChoice = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   experience: Schema.String,
   buildCost: Schema.String,
 });
-export type QuestionChoice = typeof QuestionChoice.Type;
+type QuestionChoice = typeof QuestionChoice.Type;
 
 /** How an answer was taken in (4-A 재조정). */
-export const AnswerResolution = Schema.Literals([
+const AnswerResolution = Schema.Literals([
   "confirmed_default",
   "applied_pre_merge",
   "reconciling",
   "unapplied_post_merge",
 ]);
-export type AnswerResolution = typeof AnswerResolution.Type;
+type AnswerResolution = typeof AnswerResolution.Type;
 
 /** A follow-up Goal proposed for an answer that arrived after the merge; never started on its own. */
-export const SuggestedGoal = Schema.Struct({
+const SuggestedGoal = Schema.Struct({
   statement: Schema.String,
   rationale: Schema.String,
 });
-export type SuggestedGoal = typeof SuggestedGoal.Type;
+type SuggestedGoal = typeof SuggestedGoal.Type;
 
 export const QuestionAnswer = Schema.Struct({
   choiceId: Schema.String,
@@ -66,8 +66,8 @@ export const DomainQuestion = Schema.Struct({
 });
 export type DomainQuestion = typeof DomainQuestion.Type;
 
-export const AssumptionRecorder = Schema.Literals(["planner", "card_agent"]);
-export type AssumptionRecorder = typeof AssumptionRecorder.Type;
+const AssumptionRecorder = Schema.Literals(["planner", "card_agent"]);
+type AssumptionRecorder = typeof AssumptionRecorder.Type;
 
 export const AgentAssumption = Schema.Struct({
   assumptionId: Schema.String,

@@ -16,7 +16,7 @@ const event = <const Type extends string, const Fields extends Schema.Struct.Fie
   fields: Fields,
 ) => Schema.Struct({ type: Schema.Literal(type), timestamp, ...fields });
 
-export const RunStarted = event("RUN_STARTED", {
+const RunStarted = event("RUN_STARTED", {
   threadId: Schema.String,
   runId: Schema.String,
   /** The run whose interrupts this run answers. */
@@ -35,29 +35,29 @@ export const RunOutcome = Schema.Union([
 ]).pipe(Schema.toTaggedUnion("type"));
 export type RunOutcome = typeof RunOutcome.Type;
 
-export const RunFinished = event("RUN_FINISHED", {
+const RunFinished = event("RUN_FINISHED", {
   threadId: Schema.String,
   runId: Schema.String,
   outcome: Schema.optionalKey(RunOutcome),
   usage: Schema.optionalKey(Schema.Array(StoredUsage)),
 });
 
-export const RunError = event("RUN_ERROR", {
+const RunError = event("RUN_ERROR", {
   /** Shown to the user, so it never carries a provider's text. */
   message: Schema.String,
   code: Schema.optionalKey(Schema.String),
   usage: Schema.optionalKey(Schema.Array(StoredUsage)),
 });
 
-export const TextMessageStart = event("TEXT_MESSAGE_START", {
+const TextMessageStart = event("TEXT_MESSAGE_START", {
   messageId: Schema.String,
   role: Schema.Literal("assistant"),
 });
-export const TextMessageContent = event("TEXT_MESSAGE_CONTENT", {
+const TextMessageContent = event("TEXT_MESSAGE_CONTENT", {
   messageId: Schema.String,
   delta: Schema.String,
 });
-export const TextMessageEnd = event("TEXT_MESSAGE_END", { messageId: Schema.String });
+const TextMessageEnd = event("TEXT_MESSAGE_END", { messageId: Schema.String });
 
 /**
  * A reasoning message's id: the assistant message of its model step, then the provider's block id.
@@ -71,35 +71,31 @@ export const reasoningMessageId = ({
   readonly block: string;
 }) => `${message}:${block}`;
 
-/** The assistant message a reasoning message belongs to. */
-export const reasoningStepMessage = (reasoningId: string) =>
-  reasoningId.split(":", 1)[0] ?? reasoningId;
-
-export const ReasoningStart = event("REASONING_START", { messageId: Schema.String });
-export const ReasoningMessageStart = event("REASONING_MESSAGE_START", {
+const ReasoningStart = event("REASONING_START", { messageId: Schema.String });
+const ReasoningMessageStart = event("REASONING_MESSAGE_START", {
   messageId: Schema.String,
   role: Schema.Literal("reasoning"),
 });
-export const ReasoningMessageContent = event("REASONING_MESSAGE_CONTENT", {
+const ReasoningMessageContent = event("REASONING_MESSAGE_CONTENT", {
   messageId: Schema.String,
   delta: Schema.String,
 });
-export const ReasoningMessageEnd = event("REASONING_MESSAGE_END", { messageId: Schema.String });
-export const ReasoningEnd = event("REASONING_END", { messageId: Schema.String });
+const ReasoningMessageEnd = event("REASONING_MESSAGE_END", { messageId: Schema.String });
+const ReasoningEnd = event("REASONING_END", { messageId: Schema.String });
 
-export const ToolCallStart = event("TOOL_CALL_START", {
+const ToolCallStart = event("TOOL_CALL_START", {
   toolCallId: Schema.String,
   toolCallName: Schema.String,
   /** The assistant message that made the call. */
   parentMessageId: Schema.optionalKey(Schema.String),
 });
-export const ToolCallArgs = event("TOOL_CALL_ARGS", {
+const ToolCallArgs = event("TOOL_CALL_ARGS", {
   toolCallId: Schema.String,
   delta: Schema.String,
 });
 /** The call's arguments are complete. */
-export const ToolCallEnd = event("TOOL_CALL_END", { toolCallId: Schema.String });
-export const ToolCallResult = event("TOOL_CALL_RESULT", {
+const ToolCallEnd = event("TOOL_CALL_END", { toolCallId: Schema.String });
+const ToolCallResult = event("TOOL_CALL_RESULT", {
   messageId: Schema.String,
   toolCallId: Schema.String,
   /** The result as the model reads it: JSON text, or text that is not JSON. */
@@ -108,7 +104,7 @@ export const ToolCallResult = event("TOOL_CALL_RESULT", {
 });
 
 /** The app's own events, such as a queued message reaching the run or the context meter. */
-export const Custom = event("CUSTOM", { name: Schema.String, value: JsonValue });
+const Custom = event("CUSTOM", { name: Schema.String, value: JsonValue });
 
 /** One event of a run's stream. */
 export const AgUiEvent = Schema.Union([

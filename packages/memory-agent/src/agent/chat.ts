@@ -223,7 +223,7 @@ const stringifyJson = EffectFunction.flow(
 );
 
 /** Standing instructions: how to use memory without mistaking leads for facts or permission. */
-export const memoryInstructions = `Memory of earlier conversations:
+const memoryInstructions = `Memory of earlier conversations:
 - Call find_memory before you answer about earlier decisions, preferences or work. What it finds are leads: read the original with read_evidence before you rely on one, and trace_evidence for what led to it.
 - Only the original text is evidence. Topics, relations and changes (supersededBy, recorded_change, context_changed) were interpreted automatically: read the statement that made a change before you adopt it, and until then do not present what it affects as current.
 - When a change is unconfirmed (hasUnconfirmedChanges), keep the alternatives and ask which applies. no_recorded_change, untraced and omitted or limited results are incomplete evidence, not proof: say what is missing.
@@ -296,7 +296,7 @@ const workspaceInstructionsBody = Effect.fn("workspaceInstructions")(function* (
 - This app (context-agent) keeps its own settings, the account login and the memory database in ${places.storageRoot}. Neither the file tools nor host scripts open that folder: for a file there, show the user the exact change. Read the app-settings skill before changing external agents, MCP servers, skills, the system prompt or app settings.`;
 });
 
-export const workspaceInstructions: {
+const workspaceInstructions: {
   (places: SettingsPlaces): (project: Project) => ReturnType<typeof workspaceInstructionsBody>;
   (
     places: SettingsPlaces,

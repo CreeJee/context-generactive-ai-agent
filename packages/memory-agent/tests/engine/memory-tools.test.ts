@@ -7,7 +7,7 @@ import { Nodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import {
   MemoryTools,
-  memoryReadRunTools,
+  memoryRunTools,
   type MemoryToolEnvironment,
   MemoryToolScope,
 } from "../../src/tools/memory.ts";
@@ -38,9 +38,15 @@ const callers = (tools: ReadonlyArray<RunTool>) => {
 /** Every project cross recall allows, with no other project for find_memory to name. */
 const everyAllowedProject = MemoryToolScope.AllowedProjects({ others: [] });
 
-/** The read-only tools over `env`'s memory of every project cross recall allows. */
+/** A run's memory tools over `env`'s memory of every project cross recall allows. */
 const reads = (env: MemoryToolEnvironment, projectId: string) =>
-  callers(memoryReadRunTools({ env, projectId, scope: everyAllowedProject }));
+  callers(
+    memoryRunTools({
+      env,
+      binding: { projectId, sessionId: "reader" },
+      scope: everyAllowedProject,
+    }),
+  );
 
 /** A second agent over its own storage, beside the block's own. */
 class OtherStore extends Context.Service<OtherStore, TestEnv["Service"]>()(

@@ -100,7 +100,7 @@ export const McpServerState = Data.taggedEnum<McpServerState>();
  * Prefix of every MCP tool name, so gates and the UI can tell them apart. Not `mcp__`, which is
  * reserved for provider-native MCP tools and unavailable to dynamic tools.
  */
-export const mcpToolPrefix = "mcp_";
+const mcpToolPrefix = "mcp_";
 
 /** A server did not finish a step in time; its message is the server state settings show. */
 export class McpStepTimedOut extends Schema.TaggedError<
@@ -194,7 +194,7 @@ export const mcpInstructionsForMode: {
  * Longest MCP result kept, in characters. The model reads a result past `mcpPreviewCharacters` as
  * its start, end and outline, and the rest with read_tool_result, so this only bounds what is saved.
  */
-export const maxMcpResultCharacters = 200_000;
+const maxMcpResultCharacters = 200_000;
 
 const connectTimeoutMs = 20_000;
 

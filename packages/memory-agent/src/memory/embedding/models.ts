@@ -56,8 +56,8 @@ export interface EmbeddingModel {
   readonly files: Readonly<Record<EmbeddingMode, ModelFile>>;
 }
 
-export const EmbeddingModelName = Schema.Literals(["granite-97m-r2", "embeddinggemma-2"]);
-export type EmbeddingModelName = typeof EmbeddingModelName.Type;
+const EmbeddingModelName = Schema.Literals(["granite-97m-r2", "embeddinggemma-2"]);
+type EmbeddingModelName = typeof EmbeddingModelName.Type;
 
 const embeddingModels = {
   /**

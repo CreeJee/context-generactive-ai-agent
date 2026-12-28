@@ -37,12 +37,12 @@ const webhookPath = /^\/api(?:\/v\d+)?\/webhooks\/(\d{17,20})\/([\w-]{20,100})\/
 /** Discord limits message `content` to 2000 characters; longer reports go as a text attachment. */
 const contentLimit = 2_000;
 /** Far below Discord's default 20 MiB per-file limit; a reviewed report is never this large. */
-export const maxReportBytes = 1_000_000;
+const maxReportBytes = 1_000_000;
 /**
  * The evidence bundle goes as a second file. Discord takes 10 MiB per message on a server without
  * boosts (since 2024); report and bundle together stay well under it.
  */
-export const maxEvidenceBytes = 4_000_000;
+const maxEvidenceBytes = 4_000_000;
 const reportFile = "context-agent-report.txt";
 const evidenceFile = "context-agent-evidence.json";
 

@@ -80,7 +80,7 @@ const partsAfter = (parts: ReadonlyArray<MessagePart>, message: StoredMessage) =
   );
 
 /** One shown message as the page shows it; a result without its call is the assistant's. */
-export const shownMessage = ({
+const shownMessage = ({
   id,
   messages,
 }: {

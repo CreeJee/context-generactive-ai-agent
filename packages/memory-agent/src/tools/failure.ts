@@ -106,14 +106,14 @@ export const toolFailedOf = (error: Error): ToolFailed =>
   );
 
 /** A Node.js system error (`ENOENT`, `EACCES`, …). Only its code is kept for the model. */
-export const SystemError = Schema.Struct({ code: Schema.String });
+const SystemError = Schema.Struct({ code: Schema.String });
 const decodeSystemError = Schema.decodeUnknownOption(SystemError);
 
 /**
  * Turns a failure into what the model sees: its reason, its tag and `path. hint`. Host errors
  * keep only their code, so absolute paths and system messages do not leak into the conversation.
  */
-export const toolFailure: {
+const toolFailure: {
   (path: string): (error: Error) => ReturnType<typeof toolFailureBody>;
 } & typeof toolFailureBody = EffectFunction.dual(2, toolFailureBody);
 function toolFailureBody(error: Error, path: string): ToolFailed {

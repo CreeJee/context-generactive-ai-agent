@@ -29,7 +29,7 @@ export const maxProjectCommands = 40;
 const oneLine = (characters: number) =>
   Schema.String.check(Schema.isPattern(/^\S[^\n\r]*$/), Schema.isMaxLength(characters));
 
-export const ProjectCommand = Schema.Struct({
+const ProjectCommand = Schema.Struct({
   command: oneLine(200).annotate({
     description:
       'One command line as run from the project root, for example "pnpm test" or "cd packages/api && cargo test".',
@@ -38,9 +38,9 @@ export const ProjectCommand = Schema.Struct({
     description: 'What the command is for, in a few words, for example "unit tests of the API".',
   }),
 });
-export type ProjectCommand = typeof ProjectCommand.Type;
+type ProjectCommand = typeof ProjectCommand.Type;
 
-export const SaveProjectCommandsInput = Schema.Struct({
+const SaveProjectCommandsInput = Schema.Struct({
   commands: Schema.optionalKey(
     Schema.Array(ProjectCommand).check(Schema.isMaxLength(maxProjectCommands)).annotate({
       description:

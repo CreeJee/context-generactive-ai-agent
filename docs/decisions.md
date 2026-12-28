@@ -8057,3 +8057,11 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 
 - `orchestrator_notifications`에 행을 넣는 곳은 Work Trace task의 상태 변화와 보드의 호출 둘이다. 0.5.0까지 남은 `conversation` 행은 읽지 않고 대화를 깨우지도 않는다. 표와 열은 그대로다.
 - 옛 대화의 도구 기록을 읽는 제목(`acp/tool-view.ts`)과 도구의 effect(`retiredToolEffects`)는 남긴다.
+
+## 패키지 진입점은 앱이 쓰는 것만 내보낸다 (2026-12-28)
+
+`memory-agent`의 `index.ts`는 이름 538개를 다시 내보냈고 앱은 그중 100개쯤만 썼다. knip은 진입점의 export를 쓰인 것으로 세므로, 2026-12-13에 화면과 함께 없어졌어야 할 채팅 클라이언트(`api/chat-session.ts`, `api/chat-view.ts`)를 비롯해 진입점 뒤의 죽은 코드가 보이지 않았다.
+
+- `index.ts`와 `package.json`의 `exports`에는 `apps/agent`가 가져다 쓰는 것만 둔다. 패키지 안의 코드와 테스트는 정의한 파일에서 바로 가져온다. `vp run knip:check`가 진입점의 export도 검사한다(`includeEntryExports`).
+- 테스트만 쓰는 함수는 `src/testing`이나 `tests/support`에 둔다.
+- 서명한 릴리스 manifest와 updater 계약(`apps/agent/server/release-contract.ts`)을 지운다. 연결한 적이 없고, 앱은 고정한 엔진 버전을 내려받아 checksum으로 확인한다.

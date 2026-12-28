@@ -56,22 +56,22 @@ export const BoundaryOverlap = Schema.Struct({
 export type BoundaryOverlap = typeof BoundaryOverlap.Type;
 
 /** A card covers more than the file budget (4 files). */
-export const TooManyFilesWarning = Schema.Struct({
+const TooManyFilesWarning = Schema.Struct({
   reason: Schema.Literal("too_many_files"),
   cardId: Schema.String,
   fileCount: Schema.Finite,
   limit: Schema.Finite,
 });
-export type TooManyFilesWarning = typeof TooManyFilesWarning.Type;
+type TooManyFilesWarning = typeof TooManyFilesWarning.Type;
 
 /** A card changes a shared contract module (fanIn >= 5) together with its consumers. */
-export const ContractMixedWithConsumersWarning = Schema.Struct({
+const ContractMixedWithConsumersWarning = Schema.Struct({
   reason: Schema.Literal("contract_mixed_with_consumers"),
   cardId: Schema.String,
   contractFiles: Schema.Array(Schema.String),
   consumerFiles: Schema.Array(Schema.String),
 });
-export type ContractMixedWithConsumersWarning = typeof ContractMixedWithConsumersWarning.Type;
+type ContractMixedWithConsumersWarning = typeof ContractMixedWithConsumersWarning.Type;
 
 export const BudgetWarning = Schema.Union([TooManyFilesWarning, ContractMixedWithConsumersWarning]);
 export type BudgetWarning = typeof BudgetWarning.Type;

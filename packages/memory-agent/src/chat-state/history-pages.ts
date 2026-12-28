@@ -27,7 +27,7 @@ const stateFields = {
   has_earlier: Schema.Literals([0, 1]),
 };
 /** One row per shown message of the page, or one row of state alone when it shows none. */
-export const HistoryPageRows = Schema.Array(
+const HistoryPageRows = Schema.Array(
   Schema.Union([
     Schema.Struct({
       ...stateFields,
@@ -112,7 +112,7 @@ WITH state AS (
 ${pageResult}`,
 } as const;
 
-export const HistoryPageReadReason = Schema.TaggedUnion({
+const HistoryPageReadReason = Schema.TaggedUnion({
   InvalidRequest: {},
   SqliteRead: { phase: Schema.Literal("query") },
   InvalidSnapshot: {},

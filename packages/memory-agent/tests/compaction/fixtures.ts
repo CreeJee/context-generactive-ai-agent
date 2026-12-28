@@ -1,10 +1,10 @@
 import { Effect, Function as EffectFunction, Option } from "effect";
 import {
-  requestHistory,
   type Budget,
   type CompactionSources,
   type ConversationMessage,
 } from "../../src/agent/compaction.ts";
+import { requestHistory } from "../../src/testing/compaction.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { type Node, Nodes } from "../../src/memory/nodes.ts";

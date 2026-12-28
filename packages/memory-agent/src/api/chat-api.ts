@@ -124,7 +124,7 @@ export const RunEvent = Schema.Struct({
 export type RunEvent = typeof RunEvent.Type;
 
 /** The run's log could not be read, so its stream ended before the run did. */
-export const RunEventsLost = Schema.Struct({ error: Schema.Literal("run_events_unavailable") });
+const RunEventsLost = Schema.Struct({ error: Schema.Literal("run_events_unavailable") });
 
 /** A run's events over SSE: the chat's own runs, and its subagents' (`subagentRunEvents`). */
 export const RunEvents = HttpApiSchema.StreamSse({ events: RunEvent, error: RunEventsLost });
@@ -211,7 +211,7 @@ export const PageSize = Schema.FiniteFromString.pipe(
   Schema.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: maxPageSize })),
 );
 
-export class ChatGroup extends HttpApiGroup.make("chat").add(
+class ChatGroup extends HttpApiGroup.make("chat").add(
   /** The newest `limit` messages, or those before `before`, with the run and approvals pending. */
   HttpApiEndpoint.get("snapshot", "/api/sessions/:session/messages", {
     params: { session: Schema.String },

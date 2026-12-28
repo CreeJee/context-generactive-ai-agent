@@ -87,21 +87,21 @@ export const CompatibleModelList = Schema.Struct({
 });
 
 /** A provider's catalog and the global selection, or null before one is made. */
-export const ModelCatalogView = Schema.Struct({
+const ModelCatalogView = Schema.Struct({
   models: Schema.Array(ProviderModel),
   selected: Schema.NullOr(ModelSelection),
 });
-export type ModelCatalogView = typeof ModelCatalogView.Type;
+type ModelCatalogView = typeof ModelCatalogView.Type;
 
 /** The global selection alone, or null before one is made. */
-export const SelectedModelView = Schema.Struct({ selected: Schema.NullOr(ModelSelection) });
+const SelectedModelView = Schema.Struct({ selected: Schema.NullOr(ModelSelection) });
 
 /** The provider is not configured in this app. */
 export const ProviderUnavailable = appRefusal(404, ["provider_unavailable"]);
 
 /**
  * The selected model's provider cannot run now; `provider` names it. `ProviderUnavailable` matches
- * it too, so `providersRefusals` declares it first.
+ * it too, so an endpoint that declares both lists this one first.
  */
 export const SelectedProviderUnavailable = refusalWith({ provider: ProviderId })(503, [
   "provider_unavailable",
@@ -182,20 +182,6 @@ const CompatibleRefusals = [
 
 /** The profile list could not be read, so no account's quota is known. */
 const QuotaUnavailable = appRefusal(503, ["quota_status_unavailable"]);
-
-/** Every refusal of the groups, for `appRefusalStatus`. */
-export const providersRefusals = [
-  SelectedProviderUnavailable,
-  ProviderUnavailable,
-  ...AuthRefusals,
-  LoginRequired,
-  ModelListFailed,
-  ModelUnavailable,
-  AccountListUnavailable,
-  ...SubscriptionAccountRefusals,
-  ...CompatibleRefusals,
-  QuotaUnavailable,
-];
 
 /** A model provider's sign-in (`/api/auth`). */
 export class AuthGroup extends HttpApiGroup.make("auth")

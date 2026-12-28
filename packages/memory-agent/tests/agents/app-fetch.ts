@@ -17,7 +17,7 @@ import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApi, HttpApiBuilder } from "effect/http-api";
 import { AuthConnectionState } from "../../src/providers/contracts.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
-import { AppApi, appRefusalStatus } from "../../src/api/app-api.ts";
+import { AppApi } from "../../src/api/app-api.ts";
 import { JsonTaggedUnion } from "../../src/json-tagged-union.ts";
 import { CompatibleAccountsView } from "../../src/providers/openai-compatible-config.ts";
 import { EventsGroup } from "../../src/api/app-api/events.ts";
@@ -147,51 +147,60 @@ const eventsHandler = Effect.gen(function* () {
   );
 });
 
-/**
- * An `AgentChat` answer as the app API's handler gives it: the value, or the refusal with its
- * status. Any other failure fails the request.
- */
-const answered = <A, R>(
-  effect: Effect.Effect<A, { readonly error: string } | { readonly _tag: string }, R>,
-) =>
-  Effect.map(effect, (value) => Response.json(value)).pipe(
-    Effect.catch((failure) =>
-      Predicate.hasProperty(failure, "error")
-        ? Effect.succeed(Response.json(failure, { status: appRefusalStatus(failure) }))
-        : Effect.die(failure),
-    ),
-  );
-
-/** Each app API endpoint's answers, by method and path, as its handler encodes them. */
-const endpointAnswers = MutableHashMap.empty<string, Schema.Top>();
+/** What an app API endpoint declares it answers: its value, and its refusals with their statuses. */
+interface EndpointAnswers {
+  readonly success: Schema.Top;
+  readonly refusals: ReadonlyArray<readonly [status: number, refusal: Schema.Top]>;
+}
+/** By method and path. */
+const endpointAnswers = MutableHashMap.empty<string, EndpointAnswers>();
 HttpApi.reflect(AppApi, {
   onGroup: () => {},
-  onEndpoint: ({ endpoint, successes }) => {
+  onEndpoint: ({ endpoint, successes, errors }) => {
     const schemas = [...successes.values()].flat();
-    MutableHashMap.set(
-      endpointAnswers,
-      `${endpoint.method} ${endpoint.path}`,
-      schemas.length === 1 ? schemas[0] : Schema.Union(schemas),
-    );
+    MutableHashMap.set(endpointAnswers, `${endpoint.method} ${endpoint.path}`, {
+      success: schemas.length === 1 ? schemas[0] : Schema.Union(schemas),
+      refusals: [...errors].flatMap(([status, refusals]) =>
+        refusals.map((refusal) => [status, refusal] as const),
+      ),
+    });
   },
 });
+const answersOf = (endpoint: string) =>
+  MutableHashMap.get(endpointAnswers, endpoint).pipe(Effect.fromOption, Effect.orDie);
 /** A value encoded as the app API's endpoint `endpoint` (method and path) encodes its answer. */
 const encodedAt =
   (endpoint: string) =>
   <A>(value: A) =>
-    Option.match(MutableHashMap.get(endpointAnswers, endpoint), {
-      onNone: () => Effect.die(`no app API endpoint ${endpoint}`),
-      onSome: (schema) =>
-        // SAFETY: the app API's answers need no services to encode.
-        Schema.encodeUnknownEffect(schema as Schema.Codec<unknown, unknown>)(value).pipe(
-          Effect.orDie,
-        ),
-    });
-/** As `answered`, with the value encoded as the app API's endpoint encodes it. */
+    Effect.flatMap(answersOf(endpoint), ({ success }) =>
+      // SAFETY: the app API's answers need no services to encode.
+      Schema.encodeUnknownEffect(success as Schema.Codec<unknown, unknown>)(value).pipe(
+        Effect.orDie,
+      ),
+    );
+/**
+ * An answer as the app API's handler at `endpoint` gives it: the encoded value, or the refusal with
+ * the status the endpoint declares for it. Any other failure fails the request.
+ */
 const answeredAt = <A, E extends { readonly error: string } | { readonly _tag: string }, R>(
   endpoint: string,
   effect: Effect.Effect<A, E, R>,
-) => answered(Effect.flatMap(effect, encodedAt(endpoint)));
+) =>
+  Effect.flatMap(effect, encodedAt(endpoint)).pipe(
+    Effect.map((value) => Response.json(value)),
+    Effect.catch((failure) =>
+      Predicate.hasProperty(failure, "error")
+        ? Effect.flatMap(answersOf(endpoint), ({ refusals }) =>
+            Arr.findFirst(refusals, ([, refusal]) => Schema.is(refusal)(failure)).pipe(
+              Option.match({
+                onNone: () => Effect.die(failure),
+                onSome: ([status]) => Effect.succeed(Response.json(failure, { status })),
+              }),
+            ),
+          )
+        : Effect.die(failure),
+    ),
+  );
 /** An answer as the app API's endpoint encodes it. */
 const jsonAt = <A>(endpoint: string, value: A, init?: ResponseInit) =>
   Effect.map(encodedAt(endpoint)(value), (encoded) => Response.json(encoded, init));
@@ -274,7 +283,10 @@ const route = Effect.fnUntraced(function* (
   if (path === "/api/version") return Response.json({ release: "9.9.9-test" });
   const projectBoards = /^\/api\/projects\/([^/]+)\/boards$/.exec(path);
   if (projectBoards !== null)
-    return yield* answered(Effect.flatMap(Boards, (boards) => boards.list(projectBoards[1] ?? "")));
+    return yield* answeredAt(
+      "GET /api/projects/:project/boards",
+      Effect.flatMap(Boards, (boards) => boards.list(projectBoards[1] ?? "")),
+    );
   const projectKnowledgeJobs = /^\/api\/projects\/([^/]+)\/knowledge-jobs$/.exec(path);
   if (projectKnowledgeJobs !== null && request.method === "GET") {
     const projectId = decodeURIComponent(projectKnowledgeJobs[1] ?? "");
@@ -305,7 +317,8 @@ const route = Effect.fnUntraced(function* (
     const projectId = projectKanban[1] ?? "";
     const schedules = yield* GoalSchedules;
     const goalOrder = yield* GoalOrder;
-    return yield* answered(
+    return yield* answeredAt(
+      "GET /api/projects/:project/kanban",
       Effect.all(
         {
           protectedBranches: schedules.protectedBranches(projectId),
@@ -324,7 +337,8 @@ const route = Effect.fnUntraced(function* (
     const command = yield* Schema.decodeUnknownEffect(ProjectKanbanCommand)(yield* body);
     const schedules = yield* GoalSchedules;
     const goalOrder = yield* GoalOrder;
-    return yield* answered(
+    return yield* answeredAt(
+      "POST /api/projects/:project/kanban",
       Match.value(command).pipe(
         Match.tag("SetProtectedBranches", ({ protectedBranches }) =>
           schedules.setProtectedBranches(projectId, protectedBranches),
@@ -361,7 +375,8 @@ const route = Effect.fnUntraced(function* (
     const projectId = projectUpdate[1] ?? "";
     const settings = yield* Schema.decodeUnknownEffect(ProjectSettings)(yield* body);
     const projects = yield* Projects;
-    return yield* answered(
+    return yield* answeredAt(
+      "POST /api/projects/:project",
       projects.get(projectId).pipe(
         Effect.andThen(
           Effect.gen(function* () {
@@ -528,7 +543,8 @@ const route = Effect.fnUntraced(function* (
     ),
     Match.when("skills", () =>
       // As the app does: the catalog a run of the conversation reads, in its folder.
-      answered(
+      answeredAt(
+        "GET /api/sessions/:session/skills",
         Effect.gen(function* () {
           const sessions = yield* Sessions;
           const found = yield* sessions.get(sessionId);
@@ -558,7 +574,9 @@ const route = Effect.fnUntraced(function* (
         );
       }),
     ),
-    Match.when("compact", () => answered(chat.compact(sessionId))),
+    Match.when("compact", () =>
+      answeredAt("POST /api/sessions/:session/compact", chat.compact(sessionId)),
+    ),
     Match.when("fork", () =>
       Effect.gen(function* () {
         const forking = yield* Schema.decodeUnknownEffect(ForkSession)(yield* body);
@@ -781,10 +799,15 @@ const route = Effect.fnUntraced(function* (
           : yield* answeredAt("GET /api/sessions/:session/queue", chat.queued(sessionId));
       }),
     ),
-    Match.when("cancel", () => answered(chat.cancel(sessionId))),
+    Match.when("cancel", () =>
+      answeredAt("POST /api/sessions/:session/cancel", chat.cancel(sessionId)),
+    ),
     Match.when("subagents", () =>
       itemId === "status"
-        ? answered(chat.subagentStatuses(sessionId, undefined))
+        ? answeredAt(
+            "GET /api/sessions/:session/subagents/status",
+            chat.subagentStatuses(sessionId, undefined),
+          )
         : Effect.succeed(Response.json({ error: "not_found" }, { status: 404 })),
     ),
     Match.when("approvals", () =>

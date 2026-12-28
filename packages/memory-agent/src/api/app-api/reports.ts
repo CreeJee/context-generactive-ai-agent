@@ -77,15 +77,6 @@ const EvidenceUnavailable = appRefusal(503, ["evidence_unavailable"]);
 /** The settings could not be read or written. */
 const SettingsUnavailable = appRefusal(500, ["settings_unavailable"]);
 
-/** Every refusal of the group, for `appRefusalStatus`. */
-export const reportsRefusals = [
-  ...DeliveryFailed,
-  ...DiagnosisFailed,
-  UnknownSession,
-  EvidenceUnavailable,
-  SettingsUnavailable,
-];
-
 /**
  * The problem report page (`/api/reports/*`). Every answer is `no-store`. The page reads a refusal
  * by its status alone, so each status names one reason.

@@ -9,13 +9,12 @@ import {
   compactEffect,
   estimateConversation,
   estimateTokens,
-  lightweightToolResults,
-  lookupSources,
-  requestHistory,
+  previewedResults,
   type Budget,
   type CompactionSources,
   type ConversationMessage,
 } from "./compaction.ts";
+import { lookupSources, requestHistory } from "../testing/compaction.ts";
 
 const noLimit = 1_000_000;
 const unlimited: Budget = { leaveOutAt: noLimit, inputCeiling: noLimit };
@@ -610,7 +609,7 @@ describe("lightweight tool results", () => {
       stderrTruncated: false,
     });
     const messages = exchange("run_shell", "{}", output);
-    const provider = lightweightToolResults(messages, recorded);
+    const provider = previewedResults(recorded)(messages);
     expect(provider[1]?.content).toContain("status");
     expect(provider[1]?.content).toContain("failed");
     expect(provider[1]?.content).toContain("exitCode");
@@ -618,13 +617,13 @@ describe("lightweight tool results", () => {
     expect(provider[1]?.content).toContain("read_tool_result ID node-1");
     expect(JSON.stringify(provider).length).toBeLessThan(output.length / 2);
     expect(messages[1]?.content).toBe(output);
-    expect(lightweightToolResults(messages, () => null)[1]?.content).toBe(output);
+    expect(previewedResults(() => null)(messages)[1]?.content).toBe(output);
     const malformed = exchange(
       "run_shell",
       "{}",
       JSON.stringify({ error: "denied".repeat(1_000) }),
     );
-    expect(lightweightToolResults(malformed, recorded)[1]?.content).toBe(malformed[1]?.content);
+    expect(previewedResults(recorded)(malformed)[1]?.content).toBe(malformed[1]?.content);
   });
 
   it("sends a long recorded MCP result as its start, end and outline", () => {
@@ -634,7 +633,7 @@ describe("lightweight tool results", () => {
     );
     const original = ['<canvas id="3:0" name="Page">', ...tree, "</canvas>"].join("\n");
     const messages = exchange("mcp_Figma__get_metadata", "{}", original);
-    const sent = lightweightToolResults(messages, recorded)[1]?.content;
+    const sent = previewedResults(recorded)(messages)[1]?.content;
     expect(sent).toContain(
       "[mcp_Figma__get_metadata preview; full result: read_tool_result ID node-1, page by offset or search it.",
     );
@@ -643,9 +642,9 @@ describe("lightweight tool results", () => {
     expect(JSON.stringify(sent).length).toBeLessThan(original.length / 2);
     expect(messages[1]?.content).toBe(original);
     // Unrecorded, nothing could read the rest, so it goes whole; a short one always does.
-    expect(lightweightToolResults(messages, () => null)[1]?.content).toBe(original);
+    expect(previewedResults(() => null)(messages)[1]?.content).toBe(original);
     const short = exchange("mcp_Figma__get_metadata", "{}", tree.slice(0, 50).join("\n"));
-    expect(lightweightToolResults(short, recorded)[1]?.content).toBe(short[1]?.content);
+    expect(previewedResults(recorded)(short)[1]?.content).toBe(short[1]?.content);
   });
 
   it("shell preview avoids echoing the command while preserving original and diagnostics", () => {
@@ -663,7 +662,7 @@ describe("lightweight tool results", () => {
       stderrTruncated: false,
     });
     const messages = exchange("run_shell", JSON.stringify({ command }), original);
-    const sent = lightweightToolResults(messages, recorded);
+    const sent = previewedResults(recorded)(messages);
     expect(sent[1]?.content).toContain('"status":"succeeded"');
     expect(sent[1]?.content).toContain('"exitCode":0');
     expect(sent[1]?.content).toContain("read_tool_result ID node-1");
@@ -716,7 +715,7 @@ describe("lightweight tool results", () => {
   ])("$name keeps navigation and outcome while omitting bulk", ({ name, result, essential }) => {
     const original = JSON.stringify(result);
     const messages = exchange(name, "{}", original);
-    const sent = lightweightToolResults(messages, recorded);
+    const sent = previewedResults(recorded)(messages);
     expect(sent[1]?.content).toContain(essential);
     expect(sent[1]?.content).toContain("read_tool_result ID node-1");
     expect(JSON.stringify(sent).length).toBeLessThan(original.length / 2);
@@ -743,7 +742,7 @@ describe("lightweight tool results", () => {
   ])("$name program $result.status keeps its outcome and shortens logs and value", (program) => {
     const original = JSON.stringify(program.result);
     const messages = exchange(program.name, "{}", original);
-    const sent = lightweightToolResults(messages, recorded);
+    const sent = previewedResults(recorded)(messages);
     program.essential.forEach((text) => expect(sent[1]?.content).toContain(text));
     expect(sent[1]?.content).toContain("read_tool_result ID node-1");
     expect(JSON.stringify(sent).length).toBeLessThan(original.length / 2);
@@ -752,7 +751,7 @@ describe("lightweight tool results", () => {
 
   it("keeps a small returned value as JSON while shortening a program's logs", () => {
     const original = JSON.stringify({ status: "returned", value: { failing: 2 }, logs });
-    const sent = lightweightToolResults(exchange("run_skill", "{}", original), recorded);
+    const sent = previewedResults(recorded)(exchange("run_skill", "{}", original));
     expect(sent[1]?.content).toContain('"value":{"failing":2}');
     expect(sent[1]?.content?.length).toBeLessThan(original.length);
   });
@@ -768,7 +767,7 @@ describe("lightweight tool results", () => {
     });
     expect(original.length).toBeLessThan(4_000);
     const messages = exchange("list_files", "{}", original);
-    const result = lightweightToolResults(messages, recorded);
+    const result = previewedResults(recorded)(messages);
     expect(result[1]?.content).toContain('"snapshot":"fixed-snapshot"');
     expect(result[1]?.content).toContain('"nextOffset":40');
     expect(result[1]?.content).toContain("src/module-0.ts");

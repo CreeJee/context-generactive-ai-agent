@@ -60,14 +60,14 @@ export class CodeEngineFailed extends Schema.TaggedError<
 >()("CodeEngineFailed", {}) {}
 
 /** Runs one program. A worker runs one program and is then stopped. */
-export const Run = Rpc.make("Run", {
+const Run = Rpc.make("Run", {
   payload: Program,
   success: RunEvent,
   error: CodeEngineFailed,
   stream: true,
 });
 /** Answers the program's call `id`. */
-export const Reply = Rpc.make("Reply", {
+const Reply = Rpc.make("Reply", {
   payload: Schema.Struct({ id: Schema.Finite, reply: CallReply }),
 });
 

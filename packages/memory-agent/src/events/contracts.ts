@@ -64,14 +64,14 @@ export const AppChangedEvent = Schema.Union([
 export type AppChangedEvent = typeof AppChangedEvent.Type;
 
 /** The revision a stream starts after: the page reloads what it read before it. */
-export const AppReadyEvent = Schema.Struct({ revision: Revision });
-export type AppReadyEvent = typeof AppReadyEvent.Type;
+const AppReadyEvent = Schema.Struct({ revision: Revision });
+type AppReadyEvent = typeof AppReadyEvent.Type;
 
 /** Nothing changed for a while; keeps the connection open. */
-export const AppHeartbeatEvent = Schema.Struct({
+const AppHeartbeatEvent = Schema.Struct({
   at: Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))),
 });
-export type AppHeartbeatEvent = typeof AppHeartbeatEvent.Type;
+type AppHeartbeatEvent = typeof AppHeartbeatEvent.Type;
 
 /** One SSE event of an invalidation stream: `ready` first, then `changed` and `heartbeat`. */
 export const AppEventFrame = Schema.Union([

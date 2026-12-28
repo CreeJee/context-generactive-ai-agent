@@ -241,7 +241,7 @@ const failureMessages: Record<SubscriptionOAuthFailure, string> = {
   transport_unavailable: "The provider could not be reached.",
 };
 
-export const SubscriptionOAuthOperation = Schema.Literals([
+const SubscriptionOAuthOperation = Schema.Literals([
   "credential_store",
   "login_callback",
   "model_catalog",
@@ -250,7 +250,7 @@ export const SubscriptionOAuthOperation = Schema.Literals([
   "token_exchange",
   "token_refresh",
 ]);
-export type SubscriptionOAuthOperation = typeof SubscriptionOAuthOperation.Type;
+type SubscriptionOAuthOperation = typeof SubscriptionOAuthOperation.Type;
 
 /** A fixed explanation appended to the message; never provider text. */
 const SubscriptionOAuthDetail = Schema.Literals(["catalog_pagination_unbounded"]);

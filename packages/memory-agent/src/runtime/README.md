@@ -12,7 +12,7 @@
 - `tagOf` / `tagOfUnknown` / `reasonTagOf` / `failureNameOf` / `failureNameOfUnknown` / `causeTagsOf` — 실패의 `_tag`(와 `reason._tag`)를 읽는 유일한 지점. 실패의 이름은 태그에 태그 붙은 reason을 붙인 것임(예: `SqlError:LockTimeoutError`). `causeTagsOf`는 실패 자신의 reason 다음부터 `cause` 사슬을 따라 이름을 모으고, 태그 없는 cause에서 멈춤
 - `errorCodesOf` / `withErrorCodes` — 실패의 `cause` 사슬에서 시스템 오류 코드(`ECONNREFUSED`, `UND_ERR_CONNECT_TIMEOUT`처럼 대문자·숫자·`_`로만 된 `code`)를 바깥부터 모음(최대 8단계). 태그는 요청이 실패했다는 것만 말하고, 코드는 어떻게 실패했는지 말함. `withErrorCodes`는 이름 뒤에 `(코드 <- 코드)`를 붙임
 - `logFailure` / `fallbackLogged` / `ignoreLogged` / `logDefect` / `failureAnnotations` / `failureTags` — 예상 실패를 태그로만 로그하고 fallback하거나 무시하는 헬퍼, defect 기록, 실패를 로그 주석(`error`, `cause`)으로 바꾸는 함수, Cause를 태그 문자열로 요약하는 함수
-- `homeDirectory` / `temporaryDirectory` / `totalMemory` / `availableCores` / `hostPlatform` — node:os 정보를 `Effect.sync`로 감싼 값
+- `homeDirectory` / `temporaryDirectory` / `availableCores` / `hostPlatform` — node:os 정보를 `Effect.sync`로 감싼 값
 - `openInBrowser(url)` — 이 컴퓨터의 시스템 브라우저로 URL을 열고 기다리지 않음. macOS는 `open`, Linux는 `xdg-open`, Windows는 `rundll32 url.dll,FileProtocolHandler`임. Windows에서 `cmd /c start`를 쓰지 않는 까닭은 cmd가 URL을 `&`에서 잘라서인데, 로그인 URL에는 `&`가 여럿 있음. 실행 파일이 페이지를 열 때와 ACP 브리지가 로그인 페이지를 열 때 씀
 - `findExecutable` — PATH의 절대 경로 항목에서만 실행 파일을 찾음(Windows는 PATHEXT 포함). 결과는 Effect<string | null>
 - `helperEnvironment` — 앱이 띄우는 helper 프로그램용 최소 환경변수. 시스템 변수와 고정 검색 경로만 담고, `user`이면 Windows 사용자 폴더 변수를 더함

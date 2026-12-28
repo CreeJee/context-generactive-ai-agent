@@ -1,12 +1,12 @@
 import { Effect, Function as EffectFunction, Schema } from "effect";
 import {
   ReportBundle,
+  ReportDeliveryCommand,
   ReportDeliveryResult,
   ReportDeliveryStatus,
   ReportDiagnosis,
   ReportDiagnosisInput,
-} from "memory-agent/definitions";
-import { ReportDeliveryCommand } from "memory-agent/app-api";
+} from "memory-agent/app-api";
 import { appFetch } from "../shared/backend-restart";
 
 /** The draft the user reviewed and the evidence bundle they previewed with it. */

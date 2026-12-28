@@ -2,7 +2,7 @@
 
 세션과 프로젝트를 넘어 대화를 기억하고, 근거를 따라갈 수 있는 에이전트의 서버 로직입니다.
 Node 전용이며 `apps/agent`의 `.server` 모듈과 API 라우트에서만 가져다 씁니다.
-브라우저에서 필요한 도구 정의만 `memory-agent/definitions`로 따로 내보냅니다.
+브라우저에서 필요한 앱 API 계약만 `memory-agent/app-api`로 따로 내보냅니다.
 
 설계 배경과 확정한 결정은 [결정 기록](../../docs/decisions.md)에 있습니다.
 
@@ -127,7 +127,7 @@ MCP 도구는 실행 중에 생기므로 브라우저가 정의를 모릅니다.
 ## 실행 중 새로고침, 취소, 재시작
 
 - run은 HTTP 요청과 독립적으로 실행됩니다. run 이벤트는 run 로그(`workflow/durable-stream.ts`)에 먼저 쓰이고, 새로고침한 페이지는 `GET /api/sessions/:session/runs/:run/events`로 처음부터 다시 읽으며 따라갑니다. 모델을 다시 호출하지 않습니다.
-- `LiveRuns`가 세션마다 진행 중인 run 하나를 들고 있습니다. 같은 세션의 두 번째 run은 409이고, 취소(`AgentChat.cancel`)는 여기서 run을 찾아 취소 이유(`cancel_requested`)로 abort합니다. provider 어댑터가 abort 신호를 처리합니다.
+- `createLiveRuns`가 만드는 레지스트리가 세션마다 진행 중인 run 하나를 들고 있습니다. 같은 세션의 두 번째 run은 409이고, 취소(`AgentChat.cancel`)는 여기서 run을 찾아 취소 이유(`cancel_requested`)로 abort합니다. provider 어댑터가 abort 신호를 처리합니다.
 - `AgentChat.status`는 진행 중인 run과 마지막 run의 상태, 오류를 돌려줍니다(`SessionRunState`).
 - `ChatState`가 만들어질 때 `running`으로 남은 run은 `failed`/`server_restarted`로 바뀝니다. 다시 실행하지 않습니다.
 - 작성 중인 답변은 1초마다 스냅샷으로 저장하며, 취소하거나 실패하면 즉시 저장합니다.

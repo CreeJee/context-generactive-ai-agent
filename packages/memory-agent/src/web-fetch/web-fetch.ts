@@ -3,14 +3,14 @@ import { Duration } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 /** Longest response read into the converter; larger pages fail instead of being read. */
-export const maxResponseBytes = 5_000_000;
+const maxResponseBytes = 5_000_000;
 
 /** One page fetch stops after this long; the model sees a timeout failure, not a hang. */
-export const fetchTimeout = Duration.seconds(30);
+const fetchTimeout = Duration.seconds(30);
 
 const userAgent = "context-agent web-fetch";
 
-export const WebFetchFailureReason = Schema.Literals([
+const WebFetchFailureReason = Schema.Literals([
   "invalid_url",
   "private_address",
   "unavailable",
@@ -20,7 +20,7 @@ export const WebFetchFailureReason = Schema.Literals([
   "conversion_failed",
   "empty_content",
 ]);
-export type WebFetchFailureReason = typeof WebFetchFailureReason.Type;
+type WebFetchFailureReason = typeof WebFetchFailureReason.Type;
 
 const failureMessages: Record<WebFetchFailureReason, string> = {
   invalid_url: "The URL is not a valid http(s) URL.",

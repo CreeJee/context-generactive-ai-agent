@@ -53,10 +53,6 @@ export type TranscriptItem = Data.TaggedEnum<{
 export const TranscriptItem = Data.taggedEnum<TranscriptItem>();
 
 export type TranscriptStart = Data.TaggedEnum.Value<TranscriptItem, "session">;
-export type TranscriptMessage = Data.TaggedEnum.Value<TranscriptItem, "message">;
-export type TranscriptToolCall = Data.TaggedEnum.Value<TranscriptItem, "tool_call">;
-export type TranscriptToolResult = Data.TaggedEnum.Value<TranscriptItem, "tool_result">;
-export type TranscriptNoise = Data.TaggedEnum.Value<TranscriptItem, "ignored">;
 
 /**
  * Reads one JSONL line of a transcript. A line can hold several items (an assistant message with

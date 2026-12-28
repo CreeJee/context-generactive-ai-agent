@@ -43,7 +43,7 @@ What would unblock a future V1 (user decision, not done here):
 
 ## V1 — app-code run (2026-10-12): one request, HTTP 200
 
-The user approved V1, including the risk that a token refresh could disturb the current login. Only app code touched the DB and credential: [`eval/anthropic-usage-probe.ts`](../packages/memory-agent/eval/anthropic-usage-probe.ts) calling [`anthropicSubscriptionUsageProbe`](../packages/memory-agent/src/oauth/subscription-usage-probe.ts). No secret, email, token or response value was printed or recorded.
+The user approved V1, including the risk that a token refresh could disturb the current login. Only app code touched the DB and credential: a one-off script, since deleted (git history keeps it). No secret, email, token or response value was printed or recorded.
 
 - **DB access:** `Database.layer` cannot open read-only (every open sets WAL and runs `migrateDatabase`, which starts `BEGIN IMMEDIATE` and `CREATE TABLE IF NOT EXISTS effect_sql_migrations`). The probe therefore uses the app's existing read-only path from `eval/live-delegation.ts`: `new DatabaseSync(~/.context-generactive-agent/agent.db, { readOnly: true })` + `listOAuthProfiles({ provider: "anthropic" })`. No migration and no DB write.
 - **Account attribution:** exactly one Anthropic profile, so the probe proceeded: profile ID `legacy-anthropic`, label "Claude (이전 계정)", `selected: true`. Its credential was read from that profile's keychain slot via `createKeychainProfileCredentialStore`.
@@ -63,7 +63,7 @@ What this shows and does not show:
 
 ## M5 adoption (2026-10-12)
 
-The user decided to show Anthropic quota from this route despite the credential-use terms finding above. [`SubscriptionQuota`](../packages/memory-agent/src/oauth/subscription-quota.ts) reads it through `anthropicSubscriptionUsage` in [subscription-usage-probe.ts](../packages/memory-agent/src/oauth/subscription-usage-probe.ts):
+The user decided to show Anthropic quota from this route despite the credential-use terms finding above. [`SubscriptionQuota`](../packages/memory-agent/src/oauth/subscription-quota.ts) reads it through `anthropicSubscriptionUsage` in [subscription-usage.ts](../packages/memory-agent/src/oauth/subscription-usage.ts):
 
 - **Windows:** only `five_hour` (18 000 s) and `seven_day` (604 800 s), each only when `utilization` is a number. `usedPercent` is that `utilization`; `resetsAt` is `resets_at`. Code-named and dollar fields are ignored.
 - **No refresh:** the lookup reads each profile's stored access token and never refreshes it. An expired token fails the lookup without a request, so it never races the model path's refresh of a rotating refresh token.

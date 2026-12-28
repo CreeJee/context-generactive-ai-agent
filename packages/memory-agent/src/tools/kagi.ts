@@ -5,8 +5,6 @@ import { HashSet, Context, Effect, Iterable, Layer, Option, Schema } from "effec
 import { Kagi, maxExtractUrls } from "../kagi/kagi.ts";
 import { runTool, type RunTool } from "./run-tool.ts";
 
-export const kagiToolNames = ["kagi_search", "kagi_extract"] as const;
-
 /** Longest page Markdown handed to the model; the rest is cut and marked. */
 export const maxPageCharacters = 40_000;
 

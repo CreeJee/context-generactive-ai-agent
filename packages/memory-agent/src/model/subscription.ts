@@ -192,11 +192,11 @@ const anthropicThinking = (model: string) =>
       : undefined;
 
 /** How long the provider keeps the request prefix cached, and the cache key. */
-export const PromptCache = Schema.Struct({
+const PromptCache = Schema.Struct({
   retention: Schema.Literals(["none", "short", "long"]),
   key: Schema.optionalKey(Schema.String),
 });
-export type PromptCache = typeof PromptCache.Type;
+type PromptCache = typeof PromptCache.Type;
 
 /** The Anthropic marker for each prompt cache retention. */
 const anthropicCacheControl = {

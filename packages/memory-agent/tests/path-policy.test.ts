@@ -7,7 +7,6 @@ import {
   folderMentions,
   isPlainPath,
   mapUserFolderMentions,
-  replaceFolderMentions,
   resolveOutsideToolPath,
   resolveRootPath,
   resolveWorkingDirectory,
@@ -220,18 +219,10 @@ describe("saved programs", () => {
     }).pipe(withTestPlatform),
   );
 
-  it.live("write the folders they find as another folder, leaving longer names alone", () =>
-    Effect.gen(function* () {
-      const { user, card, cardRun } = yield* layout();
-      const script = `cd "${user}/src" && cp ${user}-old/a ${user}`;
-      expect(replaceFolderMentions(script, yield* folderMentions(cardRun, script), card)).toBe(
-        `cd "${card}/src" && cp ${user}-old/a ${card}`,
-      );
-      expect(isPlainPath(card)).toBe(true);
-      expect(isPlainPath("/Users/me/My Projects/app")).toBe(false);
-      expect(isPlainPath("/Users/me/작업/app")).toBe(true);
-    }).pipe(withTestPlatform),
-  );
+  it("call a path plain when a script can write it without quotes", () => {
+    expect(isPlainPath("/Users/me/작업/app")).toBe(true);
+    expect(isPlainPath("/Users/me/My Projects/app")).toBe(false);
+  });
 
   it.live("in a card, keep the user's folder only for paths the card's copy does not have", () =>
     Effect.gen(function* () {

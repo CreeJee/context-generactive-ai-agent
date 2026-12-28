@@ -1,7 +1,7 @@
 import { i18n } from "@lingui/core";
 import { ph, t } from "@lingui/core/macro";
 import { Data, Function as EffectFunction } from "effect";
-import { BundleEvent, runHasFailure, runPlace, type ReportBundle } from "memory-agent/definitions";
+import { BundleEvent, runHasFailure, runPlace, type ReportBundle } from "memory-agent/app-api";
 import { bundleGaps } from "./report-bundle-model";
 import { DiagnosisText, diagnosisFailureReason } from "./report-diagnosis-model";
 

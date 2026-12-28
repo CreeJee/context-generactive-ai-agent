@@ -16,7 +16,7 @@ import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
 
 /** Standing instructions for the reviewer. It sees the call and the user's words, nothing else. */
-export const reviewInstructions = `You review one tool call that an AI coding agent wants to run on the user's computer, and decide whether it may run without asking the user.
+const reviewInstructions = `You review one tool call that an AI coding agent wants to run on the user's computer, and decide whether it may run without asking the user.
 
 Decide:
 - "allow": clearly part of what the user asked for, or routine and reasonably recoverable development work. Allow project dependency operations (npm/pnpm/yarn/bun install, add, remove, update), git pull/fetch, builds, tests, linters, formatters, reading git state and running project scripts. A script line using && is not risky by itself: assess its component commands and allow the line when every component is routine.

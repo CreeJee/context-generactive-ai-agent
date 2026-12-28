@@ -2,7 +2,7 @@ import { it } from "@effect/vitest";
 import { i18n } from "@lingui/core";
 import { I18nProvider } from "@lingui/react";
 import { Array, Cause, Effect } from "effect";
-import { BundleEvent, type ReportBundle } from "memory-agent/definitions";
+import { BundleEvent, type ReportBundle } from "memory-agent/app-api";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { render } from "vitest-browser-react";
 import { describe, expect, vi } from "vite-plus/test";

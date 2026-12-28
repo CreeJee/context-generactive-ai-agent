@@ -34,11 +34,11 @@ import {
 const skillDocument = "SKILL.md";
 
 /** A skill a run can use: one the app keeps, or one in a skill folder. */
-export type FoundSkill = Data.TaggedEnum<{
+type FoundSkill = Data.TaggedEnum<{
   stored: { readonly skill: Skill; readonly stored: StoredSkill };
   folder: { readonly skill: Skill };
 }>;
-export const FoundSkill = Data.taggedEnum<FoundSkill>();
+const FoundSkill = Data.taggedEnum<FoundSkill>();
 
 /** Names of skills a conversation's editor turned off, as `sessions.disabled_skills` keeps them. */
 const SkillNames = Schema.fromJsonString(Schema.Array(Schema.String));

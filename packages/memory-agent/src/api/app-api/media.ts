@@ -38,6 +38,3 @@ export const RouteUnavailable = appRefusal(422, ["image_route_unavailable"]);
 
 /** The image provider failed the run. */
 export const ExecutionFailed = appRefusal(502, ["image_execution_failed"]);
-
-/** Every refusal of the group, for `appRefusalStatus`. */
-export const mediaRefusals = [ApprovalRequired, RouteUnavailable, ExecutionFailed];

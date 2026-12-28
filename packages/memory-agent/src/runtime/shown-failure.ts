@@ -149,7 +149,7 @@ export const cutFromOutside = (code: string | undefined) =>
  * What people read for each external agent failure; the detail adds the agent's own text.
  * Resolved when the module loads: the app's pages render it as plain text.
  */
-export const externalAgentFailureText = {
+const externalAgentFailureText = {
   missing_env: i18n._(msg`외부 에이전트 설정이 쓰는 환경 변수가 없습니다.`),
   spawn_failed: i18n._(msg`외부 에이전트를 시작하지 못했습니다.`),
   initialize_timed_out: i18n._(msg`외부 에이전트가 제시간에 연결에 답하지 않았습니다.`),

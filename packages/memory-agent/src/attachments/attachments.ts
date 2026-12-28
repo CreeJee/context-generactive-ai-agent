@@ -65,7 +65,7 @@ export function sniffImageType(bytes: Uint8Array): AttachmentMimeType | null {
 }
 
 /** Attachment ids are sha256 hex digests; anything else never touches the filesystem. */
-export const isAttachmentId = (id: string) => /^[0-9a-f]{64}$/.test(id);
+const isAttachmentId = (id: string) => /^[0-9a-f]{64}$/.test(id);
 
 /**
  * Longest side of the copy of an image sent to the model. The API scales larger images down to

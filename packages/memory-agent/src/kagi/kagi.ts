@@ -13,7 +13,7 @@ const stringifyJson = EffectFunction.flow(
 );
 
 /** The server the Kagi TypeScript SDK targets (`servers.ts`). */
-export const kagiBaseUrl = "https://kagi.com/api/v1";
+const kagiBaseUrl = "https://kagi.com/api/v1";
 
 /** Extract takes at most this many URLs per request (Kagi API docs). */
 export const maxExtractUrls = 10;
@@ -27,7 +27,7 @@ export class KagiKeyMissing extends Schema.TaggedError<
  * Why a Kagi request did not produce a result. No request is retried: the model gets the reason
  * and decides whether to call again (R19).
  */
-export const KagiFailureReason = Schema.Literals([
+const KagiFailureReason = Schema.Literals([
   "not_enabled",
   "invalid_request",
   "unauthorized",
@@ -37,7 +37,7 @@ export const KagiFailureReason = Schema.Literals([
   "unavailable",
   "invalid_response",
 ]);
-export type KagiFailureReason = typeof KagiFailureReason.Type;
+type KagiFailureReason = typeof KagiFailureReason.Type;
 
 const failureMessages: Record<KagiFailureReason, string> = {
   not_enabled: "Kagi is turned off or has no API key. The user has to enable it in settings.",
@@ -82,7 +82,6 @@ const SearchResult = Schema.Struct({
   snippet: Schema.optional(Schema.NullOr(Schema.String)),
   time: Schema.optional(Schema.NullOr(Schema.String)),
 });
-export type KagiSearchResult = typeof SearchResult.Type;
 
 const SearchResponse = Schema.Struct({
   data: Schema.optional(
@@ -110,7 +109,6 @@ const ExtractResponse = Schema.Struct({
   ),
   errors: Schema.optional(Schema.Array(ErrorDetail)),
 });
-export type KagiExtractResponse = typeof ExtractResponse.Type;
 
 export interface KagiSearchInput {
   readonly query: string;

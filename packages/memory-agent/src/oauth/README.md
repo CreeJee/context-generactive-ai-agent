@@ -33,7 +33,7 @@ memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogi
 - `prepareAnthropicSubscriptionBody({ serializedBody, sessionId })` — Anthropic 요청 본문에 Claude Code billing/identity system 블록과 metadata.user_id를 넣고 필요한 beta 목록을 반환한다
 - `SubscriptionQuota`, `SubscriptionUsage` (Context.Service), `SubscriptionQuotaError`, 스키마 `SubscriptionQuotaReport`/`SubscriptionQuotaStatus`/`SubscriptionQuotaWindow`/`SubscriptionAccountQuota`/`SubscriptionQuotaUnavailableReason` — 구독 쿼터 조회 서비스와 보고 스키마. 서비스는 `subscription-quota.ts`, 스키마는 `contracts.ts`에 있고 `subscription-quota.ts`가 다시 내보낸다
 - `contracts.ts` — `/api/accounts`·`/api/accounts/quota`가 브라우저로 보내는 Schema(`OAuthProfile`, `AccountLoginState` 타입, `SubscriptionAccountsView`, 쿼터 스키마). 서버 코드를 import하지 않아 브라우저 번들이 쓴다
-- `anthropicSubscriptionUsage`, `anthropicSubscriptionUsageProbe`, `openAiSubscriptionUsage`, `SubscriptionUsageClient`, `SubscriptionUsageProbe`, `SubscriptionUsageWindow` — 프로바이더별 사용량 조회(`subscription-usage-probe.ts`). 요청은 계정 클라이언트의 `subscriptionUsage`로 보내서, 만료가 가까운 토큰은 그 계정의 모델 요청과 같은 갱신 lock 아래에서 먼저 갱신한다
+- `anthropicSubscriptionUsage`, `openAiSubscriptionUsage`, `SubscriptionUsageClient`, `SubscriptionUsageWindow` — 프로바이더별 사용량 조회(`subscription-usage.ts`). 요청은 계정 클라이언트의 `subscriptionUsage`로 보내서, 만료가 가까운 토큰은 그 계정의 모델 요청과 같은 갱신 lock 아래에서 먼저 갱신한다
 - `parseWindowsProxy`, `classifyWindowsProxyOutput`, `windowsTokenProxy`, `fetchOpenAiTokenViaSystemProxy` — Windows 시스템 프록시를 해석하고 그 프록시로 OpenAI 토큰을 요청한다(`windows-token-proxy.ts`)
 - 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다
 - 하위 디렉터리 없음
@@ -67,7 +67,7 @@ memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogi
 
 - SQLite: `oauth_profiles`를 읽고 쓴다. `oauth_legacy_removed`를 읽는다. 쓰기는 `sql.withTransaction` 안에서 한다.
 - OS keychain: `OAuthKeychain` store와 `profileStore(id)`로 자격 증명을 읽고 쓰고 지운다. 큰 비밀번호는 `{account}:{generation}:{index}` 계정에 조각으로 나눠 쓰고 지운다.
-- 네트워크: `providerProtocols`의 OAuth token 엔드포인트, 모델 URL(SSE), 카탈로그 URL, 구독 사용량 URL(`anthropicUsageUrl`, `openAiUsageUrl`)을 호출한다.
+- 네트워크: `providerProtocols`의 OAuth token 엔드포인트, 모델 URL(SSE), 카탈로그 URL, 구독 사용량 URL(`usageUrl`)을 호출한다.
 - OAuth 로그인의 로컬 콜백 수신: `callbackPath`/`callbackPort`로 콜백을 받는다(openai 1455, anthropic 동적).
 - 자식 프로세스: `ChildProcessSpawner`로 Windows 시스템 프록시를 조회하고(`windowsTokenProxy`), 그 프록시로 OpenAI 토큰을 요청한다(`fetchOpenAiTokenViaSystemProxy`).
 - 분리된 fiber: 로그인 완료와 계정 게시를 `Effect.forkDetach`로 백그라운드에서 실행한다.

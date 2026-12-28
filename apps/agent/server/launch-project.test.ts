@@ -7,7 +7,7 @@ import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { NetAddress } from "effect/net";
 import { homeDirectory } from "memory-agent/host-system";
 import { describe, expect } from "vite-plus/test";
-import { isThisApp, launchFolder, openProject } from "./launch-project";
+import { isThisApp, launchFolder, openProject, runLaunchRequest } from "./launch-project";
 
 const withPlatform = Effect.fn("LaunchProjectTest.platform")(function* <A, E, R>(
   test: Effect.Effect<A, E, R>,
@@ -115,17 +115,19 @@ describe("opening the folder on the app", () => {
 
       expect(yield* sdkCall(() => isThisApp(baseUrl))).toBe(true);
       expect(yield* sdkCall(() => isThisApp("http://127.0.0.1:1"))).toBe(false);
-      expect(yield* sdkCall(() => openProject(baseUrl, "/work/new"))).toEqual({
+      expect(yield* sdkCall(() => runLaunchRequest(openProject(baseUrl, "/work/new")))).toEqual({
         kind: "opened",
         projectId: "p-2",
         added: true,
       });
-      expect(yield* sdkCall(() => openProject(baseUrl, "/work/known"))).toEqual({
+      expect(yield* sdkCall(() => runLaunchRequest(openProject(baseUrl, "/work/known")))).toEqual({
         kind: "opened",
         projectId: "p-1",
         added: false,
       });
-      expect(yield* sdkCall(() => openProject(baseUrl, "/storage/inside"))).toEqual({
+      expect(
+        yield* sdkCall(() => runLaunchRequest(openProject(baseUrl, "/storage/inside"))),
+      ).toEqual({
         kind: "rejected",
         reason: "overlaps_storage",
       });

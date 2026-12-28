@@ -17,9 +17,6 @@ import { AppRequestFailed, AppRequestReason, type AppApi } from "./app-api.ts";
  * by hand (`vp run dev`), and the bridge keeps refusing with `app_start_failed` until it answers.
  */
 
-/** Why a folder must not be started or registered automatically. */
-export type LaunchRefusal = "filesystem_root" | "home" | "executable_folder";
-
 /** Native host boundary: the folder of the executable only the packaged app has. */
 const executableFolder = (): string | null => (isSea() ? path.dirname(process.execPath) : null);
 

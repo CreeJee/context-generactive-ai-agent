@@ -219,7 +219,7 @@ const PathArguments = Schema.fromJsonString(
 const decodePathArguments = Schema.decodeUnknownOption(PathArguments);
 
 /** A short detail for the title: the path, command, script's first line, query or task. */
-export function toolDetail(argumentsJson: string): string | null {
+function toolDetail(argumentsJson: string): string | null {
   return Option.match(decodePathArguments(argumentsJson), {
     onNone: () => null,
     onSome: (args) => {

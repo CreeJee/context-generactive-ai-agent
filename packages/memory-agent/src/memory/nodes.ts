@@ -171,7 +171,7 @@ export const nodeOfRow = (row: typeof NodeRow.Type): Node => ({
   createdAt: row.created_at,
 });
 
-export const EdgeRow = Schema.Struct({
+const EdgeRow = Schema.Struct({
   from_id: Schema.String,
   to_id: Schema.String,
   kind: EdgeKind,

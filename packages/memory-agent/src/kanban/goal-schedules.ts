@@ -17,7 +17,7 @@ import {
   ProtectedBranches,
 } from "./contracts.ts";
 
-export { GoalMergeState, ProtectedBranches };
+export { GoalMergeState };
 
 /**
  * What the project scheduler stores about kanban Goals (docs/kanban-orchestration.md "프로젝트

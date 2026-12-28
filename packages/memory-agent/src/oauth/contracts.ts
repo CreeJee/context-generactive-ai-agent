@@ -71,13 +71,13 @@ export const SubscriptionQuotaStatus = JsonTaggedUnion({
 });
 export type SubscriptionQuotaStatus = typeof SubscriptionQuotaStatus.Type;
 
-export const SubscriptionAccountQuota = Schema.Struct({
+const SubscriptionAccountQuota = Schema.Struct({
   accountId: Schema.String,
   label: Schema.String,
   selected: Schema.Boolean,
   quota: SubscriptionQuotaStatus,
 });
-export type SubscriptionAccountQuota = typeof SubscriptionAccountQuota.Type;
+type SubscriptionAccountQuota = typeof SubscriptionAccountQuota.Type;
 
 export const SubscriptionQuotaReport = Schema.Struct({
   provider: SubscriptionAccountProvider,

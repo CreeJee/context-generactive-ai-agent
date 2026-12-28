@@ -60,7 +60,7 @@ import {
 } from "./config.ts";
 
 /** After this many failed connection attempts in a row, reconnecting waits for the user (R17). */
-export const maxConsecutiveFailures = 2;
+const maxConsecutiveFailures = 2;
 
 /** The agent process started but did not answer `initialize` in time. */
 export class ExternalAgentInitializeTimedOut extends Schema.TaggedError<

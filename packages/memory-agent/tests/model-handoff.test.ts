@@ -10,7 +10,7 @@ import {
   modelHandoffHistoryEffect,
   ModelHandoffReason,
 } from "../src/agent/model-handoff.ts";
-import { lookupSources } from "../src/agent/compaction.ts";
+import { lookupSources } from "../src/testing/compaction.ts";
 import { type ChatMetadata, ChatMetadataFailed } from "../src/chat-store/metadata.ts";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
 

@@ -2,28 +2,16 @@
 
 ## Overview
 
-`packages/memory-agent/src` 최상위는 memory-agent 패키지의 공개 진입점이다. `index.ts`는 하위 디렉터리의 서비스·스키마·오류·타입을 다시 내보내는 barrel이다. `layers.ts`의 `memoryAgentLayer`는 composition root로, 저장 디렉터리 하나 위에 모든 memory-agent 서비스(DB, 설정, 프로바이더, 칸반, 메모리, 도구, 채팅 등)를 계층별로 조립한다. `json.ts`, `optional-property.ts`, `truthy.ts`는 패키지 전체가 쓰는 작은 순수 헬퍼다.
+`packages/memory-agent/src` 최상위는 memory-agent 패키지의 공개 진입점이다. `index.ts`는 앱(`apps/agent`)이 가져다 쓰는 것만 다시 내보낸다. 패키지 안의 코드와 테스트는 정의한 파일에서 바로 가져온다. 쓰는 곳이 없는 export는 `vp run knip:check`가 실패로 알린다. `layers.ts`의 `memoryAgentLayer`는 composition root로, 저장 디렉터리 하나 위에 모든 memory-agent 서비스(DB, 설정, 프로바이더, 칸반, 메모리, 도구, 채팅 등)를 계층별로 조립한다. `json.ts`, `optional-property.ts`, `truthy.ts`는 패키지 전체가 쓰는 작은 순수 헬퍼다.
 
 ## Interface
 
 - `i18n` (`i18n.ts`, `memory-agent/i18n`로 내보냄) — 서버가 보이는 문구를 푸는 Lingui 인스턴스. 서버 코드는 빌드 없이 돌므로 문구를 `@lingui/core/runtime-macro`의 `msg`로 쓰고 `i18n._(…)`로 푼다. 설명자가 한국어 원문을 담아 카탈로그를 싣지 않고, 보일 때 메시지를 컴파일한다. `locales/ko.po`는 `lingui extract`(설정 `../lingui.config.ts`)가 만들고 `lint/wording`이 검사한다
 - `memoryAgentLayer` — `EffectFunction.dual`이며 `(storageRoot)`, `(storageRoot, options)`, `(options)(storageRoot)` 형태를 받는다. 첫 인자가 문자열(`Schema.is(Schema.String)`)이면 data-first로 판별한다. 저장 디렉터리 하나 위에 모든 memory-agent 서비스를 조립하는 composition root다
 - `MemoryAgentLayerOptions` — `memoryAgentLayer`의 선택 옵션이다. 테스트가 바꿔 끼우는 레이어(키체인, 임베더, provider 등)와, 자동 해석·요약·비밀 정리를 끄거나 폴더 위치를 바꾸는 값이 있다
-- `JsonValue` — 손실 없이 JSON으로 표현되는 값 타입이자 `Schema.Codec<JsonValue>`이다(`json.ts`). `Schema.suspend` 재귀 Union으로 String, Finite, Boolean, Null, Array, Record를 받는다. `index.ts`는 이를 `JsonValue`와 타입 별칭 `Json`으로 다시 내보낸다
+- `JsonValue` — 손실 없이 JSON으로 표현되는 값 타입이자 `Schema.Codec<JsonValue>`이다(`json.ts`). `Schema.suspend` 재귀 Union으로 String, Finite, Boolean, Null, Array, Record를 받는다
 - `optionalProperty` — `EffectFunction.dual(2)`이며 `(key, value)`와 `(value)(key)`를 지원한다. value가 `undefined`가 아니면 `{ [key]: value }`를, `undefined`면 `{}`를 돌려준다(`optional-property.ts`)
 - `isTruthy` — JavaScript truthiness를 그대로 쓰면서 `Exclude<NonNullable<T>, false | 0 | 0n | "">`로 좁히는 타입 가드다(`truthy.ts`)
-- `AgentChat` / `QueueRequest` / `attachmentInstructions` / `memoryInstructions` / `workspaceInstructions` — `agent/chat.ts`에서 다시 내보낸다
-- `ChatApiHandlers` — `api/chat-api-live.ts`의 HTTP API 핸들러를 다시 내보낸다
-- `createLiveRuns` / `LiveRun` / `LiveRuns`, `contextUsageEvent` / `serverRestartedCode` / `CancelResult` / `CompactResult` / `ContextView` / `SessionRunState` — `agent/live-runs.ts`와 `agent/run-state.ts`에서 다시 내보낸다
-- `ChatState`, `StoredMessage`(type) — chat-state, chat-store 스키마
-- `ProjectImprovement`, `ImprovementItem` / `ImprovementReport` / `ImprovementScan`(type) — improve 디렉터리에서 다시 내보낸다
-- `OpenAICompatibleSettings` / `OpenAICompatibleFailed` / `makeOpenAICompatibleSettings` 등과 `OpenAICompatibleConfiguration` / `OpenAICompatibleStatus` / `CompatibleAccountsView` / `CompatibleAccountStatus` / `CompatibleConnectionInput` / `CompatibleModelInput` — OpenAI 호환 provider 설정과 그 스키마다
-- `OAuthProfiles` / `OAuthProfileRejected` / `OAuthProfileStoreFailed` / `createProfileCredentialStore`, `OAuthAccountLogins` / `createOAuthAccountLoginManager` / `AccountLoginState`, `SubscriptionOAuthError` / `OAuthKeychain`, `SubscriptionQuota` / `SubscriptionUsage` / `SubscriptionQuotaReport` 등 — oauth 디렉터리에서 다시 내보낸다
-- `ReportDiagnoser` / `ReportDiagnosisError`, `ReportDelivery` / `ReportDeliveryError` / `maxEvidenceBytes` / `maxReportBytes`, `bundleLimits` / `collectReportBundle` / `ReportBundle`, delivery·diagnosis 계약 스키마 — report 디렉터리에서 다시 내보낸다
-- `logDefect` / `logFailure` — `runtime/logged-failures.ts`에서 다시 내보낸다
-- `StorageRoot` / `defaultStorageRoot`, `GlobalConfig` / `GlobalConfigFailed` / `Settings` / `SummaryStartPercent` / `EmbeddingChoice` / `GpuCheck` / `CrossProviderMediaConsentSettings`, `ImageGenerationSettings`, `SecretStore` / `SecretStoreFailed` / `keychainService` — config 디렉터리에서 다시 내보낸다
-- `Kagi` / `KagiFailed` / `KagiKeyMissing` / `kagiBaseUrl` / `maxExtractUrls`, `attachmentIdOf` / `attachmentUrl` — kagi와 attachments URL 규약에서 다시 내보낸다
-- `ProviderId` / `ModelSelection` / `ProviderModel` / `providerConnection` / `ProviderUnavailable` / `AuthConnectionState` 등 provider 계약, `ActiveProvider`, `ProviderRegistry` / `providerRegistryFrom`, `ImageGeneration`과 그 오류 — providers 디렉터리에서 다시 내보낸다
 - 하위 디렉터리:
   - [`acp`](./acp/README.md) — 에디터용 ACP 에이전트 브리지
   - [`agent`](./agent/README.md) — 대화 에이전트 핵심 계층(`AgentChat`)

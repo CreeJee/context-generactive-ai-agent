@@ -95,5 +95,3 @@ export const createLiveRuns = Effect.gen(function* () {
     }),
   };
 });
-
-export type LiveRuns = Effect.Success<typeof createLiveRuns>;

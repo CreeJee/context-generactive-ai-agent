@@ -123,7 +123,7 @@ export const BundleRun = Schema.Struct({
 });
 export type BundleRun = typeof BundleRun.Type;
 
-export const BundleIntegration = Schema.Struct({
+const BundleIntegration = Schema.Struct({
   kind: Schema.Literals(["mcp", "agent"]),
   name: Schema.String,
   scope: Schema.String,
@@ -132,7 +132,7 @@ export const BundleIntegration = Schema.Struct({
   code: Schema.NullOr(Schema.String),
 });
 
-export const BundleBoard = Schema.Struct({
+const BundleBoard = Schema.Struct({
   ref: Schema.String,
   status: Schema.String,
   /** The board loop's `LoopHealth` tag, with its retry count or error tag. */
@@ -147,7 +147,7 @@ export const BundleBoard = Schema.Struct({
   ),
 });
 
-export const BundleDefect = Schema.Struct({
+const BundleDefect = Schema.Struct({
   tag: Schema.String,
   location: Schema.String,
   count: Schema.Int,

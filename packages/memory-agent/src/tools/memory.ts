@@ -18,13 +18,6 @@ import { MemorySearch, type RecallProject } from "../memory/search.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { runTool } from "./run-tool.ts";
 
-export const memoryToolNames = [
-  "find_memory",
-  "read_evidence",
-  "read_tool_result",
-  "trace_evidence",
-] as const;
-
 const findMemoryInput = Schema.Struct({
   query: Schema.String.annotate({
     description:
@@ -191,7 +184,6 @@ const memoryReads = (projectId: string, scope: MemoryToolScope, linked: LinkedSe
   const crossProject = scope._tag === "AllowedProjects";
   const others = scope._tag === "AllowedProjects" ? scope.others : [];
   return {
-    scope,
     findMemory: ({
       query,
       scope: searched,
@@ -226,34 +218,11 @@ const providedBy =
   (input: I) =>
     Effect.provideContext(call(input), context);
 
-const readRunTools = (
-  calls: ReturnType<typeof memoryReads>,
-  provided: ReturnType<typeof providedBy>,
-) => [
-  calls.scope._tag === "AllowedProjects"
-    ? runTool({ ...findMemoryAcross(calls.scope.others), handler: provided(calls.findMemory) })
-    : runTool({ ...findMemory, handler: provided(calls.findMemory) }),
-  runTool({ ...readEvidence, handler: provided(calls.readEvidence) }),
-  runTool({ ...traceEvidence, handler: provided(calls.traceEvidence) }),
-];
-
-/** The read-only memory tools, with no conversation bound. The calls run on the loop's fiber. */
-export const memoryReadRunTools = ({
-  env,
-  projectId,
-  scope,
-}: {
-  readonly env: MemoryToolEnvironment;
-  readonly projectId: string;
-  readonly scope: MemoryToolScope;
-}) =>
-  readRunTools(memoryReads(projectId, scope, noLinkedSessions), providedBy(memoryServices(env)));
-
 /**
  * The memory tools of one chat run, which also read the conversation's saved tool results. The
  * calls run on the loop's fiber, so their spans nest under the run.
  */
-const memoryRunTools = ({
+export const memoryRunTools = ({
   env,
   binding,
   scope,
@@ -265,6 +234,7 @@ const memoryRunTools = ({
   readonly linked?: LinkedSessionIds;
 }) => {
   const provided = providedBy(memoryServices(env));
+  const reads = memoryReads(binding.projectId, scope, linked);
   const readToolResultPage = ({ id, offset, search }: typeof readToolResultInput.Type) =>
     Effect.gen(function* () {
       const nodes = yield* Nodes;
@@ -275,7 +245,11 @@ const memoryRunTools = ({
       return page ?? notFound(id);
     });
   return [
-    ...readRunTools(memoryReads(binding.projectId, scope, linked), provided),
+    scope._tag === "AllowedProjects"
+      ? runTool({ ...findMemoryAcross(scope.others), handler: provided(reads.findMemory) })
+      : runTool({ ...findMemory, handler: provided(reads.findMemory) }),
+    runTool({ ...readEvidence, handler: provided(reads.readEvidence) }),
+    runTool({ ...traceEvidence, handler: provided(reads.traceEvidence) }),
     runTool({ ...readToolResult, handler: provided(readToolResultPage) }),
   ];
 };

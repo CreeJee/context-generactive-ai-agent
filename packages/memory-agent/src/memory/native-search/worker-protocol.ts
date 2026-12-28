@@ -192,8 +192,8 @@ export const OwnerReady = Schema.Struct({
 export type OwnerReady = typeof OwnerReady.Type;
 
 /** Waits for the owner's setup; its failure is the reason the owner could not start. */
-export const Open = Rpc.make("Open", { success: OwnerReady, error: NativeOwnerFailed });
-export const Execute = Rpc.make("Execute", {
+const Open = Rpc.make("Open", { success: OwnerReady, error: NativeOwnerFailed });
+const Execute = Rpc.make("Execute", {
   payload: OwnerCommand,
   success: OwnerReply,
   error: NativeOwnerFailed,

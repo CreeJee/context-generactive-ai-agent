@@ -2,7 +2,7 @@ import { NodeServices, NodeWorker, NodeWorkerRunner } from "@effect/platform-nod
 import { Cause, Context, Effect, FileSystem, Layer, MutableRef, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcServer } from "effect/rpc";
 import { Worker, isMainThread } from "node:worker_threads";
-import { createReadFixture } from "../../src/memory/native-search/read-fixture.ts";
+import { createReadFixture } from "../../src/testing/native-read-fixture.ts";
 import { runNativeEffect } from "../../src/runtime/native-effect.ts";
 import { initializeNodeSqlite } from "../../src/runtime/node-sqlite-bridge.ts";
 import { requireRuntime } from "../../src/runtime/resources.ts";

@@ -111,7 +111,7 @@ export interface CardAttempt extends CardAttemptKey {
  * 사람에게 묻지 않고 이어 간다"). Not a count: only whether the attempt was delivered before and
  * whether that delivery left a run of its agent.
  */
-export type CardDelivery = Data.TaggedEnum<{
+type CardDelivery = Data.TaggedEnum<{
   /** The attempt's first delivery. */
   First: {};
   /** A delivery after the first one was cut off, or after a delivery again that left a run. */
@@ -119,7 +119,7 @@ export type CardDelivery = Data.TaggedEnum<{
   /** A delivery again was cut off before it left a run of its agent: it got nowhere. */
   Stalled: {};
 }>;
-export const CardDelivery = Data.taggedEnum<CardDelivery>();
+const CardDelivery = Data.taggedEnum<CardDelivery>();
 
 /** Where a card stands on its failure ladder and how its agent conversation is named. */
 export interface CardLadder {

@@ -80,12 +80,12 @@ export type AgentRole = typeof AgentRole.Type;
 export const ModelRole = Schema.Literals([...AgentRole.literals, "improvement", "skillRouter"]);
 export type ModelRole = typeof ModelRole.Type;
 
-export const ModelCapabilities = Schema.Struct({
+const ModelCapabilities = Schema.Struct({
   inputModalities: Schema.Array(Schema.Literals(["text", "image"])),
   toolCalling: Schema.Boolean,
   reasoning: Schema.Boolean,
 });
-export type ModelCapabilities = typeof ModelCapabilities.Type;
+type ModelCapabilities = typeof ModelCapabilities.Type;
 
 export const ProviderModel = Schema.Struct({
   provider: ProviderId,
@@ -149,8 +149,6 @@ const AuthConnection = JsonTaggedUnion({
 /** A provider's account connection, in the case its login is in. */
 export type AuthConnectionState = typeof AuthConnection.Type;
 export const AuthConnectionState = Data.taggedEnum<AuthConnectionState>();
-/** The case an `AuthConnectionState` is in. */
-export type AuthStatus = AuthConnectionState["_tag"];
 
 /** An `AuthConnectionState` as the page receives it (`/api/auth`): a pending login's URL is `authUrl`. */
 export const ProviderAuthState = JsonTaggedUnion({

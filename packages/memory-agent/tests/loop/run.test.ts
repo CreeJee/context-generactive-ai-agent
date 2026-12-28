@@ -20,7 +20,7 @@ import type { SecureRandom } from "effect/crypto";
 import { AiError } from "effect/ai";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vite-plus/test";
-import { uncheckedCutCall } from "../../src/agent/cut-call-check.ts";
+
 import { cutCallsMessage } from "../../src/agent/orchestrator-message.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { connectionContext } from "../../src/db/database.ts";
@@ -133,7 +133,7 @@ const harness = Effect.fnUntraced(function* (
     hooks: [],
     modelFailure: () => RunFailed.make({ message: "The model failed." }),
     cutCallsMessage,
-    checkCutCall: uncheckedCutCall,
+    checkCutCall: () => Effect.succeed(CutCallCheck.NotChecked()),
   };
   const run = (
     runId: string,

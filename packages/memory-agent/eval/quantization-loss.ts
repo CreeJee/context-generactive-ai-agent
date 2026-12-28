@@ -29,7 +29,8 @@ import {
 import { loadTurbovec } from "../../turbovec/index.js";
 import { runNativeEffect } from "../src/runtime/native-effect.ts";
 import { StorageRoot } from "../src/config/storage-root.ts";
-import { Embedder, identityMode } from "../src/memory/embedding/embedder.ts";
+import { Embedder } from "../src/memory/embedding/embedder.ts";
+import { identityMode } from "./copy-storage.ts";
 import { path } from "../src/runtime/synchronous-path.ts";
 
 const argv = process.argv.slice(2);

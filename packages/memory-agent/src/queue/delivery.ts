@@ -14,8 +14,6 @@ export interface DeliveryBinding {
   readonly runId: string;
 }
 
-export { queueDeliveredEvent };
-
 const make = Effect.gen(function* () {
   const queue = yield* MessageQueue;
   const nodes = yield* Nodes;

@@ -57,7 +57,7 @@ export const overlappingBoundaries: {
 );
 
 /** How a card's expected files meet another Goal's cards. */
-export type CrossGoalOverlap = Data.TaggedEnum<{
+type CrossGoalOverlap = Data.TaggedEnum<{
   None: {};
   /** The other card is running; this card waits until it finishes. */
   Running: {
@@ -76,7 +76,7 @@ export type CrossGoalOverlap = Data.TaggedEnum<{
     readonly otherCardId: string;
   };
 }>;
-export const CrossGoalOverlap = Data.taggedEnum<CrossGoalOverlap>();
+const CrossGoalOverlap = Data.taggedEnum<CrossGoalOverlap>();
 
 /** A card a Goal could start now, with its place in the priority tree. */
 interface Candidate {

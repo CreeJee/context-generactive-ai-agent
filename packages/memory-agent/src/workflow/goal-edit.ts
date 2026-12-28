@@ -18,7 +18,7 @@ const Text = Schema.String.pipe(Schema.check(Schema.isTrimmed(), Schema.isMinLen
  * One small change to the current Goal; `action` picks it. A change names what it touches by id
  * (outcomes, questions) or by exact text (list items), so the rest of the Goal is not resent.
  */
-export const GoalEdit = Schema.Union([
+const GoalEdit = Schema.Union([
   Schema.Struct({ action: Schema.Literal("set_statement"), statement: Text }),
   Schema.Struct({
     action: Schema.Literal("set_status"),
@@ -38,7 +38,7 @@ export const GoalEdit = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("remove_question"), questionId: Schema.String }),
 ]);
-export type GoalEdit = typeof GoalEdit.Type;
+type GoalEdit = typeof GoalEdit.Type;
 
 /** Changes to the Goal version the model read, applied in order and saved as its next version. */
 export const EditGoal = Schema.Struct({

@@ -35,7 +35,7 @@ export const latestFirstQuery = (statements: ReadonlyArray<string>) =>
     .slice(0, queryCharacters);
 
 /** The recall need's description: the statements, latest last, as recorded needs write it. */
-export const statementsText = (statements: ReadonlyArray<string>) =>
+const statementsText = (statements: ReadonlyArray<string>) =>
   statements.join("\n").slice(0, queryCharacters);
 
 const UserStatement = Schema.Struct({

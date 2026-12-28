@@ -102,10 +102,10 @@ export const RunRow = Schema.Struct({
 export type RunRow = typeof RunRow.Type;
 
 /** A slice an item is scored in besides those its item and need give, written by another step. */
-export const ItemSlice = Schema.Struct({ item: Schema.String, slice: Schema.String });
+const ItemSlice = Schema.Struct({ item: Schema.String, slice: Schema.String });
 
 /** A round the judge found nothing worth asking about, so a later run does not ask again. */
-export const SkippedRound = Schema.Struct({ round: Schema.String });
+const SkippedRound = Schema.Struct({ round: Schema.String });
 
 /** A JSON lines file and the schema of its rows. */
 export interface RowFile<

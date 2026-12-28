@@ -2,7 +2,7 @@ import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { Data, Match, Option, Record, Schema } from "effect";
 import { diagnosisFailureStatus } from "memory-agent/app-api";
-import type { ReportDiagnosis, ReportDiagnosisFailure } from "memory-agent/definitions";
+import type { ReportDiagnosis, ReportDiagnosisFailure } from "memory-agent/app-api";
 import type { ReportRequestFailed } from "./report-client";
 
 /** Why the diagnosis failed, shown on the page and written into the report. */

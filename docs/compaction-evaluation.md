@@ -56,16 +56,15 @@ cacheable-prefix 비율은 provider의 실제 `cachedTokens`가 아니라 wire p
 ```bash
 pnpm --filter memory-agent eval:compaction
 pnpm --filter memory-agent eval:recall "vector(cpu file) + trigram + kiwi"
-pnpm exec vp test packages/memory-agent/tests/compaction-eval.test.ts packages/memory-agent/tests/compaction.test.ts
 ```
 
-`compaction-eval.test.ts`는 입력 토큰 감소, cacheable-prefix 개선, 원문 node 도달, 최신 정정 반영 및 retrieval 예산을 회귀 기준으로 고정한다. 기존 `eval:recall`은 decision·technical corpus의 검색 품질을 별도로 확인한다.
+`eval:compaction`은 위 지표를 계산해 출력한다. 이 값을 회귀 기준으로 고정한 테스트는 지금 없다. compaction 동작은 `packages/memory-agent/src/agent/compaction.test.ts`와 `packages/memory-agent/tests/compaction`이 확인한다. `eval:recall`은 decision·technical corpus의 검색 품질을 별도로 확인한다.
 
 ## 2026-09-24 실제 API usage 기준선 감사 (P12)
 
 **전체 작업의 실제 API usage 기준선은 현재 기록만으로 복원할 수 없다.** 위 9,244→5,556은 결정론적 *추정 입력*이며 실제 provider 응답 usage, 총비용 또는 앱의 구독 표시량 감소가 아니다. 약 40% 캐시 비율과 요청당 약 1% 구독 잔량 감소도 사용자의 관측이며 모델·기간·분모가 확인되지 않았다.
 
-- 주 채팅의 `recordContextUsage`는 세션에서 가장 최근 provider 응답의 입력·optional 캐시만 덮어쓴다. 출력 토큰과 응답별 이력은 남지 않는다. `chat_runs.usage`에 run-level usage 패치가 있지만 **응답별 합계와 일치하는지는 검증되지 않았다**.
+- 주 채팅의 컨텍스트 사용량 기록은 세션에서 가장 최근 provider 응답의 입력·optional 캐시만 덮어쓴다. 출력 토큰과 응답별 이력은 남지 않는다. `chat_runs.usage`에 run-level usage 패치가 있지만 **응답별 합계와 일치하는지는 검증되지 않았다**.
 - 자동·수동 세션 요약은 별도 `chat()` 호출이고 usage를 주 채팅 집계에 기록하지 않는다. 자식 agent의 별도 `chat()`, 메모리 해석 및 권한 분류 모델 호출도 주 채팅 사용량 관측으로 귀속되지 않는다. 현재 임베딩은 로컬 실행이며 text provider 토큰으로 더하지 않는다.
 - 동일/비슷한 코딩 작업 완료까지 **모든 provider 응답**의 입력·출력·캐시 읽기·캐시 쓰기(있는 경우)를 원문이나 인증 정보를 기록하지 않고 작업·run·호출 목적별로 수집해야 한다. 실패·재시도·요약·서브에이전트·재조회 호출 수, 성공 여부 및 지연을 함께 비교한다. 미보고 필드는 0이 아니라 **unknown**이다.
 - OpenAI의 cached input은 전체 input의 **부분집합**이라 더하지 않는다. 설치된 Anthropic adapter는 `usage.input_tokens`를 promptTokens, `cache_read_input_tokens`를 cachedTokens, `cache_creation_input_tokens`를 cacheWriteTokens로 _별도_ 전달한다. Anthropic에는 OpenAI 식 `promptTokens - cachedTokens`를 적용하면 안 된다. 설치된 일부 API-key adapter는 명시적 cache 0을 optional 필드에서 생략할 수 있으므로 0과 미보고의 구별도 수집 단계에서 확인해야 한다.

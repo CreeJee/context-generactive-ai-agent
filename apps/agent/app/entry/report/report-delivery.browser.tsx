@@ -4,16 +4,15 @@ import { I18nProvider } from "@lingui/react";
 import { Cause, Effect, Schema } from "effect";
 import type { ReactNode } from "react";
 import { render } from "vitest-browser-react";
-import { ReportDeliveryCommand as DeliveryCommand } from "memory-agent/app-api";
-import { ReportDeliveryResult } from "memory-agent/definitions";
+import { ReportDeliveryCommand, ReportDeliveryResult } from "memory-agent/app-api";
 import { describe, expect, vi } from "vite-plus/test";
 import "../../app.css";
 import { ReportDelivery } from "./report-delivery";
-
-const DeliveryCommandJson = Schema.fromJsonString(DeliveryCommand);
-const encodeDeliveryResult = Schema.encodeEffect(ReportDeliveryResult);
 import { ReportDiagnosisReview } from "./report-diagnosis";
 import { DiagnosisState } from "./report-diagnosis-model";
+
+const DeliveryCommandJson = Schema.fromJsonString(ReportDeliveryCommand);
+const encodeDeliveryResult = Schema.encodeEffect(ReportDeliveryResult);
 
 describe("report review and delivery", () => {
   it.live("sends the reviewed text to the server's webhook and falls back on failure", () =>
@@ -65,7 +64,11 @@ describe("report review and delivery", () => {
         expect.element(screen.getByRole("button", { name: "그래도 다시 보내기" })).toBeVisible(),
       );
       expect(yield* Schema.decodeEffect(DeliveryCommandJson)(bodies.at(-1) ?? "null")).toEqual(
-        DeliveryCommand.cases.send.make({ text: "# 제보 문안", evidence: null, resend: false }),
+        ReportDeliveryCommand.cases.send.make({
+          text: "# 제보 문안",
+          evidence: null,
+          resend: false,
+        }),
       );
     }).pipe(Effect.scoped),
   );

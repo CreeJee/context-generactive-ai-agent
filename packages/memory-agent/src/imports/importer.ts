@@ -54,8 +54,6 @@ import {
   PassEvent,
 } from "./worker-protocol.ts";
 
-export { ImportWorkerFailed } from "./worker-protocol.ts";
-
 /** Transcripts only grow, and a stat of every file is cheap, so looking often costs nothing. */
 const pollEvery = "5 minutes";
 /** How many unreadable transcripts settings lists by name. */

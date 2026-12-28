@@ -14,7 +14,7 @@ interface AnsweredModels {
  * otherwise keep them reading.
  */
 export const compatibleModelRefresh = Effect.fnUntraced(function* (
-  settings: Pick<OpenAICompatibleSettings["Service"], "refreshPublished">,
+  settings: { readonly refreshPublished: OpenAICompatibleSettings["Service"]["refreshPublished"] },
   announce: Effect.Effect<void>,
 ) {
   const checked = yield* Cache.make({

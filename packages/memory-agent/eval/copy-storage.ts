@@ -24,7 +24,8 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import { SecretStore } from "../src/config/secrets.ts";
 import { StorageRoot } from "../src/config/storage-root.ts";
 import { Database } from "../src/db/database.ts";
-import { Embedder, EmbedderRuntime, identityMode } from "../src/memory/embedding/embedder.ts";
+import { EmbeddingMode } from "../src/memory/embedding/contracts.ts";
+import { Embedder, embedderIdentity, EmbedderRuntime } from "../src/memory/embedding/embedder.ts";
 import { Indexer } from "../src/memory/embedding/indexer.ts";
 import type { EmbeddingRole } from "../src/memory/embedding/models.ts";
 import { memoryAgentLayer, type MemoryAgentLayerOptions } from "../src/layers.ts";
@@ -43,6 +44,10 @@ export const copyDatabase = (storage: string) =>
       (sqlite) => Effect.sync(() => sqlite.close()),
     ),
   );
+
+/** The mode whose file made vectors of `identity`, when the local model made them. */
+export const identityMode = (identity: string) =>
+  Arr.findFirst(EmbeddingMode.literals, (mode) => embedderIdentity(mode) === identity);
 
 // Query embeddings reused across runs, keyed by the embedder and the exact query text; the file
 // lives in the copy. A torn final line from an interrupted append fails to decode and is skipped,
@@ -149,7 +154,7 @@ const EmbedderVectors = Schema.Struct({ embedder: Schema.String, n: Schema.Finit
  * The model file the copy's vectors were made with: of the embedders the local model is, the one
  * holding the most vectors. Vectors of an earlier model may stay in the copy; searches skip them.
  */
-export const copyEmbedder = (storage: string) =>
+const copyEmbedder = (storage: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const embedders = yield* SqlSchema.findAll({

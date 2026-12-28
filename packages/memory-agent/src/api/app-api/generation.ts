@@ -25,14 +25,6 @@ const OutputSchemaMismatch = refusalWith({ issues: Schema.Array(Schema.String) }
   "output_schema_mismatch",
 ]);
 
-/** The refusals only this group has; the provider ones are `providersRefusals`. */
-export const generationRefusals = [
-  ModelSelectionRequired,
-  GenerationFailed,
-  GenerationTimeout,
-  OutputSchemaMismatch,
-];
-
 /** One model call for an editor's text generation (`/api/generation`). */
 export class GenerationGroup extends HttpApiGroup.make("generation")
   .add(

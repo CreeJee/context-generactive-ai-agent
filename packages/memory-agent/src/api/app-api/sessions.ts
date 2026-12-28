@@ -66,7 +66,7 @@ import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
 const appRefusal = refusalWith(appRefusalFields);
 
 /** A conversation to start in a project, with the app's model or a trusted external agent. */
-export const CreateSession = Schema.Struct({
+const CreateSession = Schema.Struct({
   projectId: Schema.NonEmptyString,
   title: Schema.optional(Schema.NullOr(Schema.String)),
   /** Talk directly to this trusted external ACP agent instead of the app's model. */
@@ -85,7 +85,7 @@ export const CreateSession = Schema.Struct({
    */
   worktreePath: Schema.optional(Schema.NonEmptyString),
 });
-export type CreateSession = typeof CreateSession.Type;
+type CreateSession = typeof CreateSession.Type;
 
 /**
  * A new conversation with this one's messages through a chosen message: the run that message
@@ -131,7 +131,7 @@ export const WikiCommandResult = Schema.Struct({ overlayStatus: Schema.NullOr(Ov
 export type WikiCommandResult = typeof WikiCommandResult.Type;
 
 /** One recipient role's questions as copy-paste text. */
-export const QuestionBundleView = Schema.Struct({
+const QuestionBundleView = Schema.Struct({
   recipientRole: Schema.String,
   questionIds: Schema.Array(Schema.String),
   copyText: Schema.String,
@@ -172,11 +172,11 @@ export const KanbanCommand = JsonTaggedUnion({
 export type KanbanCommand = typeof KanbanCommand.Type;
 
 /** Whether the session's Goal runs as a kanban board, and what its loop knows about the cards. */
-export const KanbanView = Schema.Union([
+const KanbanView = Schema.Union([
   Schema.Struct({ active: Schema.Literal(false) }),
   Schema.Struct({ active: Schema.Literal(true), ...KanbanBoardView.fields }),
 ]);
-export type KanbanView = typeof KanbanView.Type;
+type KanbanView = typeof KanbanView.Type;
 
 /** The board's loop runs again. */
 export const KanbanLoopRestarted = Schema.Struct({ restarted: Schema.Literal(true) });
@@ -358,38 +358,6 @@ const ChoiceInvalid = appRefusal(422, ["choice_invalid"]);
 
 /** A generated image is made and stored, but writing it into the conversation failed. */
 const ImageRecordFailed = appRefusal(500, ["image_record_failed"]);
-
-/** Every refusal of the group, for `appRefusalStatus`. */
-export const sessionsRefusals = [
-  UnknownProject,
-  UnknownSession,
-  AgentUnavailable,
-  WorktreeRejected,
-  ...DecisionRefusals,
-  BoardEditRefused,
-  PlanDependenciesRejected,
-  PlanOutcomesRejected,
-  KanbanActionRefused,
-  KanbanStartRefused,
-  GoalScheduleRefused,
-  InvalidKanbanSettings,
-  KanbanStateChanged,
-  InvalidQueuedMessage,
-  NotRunning,
-  QueueChangeRefused,
-  RunInProgress,
-  NoRunningRun,
-  WorkflowChangeRefused,
-  UnknownSubagent,
-  SubagentFinished,
-  ApprovalNotPending,
-  SessionStorageFailed,
-  ImageRecordFailed,
-  GoalMissing,
-  WikiChangeRefused,
-  UnknownQuestion,
-  ChoiceInvalid,
-];
 
 const session = { session: Schema.String };
 

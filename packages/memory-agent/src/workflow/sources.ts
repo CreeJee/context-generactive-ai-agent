@@ -50,7 +50,7 @@ const ruleSource = (origin: StructuredRuleOrigin, contentHash: string): RuleSour
   });
 
 /** Decode the structured rule resource format of project rule files. */
-export const structuredWorkflowRules: {
+const structuredWorkflowRules: {
   (origin: StructuredRuleOrigin): (text: string) => ReturnType<typeof structuredWorkflowRulesBody>;
 } & typeof structuredWorkflowRulesBody = EffectFunction.dual(2, structuredWorkflowRulesBody);
 function structuredWorkflowRulesBody(

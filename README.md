@@ -245,7 +245,7 @@ pnpm 워크스페이스 모노레포이고, Vite+(`vp`)로 설치·검사·테�
 ## Global Invariants
 
 - 저장소 코드는 TypeScript로 작성합니다. 예외는 네이티브 애드온(`packages/turbovec`의 Rust, `packages/native-io`)입니다.
-- 서버 로직은 `packages/memory-agent`에 둡니다. `apps/agent`는 라우트와 문제 제보 페이지만 맡습니다. `memory-agent` 루트 export는 Node 전용이고, 브라우저 코드는 `memory-agent/definitions`만 가져옵니다.
+- 서버 로직은 `packages/memory-agent`에 둡니다. `apps/agent`는 라우트와 문제 제보 페이지만 맡습니다. `memory-agent` 루트 export는 Node 전용이고, 브라우저 코드는 `memory-agent/app-api`만 가져옵니다.
 - 확정한 제품·설계 결정은 날짜와 함께 `docs/decisions.md`에 남깁니다. 하위호환성은 GitHub 릴리스를 기준으로 판단합니다.
 - 툴체인은 `vp`로 실행합니다. Node는 `>=26.12.1`(`.node-version`)이고 패키지 매니저는 pnpm `12.13.0`입니다.
 - `memory-agent`의 `build`·`test` task는 `dependsOn`으로 의존 패키지의 `build`를 먼저 실행합니다. 벡터 인덱스와 테스트가 `turbovec` 애드온을 불러오기 때문입니다.

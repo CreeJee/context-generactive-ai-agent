@@ -13,15 +13,13 @@
 - `Kagi.removeKey` — `kagiEnabled: false`로 설정을 바꾼 뒤 키체인에서 키를 지운다
 - `Kagi.setEnabled(enabled)` — 키 없이 켜려 하면 `KagiKeyMissing`으로 실패한다. 그 밖에는 설정을 갱신하고 `status`를 돌려준다
 - `Kagi.search(input: KagiSearchInput, signal?)` — POST `/search`. `{ query, limit }`를 보내고 `SearchResponse`(data.search/news/directAnswer)로 decode한다
-- `Kagi.extract(urls, signal?)` — POST `/extract`. `{ pages: [{url}], format: "markdown" }`를 보내고 `KagiExtractResponse`로 decode한다
+- `Kagi.extract(urls, signal?)` — POST `/extract`. `{ pages: [{url}], format: "markdown" }`를 보내고 `{ data: [{ url, markdown?, error? }], errors?: [{ code, url, message? }] }`로 decode한다
 - `kagiBaseUrl` — 상수 `"https://kagi.com/api/v1"`
 - `maxExtractUrls` — 상수 10. Extract 요청 하나에 넣을 수 있는 최대 URL 수다(Kagi API 문서 기준)
 - `KagiStatus` — `{ keyRegistered: boolean; enabled: boolean }` Schema(`contracts.ts`, 서버 코드를 import하지 않아 앱 API 계약과 브라우저가 쓴다)
 - `KagiKeyMissing` — `Schema.TaggedError`. 키 없이 활성화를 요청하면 난다
 - `KagiFailed` — `Schema.TaggedError`(`reason: KagiFailureReason`, `status: Int | null`). `message`는 `kagi_<reason>: <설명>` 형식이다
 - `KagiFailureReason` — `Schema.Literals`: not_enabled, invalid_request, unauthorized, forbidden, rate_limited, server_error, unavailable, invalid_response
-- `KagiSearchResult` — 검색 결과 항목 타입 `{ url, title, snippet?, time? }`
-- `KagiExtractResponse` — Extract 응답 타입 `{ data: [{ url, markdown?, error? }], errors?: [{ code, url, message? }] }`
 - `KagiSearchInput` — `{ query: string; limit: number }` interface
 - `KagiOptions` — `{ baseUrl?: string }`. 테스트에서 로컬 서버를 가리킬 때 쓴다
 - 하위 디렉터리 없음

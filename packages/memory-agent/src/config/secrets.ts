@@ -8,7 +8,7 @@ import {
 import { type KeyringOpenFailure, openKeyringEntry } from "../runtime/keyring.ts";
 
 /** Keychain service name every secret of this app is stored under. */
-export const keychainService = "context-generactive-agent";
+const keychainService = "context-generactive-agent";
 
 /**
  * Names of the secrets the app keeps. Each one is a separate keychain entry. `mcp-oauth:` holds

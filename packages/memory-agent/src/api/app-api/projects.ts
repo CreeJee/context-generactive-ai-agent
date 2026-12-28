@@ -35,11 +35,11 @@ export type ProjectSettings = typeof ProjectSettings.Type;
  * - `trust` { scope, name, trusted }: allow (or stop) starting that exact configuration.
  * - `reconnect` { name }: after automatic reconnecting gave up, try again.
  */
-export const ExternalAgentCommand = JsonTaggedUnion({
+const ExternalAgentCommand = JsonTaggedUnion({
   trust: { scope: AgentScope, name: Schema.NonEmptyString, trusted: Schema.Boolean },
   reconnect: { name: Schema.NonEmptyString },
 });
-export type ExternalAgentCommand = typeof ExternalAgentCommand.Type;
+type ExternalAgentCommand = typeof ExternalAgentCommand.Type;
 
 /**
  * - `trust` { scope, name, trusted }: starts that exact configuration; it does not approve any
@@ -50,7 +50,7 @@ export type ExternalAgentCommand = typeof ExternalAgentCommand.Type;
  * - `toolHint` { scope, name, tool, hint, value }: the user's value for one of a tool's MCP
  *   annotation hints, which wins over the server's; `null` goes back to the server's or the spec's.
  */
-export const McpCommand = JsonTaggedUnion({
+const McpCommand = JsonTaggedUnion({
   trust: { scope: McpScope, name: Schema.NonEmptyString, trusted: Schema.Boolean },
   login: {
     scope: McpScope,
@@ -67,7 +67,7 @@ export const McpCommand = JsonTaggedUnion({
     value: Schema.NullOr(Schema.Boolean),
   },
 });
-export type McpCommand = typeof McpCommand.Type;
+type McpCommand = typeof McpCommand.Type;
 
 /**
  * Branches the project's Goals never merge into on their own, and the project's Goals
@@ -91,7 +91,7 @@ export const ProjectKanbanCommand = JsonTaggedUnion({
 });
 export type ProjectKanbanCommand = typeof ProjectKanbanCommand.Type;
 
-export const ProjectDomainQuestion = Schema.Struct({
+const ProjectDomainQuestion = Schema.Struct({
   goalInstanceId: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
   sessionTitle: Schema.NullOr(Schema.String),
@@ -99,24 +99,24 @@ export const ProjectDomainQuestion = Schema.Struct({
   savedAt: Schema.String,
   question: DomainQuestion,
 });
-export type ProjectDomainQuestion = typeof ProjectDomainQuestion.Type;
+type ProjectDomainQuestion = typeof ProjectDomainQuestion.Type;
 
-export const ProjectAgentAssumption = Schema.Struct({
+const ProjectAgentAssumption = Schema.Struct({
   goalInstanceId: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
   sessionTitle: Schema.NullOr(Schema.String),
   assumption: AgentAssumption,
 });
-export type ProjectAgentAssumption = typeof ProjectAgentAssumption.Type;
+type ProjectAgentAssumption = typeof ProjectAgentAssumption.Type;
 
-export const ProjectQuestionBundle = Schema.Struct({
+const ProjectQuestionBundle = Schema.Struct({
   recipientRole: Schema.String,
   questionIds: Schema.Array(Schema.String),
   copyText: Schema.String,
 });
-export type ProjectQuestionBundle = typeof ProjectQuestionBundle.Type;
+type ProjectQuestionBundle = typeof ProjectQuestionBundle.Type;
 
-export const ProjectWikiView = Schema.Struct({
+const ProjectWikiView = Schema.Struct({
   projectId: Schema.String,
   baseRevision: Schema.Int,
   selectedGoalInstanceId: Schema.NullOr(Schema.String),
@@ -134,7 +134,7 @@ export const ProjectWikiView = Schema.Struct({
   openAllCopyText: Schema.String,
   markdownFiles: Schema.Record(Schema.String, Schema.String),
 });
-export type ProjectWikiView = typeof ProjectWikiView.Type;
+type ProjectWikiView = typeof ProjectWikiView.Type;
 
 export const ProjectMemoryKindFilter = Schema.Literals([
   "curated",
@@ -174,7 +174,7 @@ export const ProjectMemoryItem = Schema.Struct({
 });
 export type ProjectMemoryItem = typeof ProjectMemoryItem.Type;
 
-export const ProjectMemoryView = Schema.Struct({
+const ProjectMemoryView = Schema.Struct({
   projectId: Schema.String,
   query: Schema.String,
   mode: Schema.Literals(["search", "browse"]),
@@ -191,7 +191,7 @@ export const ProjectMemoryView = Schema.Struct({
   nextBeforeSeq: Schema.NullOr(Schema.Int),
   items: Schema.Array(ProjectMemoryItem),
 });
-export type ProjectMemoryView = typeof ProjectMemoryView.Type;
+type ProjectMemoryView = typeof ProjectMemoryView.Type;
 
 export const KnowledgeJobFailure = Schema.Literals([
   "storage",
@@ -280,12 +280,12 @@ export const WikiCompileState = JsonTaggedUnion({
 });
 export type WikiCompileState = typeof WikiCompileState.Type;
 
-export const WikiProposal = Schema.Struct({
+const WikiProposal = Schema.Struct({
   proposalId: Schema.String,
   openedAt: Schema.String,
   entryCount: Schema.Int,
 });
-export type WikiProposal = typeof WikiProposal.Type;
+type WikiProposal = typeof WikiProposal.Type;
 
 export const ProjectKnowledgeJobsView = Schema.Struct({
   projectId: Schema.String,
@@ -332,7 +332,7 @@ const TraceNodeSummary = Schema.Struct({
   snippet: Schema.String,
 });
 
-export const ProjectMemoryNodeDetail = Schema.Struct({
+const ProjectMemoryNodeDetail = Schema.Struct({
   nodeId: Schema.String,
   kind: NodeKind,
   createdAt: Schema.String,
@@ -375,7 +375,7 @@ export const ProjectMemoryNodeDetail = Schema.Struct({
     ),
   }),
 });
-export type ProjectMemoryNodeDetail = typeof ProjectMemoryNodeDetail.Type;
+type ProjectMemoryNodeDetail = typeof ProjectMemoryNodeDetail.Type;
 
 /** The project the path names is not registered. */
 const UnknownProject = appRefusal(404, ["project_not_found"]);
@@ -416,18 +416,6 @@ const KanbanStorageFailed = appRefusal(500, [
   "kanban_storage_failed",
   "workflow_storage_failed",
 ]);
-
-/** Every refusal of the group, for `appRefusalStatus`. */
-export const projectsRefusals = [
-  UnknownProject,
-  UnknownMemoryNode,
-  VocabularyChangeRefused,
-  ProjectRejected,
-  UnknownSession,
-  InvalidKanbanSettings,
-  GoalScheduleRefused,
-  KanbanStorageFailed,
-];
 
 const project = { project: Schema.String };
 

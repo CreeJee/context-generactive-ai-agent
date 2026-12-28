@@ -87,17 +87,14 @@ import { Wiki } from "../wiki/wiki.ts";
 export {
   GoalArtifact,
   GoalOutcome,
-  OutcomeId,
   PlanArtifact,
   PlanStep,
   VerificationStatus,
   WorkflowAction,
-  WorkflowDisplay,
   WorkflowMove,
   WorkflowPhase,
   WorkflowState,
 } from "./contracts.ts";
-export type { Verification } from "./contracts.ts";
 
 // Plans saved before cards hold pending/completed; 0.11.4 plans hold human_decision/humanDecision.
 const PersistedPlanStep = Schema.Struct({

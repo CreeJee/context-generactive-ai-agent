@@ -15,7 +15,7 @@
 - `resolveProjectPath` / `ProjectPath` — 프로젝트 상대 경로를 세그먼트마다 lstat으로 해석, kind `file`/`directory`/`new-or-file` (dual: root를 마지막 인자로)
 - `resolveOutsidePath` / `OutsidePath` — 외부 도구용 절대 경로 해석, 철자와 정규 대상 모두 자격증명 검사, 프로젝트·저장소 루트 내부는 거부
 - `resolveScopedOutsidePath` / `ToolScope` / `WithToolScope<P>` — `resolveOutsidePath` 뒤에 `deniedRoots`와 같거나 아래·위인 대상을 거부(칸반 카드 같은 범위 제한 실행). `ToolScope.userRoot`는 카드 worktree가 복사한 사용자 프로젝트 폴더다. `ToolScope.boardRun`은 보드가 띄운 run(카드 agent, 검증자, 충돌 해결자)의 표시이고, 그 run의 명령은 git 상태를 바꾸거나 자기 폴더 밖의 경로를 적지 못한다(`tools/approved.ts`)
-- `path-policy.ts` — 모든 도구가 묻는 경로 정책. `placePath`/`PathPlace`(`Root`·`Mapped`·`Outside`)가 경로가 놓인 곳을 정하고, `resolveRootPath`(파일 도구), `projectPathOf`(밖 파일 도구의 경로가 프로젝트에서 놓인 곳), `resolveReadablePath`(밖 파일 도구가 파일 하나를 읽을 때: 프로젝트 안은 프로젝트 규칙, 밖은 밖 규칙), `resolveOutsideToolPath`(밖 파일 도구의 밖 경로), `resolveWorkingDirectory`(`run_command` workdir), `temporaryRoots`(`/tmp`와 호스트 임시 폴더의 실제 경로), `folderMentions`(프로그램 속 폴더 절대 경로), `replaceFolderMentions`(찾은 표기를 다른 폴더로 바꾼 텍스트), `isPlainPath`(셸·JavaScript 문자열에 그대로 넣어도 읽는 법이 바뀌지 않는 경로)가 그 결과를 쓴다. `ToolRoots`는 run의 root와 카드 `toolScope`다
+- `path-policy.ts` — 모든 도구가 묻는 경로 정책. `placePath`/`PathPlace`(`Root`·`Mapped`·`Outside`)가 경로가 놓인 곳을 정하고, `resolveRootPath`(파일 도구), `projectPathOf`(밖 파일 도구의 경로가 프로젝트에서 놓인 곳), `resolveReadablePath`(밖 파일 도구가 파일 하나를 읽을 때: 프로젝트 안은 프로젝트 규칙, 밖은 밖 규칙), `resolveOutsideToolPath`(밖 파일 도구의 밖 경로), `resolveWorkingDirectory`(`run_command` workdir), `temporaryRoots`(`/tmp`와 호스트 임시 폴더의 실제 경로), `folderMentions`(프로그램 속 폴더 절대 경로), `isPlainPath`(셸·JavaScript 문자열에 그대로 넣어도 읽는 법이 바뀌지 않는 경로)가 그 결과를 쓴다. `ToolRoots`는 run의 root와 카드 `toolScope`다
 - `gitEnvironment` — git 폴더와 시스템 폴더만 PATH에 둔 helper 환경(사용자 경로 제외)
 - `gitNames({ stdout, limit })` — Git `-z` 출력에서 이름을 `limit + 1`개까지만 읽어 `{ names, truncated }`를 반환. git grep과 ls-files가 함께 쓴다
 - `gitGrepFilesEffect({ root, directory, query, caseSensitive, limit })` — `git grep --untracked -z -l -F`로 질의를 포함한 파일 후보 HashSet 반환, 사용할 수 없거나 일치 파일이 `limit`개를 넘으면 null
@@ -30,7 +30,7 @@
 - `TextFileRejected` / `TextFileRejectedReason` / `textFileRejectedReasonName` — `too_large`/`binary`/`invalid_utf8`/`changed`/`exists` 거부 오류와 이름 변환
 - `TextFileIoFailed` / `TextFileIoReason` — 실패한 연산(`open`,`stat`,`read`,`mkdir`,`write`,`sync`,`close`,`rename`,`remove`)과 시스템 code를 담은 I/O 오류
 - `readFileBytesEffect` / `FileBytes` — 플랫폼별 원시 바이트 읽기, `checkLeaf`로 열린 핸들의 정규 파일·단일 링크 검사
-- `decodeTextEffect` / `readTextFileEffect` / `TextFile` — NUL 포함 시 binary, fatal UTF-8 디코드, text·sha256·bytes·mode 반환
+- `decodeTextEffect` / `readTextFileEffect` — NUL 포함 시 binary, fatal UTF-8 디코드, text·sha256·bytes·mode 반환
 - `createTextFileEffect` — 부모를 만들고 `wx` 플래그·0o644로 새 파일 생성, 이미 있으면 `exists`
 - `replaceTextFileEffect` / `deleteTextFileEffect` — `expectedSha256`이 맞을 때만 임시 파일+rename으로 원자적 교체하거나 삭제
 - `LinePage` / `linePage` / `linePageOf` / `splitLines` / `readPageCharacters` / `createTextPageReader` — 줄 범위 페이지(content, startLine, endLine, totalLines, nextStartLine, lineTruncated), 16_000자 페이지, 호출 간 오프셋과 digest만 남기는 페이지 리더(`createTextPageReader`는 리더 함수를 만드는 Effect)

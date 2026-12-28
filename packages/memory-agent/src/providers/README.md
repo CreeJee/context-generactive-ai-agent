@@ -10,7 +10,7 @@
 - `providerConnection` / `ProviderConnection` — 공급자 ID를 `subscription` 또는 `compatible-endpoint` 연결로 한 번에 해석하는 TaggedUnion
 - `ModelSelection` / `SubscriptionModelSelection` / `CompatibleModelSelection` / `CatalogTarget` / `ProviderModel` / `ModelCapabilities` / `CacheRetention` — 공급자+모델+reasoningEffort 선택(호환 선택은 엔드포인트 계정 `account`도 담는 유니언), 카탈로그를 읽을 대상(공급자, 호환이면 계정), 카탈로그 모델, 입력 모달리티·도구 호출·추론 능력 스키마
 - `ProviderUnavailable` / `ModelUnavailable` / `ProviderOperationFailed` — 공급자 계층 TaggedError(operation: auth|catalog|model)
-- `AuthConnectionState` / `AuthStatus` / `AuthProvider` — signed-out|pending|signed-in|error 로그인 상태 TaggedEnum과 status/connect/cancel/disconnect 인증 수명주기 인터페이스. 타입은 비공개 TaggedUnion Schema에서 꺼낸다
+- `AuthConnectionState` / `AuthProvider` — signed-out|pending|signed-in|error 로그인 상태 TaggedEnum과 status/connect/cancel/disconnect 인증 수명주기 인터페이스. 타입은 비공개 TaggedUnion Schema에서 꺼낸다
 - `ProviderAuthState` — 브라우저가 받는 `AuthConnectionState` Schema. pending의 `authorizationUrl`이 `authUrl`이다
 - `ModelCatalog` / `AgentModelRuntime` / `RunModel` / `ModelRun` / `ShownFailure` / `ProviderConfiguration` / `ProviderServices` — 모델 목록·선택, 런 단위 Effect AI 모델 생성(Scope 필요), 컨텍스트 창, 사용자 표시용 실패 계약
 - `ActiveProvider` — GlobalConfig와 ProviderRegistry로 저장된 공급자/모델을 resolve하고 models/runtime/auth/authFor를 제공하는 Context.Service(`ActiveProvider.layer`). 역할·대화 모델: `forConversation(conversationModel)`(대화의 자기 모델, 없으면 `selected`), `chosenFor(role)`(그 역할에 고른 모델, 없으면 null), `selectedFor(role, conversationModel?)`(Goal 역할과 개선 해석: 고른 모델, 없으면 `conversationModel`, 그것도 없으면 `selected`), `chooseFor(role, selection | null)`(공급자 목록에 그 모델·추론 단계가 있을 때만 저장, null이면 지움). `role`은 `ModelRole`이다

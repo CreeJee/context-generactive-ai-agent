@@ -5,8 +5,6 @@ import { Match, Option, Schema } from "effect";
 import { JsonValue } from "../json.ts";
 import { SubscriptionAccountProvider } from "../providers/contracts.ts";
 
-export { JsonValue } from "../json.ts";
-
 export type OAuthProvider = SubscriptionAccountProvider;
 
 export class ProviderFeatureRejectedError extends Schema.TaggedError<
@@ -35,7 +33,7 @@ export const boundedErrorDetail = (detail: ProviderErrorDetail): ProviderErrorDe
   message: Array.from(detail.message).slice(0, providerErrorMessageLimit).join(""),
 });
 
-export const ProviderStreamFailedReason = Schema.TaggedUnion({
+const ProviderStreamFailedReason = Schema.TaggedUnion({
   /** Only this reason proves the request never reached the provider (connection, DNS or TLS setup). */
   RequestNotSent: { stage: Schema.Literals(["dns", "connect", "tls"]) },
   /**
@@ -245,48 +243,6 @@ export type NormalizedStreamEvent = Data.TaggedEnum<{
 }>;
 export const NormalizedStreamEvent = Data.taggedEnum<NormalizedStreamEvent>();
 
-export type StreamTextEvent = Data.TaggedEnum.Value<NormalizedStreamEvent, "text">;
-export type StreamToolCallEvent = Data.TaggedEnum.Value<NormalizedStreamEvent, "tool-call">;
-export type StreamToolCallStartEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "tool-call-start"
->;
-export type StreamToolCallArgumentsEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "tool-call-arguments"
->;
-export type StreamContentBlockEndEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "content-block-end"
->;
-export type StreamReasoningStartEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-start"
->;
-export type StreamReasoningDeltaEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-delta"
->;
-export type StreamReasoningSignatureEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-signature"
->;
-export type StreamReasoningSummaryStartEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-summary-start"
->;
-export type StreamReasoningSummaryDeltaEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-summary-delta"
->;
-export type StreamReasoningSummaryEndEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-summary-end"
->;
-export type StreamReasoningEvent = Data.TaggedEnum.Value<NormalizedStreamEvent, "reasoning">;
-export type StreamUsageEvent = Data.TaggedEnum.Value<NormalizedStreamEvent, "usage">;
-export type StreamErrorEvent = Data.TaggedEnum.Value<NormalizedStreamEvent, "error">;
-
 export const ReasoningSummaryProtocolFailedReason = Schema.TaggedUnion({
   InterleavedItems: {},
   ConflictingSummary: {},
@@ -302,11 +258,6 @@ export class ReasoningSummaryProtocolFailed extends Schema.TaggedError<
   override get message() {
     return "Public reasoning summary protocol failed.";
   }
-}
-
-export interface StreamReasoningItemEndEvent {
-  readonly type: "reasoning-item-end";
-  readonly id: string;
 }
 
 const SummaryIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));

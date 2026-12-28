@@ -32,8 +32,8 @@ import { Nodes } from "./nodes.ts";
  * it outlasts what compaction leaves out.
  */
 
-export const MemoKind = Schema.Literals(["found", "done", "tried", "open"]);
-export type MemoKind = typeof MemoKind.Type;
+const MemoKind = Schema.Literals(["found", "done", "tried", "open"]);
+type MemoKind = typeof MemoKind.Type;
 
 /** One entry of a session's memo as it stands. */
 const MemoEntry = Schema.Struct({

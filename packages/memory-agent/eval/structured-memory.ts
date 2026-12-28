@@ -24,7 +24,7 @@ import { toPrompt } from "../src/model/prompt.ts";
 import { subscriptionBody } from "../src/model/subscription.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { fakeEmbedderLayer } from "../src/testing/fake-embedder.ts";
-import { MemoryToolScope, memoryReadRunTools } from "../src/tools/memory.ts";
+import { MemoryToolScope, memoryRunTools } from "../src/tools/memory.ts";
 import { MemorySearch } from "../src/memory/search.ts";
 import { seedChainCases, seedEvidenceCases } from "./structured-memory-fixtures.ts";
 import { evidenceNarrative } from "./evidence-narrative.ts";
@@ -124,9 +124,9 @@ const program = Effect.gen(function* () {
     }),
     services,
   );
-  const traceTool = memoryReadRunTools({
+  const traceTool = memoryRunTools({
     env: seeded.env,
-    projectId: seeded.projectId,
+    binding: { projectId: seeded.projectId, sessionId: "reader" },
     scope: MemoryToolScope.AllowedProjects({ others: [] }),
   }).find(({ tool }) => tool.name === "trace_evidence");
   // Freeze the question time after all fixture events, before any model requests.

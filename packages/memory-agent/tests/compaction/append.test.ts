@@ -4,7 +4,6 @@ import {
   compactionHook,
   estimateConversation,
   LastRequests,
-  lookupSources,
   nextRequestHistory,
   RequestBasis,
   type CompactionMessage,
@@ -12,6 +11,7 @@ import {
   type RequestPrefix,
   type SentRequest,
 } from "../../src/agent/compaction.ts";
+import { lookupSources } from "../../src/testing/compaction.ts";
 import { SummaryEnd } from "../../src/chat-store/metadata.ts";
 import { StoredMessage } from "../../src/chat-store/schema.ts";
 import { RunStore } from "../../src/loop/store.ts";

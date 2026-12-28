@@ -6,12 +6,12 @@ import { msg } from "@lingui/core/runtime-macro";
  * - `allow` / `ask` / `block`: the classifier's (or fallback's) verdict on a call.
  * - `approved` / `denied`: the user's answer to an `ask`.
  */
-export const ReviewDecision = Schema.Literals(["allow", "ask", "block", "approved", "denied"]);
-export type ReviewDecision = typeof ReviewDecision.Type;
+const ReviewDecision = Schema.Literals(["allow", "ask", "block", "approved", "denied"]);
+type ReviewDecision = typeof ReviewDecision.Type;
 
 /** `fallback` means the classifier failed and the call went to the user. */
-export const ReviewDecider = Schema.Literals(["classifier", "fallback", "user"]);
-export type ReviewDecider = typeof ReviewDecider.Type;
+const ReviewDecider = Schema.Literals(["classifier", "fallback", "user"]);
+type ReviewDecider = typeof ReviewDecider.Type;
 
 export const PermissionReview = Schema.Struct({
   sessionId: Schema.String,

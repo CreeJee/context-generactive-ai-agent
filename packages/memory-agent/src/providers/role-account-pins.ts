@@ -3,7 +3,7 @@ import type { Settings } from "../config/global-config.ts";
 import type { ModelRole, ModelSelection, SubscriptionAccountProvider } from "./contracts.ts";
 
 /** The Settings keys that hold a role's model selection. */
-export const roleModelSlots = [
+const roleModelSlots = [
   "plannerModel",
   "executorModel",
   "verifierModel",

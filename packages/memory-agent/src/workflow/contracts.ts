@@ -19,12 +19,12 @@ export const PlanStatus = Schema.Literals([
 export type PlanStatus = typeof PlanStatus.Type;
 
 /** A Plan without its steps, as boards show it. */
-export const PlanSummary = Schema.Struct({
+const PlanSummary = Schema.Struct({
   version: Schema.Int,
   status: PlanStatus,
   summary: Schema.String,
 });
-export type PlanSummary = typeof PlanSummary.Type;
+type PlanSummary = typeof PlanSummary.Type;
 
 /** `GET /api/projects/:project/boards`: one conversation's Plan as a board, without its cards. */
 export const ProjectBoard = Schema.Struct({
@@ -124,8 +124,8 @@ export const OutcomeStatus = JsonTaggedUnion({
 export type OutcomeStatus = typeof OutcomeStatus.Type;
 
 /** An outcome of the board's Goal and where it stands. */
-export const BoardOutcome = Schema.Struct({ ...GoalOutcome.fields, status: OutcomeStatus });
-export type BoardOutcome = typeof BoardOutcome.Type;
+const BoardOutcome = Schema.Struct({ ...GoalOutcome.fields, status: OutcomeStatus });
+type BoardOutcome = typeof BoardOutcome.Type;
 
 /** Outcomes whose ids are each used once. */
 export const GoalOutcomes = Schema.Array(GoalOutcome).check(
@@ -282,7 +282,7 @@ export const WorkflowState = StoredWorkflowState.pipe(
 );
 export type WorkflowState = typeof WorkflowState.Type;
 
-export const CardText = Schema.String.pipe(
+const CardText = Schema.String.pipe(
   Schema.check(Schema.isTrimmed(), Schema.isMinLength(1)),
 ).annotate({ identifier: "CardText" });
 

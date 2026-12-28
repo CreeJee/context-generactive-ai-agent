@@ -12,7 +12,7 @@
 - `code.ts` `CodeTools` — `run_code`
 - `memory.ts` `MemoryTools`, `skills.ts` `SkillTools`, `kagi.ts` `KagiTools`, `web-fetch.ts` `WebTools`
 
-도구를 부르는 방식은 `run-tool.ts`(호출 계약과 `CallPlan`), `input-repair.ts`(인수 수리), `discovery.ts`(lazy 도구 찾기), `repeat-guard.ts`(같은 호출 반복 막기), `effects.ts`(도구별 부작용 표)가 정한다. `definitions.ts`는 브라우저에서도 import 가능한 화면·서버 공용 계약이다.
+도구를 부르는 방식은 `run-tool.ts`(호출 계약과 `CallPlan`), `input-repair.ts`(인수 수리), `discovery.ts`(lazy 도구 찾기), `repeat-guard.ts`(같은 호출 반복 막기), `effects.ts`(도구별 부작용 표)가 정한다. `definitions.ts`는 승인이 필요한 도구의 입력 계약이고, 구현은 `approved.ts`에 있다.
 
 셸 명령을 돌리는 도구는 `run_command` 하나다. 명령은 호출이 기다리는 동안만 돈다. 스킬을 저장하거나 실행하는 도구, 외부 에이전트에 일을 맡기는 도구, 명령을 백그라운드로 넘기는 도구는 없다. 옛 대화 기록에는 그 이름이 남아 있고, 옛 버전이 저장한 백그라운드 작업의 끝 알림은 `background-end.ts`의 Schema로 읽는다.
 
@@ -20,7 +20,6 @@
 
 - 새 내장 도구를 추가하면 `builtinToolEffects`에 `read`/`effectful`을, `builtinToolWorkFolder`에 작업 폴더를 바꾸는지를 명시해야 한다. 알 수 없는/커스텀/MCP 도구는 effectful로 취급된다.
 - 없앤 도구 이름은 기록된 run·history에 남아 있으므로 `retiredToolEffects`에서 지우면 안 된다.
-- `definitions.ts`는 브라우저에서 import해도 안전해야 한다. 서버 구현은 `approved.ts`에 둔다.
 - `CallPlan`은 호출 하나를 어떻게 돌릴지 정한다. `AsGiven`은 받은 인수 그대로 승인과 검토 훅을 거친다. `WithoutApproval`은 승인 없는 도구가 하는 일만 하는 인수로 묻지 않고 돈다. `Rewritten`은 바꾼 인수를 승인과 검토 훅이 본다.
 - `run_command`는 스크립트를 저장하지 않고 한 번 실행한다. OS 샌드박스 없이 사용자 권한으로 돈다(decisions.md "호스트 명령은 샌드박스 없이 돌리고 스캔으로 가른다 (2026-12-06)"). 읽기만 하는 스크립트(`shell/read-only.ts`의 `looksOnly`)는 승인 프롬프트와 권한 검토 훅이 묻지 않는다. 그 판단은 `runsUnasked` 한 곳에 있고, Windows에서는 언제나 승인 길로 간다. 결과의 `command`는 스크립트의 첫 줄이다.
 - `approvalRequiredToolNames`의 도구(`run_command`, `write_outside_file`, `delete_outside_file`, `run_code`)는 어떤 권한 모드에서도 승인이나 검토 없이 실행되지 않는다. 예외는 읽기만 하는 `run_command`와, 이 도구들의 이름을 적지 않은 `run_code` 프로그램이다. `supervised`에서는 `write_file`, `edit_file`, `delete_file`도 더해진다.

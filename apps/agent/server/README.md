@@ -4,7 +4,7 @@
 
 `apps/agent/server`는 `context-agent` 실행 파일(Node SEA 또는 `vp pack` 번들)의 프로덕션 진입점이다. `main.ts`는 명령줄을 해석해 두 경로 중 하나로 간다. 하나는 웹 앱 서버를 띄우고 에이전트 백엔드를 같은 프로세스에서 구성한 뒤 폴더를 프로젝트로 여는 경로이고, 다른 하나는 실행 중인 앱에 붙는 stdio ACP 에이전트(`acp`)다.
 
-나머지 파일은 이를 돕는다. 저장소 루트 단일 소유 lock, 개발 백엔드 빌드 지문과 요청 차단(dev-safety), SEA 자산(런타임 파일·빌드 설정·릴리스 정보) 풀기, 서명된 릴리스 매니페스트 검증과 업데이트 정책(release-contract), HTTP 서빙(serve)을 맡는다.
+나머지 파일은 이를 돕는다. 저장소 루트 단일 소유 lock, 개발 백엔드 빌드 지문과 요청 차단(dev-safety), SEA 자산(런타임 파일·빌드 설정·릴리스 정보) 풀기, HTTP 서빙(serve)을 맡는다.
 
 ## Interface
 
@@ -13,7 +13,7 @@
 - `answer(clientDirectory, handle)` — client 빌드 파일 또는 React Router의 답. React Router에 넘기는 `Request.signal`은 요청 scope에 묶여, 응답을 다 보내거나 클라이언트가 떠나면 abort된다
 - `ServeOptions` / `Exposure` — 서버 옵션(build, port, exposure, clientDirectory, developmentBuildId?, runtimeInstanceId)과 노출 범위 `{kind:"loopback"} | {kind:"broadcast"}`
 - `launchFolder(argument, cwd, storageRoot, executableFolder)` — 실행 인자와 cwd로 열 프로젝트 폴더를 정한다. 결과는 `LaunchFolder`(folder/none/invalid)이고 dual 함수다
-- `isThisApp(baseUrl)` / `openProject` / `openProjectEffect` / `runLaunchRequest` — 이미 떠 있는 앱을 `/api/projects`로 확인한다. 같은 API로 폴더를 프로젝트로 등록하거나 찾고(`OpenedProject`), FetchHttpClient ManagedRuntime으로 실행한다
+- `isThisApp(baseUrl)` / `openProject` / `runLaunchRequest` — 이미 떠 있는 앱을 `/api/projects`로 확인한다. 같은 API로 폴더를 프로젝트로 등록하거나 찾고(`OpenedProject`), FetchHttpClient ManagedRuntime으로 실행한다
 - `acquireStorageLock(storageRoot, port, instanceId)` — `<storage>/backend.lock`으로 저장소 루트당 백엔드 하나를 확보하고 멱등 release 함수를 돌려준다
 - `createDevelopmentBoundary` / `DevelopmentBoundary` / `developmentRequestDecision` / `DevelopmentRequestDecision` — 개발 백엔드의 drain 상태와 `/api/health` 응답을 맡는다. buildId가 다른 변경 요청은 409로, drain 중인 변경 요청은 503으로 거절한다
 - `developmentBuildId(appRoot)` / `developmentBackendWatchPaths` / `developmentBuildHeader`(`x-context-agent-build-id`) — no-HMR 백엔드 경계 소스의 SHA-256 지문(24 hex)과 감시 경로, 헤더 이름
@@ -22,11 +22,6 @@
 - `readBuildConfig` / `BuildConfigInvalid` — SEA 자산의 빌드 설정을 `BuildServerConfig`로 디코드한다. 소스 번들이면 `{}`를 쓴다
 - `readReleaseInfo()` / `ReleaseInfo` / `releaseInfoAsset` — SEA 자산 `release/info.json`의 버전·채널·대상을 읽는다. SEA가 아니면 `0.0.0-dev`/prerelease를 쓴다
 - `unpackRuntime(storageRoot)` / `RuntimeManifest` / `runtimeManifestAsset` / `runtimeFilePrefix` — SEA에 담긴 런타임 파일을 `<storage>/runtime/<hash>`에 한 번 풀고 그 경로를 돌려준다. SEA가 아니면 null이다
-- `ReleaseManifest` / `ReleaseAsset` / `ManifestSignature` / `ReleaseEnvelope` / `ReleaseChannel` / `releaseManifestSchemaVersion`(=1) — 릴리스 매니페스트 계약 스키마다. version·database 호환 범위·플랫폼별 asset·sha256을 담는다
-- `acceptRelease(envelope, trustedKeys, options: UpdateDecisionOptions)` — 서명·정책(prerelease, 더 새 버전, minUpdaterVersion, asset 존재와 이름)을 검증하고 받을 플랫폼 asset을 돌려준다
-- `signReleaseManifest` / `verifyManifestSignature` — canonical JSON에 Ed25519로 서명하고 검증한다(PEM SPKI/PKCS#8)
-- `ReleaseRejected`(`ReleaseRejectedReason`) / `ReleaseSigningFailed`(`ReleaseSigningFailedReason`) — 릴리스 거절과 서명 실패 TaggedError, 그리고 사유 TaggedUnion
-- `canonicalJson` / `compareVersions` / `releaseAssetName` — 키를 정렬한 결정적 JSON, SemVer 우선순위 비교, `context-agent-v<ver>-<target>.<zip|tar.gz>` 자산 이름
 - `server-build.d.ts` — `#server-build` 모듈 선언. React Router `ServerBuild`에 `entry.module`(`app/entry.server.tsx`)의 타입을 더한다
 - [AGENTS.md](./AGENTS.md) — 서버 작업 지침
 - `tests/` — 서버 테스트 (문서화 제외)
@@ -44,8 +39,6 @@
 - 개발 경계 규칙: `/api/` 아래의 변경 메서드(GET/HEAD/OPTIONS 외)는 drain 중이면 503 `backend_restarting`으로 거절한다. 제시된 buildId가 다르면 409 `backend_restart_required`로 거절한다. 헤더가 없고 `Origin`과 `Sec-Fetch-Site`도 없는 요청은 페이지가 아닌 프로그램(T3, ACP 브리지, 폴더를 넘기는 두 번째 실행)이 보낸 것이라 이 백엔드의 buildId를 제시한 것으로 본다(`presentedBuildId`). `/api/health`는 항상 200이다. OAuth 콜백은 별도 loopback listener를 쓰므로 이 규칙에 포함되지 않는다
 - 개발 빌드 지문 대상은 `developmentBackendWatchPaths`가 정한다. 지문에서 `.test.` 파일과 심볼릭 링크는 제외한다
 - 런타임 unpack은 `.staging-<pid>`에 쓰고 `.complete` 마커를 만든 뒤 rename으로 승격한다. 마커가 있으면 다시 풀지 않는다. 다른 16 hex 해시 폴더는 지운다
-- 릴리스 서명은 canonicalJson(키 정렬) 바이트에 대한 Ed25519 서명이다. trustedKeys에 없는 keyId는 거절한다. 매니페스트 `schemaVersion`은 1로 고정한다
-- 업데이트 정책: prerelease 채널은 `allowPrerelease`가 있어야 받는다. `allowDowngrade`가 없으면 현재 버전보다 엄격히 새 버전만 받는다. updater 버전은 `minUpdaterVersion` 이상이어야 한다. asset 이름은 `releaseAssetName(version, target)`과 같아야 한다
 - `BuildConfigInvalid`는 내용을 담지 않는다. 빌드 설정 자산에 비밀이 들어 있기 때문이다
 - `launchFolder`는 인자 없이 시작했을 때 다음 위치에서 프로젝트를 열지 않는다(`none`): 파일시스템 루트, 홈, 저장소 루트 내부, 실행 파일 폴더. 인자로 준 경로가 디렉터리가 아니거나 없으면 `invalid`이고 종료 코드는 2다
 - `--broadcast`는 모든 인터페이스에서 듣고 모든 Host에 응답한다. 인증이 없다는 경고를 stderr에 출력한다. 기본 노출은 loopback이다
@@ -64,7 +57,7 @@
 - stdio: `acp` 모드에서 stdin/stdout으로 ndJSON ACP를 주고받는다. dev-backend 모드에서는 stdin이 끝날 때까지 drain한다. 사용자 메시지는 stdout과 stderr로 출력한다
 - 환경 변수: `CONTEXT_AGENT_BUILD_ID`를 읽는다. `process.execPath`, `process.cwd()`, `process.platform`/`arch`, 홈 디렉터리도 읽는다
 - 에이전트 백엔드: `build.entry.module.configureAgentBackend`로 storageRoot·runtimeRoot·buildConfig·release를 설정하고, 종료 때 `disposeAgent`를 호출한다
-- 암호: WebCrypto Ed25519 키 import·서명·검증, SHA-256 digest, `SecureRandom.uuidV4`로 runtimeInstanceId를 만든다
+- 암호: SHA-256 digest, `SecureRandom.uuidV4`로 runtimeInstanceId를 만든다
 
 ## Verification
 

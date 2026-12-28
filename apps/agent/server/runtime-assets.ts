@@ -8,7 +8,7 @@ import { getAsset, getRawAsset, isSea } from "node:sea";
 const runtimeManifestAsset = "runtime/manifest.json";
 const runtimeFilePrefix = "runtime/files/";
 
-export const RuntimeManifest = Schema.Struct({
+const RuntimeManifest = Schema.Struct({
   /** First 16 hex characters of the sha256 over every file name and content. */
   hash: Schema.String,
   /** Paths relative to the runtime folder. */

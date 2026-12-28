@@ -36,13 +36,19 @@
       "ignoreDependencies": ["@react-router/node"],
     },
     "packages/memory-agent": {
-      "entry": ["scripts/*.ts", "eval/**/*.ts", "tests/support/*.ts", "lingui.config.ts"],
+      "entry": ["scripts/*.ts", "eval/**/*.ts", "lingui.config.ts"],
+      // The package is private: a name `src/index.ts` exports is used only when a workspace imports it.
+      "includeEntryExports": true,
       // tests/support/{bundled-script,fake-mcp}.ts import `vite/rolldown`.
       "ignoreDependencies": ["vite"],
       // Individual append-only migrations and the public imageRouteContracts alias stay exported.
       "ignoreIssues": {
+        // The Lingui CLI loads its default export.
+        "lingui.config.ts": ["exports"],
         "src/db/migrations.ts": ["exports"],
         "src/providers/image-contracts.ts": ["duplicates"],
+        // Tests read these through `export *` in tests/support, which Knip does not follow.
+        "src/testing/{provider,run-cancellation,sql,test-env,wait-until}.ts": ["exports", "types"],
       },
     },
     "packages/native-io": {

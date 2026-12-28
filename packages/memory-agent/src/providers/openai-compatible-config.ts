@@ -3,24 +3,20 @@ import type { ProviderModel } from "./contracts.ts";
 import { jsonTagged } from "../json-tagged-union.ts";
 
 /** Used when the server never reports the model's real context window. */
-export const OPENAI_COMPATIBLE_DEFAULT_CONTEXT_WINDOW = 32_000;
+const OPENAI_COMPATIBLE_DEFAULT_CONTEXT_WINDOW = 32_000;
 
 /**
  * The `max_tokens` a request sends; `null` sends none, so the server's own limit applies. Reasoning
  * models count their reasoning against it.
  */
-export const CompatibleOutputBudget = Schema.NullOr(Schema.Int);
+const CompatibleOutputBudget = Schema.NullOr(Schema.Int);
 
 /** Tokens a request keeps free for the reply; none when the output is unlimited. */
 export const reservedOutput = (outputBudget: number | null) => outputBudget ?? 0;
 
-/** The request's `max_tokens`, absent when the output is unlimited. */
-export const maxTokensOf = (outputBudget: number | null) =>
-  outputBudget === null ? {} : { max_tokens: outputBudget };
-
 // Optional in the encoded payload, but always present after decoding: the key-default
 // keeps `Type` required so consumers never have to re-guard a value that cannot be absent.
-export const OpenAICompatibleContextWindow = Schema.Int.check(
+const OpenAICompatibleContextWindow = Schema.Int.check(
   Schema.isGreaterThan(0),
   Schema.isLessThanOrEqualTo(100_000_000),
 ).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(OPENAI_COMPATIBLE_DEFAULT_CONTEXT_WINDOW)));
@@ -43,7 +39,7 @@ export const CompatibleReasoningLevels = Schema.Struct({
 export type CompatibleReasoningLevels = typeof CompatibleReasoningLevels.Type;
 
 /** The efforts a model offers when neither the user nor the server named any (decisions.md 2026-11-18). */
-export const standardReasoningEfforts = ["none", "low", "medium", "high"] as const;
+const standardReasoningEfforts = ["none", "low", "medium", "high"] as const;
 
 /** Where a model's offered efforts come from: the user's list, the server's, or the standard one. */
 export type ReasoningEffortsSource = NonNullable<ProviderModel["reasoningEffortsSource"]>;
@@ -94,7 +90,7 @@ const connectionFields = {
 };
 
 /** How a model's image input setting was set: the server's model list, or the user. */
-export const CompatibleImageInputSource = Schema.Literals(["models", "user"]);
+const CompatibleImageInputSource = Schema.Literals(["models", "user"]);
 const imageInputFields = {
   /** The model accepts image parts. The server's model list suggested it or the user turned it on. */
   imageInput: Schema.optionalKey(Schema.Boolean),

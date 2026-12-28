@@ -2,7 +2,7 @@ import { t } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Data, DateTime, Effect, Fiber } from "effect";
 import { isTruthy } from "../truthy.ts";
-import type { ReportBundle } from "memory-agent/definitions";
+import type { ReportBundle } from "memory-agent/app-api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useIsClient } from "react-simplikit";

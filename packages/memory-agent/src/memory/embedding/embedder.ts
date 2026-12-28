@@ -151,10 +151,6 @@ const modes = {
 export const embedderIdentity = (mode: EmbeddingMode) =>
   `${localModel.id}@${localModel.files[mode].tag}/${localModel.output}/${localModel.maxTokens}/chunks-v${chunkPolicy.version}-${chunkPolicy.tokens}-${chunkPolicy.overlap}`;
 
-/** The mode whose file made vectors of `identity`, when the local model made them. */
-export const identityMode = (identity: string) =>
-  EffectArray.findFirst(EmbeddingMode.literals, (mode) => embedderIdentity(mode) === identity);
-
 /** The gpu mode's model file, as a WebGPU check names it. */
 export const gpuModelFile = `${localModel.id}/${modelFile("gpu")}`;
 

@@ -30,20 +30,20 @@ export const ImportWorkerFailureReason = Schema.Literals(["start", "count", "pas
  * on their own, so what is left here is what registering could not do: `not_found` (the folder is
  * gone), `not_directory`, `overlaps_storage` (inside this app's own storage).
  */
-export const UnplacedFolder = Schema.Struct({
+const UnplacedFolder = Schema.Struct({
   cwd: Schema.String,
   reason: Schema.String,
   transcripts: Schema.Finite,
 });
-export type UnplacedFolder = typeof UnplacedFolder.Type;
+type UnplacedFolder = typeof UnplacedFolder.Type;
 
 /** A transcript whose latest pass failed. It is tried again on the next pass. */
-export const ImportFailure = Schema.Struct({
+const ImportFailure = Schema.Struct({
   source: ImportSourceName,
   path: Schema.String,
   reason: Schema.String,
 });
-export type ImportFailure = typeof ImportFailure.Type;
+type ImportFailure = typeof ImportFailure.Type;
 
 /** The pass running now, or the latest one this server ran. */
 const ImportActivity = JsonTaggedUnion({

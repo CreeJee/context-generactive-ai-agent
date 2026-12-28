@@ -32,7 +32,7 @@
 - `GoalExecution` — owner에 묶인 Goal SDK run의 durable `Workflow.make` 정의
 - `GoalExecutionCompletion` — SDK 루프가 한 번 완료하는 `DurableDeferred` 대기 지점
 - `GoalExecutions` / `goalExecutionLayer` — Goal 실행 admission 서비스와 레이어
-- `GoalExecutionAdmissionRefused` / `GoalExecutionIdentity` / `GoalExecutionOwnerIdentity` / `GoalExecutionPayload` / `GoalExecutionSuccess` / `GoalExecutionError` / `GoalExecutionErrorReason` / `GoalExecutionSideEffectState` / `goalExecutionIdempotencyKey` — Goal 실행 계약 스키마와 멱등 키
+- `GoalExecutionAdmissionRefused` / `GoalExecutionIdentity` / `GoalExecutionOwnerIdentity` / `GoalExecutionPayload` / `GoalExecutionSuccess` / `GoalExecutionError` / `GoalExecutionErrorReason` / `goalExecutionIdempotencyKey` — Goal 실행 계약 스키마와 멱등 키
 - `ownerWorkflowEngineLayer` / `workflowName` / `suspendedRetrySchedule` / `OwnerWorkflowEngineError` — SqlClient 기반 프로젝트 소유 WorkflowEngine 레이어
 - `checkWorkflowsAtStart` — owner 엔진이 workflow를 resume하기 전에 도는 시작 검사(Goal 상태 모순 수리, 자동 실행 정지, 남은 새 Goal 요청 정산)
 - `OwnerWorkflowStorage` / `OwnerWorkflowStorageApi` / `ownerWorkflowStorageLayer` / `OwnerWorkflowAdmission` / `OwnerWorkflowAdmissionResult` / `StoredExecution` / `StoredWorkflowResult` / `ScheduledClock` / `OwnerWorkflowStorageError` — 실행·activity·deferred·clock 영속 저장소
@@ -53,7 +53,6 @@
 ## Invariants
 
 - `goalExecutionIdempotencyKey`는 sessionId·runId·goalInstanceId·workflowRevisionId만으로 키를 만든다. owner identity와 process generation은 fencing 용도이고 실행 identity가 아니다. 다른 owner의 같은 요청은 두 번째 workflow를 만들지 않고 같은 키로 충돌해야 한다. 키 형식은 `goal-execution-v1-<sha256>`이고 원본 identity나 사용자 내용을 담지 않는다.
-- `GoalExecutionSideEffectState`에서 replay할 수 있는 것은 `Succeeded` receipt(`reuse_receipt`)뿐이다. `Pending`과 `Uncertain` 작업은 실행을 멈춘다(`disposition: stop`).
 - `GoalExecutionCompletion`은 SDK 루프가 정확히 한 번 완료한다. workflow body를 replay해도 모델이나 tool을 다시 호출하지 않는다.
 - owner admission에서 `bind`와 첫 durable workflow 요청은 한 트랜잭션에서 실행된다(`OwnerWorkflowAdmission`, `admitWith`).
 - 앱의 `SqlClient`만 연결과 writer를 소유하며 root가 공급한다. `ownerWorkflowEngineLayer`는 engine·admission·storage를 하나의 scoped graph로 묶는다.

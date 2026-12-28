@@ -1,14 +1,11 @@
-import { Schema } from "effect";
 import { HttpApi } from "effect/http-api";
 import { EventsGroup } from "./app-api/events.ts";
-import { GenerationGroup, generationRefusals } from "./app-api/generation.ts";
-import { mediaRefusals } from "./app-api/media.ts";
-import { ProjectsGroup, projectsRefusals } from "./app-api/projects.ts";
-import { ReportsGroup, reportsRefusals } from "./app-api/reports.ts";
-import { AccountsGroup, AuthGroup, ModelsGroup, providersRefusals } from "./app-api/providers.ts";
-import { SessionsGroup, sessionsRefusals } from "./app-api/sessions.ts";
-import { SettingsGroup, settingsRefusals } from "./app-api/settings.ts";
-import { refusalStatusIn, SameSiteRefusal } from "./refusal.ts";
+import { GenerationGroup } from "./app-api/generation.ts";
+import { ProjectsGroup } from "./app-api/projects.ts";
+import { ReportsGroup } from "./app-api/reports.ts";
+import { AccountsGroup, AuthGroup, ModelsGroup } from "./app-api/providers.ts";
+import { SessionsGroup } from "./app-api/sessions.ts";
+import { SettingsGroup } from "./app-api/settings.ts";
 
 /**
  * The app's API besides chat, declared once for the server and the page. Each group is a module of
@@ -25,118 +22,36 @@ export class AppApi extends HttpApi.make("app")
   .add(EventsGroup)
   .add(GenerationGroup) {}
 
-/** Every refusal of the app API, `SameSite`'s included. */
-const appRefusals = [
-  SameSiteRefusal,
-  ...settingsRefusals,
-  ...projectsRefusals,
-  ...providersRefusals,
-  ...sessionsRefusals,
-  ...reportsRefusals,
-  ...mediaRefusals,
-  ...generationRefusals,
-];
-
-/**
- * The HTTP status an app API refusal is answered with. A code has one status across the groups, so
- * the page reads it from the refusal alone. `auth_failed` has two, told apart by its reason, and
- * `provider_unavailable` two, told apart by its `provider`.
- */
-export const appRefusalStatus = refusalStatusIn(appRefusals);
-
-/** Every code an app API refusal carries under `error`. */
-export const AppRefusalCode = Schema.Union(appRefusals.map((refusal) => refusal.fields.error));
-export type AppRefusalCode = typeof AppRefusalCode.Type;
-
 export {
-  ConversationSettings,
-  ConversationSettingsChange,
-  EmbeddingCommand,
-  ImageSettings,
-  ImageSettingsCommand,
-  ImportCommand,
-  ImprovementStatus,
-  InterpretationOverview,
-  KagiCommand,
-  KanbanSettings,
-  KanbanSettingsCommand,
-  RecallSettings,
-  RoleModels,
-  ScanCommand,
-  SkillRouterSettings,
-} from "./app-api/settings.ts";
-export { ProjectVocabularyCommand } from "../projects/vocabulary-command.ts";
-export {
-  ChallengedProvenanceNode,
-  OverlaySummary,
-  ProjectVocabularyEntry,
-} from "../wiki/contracts.ts";
-export {
-  ExternalAgentCommand,
-  KnowledgeJobFailure,
-  KnowledgeTrackingState,
-  McpCommand,
-  ProjectAgentAssumption,
-  ProjectKanbanCommand,
-  ProjectKanbanSettings,
-  ProjectKnowledgeCoverage,
   ProjectKnowledgeJobCommand,
-  ProjectKnowledgeJobsView,
   ProjectMemoryItem,
   ProjectMemoryKindFilter,
-  ProjectMemoryNodeDetail,
-  ProjectMemoryView,
-  ProjectQuestionBundle,
-  ProjectSettings,
-  ProjectDomainQuestion,
   ProjectTopicSummary,
-  ProjectWikiView,
-  WikiCompileAdded,
-  WikiCompileState,
 } from "./app-api/projects.ts";
-export {
-  CompatibleAccountCommand,
-  CompatibleModelList,
-  CompatibleTestResult,
-  ModelCatalogView,
-  SubscriptionAccountCommand,
-} from "./app-api/providers.ts";
-export {
-  CreateSession,
-  DecisionAnswerInput,
-  KanbanCommand,
-  KanbanView,
-  QuestionAnswerRequest,
-  SessionChange,
-  SessionQuestionsView,
-  SessionWikiView,
-  SubagentTranscript,
-  WikiCommand,
-  WikiCommandResult,
-} from "./app-api/sessions.ts";
+export { CompatibleAccountCommand, SubscriptionAccountCommand } from "./app-api/providers.ts";
+export { WikiCommand } from "./app-api/sessions.ts";
 export {
   deliveryFailureStatus,
   diagnosisFailureStatus,
   ReportDeliveryCommand,
 } from "./app-api/reports.ts";
-export { GeneratedImage } from "./app-api/media.ts";
-export { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
-export {
-  defaultMcpClientName,
-  McpToolHint,
-  mcpHint,
-  mcpHintDefaults,
-  type McpToolView,
-} from "../mcp/contracts.ts";
-export { AppChangedEvent, AppReadyEvent } from "../events/contracts.ts";
-export { Session } from "../sessions/contracts.ts";
-export { LifecycleResult } from "../work-trace/contracts.ts";
-export { WorkflowState } from "../workflow/contracts.ts";
-export {
-  SubscriptionAccountsView,
-  SubscriptionQuotaReport,
-  type AccountLoginState,
-  type OAuthProfile,
-} from "../oauth/contracts.ts";
+export { SubscriptionAccountsView } from "../oauth/contracts.ts";
 export { ProviderAuthState } from "../providers/contracts.ts";
+export {
+  BundleEvent,
+  type BundleRun,
+  type BundleText,
+  ReportBundle,
+} from "../report/bundle-contract.ts";
+export { runHasFailure, runPlace, spanLine, spanTotalLine } from "../report/bundle-digest.ts";
+export {
+  type ReportDeliveryFailure,
+  ReportDeliveryResult,
+  ReportDeliveryStatus,
+} from "../report/delivery-contract.ts";
+export {
+  ReportDiagnosis,
+  type ReportDiagnosisFailure,
+  ReportDiagnosisInput,
+} from "../report/diagnosis-contract.ts";
 export { NoStore } from "./no-store.ts";

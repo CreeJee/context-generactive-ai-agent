@@ -1,16 +1,19 @@
 import { Array as Arr, Function as EffectFunction, HashSet, Option } from "effect";
-import { AgUiEvent, reasoningStepMessage, RunOutcome } from "../loop/chunks.ts";
 import {
   type ChatMessage,
   type ChatSnapshot,
   MessagePart,
   type PendingInterrupts,
-} from "./chat-api.ts";
+} from "../../src/api/chat-api.ts";
+import { AgUiEvent, RunOutcome } from "../../src/loop/chunks.ts";
+
+/** The assistant message a reasoning message belongs to: the first part of its id. */
+const reasoningStepMessage = (reasoningId: string) => reasoningId.split(":", 1)[0] ?? reasoningId;
 
 /**
- * What a page shows of a session, built from its snapshot and the AG-UI events of its runs. The
- * messages keep the snapshot's shape, so a message a run writes looks the same once the page reads
- * the session again.
+ * What a client shows of a session, built from its snapshot and the AG-UI events of its runs. The
+ * messages keep the snapshot's shape, so a message a run writes looks the same once the client
+ * reads the session again.
  */
 
 /** Why the last run failed, as its `RUN_ERROR` said. */

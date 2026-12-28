@@ -11,7 +11,7 @@ import {
   SubscriptionUsage,
   type SubscriptionQuotaWindow,
 } from "../src/oauth/subscription-quota.ts";
-import { SubscriptionUsageRateLimited } from "../src/oauth/subscription-usage-probe.ts";
+import { SubscriptionUsageRateLimited } from "../src/oauth/subscription-usage.ts";
 import { SubscriptionOAuthError, OAuthKeychain } from "../src/oauth/subscription-oauth.ts";
 
 const fiveHour: SubscriptionQuotaWindow = {

@@ -26,7 +26,7 @@ import * as build from "#server-build";
 import {
   isThisApp,
   launchFolder,
-  openProjectEffect,
+  openProject,
   runLaunchRequest,
   type LaunchFolder,
 } from "./launch-project.ts";
@@ -174,7 +174,7 @@ const pageFor = Effect.fn("launch.pageFor")(function* (folder: LaunchFolder) {
   return yield* Match.value(folder).pipe(
     Match.whenOr({ kind: "none" }, { kind: "invalid" }, () => Effect.succeed(baseUrl)),
     Match.when({ kind: "folder" }, ({ root }) =>
-      openProjectEffect(baseUrl, root).pipe(
+      openProject(baseUrl, root).pipe(
         Effect.flatMap((opened) =>
           Match.value(opened).pipe(
             Match.when({ kind: "opened" }, ({ added, projectId }) =>

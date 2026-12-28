@@ -37,7 +37,7 @@ export const refusalStatusIn =
     );
 
 /** What `SameSite` refuses another site's request with. */
-export const SameSiteRefusal = refusalWith({})(403, ["cross_site_request", "invalid_origin"]);
+const SameSiteRefusal = refusalWith({})(403, ["cross_site_request", "invalid_origin"]);
 
 /** Refuses a request that changes something when another site sent it (PRD R14). */
 export class SameSite extends HttpApiMiddleware.Service<SameSite>()(

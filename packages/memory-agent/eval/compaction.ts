@@ -7,10 +7,10 @@ import {
   compactEffect,
   estimateConversation,
   estimateTokens,
-  lookupSources,
   messageText,
   type CompactionState,
 } from "../src/agent/compaction.ts";
+import { lookupSources } from "../src/testing/compaction.ts";
 import { type SessionSummary, SummaryEnd } from "../src/chat-store/metadata.ts";
 
 const legacyBlockStatements = 10;
@@ -235,6 +235,3 @@ export const evaluateCompactionEffect: Effect.Effect<
     },
   };
 });
-
-/** Native evaluation command boundary. */
-export const evaluateCompaction = () => Effect.runPromise(evaluateCompactionEffect);

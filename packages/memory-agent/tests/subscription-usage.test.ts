@@ -4,10 +4,8 @@ import { expect } from "vite-plus/test";
 import { providerProtocols, type OAuthProvider } from "../src/oauth/protocol.ts";
 import {
   anthropicSubscriptionUsage,
-  anthropicUsageUrl,
   openAiSubscriptionUsage,
-  openAiUsageUrl,
-} from "../src/oauth/subscription-usage-probe.ts";
+} from "../src/oauth/subscription-usage.ts";
 import {
   createSubscriptionOAuthClient,
   type StoredCredential,
@@ -48,7 +46,7 @@ it.effect(
         fetch: (url, init) => {
           const target = urlOf(url);
           requests.push(
-            target === anthropicUsageUrl
+            target === providerProtocols.anthropic.usageUrl
               ? `usage ${new Headers(init?.headers).get("authorization")}`
               : target,
           );
@@ -156,6 +154,8 @@ it.effect(
           resetsAt: "2026-10-12T10:13:20.000Z",
         },
       ]);
-      expect(requests).toEqual([{ url: openAiUsageUrl, accountId: "account-fixture" }]);
+      expect(requests).toEqual([
+        { url: providerProtocols.openai.usageUrl, accountId: "account-fixture" },
+      ]);
     }).pipe(withOAuthTestPlatform),
 );
