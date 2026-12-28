@@ -104,12 +104,12 @@ describe("renderWikiMarkdown", () => {
   it("gives the same files whatever order the entries come in", () => {
     const files = renderWikiMarkdown(view);
     expect(Object.keys(files)).toEqual([
+      "vocabulary.md",
       "adr/0001.md",
       "adr/0002.md",
       "domain/goal.md",
       "domain/kanban.md",
       "knowledge/overview.md",
-      "vocabulary.md",
     ]);
     expect(renderWikiMarkdown(reversed)).toEqual(files);
     expect(JSON.stringify(renderWikiMarkdown(reversed))).toBe(JSON.stringify(files));

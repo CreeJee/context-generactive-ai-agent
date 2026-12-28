@@ -127,7 +127,10 @@ const knowledgeText = (article: KnowledgeArticle, fromOverlay: boolean): string 
     "",
   ].join("\n");
 
-/** Renders a wiki view as markdown files keyed by path, with paths in sorted order. */
+/**
+ * Renders a wiki view as markdown files keyed by path: the vocabulary, then the entries by path.
+ * Context Agent v0.11.0 copies only the first 40, and the vocabulary is what the others are read by.
+ */
 export const renderWikiMarkdown = (view: WikiView): Readonly<Record<string, string>> => {
   const pages = view.domainPages.map(
     ({ value, fromOverlay }) =>
@@ -140,19 +143,15 @@ export const renderWikiMarkdown = (view: WikiView): Readonly<Record<string, stri
   const adrs = view.adrs.map(
     ({ value, fromOverlay }) => [`adr/${value.adrId}.md`, adrText(value, fromOverlay)] as const,
   );
-  const vocabularyTerms = [
-    [
-      "vocabulary.md",
-      [
-        "# Vocabulary",
-        "",
-        ...sorted(view.vocabularyTerms, (entry) => entry.value.domainTerm.toLowerCase()).flatMap(
-          ({ value, fromOverlay }) => vocabularyLines(value, fromOverlay),
-        ),
-      ].join("\n"),
-    ] as const,
-  ];
-  return Object.fromEntries(
-    sorted([...pages, ...knowledgeArticles, ...adrs, ...vocabularyTerms], ([path]) => path),
-  );
+  const vocabulary = [
+    "# Vocabulary",
+    "",
+    ...sorted(view.vocabularyTerms, (entry) => entry.value.domainTerm.toLowerCase()).flatMap(
+      ({ value, fromOverlay }) => vocabularyLines(value, fromOverlay),
+    ),
+  ].join("\n");
+  return Object.fromEntries([
+    ["vocabulary.md", vocabulary] as const,
+    ...sorted([...pages, ...knowledgeArticles, ...adrs], ([path]) => path),
+  ]);
 };
