@@ -17,8 +17,8 @@ import {
   ChallengedProvenanceNode,
   DomainPageHeader,
   DomainRule,
-  GlossaryTerm,
-  GlossaryTermTaken,
+  VocabularyTerm,
+  VocabularyTermTaken,
   KnowledgeArticle,
   DomainLayerImpure,
   DomainPage,
@@ -31,7 +31,7 @@ import {
   OverlayChanges,
   OverlayStatus,
   OverlaySummary,
-  ProjectGlossaryEntry,
+  ProjectVocabularyEntry,
   WikiConflict,
   WikiEntryKind,
   WikiIndex,
@@ -81,9 +81,12 @@ const decodeJson = <S extends Schema.Top & { readonly DecodingServices: never }>
 const encodeJson = <S extends Schema.Top & { readonly EncodingServices: never }>(schema: S) =>
   Schema.encodeEffect(Schema.fromJsonString(schema));
 
+const storedEntryKind = (kind: WikiEntryKind) =>
+  kind === "vocabulary_term" ? "glossary_term" : kind;
 const ruleKey = (rule: { readonly slug: string; readonly ruleId: string }) =>
   `${rule.slug}/${rule.ruleId}`;
-const glossaryTermKey = (entry: { readonly domainTerm: string }) => entry.domainTerm.toLowerCase();
+const vocabularyTermKey = (entry: { readonly domainTerm: string }) =>
+  entry.domainTerm.toLowerCase();
 
 /** A row of the view: the entry's JSON value, and 1 when the Goal's Overlay changed it. */
 const ViewedRow = <S extends Schema.Top & { readonly DecodingServices: never }>(value: S) =>
@@ -101,7 +104,7 @@ const normativeStatement =
 
 /**
  * The first repository path piece or code file extension in a domain page's title or summary or a
- * domain rule's body, as field and matched text. ADRs and the glossary are not checked.
+ * domain rule's body, as field and matched text. ADRs and the vocabulary are not checked.
  */
 export const domainLayerImpurity = (
   fields: ReadonlyArray<readonly [field: string, text: string]>,
@@ -330,11 +333,11 @@ const make = Effect.gen(function* () {
     Effect.flatMap(
       sql`
         SELECT entry AS value, from_overlay AS "fromOverlay" FROM (${entries})
-        WHERE kind = ${kind} ORDER BY entry_key`,
+        WHERE kind = ${storedEntryKind(kind)} ORDER BY entry_key`,
       Schema.decodeUnknownEffect(ViewedRow(value)),
     );
 
-  /** The view of the entries: domain pages with their rules, knowledge, ADRs and glossary, by key. */
+  /** The view of the entries: domain pages with their rules, knowledge, ADRs and vocabulary, by key. */
   const readViewOf = (
     entries: EntriesQuery,
   ): Effect.Effect<WikiView, SqlError.SqlError | Schema.SchemaError> =>
@@ -343,7 +346,7 @@ const make = Effect.gen(function* () {
         domainPages: readDomainPages(entries),
         knowledgeArticles: readEntriesOfKind(entries, "knowledge_article", KnowledgeArticle),
         adrs: readEntriesOfKind(entries, "adr", Adr),
-        glossaryTerms: readEntriesOfKind(entries, "glossary_term", GlossaryTerm),
+        vocabularyTerms: readEntriesOfKind(entries, "vocabulary_term", VocabularyTerm),
       },
       { concurrency: 1 },
     );
@@ -447,10 +450,10 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The glossary terms whose domainTerm or codeTerm contains `query`, case aside (SQLite folds
+   * The vocabulary terms whose domainTerm or codeTerm contains `query`, case aside (SQLite folds
    * ASCII letters only), by key; an empty query keeps them all.
    */
-  const readGlossaryTerms = Effect.fn("Wiki.readGlossaryTerms")(function* (
+  const readVocabularyTerms = Effect.fn("Wiki.readVocabularyTerms")(function* (
     projectId: string,
     overlay: Option.Option<Overlay>,
     query: string,
@@ -463,23 +466,23 @@ const make = Effect.gen(function* () {
           AND (instr(lower(json_extract(entry, '$.domainTerm')), lower(${query})) > 0
             OR instr(lower(json_extract(entry, '$.codeTerm')), lower(${query})) > 0)
         ORDER BY entry_key`,
-      Schema.decodeUnknownEffect(ViewedRow(GlossaryTerm)),
+      Schema.decodeUnknownEffect(ViewedRow(VocabularyTerm)),
     );
   });
 
   /**
-   * The project's saved terms, in the order they were saved, and then its glossary terms by key. A
+   * The project's saved terms, in the order they were saved, and then its wiki terms by key. A
    * word both keep, as the domainTerm or the codeTerm, is one entry with the saved meaning, which
    * the user can correct at any time, and the forbidden synonyms of both. Letter case makes no
    * other word (SQLite folds ASCII letters only).
    */
-  const readProjectGlossary = Effect.fn("Wiki.readProjectGlossary")(function* (
+  const readProjectVocabulary = Effect.fn("Wiki.readProjectVocabulary")(function* (
     projectId: string,
     overlay: Option.Option<Overlay>,
   ) {
     return yield* Effect.flatMap(
       sql`
-        WITH glossary AS (
+        WITH vocabulary AS (
           SELECT entry_key, json_extract(entry, '$.domainTerm') AS domain_term,
             json_extract(entry, '$.codeTerm') AS code_term,
             json_extract(entry, '$.meaning') AS meaning,
@@ -494,24 +497,26 @@ const make = Effect.gen(function* () {
             forbidden_synonyms AS forbiddenSynonyms
           FROM saved
           WHERE NOT EXISTS (
-            SELECT 1 FROM glossary
-            WHERE saved.term = glossary.domain_term OR saved.term = glossary.code_term)
+            SELECT 1 FROM vocabulary
+            WHERE saved.term = vocabulary.domain_term OR saved.term = vocabulary.code_term)
           UNION ALL
-          SELECT 1, 0, entry_key, domain_term, code_term, coalesce(same.meaning, glossary.meaning),
+          SELECT 1, 0, entry_key, domain_term, code_term, coalesce(same.meaning, vocabulary.meaning),
             (SELECT json_group_array(value) FROM (
-              SELECT value FROM json_each(glossary.forbidden_synonyms)
+              SELECT value FROM json_each(vocabulary.forbidden_synonyms)
               UNION
               SELECT value FROM json_each(coalesce(same.forbidden_synonyms, '[]'))))
-          FROM glossary LEFT JOIN saved same ON same.saved_order = (
+          FROM vocabulary LEFT JOIN saved same ON same.saved_order = (
             SELECT saved_order FROM saved
-            WHERE saved.term = glossary.domain_term OR saved.term = glossary.code_term
-            ORDER BY saved.term = glossary.domain_term DESC LIMIT 1))
+            WHERE saved.term = vocabulary.domain_term OR saved.term = vocabulary.code_term
+            ORDER BY saved.term = vocabulary.domain_term DESC LIMIT 1))
         ORDER BY from_wiki, saved_order, entry_key`,
       Schema.decodeUnknownEffect(
         Schema.Array(
           Schema.Struct({
-            ...ProjectGlossaryEntry.fields,
-            forbiddenSynonyms: Schema.fromJsonString(ProjectGlossaryEntry.fields.forbiddenSynonyms),
+            ...ProjectVocabularyEntry.fields,
+            forbiddenSynonyms: Schema.fromJsonString(
+              ProjectVocabularyEntry.fields.forbiddenSynonyms,
+            ),
           }),
         ),
       ),
@@ -567,14 +572,14 @@ const make = Effect.gen(function* () {
             sql`'adrId', entry_key, 'title', json_extract(entry, '$.title'),
               'status', json_extract(entry, '$.status.type')`,
           )},
-          'glossaryTermCount', (SELECT count(*) FROM (${entries}) WHERE kind = 'glossary_term')
+          'vocabularyTermCount', (SELECT count(*) FROM (${entries}) WHERE kind = 'glossary_term')
         ) AS value`,
       WikiIndex,
     );
   });
 
   /**
-   * The memory nodes the view's rules, knowledge articles and glossary terms cite as provenance
+   * The memory nodes the view's rules, knowledge articles and vocabulary terms cite as provenance
    * that a later memory corrects or retracts, the most recently challenged first.
    */
   const listChallengedProvenance = Effect.fn("Wiki.listChallengedProvenance")(function* (
@@ -612,7 +617,7 @@ const make = Effect.gen(function* () {
   const readBaseKeys = Effect.fn("Wiki.readBaseKeys")(function* (projectId: string) {
     const keysOf = (kind: WikiEntryKind, key: string) => sql`
       json((SELECT json_group_array(${sql.literal(key)} ORDER BY entry_key)
-        FROM wiki_base_entries WHERE project_id = ${projectId} AND kind = ${kind}))`;
+        FROM wiki_base_entries WHERE project_id = ${projectId} AND kind = ${storedEntryKind(kind)}))`;
     return yield* readAggregate(
       sql`
         SELECT json_object(
@@ -626,8 +631,8 @@ const make = Effect.gen(function* () {
           'ruleKeys', ${keysOf("domain_rule", "entry_key")},
           'knowledgeSlugs', ${keysOf("knowledge_article", "entry_key")},
           'adrIds', ${keysOf("adr", "entry_key")},
-          'domainTerms', ${keysOf("glossary_term", "entry_key")},
-          'codeTerms', ${keysOf("glossary_term", "lower(json_extract(entry, '$.codeTerm'))")}
+          'domainTerms', ${keysOf("vocabulary_term", "entry_key")},
+          'codeTerms', ${keysOf("vocabulary_term", "lower(json_extract(entry, '$.codeTerm'))")}
         ) AS value`,
       BaseKeys,
     );
@@ -643,7 +648,7 @@ const make = Effect.gen(function* () {
   ) {
     const entriesOf = (kind: WikiEntryKind, change: string) => sql`
       json((SELECT json_group_array(json(value) ORDER BY entry_key)
-        FROM overlay_change WHERE kind = ${kind} AND change = ${change}))`;
+        FROM overlay_change WHERE kind = ${storedEntryKind(kind)} AND change = ${change}))`;
     const changesOf = (kind: WikiEntryKind) => sql`
       json_object(
         'added', ${entriesOf(kind, "added")},
@@ -682,7 +687,7 @@ const make = Effect.gen(function* () {
             'modified', ${entriesOf("adr", "modified")},
             'removed', ${entriesOf("adr", "removed")},
             'superseded', ${entriesOf("adr", "superseded")}),
-          'glossaryTerms', ${changesOf("glossary_term")}
+          'vocabularyTerms', ${changesOf("vocabulary_term")}
         ) AS value`,
       OverlayChanges,
     );
@@ -707,7 +712,7 @@ const make = Effect.gen(function* () {
       JOIN wiki_overlay_entries overlay_entry
         ON overlay_entry.project_id = overlay.project_id AND overlay_entry.goal_instance_id = overlay.goal_instance_id
       WHERE overlay.project_id = ${projectId} AND overlay.status = 'promoted'
-        AND overlay_entry.kind = ${kind} AND overlay_entry.entry_key = ${entryKey}
+        AND overlay_entry.kind = ${storedEntryKind(kind)} AND overlay_entry.entry_key = ${entryKey}
       ORDER BY overlay.promoted_revision`,
   });
 
@@ -747,7 +752,7 @@ const make = Effect.gen(function* () {
       isoNow,
       (savedAt) => sql`
       INSERT INTO wiki_overlay_entries (project_id, goal_instance_id, kind, entry_key, entry, saved_at)
-      VALUES (${projectId}, ${goalInstanceId}, ${kind}, ${key}, ${entry}, ${savedAt})
+      VALUES (${projectId}, ${goalInstanceId}, ${storedEntryKind(kind)}, ${key}, ${entry}, ${savedAt})
       ON CONFLICT(project_id, goal_instance_id, kind, entry_key) DO UPDATE
         SET entry = excluded.entry, saved_at = excluded.saved_at`,
     ).pipe(Effect.asVoid);
@@ -809,30 +814,30 @@ const make = Effect.gen(function* () {
   }, sql.withTransaction);
 
   /**
-   * Puts a glossary entry in the Goal's Overlay, replacing the one with the same domainTerm (case
+   * Puts a vocabulary term in the Goal's Overlay, replacing the one with the same domainTerm (case
    * aside). A codeTerm another entry of the Goal's effective view holds, case aside, is refused.
    */
-  const putGlossaryTerm = Effect.fn("Wiki.putGlossaryTerm")(function* (
+  const putVocabularyTerm = Effect.fn("Wiki.putVocabularyTerm")(function* (
     projectId: string,
     goalInstanceId: string,
-    entry: GlossaryTerm,
+    entry: VocabularyTerm,
   ) {
     const overlay = yield* writableOverlay(projectId, goalInstanceId);
-    const key = glossaryTermKey(entry);
+    const key = vocabularyTermKey(entry);
     const holdersOfCodeTerm = yield* sql`
       SELECT entry_key FROM (${effectiveEntries(projectId, Option.some(overlay))})
       WHERE kind = 'glossary_term' AND entry_key <> ${key}
         AND lower(json_extract(entry, '$.codeTerm')) = lower(${entry.codeTerm})
       LIMIT 1`;
     if (holdersOfCodeTerm.length > 0) {
-      return yield* GlossaryTermTaken.make({ field: "codeTerm", term: entry.codeTerm });
+      return yield* VocabularyTermTaken.make({ field: "codeTerm", term: entry.codeTerm });
     }
     yield* putEntry(
       projectId,
       goalInstanceId,
-      "glossary_term",
+      "vocabulary_term",
       key,
-      yield* encodeJson(GlossaryTerm)(entry),
+      yield* encodeJson(VocabularyTerm)(entry),
     );
   }, sql.withTransaction);
 
@@ -877,9 +882,9 @@ const make = Effect.gen(function* () {
     (projectId: string, goalInstanceId: string, adrId: string) =>
       deleteEntry(projectId, goalInstanceId, "adr", adrId),
   );
-  const deleteGlossaryTerm = Effect.fn("Wiki.deleteGlossaryTerm")(
+  const deleteVocabularyTerm = Effect.fn("Wiki.deleteVocabularyTerm")(
     (projectId: string, goalInstanceId: string, domainTerm: string) =>
-      deleteEntry(projectId, goalInstanceId, "glossary_term", glossaryTermKey({ domainTerm })),
+      deleteEntry(projectId, goalInstanceId, "vocabulary_term", vocabularyTermKey({ domainTerm })),
   );
 
   /** The Overlay's page heads, rules and articles it sets, the entries a layer boundary binds. */
@@ -897,7 +902,7 @@ const make = Effect.gen(function* () {
       ORDER BY kind, entry_key`,
   });
 
-  /** How many pages, rules, articles and ADRs the Overlay sets: its spec, glossary aside. */
+  /** How many pages, rules, articles and ADRs the Overlay sets: its spec, vocabulary aside. */
   const countSpecEntries = SqlSchema.findOne({
     Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
     Result: Schema.Struct({ specEntries: Schema.Int }),
@@ -1046,7 +1051,7 @@ const make = Effect.gen(function* () {
    * (`goal_instance_id`): a key it changes that another active Overlay also changes, or that Base
    * changed after it opened, at the latest such revision. Every Base change comes from a promoted
    * Overlay, whose entries stay with its promoted_revision, so the promoted Overlays' keys are the
-   * Base change history, deletions too. A glossary entry also holds its codeTerm, so it gives a
+   * Base change history, deletions too. A vocabulary term also holds its codeTerm, so it gives a
    * second key for it, `codeTerm:` and the lowercased codeTerm.
    */
   const overlayConflictsOf = (projectId: string) => sql`
@@ -1072,7 +1077,9 @@ const make = Effect.gen(function* () {
       WHERE status IN ('draft', 'approved'))
     SELECT own.goal_instance_id, own.kind, own.key, 'overlay_overlap' AS type,
       other.goal_instance_id AS other_goal_instance_id,
-      json_object('type', 'overlay_overlap', 'kind', own.kind, 'key', own.key,
+      json_object('type', 'overlay_overlap',
+        'kind', CASE own.kind WHEN 'glossary_term' THEN 'vocabulary_term' ELSE own.kind END,
+        'key', own.key,
         'otherGoalInstanceId', other.goal_instance_id) AS conflict
     FROM own
     JOIN changed other
@@ -1080,7 +1087,9 @@ const make = Effect.gen(function* () {
         AND other.goal_instance_id <> own.goal_instance_id AND other.status IN ('draft', 'approved')
     UNION
     SELECT own.goal_instance_id, own.kind, own.key, 'base_changed', '',
-      json_object('type', 'base_changed', 'kind', own.kind, 'key', own.key,
+      json_object('type', 'base_changed',
+        'kind', CASE own.kind WHEN 'glossary_term' THEN 'vocabulary_term' ELSE own.kind END,
+        'key', own.key,
         'baseRevisionAtOpen', own.base_revision_at_open,
         'changedRevision', max(promotion.promoted_revision))
     FROM own
@@ -1199,12 +1208,12 @@ const make = Effect.gen(function* () {
     putDomainRule,
     putKnowledgeArticle,
     putAdr,
-    putGlossaryTerm,
+    putVocabularyTerm,
     deleteDomainPage,
     deleteDomainRule,
     deleteKnowledgeArticle,
     deleteAdr,
-    deleteGlossaryTerm,
+    deleteVocabularyTerm,
     approveOverlay,
     reopenOverlay,
     readBaseRevision: baseRevisionOf,
@@ -1215,8 +1224,8 @@ const make = Effect.gen(function* () {
     findDomainPage,
     findKnowledgeArticle,
     findAdr,
-    readGlossaryTerms,
-    readProjectGlossary,
+    readVocabularyTerms,
+    readProjectVocabulary,
     listAcceptedAdrs,
     readWikiIndex,
     listChallengedProvenance,

@@ -1,6 +1,7 @@
 import {
   Array as Arr,
   Cause,
+  Chunk,
   Clock,
   Data,
   DateTime,
@@ -253,7 +254,7 @@ export interface RunInput {
   readonly cancel: Effect.Effect<void>;
   /**
    * Aborts with the run. When it aborted because its service shut down, the run is left running
-   * for the next start to settle and go on with, as after a crash.
+   * for the next start to close and go on with, as after a crash.
    */
   readonly signal?: AbortSignal;
   /** The server started the run by itself to go on with a run cut from outside or by a restart. */
@@ -547,7 +548,8 @@ const addUsage = (total: Option.Option<StoredUsage>, step: StoredUsage): StoredU
 
 /** What a step's stream gave so far. */
 interface Streamed {
-  readonly parts: ReadonlyArray<Response.AnyPart>;
+  /** Appended to once per delta: copying an array each time would grow with the answer's square. */
+  readonly parts: Chunk.Chunk<Response.AnyPart>;
   /** The text streamed so far, which a cut step keeps as its partial answer. */
   readonly text: string;
   /** The calls offered to the scheduler, in the order the model made them. */
@@ -558,7 +560,7 @@ interface Streamed {
 }
 
 const nothingStreamed: Streamed = {
-  parts: [],
+  parts: Chunk.empty(),
   text: "",
   calls: [],
   streamedArguments: HashSet.empty(),
@@ -651,6 +653,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
   const crypto = yield* SecureRandom.SecureRandom;
   const { threadId, runId } = input;
   const run = { threadId, runId };
+  yield* store.holdThread(threadId);
   const hooks = spec.hooks;
   const tools = yield* lazyToolsFor(spec.tools, input.conversation, spec.defersTools);
   const approvals = approvalsOf(resumed);
@@ -1112,7 +1115,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
 
       const reasoningId = (block: string) => reasoningMessageId({ message: messageId, block });
       const onPart = (state: Streamed, part: Response.AnyPart) => {
-        const kept: Streamed = { ...state, parts: [...state.parts, part] };
+        const kept: Streamed = { ...state, parts: Chunk.append(state.parts, part) };
         const emitted = (...events: ReadonlyArray<AgUiEvent>) =>
           Effect.as(Effect.forEach(events, emit, { discard: true, concurrency: 1 }), kept);
         return Match.value(part).pipe(
@@ -1173,7 +1176,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         Effect.catch((failure) =>
           Effect.gen(function* () {
             const { parts } = yield* SynchronizedRef.get(streamed);
-            const unanswered = parts.every(({ type }) => type === "response-metadata");
+            const unanswered = Chunk.every(parts, ({ type }) => type === "response-metadata");
             if (
               failure.code !== contextLimitExceededCode ||
               !unanswered ||
@@ -1194,11 +1197,12 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       );
 
       const done = yield* SynchronizedRef.get(streamed);
+      const parts = Chunk.toReadonlyArray(done.parts);
       const finish = Arr.findFirst(
-        done.parts,
+        parts,
         (part): part is Response.FinishPart => part.type === "finish",
       );
-      const model = Arr.findFirst(done.parts, (part) =>
+      const model = Arr.findFirst(parts, (part) =>
         part.type === "response-metadata" ? Option.fromNullishOr(part.modelId) : Option.none(),
       );
       const calls = answeredAndWaiting(
@@ -1206,7 +1210,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         yield* scheduler.responseEnded(Option.exists(finish, ({ reason }) => isComplete(reason))),
       );
       const message = Option.map(
-        Arr.findFirst(fromPrompt(Prompt.fromResponseParts(done.parts)).history, isAssistant),
+        Arr.findFirst(fromPrompt(Prompt.fromResponseParts(parts)).history, isAssistant),
         ({ content, thinking, ...written }): AssistantMessage => {
           // A provider may open a thinking block it never writes; replay has nothing to send.
           const kept = (thinking ?? []).filter(
@@ -1353,7 +1357,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     }).pipe(Effect.ignore({ log: "Warn" }));
 
   /**
-   * The service shut down: the run stays running, as a crash leaves it, so the next start settles
+   * The service shut down: the run stays running, as a crash leaves it, so the next start closes
    * it and goes on with its conversation. Its end, hooks and events are that start's.
    */
   const leftOpen = savedAt("aborted").pipe(Effect.asVoid, Effect.ignore({ log: "Warn" }));

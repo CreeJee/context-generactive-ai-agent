@@ -33,7 +33,7 @@ const decodeJson = Schema.decodeEffect(Schema.fromJsonString(JsonValue));
 const encodeRefusal = Schema.encodeEffect(Schema.fromJsonString(Refusal));
 
 /** A run request written by hand, for what the page never sends. */
-export interface HandWrittenTurn {
+export interface HandWrittenRequest {
   readonly runId?: string;
   readonly parentRunId?: string;
   readonly resume?: ReadonlyArray<{
@@ -84,13 +84,13 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
     null,
     mode === "supervised" ? mode : null,
   )).id;
-  // Like the page: the server owns the transcript and a turn sends only its new message. A
+  // Like the page: the server owns the transcript and a request sends only its new message. A
   // restart replaces the agent, and the page opens the session again. A send reads its run to the
   // end, so the next one finds the page idle, as the user would.
   const page = { tab: yield* openPage(sessionId) };
-  const handWrittenTurns = MutableRef.make(0);
+  const handWrittenRequests = MutableRef.make(0);
   const deliver = (text: string) => page.tab.send(text);
-  /** The agent's own view: it holds no live run or background turn for the conversation. */
+  /** The agent's own view: it holds no live or background run for the conversation. */
   const idle = Effect.flatMap(TestEnv, (env) =>
     env.use(
       Effect.gen(function* () {
@@ -103,7 +103,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
    * status change waits to be told, no interrupting message waits for the server to send it, and the
    * agent agrees.
    */
-  const settled = waitUntil(
+  const waitForIdle = waitUntil(
     Effect.zipWith(
       sqlGet(
         `SELECT
@@ -125,10 +125,10 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
       idle,
       (row, agentIdle) => Number(row?.["busy"] ?? 0) === 0 && agentIdle,
     ),
-    "the conversation to settle",
+    "the conversation to be idle",
     6_000,
   );
-  /** Send a user message, run `meanwhile` once the model is answering it, then wait to settle. */
+  /** Send a user message, run `meanwhile` once the model is answering it, then wait until idle. */
   const sendAnd = <E, R>(text: string, meanwhile: Effect.Effect<void, E, R>) =>
     Effect.gen(function* () {
       const sending = yield* Effect.forkChild(deliver(text));
@@ -141,26 +141,26 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
       );
       yield* meanwhile;
       yield* Fiber.join(sending).pipe(Effect.ignore);
-      yield* settled;
+      yield* waitForIdle;
     });
   /** Queue or steer a message as the page's composer does while a run is going. */
   const enqueue = (text: string, delivery: UserMessageDelivery) =>
     Effect.flatMap(AgentChat, (chat) =>
       Effect.asVoid(chat.enqueue(sessionId, { text, attachmentIds: [], delivery })),
     );
-  /** Starts a run the page never sends; the run id is fresh unless `turn` names one. */
-  const handWritten = Effect.fnUntraced(function* (turn: HandWrittenTurn) {
+  /** Starts a run the page never sends; the run id is fresh unless `request` names one. */
+  const handWritten = Effect.fnUntraced(function* (request: HandWrittenRequest) {
     const api = yield* chatApi;
     return yield* answerOf(
       api.run({
         params: { session: sessionId },
         payload: {
           runId:
-            turn.runId ??
-            `${sessionId}:hand-written-${MutableRef.incrementAndGet(handWrittenTurns)}`,
-          messages: turn.messages ?? [],
-          ...optionalProperty("parentRunId", turn.parentRunId),
-          ...optionalProperty("resume", turn.resume),
+            request.runId ??
+            `${sessionId}:hand-written-${MutableRef.incrementAndGet(handWrittenRequests)}`,
+          messages: request.messages ?? [],
+          ...optionalProperty("parentRunId", request.parentRunId),
+          ...optionalProperty("resume", request.resume),
         },
       }),
     );
@@ -192,7 +192,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
   });
   return {
     sessionId,
-    settled,
+    waitForIdle,
     /** The run and id of the conversation's one pending interrupt. */
     pendingInterrupt: Effect.flatMap(
       sqlGet(
@@ -227,7 +227,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
     /** Send a user message and wait until the run it starts has ended or asks for approval. */
     send: Effect.fnUntraced(function* (text: string) {
       yield* deliver(text);
-      yield* settled;
+      yield* waitForIdle;
     }),
     /** Give the conversation an active Goal, so its runs are Goal runs. */
     goal: Effect.asVoid(
@@ -286,7 +286,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
     /** Answer every pending approval and permission review, then wait for the resumed run. */
     approve: Effect.fnUntraced(function* (approved: boolean) {
       yield* answerByHand(approved);
-      yield* settled;
+      yield* waitForIdle;
     }),
   };
 });

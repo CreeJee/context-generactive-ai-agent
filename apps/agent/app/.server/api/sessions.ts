@@ -11,7 +11,7 @@ import {
   Boards,
   DecisionScope,
   ExternalAgents,
-  HumanDecisions,
+  DeveloperDecisions,
   ImageMediaWorkflow,
   KanbanBoardActions,
   KanbanOrchestrator,
@@ -46,7 +46,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     const projects = yield* Projects;
     const agents = yield* ExternalAgents;
     const events = yield* AppEvents;
-    const decisions = yield* HumanDecisions;
+    const decisions = yield* DeveloperDecisions;
     const orchestrator = yield* KanbanOrchestrator;
     const boards = yield* Boards;
     const workflows = yield* Workflows;
@@ -190,7 +190,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           // The answer moved the card; the board's loop takes it up now instead of at its next look.
           Effect.tap((answered) => orchestrator.poke(answered.goalInstanceId)),
           Effect.catchTags({
-            HumanDecisionRefused: kanbanRefusal.HumanDecisionRefused,
+            DeveloperDecisionRefused: kanbanRefusal.DeveloperDecisionRefused,
             KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
             WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
           }),
@@ -339,8 +339,10 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
                   .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
               RestartLoop: () =>
                 Effect.as(actions.restartLoop(session), { restarted: true } as const),
+              RecheckChecks: () =>
+                Effect.as(orchestrator.recheckChecks(session), { rechecked: true } as const),
               RecheckOutcomes: () =>
-                Effect.as(orchestrator.recheckOutcomes(session), { rechecked: true } as const),
+                Effect.as(orchestrator.recheckChecks(session), { rechecked: true } as const),
               SetDependencies: ({ dependsOn }) =>
                 actions.setDependencies(session, dependsOn).pipe(
                   Effect.tap(() => events.publishSession(session, "run-state")),

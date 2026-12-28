@@ -1,5 +1,15 @@
 import * as Num from "effect/Number";
-import { Array as Arr, Deferred, Effect, FiberMap, Option, Ref, Schedule } from "effect";
+import {
+  Array as Arr,
+  Deferred,
+  Effect,
+  FiberMap,
+  FileSystem,
+  Option,
+  Path,
+  Ref,
+  Schedule,
+} from "effect";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
 import {
@@ -28,6 +38,70 @@ const user = BoardAuthor.cases.User.make({});
 const gitTimeout = { timeout: 30_000 };
 
 layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
+  it.effect(
+    "a verification that ends after its card was reopened leaves the new attempt's work alone and judges none of it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const verifying = yield* Deferred.make<void>();
+        const reopened = yield* Deferred.make<void>();
+        const verified = yield* Deferred.make<void>();
+        const reports = yield* Ref.make<ReadonlyArray<string>>([]);
+        const kept = yield* Ref.make<ReadonlyArray<string>>([]);
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) =>
+            Effect.gen(function* () {
+              const file = (name: string) => path.join(agent.worktree.toolRoot, name);
+              const report = CardAgentOutcome.Finished({ report: `attempt ${agent.attemptNo}` });
+              yield* fs.writeFileString(file("work.txt"), `attempt ${agent.attemptNo}\n`);
+              if (agent.attemptNo === 1) return report;
+              yield* fs.writeFileString(file("added.txt"), "added\n");
+              yield* Deferred.succeed(reopened, undefined);
+              yield* Deferred.await(verified);
+              // The clean-up after the earlier verification has had its time.
+              yield* Effect.sleep("300 millis");
+              yield* Ref.set(kept, [
+                yield* fs.readFileString(file("work.txt")),
+                yield* fs.readFileString(file("added.txt")),
+              ]);
+              return report;
+            }).pipe(Effect.orDie),
+          verify: (input) =>
+            Effect.gen(function* () {
+              yield* Ref.update(reports, Arr.append(input.report));
+              if (yield* Deferred.succeed(verifying, undefined)) {
+                yield* Deferred.await(reopened);
+                yield* Deferred.succeed(verified, undefined);
+              }
+              return passed;
+            }),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(fixture, [card("a")]);
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* Deferred.await(verifying);
+            yield* (yield* KanbanBoardActions).reopenForMessage(
+              board.sessionId,
+              {
+                goalInstanceId: board.goalInstanceId,
+                cardId: "a",
+                generation: 1,
+                note: "add the other file too",
+              },
+              user,
+            );
+            yield* waitForCards(board.sessionId, (cards) => cards[0]?.status === "done");
+          }),
+        );
+        expect(yield* Ref.get(kept)).toEqual(["attempt 2\n", "added\n"]);
+        expect(yield* Ref.get(reports)).toEqual(["attempt 1", "attempt 2"]);
+      }),
+    gitTimeout,
+  );
+
   it.effect(
     "a card reopened for a person's message goes on in the conversation of the agent it was sent to",
     () =>

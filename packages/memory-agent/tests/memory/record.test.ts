@@ -1,12 +1,19 @@
 import * as Num from "effect/Number";
-import { Effect, Ref, Schema } from "effect";
+// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
+import { DatabaseSync } from "node:sqlite";
+import { Effect, Layer, MutableRef, Path, Ref, Schema } from "effect";
+import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import { Attachments } from "../../src/attachments/attachments.ts";
+import { boardRunNodesMigration } from "../../src/db/migrations.ts";
 import type { JsonValue } from "../../src/json.ts";
+import { Embedder, EmbedderRuntime } from "../../src/memory/embedding/embedder.ts";
+import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { makeRecordingHook, Recorder } from "../../src/memory/record.ts";
 import { PermissionReviews } from "../../src/permissions/reviews.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
+import { SkillSearch } from "../../src/skills/skill-search.ts";
 import { ToolFailed } from "../../src/tools/failure.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
 import { modelFailed, scriptedRun } from "../support/loop-run.ts";
@@ -33,8 +40,8 @@ const runTests = runTool({
     Effect.fail(ToolFailed.make({ code: "tests_failed", tag: "TestsFailed", detail: "2 tests" })),
 });
 
-/** A fresh session in the open agent, with the user turn a run answers. */
-const userTurn = Effect.fnUntraced(function* (text: string) {
+/** A fresh session in the open agent, with the user statement a run answers. */
+const userStatement = Effect.fnUntraced(function* (text: string) {
   const { project } = yield* TestEnv;
   const session = yield* (yield* Sessions).create(project.id);
   const user = yield* (yield* Nodes).append({
@@ -48,7 +55,7 @@ const userTurn = Effect.fnUntraced(function* (text: string) {
 
 /** What the recorder keeps for a run_skill call whose skill returned `result`. */
 const recordedSkillResult = Effect.fnUntraced(function* (result: JsonValue) {
-  const { project, session, user } = yield* userTurn("테스트 돌려줘");
+  const { project, session, user } = yield* userStatement("테스트 돌려줘");
   const runId = `${session.id}:run`;
   const skill = runTool({
     name: "run_skill",
@@ -57,7 +64,7 @@ const recordedSkillResult = Effect.fnUntraced(function* (result: JsonValue) {
     handler: () => Effect.succeed(result),
   });
   yield* scriptedRun({
-    turns: [
+    responses: [
       {
         text: "",
         toolCalls: [{ id: "call-1", name: "run_skill", arguments: '{"name":"test-failures"}' }],
@@ -82,11 +89,11 @@ const recordedSkillResult = Effect.fnUntraced(function* (result: JsonValue) {
 testAgent()("Recorder", (it) => {
   it.effect("stores every message of a tool-using run with structural edges", () =>
     Effect.gen(function* () {
-      const { project, session, user } = yield* userTurn("README 읽고 테스트 돌려줘");
+      const { project, session, user } = yield* userStatement("README 읽고 테스트 돌려줘");
       const nodes = yield* Nodes;
       const runId = `${session.id}:run`;
       yield* scriptedRun({
-        turns: [
+        responses: [
           {
             text: "먼저 README를 읽고 테스트를 실행할게요.",
             toolCalls: [
@@ -199,7 +206,7 @@ testAgent()("Recorder", (it) => {
             text: `${run}: README 확인`,
           });
           yield* scriptedRun({
-            turns: [
+            responses: [
               {
                 toolCalls: [
                   { id: `${run}-call`, name: "read_file", arguments: '{"path":"README.md"}' },
@@ -232,10 +239,10 @@ testAgent()("Recorder", (it) => {
 
   it.effect("keeps the partial answer when the model call fails mid-run", () =>
     Effect.gen(function* () {
-      const { project, session, user } = yield* userTurn("길게 설명해줘");
+      const { project, session, user } = yield* userStatement("길게 설명해줘");
       const runId = `${session.id}:fail`;
       yield* scriptedRun({
-        turns: [{ text: "설명을 시작하면, 먼저", failAfterText: "provider connection reset" }],
+        responses: [{ text: "설명을 시작하면, 먼저", failAfterText: "provider connection reset" }],
         runId,
         conversation: [{ role: "user", content: user.text }],
         hooks: [
@@ -315,7 +322,7 @@ testAgent()("Recorder", (it) => {
                 : Effect.succeed(`success ${secret}`),
           });
           yield* scriptedRun({
-            turns: [
+            responses: [
               {
                 text: `starting ${secret}`,
                 toolCalls: [{ id: "shared-call", name: "probe", arguments: "{}" }],
@@ -368,7 +375,7 @@ testAgent()("Recorder", (it) => {
 
   it.effect("a result's picture stays through attachment cleanup", () =>
     Effect.gen(function* () {
-      const { project, session, user } = yield* userTurn("고양이 그려줘");
+      const { project, session, user } = yield* userStatement("고양이 그려줘");
       const attachments = yield* Attachments;
       const nodes = yield* Nodes;
       const picture = yield* attachments.saveDrawing(Buffer.from(drawing("#ff0000")));
@@ -384,7 +391,7 @@ testAgent()("Recorder", (it) => {
           }),
       });
       yield* scriptedRun({
-        turns: [
+        responses: [
           { text: "", toolCalls: [{ id: "call-1", name: "write_file", arguments: "{}" }] },
           { text: "그렸어요." },
         ],
@@ -414,6 +421,103 @@ testAgent()("Recorder", (it) => {
       const picture = yield* attachments.saveDrawing(Buffer.from(drawing("#0000ff")));
       expect(yield* attachments.purgeOrphans).toBe(1);
       expect(yield* attachments.get(picture.id)).toBeNull();
+    }),
+  );
+});
+
+const embedCalls = MutableRef.make(0);
+const countingEmbedder = Layer.succeed(Embedder, {
+  identity: "counting-test",
+  dimensions: 4,
+  embed: (texts) =>
+    Effect.sync(() => {
+      MutableRef.increment(embedCalls);
+      return texts.map(() => Float32Array.from([1, 0, 0, 0]));
+    }),
+  runtime: () => EmbedderRuntime.other(),
+});
+
+testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => {
+  it.effect("keeps boardRun assistant nodes searchable in SQL without embedding them", () =>
+    Effect.gen(function* () {
+      MutableRef.set(embedCalls, 0);
+      const env = yield* TestEnv;
+      const path = yield* Path.Path;
+      const { project, session, user } = yield* userStatement("board child test");
+      const nodes = yield* Nodes;
+      const indexer = yield* Indexer;
+      const sql = yield* SqlClient.SqlClient;
+      yield* scriptedRun({
+        responses: [{ text: "intermediate card reasoning" }],
+        runId: "kanban:goal-1:card-1:1",
+        conversation: [{ role: "user", content: user.text }],
+        tools: [],
+        hooks: [
+          yield* (yield* Recorder).hookFor({
+            projectId: project.id,
+            sessionId: session.id,
+            runId: "kanban:goal-1:card-1:1",
+            replyTo: Effect.succeedSome(user.id),
+            boardRun: true,
+          }),
+        ],
+      });
+      const recorded = yield* nodes.session(session.id);
+      expect(recorded.find(({ kind }) => kind === "assistant")?.detail).toEqual({
+        boardRun: true,
+      });
+      // Only the user node is embeddable; the board child's assistant node is excluded.
+      expect(yield* indexer.pending).toBe(1);
+      expect(yield* indexer.indexAll()).toBe(1);
+      expect(yield* indexer.pending).toBe(0);
+
+      // Existing unmarked board subagent assistant nodes are marked by the migration.
+      yield* sql`INSERT INTO subagents
+        (id, session_id, name, instructions, status, parent_run_id, last_task, created_at, updated_at)
+        VALUES ('sub-1', ${session.id}, 'card-1-g1', NULL, 'completed', 'kanban:goal-1:card-1:1', 'task', 1, 1)`;
+      yield* sql`INSERT INTO sessions (id, project_id, title, created_at)
+        VALUES ('subagent-sub-1', ${project.id}, NULL, '2026-12-26T00:00:00.000Z')`;
+      const legacy = yield* nodes.append({
+        projectId: project.id,
+        sessionId: "subagent-sub-1",
+        kind: "assistant",
+        text: "legacy card step",
+      });
+      expect(yield* indexer.pending).toBe(1);
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => new DatabaseSync(path.join(env.storage, "agent.db"))),
+        (sqlite) => Effect.sync(() => sqlite.exec(boardRunNodesMigration)),
+        (sqlite) => Effect.sync(() => sqlite.close()),
+      );
+      expect((yield* nodes.get(legacy.id))?.detail).toEqual({ boardRun: true });
+      expect(yield* indexer.pending).toBe(0);
+    }),
+  );
+
+  it.effect("ranks skills by their words alone in a board run and while one is active", () =>
+    Effect.gen(function* () {
+      const { project, session } = yield* userStatement("goal board embedding pause");
+      const sql = yield* SqlClient.SqlClient;
+      const skillSearch = yield* SkillSearch;
+      const boardProject = {
+        ...project,
+        toolScope: { userRoot: project.root, deniedRoots: [], boardRun: true as const },
+      };
+      MutableRef.set(embedCalls, 0);
+      yield* skillSearch.find(boardProject, session.id, "test", 5);
+      expect(MutableRef.get(embedCalls)).toBe(0);
+
+      yield* sql`INSERT INTO subagents
+        (id, session_id, status, parent_run_id, last_task, created_at, updated_at)
+        VALUES ('verifier', ${session.id}, 'running', 'kanban:goal-1:card-1:verify:x', 'task', 1, 1)`;
+      yield* skillSearch.prepare(project, session.id);
+      yield* skillSearch.find(project, session.id, "test", 5);
+      expect(MutableRef.get(embedCalls)).toBe(0);
+
+      // The board now waits, for a person or its next card.
+      yield* sql`UPDATE subagents SET status = 'completed' WHERE id = 'verifier'`;
+      yield* skillSearch.find(project, session.id, "test", 5);
+      expect(MutableRef.get(embedCalls)).toBeGreaterThan(0);
     }),
   );
 });

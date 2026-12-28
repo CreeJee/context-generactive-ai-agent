@@ -183,7 +183,7 @@ describe("workflowInstructions", () => {
     });
   });
 
-  test("shows a running Plan's unfinished card and the constraints that outlive a turn", () => {
+  test("shows a running Plan's unfinished card and the constraints that outlive a run", () => {
     const verification = {
       status: "not_run" as const,
       summary: "",
@@ -242,7 +242,7 @@ describe("workflowInstructions", () => {
       "Stop after 10 minutes without edits",
       "Stop after two failed approaches",
       "Do not replace the live runtime",
-      "a new turn does not reset limits",
+      "a new run does not reset limits",
       "You do not execute cards, verify them or record their progress yourself.",
     ].forEach((text) => {
       expect(prompt).toContain(text);

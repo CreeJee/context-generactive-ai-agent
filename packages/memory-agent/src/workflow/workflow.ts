@@ -98,16 +98,15 @@ export {
 } from "./contracts.ts";
 export type { Verification } from "./contracts.ts";
 
-// Plans saved before cards hold pending/completed; they are read, never rewritten in place.
+// Plans saved before cards hold pending/completed; 0.11.4 plans hold human_decision/humanDecision.
 const PersistedPlanStep = Schema.Struct({
   ...PlanStep.fields,
-  status: Schema.Union([CardStatus, StepProgressStatus]),
+  status: Schema.Union([CardStatus, StepProgressStatus, Schema.Literal("human_decision")]),
+  humanDecision: Schema.optionalKey(Schema.String),
 });
 
-/** Reads saved step statuses as cards: pending is ready, or backlog until its dependencies are done. */
-const cardStatuses = <S extends typeof PersistedPlanStep.Type>(
-  steps: readonly S[],
-): Array<Omit<S, "status"> & { readonly status: CardStatus }> => {
+/** Reads saved step statuses and legacy card field names as current cards. */
+const cardStatuses = (steps: ReadonlyArray<typeof PersistedPlanStep.Type>): Array<PlanStep> => {
   const done = HashSet.fromIterable(
     Iterable.map(
       Iterable.filter(steps, (step) => step.status === "done" || step.status === "completed"),
@@ -115,15 +114,20 @@ const cardStatuses = <S extends typeof PersistedPlanStep.Type>(
     ),
   );
   const notStarted = notStartedStatus(steps, (id) => HashSet.has(done, id));
-  return steps.map((step) => ({
-    ...step,
-    status: Match.value(step.status).pipe(
-      Match.withReturnType<CardStatus>(),
-      Match.when("pending", () => notStarted(step)),
-      Match.when("completed", () => "done"),
-      Match.orElse((status) => status),
-    ),
-  }));
+  return steps.map((raw): PlanStep => {
+    const { humanDecision, ...step } = raw;
+    return {
+      ...step,
+      ...optionalProperty("developerDecision", step.developerDecision ?? humanDecision),
+      status: Match.value(step.status).pipe(
+        Match.withReturnType<CardStatus>(),
+        Match.when("pending", () => notStarted(raw)),
+        Match.when("completed", () => "done"),
+        Match.when("human_decision", () => "developer_decision"),
+        Match.orElse((status) => status),
+      ),
+    };
+  });
 };
 
 /** Whether a replan left a step's work the same; which outcomes it serves is not its work. */
@@ -222,7 +226,7 @@ export class NewGoalTransitionRefused extends Schema.TaggedError<
 }) {}
 
 /**
- * A refusal a settled new Goal request holds: every current reason, and `owner_effect_uncertain`,
+ * A refusal a resolved new Goal request holds: every current reason, and `owner_effect_uncertain`,
  * which earlier versions stored and nothing makes any more.
  */
 const StoredNewGoalRefusal = Schema.Literals([
@@ -244,14 +248,14 @@ const unfinishedTaskStatuses: ReadonlyArray<TaskStatus> = [
   "resuming",
 ];
 
-/** Where a run's queued new Goal stands once the owner settles it; `none` when it queued none. */
-export type NewGoalSettlement = Data.TaggedEnum<{
+/** Where a run's queued new Goal stands once the owner resolves it; `none` when it queued none. */
+export type NewGoalResolution = Data.TaggedEnum<{
   none: {};
   accepted: {};
   applied: { readonly goalInstanceId: string | null };
   rejected: { readonly reason: typeof StoredNewGoalRefusal.Type | null };
 }>;
-export const NewGoalSettlement = Data.taggedEnum<NewGoalSettlement>();
+export const NewGoalResolution = Data.taggedEnum<NewGoalResolution>();
 
 export const UpdatePlan = Schema.Struct({
   summary: Schema.String,
@@ -284,7 +288,7 @@ const PersistedWorkflowState = Schema.Struct({
 });
 const persistedPlan = (plan: typeof PersistedPlanArtifact.Type | null): WorkflowState["plan"] =>
   plan === null ? null : { ...plan, steps: cardStatuses(plan.steps) };
-export const decodeWorkflowState = (json: string) =>
+const decodeWorkflowState = (json: string) =>
   Schema.decodeEffect(Schema.fromJsonString(PersistedWorkflowState))(json).pipe(
     Effect.map((stored): WorkflowState => ({
       phase: decodedPhase(stored.phase),
@@ -480,7 +484,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       execute: (runId) =>
         sql`SELECT payload_json, status FROM workflow_new_goal_requests WHERE run_id = ${runId}`,
     });
-    const settlementOf = SqlSchema.findOneOption({
+    const requestRowOf = SqlSchema.findOneOption({
       Request: Schema.String,
       Result: Schema.Struct({
         session_id: Schema.String,
@@ -812,25 +816,25 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       return newId;
     });
     /**
-     * Idempotent owner settlement of a run's new Goal request. A run `waiting` may still finish, so
+     * Resolves a run's new Goal request; doing it again changes nothing. A run `waiting` may still finish, so
      * its request stays accepted; a failed or missing run can never apply its intent.
      */
-    const settleRequest = (
+    const completeRequest = (
       sessionId: string,
       runId: string,
       waiting: (run: { readonly status: string }) => boolean,
     ) =>
       transacted(
         Effect.gen(function* () {
-          const found = yield* settlementOf(runId);
+          const found = yield* requestRowOf(runId);
           if (Option.isNone(found) || found.value.session_id !== sessionId)
-            return NewGoalSettlement.none();
+            return NewGoalResolution.none();
           const row = found.value;
           if (row.status === "applied")
-            return NewGoalSettlement.applied({ goalInstanceId: row.applied_goal_instance_id });
-          if (row.status === "rejected") return NewGoalSettlement.rejected({ reason: row.reason });
+            return NewGoalResolution.applied({ goalInstanceId: row.applied_goal_instance_id });
+          if (row.status === "rejected") return NewGoalResolution.rejected({ reason: row.reason });
           const run = Option.getOrUndefined(yield* runOf(runId));
-          if (run?.thread_id === sessionId && waiting(run)) return NewGoalSettlement.accepted();
+          if (run?.thread_id === sessionId && waiting(run)) return NewGoalResolution.accepted();
           const reject = (reason: NewGoalTransitionRefused["reason"]) =>
             nowIso.pipe(
               Effect.flatMap(
@@ -839,7 +843,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 ) => sql`UPDATE workflow_new_goal_requests SET status = 'rejected', reason = ${reason},
               settled_at = ${now} WHERE run_id = ${runId} AND status = 'accepted'`,
               ),
-              Effect.as(NewGoalSettlement.rejected({ reason })),
+              Effect.as(NewGoalResolution.rejected({ reason })),
             );
           if (run?.thread_id !== sessionId || run.status !== "completed")
             return yield* reject("run_outcome_uncertain");
@@ -855,7 +859,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 SET status = 'applied', applied_goal_instance_id = ${newId}, settled_at = ${now}
                 WHERE run_id = ${runId} AND status = 'accepted'`,
                 ),
-                Effect.as(NewGoalSettlement.applied({ goalInstanceId: newId })),
+                Effect.as(NewGoalResolution.applied({ goalInstanceId: newId })),
               ),
             ),
             Effect.catchTag("NewGoalTransitionRefused", (error) => reject(error.reason)),
@@ -985,7 +989,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           ),
         ),
 
-      /** Repairs stale persisted phases before a new turn or an idle status response. */
+      /** Repairs stale persisted phases before a new run or an idle status response. */
       reconcile: (sessionId: string) =>
         // A state that needs no repair is only read. The write transaction, which waits for any
         // other writer while it holds the app's one connection, is for a repair alone. An active
@@ -1168,29 +1172,29 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           ),
         ),
 
-      /** Idempotent owner settlement. A failed or missing run can never apply its intent. */
-      settleNewGoalRequest: (sessionId: string, runId: string) =>
-        settleRequest(
+      /** Repeating it changes nothing. A failed or missing run can never apply its intent. */
+      resolveNewGoalRequest: (sessionId: string, runId: string) =>
+        completeRequest(
           sessionId,
           runId,
-          // A run waiting for an approval in this process settles once it finishes.
+          // The request of a run waiting for an approval in this process stays until it finishes.
           ({ status }) => status === "running" || status === "interrupted",
         ),
 
       /**
-       * Settles every accepted request at startup. No run of an earlier process can still finish, so
-       * only a completed run applies its request. Returns how many were settled.
+       * Resolves every accepted request at startup. No run of an earlier process can still finish,
+       * so only a completed run applies its request. Returns how many were resolved.
        */
-      settleAbandonedNewGoalRequests: persisted(acceptedRequests()).pipe(
+      resolveAbandonedNewGoalRequests: persisted(acceptedRequests()).pipe(
         Effect.flatMap((rows) =>
           Effect.forEach(
             rows,
             ({ session_id: sessionId, run_id: runId }) =>
-              settleRequest(sessionId, runId, () => false),
+              completeRequest(sessionId, runId, () => false),
             { concurrency: 1 },
           ),
         ),
-        Effect.map((settled) => settled.length),
+        Effect.map((resolved) => resolved.length),
       ),
 
       updateGoal: (sessionId: string, input: UpdateGoal) =>
@@ -1603,7 +1607,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
        * Approves cards the planner added, or records why the auto mode's reviewer left them to the
        * user. Recorded with its author.
        */
-      settleCardApproval: (
+      resolveCardApproval: (
         sessionId: string,
         cardIds: readonly string[],
         change: CardApprovalChange,

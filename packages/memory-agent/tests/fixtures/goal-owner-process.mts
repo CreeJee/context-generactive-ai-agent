@@ -22,12 +22,12 @@ import { SqlClient } from "effect/sql";
 import { SecretStore } from "../../src/config/secrets.ts";
 import { fakeEmbedderLayer } from "../../src/testing/fake-embedder.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
-import { testProvider, turnGate } from "../support/provider.ts";
+import { responseGate, testProvider } from "../support/provider.ts";
 import { sqlAll } from "../support/sql.ts";
 
 const [base, mode] = process.argv.slice(2);
 if (base === undefined || base === "") throw new Error("Missing owned temporary root");
-const gate = turnGate();
+const gate = responseGate();
 let appendModelCall = Effect.void;
 // Preserve the scripted model; only wrap its stream in this owned subprocess to hold the run
 // behind its text.
@@ -53,7 +53,7 @@ const provider = testProvider({
     yield* appendModelCall;
     return mode === "blocked"
       ? { text: "never completed", waitFor: gate.waitFor }
-      : { text: "completed owner turn" };
+      : { text: "completed owner run" };
   }),
   ...optionalProperty("model", mode === "partial" ? heldAfterText : undefined),
 });

@@ -44,8 +44,6 @@ export interface RunCancellation {
   readonly controller: AbortController;
   readonly release: Effect.Effect<void>;
   readonly cancel: Effect.Effect<void>;
-  /** Wait for execution cleanup while its output is still being drained and persisted. */
-  readonly settled: Effect.Effect<void>;
   /** The run's events, read by a fiber the owning service keeps, so they outlive the request. */
   readonly publish: <A, E>(input: Stream.Stream<A, E>) => Effect.Effect<Stream.Stream<A, E>>;
 }
@@ -93,10 +91,6 @@ const allocate = Effect.fn("RunCancellations.allocate")(function* (options: {
     controller: controller.controller,
     // A completed stream detaches before closing, preserving its committed finish.
     release,
-    settled: Ref.get(reading).pipe(
-      Effect.flatMap((fiber) => Effect.transposeOption(Option.map(fiber, Fiber.await))),
-      Effect.asVoid,
-    ),
     publish: Effect.fnUntraced(function* <A, E>(input: Stream.Stream<A, E>) {
       const queue = yield* Queue.bounded<A, E | Cause.Done>(1);
       yield* Scope.addFinalizer(scope, Queue.shutdown(queue));

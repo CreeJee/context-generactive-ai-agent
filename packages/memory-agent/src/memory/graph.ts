@@ -40,7 +40,7 @@ export interface TraverseResult {
 }
 
 export interface Provenance {
-  /** From the node itself back to the user turn that caused it. */
+  /** From the node itself back to the user statement that caused it. */
   readonly chain: readonly Node[];
   /** Later statements that correct or retract any node in the chain. */
   readonly challengedBy: readonly {
@@ -94,10 +94,10 @@ const improving = (best: HashMap.HashMap<string, number>, candidates: ReadonlyAr
 /**
  * Whether a traversal along `path` may follow `next`. Once a walk climbs out of a tool call or
  * result (`calls` or `returns` incoming), descending into `calls` outgoing would fan out across
- * unrelated sibling tool calls of the turn, whereas 1:1 `returns` outgoing remains allowed after
+ * unrelated sibling tool calls of the answer, whereas 1:1 `returns` outgoing remains allowed after
  * `touches` or `cites`.
  */
-export const allowsTraversalHop = ({
+const allowsTraversalHop = ({
   path,
   next,
 }: {

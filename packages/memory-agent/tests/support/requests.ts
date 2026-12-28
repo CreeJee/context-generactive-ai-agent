@@ -56,7 +56,7 @@ const effectTools = tools.map((tool) =>
   Tool.dynamic(tool.name, { description: tool.description, parameters: tool.parameters }),
 );
 
-/** The compatible endpoint the requests go to: a model no stored turn came from. */
+/** The compatible endpoint the requests go to: a model no stored answer came from. */
 const endpoint = {
   baseUrl: "http://127.0.0.1:1234/v1",
   model: "local-model",

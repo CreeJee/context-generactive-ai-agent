@@ -96,7 +96,7 @@ const fixture = Effect.fnUntraced(function* () {
   return { improvement: Context.get(services, ProjectImprovement), asked, release, storage };
 });
 
-const settled = (improvement: ProjectImprovement["Service"]) =>
+const scanEnded = (improvement: ProjectImprovement["Service"]) =>
   improvement.status.pipe(
     Effect.repeat({
       until: ({ state }) => !ScanState.guards.running(state),
@@ -137,7 +137,7 @@ live("a finished scan is recorded and the state returns to idle", () =>
     yield* improvement.start;
     yield* Deferred.await(asked);
     yield* Deferred.succeed(release, undefined);
-    const { state, scan } = yield* settled(improvement);
+    const { state, scan } = yield* scanEnded(improvement);
     expect(state).toEqual(ScanState.cases.idle.make({}));
     expect(Option.map(scan, ({ reports }) => reports.map((report) => report.items.length))).toEqual(
       Option.some([1]),

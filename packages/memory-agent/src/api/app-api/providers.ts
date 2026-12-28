@@ -209,7 +209,7 @@ export class AuthGroup extends HttpApiGroup.make("auth")
       success: ProviderAuthState,
       error: [ProviderUnavailable, ...AuthRefusals],
     }),
-    /** Starts, cancels or disconnects a subscription's login; pages hear when it settles. */
+    /** Starts, cancels or disconnects a subscription's login; pages hear when it ends. */
     HttpApiEndpoint.post("action", "/api/auth", {
       payload: Schema.Struct({
         intent: Schema.Literals(["login", "cancel", "logout"]),

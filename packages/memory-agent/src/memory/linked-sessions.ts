@@ -12,9 +12,9 @@ import type { RunHook } from "../loop/run.ts";
  */
 
 /** Links one conversation follows, the first ones the user pasted. */
-export const maxLinkedSessions = 4;
+const maxLinkedSessions = 4;
 /** Messages of a linked conversation listed for the model: its latest ones. */
-export const linkedMessageLimit = 24;
+const linkedMessageLimit = 24;
 const snippetCharacters = 200;
 
 /** A conversation of the app, as its link names it. */
@@ -52,7 +52,7 @@ const paramOf = (url: URL, name: string) =>
   Option.filter(Option.fromNullishOr(url.searchParams.get(name)), (value) => value.length > 0);
 
 /** The app conversation links in `texts`, in order, each conversation once. */
-export const sessionLinksIn = (texts: ReadonlyArray<string>): ReadonlyArray<SessionLink> =>
+const sessionLinksIn = (texts: ReadonlyArray<string>): ReadonlyArray<SessionLink> =>
   Arr.dedupeWith(
     texts.flatMap((text) =>
       (text.match(urlPattern) ?? []).flatMap((raw) =>
@@ -74,7 +74,7 @@ export const readableSessions = (linked: ReadonlyArray<LinkedSession>) =>
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, snippetCharacters);
 
 /** What the model is told of the linked conversations. */
-export const linkedSessionsText = (linked: ReadonlyArray<LinkedSession>) =>
+const linkedSessionsText = (linked: ReadonlyArray<LinkedSession>) =>
   [
     "Conversations the user linked in this conversation. A link with ?project=…&session=… opens a conversation of this app: it is not a file, a design or a web page. Read a listed message with read_evidence by its id; trace_evidence follows it back to its cause. find_memory does not search these conversations.",
     ...linked.map(

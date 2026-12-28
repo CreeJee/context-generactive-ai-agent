@@ -26,7 +26,7 @@ import { ActiveProvider } from "../src/providers/active-provider.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
 import { SubscriptionProviderRegistry } from "../src/providers/subscriptions.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
-import { TurnSummaries } from "../src/agent/turn-summaries.ts";
+import { StatementSummaries } from "../src/agent/statement-summaries.ts";
 import { pilotGuarded, pilotStopped, type PilotRequest } from "./pilot-guard.ts";
 import { exceedsRequestTokenBudget } from "./request-token-budget.ts";
 
@@ -129,7 +129,7 @@ const runArm = Effect.fn("eval.runArm")(function* (variant: "auto" | "auto-plus-
         agent: yield* AgentChat,
         chat: yield* inProcessChatApi,
         usage: yield* ApiUsage,
-        summaries: yield* TurnSummaries,
+        summaries: yield* StatementSummaries,
         selection: yield* (yield* ActiveProvider).selected,
         metadata: (yield* RunStore).chatMetadata,
         sessionId: session.id,
@@ -144,12 +144,12 @@ const runArm = Effect.fn("eval.runArm")(function* (variant: "auto" | "auto-plus-
       services.agent.compact(services.sessionId),
       servicesContext,
     );
-    if (manual.cleared === 0 && manual.summarizedTurns === 0)
+    if (manual.cleared === 0 && manual.summarizedStatements === 0)
       return yield* PilotFailed.make({ message: "pilot_manual_compact_changed_nothing" });
     return manual;
   });
-  /** One user turn, which must complete; only the last turn may use the final provider call. */
-  const turn = Effect.fnUntraced(function* (text: string, last: boolean) {
+  /** The answer to one user statement; only the last may use the final provider call. */
+  const answerTo = Effect.fnUntraced(function* (text: string, last: boolean) {
     const events = yield* Effect.provideContext(
       services.chat
         .run({
@@ -177,9 +177,13 @@ const runArm = Effect.fn("eval.runArm")(function* (variant: "auto" | "auto-plus-
       return yield* PilotFailed.make({ message: "pilot_provider_budget_exceeded" });
     return answer;
   });
-  const opening = yield* Effect.forEach(Arr.initNonEmpty(prompts), (text) => turn(text, false), {
-    concurrency: 1,
-  });
+  const opening = yield* Effect.forEach(
+    Arr.initNonEmpty(prompts),
+    (text) => answerTo(text, false),
+    {
+      concurrency: 1,
+    },
+  );
   // Wait for equal automatic summary state; do not create a manual-only comparison.
   yield* Effect.provideContext(
     services.summaries.catchUp(services.sessionId, true, services.selection),
@@ -188,7 +192,7 @@ const runArm = Effect.fn("eval.runArm")(function* (variant: "auto" | "auto-plus-
   const manual = Option.getOrNull(
     yield* Effect.when(compactManually, Effect.succeed(variant === "auto-plus-manual")),
   );
-  const answers = [...opening, yield* turn(Arr.lastNonEmpty(prompts), true)];
+  const answers = [...opening, yield* answerTo(Arr.lastNonEmpty(prompts), true)];
   const summarized = Option.isSome(
     (yield* compactionStateEffect({
       metadata: services.metadata,
@@ -200,7 +204,7 @@ const runArm = Effect.fn("eval.runArm")(function* (variant: "auto" | "auto-plus-
     variant,
     model,
     effort,
-    turns: answers.length,
+    runs: answers.length,
     summarized,
     manual,
     usage: yield* services.usage.byRootSession(services.sessionId),

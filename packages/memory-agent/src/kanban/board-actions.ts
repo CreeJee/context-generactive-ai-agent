@@ -33,9 +33,9 @@ import {
   DecisionScope,
   DecisionKind,
   DecisionOccasion,
-  HumanDecisions,
+  DeveloperDecisions,
   type DecisionCloseReason,
-} from "./human-decision.ts";
+} from "./developer-decision.ts";
 import { boardAllHeld } from "./all-held.ts";
 import { KanbanOrchestrator } from "./orchestrator.ts";
 import {
@@ -73,7 +73,7 @@ export type {
 
 /**
  * What the orchestrator model does on a kanban board (docs/kanban-orchestration.md "수정 권한",
- * "식별자와 Goal 변경"): split, merge, cancel and move cards, settle users' change requests to
+ * "식별자와 Goal 변경"): split, merge, cancel and move cards, resolve users' change requests to
  * executing cards, and apply its classification of cards against a changed Goal. Every change is
  * saved with the `Orchestrator` author of the calling run. The deterministic loop picks the board
  * up from there.
@@ -88,7 +88,7 @@ export class KanbanActionRefused extends Schema.TaggedError<
     "card_missing",
     "card_running",
     "request_missing",
-    "request_settled",
+    "request_resolved",
     "reassign_needs_edit",
     "no_goal_change",
     "card_not_blocked",
@@ -119,7 +119,7 @@ export class KanbanActionRefused extends Schema.TaggedError<
   ]),
 }) {}
 
-/** How the orchestrator settles a user's change to an executing card. */
+/** How the orchestrator resolves a user's change to an executing card. */
 export const ChangeDecision = Schema.TaggedUnion({
   /** Apply it now; a running attempt stops and the card continues with the change at once. */
   Apply: {},
@@ -158,7 +158,7 @@ const draftOf = (card: PlanStep): CardDraft => ({
   ...optionalProperty("boundaries", card.boundaries),
   ...optionalProperty("risk", card.risk),
   ...optionalProperty("requiredEvidence", card.requiredEvidence),
-  ...optionalProperty("humanDecision", card.humanDecision),
+  ...optionalProperty("developerDecision", card.developerDecision),
 });
 
 const describePatch = (patch: CardPatch) =>
@@ -183,7 +183,7 @@ const postMergeState = GoalMergeState.match({
   AwaitingDecision: () => false,
 });
 
-/** What a stakeholder answers: the conversation whose Goal asked, and the choice. */
+/** The answer to a domain question: the conversation whose Goal asked, and the choice. */
 export interface QuestionAnswerInput {
   readonly sessionId: string;
   readonly questionId: string;
@@ -205,7 +205,7 @@ const make = Effect.gen(function* () {
   const attempts = yield* CardAttempts;
   const orchestrator = yield* KanbanOrchestrator;
   const worktrees = yield* CardWorktrees;
-  const decisions = yield* HumanDecisions;
+  const decisions = yield* DeveloperDecisions;
   const schedules = yield* GoalSchedules;
   const scheduler = yield* ProjectScheduler;
   const sessions = yield* Sessions;
@@ -312,7 +312,7 @@ const make = Effect.gen(function* () {
     yield* Effect.forEach(
       cardIds,
       (cardId) =>
-        cardWorkspace(worktrees, goal.mode).settle(
+        cardWorkspace(worktrees, goal.mode).cleanup(
           { projectRoot: goal.projectRoot, goalInstanceId: goal.goalInstanceId, cardId },
           WorktreeDisposition.Cancelled(),
         ),
@@ -390,7 +390,7 @@ const make = Effect.gen(function* () {
       reason: null,
       notes: [...current.notes, note],
     }));
-    yield* cardWorkspace(worktrees, goal.mode).settle(
+    yield* cardWorkspace(worktrees, goal.mode).cleanup(
       { projectRoot: goal.projectRoot, goalInstanceId: goal.goalInstanceId, cardId },
       WorktreeDisposition.Restarted({ generation: before.generation }),
     );
@@ -410,7 +410,7 @@ const make = Effect.gen(function* () {
     const detail = `card ${move.cardId} ${move.from} -> ${move.to}`;
     const held = (yield* attempts.ladder(goal.goalInstanceId, move.cardId)).reason;
     // Moving a waiting card decides for the person; their wait ends unanswered.
-    if (card.status === "human_decision" && move.to !== "human_decision")
+    if (card.status === "developer_decision" && move.to !== "developer_decision")
       yield* closeDecisions(goal, [card.id], "orchestrator_cancelled");
     const resumed = move.to === "ready" || move.to === "backlog";
     const allowed: readonly CardStatus[] = cardTransitions[move.from];
@@ -509,50 +509,55 @@ const make = Effect.gen(function* () {
       author: BoardAuthor,
     ) {
       const goal = yield* board(sessionId);
-      const yielded = yield* Effect.forEach(
-        cardIds,
-        (cardId) =>
-          Effect.flatMap(cardOf(sessionId, cardId), (found) =>
-            Effect.flatMap(attempts.ladder(goal.goalInstanceId, cardId), (ladder) =>
-              found.status === "blocked" &&
-              ladder.reason !== null &&
-              Predicate.isTagged(ladder.reason, "Yielded")
-                ? Effect.succeed(found)
-                : Effect.fail(refuse("card_not_blocked")),
-            ),
-          ),
-        { concurrency: 1 },
-      );
-      const added = Option.map(yield* ops.addCard(sessionId, card, author), (step) => step.id);
-      yield* Effect.forEach(
-        yielded,
-        Effect.fnUntraced(function* (step) {
-          yield* Option.match(added, {
-            onNone: () => Effect.void,
-            onSome: (id) =>
-              Effect.asVoid(
-                ops.editCard(
-                  sessionId,
-                  step.id,
-                  { dependsOn: EffectArray.dedupe([...step.dependsOn, id]) },
-                  author,
-                ),
+      const applyPrerequisite = Effect.gen(function* () {
+        const yielded = yield* Effect.forEach(
+          cardIds,
+          (cardId) =>
+            Effect.flatMap(cardOf(sessionId, cardId), (found) =>
+              Effect.flatMap(attempts.ladder(goal.goalInstanceId, cardId), (ladder) =>
+                found.status === "blocked" &&
+                ladder.reason !== null &&
+                Predicate.isTagged(ladder.reason, "Yielded")
+                  ? Effect.succeed(found)
+                  : Effect.fail(refuse("card_not_blocked")),
               ),
-          });
-          yield* restartAfterPrerequisite(goal, step.id);
-          yield* workflows.transitionCard(
-            sessionId,
-            {
-              cardId: step.id,
-              from: "blocked",
-              to: "backlog",
-              detail: `card ${step.id} blocked -> backlog after its prerequisite was added`,
-            },
-            author,
-          );
-        }),
-        { discard: true, concurrency: 1 },
-      );
+            ),
+          { concurrency: 1 },
+        );
+        const addedId = Option.map(yield* ops.addCard(sessionId, card, author), (step) => step.id);
+        yield* Effect.forEach(
+          yielded,
+          Effect.fnUntraced(function* (step) {
+            yield* Option.match(addedId, {
+              onNone: () => Effect.void,
+              onSome: (id) =>
+                Effect.asVoid(
+                  ops.editCard(
+                    sessionId,
+                    step.id,
+                    { dependsOn: EffectArray.dedupe([...step.dependsOn, id]) },
+                    author,
+                  ),
+                ),
+            });
+            yield* restartAfterPrerequisite(goal, step.id);
+            yield* workflows.transitionCard(
+              sessionId,
+              {
+                cardId: step.id,
+                from: "blocked",
+                to: "backlog",
+                detail: `card ${step.id} blocked -> backlog after its prerequisite was added`,
+              },
+              author,
+            );
+          }),
+          { discard: true, concurrency: 1 },
+        );
+        return addedId;
+      });
+      // Hold looks until the prerequisite is wired and every yielded card is back in backlog.
+      const added = yield* orchestrator.betweenLooks(applyPrerequisite);
       yield* orchestrator.poke(goal.goalInstanceId);
       return { cardId: Option.getOrNull(added) };
     }),
@@ -567,7 +572,7 @@ const make = Effect.gen(function* () {
       const card = yield* cardOf(sessionId, cardId);
       yield* ops.cancelCard(sessionId, cardId, author);
       yield* closeDecisions(goal, [cardId], "card_stopped");
-      // A running attempt ends as Stopped and the loop then settles the worktree.
+      // A running attempt ends as Stopped and the loop then cleans up the worktree.
       yield* running(card)
         ? orchestrator.stopAttempt(goal.goalInstanceId, cardId)
         : retire(goal, [cardId]);
@@ -630,7 +635,7 @@ const make = Effect.gen(function* () {
         Match.when("verify", () =>
           Effect.andThen(restart, interrupt(goal.value, card.value, "in_progress", detail, author)),
         ),
-        Match.whenOr("blocked", "human_decision", (from) =>
+        Match.whenOr("blocked", "developer_decision", (from) =>
           moveCard(sessionId, { cardId: reopen.cardId, from, to: "ready" }, author),
         ),
         Match.when("ready", () => restart),
@@ -692,7 +697,7 @@ const make = Effect.gen(function* () {
           Effect.when(Effect.fail(refuse(reason)), Effect.succeed(refused));
         yield* refuseWhen("transfer_target_invalid", toSessionId === sessionId);
         yield* refuseWhen("card_running", running(card));
-        yield* refuseWhen("card_waiting", card.status === "human_decision");
+        yield* refuseWhen("card_waiting", card.status === "developer_decision");
         yield* Effect.when(
           Effect.fail(BoardEditRefused.make({ reason: "card_finished" })),
           Effect.succeed(card.status === "done"),
@@ -770,7 +775,7 @@ const make = Effect.gen(function* () {
         Release: () => hold(false),
         Approve: Effect.fnUntraced(function* () {
           yield* board(sessionId);
-          yield* workflows.settleCardApproval(
+          yield* workflows.resolveCardApproval(
             sessionId,
             [card.id],
             CardApprovalChange.Approve(),
@@ -803,8 +808,8 @@ const make = Effect.gen(function* () {
       });
     }),
 
-    /** Settles a user's pending change to an executing card and records the decision. */
-    settleChangeRequest: Effect.fn("KanbanBoardActions.settleChangeRequest")(function* (
+    /** Resolves a user's pending change to an executing card and records the decision. */
+    resolveChangeRequest: Effect.fn("KanbanBoardActions.resolveChangeRequest")(function* (
       sessionId: string,
       requestId: number,
       decision: ChangeDecision,
@@ -815,12 +820,14 @@ const make = Effect.gen(function* () {
         yield* attempts.changeRequest(sessionId, requestId),
       ).pipe(Effect.mapError(() => refuse("request_missing")));
       yield* Effect.when(
-        Effect.fail(refuse("request_settled")),
+        Effect.fail(refuse("request_resolved")),
         Effect.succeed(request.status !== "pending"),
       );
       const change: UserChange = request.change_json;
-      const settle = (status: "applied" | "reassigned" | "rejected", reason: string | null) =>
-        attempts.settleChangeRequest(requestId, { status, reason });
+      const recordResolution = (
+        status: "applied" | "reassigned" | "rejected",
+        reason: string | null,
+      ) => attempts.resolveChangeRequest(requestId, { status, reason });
       const apply = Effect.fnUntraced(function* (fresh: boolean) {
         yield* UserChange.match(change, {
           Cancel: () =>
@@ -846,13 +853,13 @@ const make = Effect.gen(function* () {
               ),
             ),
         });
-        yield* settle(fresh ? "reassigned" : "applied", null);
+        yield* recordResolution(fresh ? "reassigned" : "applied", null);
         yield* orchestrator.poke(goal.goalInstanceId);
         return { status: fresh ? ("reassigned" as const) : ("applied" as const) };
       });
       return yield* Match.valueTags(decision, {
         Reject: ({ reason }) =>
-          Effect.as(settle("rejected", reason), { status: "rejected" as const }),
+          Effect.as(recordResolution("rejected", reason), { status: "rejected" as const }),
         Apply: () => apply(false),
         Reassign: () => apply(true),
       });
@@ -1007,6 +1014,10 @@ const make = Effect.gen(function* () {
         plannerStalled: plannerStalled(goal.value.planner),
         goalPaused,
         allHeld,
+        unjudgedCards: (yield* orchestrator.unjudgedCards(goalInstanceId)).map((unjudged) => ({
+          ...unjudged,
+          needsUser: verdictNeedsUser(unjudged.failure),
+        })),
         unjudgedOutcomes: (yield* orchestrator.unjudgedOutcomes(goalInstanceId)).map(
           (unjudged) => ({ ...unjudged, needsUser: verdictNeedsUser(unjudged.failure) }),
         ),
@@ -1094,8 +1105,8 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * The planner asks again for the board's checks that ended without a verdict, the outcome
-     * checks and the Goal-level check, except those only a person can unblock
+     * The planner asks again for the board's checks that ended without a verdict, the card
+     * checks, outcome checks and the Goal-level check, except those only a person can unblock
      * (`verdictNeedsUser`): checking them again as they are would fail the same way.
      */
     recheck: Effect.fn("KanbanBoardActions.recheck")(function* (sessionId: string) {
@@ -1112,7 +1123,7 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Takes a stakeholder's answer (4-A 재조정). The same choice as the one the work follows only
+     * Takes the answer to a domain question (4-A 재조정). The same choice as the one the work follows only
      * updates the note. A different one after the merge is kept as unapplied with a suggested
      * Goal; before the merge it applies at once while no affected card started, and otherwise
      * holds the affected cards (QuestionReconciling, no failure penalty), closes the Goal's open
@@ -1316,7 +1327,7 @@ const make = Effect.gen(function* () {
               cardId: step.id,
               from: "blocked",
               to: waiting ? "backlog" : "ready",
-              detail: `card ${step.id} reconciled with the stakeholder's answer`,
+              detail: `card ${step.id} reconciled with the domain question's answer`,
             },
             author,
           );

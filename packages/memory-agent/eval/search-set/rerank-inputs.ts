@@ -4,7 +4,7 @@
  * read's vector, morph and text lists in turns, as `MemorySearch` reranks them. The variants differ
  * in three things:
  *
- * - the query: the item's own; the turn path's (`turnQuery`: the latest statement first); the latest
+ * - the query: the item's own; a run's lookup (`latestFirstQuery`: the latest statement first); the latest
  *   statement alone; or each statement on its own, a text keeping its best score. Items that are
  *   not recall needs have one query, so all four are the item's.
  * - how a pair longer than the model reads is cut (`PairCut`).
@@ -14,7 +14,7 @@
  * All variants of an item run back to back, so load on the machine falls on all of them alike. A
  * variant whose pairs and batching match one already run for the item takes its scores and time.
  * Per item, `rerank-inputs-<name>.jsonl` keeps each variant's time and how far padding moved the
- * scores, and the set's slices get how much of the read the turn path's query takes, for `score`.
+ * scores, and the set's slices get how much of the read a run's lookup query takes, for `score`.
  */
 import * as Num from "effect/Number";
 import {
@@ -36,10 +36,10 @@ import { appReranker } from "./app-reranker.ts";
 import { appendRows, type Item, type Need, readRows, setFiles } from "./files.ts";
 import { nodeRecords, statementsBefore } from "./nodes.ts";
 import { alternate, keptIds } from "./pool.ts";
-import { turnQuery } from "./turns.ts";
+import { latestFirstQuery } from "./user-statements.ts";
 
 /** Which query the reranker reads. */
-type QueryChoice = "item" | "turn" | "latest" | "each";
+type QueryChoice = "item" | "latest-first" | "latest" | "each";
 /** How pairs go to the model. */
 type Batching = "padded" | "single" | "split";
 
@@ -72,15 +72,15 @@ const variantNames = VariantName.literals;
 
 /** The variants. `closest-split` is what the app runs now. */
 const inputVariants = {
-  head: { query: "turn", cut: head, batching: "padded" },
-  "head-single": { query: "turn", cut: head, batching: "single" },
+  head: { query: "latest-first", cut: head, batching: "padded" },
+  "head-single": { query: "latest-first", cut: head, batching: "single" },
   "item-head": { query: "item", cut: head, batching: "padded" },
-  "closest-split": { query: "turn", cut: closestPart, batching: "split" },
-  longest: { query: "turn", cut: longestFirst, batching: "padded" },
-  "longest-single": { query: "turn", cut: longestFirst, batching: "single" },
-  "longest-split": { query: "turn", cut: longestFirst, batching: "split" },
+  "closest-split": { query: "latest-first", cut: closestPart, batching: "split" },
+  longest: { query: "latest-first", cut: longestFirst, batching: "padded" },
+  "longest-single": { query: "latest-first", cut: longestFirst, batching: "single" },
+  "longest-split": { query: "latest-first", cut: longestFirst, batching: "split" },
   "quarter-query": {
-    query: "turn",
+    query: "latest-first",
     cut: PairCut.cases["query-share"].make({ share: 0.25 }),
     batching: "padded",
   },
@@ -93,7 +93,7 @@ const inputVariants = {
 const ItemCost = Schema.Struct({
   item: Schema.String,
   candidates: Schema.Finite,
-  /** Tokens of the turn path's query, special tokens left out. */
+  /** Tokens of the run's lookup query, special tokens left out. */
   queryTokens: Schema.Finite,
   /** Each variant's time, building the pairs included. */
   ms: Schema.Record(Schema.String, Schema.Finite),
@@ -222,11 +222,16 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
       )
         ? {
             item: [item.query],
-            turn: [turnQuery(statements)],
+            "latest-first": [latestFirstQuery(statements)],
             latest: [Arr.lastNonEmpty(statements)],
             each: Arr.dedupe(statements),
           }
-        : { item: [item.query], turn: [item.query], latest: [item.query], each: [item.query] };
+        : {
+            item: [item.query],
+            "latest-first": [item.query],
+            latest: [item.query],
+            each: [item.query],
+          };
       const texts = nodes.map((node) => node.text);
 
       // Each (cut, query) is built once and each (batching, pairs) scored once for the item, all
@@ -317,7 +322,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
           ]),
         { discard: true, concurrency: 1 },
       );
-      const queryTokens = tokenizer.encode(queries.turn[0], {
+      const queryTokens = tokenizer.encode(queries["latest-first"][0], {
         add_special_tokens: false,
       }).length;
       yield* appendRows(files.slices)([

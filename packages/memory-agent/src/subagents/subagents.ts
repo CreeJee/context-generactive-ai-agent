@@ -59,7 +59,7 @@ import { blockedByReview, userDenied } from "../permissions/refusals.ts";
 import { answeredReason, askEveryCallReason, PermissionReviews } from "../permissions/reviews.ts";
 import { i18n } from "../i18n.ts";
 import { ProjectCommands } from "../projects/commands.ts";
-import { ProjectGlossary } from "../projects/project-glossary.ts";
+import { ProjectVocabulary } from "../projects/project-vocabulary.ts";
 import type { Project } from "../projects/projects.ts";
 import { QueueDelivery } from "../queue/delivery.ts";
 import { MessageQueue } from "../queue/queue.ts";
@@ -372,30 +372,27 @@ const retryMessage = (context: ResumeContext) =>
   ].join("\n\n");
 
 /**
- * What a child's model run left: the text of each message it wrote, the last of them, and why the
- * run ended abnormally, if it did.
+ * What a child's model run left: the last message it wrote text in, which is its answer once the
+ * run ends, and why the run ended abnormally, if it did.
  */
 interface ChildRun {
-  readonly texts: HashMap.HashMap<string, string>;
-  readonly lastMessageId: Option.Option<string>;
+  readonly lastMessage: Option.Option<{ readonly id: string; readonly text: string }>;
   readonly failure: Option.Option<AttemptFailureReason>;
 }
 
 const childRunStart: ChildRun = {
-  texts: HashMap.empty(),
-  lastMessageId: Option.none(),
+  lastMessage: Option.none(),
   failure: Option.none(),
 };
 
 /** The run after its model wrote `delta` into message `messageId`. */
 const childRunText = (run: ChildRun, messageId: string, delta: string): ChildRun => ({
   ...run,
-  texts: HashMap.set(
-    run.texts,
-    messageId,
-    `${Option.getOrElse(HashMap.get(run.texts, messageId), () => "")}${delta}`,
+  lastMessage: run.lastMessage.pipe(
+    Option.filter(({ id }) => id === messageId),
+    Option.match({ onNone: () => delta, onSome: ({ text }) => text + delta }),
+    (text) => Option.some({ id: messageId, text }),
   ),
-  lastMessageId: Option.some(messageId),
 });
 
 /**
@@ -497,7 +494,7 @@ const make = Effect.gen(function* () {
   const memos = yield* ProgressMemos;
   const attachments = yield* Attachments;
   const projectCommands = yield* ProjectCommands;
-  const projectGlossary = yield* ProjectGlossary;
+  const projectVocabulary = yield* ProjectVocabulary;
   const contextEngines = yield* ContextEngines;
   const queue = yield* MessageQueue;
   const delivery = yield* QueueDelivery;
@@ -631,7 +628,8 @@ const make = Effect.gen(function* () {
     readonly receipt: SubagentReceipt;
     readonly handle: AttemptHandle;
     readonly controller: AbortController;
-    readonly settled: Effect.Effect<void>;
+    /** Done once the attempt ended and its outcome was recorded. */
+    readonly ended: Effect.Effect<void>;
     /**
      * The kanban board started it (a card agent, a verifier or a resolver); the board stops it,
      * not the chat's stop.
@@ -657,7 +655,7 @@ const make = Effect.gen(function* () {
 
   /**
    * The live attempts that take a person's messages, each with its agent: from the attempt's start
-   * until it settles. A message is queued only while an attempt of its agent is here, and an
+   * until it ends. A message is queued only while an attempt of its agent is here, and an
    * attempt leaves only after failing what it left unread. Both happen under this ref's lock, so no
    * message is queued after its child's last read of the queue.
    */
@@ -665,7 +663,7 @@ const make = Effect.gen(function* () {
   const inboxOpen = (open: HashMap.HashMap<string, string>, subagentId: string) =>
     Iterable.some(HashMap.values(open), (agent) => agent === subagentId);
   /**
-   * The attempt settled. Unless another attempt of its agent is still open, the person's messages
+   * The attempt ended. Unless another attempt of its agent is still open, the person's messages
    * it never read fail: no run of the agent will read them. A finalizer runs it, so a failed write
    * is logged and the attempt still leaves.
    */
@@ -792,8 +790,8 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** A child's call settled; the file a write returned is kept as the attempt's artifact. */
-  const callSettled = <A>(
+  /** A child's call finished; the file a write returned is kept as the attempt's artifact. */
+  const callFinished = <A>(
     handle: AttemptHandle,
     sessionId: string,
     call: { readonly id: string; readonly name: string },
@@ -886,6 +884,8 @@ const make = Effect.gen(function* () {
         }),
       ];
       yield* childSession(binding.sessionId, threadId);
+      // Held from before the run reads it: after a restart, all of a board's cards start at once.
+      yield* runStore.holdThread(threadId);
       // The child has no page to ask on: its run_code waits on relayed approval, as its other
       // approval-required calls do.
       const programs = codeTools.forRunTools(ownTools, {
@@ -913,7 +913,7 @@ const make = Effect.gen(function* () {
           ),
       };
       // After the approval hook: a call that reaches here may run, so the heartbeat names it until
-      // it settles. A denied or blocked call never reaches here.
+      // it finishes. A denied or blocked call never reaches here.
       const traceHook: RunHook = {
         admit: (_scope, { call }) =>
           trace
@@ -925,7 +925,7 @@ const make = Effect.gen(function* () {
             ),
         answered: (_scope, call, answer) =>
           Effect.when(
-            callSettled(
+            callFinished(
               handle,
               binding.sessionId,
               call,
@@ -951,7 +951,7 @@ const make = Effect.gen(function* () {
         promptCacheExpired: false,
         restore: () => Effect.succeed(null),
       });
-      // Its answers reply to the node its task came from; it has no user turn of its own.
+      // Its answers reply to the node its task came from; it has no user statement of its own.
       const replyTo = yield* Effect.cached(binding.origin ?? callOrigin(binding.sessionId, handle));
       const parentRefusalHook: RunHook = Option.match(
         Option.fromNullishOr(binding.refuseToolCall),
@@ -988,7 +988,7 @@ const make = Effect.gen(function* () {
         },
         yield* Effect.provideContext(projectInstructionsHook(binding.project.root), platform),
         yield* projectCommands.hookFor(binding.project.id),
-        yield* projectGlossary.hookFor(
+        yield* projectVocabulary.hookFor(
           { projectId: binding.project.id, sessionId: binding.sessionId },
           false,
         ),
@@ -997,6 +997,7 @@ const make = Effect.gen(function* () {
           sessionId: threadId,
           runId: handle.chatRunId,
           replyTo,
+          ...optionalProperty("boardRun", isBoardRun(binding.runId) ? true : undefined),
           reviewOf: (toolCallId) => ({
             sessionId: binding.sessionId,
             toolCallId: childReviewId(row.id, toolCallId),
@@ -1117,13 +1118,14 @@ const make = Effect.gen(function* () {
       const ran = yield* Ref.get(progress);
       const persisted = yield* runStore.thread(threadId);
       // Where the report's answer is in the child's transcript.
-      const answerMessageId = Option.filter(ran.lastMessageId, (id) =>
-        persisted.some((message) => message.id === id),
+      const answerMessageId = ran.lastMessage.pipe(
+        Option.map(({ id }) => id),
+        Option.filter((id) => persisted.some((message) => message.id === id)),
       );
-      const answer = Option.getOrElse(
-        Option.flatMap(ran.lastMessageId, (id) => HashMap.get(ran.texts, id)),
-        () => "",
-      );
+      const answer = Option.match(ran.lastMessage, {
+        onNone: () => "",
+        onSome: ({ text }) => text,
+      });
       const failureCode = Option.getOrNull(Option.map(ran.failure, attemptFailureCode));
       const status = stoppedForRestart
         ? "interrupted"
@@ -1210,7 +1212,7 @@ const make = Effect.gen(function* () {
     task: string,
     handle: AttemptHandle,
     start: ChildStart = firstStart,
-    onSettled: (
+    onEnded: (
       outcome: ChildOutcome | null,
     ) => Effect.Effect<unknown, SqlError.SqlError | Schema.SchemaError> = () => Effect.void,
   ) => {
@@ -1235,7 +1237,7 @@ const make = Effect.gen(function* () {
         receipt,
         handle,
         controller,
-        settled: Deferred.await(done),
+        ended: Deferred.await(done),
         boardOwned: isBoardRun(binding.runId),
       };
       // The child's run once it started. Interrupting `work` aborts `controller` instead of the
@@ -1272,7 +1274,7 @@ const make = Effect.gen(function* () {
         // Keep the named-agent permit until the child's run has stopped and recorded its
         // outcome. Releasing on Effect interruption alone would let the next message overlap it.
         Effect.ensuring(
-          // Waits for the run to settle; its outcome was recorded by `work`.
+          // Waits for the run to end; its outcome was recorded by `work`.
           Effect.flatMap(
             Ref.get(running),
             Option.match({ onNone: () => Effect.void, onSome: Fiber.await }),
@@ -1319,7 +1321,7 @@ const make = Effect.gen(function* () {
             // Before whoever waits for the outcome or the page hears the child ended, so no
             // message is taken after that.
             Effect.ensuring(closeInbox(row.id, handle.id)),
-            Effect.flatMap(onSettled),
+            Effect.flatMap(onEnded),
             Effect.ensuring(
               Effect.gen(function* () {
                 binding.abortSignal.removeEventListener("abort", stop);
@@ -1330,7 +1332,7 @@ const make = Effect.gen(function* () {
                   Option.isNone(yield* activeFor(row.id, handle.id))
                 )
                   // A finalizer cannot fail: a store failure is logged by tag, and the waiters
-                  // and the page still learn the child settled.
+                  // and the page still learn the child ended.
                   yield* finish("cancelled", "", null, row.id).pipe(
                     Effect.catch(logFailure("subagent_cancel_not_recorded")),
                   );
@@ -1340,14 +1342,14 @@ const make = Effect.gen(function* () {
                 Effect.andThen(PubSub.publish(completions, binding.sessionId)),
               ),
             ),
-            Effect.catch(logFailure("subagent_settlement_not_recorded")),
+            Effect.catch(logFailure("subagent_end_not_recorded")),
           ),
         ),
       );
       yield* Ref.update(childMetadata, HashMap.set(handle.id, child));
       yield* SynchronizedRef.update(inboxes, HashMap.set(handle.id, row.id));
       // The attempt beats while its fiber lives, queued or running. If the fiber ends without
-      // settling the attempt, the beats stop and the store's watchdog fails it as lost.
+      // recording the attempt's end, the beats stop and the store's watchdog fails it as lost.
       yield* FiberMap.run(
         activeChildren,
         handle.id,
@@ -1661,35 +1663,41 @@ const make = Effect.gen(function* () {
     );
     const base = { subagentId, agent: row.name, taskId, attemptId };
     const memo = memoView(yield* memos.current(subagentThreadId(subagentId)));
-    const settled = Effect.map(runStore.thread(attempt.threadId), (messages): SubagentReport => {
-      // The attempt's terminal event names its last assistant message.
-      const message = Option.getOrUndefined(
-        Option.flatMap(answerMessageId, (messageId) =>
-          Arr.findFirst(messages, (entry) => entry.role === "assistant" && entry.id === messageId),
-        ),
-      );
-      const answer = Schema.is(Schema.String)(message?.content)
-        ? message.content
-        : (message?.content ?? [])
-            .flatMap((part) => (part.type === "text" ? [part.content] : []))
-            .join("");
-      return {
-        ...base,
-        status:
-          attempt.status === "completed"
-            ? "completed"
-            : attempt.status === "cancelled"
-              ? "cancelled"
-              : attempt.status === "failed"
-                ? "failed"
-                : "interrupted",
-        answer,
-        error: attempt.failure === null ? null : attemptFailureCode(attempt.failure.reason),
-        memo,
-      };
-    });
+    const endedReport = Effect.map(
+      runStore.thread(attempt.threadId),
+      (messages): SubagentReport => {
+        // The attempt's terminal event names its last assistant message.
+        const message = Option.getOrUndefined(
+          Option.flatMap(answerMessageId, (messageId) =>
+            Arr.findFirst(
+              messages,
+              (entry) => entry.role === "assistant" && entry.id === messageId,
+            ),
+          ),
+        );
+        const answer = Schema.is(Schema.String)(message?.content)
+          ? message.content
+          : (message?.content ?? [])
+              .flatMap((part) => (part.type === "text" ? [part.content] : []))
+              .join("");
+        return {
+          ...base,
+          status:
+            attempt.status === "completed"
+              ? "completed"
+              : attempt.status === "cancelled"
+                ? "cancelled"
+                : attempt.status === "failed"
+                  ? "failed"
+                  : "interrupted",
+          answer,
+          error: attempt.failure === null ? null : attemptFailureCode(attempt.failure.reason),
+          memo,
+        };
+      },
+    );
     return yield* terminal(attempt.status)
-      ? settled
+      ? endedReport
       : Effect.succeed<SubagentReport>({ ...base, status: "running" });
   });
 
@@ -1808,7 +1816,7 @@ const make = Effect.gen(function* () {
       register: (handle: AttemptHandle) => Effect.Effect<void, E>,
     ) =>
       Effect.gen(function* () {
-        const settled = yield* Deferred.make<ChildOutcome | null>();
+        const childOutcome = yield* Deferred.make<ChildOutcome | null>();
         const launched = yield* Ref.make(false);
         const run = Effect.gen(function* () {
           // Closing this scope aborts the signal, which stops the child.
@@ -1847,19 +1855,19 @@ const make = Effect.gen(function* () {
             delay: Duration.zero,
           };
           yield* launch(owned, row, attempt.message, handle, start, (outcome) =>
-            Deferred.succeed(settled, outcome),
+            Deferred.succeed(childOutcome, outcome),
           );
-          return yield* Deferred.await(settled);
+          return yield* Deferred.await(childOutcome);
         });
-        // A launched child always settles, also after its signal is aborted.
+        // A launched child always ends, also after its signal is aborted.
         return yield* Effect.scoped(run).pipe(
-          Effect.onInterrupt(() => Effect.when(Deferred.await(settled), Ref.get(launched))),
+          Effect.onInterrupt(() => Effect.when(Deferred.await(childOutcome), Ref.get(launched))),
         );
       }),
 
     continueAfterRestart,
 
-    /** The session of each child as it settles. */
+    /** The session of each child as it ends. */
     completions: Stream.fromPubSub(completions),
 
     /**
@@ -1874,13 +1882,13 @@ const make = Effect.gen(function* () {
         yield* Effect.sync(() =>
           entries.forEach((entry) => entry.controller.abort(new Error(sessionCancelRequested))),
         );
-        yield* Effect.forEach(entries, (entry) => entry.settled, {
+        yield* Effect.forEach(entries, (entry) => entry.ended, {
           concurrency: "unbounded",
           discard: true,
         });
       }),
 
-    /** Stop exactly one live child and wait until its terminal transition settles. */
+    /** Stop exactly one live child and wait until its terminal transition is recorded. */
     stopTask: (taskId: string) =>
       Effect.flatMap(liveChildren, (children) =>
         Option.match(
@@ -1889,7 +1897,7 @@ const make = Effect.gen(function* () {
             onNone: () => Effect.succeed("not_running" as const),
             onSome: (entry) =>
               Effect.sync(() => entry.controller.abort(new Error("task_lifecycle_requested"))).pipe(
-                Effect.andThen(entry.settled),
+                Effect.andThen(entry.ended),
                 Effect.as("stopped" as const),
               ),
           },

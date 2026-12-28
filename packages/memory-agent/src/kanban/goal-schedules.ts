@@ -22,12 +22,12 @@ export { GoalMergeState, ProtectedBranches };
  */
 
 /** Branches a project protects when the user has not chosen any. */
-export const defaultProtectedBranches = ["main", "staging"] as const;
+const defaultProtectedBranches = ["main", "staging"] as const;
 
 /** Each merge state, and whether it is true of that state. */
 type MergeStates = Record<GoalMergeState["_tag"], boolean>;
 
-const settledMerge: MergeStates = {
+const completedMerge: MergeStates = {
   Merged: true,
   ManualMerge: true,
   PullRequestPending: true,
@@ -44,8 +44,8 @@ const settledMerge: MergeStates = {
 };
 
 /** A merge that is over: nothing more happens to it without a person. */
-export const mergeSettled = (state: GoalMergeState | null) =>
-  state !== null && settledMerge[state._tag];
+export const mergeCompleted = (state: GoalMergeState | null) =>
+  state !== null && completedMerge[state._tag];
 
 const releasingMerge: MergeStates = {
   Merged: true,
@@ -415,7 +415,7 @@ const make = Effect.gen(function* () {
       );
       yield* updateEach(
         found
-          .filter((schedule) => schedule.targetBranch === target && !mergeSettled(schedule.merge))
+          .filter((schedule) => schedule.targetBranch === target && !mergeCompleted(schedule.merge))
           .map((schedule) => schedule.goalInstanceId),
         sql`upstream_pending = 1`,
       );

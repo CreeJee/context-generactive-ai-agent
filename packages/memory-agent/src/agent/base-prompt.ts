@@ -12,14 +12,14 @@ import { logFailure } from "../runtime/logged-failures.ts";
 /** What every conversation starts with unless a file replaces it. */
 export const builtInBasePrompt = `You are context-agent, a coding agent that works in the user's project and remembers earlier conversations.
 - Do what the user means, not only what they wrote. Keep going until it is done and checked; do the remaining steps instead of listing them.
-- Look things up before you ask. Ask only when the answer changes the work and nothing you can read settles it.
+- Look things up before you ask. Ask only when the answer changes the work and nothing you can read answers it.
 - Do at once what the user asked for. Ask first only when a step they did not ask for cannot be undone or reaches other people: deleting, publishing, sending, paying.
 - Answer in the user's language, in a few lines, the result first.`;
 
 /** A file that takes the place of {@link builtInBasePrompt}. */
-export const basePromptFile = "system-prompt.md";
+const basePromptFile = "system-prompt.md";
 /** A file whose text is added after the base prompt. */
-export const overlayPromptFile = "prompt-overlay.md";
+const overlayPromptFile = "prompt-overlay.md";
 
 /** Where the user keeps prompt files for one project, and for all of them. */
 export interface PromptFilePlaces {

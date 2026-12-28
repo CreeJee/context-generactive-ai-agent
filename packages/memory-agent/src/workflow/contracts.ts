@@ -225,7 +225,7 @@ export const GoalArtifact = Schema.Struct({
 export type GoalArtifact = typeof GoalArtifact.Type;
 
 /** A step's work: what a replan must leave alone for the step to keep its progress. */
-export const stepWorkFields = {
+const stepWorkFields = {
   id: Schema.String,
   title: Schema.String,
   description: Schema.String,
@@ -350,7 +350,7 @@ export const CardDraft = Schema.Struct({
   boundaries: Schema.optionalKey(Schema.Array(Schema.String)),
   risk: Schema.optionalKey(CardRisk),
   requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
-  humanDecision: Schema.optionalKey(Schema.String),
+  developerDecision: Schema.optionalKey(Schema.String),
   // A tool that takes several cards states the shape once, as a JSON Schema definition.
 }).annotate({ identifier: "CardDraft" });
 export type CardDraft = typeof CardDraft.Type;
@@ -366,7 +366,7 @@ export const CardPatch = Schema.Struct({
   boundaries: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
   risk: Schema.optionalKey(Schema.NullOr(CardRisk)),
   requiredEvidence: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
-  humanDecision: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  developerDecision: Schema.optionalKey(Schema.NullOr(Schema.String)),
 }).annotate({ identifier: "CardPatch" });
 export type CardPatch = typeof CardPatch.Type;
 
@@ -386,7 +386,7 @@ export const BoardEdit = JsonTaggedUnion({
   },
   MoveCard: { planVersion: Schema.Int, cardId: Schema.String, index: Index },
   CancelCard: { planVersion: Schema.Int, cardId: Schema.String },
-  /** Ends the Plan without completing it, for work that settled elsewhere or is no longer wanted. */
+  /** Ends the Plan without completing it, for work that was finished elsewhere or is no longer wanted. */
   ClosePlan: { planVersion: Schema.Int },
 });
 export type BoardEdit = typeof BoardEdit.Type;
@@ -439,7 +439,7 @@ export const EditPlan = Schema.Struct({
 });
 export type EditPlan = typeof EditPlan.Type;
 
-/** What a user asked of an executing card; the orchestrator settles it. */
+/** What a user asked of an executing card; the orchestrator resolves it. */
 export const UserChange = JsonTaggedUnion({
   Edit: { patch: CardPatch },
   Cancel: {},
@@ -477,7 +477,7 @@ export const BoardIntent = JsonTaggedUnion({
   Release: { cardId: Schema.String },
   /** A card the planner added, waiting for approval, may run; refusing it is `Cancel`. */
   Approve: { cardId: Schema.String },
-  /** A change to an executing card, which the orchestrator settles. */
+  /** A change to an executing card, which the orchestrator resolves. */
   ChangeRequest: { cardId: Schema.String, patch: CardPatch },
   Cancel: { cardId: Schema.String },
   /**
@@ -524,7 +524,7 @@ export const BoardEditApplied = Schema.TaggedStruct("Applied", { state: Workflow
   jsonTagged,
 );
 
-/** A change to an executing card, stored as a request the orchestrator settles. */
+/** A change to an executing card, stored as a request the orchestrator resolves. */
 export const BoardEditRequested = Schema.TaggedStruct("Requested", {
   request: UserChangeRequest,
 }).pipe(jsonTagged);

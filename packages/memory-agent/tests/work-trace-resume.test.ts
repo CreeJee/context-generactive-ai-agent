@@ -53,10 +53,10 @@ const toolCall = Effect.fnUntraced(function* (
   trace: WorkTraceStore["Service"],
   handle: AttemptHandle,
   toolCallId: string,
-  settled: boolean,
+  finished: boolean,
 ) {
   yield* trace.beat(handle, "s1", { state: "working", step: `Running write_file ${toolCallId}` });
-  if (settled)
+  if (finished)
     yield* trace.beat(handle, "s1", {
       state: "working",
       step: `Finished write_file ${toolCallId}`,
@@ -157,7 +157,7 @@ describe("Work Trace logical resume", () => {
       ),
   );
 
-  it.effect("starts a retry without asking when a tool call never settled", () =>
+  it.effect("starts a retry without asking when a tool call never finished", () =>
     run(
       Effect.gen(function* () {
         const trace = yield* WorkTraceStore;
@@ -211,7 +211,7 @@ describe("Work Trace logical resume", () => {
     ),
   );
 
-  it.effect("archives only a settled task and keeps its trace while blocking resume", () =>
+  it.effect("archives only an ended task and keeps its trace while blocking resume", () =>
     run(
       Effect.gen(function* () {
         const trace = yield* WorkTraceStore;

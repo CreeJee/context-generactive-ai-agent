@@ -10,6 +10,7 @@ import {
   Layer,
   Match,
   Option,
+  Predicate,
   PubSub,
   Record,
   Ref,
@@ -19,10 +20,11 @@ import {
 import { KanbanSettings } from "../config/kanban-settings.ts";
 import { Workflows, type PlanStep, type WorkflowStorageError } from "../workflow/workflow.ts";
 import { cardWaitsForNobody } from "../workflow/card.ts";
+import { startsEarly, waitsInVerify } from "../workflow/plan-schedule.ts";
 import { CardAttempts, type KanbanGoal, type KanbanStorageFailed } from "./card-attempts.ts";
 import { GoalOrder } from "./goal-order.ts";
 import { GoalSchedules, type GoalScheduleStorageFailed, mergeReleases } from "./goal-schedules.ts";
-import { DecisionScope, HumanDecisions } from "./human-decision.ts";
+import { DecisionScope, DeveloperDecisions } from "./developer-decision.ts";
 import { CardWorktrees, goalsInRepositoryOf } from "./worktree.ts";
 
 /**
@@ -140,7 +142,7 @@ const make = Effect.gen(function* () {
   const schedules = yield* GoalSchedules;
   const settings = yield* KanbanSettings;
   const workflows = yield* Workflows;
-  const decisions = yield* HumanDecisions;
+  const decisions = yield* DeveloperDecisions;
   const goalOrder = yield* GoalOrder;
   // The cards each Goal's last look could start.
   const demand = yield* Ref.make(HashMap.empty<string, readonly PlanStep[]>());
@@ -179,9 +181,11 @@ const make = Effect.gen(function* () {
       reported === undefined
         ? null
         : HashSet.fromIterable(Iterable.map(reported, (step) => step.id));
-    return (state.plan?.steps ?? []).filter(
+    const steps = state.plan?.steps ?? [];
+    const early = startsEarly(steps);
+    return steps.filter(
       (step) =>
-        step.status === "ready" &&
+        (step.status === "ready" || (goal.mode === "worktree" && early(step))) &&
         cardWaitsForNobody(step) &&
         (ids === null || HashSet.has(ids, step.id)),
     );
@@ -321,14 +325,18 @@ const make = Effect.gen(function* () {
               Match.orElse(() => Effect.succeedNone),
             );
       };
-      /** The cards of a Goal that still counts: unmerged, and still the session's Goal. */
+      /**
+       * The cards of a Goal that still counts: unmerged, and still the session's Goal. One that
+       * waits in verify for its own dependencies holds nothing back (`waitsInVerify`).
+       */
       const cardsOf = (other: KanbanGoal) =>
         Effect.gen(function* () {
           const schedule = yield* schedules.get(other.goalInstanceId);
           if (Option.exists(schedule, (found) => mergeReleases(found.merge))) return [];
           if ((yield* workflows.goalInstanceId(other.sessionId)) !== other.goalInstanceId)
             return [];
-          return (yield* workflows.get(other.sessionId)).plan?.steps ?? [];
+          const steps = (yield* workflows.get(other.sessionId)).plan?.steps ?? [];
+          return steps.filter(Predicate.not(waitsInVerify(steps)));
         });
       // The first card that meets this one decides; the Goals and their cards are read in order.
       const first = yield* Stream.fromIterable(others).pipe(

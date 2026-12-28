@@ -26,7 +26,7 @@ export const BoardAgentRole = Schema.Literals([
 ]);
 export type BoardAgentRole = typeof BoardAgentRole.Type;
 
-/** A subagent the kanban board started for a Goal, rather than one a chat turn delegated to. */
+/** A subagent the kanban board started for a Goal, rather than one a chat run delegated to. */
 export const BoardAgent = Schema.Struct({
   goalInstanceId: Schema.String,
   /** The card it works on or checks; null for the Goal's own agents. */
@@ -45,7 +45,7 @@ export const SubagentView = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   createdAt: Schema.Finite,
   updatedAt: Schema.Finite,
-  /** The Goal and role of a board agent; null for an agent a chat turn started. */
+  /** The Goal and role of a board agent; null for an agent a chat run started. */
   board: Schema.NullOr(BoardAgent),
 });
 export type SubagentView = typeof SubagentView.Type;
@@ -73,7 +73,7 @@ export const SubagentStatusView = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   createdAt: Schema.Finite,
   updatedAt: Schema.Finite,
-  /** The Goal, card and role of a board agent; null for an agent a chat turn started. */
+  /** The Goal, card and role of a board agent; null for an agent a chat run started. */
   board: Schema.NullOr(TitledBoardAgent),
 });
 export type SubagentStatusView = typeof SubagentStatusView.Type;

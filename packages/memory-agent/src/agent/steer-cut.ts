@@ -59,8 +59,8 @@ const closing = (opened: Opened): ReadonlyArray<Response.AnyPart> => [
 
 /**
  * Lets a steered message interrupt the answer: the run's model can stop its current response where
- * it is, closing what it opened, so the run completes and the steered message follows at once as
- * the next turn.
+ * it is, closing what it opened, so the run completes and the steered message follows at once in
+ * the next run.
  */
 export const steerCuttableModel = Effect.fnUntraced(function* (model: LanguageModel.LanguageModel) {
   const current = yield* Ref.make(Option.none<SynchronizedRef.SynchronizedRef<Opened>>());

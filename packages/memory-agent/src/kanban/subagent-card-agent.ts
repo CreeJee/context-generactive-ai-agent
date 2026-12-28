@@ -73,6 +73,7 @@ import {
   questionContextText,
   wikiContextText,
 } from "./card-wiki.ts";
+import { cardChangesTextAt } from "./card-changes.ts";
 import { InterfaceReview, InterfaceReviewer } from "./interface-reviewer.ts";
 import {
   BehavioralSpecOutcome,
@@ -102,6 +103,7 @@ const cardInstructions = [
 
 const verifierInstructions = [
   "You verify one finished card of a kanban board. Your tools are rooted at the folder holding the card's work; read its files and run its checks.",
+  "- When the message includes the card's changed files and diff against the Goal branch, review that diff directly instead of re-running git status or git diff, reading full files only where surrounding context or truncated parts are needed.",
   "- Check every acceptance criterion, every piece of required evidence and the evidence each listed workflow rule asks for. When a criterion depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_card_verdict exactly once with your verdict before your final message.",
@@ -232,7 +234,7 @@ export const yieldCard = {
 } as const;
 
 /** yield_card for one card agent run, and the reason it recorded. */
-export const yieldRecorder = Effect.gen(function* () {
+const yieldRecorder = Effect.gen(function* () {
   const reason = yield* Ref.make(Option.none<CardYieldReason>());
   return {
     reason: Ref.get(reason),
@@ -291,7 +293,7 @@ const make = Effect.gen(function* () {
       Effect.catch((error) => Effect.as(logFailure("Card wiki unread")(error), Option.none())),
     );
   const wikiText = Option.match({ onNone: () => "", onSome: wikiContextText });
-  /** The Goal's stakeholder questions as prompt text; "" when there are none or they cannot be read. */
+  /** The Goal's domain questions as prompt text; "" when there are none or they cannot be read. */
   const cardQuestions = (projectId: string, goalInstanceId: string) =>
     goalQuestions.listQuestions(projectId, goalInstanceId).pipe(
       Effect.map(questionContextText),
@@ -799,24 +801,69 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * The 단어사전 export 검사: changed exports that use a forbidden synonym fail the card without a
+   * The 어휘 export 검사: changed exports that use a forbidden synonym fail the card without a
    * verifier run. When git or the parser cannot tell, the logs say so and the verifier runs.
    */
   const forbiddenExports = (input: CardVerification, view: Option.Option<WikiView>) =>
     Option.match(view, {
       onNone: () => Effect.succeed([]),
-      onSome: ({ glossaryTerms }) =>
+      onSome: ({ vocabularyTerms }) =>
         forbiddenExportsAt(
           input.worktree.toolRoot,
           input.goalInstanceId,
-          glossaryTerms.map(({ value }) => value),
+          vocabularyTerms.map(({ value }) => value),
         ).pipe(
           Effect.provideContext(checkContext),
           Effect.catch((error) =>
-            Effect.as(logFailure("Glossary export check skipped")(error), []),
+            Effect.as(logFailure("Vocabulary export check skipped")(error), []),
           ),
         ),
     });
+
+  /** What the card changed; "" for a card already on the Goal branch, whose report names the cause. */
+  const cardChanges = (input: CardVerification) =>
+    input.onGoalBranch === true
+      ? Effect.succeed("")
+      : cardChangesTextAt(
+          input.worktree.toolRoot,
+          input.goalInstanceId,
+          input.card.boundaries,
+        ).pipe(
+          Effect.provideContext(checkContext),
+          Effect.catch((error) => Effect.as(logFailure("Card diff summary skipped")(error), "")),
+        );
+
+  const verifyCardWithAgent = Effect.fnUntraced(function* (
+    input: CardVerification,
+    context: {
+      readonly goal: string;
+      readonly rules: string;
+      readonly view: Option.Option<WikiView>;
+      readonly questions: string;
+    },
+  ) {
+    const changes = yield* cardChanges(input);
+    return yield* runVerifier({
+      sessionId: input.sessionId,
+      projectId: input.projectId,
+      goalInstanceId: input.goalInstanceId,
+      worktree: input.worktree,
+      runPrefix: boardRunId(input.goalInstanceId, input.card.id, "verify"),
+      agent: `card-${input.card.id}-verify`,
+      message: [
+        context.goal,
+        cardText(input.card),
+        context.rules,
+        wikiText(context.view),
+        context.questions,
+        changes,
+        `The card's agent reported:\n${input.report}`,
+      ]
+        .filter((part) => part !== "")
+        .join("\n\n"),
+      instructions: verifierInstructions,
+    });
+  });
 
   const verify = (input: CardVerification) =>
     Effect.flatMap(
@@ -837,25 +884,7 @@ const make = Effect.gen(function* () {
                   VerdictFailure.cases.Rejected.make({ note: forbiddenExportsNote(forbidden) }),
                 ),
               )
-            : runVerifier({
-                sessionId: input.sessionId,
-                projectId: input.projectId,
-                goalInstanceId: input.goalInstanceId,
-                worktree: input.worktree,
-                runPrefix: boardRunId(input.goalInstanceId, input.card.id, "verify"),
-                agent: `card-${input.card.id}-verify`,
-                message: [
-                  goal,
-                  cardText(input.card),
-                  rules,
-                  wikiText(view),
-                  questions,
-                  `The card's agent reported:\n${input.report}`,
-                ]
-                  .filter((part) => part !== "")
-                  .join("\n\n"),
-                instructions: verifierInstructions,
-              }),
+            : verifyCardWithAgent(input, { goal, rules, view, questions }),
         ),
     );
 

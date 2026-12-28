@@ -7187,7 +7187,7 @@
   3. 계획자는 `edit_kanban_board`의 `recheck`로 판정 없이 끝난 검사를 다시 건다. 사람만 풀 수 있는 실패(`verdictNeedsUser`: 검증 모델 미선택, 사용 한도 소진, 로그인 거절)는 건너뛰고, 모두 그렇다면 `needs_user`로 거절한다. 계획자는 그때 사용자에게 무엇을 바꿀지(설정의 칸반 실행에서 검증자 모델이나 계정) 알린다. 사용자의 다시 확인은 지금처럼 모두를 다시 건다. 이제 지금 head의 판정 없는 Goal 전체 검증도 함께 다시 건다.
 - 보드: `KanbanBoardView`의 `unjudgedOutcomes`에 `needsUser`를, 지금 head에서 판정 없이 끝난 Goal 전체 검증을 `goalCheck`로 더한다. 웹의 결과 목록은 계정 탓이면 계정을 바꾸거나 다시 로그인하라고 안내하고, Goal 전체 검증만 남았을 때도 "다시 확인" 단추를 보인다.
 - 끝없이 돌지 않는 까닭: `checks_unjudged`는 계획자 라운드로 센다. 다시 건 검사가 또 판정 없이 끝나면 상황이 바뀌었다 돌아온 것이어서 라운드가 하나 늘고, 세 라운드가 넘으면 다른 루프 이유처럼 사용자를 기다린다(`plannerStalled`).
-- 받아들인 것: 구독 경로는 429를 모두 요청 제한(`provider_rate_limited`)으로 분류하고 응답 본문을 남기지 않는다. 그래서 월 사용 한도로 거절된 429도 지나가는 실패로 보이고, 계획자가 한 번 다시 건다. 다시 실패하면 위 라운드 한도에서 멈춘다. 엔진 MCP와 `/board`의 `uncheckedOutcomes`는 아직 원인을 보이지 않는다.
+- 받아들인 것: 구독 경로는 429를 모두 요청 제한(`provider_rate_limited`)으로 분류하고 응답 본문을 남기지 않는다. 그래서 월 사용 한도로 거절된 429도 지나가는 실패로 보이고, 계획자가 한 번 다시 건다. 다시 실패하면 위 라운드 한도에서 멈춘다. 엔진 MCP와 `/board`의 `unjudgedOutcomes`는 아직 원인을 보이지 않는다.
 - 버린 안: 판정 없는 검사를 루프가 일정 시간 뒤 저절로 다시 돌리기. 한도·로그인처럼 사람이 바꿔야 하는 실패에서 검증자 run만 쌓인다. 결과마다 확인 카드를 더하게 하기. 계획자가 실제로 하려던 우회로, 일이 실패한 것이 아닌데 보드와 Goal 브랜치에 빈 카드가 남는다.
 
 ## 진행 메모 앞에 캐시 지점을 둔다 (2026-12-08)
@@ -7889,3 +7889,110 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 - 앱은 조용한 run의 응답 헤더를 다음 이벤트와 함께 보낸다. 그래서 본문이 300초 만에 끊긴 뒤 다시 읽기를 시작해도 Node의 fetch는 헤더를 기다리다 300초 만에 포기한다. 전날의 결정은 이것을 앱이 없는 것으로 봤고, 그래서 10분 넘게 조용한 명령은 늘 실패했다.
 - 이제 다시 읽기가 연결 문제로 시작하지 못하면 앱의 버전을 물어, 앱이 답하면 다시 읽고 답하지 않을 때만 실패한다. 앱이 거절한 읽기는 전처럼 바로 실패한다.
 - 앱이 헤더를 먼저 보내거나 heartbeat를 넣는 안은 고르지 않았다. 다른 이유로 끊긴 연결에서도 브리지는 앱이 꺼졌는지를 가려야 하고, 그것을 가리면 둘 다 필요 없다.
+
+## 실행 중인 run의 thread는 개수와 관계없이 기억하고, run 로그는 delta를 합쳐 둔다 (2026-12-25)
+
+- 계기: 사용자: Goal을 돌리면 메모리를 너무 많이 쓴다.
+- 원인: `RunStore`는 최근 thread 4개의 메시지만 기억했다. run은 쓰는 동안 1초마다 thread를 저장하는데, 카드 에이전트와 그 서브에이전트가 5개 이상 함께 돌면(기록에서는 최대 11개) 서로의 기억을 밀어냈다. 그러면 저장마다 thread 전체를 DB에서 다시 읽고 디코드한다. 메모리를 아끼려던 상한이 run이 많을 때 메모리를 더 쓰게 했다.
+- 결정: 실행 중인 run은 자기 thread를 붙든다(`RunStore.holdThread`). 붙든 thread는 개수와 관계없이 기억하고, 상한 4개는 아무도 붙들지 않은 thread에만 적용한다. 그 메시지는 어차피 run이 들고 있다.
+- 결정: 메모리 run 로그는 한 메시지에 잇달아 붙은 delta를 이벤트 하나로 합쳐 둔다. offset의 형식과 뜻은 그대로다. 끝난 로그는 새 run이 없어도 5분마다 정리한다. 전에는 새 로그를 만들 때만 정리해서, 보드가 끝나면 마지막 로그들이 계속 남았다.
+- 함께 고친 것: 모델 응답의 조각을 하나 받을 때마다 배열 전체를 복사하던 것을 `Chunk`에 붙이는 것으로 바꿨다. 자식 run은 쓴 글 전부가 아니라 마지막 메시지의 글만 든다.
+- 측정(`eval/run-memory.ts`, 가짜 모델, 메시지 하나는 약 1,500자):
+
+  | 동시 run × 메시지  |        힙 최고 |           할당량 | footprint 최고 | 이벤트 루프 지연 p95 |
+  | ------------------ | -------------: | ---------------: | -------------: | -------------------: |
+  | 4 × 900, 전 → 후   |     93 → 96 MB |     257 → 269 MB |   245 → 246 MB |             3 → 2 ms |
+  | 8 × 900, 전 → 후   |   196 → 109 MB |   1,601 → 441 MB |   374 → 285 MB |             7 → 4 ms |
+  | 8 × 4,000, 전 → 후 | 1,098 → 261 MB | 7,181 → 1,175 MB | 1,384 → 520 MB |           44 → 14 ms |
+  - run 로그는 delta 하나에 404 → 64바이트(하나씩 붙일 때), 187 → 43바이트(다섯씩 붙일 때)다.
+  - 조각 10,000개짜리 응답 하나를 모으는 데 드는 할당은 1,236 → 21 MB다.
+
+- 버린 안: 카드의 무거운 명령(테스트, 타입 검사, 빌드) 동시 실행 상한. 기록에서 무거운 명령이 셋 이상 겹친 시간은 4%뿐이라, 얻는 것보다 카드가 기다리는 비용이 크다.
+- 남은 것: 트랜스포머(임베딩·reranker) 프로세스 분리와 유휴 해제는 Goal·색인 큐 인지형 유휴 해제 및 로컬 파일 경로 전달 방식으로 별도 검토한다.
+
+## Goal 실행 중에는 백그라운드 벡터·스킬 임베딩을 멈추고, 보드 자식의 중간 `assistant` 노드는 벡터에서 뺀다 (2026-12-26)
+
+- 계기: 사용자: Goal 실행 중 임베딩 모델이 반복 실행되어 RAM·CPU를 과도하게 사용한다.
+- 원인: 보드 자식(카드 에이전트, 검증자, 충돌 해결자)의 모든 step `assistant` 노드가 일반 대화와 같이 `nodes`에 기록되어 벡터 임베딩 대상에 들어갔고, 계획자 자동 run 뒤(`indexAfterRun`)·임포터 주기 실행(`settleWritten`)·카드 시작마다 도는 `SkillSearch.prepare`/`find_skill`이 Goal 빌드·테스트와 동시에 ONNX 모델을 계속 돌렸다.
+- 수정(2026-12-28): 신호를 "보드가 켜져 있음"에서 "보드가 띄운 run이 지금 돌고 있음"으로 바꿨다(`BoardActivity.hasActiveRun`, `memory/board-activity.ts`). 보드는 사용자의 판단을 기다리며 며칠씩 켜져 있을 수 있고, 그동안 모든 대화의 색인과 해석이 멈춘 채 이어지지 않았다. 이제 도는 run이 없어지면 미룬 일을 30초 안에 스스로 이어 간다(`BoardActivity.afterRuns`).
+- 결정: 보드 자식(`kanban:*`)이 기록하는 `assistant` 노드에 `detail.boardRun: true`를 남기고 `embeddedKindFilter`·`nodes_embeddable` 인덱스에서 제외한다(기존 DB는 마이그레이션으로 표식 보정). 노드 자체와 lexical 색인은 그대로 유지해 근거 조회·단어 검색에는 남는다.
+- 결정: 활성 Goal 보드(`kanban_goals.status = 'active'`, `phase = 'running'`, `plan.status = 'executing'`, `goal.status != 'paused'`)가 도는 동안에는 `indexAfterRun`·`Importer` `settleWritten`·`SkillSearch`의 벡터 임베딩(및 후속 해석)을 멈추고 모델 없는 lexical 색인·BM25 단어 검색만 수행한다. Goal이 일시정지되거나 끝나면 다시 벡터 색인이 이어진다.
+
+## 끝난 명령은 분리된 자식이 파이프를 잡고 있어도 기다리지 않는다 (2026-12-26)
+
+`runCommand`는 정상 종료(`exitStatus`) 뒤에도 stdout/stderr pipe가 모두 닫힐 때까지 끝없이 기다렸다. 빌드 서버처럼 분리된 자손 프로세스가 상속한 pipe를 붙잡고 있으면, 이미 0으로 끝난 명령도 `timed_out`으로 바뀐다.
+
+- 정상 종료 뒤에도 pipe를 끝없이 기다리지 않고 종료 코드로 판정한다. 명령의 프로세스 그룹이 비었는데도 pipe가 열려 있으면 분리된 자손이 잡은 것이므로 100ms(`closeGraceMs`) 뒤 그만 기다린다.
+- 수정(2026-12-28): 처음에는 그룹을 보지 않고 100ms만 기다렸다. 그러면 `build & echo started`처럼 `wait` 없이 띄운 작업이나 `> >(tee log)`가 셸보다 늦게 끝날 때 그 작업을 죽이고 출력 없이 `succeeded`로 답했다. 릴리즈 전에 고쳤다. Windows는 그룹을 볼 수 없어 전처럼 pipe가 닫힐 때까지 기다린다.
+
+## 카드 검증과 재시도는 Goal 브랜치와 먼저 맞춘다 (2026-12-26)
+
+12-07 이후 기록을 다시 보니, `verifyAndIntegrate`가 `verifier.verify`를 끝까지 돌린 뒤에야 `squashIntoGoal`에서 `GoalAdvanced`를 발견해 `syncWithGoal` 뒤 처음부터 다시 검증했다. 이 때문에 중복 검증 49회(2.69시간, 카드 검증 14.1시간의 19%)가 버려졌고, 그중 27회(1.45시간)는 검증이 시작되기 전에 이미 다른 카드가 통합돼 있었다. `behavioral-spec-runner`(`cb49c717`)의 5회 연속 반려도 원인이 같았다. 원인 커밋(`2089a49f`)의 타입 오류를 고친 형제 카드(`decision-matchers`, `c9c4dba9`)는 첫 반려보다 40초 앞서 Goal 브랜치에 들어갔지만, 재시도와 검증 모두 통과 전에는 `syncWithGoal`을 부르지 않아 4·5번째까지 낡은 트리에서 반려됐다.
+
+- 수정(2026-12-28): `cleanAfterVerify`는 새 시도가 lease한 worktree를 건드리지 않는다. 검증 중에 사용자가 카드를 다시 열면, 늦게 끝난 옛 검증의 정리가 새 시도의 커밋 안 된 작업을 지웠다. 병합 뒤의 `installDependencies`는 카드 잠금만 쥐고 돈다. Goal 잠금까지 쥐면 설치하는 몇 분 동안 다른 카드가 통합하지 못한다.
+- `verifyAndIntegrate`는 `verifier.verify` 전에 `syncWithGoal`을 먼저 실행한다. 충돌은 검증을 돌리기 전에 바로 `resolveConflict`로 보내고, 검증 도중에 Goal 브랜치가 움직여 `squashIntoGoal`이 `GoalAdvanced`를 돌려줄 때만 다음 라운드에서 다시 맞추고 검증한다.
+- 이어 가는 카드 시도(`deliver`)는 `workspace.lease` 직후 `catchUpWithGoal`로 깨끗하고 병합 중이 아닌 worktree에 Goal 브랜치를 먼저 합친다. 충돌하면 병합을 취소해 worktree를 그대로 두고, 충돌 처리 경로는 `verifyAndIntegrate`의 `resolveConflict` 하나로 둔다.
+- 병합 부작용 보완: `syncWithGoal`/`catchUpWithGoal` 병합 전후 커밋 사이에 의존성 매니페스트·lockfile(`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package-lock.json`)이 바뀌면 `installDependencies`를 다시 실행한다.
+- 오염 worktree 부작용 보완: 검증 직후 격리된 카드 worktree에서 `cleanAfterVerify`(`git checkout -- . && git clean -fd`, ignored 캐시 유지)를 실행해 검증기가 남긴 미추적·수정 파일 때문에 다음 라운드 `syncWithGoal`이 `WorktreeDirty`로 실패하거나 `catchUpWithGoal`이 건너뛰지 않게 한다.
+
+## `knip`과 Effect `Schema`·`Rpc` 프리프로세서를 `ready` 검사에 더한다 (2026-12-26)
+
+- 대규모 용어·심볼 리네임 전에 미사용 파일·의존성·내부 export를 자동으로 잡기 위해 `knip@6.56.2`(캐시 패치 포함)와 TS 6 컴파일러 API용 `typescript-legacy@6.0.3`을 도입하고 `vp run knip:check`를 `ready` 게이트에 연결했다.
+- `tools/knip/schemas.ts`는 `~effect/Schema/Schema`와 `~effect/rpc/Rpc` 브랜드가 붙은 계약을 미사용 export 보고에서 제외하고, `tools/knip/check.ts`는 파일 목록·매니페스트·tsconfig·lockfile 지문으로 `node_modules/.cache/knip-check` 캐시를 무효화한다. 두 스크립트 모두 억제 주석 없이 저장소의 `ratchet`·`effecttsgo`·`anti-slop` 규칙을 통과한다.
+- `apps/agent/app/components/ui/*.tsx`와 `*.browser.tsx`는 디자인 시스템 프리미티브 및 Chromium 테스트 자산으로 유지한다. `packages/*`는 `package.json` `exports`(및 `requireRuntime`으로 읽는 `native-io`·`turbovec`)를 공개 경계로 존중해 `includeEntryExports`를 끄고, `src/db/migrations.ts`의 개별 마이그레이션 상수 export와 `src/providers/image-contracts.ts`의 공개 별칭 중복만 `ignoreIssues`로 남겼다.
+
+## 표준 도메인 어휘를 정하고 한국어 문구는 `lint/wording`으로 강제한다 (2026-12-26)
+
+- `context-generactive-t3code`와 용어를 1:1로 맞추기 위해 [docs/vocabulary.md](vocabulary.md)에 표준 어휘를 확정했다: 실행 단위 `Run`/`Statement`(`Turn`은 외부 프로토콜 경계에만 허용), `Vocabulary`(구 `Glossary`/`ProjectTerms`/`단어사전`/`용어집`), `DomainQuestion`(구 `StakeholderQuestion`/`이해관계자 질문`), `DeveloperDecision`(구 `HumanDecision`/`사람의 판단`, 짧은 라벨 `판단` 허용), `WikiProposal`(구 `DistilledOverlay`/`증류 오버레이`), 그리고 모호한 `settle*`/`Settlement` 대신 6개 영역별 구체 동사(`cleanup*`, `resolve*`, `advanceQueue`/`completeRequest`, `finishLogin`, `mergeCompleted`).
+- 1차 전환으로 `lint/wording/policy.ts`의 `preferredSpellings`(당시 이름 `glossary`)에 금지 표현을 등록해 한국어 문구를 즉시 강제하고, 기존 Lingui 메시지(`board-command.ts`, `tool-view.ts`)와 브리핑 헤더(`questions/briefing.ts`)를 맞췄다. 내부 심볼 리네임(2차)과 HTTP/MCP/도구명 wire 전환(3차)은 별도 단계로 진행한다.
+
+## 표준 어휘 2·3차 전환을 마치고 `0.11.4` SQLite 하위호환은 경계에서 유지한다 (2026-12-27)
+
+- `StakeholderQuestion` → `DomainQuestion`(`answer_domain_question`), `Glossary`·`ProjectTerms` → `Vocabulary`(`read_vocabulary`, `save_vocabulary`, `/api/projects/vocabulary`, `/api/projects/:project/vocabulary`, `vocabulary_term`), 내부 `Turn` → `Statement`·`WriteSlots`, `HumanDecision` → `DeveloperDecision`(`developer_decision`, `developerDecision`, `vocabularyChanges`), 모호한 `settle*` 6개 영역을 구체 동사로 모두 전환했다.
+- `0.11.4` 및 `0.0.17` DB를 테이블 재구축 마이그레이션 없이 그대로 열 수 있도록 물리 SQLite 테이블·컬럼·workflow 이름(`project_terms`, `wiki_base_glossary`, `kind = 'glossary_term'`, `next_turn`, `settled_at`, `human_decision_facts`, `human_decision_closures`, `"HumanDecisionExecution"`)은 유지하고, 읽기/쓰기 경계(`storedEntryKind`, `PersistedPlanStep`/`cardStatuses`, `requestJson`의 `PreReleaseReview.glossaryChanges` → `vocabularyChanges`, `acp/tool-view.ts`의 `save_project_terms` 표시 별칭)에서 표준 이름으로 변환한다.
+
+## 표준 어휘는 이번 변경과 닿지 않은 파일에도 예외 없이 적용한다 (2026-12-28)
+
+- 계기: 2·3차 전환은 칸반·위키·대기열처럼 그때 고치던 영역만 바꾸고, 코드 실행·하위 에이전트·OAuth·색인·평가 도구·테스트·README의 옛 이름을 "이번 범위 밖"으로 남겼다. 사용자가 의미를 맞추는 일에 파일별 예외를 두지 않기로 정했다. 같은 뜻에 이름이 둘이면 다음 코드가 어느 쪽을 따를지 알 수 없기 때문이다.
+- 코드의 남은 `settle*`과 내부 `turn`을 모두 바꿨다. 새 이름은 [vocabulary.md](vocabulary.md)의 두 표에 있다. `Glossary`를 린트의 "권장 표기 목록" 뜻으로 쓰던 이름도 `preferredSpellings`로 바꿔 `Vocabulary`와 섞이지 않게 했다. 판정이 없는 검사는 `unchecked`와 `unjudged` 두 이름이던 것을 `unjudgedCards`·`unjudgedOutcomes`로 합쳤다. `eval/search-set/turns.ts`는 `user-statements.ts`가 됐고, 그 명령도 `user-statements`다.
+- 바깥에서 보이는 이름도 바뀐다: 채팅 API의 거절 사유 `no_user_turn` → `no_user_statement`, 메시지 전달 방식 `next_turn` → `next_run`, 엔진 MCP `read_goal_board`의 `uncheckedOutcomes` → `unjudgedOutcomes`. `context-generactive-t3code`는 옛 이름을 어느 것도 읽지 않아 따로 맞출 것이 없었다. 저장된 값은 그대로 읽는다: 대기열은 `next_turn`으로, `/compact` 기록은 `summarizedTurns`로 계속 저장하고 읽을 때 새 이름으로 바꾼다.
+- 남긴 것은 우리가 고를 수 없는 이름뿐이다: `0.11.4`가 이미 저장한 DB·workflow 이름과 적용된 마이그레이션의 본문, `0.11.4` wire fallback, 외부 프로토콜과 라이브러리의 이름(ACP `PromptTurn`·`end_turn`·`forksFromTurn`, provider API, `Promise.allSettled`), 금지 표현 목록 자체, 날짜가 붙은 과거 기록.
+
+## Goal 수준 체크아웃은 Goal이 끝날 때까지 재사용한다 (2026-12-26)
+
+최근 6개 Goal에서 `checkOutcomes`가 `{ concurrency: 1 }`로 돌며 Outcome 하나마다 `.goal` worktree를 새로 만들고 `pnpm install`을 돌린 뒤 삭제해, Outcome 70회·Goal 13회(총 83회)의 설치·삭제가 반복됐고 마지막 카드 통합 후 꼬리 시간만 2.48시간에 달했다.
+
+- 수정(2026-12-28): 릴리즈 전 검토에서 재사용이 드러낸 두 문제를 고쳤다. (1) 설치가 한 번 실패하면 `node_modules`가 일부 남아 다음 검사가 설치를 건너뛰었다. 이제 설치에 성공한 commit을 그 checkout의 git 폴더(`kanban-installed-commit`)에 적고, 적힌 commit이 없거나 그 뒤로 매니페스트·lockfile이 바뀌었으면 다시 설치한다. (2) 병렬 검증자가 checkout 하나를 함께 쓰므로, 하나가 파일을 고치면 옆의 판정까지 `ChangedWork`가 됐다. 이제 그런 outcome만 새로 정리한 checkout에서 하나씩 한 번 더 판정한다. 남은 한계: 옆 검증자가 고친 파일 때문에 `Rejected`로 판정한 outcome은 구별할 수 없어 다시 돌리지 않는다.
+- `goalCheckoutAt`은 `.goal` worktree가 이미 등록되어 있고 폴더도 남아 있으면 삭제하지 않고 재사용한다. acquire 시점에 진행 중 merge를 취소하고 `head`로 강제 checkout·reset·clean(`-fd`)한 뒤, `node_modules`가 없거나 의존성 매니페스트·lockfile이 바뀌었을 때만 `installDependencies`를 다시 돌린다.
+- scope가 닫힐 때는 폴더를 버리지 않고 미추적·수정 파일과 진행 중 merge만 정리한다. 개별 읽기 전용 `OutcomeVerifier`는 정리하지 않고, `checkOutcomes` 한 묶음이 하나의 `goalCheckout` scope를 공유해 최대 4개(`outcomeCheckConcurrency`)까지 병렬 실행한다(`sequential` 모드는 프로젝트 자체라 계속 1개씩).
+- Goal이 완료될 때 오케스트레이터가 `removeGoalFolder`로 `.goal`을 치우고, janitor도 `plan.status === "completed"`이며 대기 시도가 없는 Goal 폴더를 orphan으로 정리한다.
+
+## 선행 카드가 검증에 들어가면 후속 카드를 먼저 시작한다 (2026-12-26)
+
+최근 6개 Goal에서 보드 활성 시간의 41.8%(6.34시간)가 코딩 0장인 `ONLY_card_verify` 상태였다. 의존 간선마다 선행 카드의 코딩(중앙값 1.53분) 뒤에 검증(2.62분)까지 모두 끝나 `done`이 되어야 후속 카드가 시작했기 때문이다.
+
+- 수정(2026-12-28): 릴리즈 전 검토에서 고쳤다. 아래 세 번째 항목의 `commit-tree` + `cherry-pick`은 더 쓰지 않는다.
+  - 이식은 worktree를 Goal HEAD로 되돌린 뒤 변경을 다시 얹었기 때문에, 그 사이에 앱이 멈추면 카드 작업이 HEAD에서 사라졌다. 이제 Goal 브랜치를 기준 commit 위에 놓은 merge commit을 만들어 카드에 merge한다. git이 기준 commit을 공통 조상으로 보아 카드 자신의 변경만 남고, HEAD는 줄곧 카드 작업을 담는다.
+  - 카드 큐는 worktree를 lease한 뒤 보드를 다시 읽는다. 설치에 몇 분이 걸리는 동안 선행 카드가 끝나거나 되돌아갈 수 있기 때문이다. 선행 작업을 놓을 수 없으면 에이전트를 돌리지 않고 `DependenciesUnmet`으로 끝내며, 그 카드는 선행 카드가 모두 `done`이 될 때까지 다시 먼저 시작하지 않는다. 전에는 같은 충돌로 쉬지 않고 다시 시작했다.
+  - `verify`에서 선행 카드를 기다리는 카드(`waitsInVerify`)는 파일 겹침으로 다른 카드를 막지 않는다. 전에는 되돌아간 선행 카드가 자기를 기다리는 카드에 막혀 보드가 멈췄다.
+- worktree 모드에서는 모든 이행적 선행 카드가 `done` 또는 `verify`에 있으면 `backlog` 카드를 먼저 `in_progress`로 시작한다(`dependenciesCommitted`). `assignable`의 경계 겹침 검사에서 이 카드가 위에 쌓는 `verify` 선행 카드는 막지 않는다.
+- `deliver`는 `seedVerifyDependencies`로 `verify` 선행 브랜치를 위상 순서대로 합치고 기준 트리를 `refs/kanban/base/<goal>/<card>`에 기록한다. 선행 브랜치가 없거나 충돌하면 기준 ref 없이 실패 사다리 증가 없이 `backlog`로 되돌린다.
+- 이후 `syncWithGoal`/`catchUpWithGoal`은 기준 ref가 있으면 전체 머지 대신 기준 커밋 대비 이 카드 자신의 변경(`commit-tree` + `cherry-pick --no-commit`)만 최신 Goal HEAD 위로 이식한다. 그래서 선행 카드가 검증에서 반려되어 고친 뒤 통합되어도 버려진 파일이 살아나지 않는다. 시드·이식·롤백 모두 의존성 매니페스트·lockfile이 바뀌면 `installDependencies`를 다시 돌린다.
+- 후속 카드의 검증과 통합은 모든 이행적 선행 카드가 `done`이 된 뒤에만 시작한다(`dependenciesDone`). `sequential` 모드는 기존처럼 `done`까지 기다린다.
+
+## 판정 없이 끝난 카드 검증은 재코딩하지 않고 `verify`에 보류한다 (2026-12-27)
+
+5시간 구독 한도 `429` 구간 기록에서 이미 코딩을 마치고 `verify`에 들어간 카드들이 `CardVerifier`에서 `VerdictFailure.NotFinished`(`provider_rate_limited`)로 끝났는데, `OutcomeVerifier`·`GoalVerifier`와 달리 `orchestrator.ts`의 `verifyIn`이 이를 `failCard`로 처리했다. 그래서 끝난 카드가 `ready`(`generation + 1`, `failureStreak + 1`)로 밀려나 처음부터 다시 코딩하다 `blocked`(`ReplanRequested`)까지 번졌다.
+
+- `verdictUnjudged`(`NoVerdict`, `NotFinished`, `ModelSelectionRequired`, `Unavailable`)는 실패 사다리를 올리지 않고 카드를 `verify`에 그대로 보류한다(`unjudgedCards`). `Rejected`와 `ChangedWork`만 기존처럼 `failCard`로 보낸다.
+- 보류된 카드는 `checks_unjudged`로 계획자에게 알리고, `KanbanBoardView.unjudgedCards`·`RunningBoard.unjudgedCards`·`/board`·MCP(`read_goal_board`, `wait_goal_board`)에 드러낸다. `recheck`는 사람만 풀 수 있는 실패(`verdictNeedsUser`)를 제외하고, 사용자의 `recheckChecks`(`KanbanCommand.RecheckChecks`, `0.11.4` 호환용 `RecheckOutcomes` 별칭 유지)는 모든 보류 카드·결과·Goal 검증을 다시 실행한다.
+- `unjudgedCards` 기록은 검증 fiber 종료 전에 끝나고 `run-state` 발행과 `pokes`는 `Fiber.await` 뒤로 미뤄, 종료 직후 `recheck`가 `FiberMap`에 걸려 버려지거나 다음 look이 즉시 중복 검증을 시작하지 않게 한다.
+
+## 카드 검증 프롬프트에 Goal 브랜치 대비 변경 파일과 diff를 넣는다 (2026-12-27)
+
+`CardVerifier`가 카드 에이전트보다 많은 step을 쓰며 초반에 `git status`·`git log`·`git diff`로 변경 범위를 다시 찾았다. 프로젝트별 도구(`ratchet` 등)는 대상 저장소마다 있거나 없을 수 있으므로 엔진에 하드코딩하지 않는다.
+
+- 수정(2026-12-28): 파일 이름은 `-z`로 읽는다. `-z`가 없으면 git이 한글 이름을 따옴표와 숫자로 바꿔 `boundaries` 검사와 어휘 검사가 그 파일을 놓쳤다. 비교 기준은 카드가 이미 가진 Goal commit(`--merge-base`)이고, 목록마다 이름은 200개까지만 적는다. Goal 브랜치에 이미 들어간 카드를 다시 검증할 때(`onGoalBranch`)는 차이가 없어 "바뀐 파일 없음"으로 읽히므로 싣지 않는다.
+- `card-changes.ts`는 범용 `git` 명령과 카드 계약(`boundaries`)만 사용해 `refs/heads/ctx/goal/<goalInstanceId>` 대비 변경 파일 목록(`--name-status`), `boundaries` 밖 변경 파일, 주요 lockfile 본문을 뺀 크기 제한(24,000자) unified diff를 `CardVerifier` 메시지에 넣는다.
+- Goal 브랜치가 없는 순차 모드나 비-git 폴더에서는 빈 문자열로 생략하고, 실패해도 로그만 남기고 검증은 그대로 진행한다.
+- `forbiddenExports`가 먼저 통과한 경우에만 계산해 금지 동의어 조기 거절에는 불필요한 `git diff`를 돌리지 않는다.

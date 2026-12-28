@@ -1,10 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  dependenciesCommitted,
+  dependenciesDone,
   PlanDependencyIssue,
   planDependencyIssues,
   PlanSchedule,
   planSchedule,
+  startsEarly,
+  verifyDependencies,
+  waitsInVerify,
 } from "./plan-schedule.ts";
+import { BoardAuthor } from "./card.ts";
 import type { PlanStep } from "./workflow.ts";
 
 const step = (
@@ -97,5 +103,52 @@ describe("planSchedule", () => {
       }),
     );
     expect(planSchedule([step("a", [], "done")])).toEqual(PlanSchedule.finished());
+  });
+});
+
+describe("cards that start early", () => {
+  it("starts a waiting card once all it depends on is committed, unless a person holds it", () => {
+    const early = (steps: readonly PlanStep[]) =>
+      steps.filter(startsEarly(steps)).map((card) => card.id);
+    const a = step("a", [], "verify");
+    const b = step("b", ["a"], "backlog");
+    expect(early([a, b, step("c", ["b"], "backlog")])).toEqual(["b"]);
+    expect(early([step("a", [], "in_progress"), b])).toEqual([]);
+    const hold = { by: BoardAuthor.cases.User.make({}), at: "2026-12-28T00:00:00.000Z" };
+    expect(early([a, { ...b, hold }])).toEqual([]);
+    expect(early([a, step("b", ["a"], "in_progress")])).toEqual([]);
+  });
+
+  it("keeps such a card waiting in verify until all it depends on is done", () => {
+    const waiting = (steps: readonly PlanStep[]) =>
+      steps.filter(waitsInVerify(steps)).map((card) => card.id);
+    const b = step("b", ["a"], "verify");
+    const c = step("c", ["b"], "verify");
+    expect(waiting([step("a", [], "verify"), b, c])).toEqual(["b", "c"]);
+    expect(waiting([step("a", [], "ready"), b, c])).toEqual(["b", "c"]);
+    expect(waiting([step("a", [], "done"), b, c])).toEqual(["c"]);
+    expect(waiting([step("a", [], "done"), step("b", ["a"], "in_progress")])).toEqual([]);
+  });
+});
+
+describe("transitive dependency readiness", () => {
+  it("tracks committed verify predecessors and blocks when an ancestor is rejected", () => {
+    const a = step("a", [], "in_progress");
+    const b = step("b", ["a"], "verify");
+    const c = step("c", ["b"], "backlog");
+    const steps = [a, b, c];
+    expect(dependenciesCommitted(steps)(c)).toBe(false);
+    expect(dependenciesDone(steps)(c)).toBe(false);
+    expect(verifyDependencies(steps)(c)).toEqual(["b"]);
+
+    const committedSteps = [step("a", [], "verify"), b, c];
+    expect(dependenciesCommitted(committedSteps)(c)).toBe(true);
+    expect(dependenciesDone(committedSteps)(c)).toBe(false);
+    expect(verifyDependencies(committedSteps)(c)).toEqual(["a", "b"]);
+
+    const doneSteps = [step("a", [], "done"), step("b", ["a"], "done"), c];
+    expect(dependenciesCommitted(doneSteps)(c)).toBe(true);
+    expect(dependenciesDone(doneSteps)(c)).toBe(true);
+    expect(verifyDependencies(doneSteps)(c)).toEqual([]);
   });
 });

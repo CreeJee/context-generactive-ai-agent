@@ -4,7 +4,7 @@
 
 `native-search`는 Rust/N-API 애드온 `turbovec`의 벡터 인덱스와 SQLite 읽기 세션을 전용 worker thread에 가두는 계층이다. 색인을 쓰는 owner worker 하나와, DB가 있으면 읽기만 하는 reader worker 둘이 있다(`docs/vector-index-design.md` 3단계). reader는 owner가 공유한 색인을 같은 프로세스 안에서 그대로 읽으므로, 읽기가 owner의 쓰기나 다른 읽기 뒤에 줄 서지 않는다. 호스트 쪽 `client.ts`의 `makeNativeOwner`/`NativeOwner`는 Effect RPC(`NativeOwnerRpcs`)로 worker들을 띄운다. 호스트는 worker마다 슬롯 1개를 두고 모두 합쳐 대기 상한 32개로 요청을 받으며, 취소·타임아웃·치명 실패를 관리한다.
 
-`worker.ts`는 worker 진입점이다. 인덱스 add/remove/save/reset/validate/vector-search와 controlled memory-search를 실행한다. `contracts.ts`·`read-protocol.ts`·`worker-protocol.ts`는 전송 계약과 스키마를 제공한다. `publication.ts`는 인덱스 변경을 한 번에 하나씩 돌리는 세대(generation) 게이트를 제공한다. 읽기는 게이트를 기다리지 않는다. 이 계층은 `packages/memory-agent/src/memory/embedding/native-vector-index.ts`의 `nativeVectorIndexLayer`가 `NativeOwner.layer`와 `NativePublication.layer`를 제공하고 두 서비스를 yield해 사용한다.
+`worker.ts`는 worker 진입점이다. 인덱스 add/remove/save/reset/validate/vector-search와 controlled memory-search를 실행한다. `read-protocol.ts`·`worker-protocol.ts`는 전송 계약과 스키마를 제공한다. `publication.ts`는 인덱스 변경을 한 번에 하나씩 돌리는 세대(generation) 게이트를 제공한다. 읽기는 게이트를 기다리지 않는다. 이 계층은 `packages/memory-agent/src/memory/embedding/native-vector-index.ts`의 `nativeVectorIndexLayer`가 `NativeOwner.layer`와 `NativePublication.layer`를 제공하고 두 서비스를 yield해 사용한다.
 
 ## Interface
 
@@ -25,10 +25,6 @@
 - `TransferredVector` / `maxVectorK`(48) / `ReadStage` — 버퍼를 전송(transfer)하는 Float32Array Schema, 벡터 k 상한, 읽기 단계 순서 리터럴(candidate→vector→mapping→text→morph)이다.
 - `NativeCoverageInput` / `NativeCoverage` — `memory-coverage` 명령의 입출력 Schema다. 임베더와 허용 프로젝트를 받아 미임베딩 발언 수(`unindexed`)와 lexical 색인 미반영 변경 수(`lexicalPending`)는 모든 프로젝트에서, 미해석 노드 수(`uninterpreted`)는 허용 프로젝트에서 센다. 읽기와 따로 세므로, 느린 count가 읽기의 응답을 늦추지 않고 호출자는 count만 기다리지 않을 수 있다(2026-11-23).
 - `readCoverage` — worker의 read-only `DatabaseSync`로 `NativeCoverage`를 센다. 필터는 `quality.ts`의 `meaningfulNodeFilter`·`embeddedKindFilter`를 쓴다. 모델에게 주는 힌트라 읽기 스냅샷과 같을 필요가 없다. 읽기 실패는 Effect 오류(`UnknownError`, `SchemaError`)로 돌려주고 worker가 `read-failed`로 바꾼다.
-- `NativeSearchRequest` / `NativeSearchOutcome` — 상위 검색 요청 계약과 결과 TaggedEnum(`success`, `degraded`, `cancelled`, `budget-exceeded`, `stale-generation`, `error`)이다.
-- `NativeSearchClient` — 프레임워크 중립 비동기 전송 인터페이스(`search(request, signal) => Promise<NativeSearchOutcome>`, `close`)다.
-- `nativeSearchBounds` — 고정 한도 상수(admittedSearches 32, activeSearches 1, workBudgetMs 2000, queuedAbortMs 50, activeAbortAcknowledgeMs 100, input/output 1 MiB)다.
-- `QueryVectorChannel` / `MorphTermsChannel` / `TextTermsChannel` / `PublishedGeneration` / `ChannelBudgets` / `RankedChannels` / `RankedVectorHit` / `SearchCoverage` / `NativeStageMetrics` / `NativeSearchFailureCode` — `contracts.ts`의 채널별 TaggedEnum과 결과·지표 타입이다.
 - `makePublication` — `(epoch)`로 세대 게이트를 만든다. `{ withMutation, read, inspect }`를 반환한다.
 - `NativePublication` — 세대 게이트 `Context.Service` 클래스(`"memory-agent/memory/native-search/publication/NativePublication"`)다. `static layer`가 context의 `NativeOwner` epoch으로 `makePublication`을 호출하므로, 게이트는 소유자 하나에 하나씩 그 소유자와 함께 생긴다.
 - `PublicationFailed` / `PublicationState` — 게이트 오류(`stopped`)와 상태 TaggedEnum(`ready{generation}` | `stopped{generation}`)이다. `stopped`(멈춤)는 갱신이 실패해 색인이 DB와 어긋났을 수 있는 상태다.
@@ -50,7 +46,7 @@
 - `ownerKey`는 호스트가 `SecureRandom.uuidV4`로 만드는 private binding이다. `databasePath`는 호스트 소유의 신뢰된 경로이며, 검색 요청에서 오지 않는다. 공개 검색은 후보 allowlist를 보내지 않는다.
 - worker는 `command.epoch !== setup.epoch`이면 `epoch-mismatch`로 거부한다.
 - IPC로는 `reason`만 넘는다. native 예외 메시지와 cache 경로는 worker 안에 남는다. worker의 `reported`는 `epoch-mismatch`, `invalid-input`, `read-failed`, `native-incompatible`, `lease-unavailable` 외 사유를 모두 `index-failed`로 바꾼다.
-- 동기 native 호출과 파일시스템 호출은 owning worker 안에서만 한다. `NativeSearchClient` 구현은 무거운 동기 native search를 호출자 스레드에서 실행하면 안 된다.
+- 동기 native 호출과 파일시스템 호출은 owning worker 안에서만 한다.
 - memory read의 text·morph 채널은 worker가 연 lexical 색인에서 찾고, 같은 SQLite 스냅샷에서 노드가 허용 프로젝트이고 `lexical_changes`에 남은 변경이 없는지 확인한 뒤에만 남긴다. lexical 색인 없이 text나 morph를 켜면 `invalid-input`이다.
 - memory read에서 text 단계만 자기 몫(남은 예산 600ms 여유)을 넘으면 그 결과만 버리고 `textUnavailable=true`로 표시해 읽기를 계속한다. `success`에 벡터·morph가 함께 온다. `FindResult.degraded`의 `"text"`로 모델에 전달된다(`docs/decisions.md` 2026-10-30).
 - setup 검증: `dimensions`는 0보다 큰 8의 배수이면서 4294967295 이하다. `bits`는 1, 2, 4, 8 중 하나다. id는 canonical 10진 u64 문자열이다(20자 이하, 18446744073709551615 이하).
@@ -63,7 +59,6 @@
 - Publication: 모델/임베딩 작업은 `withMutation` 밖에서 해야 한다. `withMutation`은 gate permit 1개를 잡고 uninterruptible로 돈다. 실패하면 상태가 `stopped`(멈춤)가 된다. 게이트는 그 실패를 로그로 남기지 않는다. 오류 타입을 아는 mutation 소유자(`embedding/native-vector-index.ts`)가 남긴다. 성공하면 generation이 +1 된다. 멈춘 게이트는 명시적 owner recovery가 새 gate/epoch를 만들기 전까지 읽을 수 없다.
 - `read`는 gate permit을 잡지 않는다. 게이트가 멈췄으면 `stopped`로 실패하고, 아니면 그때까지 게시된 generation과 함께 읽기를 돌린다. 읽기는 hit을 자기 SQLite snapshot으로 확인하므로 진행 중인 갱신을 기다리지 않는다(`docs/vector-index-design.md` 6번). `mapAdmissionError`는 게이트 자신의 admission 오류만 바꾼다.
 - `nativeReadInputLogicalBytes`는 문자열을 스캔하기 전에 항목당 고정 오버헤드를 먼저 부과한다. 빈 항목으로 무한 배열을 숨기지 못하게 하려는 것이다.
-- `PublishedGeneration.generation`은 canonical 비음수 10진 문자열이다. 런타임 간 정수 정밀도 손실을 피하기 위해서다.
 
 ## Side Effects
 

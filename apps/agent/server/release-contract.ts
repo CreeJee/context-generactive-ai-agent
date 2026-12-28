@@ -3,7 +3,7 @@ import { Base64 } from "effect/encoding";
 import { isTruthy } from "../app/truthy.ts";
 import { Predicate, Schema } from "effect";
 
-export const releaseManifestSchemaVersion = 1;
+const releaseManifestSchemaVersion = 1;
 export const ReleaseChannel = Schema.Literals(["stable", "prerelease"]);
 export type ReleaseChannel = typeof ReleaseChannel.Type;
 

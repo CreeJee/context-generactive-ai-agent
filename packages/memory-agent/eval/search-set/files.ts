@@ -66,13 +66,13 @@ export type Need = typeof Need.Type;
 
 /**
  * One query sent to a search. `find` and `recall` are recorded text; `question` and `keywords` are
- * the two forms written for a round: a full question and a short search query. `turn` is the turn
- * path's lookup query for a recall need: the latest statement first, then the earlier ones.
+ * the two forms written for a round: a full question and a short search query. `latest-first` is a
+ * run's own lookup query for a recall need: the latest statement first, then the earlier ones.
  */
 export const Item = Schema.Struct({
   item: Schema.String,
   need: Schema.String,
-  style: Schema.Literals(["find", "recall", "question", "keywords", "turn"]),
+  style: Schema.Literals(["find", "recall", "question", "keywords", "latest-first"]),
   query: Schema.String,
   language: Language,
   /** The query names something exactly: a path, an identifier, a version, an error code. */

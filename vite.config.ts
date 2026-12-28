@@ -109,7 +109,7 @@ export default defineConfig({
     // Catalogs match their sources: a message added or changed without `lingui extract` fails here.
     "apps/agent/{app,server}/**/*.{ts,tsx,po}": () => "vp run agent#i18n:check",
     "packages/memory-agent/src/**/*.{ts,po}": () => "vp run memory-agent#i18n:check",
-    // What Korean wording says, which Lingui does not check: banned phrases, glossary spellings and
+    // What Korean wording says, which Lingui does not check: banned phrases, preferred spellings and
     // sentence endings in the extracted catalogs (lint/wording/policy.ts).
     "*.po": "node lint/wording/check/main.ts check",
   },

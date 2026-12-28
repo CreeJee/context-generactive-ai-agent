@@ -16,7 +16,7 @@ import { SummaryEnd } from "../../src/chat-store/metadata.ts";
 import { StoredMessage } from "../../src/chat-store/schema.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import type { ScriptedTurn } from "../../src/testing/scripted-model.ts";
+import type { ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
 import { scriptedRun } from "../support/loop-run.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -30,7 +30,7 @@ const readFile = runTool({
   handler: () => Effect.succeed({ content: "y".repeat(4_000) }),
 });
 
-const readCall = (id: string): ScriptedTurn => ({
+const readCall = (id: string): ScriptedResponse => ({
   toolCalls: [{ id, name: "read_file", arguments: `{"path":"${id}.ts"}` }],
 });
 
@@ -56,12 +56,12 @@ const startsWith = (next: ReadonlyArray<StoredMessage>, previous: ReadonlyArray<
     return other !== undefined && sameMessage(message, other);
   });
 
-/** One run of `turns` after `conversation`; what each of its requests sent. */
+/** One run of `responses` after `conversation`; what each of its requests sent. */
 const run = Effect.fnUntraced(function* (options: {
   readonly name: string;
   readonly sessionId: string;
   readonly conversation: ReadonlyArray<StoredMessage>;
-  readonly turns: readonly [ScriptedTurn, ...Array<ScriptedTurn>];
+  readonly responses: readonly [ScriptedResponse, ...Array<ScriptedResponse>];
   readonly leaveOutAt: number;
   readonly lastRequests: LastRequests["Service"];
   readonly promptCacheFor: Duration.Duration;
@@ -75,7 +75,7 @@ const run = Effect.fnUntraced(function* (options: {
     promptCacheFor: options.promptCacheFor,
   });
   const { invocations } = yield* scriptedRun({
-    turns: options.turns,
+    responses: options.responses,
     runId: `${options.sessionId}:${options.name}`,
     threadId: options.sessionId,
     conversation: options.conversation,
@@ -100,21 +100,21 @@ const threeRuns = Effect.fnUntraced(function* (cachedFor: Duration.Duration) {
   const session = yield* (yield* Sessions).create(project.id);
   const store = yield* RunStore;
   const lastRequests = yield* freshLastRequests;
-  const turn = Effect.fnUntraced(function* (index: number) {
+  const readingRun = Effect.fnUntraced(function* (index: number) {
     const saved = yield* store.thread(session.id);
     return yield* run({
-      name: `turn-${index}`,
+      name: `run-${index}`,
       sessionId: session.id,
       conversation: [...saved, { role: "user", content: `질문 ${index}` }],
-      turns: [readCall(`read-${index}`), { text: `답 ${index}` }],
+      responses: [readCall(`read-${index}`), { text: `답 ${index}` }],
       leaveOutAt: noLimit,
       lastRequests,
       promptCacheFor: cachedFor,
     });
   });
-  yield* turn(1);
-  const second = yield* turn(2);
-  const third = yield* turn(3);
+  yield* readingRun(1);
+  const second = yield* readingRun(2);
+  const third = yield* readingRun(3);
   return { second: second.at(-1) ?? [], third: third[0] ?? [] };
 });
 
@@ -123,7 +123,7 @@ const resultOf = (request: ReadonlyArray<StoredMessage>, id: string) =>
   request.find((message) => message.role === "tool" && message.toolCallId === id)?.content;
 
 /** Twenty steps that each read a file, then the answer. */
-const longRun: readonly [ScriptedTurn, ...Array<ScriptedTurn>] = [
+const longRun: readonly [ScriptedResponse, ...Array<ScriptedResponse>] = [
   readCall("read-0"),
   ...Array.from({ length: 19 }, (_, step) => readCall(`read-${step + 1}`)),
   { text: "다 읽었어요." },
@@ -139,7 +139,7 @@ testAgent()("requests append to the one before", (it) => {
         name: "long",
         sessionId: session.id,
         conversation: [{ role: "user", content: "파일들을 읽어 줘" }],
-        turns: longRun,
+        responses: longRun,
         leaveOutAt,
         lastRequests: yield* freshLastRequests,
         promptCacheFor: Duration.hours(1),
@@ -162,7 +162,7 @@ testAgent()("requests append to the one before", (it) => {
         name: "memo",
         sessionId: session.id,
         conversation: [{ role: "user", content: "파일들을 읽어 줘" }],
-        turns: longRun,
+        responses: longRun,
         leaveOutAt: 12_000,
         lastRequests: yield* freshLastRequests,
         promptCacheFor: Duration.hours(1),
@@ -193,7 +193,7 @@ testAgent()("requests append to the one before", (it) => {
         from: before,
         messages: before,
         stage: "none",
-        manual: { clearedThrough: 0, summarizedTurns: 0 },
+        manual: { clearedThrough: 0, summarizedStatements: 0 },
         prefix,
       };
       const next = yield* Effect.forEach(
@@ -244,12 +244,12 @@ testAgent()("requests append to the one before", (it) => {
       const leads: CompactionMessage = { role: "user", content: "[Retrieval appendix] lead" };
       const withLeads = { ...sources, retrievalAppendix: () => Effect.succeed(leads) };
       const asked: StoredMessage = { role: "user", content: "질문" };
-      // A request that left content out, with leads before its turn.
+      // A request that left content out, with leads before its run.
       const previous: SentRequest = {
         from: [asked],
         messages: [leads, asked],
         stage: "leave-out",
-        manual: { clearedThrough: 0, summarizedTurns: 0 },
+        manual: { clearedThrough: 0, summarizedStatements: 0 },
         prefix,
       };
       const step: ReadonlyArray<StoredMessage> = [
@@ -321,7 +321,7 @@ testAgent()("requests append to the one before", (it) => {
           from: sentBefore,
           messages: sentBefore,
           stage: "none",
-          manual: { clearedThrough: 0, summarizedTurns: 0 },
+          manual: { clearedThrough: 0, summarizedStatements: 0 },
           prefix,
         }),
         prefix,
@@ -342,7 +342,7 @@ testAgent()("requests append to the one before", (it) => {
         from: [asked],
         messages: [asked],
         stage: "none",
-        manual: { clearedThrough: 0, summarizedTurns: 0 },
+        manual: { clearedThrough: 0, summarizedStatements: 0 },
         prefix,
       };
       const basisWith = (now: RequestPrefix) =>

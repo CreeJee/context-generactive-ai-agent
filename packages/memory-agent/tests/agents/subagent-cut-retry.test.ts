@@ -1,6 +1,6 @@
 import { Effect, HashMap, MutableHashMap, Option, Schema } from "effect";
 import { AiError } from "effect/ai";
-import type { ScriptedInvocation, ScriptedTurn } from "memory-agent/testing";
+import type { ScriptedInvocation, ScriptedResponse } from "memory-agent/testing";
 import { expect } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -11,25 +11,25 @@ import {
   current,
   delegate,
   freshProject,
-  heldDefaultTurn,
+  heldDefaultResponse,
   send,
-  settled,
+  delegatedWorkEnded,
   until,
 } from "./agent-env.ts";
 
-const outage: ScriptedTurn = {
+const outage: ScriptedResponse = {
   failWith: AiError.InternalProviderError.make({ description: "503" }),
 };
-const loginLost: ScriptedTurn = {
+const loginLost: ScriptedResponse = {
   failWith: AiError.AuthenticationError.make({ kind: "ExpiredKey" }),
 };
-const weather: ScriptedTurn = {
+const weather: ScriptedResponse = {
   toolCalls: [{ id: "call-weather", name: "get_weather", arguments: '{"city":"Seoul"}' }],
 };
-const answered: ScriptedTurn = { text: "child answered" };
+const answered: ScriptedResponse = { text: "child answered" };
 
 /** What a child's model does at each request of its thread, by the task it was given. */
-const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedTurn>>(
+const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedResponse>>(
   Object.entries({
     "child outage": [outage, answered],
     "child outage then progress": [outage, weather, outage, answered],
@@ -47,7 +47,7 @@ const firstUserText = (invocation: ScriptedInvocation) =>
 /** A child given a scripted task follows its script; every other request is the default model. */
 const responder = (invocation: ScriptedInvocation) =>
   Option.match(HashMap.get(scripts, firstUserText(invocation)), {
-    onNone: () => heldDefaultTurn(invocation),
+    onNone: () => heldDefaultResponse(invocation),
     onSome: (script) => {
       const thread = invocation.run.threadId;
       const index = Option.getOrElse(MutableHashMap.get(asked, thread), () => 0);
@@ -122,7 +122,7 @@ testAgent({ testProvider: { responder } })("subagent cut from outside", (it) => 
           "the third attempt",
           15_000,
         );
-        yield* settled(sessionId);
+        yield* delegatedWorkEnded(sessionId);
         expect(yield* attemptsOf(sessionId)).toMatchObject([
           { status: "failed", failure: providerFailed, continues_cut: 0, saved_steps: 0 },
           { status: "failed", failure: providerFailed, continues_cut: 1, saved_steps: 1 },

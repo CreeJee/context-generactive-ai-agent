@@ -77,7 +77,7 @@ testAgent({ testProvider: { responder } })("the checkpoints commands", (it) => {
       yield* selectTestModel();
       const sessionId = yield* freshSession;
       const page = yield* openPage(sessionId);
-      const turn = yield* Effect.forkChild(page.send("hold"));
+      const heldRun = yield* Effect.forkChild(page.send("hold"));
       const agent = yield* AgentChat;
       yield* waitUntil(
         Effect.map(agent.status(sessionId), ({ running }) => running !== null),
@@ -88,7 +88,7 @@ testAgent({ testProvider: { responder } })("the checkpoints commands", (it) => {
         true,
       );
       yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(turn);
+      yield* Fiber.join(heldRun);
     }),
   );
 });

@@ -32,22 +32,22 @@ import {
   DecisionInboxItem,
   type DecisionState as DecisionStateCases,
   goalDecisionCardId,
-  HumanDecisionRequest,
+  DeveloperDecisionRequest,
   preReleaseChoices,
 } from "./contracts.ts";
 import {
   DecisionKind,
-  HumanDecisionPayload,
-  humanDecisionWorkflow,
-} from "./human-decision-schema.ts";
+  DeveloperDecisionPayload,
+  developerDecisionWorkflow,
+} from "./developer-decision-schema.ts";
 
-export { DecisionKind } from "./human-decision-schema.ts";
+export { DecisionKind } from "./developer-decision-schema.ts";
 export {
   DecisionAnswer,
   DecisionCloseReason,
   type DecisionInboxItem,
   goalDecisionCardId,
-  type HumanDecisionRequest,
+  type DeveloperDecisionRequest,
 };
 
 /** The kind's tag, as the card's history and pages name it. */
@@ -63,7 +63,7 @@ export const decisionKindName = DecisionKind.match({
 });
 
 /** Whether a request kind is about one card or the whole Goal. */
-export const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.match({
+const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.match({
   IntegrationConflict: () => "card" as const,
   ImpactUnclear: () => "card" as const,
   RetryExhausted: () => "card" as const,
@@ -170,7 +170,7 @@ export type DecisionRequestInput = DecisionAsked & {
   readonly sessionId: string;
   readonly goalInstanceId: string;
   readonly cardId: string;
-  /** Recorded on the card's move to `human_decision`. */
+  /** Recorded on the card's move to `developer_decision`. */
   readonly author: BoardAuthor;
 };
 
@@ -197,10 +197,10 @@ export type DecisionScope = Data.TaggedEnum<{
 }>;
 export const DecisionScope = Data.taggedEnum<DecisionScope>();
 
-export class HumanDecisionRefused extends Schema.TaggedError<
-  HumanDecisionRefused,
+export class DeveloperDecisionRefused extends Schema.TaggedError<
+  DeveloperDecisionRefused,
   { readonly brand: unique symbol }
->()("HumanDecisionRefused", {
+>()("DeveloperDecisionRefused", {
   reason: Schema.Literals([
     "card_missing",
     "goal_superseded",
@@ -213,8 +213,8 @@ export class HumanDecisionRefused extends Schema.TaggedError<
   ]),
 }) {}
 
-const HumanDecisionExecution = Workflow.make(humanDecisionWorkflow, {
-  payload: HumanDecisionPayload,
+const DeveloperDecisionExecution = Workflow.make(developerDecisionWorkflow, {
+  payload: DeveloperDecisionPayload,
   success: Schema.Struct({ answer: DecisionAnswer, applied: Schema.Boolean }),
   error: WorkflowStorageError,
   idempotencyKey: ({ sessionId, goalInstanceId, cardId, key }) =>
@@ -225,10 +225,10 @@ const HumanDecisionExecution = Workflow.make(humanDecisionWorkflow, {
 const DecisionAnswered = DurableDeferred.make("HumanDecision/Answer", { success: DecisionAnswer });
 
 /**
- * Moves the answered card as the user. A card that left `human_decision`, or a Goal that was
+ * Moves the answered card as the user. A card that left `developer_decision`, or a Goal that was
  * replaced meanwhile, keeps the answer but moves nothing; a Goal-level answer has no card.
  */
-const applyAnswer = (payload: HumanDecisionPayload, answer: DecisionAnswer) =>
+const applyAnswer = (payload: DeveloperDecisionPayload, answer: DecisionAnswer) =>
   Effect.gen(function* () {
     const workflows = yield* Workflows;
     const to = answeredCardStatus(answer);
@@ -242,7 +242,7 @@ const applyAnswer = (payload: HumanDecisionPayload, answer: DecisionAnswer) =>
         payload.sessionId,
         {
           cardId: payload.cardId,
-          from: "human_decision",
+          from: "developer_decision",
           to,
           detail: `card ${payload.cardId} decided: ${answer.choice}`,
         },
@@ -254,7 +254,7 @@ const applyAnswer = (payload: HumanDecisionPayload, answer: DecisionAnswer) =>
       );
   });
 
-const decisionHandler = (payload: HumanDecisionPayload) =>
+const decisionHandler = (payload: DeveloperDecisionPayload) =>
   Effect.gen(function* () {
     const answer = yield* DurableDeferred.await(DecisionAnswered);
     const applied = yield* Activity.make({
@@ -269,9 +269,12 @@ const decisionHandler = (payload: HumanDecisionPayload) =>
 const encodeKind = Schema.encodeEffect(Schema.fromJsonString(DecisionKind));
 
 /** A stored request and the payload key its execution is identified by. */
-const StoredRequest = Schema.Struct({ key: Schema.String, request: HumanDecisionRequest });
+const StoredRequest = Schema.Struct({ key: Schema.String, request: DeveloperDecisionRequest });
 /** An answered request and its answer. */
-const AnsweredRequest = Schema.Struct({ request: HumanDecisionRequest, answer: DecisionAnswer });
+const AnsweredRequest = Schema.Struct({
+  request: DeveloperDecisionRequest,
+  answer: DecisionAnswer,
+});
 /** The one row an aggregate query returns, its JSON under `value`. */
 const AggregateRow = Schema.Tuple([Schema.Struct({ value: Schema.String })]);
 const CountRow = Schema.Tuple([Schema.Struct({ count: Schema.Int })]);
@@ -362,14 +365,23 @@ const make = Effect.gen(function* () {
       AND answer.deferred_name = ${DecisionAnswered.name}
       AND answer.exit_json ->> '$._tag' = 'Success'
     LEFT JOIN human_decision_closures closure ON closure.execution_id = e.execution_id
-    WHERE e.workflow_name = ${humanDecisionWorkflow}) request`;
-  /** A `request` row as the `HumanDecisionRequest` JSON. */
+    WHERE e.workflow_name = ${developerDecisionWorkflow}) request`;
+  /** A `request` row as the `DeveloperDecisionRequest` JSON. */
   const requestJson = sql.literal(`json_object(
     'requestId', request.request_id,
     'sessionId', request.session_id,
     'goalInstanceId', request.goal_instance_id,
     'cardId', request.card_id,
-    'kind', json(request.kind_json),
+    'kind', json(CASE
+      WHEN request.kind_json ->> '$.type' = 'PreReleaseReview'
+        AND json_type(request.kind_json, '$.vocabularyChanges') IS NULL
+        AND json_type(request.kind_json, '$.glossaryChanges') IS NOT NULL
+      THEN json_remove(
+        json_set(request.kind_json, '$.vocabularyChanges', request.kind_json -> '$.glossaryChanges'),
+        '$.glossaryChanges'
+      )
+      ELSE request.kind_json
+    END),
     'factsSeq', request.facts_seq,
     'factsChanged', json(CASE WHEN request.facts_seq > 1 THEN 'true' ELSE 'false' END),
     'createdAt', request.created_at,
@@ -436,7 +448,7 @@ const make = Effect.gen(function* () {
   const requestsOf = (conditions: ReadonlyArray<Condition>, order: Condition) =>
     sql`SELECT json_group_array(json(${requestJson}) ORDER BY ${order}) AS value
       FROM ${decisionRequests} WHERE ${sql.and(conditions)}`.pipe(
-      aggregated(Schema.Array(HumanDecisionRequest)),
+      aggregated(Schema.Array(DeveloperDecisionRequest)),
     );
 
   /**
@@ -467,14 +479,14 @@ const make = Effect.gen(function* () {
 
   /** Records why, then interrupts. A restart finishes a close whose interrupt did not happen. */
   const closeOne = (
-    request: Pick<HumanDecisionRequest, "requestId" | "sessionId">,
+    request: Pick<DeveloperDecisionRequest, "requestId" | "sessionId">,
     reason: DecisionCloseReason,
   ) =>
     Effect.gen(function* () {
       const now = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
       yield* stored(sql`INSERT OR IGNORE INTO human_decision_closures
         (execution_id, reason, closed_at) VALUES (${request.requestId}, ${reason}, ${now})`);
-      yield* provideEngine(HumanDecisionExecution.interrupt(request.requestId));
+      yield* provideEngine(DeveloperDecisionExecution.interrupt(request.requestId));
       yield* events.publishSession(request.sessionId, "run-state");
     });
 
@@ -496,30 +508,30 @@ const make = Effect.gen(function* () {
   const unfinishedCloses = yield* sql`
     SELECT e.execution_id AS "requestId" FROM owner_workflow_executions e
     JOIN human_decision_closures closure ON closure.execution_id = e.execution_id
-    WHERE e.workflow_name = ${humanDecisionWorkflow} AND e.status IN ('running', 'suspended')
+    WHERE e.workflow_name = ${developerDecisionWorkflow} AND e.status IN ('running', 'suspended')
     ORDER BY e.execution_id`.pipe(decoded(RequestIdRow));
   yield* Effect.forEach(
     unfinishedCloses,
-    ({ requestId }) => provideEngine(HumanDecisionExecution.interrupt(requestId)),
+    ({ requestId }) => provideEngine(DeveloperDecisionExecution.interrupt(requestId)),
     { discard: true, concurrency: 1 },
   );
   yield* closeWhere([replacedGoal], "goal_replaced");
 
   return {
     /**
-     * Moves the card to `human_decision` and starts a durable wait for the answer. A request with
+     * Moves the card to `developer_decision` and starts a durable wait for the answer. A request with
      * the same session, Goal, card and occasion is the existing one, whatever its state; facts
      * that changed since are added to it while it waits.
      */
     request: (input: DecisionRequestInput) =>
       Effect.gen(function* () {
-        const payload: HumanDecisionPayload = {
+        const payload: DeveloperDecisionPayload = {
           sessionId: input.sessionId,
           goalInstanceId: input.goalInstanceId,
           cardId: input.cardId,
           key: occasionKey(input.occasion),
         };
-        const requestId = yield* HumanDecisionExecution.executionId(payload);
+        const requestId = yield* DeveloperDecisionExecution.executionId(payload);
         const changed = (added: boolean) =>
           Effect.when(events.publishSession(input.sessionId, "run-state"), Effect.succeed(added));
         if (Option.isSome(yield* read(requestId))) {
@@ -527,13 +539,13 @@ const make = Effect.gen(function* () {
           return (yield* readStored(requestId)).request;
         }
         yield* Effect.when(
-          Effect.fail(HumanDecisionRefused.make({ reason: "goal_superseded" })),
+          Effect.fail(DeveloperDecisionRefused.make({ reason: "goal_superseded" })),
           Effect.map(pointer(input.sessionId), (current) => current !== input.goalInstanceId),
         );
         yield* Match.value(decisionSubject(input.kind)).pipe(
           Match.when("goal", () =>
             Effect.when(
-              Effect.fail(HumanDecisionRefused.make({ reason: "request_mismatch" })),
+              Effect.fail(DeveloperDecisionRefused.make({ reason: "request_mismatch" })),
               Effect.succeed(input.cardId !== goalDecisionCardId),
             ),
           ),
@@ -544,7 +556,7 @@ const make = Effect.gen(function* () {
                   Option.fromUndefinedOr(
                     state.plan?.steps.find((step) => step.id === input.cardId),
                   ),
-                  () => HumanDecisionRefused.make({ reason: "card_missing" }),
+                  () => DeveloperDecisionRefused.make({ reason: "card_missing" }),
                 ),
               ),
               // The card moves first: a wait never exists for a card the orchestrator still runs.
@@ -555,12 +567,12 @@ const make = Effect.gen(function* () {
                     {
                       cardId: input.cardId,
                       from: card.status,
-                      to: "human_decision",
+                      to: "developer_decision",
                       detail: `card ${input.cardId} waits for a decision: ${decisionKindName(input.kind)}`,
                     },
                     input.author,
                   ),
-                  Effect.succeed(card.status !== "human_decision"),
+                  Effect.succeed(card.status !== "developer_decision"),
                 ),
               ),
             ),
@@ -570,7 +582,7 @@ const make = Effect.gen(function* () {
         const json = yield* stored(encodeKind(input.kind));
         const admitted = yield* stored(
           admission.admit(
-            { workflow: HumanDecisionExecution, executionId: requestId, payload },
+            { workflow: DeveloperDecisionExecution, executionId: requestId, payload },
             insertFacts(requestId, 1, json).pipe(
               Effect.andThen(
                 subjects.record(requestId, { sessionId: payload.sessionId, runId: null }),
@@ -583,7 +595,7 @@ const make = Effect.gen(function* () {
           appendFacts(requestId, input.kind),
           Effect.succeed(OwnerWorkflowAdmissionResult.$is("existing")(admitted)),
         );
-        yield* provideEngine(HumanDecisionExecution.execute(payload, { discard: true }));
+        yield* provideEngine(DeveloperDecisionExecution.execute(payload, { discard: true }));
         yield* events.publishSession(input.sessionId, "run-state");
         return (yield* readStored(requestId)).request;
       }),
@@ -596,63 +608,65 @@ const make = Effect.gen(function* () {
     answer: (input: DecisionAnswerInput) =>
       Effect.gen(function* () {
         const { key, request } = yield* Effect.flatMap(read(input.requestId), (found) =>
-          Effect.fromOption(found, () => HumanDecisionRefused.make({ reason: "request_missing" })),
+          Effect.fromOption(found, () =>
+            DeveloperDecisionRefused.make({ reason: "request_missing" }),
+          ),
         );
         if (
           request.sessionId !== input.sessionId ||
           request.goalInstanceId !== input.goalInstanceId ||
           request.cardId !== input.cardId
         )
-          return yield* HumanDecisionRefused.make({ reason: "request_mismatch" });
+          return yield* DeveloperDecisionRefused.make({ reason: "request_mismatch" });
         yield* Effect.when(
-          Effect.fail(HumanDecisionRefused.make({ reason: "answer_invalid" })),
+          Effect.fail(DeveloperDecisionRefused.make({ reason: "answer_invalid" })),
           Effect.succeed(!answerFits(request.kind, input.answer)),
         );
-        const payload: HumanDecisionPayload = {
+        const payload: DeveloperDecisionPayload = {
           sessionId: request.sessionId,
           goalInstanceId: request.goalInstanceId,
           cardId: request.cardId,
           key,
         };
-        const settle = Effect.gen(function* () {
+        const followStoredAnswer = Effect.gen(function* () {
           const answer = yield* storedAnswer(input.requestId);
           yield* Effect.when(
-            Effect.fail(HumanDecisionRefused.make({ reason: "answer_conflict" })),
+            Effect.fail(DeveloperDecisionRefused.make({ reason: "answer_conflict" })),
             Effect.succeed(!sameAnswer(answer, input.answer)),
           );
           // Joins the run, so the card has moved when the answer returns. A failed move stays a
-          // failure: the answer is stored, but the card did not leave human_decision.
-          yield* provideEngine(HumanDecisionExecution.execute(payload));
+          // failure: the answer is stored, but the card did not leave developer_decision.
+          yield* provideEngine(DeveloperDecisionExecution.execute(payload));
           return (yield* readStored(input.requestId)).request;
         });
         const admit = Effect.gen(function* () {
           // Compared without a lock: facts added between this and the answer are one step newer.
           yield* Effect.when(
-            Effect.fail(HumanDecisionRefused.make({ reason: "facts_changed" })),
+            Effect.fail(DeveloperDecisionRefused.make({ reason: "facts_changed" })),
             Effect.succeed(input.factsSeq !== request.factsSeq),
           );
           yield* Effect.when(
             Effect.andThen(
               closeOne(input, "goal_replaced"),
-              Effect.fail(HumanDecisionRefused.make({ reason: "goal_superseded" })),
+              Effect.fail(DeveloperDecisionRefused.make({ reason: "goal_superseded" })),
             ),
             Effect.map(pointer(input.sessionId), (current) => current !== request.goalInstanceId),
           );
           const token = DurableDeferred.tokenFromExecutionId(DecisionAnswered, {
-            workflow: HumanDecisionExecution,
+            workflow: DeveloperDecisionExecution,
             executionId: request.requestId,
           });
           yield* provideEngine(
             DurableDeferred.succeed(DecisionAnswered, { token, value: input.answer }),
           );
           // Two different answers may race; the stored one decides, and the other is a conflict.
-          const settled = yield* settle;
+          const answered = yield* followStoredAnswer;
           yield* events.publishSession(input.sessionId, "run-state");
-          return settled;
+          return answered;
         });
         return yield* Match.valueTags(request.state, {
-          Answered: () => settle,
-          Closed: () => Effect.fail(HumanDecisionRefused.make({ reason: "request_closed" })),
+          Answered: () => followStoredAnswer,
+          Closed: () => Effect.fail(DeveloperDecisionRefused.make({ reason: "request_closed" })),
           Pending: () => admit,
         });
       }),
@@ -755,15 +769,16 @@ const make = Effect.gen(function* () {
 });
 
 /**
- * Durable `human_decision` waits of kanban cards. Each wait is an Effect Workflow whose answer is a
+ * Durable `developer_decision` waits of kanban cards. Each wait is an Effect Workflow whose answer is a
  * schema-typed DurableDeferred, so a restart resumes it; a close interrupts it.
  */
-export class HumanDecisions extends Context.Service<HumanDecisions, Effect.Success<typeof make>>()(
-  "memory-agent/kanban/human-decision/HumanDecisions",
-) {
+export class DeveloperDecisions extends Context.Service<
+  DeveloperDecisions,
+  Effect.Success<typeof make>
+>()("memory-agent/kanban/developer-decision/DeveloperDecisions") {
   static readonly layer = Layer.merge(
-    Layer.effect(HumanDecisions, make),
-    HumanDecisionExecution.toLayer(decisionHandler),
+    Layer.effect(DeveloperDecisions, make),
+    DeveloperDecisionExecution.toLayer(decisionHandler),
   ).pipe(
     Layer.provide([Workflows.layer, AppEvents.layer]),
     Layer.provideMerge(ownerWorkflowEngineLayer),

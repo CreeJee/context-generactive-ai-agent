@@ -120,7 +120,7 @@ testAgent({ testProvider: {} })("the board's call in chat", (it) => {
     }),
   );
 
-  it.effect("a user's turn makes a stalled board call its planner again", () =>
+  it.effect("a user statement makes a stalled board call its planner again", () =>
     Effect.gen(function* () {
       const { session, goalInstanceId, attempts } = yield* boardSession;
       // Past the limit of rounds the board waits for the user.

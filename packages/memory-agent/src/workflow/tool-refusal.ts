@@ -56,7 +56,7 @@ const programReferencesProjectFileEdit = (params: JsonValue | undefined): Effect
   );
 
 /** Whether `call` directly edits project files, or runs a `run_code` program whose AST references a file editor. */
-export const changesProjectFile = (
+const changesProjectFile = (
   call: Pick<WorkflowToolCall, "name" | "params">,
 ): Effect.Effect<boolean> =>
   Match.value(call.name).pipe(

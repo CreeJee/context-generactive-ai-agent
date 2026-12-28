@@ -14,7 +14,7 @@ import {
 const viewOf = (anchors: ReadonlyArray<SpecAnchor>): WikiView => ({
   adrs: [],
   knowledgeArticles: [],
-  glossaryTerms: [],
+  vocabularyTerms: [],
   domainPages: [
     {
       fromOverlay: true,

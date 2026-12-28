@@ -1,0 +1,60 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Exported types are part of workspace contracts even before they have consumers.
+  "rules": { "types": "off", "nsTypes": "off" },
+  "workspaces": {
+    ".": {
+      "project": [
+        "*.{js,mjs,cjs,ts,mts,cts}",
+        "tools/**/*.{js,mjs,cjs,ts,mts,cts}",
+        "lint/**/*.{js,mjs,cjs,ts,mts,cts}",
+      ],
+      "entry": [
+        "vite.config.ts",
+        "tools/knip/check.ts",
+        "tools/knip/schemas.ts",
+        "tools/typecheck.ts",
+        "tools/profile/main.ts",
+        "lint/wording/check/main.ts",
+        "lint/wording/check/worker.ts",
+        "lint/wording/index.ts",
+        "lint/allocation/index.ts",
+      ],
+      // Imported anti-slop rules are excluded from lint/fmt and maintained verbatim.
+      "ignore": ["lint/anti-slop/**"],
+    },
+    "apps/agent": {
+      "entry": [
+        "server/main.ts!",
+        "app/**/*.browser.tsx",
+        "app/components/ui/*.tsx",
+        "lingui.config.ts",
+        "server/lingui.config.ts",
+        "vite.browser.config.ts",
+        "scripts/*.ts",
+      ],
+      // @react-router/dev enables Node SSR resolve conditions only when @react-router/node is in dependencies.
+      "ignoreDependencies": ["@react-router/node"],
+      // UI component modules keep named subcomponents even before every caller uses them.
+      "ignoreIssues": { "app/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+    },
+    "packages/memory-agent": {
+      "entry": ["scripts/*.ts", "eval/**/*.ts", "tests/support/*.ts", "lingui.config.ts"],
+      // tests/support/{bundled-script,fake-mcp}.ts import `vite/rolldown`.
+      "ignoreDependencies": ["vite"],
+      // Individual append-only migrations and the public imageRouteContracts alias stay exported.
+      "ignoreIssues": {
+        "src/db/migrations.ts": ["exports"],
+        "src/providers/image-contracts.ts": ["duplicates"],
+      },
+    },
+    "packages/native-io": {
+      "entry": ["build-native-io.ts"],
+    },
+    "packages/turbovec": {
+      "entry": ["build-turbovec.ts"],
+      // Standalone wasm POC crate outside the runtime package.
+      "ignore": ["wasm-check/**"],
+    },
+  },
+}

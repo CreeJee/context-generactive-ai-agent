@@ -17,9 +17,9 @@ import {
   DecisionOccasion,
   DecisionState,
   goalDecisionCardId,
-  HumanDecisionRefused,
-  HumanDecisions,
-} from "../../src/kanban/human-decision.ts";
+  DeveloperDecisionRefused,
+  DeveloperDecisions,
+} from "../../src/kanban/developer-decision.ts";
 import { CardAttempts } from "../../src/kanban/card-attempts.ts";
 import { VerdictFailure } from "../../src/kanban/failures.ts";
 import { preReleaseChoices } from "../../src/kanban/contracts.ts";
@@ -81,10 +81,10 @@ const cardStatus = (sessionId: string, cardId: string) =>
 const executionStatus = (requestId: string) =>
   sqlGet("SELECT status FROM owner_workflow_executions WHERE execution_id = ?", requestId);
 
-testAgent()("human decisions", (it) => {
+testAgent()("developer decisions", (it) => {
   it.effect("moves the card on request and on the answer, as the user", () =>
     Effect.gen(function* () {
-      const decisions = yield* HumanDecisions;
+      const decisions = yield* DeveloperDecisions;
       const { sessionId, goalInstanceId } = yield* boardSession();
       const request = yield* decisions.request({
         sessionId,
@@ -94,7 +94,7 @@ testAgent()("human decisions", (it) => {
         author: orchestrator,
       });
       expect(request.state).toEqual(DecisionState.Pending());
-      expect(yield* cardStatus(sessionId, "a")).toBe("human_decision");
+      expect(yield* cardStatus(sessionId, "a")).toBe("developer_decision");
       // The same occasion is the same request; the card is not moved again.
       const again = yield* decisions.request({
         sessionId,
@@ -133,7 +133,7 @@ testAgent()("human decisions", (it) => {
 
   it.effect("reads a card's and a Goal's requests apart from other cards and Goals", () =>
     Effect.gen(function* () {
-      const decisions = yield* HumanDecisions;
+      const decisions = yield* DeveloperDecisions;
       const first = yield* boardSession();
       const second = yield* boardSession();
       const ask = (board: typeof first, cardId: string) =>
@@ -158,7 +158,7 @@ testAgent()("human decisions", (it) => {
 
   it.effect("accepts the same answer again and refuses a different or misdirected one", () =>
     Effect.gen(function* () {
-      const decisions = yield* HumanDecisions;
+      const decisions = yield* DeveloperDecisions;
       const { sessionId, goalInstanceId } = yield* boardSession();
       const other = yield* boardSession();
       const request = yield* decisions.request({
@@ -195,7 +195,9 @@ testAgent()("human decisions", (it) => {
         { concurrency: 1 },
       );
       expect(
-        misdirected.map((error) => (Schema.is(HumanDecisionRefused)(error) ? error.reason : error)),
+        misdirected.map((error) =>
+          Schema.is(DeveloperDecisionRefused)(error) ? error.reason : error,
+        ),
       ).toEqual([
         "request_mismatch",
         "request_mismatch",
@@ -203,7 +205,7 @@ testAgent()("human decisions", (it) => {
         "request_missing",
         "answer_invalid",
       ]);
-      expect(yield* cardStatus(sessionId, "a")).toBe("human_decision");
+      expect(yield* cardStatus(sessionId, "a")).toBe("developer_decision");
 
       // Two different answers race: the stored one wins and the other is a conflict.
       const raced = yield* Effect.all([answer({}, "requeue"), answer({}, "stop")], {
@@ -224,7 +226,7 @@ testAgent()("human decisions", (it) => {
 
   it.effect("closes waits by interrupting them, not by refusing the decision", () =>
     Effect.gen(function* () {
-      const decisions = yield* HumanDecisions;
+      const decisions = yield* DeveloperDecisions;
       const { sessionId, goalInstanceId } = yield* boardSession();
       const request = (cardId: string) =>
         decisions.request({
@@ -258,7 +260,7 @@ testAgent()("human decisions", (it) => {
       );
       expect(yield* executionStatus(stopped.requestId)).toEqual({ status: "interrupted" });
       // The card keeps waiting for whoever stopped it; no answer moved it.
-      expect(yield* cardStatus(sessionId, "a")).toBe("human_decision");
+      expect(yield* cardStatus(sessionId, "a")).toBe("developer_decision");
       const late = yield* Effect.flip(
         decisions.answer({
           sessionId,
@@ -269,14 +271,14 @@ testAgent()("human decisions", (it) => {
           answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" }),
         }),
       );
-      expect(late).toBeInstanceOf(HumanDecisionRefused);
+      expect(late).toBeInstanceOf(DeveloperDecisionRefused);
       expect(late).toMatchObject({ reason: "request_closed" });
     }),
   );
 
   it.effect("counts, closes and picks out requests by kind and state in SQL", () =>
     Effect.gen(function* () {
-      const decisions = yield* HumanDecisions;
+      const decisions = yield* DeveloperDecisions;
       const attempts = yield* CardAttempts;
       const board = yield* boardSession();
       const goalScope = DecisionScope.Goal(board);
@@ -342,7 +344,7 @@ testAgent()("human decisions", (it) => {
 
   it.effect("closes the wait of a replaced Goal when it is answered", () =>
     Effect.gen(function* () {
-      const decisions = yield* HumanDecisions;
+      const decisions = yield* DeveloperDecisions;
       const { sessionId, goalInstanceId } = yield* boardSession();
       const request = yield* decisions.request({
         sessionId,
@@ -365,7 +367,7 @@ testAgent()("human decisions", (it) => {
           answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" }),
         }),
       );
-      expect(refused).toBeInstanceOf(HumanDecisionRefused);
+      expect(refused).toBeInstanceOf(DeveloperDecisionRefused);
       expect(refused).toMatchObject({ reason: "goal_superseded" });
       expect(Option.map(yield* decisions.get(request.requestId), (entry) => entry.state)).toEqual(
         Option.some(DecisionState.Closed({ reason: "goal_replaced" })),
@@ -375,7 +377,7 @@ testAgent()("human decisions", (it) => {
 
   it.effect("keeps one request per occasion and adds the facts that changed while it waits", () =>
     Effect.gen(function* () {
-      const decisions = yield* HumanDecisions;
+      const decisions = yield* DeveloperDecisions;
       const { sessionId, goalInstanceId } = yield* boardSession();
       const ask = (prAvailable: boolean) =>
         decisions.request({
@@ -423,7 +425,7 @@ testAgent()("human decisions", (it) => {
 
   it.effect("gathers the unanswered requests of every Goal in the project", () =>
     Effect.gen(function* () {
-      const decisions = yield* HumanDecisions;
+      const decisions = yield* DeveloperDecisions;
       const env = yield* TestEnv;
       const root = (yield* Path.Path).join(env.base, "inbox-project");
       yield* (yield* FileSystem.FileSystem).makeDirectory(root);
@@ -461,7 +463,7 @@ testAgent()("human decisions", (it) => {
 
   it.effect("takes only the PreReleaseReview answers the target branch and gh allow", () =>
     Effect.gen(function* () {
-      const decisions = yield* HumanDecisions;
+      const decisions = yield* DeveloperDecisions;
       const all = DecisionAnswer.cases.PreReleaseReview.to.fields.choice.literals;
       const combos = [
         { protectedBranch: false, prAvailable: true, allowed: ["merge", "rework"] },
@@ -489,7 +491,7 @@ testAgent()("human decisions", (it) => {
                 prAvailable,
                 domainChanges: 1,
                 adrChanges: 0,
-                glossaryChanges: 0,
+                vocabularyChanges: 0,
                 unansweredDefaults: 0,
                 assumptions: 0,
               }),
@@ -520,12 +522,12 @@ testAgent()("human decisions", (it) => {
   );
 });
 
-testAgent()("human decisions across a restart", (it) => {
+testAgent()("developer decisions across a restart", (it) => {
   it.effect("restores the wait and takes its answer after the agent reopens", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const { sessionId, goalInstanceId } = yield* boardSession();
-      const request = yield* (yield* HumanDecisions).request({
+      const request = yield* (yield* DeveloperDecisions).request({
         sessionId,
         goalInstanceId,
         cardId: "a",
@@ -537,7 +539,7 @@ testAgent()("human decisions across a restart", (it) => {
 
       const reopened = yield* env.use(
         Effect.gen(function* () {
-          const decisions = yield* HumanDecisions;
+          const decisions = yield* DeveloperDecisions;
           const pending = yield* decisions.pending(sessionId);
           const answered = yield* decisions.answer({
             sessionId,

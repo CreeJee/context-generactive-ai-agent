@@ -4,7 +4,7 @@ import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
 import { sqlExec } from "../../tests/support/sql.ts";
 import { Database, migrateDatabase } from "../../src/db/database.ts";
-import type { StakeholderQuestionInput } from "../../src/questions/contracts.ts";
+import type { DomainQuestionInput } from "../../src/questions/contracts.ts";
 import { GoalQuestions } from "../../src/questions/questions.ts";
 
 const migrated = Effect.acquireRelease(
@@ -27,7 +27,7 @@ const seed = Effect.gen(function* () {
   return yield* GoalQuestions;
 });
 
-const question = (questionId: string, over: Partial<StakeholderQuestionInput> = {}) =>
+const question = (questionId: string, over: Partial<DomainQuestionInput> = {}) =>
   ({
     questionId,
     recipientRole: "운영 담당자",
@@ -43,7 +43,7 @@ const question = (questionId: string, over: Partial<StakeholderQuestionInput> = 
     affectedRuleIds: [],
     affectedCardIds: [],
     ...over,
-  }) satisfies StakeholderQuestionInput;
+  }) satisfies DomainQuestionInput;
 
 describe("GoalQuestions", () => {
   it.effect("refuses a default that names no choice", () =>
@@ -65,7 +65,7 @@ describe("GoalQuestions", () => {
     ["wiki:order 규칙", "wiki:"],
     ["[[주문]] 규칙", "[[주문]]"],
     ["커밋 3f9a2c1 이후", "3f9a2c1"],
-  ])("refuses stakeholder text naming %s", ([context, matched]) =>
+  ])("refuses question text naming %s", ([context, matched]) =>
     withQuestions(
       Effect.gen(function* () {
         const store = yield* seed;

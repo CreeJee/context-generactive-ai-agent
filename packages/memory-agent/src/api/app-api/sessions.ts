@@ -5,7 +5,7 @@ import { RelayedApprovalView } from "../../approvals/relayed-state.ts";
 import {
   CardFolderView,
   DecisionAnswer,
-  HumanDecisionRequest,
+  DeveloperDecisionRequest,
   KanbanBoardView,
   KanbanStarted,
 } from "../../kanban/contracts.ts";
@@ -56,7 +56,7 @@ import {
 } from "./providers.ts";
 import { JsonTaggedUnion } from "../../json-tagged-union.ts";
 import { PreReleaseBriefingView, WikiDiff } from "../../questions/briefing.ts";
-import { QuestionAnswer, StakeholderQuestion } from "../../questions/contracts.ts";
+import { QuestionAnswer, DomainQuestion } from "../../questions/contracts.ts";
 import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
 
 const appRefusal = refusalWith(appRefusalFields);
@@ -133,17 +133,17 @@ export const QuestionBundleView = Schema.Struct({
   copyText: Schema.String,
 });
 
-/** The Goal's stakeholder questions with their answers, bundles and all their copy text. */
+/** The Goal's domain questions with their answers, bundles and all their copy text. */
 export const SessionQuestionsView = Schema.Struct({
   goalInstanceId: Schema.String,
-  questions: Schema.Array(StakeholderQuestion),
+  questions: Schema.Array(DomainQuestion),
   reconcilingCount: Schema.Int,
   bundles: Schema.Array(QuestionBundleView),
   allCopyText: Schema.String,
 });
 export type SessionQuestionsView = typeof SessionQuestionsView.Type;
 
-/** A stakeholder's answer to one question, as a person enters it. */
+/** The answer to one domain question, as a person enters it. */
 export const QuestionAnswerRequest = Schema.Struct({
   choiceId: Schema.String,
   note: Schema.optional(Schema.String),
@@ -160,7 +160,9 @@ export const KanbanCommand = JsonTaggedUnion({
   SetDependencies: { dependsOn: Schema.Array(Schema.String) },
   /** Targets the branch checked out in the project now, before the Goal has work of its own. */
   Retarget: {},
-  /** Checks again the outcomes whose last check ended without a verdict. */
+  /** Checks again the card, outcome, and Goal checks whose last check ended without a verdict. */
+  RecheckChecks: {},
+  /** Legacy 0.11.4 wire alias for RecheckChecks. */
   RecheckOutcomes: {},
 });
 export type KanbanCommand = typeof KanbanCommand.Type;
@@ -295,7 +297,7 @@ const KanbanActionRefused = appRefusal(409, [
   "card_missing",
   "card_running",
   "request_missing",
-  "request_settled",
+  "request_resolved",
   "reassign_needs_edit",
   "no_goal_change",
   "card_not_blocked",
@@ -333,13 +335,13 @@ const GoalScheduleRefused = appRefusal(409, [
 /** A branch name the scheduler refuses. */
 const InvalidKanbanSettings = appRefusal(400, ["invalid_kanban_settings"]);
 
-/** The dead-lettered card was requeued or settled meanwhile, or its worktree is in use. */
+/** The dead-lettered card was requeued or finished meanwhile, or its worktree is in use. */
 const KanbanStateChanged = appRefusal(409, ["queue_item_changed", "worktree_in_use"]);
 
 /** An empty message, or one with an attachment the server does not have. */
 const InvalidQueuedMessage = appRefusal(400, ["empty_message", "unknown_attachment"]);
 
-/** Nothing is answering: the page sends the message as a normal turn instead. */
+/** Nothing is answering: the page starts a normal run with the message instead. */
 const NotRunning = appRefusal(409, ["not_running"]);
 
 /** The queued message is gone, delivered or being delivered, or not held when confirmed. */
@@ -516,7 +518,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     /** The board's cards waiting for a person's decision. */
     HttpApiEndpoint.get("decisions", "/api/sessions/:session/decisions", {
       params: session,
-      success: Schema.Array(HumanDecisionRequest),
+      success: Schema.Array(DeveloperDecisionRequest),
       error: [UnknownSession, SessionStorageFailed],
     }),
     /**
@@ -526,7 +528,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     HttpApiEndpoint.post("answerDecision", "/api/sessions/:session/decisions/:decision", {
       params: { ...session, decision: Schema.String },
       payload: DecisionAnswerInput,
-      success: HumanDecisionRequest,
+      success: DeveloperDecisionRequest,
       error: [...DecisionRefusals, SessionStorageFailed],
     }),
     /** The conversation's Goal wiki: effective view, Overlay diff against Base, conflicts. */
@@ -542,13 +544,13 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: WikiCommandResult,
       error: [UnknownSession, GoalMissing, WikiChangeRefused, SessionStorageFailed],
     }),
-    /** The Goal's stakeholder questions, their answers and reconciliation, and copy text. */
+    /** The Goal's domain questions, their answers and reconciliation, and copy text. */
     HttpApiEndpoint.get("questions", "/api/sessions/:session/questions", {
       params: session,
       success: SessionQuestionsView,
       error: [UnknownSession, GoalMissing, SessionStorageFailed],
     }),
-    /** A stakeholder's answer arrives; it is taken in as 4-A says. */
+    /** The answer to a domain question arrives; it is taken in as 4-A says. */
     HttpApiEndpoint.post("answerQuestion", "/api/sessions/:session/questions/:question", {
       params: { ...session, question: Schema.String },
       payload: QuestionAnswerRequest,
@@ -640,9 +642,9 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       error: UnknownSession,
     }),
     /**
-     * A message written while a run answers: it goes at the next tool-call boundary, or as the
-     * next turn the server starts; `interrupt` also cuts the answer being written. `not_running`
-     * means the page sends a normal turn instead.
+     * A message written while a run answers: it goes at the next tool-call boundary, or in the
+     * next run the server starts; `interrupt` also cuts the answer being written. `not_running`
+     * means the page starts a normal run instead.
      */
     HttpApiEndpoint.post("enqueue", "/api/sessions/:session/queue", {
       params: session,

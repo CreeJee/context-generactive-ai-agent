@@ -96,33 +96,33 @@ const failureSummary = <E>(cause: Cause.Cause<E>) => {
  * interruption hands it back without counting the attempt, an undecodable payload or the last
  * allowed attempt dead-letters it, and any other failure retries it after the queue's delay.
  */
-type Settlement<E> = Data.TaggedEnum<{
+type DeliveryResolution<E> = Data.TaggedEnum<{
   Complete: {};
   Release: {};
   DeadLetter: { readonly cause: Cause.Cause<E> };
   Retry: { readonly cause: Cause.Cause<E> };
 }>;
-interface SettlementDefinition extends Data.TaggedEnum.WithGenerics<1> {
-  readonly taggedEnum: Settlement<this["A"]>;
+interface DeliveryResolutionDefinition extends Data.TaggedEnum.WithGenerics<1> {
+  readonly taggedEnum: DeliveryResolution<this["A"]>;
 }
-const Settlement = Data.taggedEnum<SettlementDefinition>();
+const DeliveryResolution = Data.taggedEnum<DeliveryResolutionDefinition>();
 
-const settlementOf = <A, E>(
+const resolutionOf = <A, E>(
   exit: Exit.Exit<A, E>,
   attempts: number,
   maxAttempts: number,
-): Settlement<E> =>
+): DeliveryResolution<E> =>
   Exit.match(exit, {
-    onSuccess: (): Settlement<E> => Settlement.Complete(),
-    onFailure: (cause): Settlement<E> =>
+    onSuccess: (): DeliveryResolution<E> => DeliveryResolution.Complete(),
+    onFailure: (cause): DeliveryResolution<E> =>
       cause.reasons.some(
         (reason) => Cause.isFailReason(reason) && isDeadLetterSignal(reason.error),
       ) ||
       (attempts >= maxAttempts && !Cause.hasInterruptsOnly(cause))
-        ? Settlement.DeadLetter({ cause })
+        ? DeliveryResolution.DeadLetter({ cause })
         : Cause.hasInterruptsOnly(cause)
-          ? Settlement.Release()
-          : Settlement.Retry({ cause }),
+          ? DeliveryResolution.Release()
+          : DeliveryResolution.Retry({ cause }),
   });
 
 const make = Effect.fnUntraced(function* (options?: {
@@ -173,7 +173,7 @@ const make = Effect.fnUntraced(function* (options?: {
     Effect.mapError(queueError("Failed to release persisted queue items of an earlier owner")),
   );
 
-  const settle = (
+  const completeDelivery = (
     sequence: number,
     update: (at: number) => Effect.Effect<unknown, SqlError.SqlError>,
   ) =>
@@ -181,7 +181,7 @@ const make = Effect.fnUntraced(function* (options?: {
       Effect.flatMap(update),
       // A finalizer cannot fail. The row stays claimed by this process and is released on restart.
       Effect.tapCause((cause) =>
-        Effect.logError("Failed to settle a persisted queue item", {
+        Effect.logError("How a queue item's delivery ended was not recorded", {
           sequence,
           error: failureTags(cause),
         }),
@@ -190,7 +190,7 @@ const make = Effect.fnUntraced(function* (options?: {
       Effect.asVoid,
     );
   const markFailed = <E>(sequence: number, cause: Cause.Cause<E>) =>
-    settle(
+    completeDelivery(
       sequence,
       (at) => sql`UPDATE persisted_queue_items
           SET state = 'failed', acquired_by = NULL, last_failure = ${failureSummary(cause)}, updated_at = ${at}
@@ -204,7 +204,7 @@ const make = Effect.fnUntraced(function* (options?: {
   }) =>
     Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis;
-      // An earlier owner may have crashed during the final attempt; no finalizer will settle it.
+      // An earlier owner may have crashed during the final attempt; no finalizer will end it.
       yield* sql`UPDATE persisted_queue_items
           SET state = 'failed', last_failure = COALESCE(last_failure, 'Crashed after final attempt'), updated_at = ${at}
           WHERE queue_name = ${options.name} AND state = 'pending' AND acquired_by IS NULL
@@ -221,19 +221,19 @@ const make = Effect.fnUntraced(function* (options?: {
       );
       return yield* Effect.transposeOption(
         Option.map(Option.fromUndefinedOr(rows[0]), (row) =>
-          // The claimed row settles by how its delivery ended, once the delivery's scope closes.
+          // Once the delivery's scope closes, the claimed row records how the delivery ended.
           Effect.as(
             Effect.addFinalizer((exit) =>
-              Match.valueTags(settlementOf(exit, row.attempts, options.maxAttempts), {
+              Match.valueTags(resolutionOf(exit, row.attempts, options.maxAttempts), {
                 Complete: () =>
-                  settle(
+                  completeDelivery(
                     row.sequence,
                     (at) => sql`UPDATE persisted_queue_items
                   SET state = 'completed', acquired_by = NULL, updated_at = ${at}
                   WHERE sequence = ${row.sequence} AND acquired_by = ${worker}`,
                   ),
                 Release: () =>
-                  settle(
+                  completeDelivery(
                     row.sequence,
                     (at) => sql`UPDATE persisted_queue_items
                   SET acquired_by = NULL, attempts = attempts - 1, updated_at = ${at}
@@ -242,7 +242,7 @@ const make = Effect.fnUntraced(function* (options?: {
                 DeadLetter: ({ cause }) => markFailed(row.sequence, cause),
                 Retry: ({ cause }) =>
                   Effect.flatMap(options.retryDelay(row.attempts), (delay) =>
-                    settle(
+                    completeDelivery(
                       row.sequence,
                       (at) => sql`UPDATE persisted_queue_items
                     SET acquired_by = NULL, visible_at = ${at + Duration.toMillis(delay)},

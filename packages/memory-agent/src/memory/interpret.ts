@@ -32,7 +32,7 @@ const stringifyJson = EffectFunction.flow(
 );
 
 /** Standing instructions for the interpreter. It labels statements; it never decides for the user. */
-export const interpretInstructions = `You label statements from a person's conversations with a coding assistant, so a memory graph can find them later and tell current decisions from outdated ones.
+const interpretInstructions = `You label statements from a person's conversations with a coding assistant, so a memory graph can find them later and tell current decisions from outdated ones.
 
 For each statement you get its id, who said it (user or assistant) and earlier candidate statements it may relate to. Return:
 - "topics": 1 to 3 short noun phrases naming what the statement is about, in the statement's language. Reuse a label from "existingTopics" when it fits.
@@ -95,7 +95,7 @@ const topicLabelCharacters = 60;
 const interpretTimeoutMs = 90_000;
 
 /** A topic label as stored: one line, no surrounding space, bounded length. */
-export const normalizeTopic = (label: string) =>
+const normalizeTopic = (label: string) =>
   label.replace(/\s+/gu, " ").trim().slice(0, topicLabelCharacters);
 
 const make = Effect.gen(function* () {
@@ -320,7 +320,7 @@ const make = Effect.gen(function* () {
     });
 
   type BatchOutcome = {
-    readonly settled: number;
+    readonly interpreted: number;
     readonly failed: number;
     readonly topicsAdded: number;
     readonly correctionsAdded: number;
@@ -353,7 +353,7 @@ const make = Effect.gen(function* () {
       );
       if (batch.length === 0) {
         return {
-          settled: pending.length,
+          interpreted: pending.length,
           failed: 0,
           topicsAdded: 0,
           correctionsAdded: 0,
@@ -532,7 +532,7 @@ const make = Effect.gen(function* () {
         ),
       ).pipe(sql.withTransaction);
       return {
-        settled: alone.length + answered.length,
+        interpreted: alone.length + answered.length,
         failed: missingCount,
         topicsAdded: yield* Ref.get(topicsAddedRef),
         correctionsAdded: yield* Ref.get(correctionsAddedRef),
@@ -561,7 +561,7 @@ const make = Effect.gen(function* () {
               { discard: true, concurrency: 1 },
             ).pipe(sql.withTransaction);
             return {
-              settled: 0,
+              interpreted: 0,
               failed: batch.length,
               topicsAdded: 0,
               correctionsAdded: 0,
@@ -585,18 +585,18 @@ const make = Effect.gen(function* () {
       if (!isTruthy(selection)) return 0;
       const auth = yield* active.auth(selection);
       if (!AuthConnectionState.$is("signed-in")(auth)) return 0;
-      // Each batch is read after the one before it is settled, until none is left.
+      // Each batch is read after the one before it is done, until none is left.
       const { batches, statements } = yield* Stream.fromEffectRepeat(nextBatch).pipe(
         Stream.take(batchesPerRun),
         Stream.takeWhile(EffectArray.isReadonlyArrayNonEmpty),
         Stream.mapEffect((batch) =>
-          Effect.map(runBatchGuarded(batch, selection), (outcome) => outcome.settled),
+          Effect.map(runBatchGuarded(batch, selection), (outcome) => outcome.interpreted),
         ),
         Stream.runFold(
           () => ({ batches: 0, statements: 0 }),
-          (total, settled) => ({
+          (total, interpreted) => ({
             batches: total.batches + 1,
-            statements: total.statements + settled,
+            statements: total.statements + interpreted,
           }),
         ),
       );
@@ -654,7 +654,7 @@ const make = Effect.gen(function* () {
       if (batch.length === 0) {
         return {
           hasMore: false,
-          settled: 0,
+          interpreted: 0,
           failed: 0,
           topicsAdded: 0,
           correctionsAdded: 0,

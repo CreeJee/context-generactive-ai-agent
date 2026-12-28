@@ -9,9 +9,9 @@ import { ModelSelection } from "../providers/contracts.ts";
  */
 
 /** The largest image a request carries, before base64. */
-export const maxGenerationImageBytes = 5 * 1024 * 1024;
+const maxGenerationImageBytes = 5 * 1024 * 1024;
 /** How many images a request carries at most. */
-export const maxGenerationImages = 4;
+const maxGenerationImages = 4;
 
 /** An image the model sees with the prompt, as base64 bytes. */
 export const GenerationImage = Schema.Struct({

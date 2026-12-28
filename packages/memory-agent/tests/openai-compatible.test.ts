@@ -1074,7 +1074,7 @@ describe("OpenAI compatible settings", () => {
       }),
     ),
   );
-  effectTest.live("releases a run even when the keyring read never settles", () =>
+  effectTest.live("releases a run even when the keyring read never answers", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const neverRead = yield* Effect.forkChild(Effect.never, { startImmediately: true });

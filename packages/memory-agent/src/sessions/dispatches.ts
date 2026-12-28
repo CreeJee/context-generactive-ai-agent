@@ -147,7 +147,7 @@ const make = Effect.gen(function* () {
   /**
    * The paths of the messages other conversations left a conversation since its user last spoke
    * there, delivered or not. One that wakes nothing counts too: the conversation's next run reads
-   * it and acts on it. The user's turn ends the chain: what the conversation does after it is the
+   * it and acts on it. The user's statement ends the chain: what the conversation does after it is the
    * user's doing.
    */
   const pathsSinceUser = SqlSchema.findAll({

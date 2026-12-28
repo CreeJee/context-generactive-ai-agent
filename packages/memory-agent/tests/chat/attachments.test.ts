@@ -16,7 +16,7 @@ import { Nodes } from "../../src/memory/nodes.ts";
 import { MessageQueue } from "../../src/queue/queue.ts";
 import { requireRuntime } from "../../src/runtime/resources.ts";
 import { FileTools } from "../../src/tools/files.ts";
-import { runTurn, toolResults } from "../support/chat-client.ts";
+import { sendStatement, toolResults } from "../support/chat-client.ts";
 import { tinyPng } from "../support/images.ts";
 import { callTool } from "../support/run-tools.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -333,7 +333,11 @@ testAgent({ testProvider: {} })("attachments", (it) => {
       yield* selectTestModel();
       const sessionId = yield* freshSession;
       const args = yield* encodeJson({ path: "arch.svg", content: square("#00aa00") });
-      const events = yield* runTurn(sessionId, `${sessionId}-draw`, `call write_file ${args}`);
+      const events = yield* sendStatement(
+        sessionId,
+        `${sessionId}-draw`,
+        `call write_file ${args}`,
+      );
       expect(toolResults(events).join("\n")).toContain("attachmentId");
       const nodes = yield* (yield* Nodes).session(sessionId);
       const stored = nodes.find((node) => node.kind === "tool_result");

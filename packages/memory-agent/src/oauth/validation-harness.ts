@@ -832,7 +832,7 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
     );
     // HttpEffect closes each request Scope only after writing its response. Finish from a
     // detached finalizer Fiber so closing the listener never interrupts its own callback.
-    const settleAfterResponse = (result: Result.Result<OAuthConnectionStatus, OAuthHarnessError>) =>
+    const finalizeResponse = (result: Result.Result<OAuthConnectionStatus, OAuthHarnessError>) =>
       Effect.addFinalizer(() => Effect.forkDetach(finish(result)).pipe(Effect.asVoid));
     const callbackResponse = (text: string, status: number) =>
       HttpServerResponse.text(text, { status, headers: { connection: "close" } });
@@ -926,22 +926,20 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
       ) {
         return callbackResponse("Invalid OAuth callback.", 400);
       }
-      // Admission happens before any suspension; replay cannot exchange or settle twice.
+      // Admission happens before any suspension; replay cannot exchange or finish twice.
       if (yield* Ref.getAndSet(callbackClaimed, true)) return consumed();
       const code = callback.searchParams.get("code");
       if (!stateMatches(callback)) {
-        yield* settleAfterResponse(
-          Result.fail(OAuthHarnessError.fromCode("callback_state_mismatch")),
-        );
+        yield* finalizeResponse(Result.fail(OAuthHarnessError.fromCode("callback_state_mismatch")));
         return callbackResponse("OAuth state mismatch.", 400);
       }
       const codeVerifier = yield* Ref.get(verifier);
       if (code === null || code.length === 0 || Option.isNone(codeVerifier)) {
-        yield* settleAfterResponse(Result.fail(callbackFailure(callback)));
+        yield* finalizeResponse(Result.fail(callbackFailure(callback)));
         return callbackResponse("Invalid OAuth callback.", 400);
       }
       const result = yield* Effect.result(redeem(code, codeVerifier.value));
-      yield* settleAfterResponse(result);
+      yield* finalizeResponse(result);
       return Result.match(result, {
         onSuccess: () => callbackResponse("Connected. You may close this window.", 200),
         onFailure: (error) =>

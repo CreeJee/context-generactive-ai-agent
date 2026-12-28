@@ -1,6 +1,6 @@
 import { Effect, HashMap, MutableHashMap, Option, Schema } from "effect";
 import { AiError } from "effect/ai";
-import type { ScriptedInvocation, ScriptedTurn } from "memory-agent/testing";
+import type { ScriptedInvocation, ScriptedResponse } from "memory-agent/testing";
 import { expect } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
 import { CardAgent, CardAgentOutcome, type CardAgentRun } from "../../src/kanban/card-agent.ts";
@@ -10,21 +10,21 @@ import type { PlanStep } from "../../src/workflow/contracts.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
-import { current, freshProject, heldDefaultTurn } from "./agent-env.ts";
+import { current, freshProject, heldDefaultResponse } from "./agent-env.ts";
 
-const outage: ScriptedTurn = {
+const outage: ScriptedResponse = {
   failWith: AiError.InternalProviderError.make({ description: "503" }),
 };
-const loginLost: ScriptedTurn = {
+const loginLost: ScriptedResponse = {
   failWith: AiError.AuthenticationError.make({ kind: "ExpiredKey" }),
 };
-const listed: ScriptedTurn = {
+const listed: ScriptedResponse = {
   toolCalls: [{ id: "call-list", name: "list_files", arguments: '{"path":"."}' }],
 };
-const answered: ScriptedTurn = { text: "card done" };
+const answered: ScriptedResponse = { text: "card done" };
 
 /** What a card's agent does at each request of its thread, by the card it works on. */
-const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedTurn>>(
+const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedResponse>>(
   Object.entries({
     "Do outage-twice": [outage, outage, answered],
     "Do outage-progress": [outage, listed, outage, answered],
@@ -44,12 +44,12 @@ const responder = (invocation: ScriptedInvocation) => {
     Array.from(HashMap.entries(scripts)).find(([key]) => text.includes(key))?.[1],
   );
   return Option.match(script, {
-    onNone: () => heldDefaultTurn(invocation),
-    onSome: (turns) => {
+    onNone: () => heldDefaultResponse(invocation),
+    onSome: (responses) => {
       const thread = invocation.run.threadId;
       const index = Option.getOrElse(MutableHashMap.get(asked, thread), () => 0);
       MutableHashMap.set(asked, thread, index + 1);
-      return Effect.succeed(turns[Math.min(index, turns.length - 1)] ?? answered);
+      return Effect.succeed(responses[Math.min(index, responses.length - 1)] ?? answered);
     },
   });
 };

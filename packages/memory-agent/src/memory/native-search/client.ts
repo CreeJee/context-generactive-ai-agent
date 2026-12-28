@@ -307,7 +307,7 @@ export const makeNativeOwner = Effect.fn("NativeOwner.make")(function* (
     });
   });
   yield* Effect.addFinalizer(() => failAll(NativeOwnerFailed.make({ reason: "closed" })));
-  // Queued waiters must settle when a worker goes, not only the request it was running.
+  // Queued waiters must be answered when a worker goes, not only the request it was running.
   yield* Effect.forEach(
     [owner, ...readers],
     (lane) =>
@@ -354,7 +354,7 @@ export const makeNativeOwner = Effect.fn("NativeOwner.make")(function* (
     "lexical-ack": () => Option.none(),
   });
 
-  /** Holds the slot from dispatch until the worker answers, then settles the caller's wait. */
+  /** Holds the slot from dispatch until the worker answers, then ends the caller's wait. */
   const run = (job: Job) =>
     job.lane.slot
       .withPermits(1)(

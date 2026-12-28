@@ -19,7 +19,7 @@ type MessageScrollerScrollAlign = "start" | "center" | "end" | "nearest";
 type MessageScrollerMode =
   | "following-bottom"
   | "free-scrolling"
-  | "settling-jump"
+  | "jumping-to-message"
   | "anchored-to-message";
 
 interface MessageScrollerScrollOptions {
@@ -372,7 +372,7 @@ function useScroller({
   // --- refs and stores (created once) ---
   const autoscrollingRef = React.useRef(false);
   const autoscrollingTimeoutRef = React.useRef<number | null>(null);
-  const streamingTurnRef = React.useRef<HTMLElement | null>(null);
+  const streamingMessageRef = React.useRef<HTMLElement | null>(null);
   const contentRef = React.useRef<HTMLElement | null>(null);
   const appliedDefaultScrollPositionRef = React.useRef<MessageScrollerDefaultScrollPosition | null>(
     null,
@@ -444,7 +444,7 @@ function useScroller({
     if (
       autoScroll &&
       !state.end &&
-      modeRef.current !== "settling-jump" &&
+      modeRef.current !== "jumping-to-message" &&
       modeRef.current !== "anchored-to-message"
     ) {
       modeRef.current = "following-bottom";
@@ -546,7 +546,7 @@ function useScroller({
     (options?: { behavior?: ScrollBehavior }) => {
       if (viewportRef.current === null) return false;
       setSpacerHeight(0);
-      streamingTurnRef.current = null;
+      streamingMessageRef.current = null;
       modeRef.current = "free-scrolling";
       scrollTo(0, { behavior: options?.behavior ?? "auto" });
       scheduleVisibilitySync();
@@ -560,7 +560,7 @@ function useScroller({
       const viewport = viewportRef.current;
       if (viewport === null) return false;
       setSpacerHeight(0);
-      streamingTurnRef.current = null;
+      streamingMessageRef.current = null;
       modeRef.current = autoScroll ? "following-bottom" : "free-scrolling";
       updateAutoscrolling(true);
       scrollAreaController.scrollToEnd({
@@ -607,8 +607,8 @@ function useScroller({
       const spacerHeight = pendingSpacerHeight(content, target, spacerRef.current, viewport);
       setSpacerHeight(spacerHeight);
       prependRestoreRef.current = { element, viewportTop: elementViewportTop(element, viewport) };
-      modeRef.current = keepPreviousPeek ? "anchored-to-message" : "settling-jump";
-      streamingTurnRef.current = keepPreviousPeek ? element : null;
+      modeRef.current = keepPreviousPeek ? "anchored-to-message" : "jumping-to-message";
+      streamingMessageRef.current = keepPreviousPeek ? element : null;
       scrollTo(target, { behavior });
       scheduleVisibilitySync();
       return true;
@@ -617,7 +617,7 @@ function useScroller({
   );
 
   const reanchorToAnchoredMessage = React.useCallback(() => {
-    const element = streamingTurnRef.current;
+    const element = streamingMessageRef.current;
     if (element === null || !element.isConnected || modeRef.current !== "anchored-to-message")
       return false;
     return scrollToElement(element, { align: "start" }, { keepPreviousPeek: true });
@@ -899,9 +899,9 @@ function useScroller({
     if (
       modeRef.current === "following-bottom" ||
       modeRef.current === "anchored-to-message" ||
-      modeRef.current === "settling-jump"
+      modeRef.current === "jumping-to-message"
     ) {
-      streamingTurnRef.current = null;
+      streamingMessageRef.current = null;
       modeRef.current = "free-scrolling";
     }
   }, []);

@@ -5,8 +5,8 @@ import { nodePlatform } from "memory-agent/node-platform";
 import { getAsset, getRawAsset, isSea } from "node:sea";
 
 /** Asset names inside the executable: the manifest, and one asset per runtime file under this prefix. */
-export const runtimeManifestAsset = "runtime/manifest.json";
-export const runtimeFilePrefix = "runtime/files/";
+const runtimeManifestAsset = "runtime/manifest.json";
+const runtimeFilePrefix = "runtime/files/";
 
 export const RuntimeManifest = Schema.Struct({
   /** First 16 hex characters of the sha256 over every file name and content. */

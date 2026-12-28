@@ -65,7 +65,7 @@ export type CardAgentOutcome = Data.TaggedEnum<{
 export const CardAgentOutcome = Data.taggedEnum<CardAgentOutcome>();
 
 /**
- * Runs one delivery of a card. Interrupting it stops the agent; the run's checkpoint settles
+ * Runs one delivery of a card. Interrupting it stops the agent; the run's checkpoint is recorded
  * before the effect ends.
  */
 export class CardAgent extends Context.Service<
@@ -81,6 +81,11 @@ export interface CardVerification {
   readonly worktree: CardWorktree;
   /** What the card's agent reported for the attempt being verified. */
   readonly report: string;
+  /**
+   * Set when the card's work is on the Goal branch already and `worktree` is the Goal checkout: what
+   * the card changed cannot be told from its difference to that branch.
+   */
+  readonly onGoalBranch?: true;
 }
 
 export type CardVerdict = Data.TaggedEnum<{

@@ -48,7 +48,7 @@ describe("the title of a tool that keeps its name", () => {
     [
       "edit_goal_questions",
       { edit: { action: "add", question: { questionId: "q1", question: "언제 보내나요?" } } },
-      "이해관계자 질문 편집 · add 언제 보내나요?",
+      "도메인 질문 편집 · add 언제 보내나요?",
     ],
     [
       "edit_wiki_overlay",

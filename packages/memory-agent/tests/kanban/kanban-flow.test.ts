@@ -57,8 +57,8 @@ import {
   DecisionAnswer,
   decisionKindName,
   goalDecisionCardId,
-  HumanDecisions,
-} from "../../src/kanban/human-decision.ts";
+  DeveloperDecisions,
+} from "../../src/kanban/developer-decision.ts";
 import { BoardHealth } from "../../src/kanban/board-health.ts";
 import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
@@ -831,7 +831,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             yield* waitForCards(board.sessionId, allDone);
             expect(
-              yield* (yield* HumanDecisions).forGoal(board.sessionId, board.goalInstanceId),
+              yield* (yield* DeveloperDecisions).forGoal(board.sessionId, board.goalInstanceId),
             ).toEqual([]);
           }),
         );
@@ -951,6 +951,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               { goalInstanceId: goalU.goalInstanceId, cardId: "u", attemptNo: 1 },
               1,
               { runId: "run-0", traceAttemptId: null },
+              [],
             );
             yield* orchestrator.start(goalU.sessionId);
             // Goal M finishes, but main is protected: a person picks how it merges.
@@ -980,7 +981,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const { goalU, goalM, goalW } = goals;
             const orchestrator = yield* KanbanOrchestrator;
-            const decisions = yield* HumanDecisions;
+            const decisions = yield* DeveloperDecisions;
             const inbox = (yield* decisions.inbox(goalU.projectId)).toSorted((left, right) =>
               left.goalInstanceId.localeCompare(right.goalInstanceId),
             );
@@ -1558,7 +1559,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               yield* eventually(stalled, (found) => found);
               expect(yield* Queue.size(heard)).toBe(0);
 
-              // The user's turn is the direction it waited for: the planner is woken again.
+              // The user's statement is the direction it waited for: the planner is woken again.
               yield* orchestrator.resumePlanner(board.sessionId);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
               expect(yield* stalled).toBe(false);
@@ -1605,7 +1606,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
             // The user picked a verifier model and asks again.
             yield* Ref.set(chosen, true);
-            yield* orchestrator.recheckOutcomes(board.sessionId);
+            yield* orchestrator.recheckChecks(board.sessionId);
             const [verdict] = yield* eventually(
               (yield* OutcomeLedger).latest(board.goalInstanceId),
               (latest) => latest.length > 0,
@@ -1613,6 +1614,82 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(verdict).toMatchObject({ outcomeId: "O1", met: true });
             expect(yield* unjudged).toEqual([]);
           }),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "holds a card whose verification ended without a verdict instead of re-running its agent",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const agentRuns = yield* Ref.make(0);
+        const cardFailure = yield* Ref.make<VerdictFailure | null>(
+          VerdictFailure.cases.NotFinished.make({ code: "provider_quota_exhausted" }),
+        );
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: () => Effect.as(Ref.update(agentRuns, Num.increment), finished),
+          verify: () =>
+            Effect.map(Ref.get(cardFailure), (failure) =>
+              failure === null ? passed : CardVerdict.Failed({ failure }),
+            ),
+        });
+        yield* run(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const board = yield* executingPlan(fixture, [card("a")]);
+              const orchestrator = yield* KanbanOrchestrator;
+              const actions = yield* KanbanBoardActions;
+              const heard = yield* Queue.unbounded<string>();
+              yield* orchestrator.attention.pipe(
+                Stream.filter((attention) => attention.reasons.includes("checks_unjudged")),
+                Stream.runForEach((attention) => Queue.offer(heard, attention.sessionId)),
+                Effect.forkScoped,
+              );
+              yield* orchestrator.start(board.sessionId);
+              const viewOf = Effect.map(actions.view(board.sessionId), Option.getOrUndefined);
+              expect(yield* Queue.take(heard)).toBe(board.sessionId);
+              const firstView = yield* viewOf;
+              expect(firstView?.cards.find((entry) => entry.cardId === "a")).toMatchObject({
+                status: "verify",
+                failures: 0,
+              });
+              expect(firstView?.unjudgedCards).toEqual([
+                {
+                  cardId: "a",
+                  failure: VerdictFailure.cases.NotFinished.make({
+                    code: "provider_quota_exhausted",
+                  }),
+                  needsUser: true,
+                },
+              ]);
+              expect(yield* Ref.get(agentRuns)).toBe(1);
+              expect(yield* Effect.flip(actions.recheck(board.sessionId))).toMatchObject({
+                _tag: "KanbanActionRefused",
+                reason: "needs_user",
+              });
+
+              // The user switched the account and asked again; now the provider limits requests.
+              yield* Ref.set(
+                cardFailure,
+                VerdictFailure.cases.NotFinished.make({ code: "provider_rate_limited" }),
+              );
+              yield* orchestrator.recheckChecks(board.sessionId);
+              expect(yield* Queue.take(heard)).toBe(board.sessionId);
+              expect((yield* viewOf)?.unjudgedCards).toMatchObject([
+                { cardId: "a", needsUser: false },
+              ]);
+              expect(yield* Ref.get(agentRuns)).toBe(1);
+
+              // A failure that passes: the planner checks the card again without re-coding it.
+              yield* Ref.set(cardFailure, null);
+              expect(yield* actions.recheck(board.sessionId)).toEqual({ rechecked: 1 });
+              yield* waitForCards(board.sessionId, (cards) => status(cards, "a") === "done");
+              expect((yield* viewOf)?.unjudgedCards).toEqual([]);
+              expect(yield* Ref.get(agentRuns)).toBe(1);
+            }),
+          ),
         );
       }),
     gitTimeout,
@@ -1677,7 +1754,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 outcomeFailure,
                 VerdictFailure.cases.NotFinished.make({ code: "provider_rate_limited" }),
               );
-              yield* orchestrator.recheckOutcomes(board.sessionId);
+              yield* orchestrator.recheckChecks(board.sessionId);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
               expect(yield* unjudged).toMatchObject([{ outcomeId: "O1", needsUser: false }]);
 

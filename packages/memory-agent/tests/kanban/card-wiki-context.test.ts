@@ -9,10 +9,10 @@ import {
   questionContextText,
   wikiContextText,
 } from "../../src/kanban/card-wiki.ts";
-import type { GlossaryTerm, WikiView } from "../../src/wiki/contracts.ts";
+import type { VocabularyTerm, WikiView } from "../../src/wiki/contracts.ts";
 
 const provenance = { source: "user", quote: "said so" } as const;
-const entry: GlossaryTerm = {
+const entry: VocabularyTerm = {
   domainTerm: "주문",
   codeTerm: "order",
   meaning: "a purchase",
@@ -24,7 +24,7 @@ const emptyView: WikiView = {
   domainPages: [],
   knowledgeArticles: [],
   adrs: [],
-  glossaryTerms: [],
+  vocabularyTerms: [],
 };
 
 describe("questionContextText", () => {
@@ -59,7 +59,7 @@ describe("questionContextText", () => {
 });
 
 describe("wikiContextText", () => {
-  it("is empty for an empty view and summarizes rules and ADRs, leaving the glossary to the run's own", () => {
+  it("is empty for an empty view and summarizes rules and ADRs, leaving the vocabulary to the run's own", () => {
     expect(wikiContextText(emptyView)).toBe("");
     const text = wikiContextText({
       ...emptyView,
@@ -90,7 +90,7 @@ describe("wikiContextText", () => {
           },
         },
       ],
-      glossaryTerms: [{ fromOverlay: false, value: entry }],
+      vocabularyTerms: [{ fromOverlay: false, value: entry }],
     });
     expect(text).toContain("R1: 주문은 취소할 수 있다");
     expect(text).toContain("Use SQLite");

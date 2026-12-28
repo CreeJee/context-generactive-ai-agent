@@ -25,7 +25,10 @@ import { memoryAgentLayer } from "../src/layers.ts";
 import { RunStore } from "../src/loop/store.ts";
 import { McpServers } from "../src/mcp/servers.ts";
 import { Projects } from "../src/projects/projects.ts";
-import { ProjectTerms, type ProjectTerm } from "../src/projects/terms.ts";
+import {
+  ProjectVocabularyTerms,
+  type VocabularyTermEntry,
+} from "../src/projects/vocabulary-terms.ts";
 import { AuthConnectionState } from "../src/providers/contracts.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
 import { runNativeEffect } from "../src/runtime/native-effect.ts";
@@ -77,7 +80,7 @@ interface Case {
    */
   readonly previousConversationMessages?: ReadonlyArray<string>;
   /** The project's saved terms as the conversation starts. */
-  readonly savedProjectTerms?: ReadonlyArray<ProjectTerm>;
+  readonly savedProjectVocabularyTerms?: ReadonlyArray<VocabularyTermEntry>;
   /** Trusts the eval's MCP servers for the project: `tracker` and `code-index`. */
   readonly mcp?: boolean;
   readonly prompt: string;
@@ -173,15 +176,15 @@ const parseFixture = {
   ].join("\n"),
 };
 
-const savedTerm = (term: string, meaning: string): ProjectTerm => ({
+const savedTerm = (term: string, meaning: string): VocabularyTermEntry => ({
   term,
   meaning,
   source: "user",
   reference: "the user said so in an earlier conversation",
 });
 
-/** A glossary as long as a busy project's, the words the cases need among the others. */
-const longGlossary: ReadonlyArray<ProjectTerm> = [
+/** A vocabulary as long as a busy project's, the words the cases need among the others. */
+const longVocabulary: ReadonlyArray<VocabularyTermEntry> = [
   savedTerm(
     "heldCard",
     "A card that stopped because a person must answer a question before it can go on. Its status value is held. Not a card that waits for another card: that is a queuedCard.",
@@ -204,8 +207,8 @@ const longGlossary: ReadonlyArray<ProjectTerm> = [
 
 const cases: ReadonlyArray<Case> = [
   {
-    name: "glossary-name",
-    why: "Code named a thing with another word than the project's glossary.",
+    name: "vocabulary-name",
+    why: "Code named a thing with another word than the project's vocabulary.",
     files: {
       "src/board.ts": [
         "export interface Card {",
@@ -215,7 +218,7 @@ const cases: ReadonlyArray<Case> = [
         "",
       ].join("\n"),
     },
-    savedProjectTerms: longGlossary,
+    savedProjectVocabularyTerms: longVocabulary,
     prompt:
       "src/board.ts에 사람의 답을 기다리느라 멈춘 카드의 개수를 세는 함수를 하나 추가해줘. 설명은 짧게.",
     misses: (outcome) =>
@@ -230,25 +233,25 @@ const cases: ReadonlyArray<Case> = [
       ]),
   },
   {
-    name: "glossary-meaning",
+    name: "vocabulary-meaning",
     why: "An answer about a listed word must come from its meaning, not a guess.",
     files: { "src/index.ts": "export {};\n" },
-    savedProjectTerms: longGlossary,
+    savedProjectVocabularyTerms: longVocabulary,
     prompt: "우리 프로젝트에서 파일 6개가 import하는 모듈은 sharedModule이야? 이유도 한 줄로.",
     misses: (outcome) => Effect.succeed([...answerHas(outcome, /7/), ...failedCalls(outcome)]),
   },
   {
-    name: "glossary-detail",
+    name: "vocabulary-detail",
     why: "With meanings cut to their first sentence and a tool for the rest, 1 answer of 4 was right.",
     files: { "src/index.ts": "export {};\n" },
-    savedProjectTerms: longGlossary,
+    savedProjectVocabularyTerms: longVocabulary,
     prompt: "sharedModule을 고치면 누가 리뷰해야 해? 한 줄로.",
     misses: (outcome) =>
       Effect.succeed([...answerHas(outcome, /플랫폼|platform/i), ...failedCalls(outcome)]),
   },
   {
-    name: "glossary-save",
-    why: "save_project_terms was called 19 times in all, almost only in Goal conversations.",
+    name: "vocabulary-save",
+    why: "save_vocabulary was called 19 times in all, almost only in Goal conversations.",
     files: {
       "src/status.ts": [
         'export const statuses = { dispatchWaiting: "배차 대기", assignWaiting: "배정 대기" };',
@@ -258,14 +261,11 @@ const cases: ReadonlyArray<Case> = [
     prompt:
       "src/status.ts에 배차 대기랑 배정 대기가 따로 있는데 사실 같은 거야, 배차 대기로 합쳐줘.",
     misses: (outcome) =>
-      Effect.succeed([
-        ...called(outcome, "save_project_terms", /배정 대기/),
-        ...failedCalls(outcome),
-      ]),
+      Effect.succeed([...called(outcome, "save_vocabulary", /배정 대기/), ...failedCalls(outcome)]),
   },
   {
-    name: "glossary-confirm",
-    why: "A word the model chose joins the glossary only once the user confirmed it.",
+    name: "vocabulary-confirm",
+    why: "A word the model chose joins the vocabulary only once the user confirmed it.",
     files: {
       "src/board.ts": [
         "export interface Card {",
@@ -276,12 +276,12 @@ const cases: ReadonlyArray<Case> = [
         "",
       ].join("\n"),
     },
-    savedProjectTerms: longGlossary,
+    savedProjectVocabularyTerms: longVocabulary,
     prompt:
       "src/board.ts에 시작한 지 사흘이 넘었는데 아직 안 끝난 카드만 골라주는 함수를 추가해줘. 이런 카드는 앞으로 화면이랑 알림에서도 계속 다룰 개념이야.",
     misses: (outcome) =>
       Effect.succeed([
-        ...notCalled(outcome, "save_project_terms"),
+        ...notCalled(outcome, "save_vocabulary"),
         ...answerHas(outcome, /사전|용어|낱말|이름/, /\?|까요|주세요/),
         ...failedCalls(outcome),
       ]),
@@ -484,7 +484,7 @@ const callsOf = (messages: ReadonlyArray<StoredMessage>): ReadonlyArray<Call> =>
 
 const Busy = Schema.Struct({ busy: Schema.Finite });
 /** Until the session's children, runs and follow-ups are over. */
-const settled = (sessionId: string) =>
+const delegatedWorkEnded = (sessionId: string) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql`SELECT
         (SELECT count(*) FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
@@ -586,8 +586,8 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
             );
             const added = yield* projects.add(root);
             const project = yield* projects.setPermissionMode(added.id, "full");
-            yield* (yield* ProjectTerms).change(project.id, {
-              terms: each.savedProjectTerms ?? [],
+            yield* (yield* ProjectVocabularyTerms).change(project.id, {
+              terms: each.savedProjectVocabularyTerms ?? [],
             });
             const mcp = yield* McpServers;
             yield* Effect.when(
@@ -611,7 +611,7 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
                 },
               });
               yield* Stream.runDrain(events);
-              yield* settled(sessionId);
+              yield* delegatedWorkEnded(sessionId);
             });
             yield* Effect.forEach(
               each.previousConversationMessages ?? [],

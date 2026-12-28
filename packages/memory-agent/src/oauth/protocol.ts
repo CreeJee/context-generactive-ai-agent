@@ -23,7 +23,7 @@ export class ProviderFeatureRejectedError extends Schema.TaggedError<
 }
 
 /** At most this much of a provider's error message is kept, as Claude Code cuts its own. */
-export const providerErrorMessageLimit = 1000;
+const providerErrorMessageLimit = 1000;
 
 /** The provider's own words for an error: its error type and message. */
 export const ProviderErrorDetail = Schema.Struct({ type: Schema.String, message: Schema.String });

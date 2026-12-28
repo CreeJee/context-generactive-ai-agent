@@ -1,14 +1,14 @@
 import { Schema } from "effect";
 
 /**
- * A Goal's stakeholder questions (이해관계자 질문) and agent assumptions (에이전트 가정), kept in
+ * A Goal's domain questions (도메인 질문) and agent assumptions (에이전트 가정), kept in
  * goal_questions and goal_assumptions apart from the Goal artifact's assumptions and openQuestions.
  */
 
 export const QuestionOrigin = Schema.Literals(["new_spec", "legacy_behavior_confirmation"]);
 export type QuestionOrigin = typeof QuestionOrigin.Type;
 
-/** One answer option: what the stakeholder will see happen and what it costs to build. */
+/** One answer option: what whoever answers will see happen and what it costs to build. */
 export const QuestionChoice = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
@@ -44,7 +44,7 @@ export const QuestionAnswer = Schema.Struct({
 export type QuestionAnswer = typeof QuestionAnswer.Type;
 
 /** What the planner writes for a question; position, number and answer are the store's. */
-export const StakeholderQuestionInput = Schema.Struct({
+export const DomainQuestionInput = Schema.Struct({
   questionId: Schema.String,
   recipientRole: Schema.String,
   origin: QuestionOrigin,
@@ -56,15 +56,15 @@ export const StakeholderQuestionInput = Schema.Struct({
   affectedRuleIds: Schema.Array(Schema.String),
   affectedCardIds: Schema.Array(Schema.String),
 });
-export type StakeholderQuestionInput = typeof StakeholderQuestionInput.Type;
+export type DomainQuestionInput = typeof DomainQuestionInput.Type;
 
 /** A stored question; `number` counts from 1 in position order. */
-export const StakeholderQuestion = Schema.Struct({
-  ...StakeholderQuestionInput.fields,
+export const DomainQuestion = Schema.Struct({
+  ...DomainQuestionInput.fields,
   number: Schema.Int,
   answer: Schema.NullOr(QuestionAnswer),
 });
-export type StakeholderQuestion = typeof StakeholderQuestion.Type;
+export type DomainQuestion = typeof DomainQuestion.Type;
 
 export const AssumptionRecorder = Schema.Literals(["planner", "card_agent"]);
 export type AssumptionRecorder = typeof AssumptionRecorder.Type;
@@ -88,7 +88,7 @@ export class InvalidQuestionDefault extends Schema.TaggedError<
   defaultChoiceId: Schema.String,
 }) {}
 
-/** A stakeholder-facing field names code, a wiki link or a commit, which a non-developer cannot read. */
+/** A field shown to whoever answers names code, a wiki link or a commit, which a non-developer cannot read. */
 export class QuestionNotSelfContained extends Schema.TaggedError<
   QuestionNotSelfContained,
   { readonly brand: unique symbol }

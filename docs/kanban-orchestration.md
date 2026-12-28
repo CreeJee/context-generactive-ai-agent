@@ -23,7 +23,7 @@ type CardStatus =
   | "ready"
   | "in_progress"
   | "verify"
-  | "human_decision"
+  | "developer_decision"
   | "done"
   | "blocked";
 
@@ -33,16 +33,16 @@ type BoardAuthor =
 ```
 
 - 카드 = 기존 `PlanStep`을 확장한다. 기존 필드(`dependsOn`, `acceptanceCriteria`, `evidence`)는 유지한다. `pending`·`in_progress`·`completed`·`blocked`는 각각 `ready|backlog`·`in_progress`·`done`·`blocked`로 읽는다.
-- 카드 계약(선택 필드): Outcome, Boundaries, Risk, Evidence, Human decision. Evidence는 고정 체크리스트가 아니라 카드의 위험에 맞춰 오케스트레이터가 고른다.
+- 카드 계약(선택 필드): Outcome, Boundaries, Risk, Evidence, Developer decision. Evidence는 고정 체크리스트가 아니라 카드의 위험에 맞춰 오케스트레이터가 고른다.
 - 모든 보드 변경은 `workflow_state_revisions`에 `BoardAuthor`와 함께 남는다.
 
 ## Goal을 맞춘 뒤 시작 (2026-11-18)
 
-Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이해한 Goal, outcome, 뺀 것, 가정, 저장한 용어, outcome을 바꿀 질문을 사용자에게 말하고 턴을 끝낸다. 사용자가 답한 뒤의 run이 답을 Goal에 반영하고 ready Plan을 저장하면 프로젝트 권한 모드가 승인자를 정한다: `ask`는 사용자가 승인하고, `auto`·`full`은 owner가 승인하고 보드를 시작한다. 서버도 같은 조건을 확인한다: 사용자의 턴으로 시작한 run이 시작할 때 이미 그 Goal이 있었고, Goal에 막는 질문이 없어야 한다. 낱말의 뜻은 프로젝트 용어 목록(`save_project_terms`)에 두고 Plan 작성자, 카드 에이전트, 검증자가 함께 읽는다. 카드 에이전트와 카드 검증자는 카드와 함께 Goal의 문장, 제약, non-goal, 가정을 읽는다. decisions.md "Goal은 맞춘 뒤에 맡긴다", "처음 Plan의 승인자는 프로젝트 권한 모드가 정한다".
+Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이해한 Goal, outcome, 뺀 것, 가정, 저장한 어휘, outcome을 바꿀 질문을 사용자에게 말하고 run을 끝낸다. 사용자가 답한 뒤의 run이 답을 Goal에 반영하고 ready Plan을 저장하면 프로젝트 권한 모드가 승인자를 정한다: `ask`는 사용자가 승인하고, `auto`·`full`은 owner가 승인하고 보드를 시작한다. 서버도 같은 조건을 확인한다: 사용자의 발언으로 시작한 run이 시작할 때 이미 그 Goal이 있었고, Goal에 막는 질문이 없어야 한다. 낱말의 뜻은 프로젝트 어휘(`save_vocabulary`)에 두고 Plan 작성자, 카드 에이전트, 검증자가 함께 읽는다. 카드 에이전트와 카드 검증자는 카드와 함께 Goal의 문장, 제약, non-goal, 가정을 읽는다. decisions.md "Goal은 맞춘 뒤에 맡긴다", "처음 Plan의 승인자는 프로젝트 권한 모드가 정한다".
 
 ## 수정 권한
 
-- 사용자: 카드 추가·수정·순서·의존·취소, `human_decision` 응답.
+- 사용자: 카드 추가·수정·순서·의존·취소, `developer_decision` 응답.
 - 오케스트레이터: 분할·병합·재배치·상태 전이, 재계획.
 - 실행 중(`in_progress`) 카드를 사용자가 고치면 바로 덮어쓰지 않는다. `UserChangeRequest`로 오케스트레이터에 전달한다. 오케스트레이터가 반영(진행 중 attempt에 전달), 중단 후 재배정, 거절(사유 표시) 중 하나를 고른다.
 
@@ -68,8 +68,8 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
 ## 실행
 
 - 카드 실행 = 서브에이전트 attempt 1개. 카드가 실행을 시작할 때 Goal 브랜치에서 카드 전용 git worktree를 만든다. 서브에이전트의 파일 도구와 코드 스킬 cwd는 그 worktree로 고정한다.
-- 동시 실행 카드 수(WIP)는 사용자 설정이다. 기기 사양에 따라 다르다. 상한은 `Semaphore`로 둔다. `human_decision`·재시도 대기처럼 기다리는 카드는 슬롯을 반환한다.
-- worktree는 카드가 `done`이 되거나 취소되면 정리한다. `blocked`·`human_decision` 카드의 worktree는 Goal이 살아 있는 동안 보존한다. `done` 카드에 커밋하지 않은 변경이 남아 있으면 카드 브랜치에 스냅샷 커밋하고 브랜치를 남긴다.
+- 동시 실행 카드 수(WIP)는 사용자 설정이다. 기기 사양에 따라 다르다. 상한은 `Semaphore`로 둔다. `developer_decision`·재시도 대기처럼 기다리는 카드는 슬롯을 반환한다.
+- worktree는 카드가 `done`이 되거나 취소되면 정리한다. `blocked`·`developer_decision` 카드의 worktree는 Goal이 살아 있는 동안 보존한다. `done` 카드에 커밋하지 않은 변경이 남아 있으면 카드 브랜치에 스냅샷 커밋하고 브랜치를 남긴다.
 - worktree 정리(2026-10-29): Goal이 끝나면(Plan을 닫거나 새 Goal로 넘어감) `CardWorkspaceJanitor`가 남은 카드 worktree마다 스냅샷 커밋 뒤 폴더를 지우고 카드 브랜치를 남긴다. 그때 attempt가 쥔 worktree는 그 delivery가 끝날 때 정리한다. 대화를 지워 멈춘 Goal은 디스크를 그대로 둔다. `ctx/*` 브랜치는 지우지 않는다.
 - 시작 sweep: owner가 시작할 때 card queue와 보드보다 먼저 worktree 위치를 훑는다. goalInstanceId가 이 DB에 있는 폴더만 판정하고, 끝난 Goal의 폴더, 실행 중인 보드에서 끝났거나 Plan에서 빠진 카드의 폴더, 폴더가 없는 git worktree 등록을 찾는다. 찾은 것은 경고 로그와 span 숫자로 남기고 정리한다(`delete`). 판정이 틀리면 상수를 기록만 하는 `report`로 되돌린다.
 - worktree 위치(확정): `~/.context-generactive-agent-worktrees/<goalInstanceId>/<cardId>`. storage root(`~/.context-generactive-agent`)는 `files/paths.ts`의 credential directory라 그 아래에 두지 않는다. 보호 경계에 예외를 만들지 않는다.
@@ -90,11 +90,11 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
 3. verify를 통과한 카드는 Goal 브랜치에 하나씩 통합한다. 통합은 owner에서 직렬로 한다.
    - 그사이 다른 카드가 Goal 브랜치를 앞으로 옮겼으면, 먼저 Goal 브랜치를 카드 브랜치에 merge하고 카드의 Evidence를 다시 확인한다.
    - 그다음 카드 하나를 squash commit 하나로 Goal 브랜치에 올린다. 카드와 commit이 1:1이라 되돌리기 쉽다.
-   - 충돌한 merge는 카드 worktree에 남기고, 같은 카드의 다음 시도가 충돌을 푼다. owner가 그 결과를 merge commit으로 커밋하고 다시 verify한다. 연달아 3번 풀었는데 또 충돌하면 `human_decision`으로 보낸다(2026-11-11, decisions.md "카드가 Goal 브랜치와 충돌하면 그 카드가 자기 worktree에서 merge를 푼다").
+   - 충돌한 merge는 카드 worktree에 남기고, 같은 카드의 다음 시도가 충돌을 푼다. owner가 그 결과를 merge commit으로 커밋하고 다시 verify한다. 연달아 3번 풀었는데 또 충돌하면 `developer_decision`으로 보낸다(2026-11-11, decisions.md "카드가 Goal 브랜치와 충돌하면 그 카드가 자기 worktree에서 merge를 푼다").
 4. 카드가 모두 `done`이고 검증자가 Goal outcome을 모두 met으로 판정하면 Goal 브랜치에서 Goal 수준 통합 검증을 한다. 남은 outcome이 있으면 merge하지 않고 계획자가 카드를 더한다. merge가 일을 넘기면(merge됨, 수동 merge, PR 생성) Goal과 Plan이 함께 완료된다. worktree가 없는 Goal은 outcome이 모두 met일 때 바로 완료된다(2026-11-09, decisions.md "outcome 장부와 이어 쓰는 Plan").
-5. 통합 검증을 통과하면 Goal을 시작한 사용자 브랜치에 자동으로 merge한다(확정 2026-10-18). 예외: 대상이 보호 브랜치(프로젝트 설정, 기본 `main`·`staging`)면 자동 merge하지 않고 `human_decision`에서 PR 생성이나 수동 merge를 고른다.
+5. 통합 검증을 통과하면 Goal을 시작한 사용자 브랜치에 자동으로 merge한다(확정 2026-10-18). 예외: 대상이 보호 브랜치(프로젝트 설정, 기본 `main`·`staging`)면 자동 merge하지 않고 `developer_decision`에서 PR 생성이나 수동 merge를 고른다.
    - 같은 대상 브랜치로 가는 merge는 owner가 대상 브랜치별로 하나씩 처리한다(merge queue). 대상 브랜치는 저장소 기준으로 가린다. 주 checkout에서 시작한 Goal과 worktree에서 시작한 Goal이 같은 브랜치로 가면 같은 줄에 선다.
-   - 사용자 브랜치가 그사이 앞으로 갔으면 Goal 브랜치에 먼저 merge하고 통합 검증을 다시 한다. 충돌은 해결 에이전트가 Goal 단위 checkout에서 먼저 풀고, owner가 merge commit으로 Goal 브랜치에 올린 뒤 검증한다. 3번 안에 풀지 못하면 `human_decision`으로 보낸다(2026-11-13, decisions.md "Goal 브랜치가 사용자 브랜치와 충돌하면 에이전트가 먼저 푼다").
+   - 사용자 브랜치가 그사이 앞으로 갔으면 Goal 브랜치에 먼저 merge하고 통합 검증을 다시 한다. 충돌은 해결 에이전트가 Goal 단위 checkout에서 먼저 풀고, owner가 merge commit으로 Goal 브랜치에 올린 뒤 검증한다. 3번 안에 풀지 못하면 `developer_decision`으로 보낸다(2026-11-13, decisions.md "Goal 브랜치가 사용자 브랜치와 충돌하면 에이전트가 먼저 푼다").
    - 대상 브랜치가 사용자 작업 트리에 checkout되어 있고 커밋하지 않은 변경이 있으면 merge하지 않고 기다린다. 사용자 작업 파일을 덮어쓰지 않는다.
 6. Goal에 자기 작업이 생기기 전에는 대상 브랜치를 프로젝트에 지금 checkout된 브랜치로 바꿀 수 있다. Goal 브랜치는 그 브랜치의 HEAD에서 다시 시작한다. 카드 브랜치가 하나라도 있거나, Goal 브랜치에 두 브랜치 어디에도 없는 커밋이 있거나, merge가 시작됐으면 바꾸지 않는다(2026-11-09, decisions.md "보드 대상 브랜치는 Goal에 작업이 생기기 전까지 바꿀 수 있다").
 
@@ -104,10 +104,10 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
 
 - **재전달은 replay가 아니라 이어가기다.** 재전달된 카드는 같은 worktree와 이전 transcript를 보고 새 attempt로 남은 일을 한다. 이미 쓴 파일은 worktree에 남아 있어 다시 쓰지 않는다. 기존 continuation run 예외(2026-10-13)와 같은 근거다.
   - 시도가 실패하거나 검증자가 반려하면 다음 시도는 같은 worktree에서 새 대화로 시작한다(generation+1). 바깥 원인으로 끊긴 run만 같은 대화에서 이어 간다(decisions.md "반려되거나 실패한 카드는 새 대화에서 다시 시작한다", 2026-12-06).
-- **fence는 그대로 둔다.** 이전 attempt에 `pending`·`uncertain` 도구가 있거나, 결과 기록이 없는 쓰기 도구가 있으면 자동으로 이어가지 않고 `human_decision`으로 보낸다. worktree 밖 부작용(push, 외부 API, Discord)은 계속 owner ledger receipt로만 판정한다.
+- **fence는 그대로 둔다.** 이전 attempt에 `pending`·`uncertain` 도구가 있거나, 결과 기록이 없는 쓰기 도구가 있으면 자동으로 이어가지 않고 `developer_decision`으로 보낸다. worktree 밖 부작용(push, 외부 API, Discord)은 계속 owner ledger receipt로만 판정한다.
 - **멱등 키** = `goalId:cardId:attemptNo`. attemptNo는 owner가 저장된 값에서 정한다.
 - **dead-letter.** 큐가 item을 dead-letter하면(읽지 못하는 payload. 계획 059 전에는 전달 3회 소진도) 카드를 `blocked`로 표시하고 이유를 남긴다. 보드에서 사용자나 오케스트레이터가 다시 큐에 넣을 수 있다. dead-letter된 item의 `DurableDeferred`는 자동으로 풀리지 않으므로, 이 경로가 없으면 Goal이 영구 정지한다.
-- **저장소.** 프로젝트 소유 `PersistedQueue` store와 칸반 저장소(카드 시도·Goal 스케줄·보드 변경 요청·`human_decision` 닫힘 기록·보드 조회)는 owner Database layer가 제공하는 공유 `SqlClient`(같은 `DatabaseSync` 위, 연결 lease 공유)를 쓴다. 저장소마다 SqlClient를 따로 만들지 않고, 별도 DB도 두지 않는다. 여러 문장을 묶는 쓰기는 `withTransaction` 하나로 처리하고, 원시 `DatabaseSync`나 동기 `atomic`은 쓰지 않는다.
+- **저장소.** 프로젝트 소유 `PersistedQueue` store와 칸반 저장소(카드 시도·Goal 스케줄·보드 변경 요청·`developer_decision` 닫힘 기록·보드 조회)는 owner Database layer가 제공하는 공유 `SqlClient`(같은 `DatabaseSync` 위, 연결 lease 공유)를 쓴다. 저장소마다 SqlClient를 따로 만들지 않고, 별도 DB도 두지 않는다. 여러 문장을 묶는 쓰기는 `withTransaction` 하나로 처리하고, 원시 `DatabaseSync`나 동기 `atomic`은 쓰지 않는다.
 - 오래 끝난 item 정리에는 `PersistedQueue.layerCleanup`을 쓴다. 이 레이어는 owner 하나에서만 돈다.
 
 ## 식별자와 Goal 변경 (확정 2026-10-18)
@@ -120,7 +120,7 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
 ```text
 GoalChanged(v3 → v4)
 → 시작 전 카드 배정만 잠시 보류(실행 중 카드는 계속 진행)
-→ 오케스트레이터 영향 분류 턴: Goal 차이를 카드의 Outcome·Boundaries·파일과 대조
+→ 오케스트레이터 영향 분류 run: Goal 차이를 카드의 Outcome·Boundaries·파일과 대조
 → 카드별 판정을 보드에 반영(Orchestrator 작성자), 사용자는 어떤 판정이든 뒤집을 수 있다(User 작성자)
 → 배정 보류 해제
 ```
@@ -135,7 +135,7 @@ GoalChanged(v3 → v4)
 | `Amend`         | 실행 중이면 변경 내용을 그 attempt에 전달(`UserChangeRequest`와 같은 경로). 시작 전이면 카드 내용만 수정 |
 | `Stop`          | attempt를 중단한다. worktree는 남겨 되돌릴 수 있다                                                       |
 | `Replace`       | 중단하고 새 카드로 대체한다. 기존 worktree는 새 카드의 참고 자료다                                       |
-| `NeedsDecision` | `human_decision`으로 보낸다                                                                              |
+| `NeedsDecision` | `developer_decision`으로 보낸다                                                                          |
 
 - 판정은 사용자 승인 없이 바로 적용한다. `Stop`·`Replace`도 worktree를 남기므로 되돌릴 수 있다.
 - 이 규칙은 칸반 모드에서 "실행 중 명시적 Goal 변경 동기화 (2026-10-06)"의 "즉시 Plan으로 돌아간다"를 대신한다. 칸반이 아닌 Goal 실행은 기존 규칙을 따른다.
@@ -144,12 +144,12 @@ GoalChanged(v3 → v4)
 
 ```text
 보드 로드 → Ready 선택(dependsOn·WIP·파일 겹침 힌트) → DurableQueue.process(card)
-→ 결과 수집 → verify(Evidence) → merge | human_decision | 재계획(분할·병합·취소)
+→ 결과 수집 → verify(Evidence) → merge | developer_decision | 재계획(분할·병합·취소)
 → UserChangeRequest 처리 → 반복. 카드가 모두 done이고 outcome이 모두 met이면 Goal 수준 통합 검증
 ```
 
-- 반복 실패는 재시도 → 긴 backoff → 재계획 → `human_decision` 순서로 승격한다.
-- `human_decision`과 사용자 수정 요청은 `DurableDeferred`로 기다린다. 앱을 재시작해도 이어진다.
+- 반복 실패는 재시도 → 긴 backoff → 재계획 → `developer_decision` 순서로 승격한다.
+- `developer_decision`과 사용자 수정 요청은 `DurableDeferred`로 기다린다. 앱을 재시작해도 이어진다.
 
 ## 프로젝트 스케줄러 (확정 2026-10-18)
 
@@ -159,8 +159,8 @@ Goal 오케스트레이터만으로는 여러 Goal을 끝까지 자동으로 돌
 - **Goal 간 `dependsOn`:** 다른 Goal의 merge를 기다리는 Goal은 실행 슬롯을 잡지 않는다. 선행 Goal이 대상 브랜치에 merge되면 자동으로 이어 간다.
 - **merge queue:** 대상 브랜치별로 하나씩 처리한다(브랜치 흐름 5).
 - **upstream 변경 신호:** Goal 하나가 대상 브랜치에 merge되면, 같은 대상을 가진 진행 중 Goal에 알린다. 그 Goal은 Goal 브랜치에 대상 브랜치를 merge하고, 영향받는 카드만 다시 verify한다(Goal 변경과 같은 카드별 판정을 쓴다).
-- **파일 겹침:** 카드의 예상 파일이 다른 Goal의 진행 중 카드와 겹치면 두 Goal 오케스트레이터에 알린다. 순서를 정하지 못하면 `human_decision`으로 보낸다.
-- **통합 inbox:** 모든 Goal의 `human_decision`을 한곳에 모은다. 사람만 풀 수 있는 것만 올라온다.
+- **파일 겹침:** 카드의 예상 파일이 다른 Goal의 진행 중 카드와 겹치면 두 Goal 오케스트레이터에 알린다. 순서를 정하지 못하면 `developer_decision`으로 보낸다.
+- **통합 inbox:** 모든 Goal의 `developer_decision`을 한곳에 모은다. 사람만 풀 수 있는 것만 올라온다.
 
 ## 슬라이스 (Orca worker별 worktree)
 
@@ -171,7 +171,7 @@ Goal 오케스트레이터만으로는 여러 Goal을 끝까지 자동으로 돌
 | A   | 카드 상태·계약 필드·`BoardAuthor` 기록, 마이그레이션, 수정 가능한 보드 API·UI                                | —       | `workflow/card.ts`, `workflow/board.ts`, `workflow/board-edit.ts`, `workflow/workflow.ts`, `db/migrations.ts`, 앱 `routes/api/sessions.$session.board.tsx`, `entry/chat/board-panel.tsx`                                                 |
 | B   | 카드 worktree 실행기(생성·정리·도구 루트 고정), PersistedQueue store 어댑터, 동시 실행 설정                  | —       | `kanban/worktree.ts`(계약), `kanban/git-worktrees.ts`(git 구현), `kanban/persisted-queue-store.ts`, `kanban/card-queue.ts`, `config/kanban-settings.ts`, `tools/outside.ts`, `files/paths.ts`                                            |
 | C   | Goal 오케스트레이터 루프, DurableQueue 배정, verify·squash 통합, 재계획·영향 분류 도구, `UserChangeRequest`  | A, B    | `kanban/orchestrator.ts`, `kanban/card-attempts.ts`, `kanban/board-actions.ts`, `kanban/board-ops.ts`, `kanban/tools.ts`, `kanban/card-agent.ts`, `kanban/subagent-card-agent.ts`, `agent/chat.ts`                                       |
-| D   | `human_decision` DurableDeferred 대기·재개, 보드 응답, 통합 inbox                                            | A       | `kanban/human-decision.ts`, 앱 `routes/api/sessions.$session.decisions.*.tsx`, `routes/api/projects.$project.decisions.tsx`, `entry/chat/decision-prompt.tsx`, `entry/navigation/decision-inbox.tsx`                                     |
+| D   | `developer_decision` DurableDeferred 대기·재개, 보드 응답, 통합 inbox                                        | A       | `kanban/developer-decision.ts`, 앱 `routes/api/sessions.$session.decisions.*.tsx`, `routes/api/projects.$project.decisions.tsx`, `entry/chat/decision-prompt.tsx`, `entry/navigation/decision-inbox.tsx`                                 |
 | F   | 프로젝트 스케줄러: round-robin offer, Goal 간 `dependsOn`, merge queue·보호 브랜치, upstream 신호, 파일 겹침 | C, D    | `kanban/scheduler.ts`, `kanban/goal-schedules.ts`, `kanban/merge-queue.ts`, 앱 `routes/api/settings.kanban.tsx`, `routes/api/projects.$project.kanban.tsx`, `routes/api/sessions.$session.kanban.tsx`, `entry/settings/pages/kanban.tsx` |
 | E   | 전체 흐름 검증(재전달·재시작·충돌·dead-letter requeue·다중 Goal), decisions.md 기록                          | C, D, F | `kanban/kanban-flow.test.ts`, 기존 슬라이스 테스트(아래 표)                                                                                                                                                                              |
 | G   | 전체 폭 칸반 보드 UI(dnd-kit, 키보드·스크린 리더), 보드 의도(`BoardIntent`)와 카드 보류                      | A, C, F | `workflow/board-edit.ts`, `workflow/plan-schedule.ts`, `kanban/board-actions.ts`, 앱 `entry/chat/board/*`, `entry/chat/board-panel.tsx`                                                                                                  |
@@ -184,7 +184,7 @@ Goal 오케스트레이터만으로는 여러 Goal을 끝까지 자동으로 돌
 | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
 | Goal 하나: 의존 포함 카드 3개 병렬 → verify → 카드당 squash commit 1개 → Goal 검증 → 자동 merge | `kanban-flow.test.ts` "runs a Goal's cards in parallel…"                                                                                                        | 통과         |
 | ack 전 crash 재전달: 같은 worktree에서 이어가기, 다시 쓰지 않음, uncertain run은 판단 요청      | `kanban-flow.test.ts` "after a crash before the result was recorded…", `card-queue.test.ts`                                                                     | 통과         |
-| 재시작 뒤 대기 복원: human_decision, merge queue(보호 브랜치 판단), Goal 간 dependsOn           | `kanban-flow.test.ts` "keeps waits for a person, a protected merge and another Goal…", `human-decision.test.ts` restart                                         | 통과         |
+| 재시작 뒤 대기 복원: developer_decision, merge queue(보호 브랜치 판단), Goal 간 dependsOn       | `kanban-flow.test.ts` "keeps waits for a person, a protected merge and another Goal…", `developer-decision.test.ts` restart                                     | 통과         |
 | 재시작 뒤 큐 item: 처리 중 item 재전달, 시작 전 attempt의 메모 유지                             | `persisted-queue-store.test.ts`, `kanban-flow.test.ts` "keeps a card's notes when the owner died…"                                                              | 수정 후 통과 |
 | 충돌 → 해결 카드 → 재충돌 판단 요청 → 응답 후 진행                                              | `orchestrator.test.ts` "replaces a conflicting card with a resolution card…"                                                                                    | 통과         |
 | dead-letter: dead-letter된 item → blocked → 보드 requeue → 재실행                               | `persisted-queue-store.test.ts` "dead-letters a card…", `orchestrator.test.ts` "blocks a card whose item was dead-lettered…"                                    | 통과         |

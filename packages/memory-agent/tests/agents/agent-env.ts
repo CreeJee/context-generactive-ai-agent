@@ -18,7 +18,7 @@ import { Sessions } from "../../src/sessions/sessions.ts";
 import { card, goalInput } from "../../src/testing/kanban.ts";
 import type { ScriptedInvocation } from "../../src/testing/scripted-model.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
-import { runTurn, streamedText } from "../support/chat-client.ts";
+import { sendStatement, streamedText } from "../support/chat-client.ts";
 import { defaultTestResponder, joinedNotice } from "../support/provider.ts";
 import { sqlGet } from "../support/sql.ts";
 import { TestEnv } from "../support/test-env.ts";
@@ -123,7 +123,7 @@ export const idleKanbanBoard = (board: {
  */
 export const send = Effect.fnUntraced(function* (sessionId: string, text: string) {
   const runId = `${sessionId}:${(yield* Random.nextInt).toString(36)}`;
-  return streamedText(yield* runTurn(sessionId, runId, text));
+  return streamedText(yield* sendStatement(sessionId, runId, text));
 });
 
 const Busy = Schema.Struct({ busy: Schema.Finite });
@@ -134,7 +134,7 @@ const Busy = Schema.Struct({ busy: Schema.Finite });
  * that told it ended, and a run ends after its record says so, so both the record and the agent's
  * own view of the live run decide when the next message can be sent.
  */
-export const settled = (sessionId: string) =>
+export const delegatedWorkEnded = (sessionId: string) =>
   until(
     Effect.zipWith(
       Effect.flatMap(
@@ -154,13 +154,13 @@ export const settled = (sessionId: string) =>
       current(Effect.flatMap(AgentChat, (agent) => agent.status(sessionId))),
       ({ busy }, { running }) => busy === 0 && running === null,
     ),
-    "delegated work to settle",
+    "delegated work to end",
   );
 
 /** Post a message that delegates work, then read the answer of the follow-up that ended it. */
 export const delegate = Effect.fnUntraced(function* (sessionId: string, text: string) {
   yield* send(sessionId, text);
-  yield* settled(sessionId);
+  yield* delegatedWorkEnded(sessionId);
   const messages = yield* current(Effect.flatMap(RunStore, (store) => store.thread(sessionId)));
   const last = messages.findLast((message) => message.role === "assistant");
   return last === undefined ? "" : messageText(last);
@@ -171,7 +171,7 @@ interface Delayed {
   readonly gate: Deferred.Deferred<void>;
 }
 
-/** Delayed model turns waiting for the running test; tests in a file run one at a time. */
+/** Delayed model responses waiting for the running test; tests in a file run one at a time. */
 const delayed: Delayed[] = [];
 
 const releaseWhere = Effect.fnUntraced(function* (matches: (entry: Delayed) => boolean) {
@@ -182,11 +182,11 @@ const releaseWhere = Effect.fnUntraced(function* (matches: (entry: Delayed) => b
   });
 });
 
-/** The default model, except that a turn it would delay waits for the test instead of a timer. */
-export const heldDefaultTurn = Effect.fnUntraced(function* (invocation: ScriptedInvocation) {
-  const turn = yield* sdk(() => defaultTestResponder(invocation));
-  if (turn.delayMs === undefined) return turn;
-  const { delayMs: _delayMs, ...ready } = turn;
+/** The default model, except that a response it would delay waits for the test, not a timer. */
+export const heldDefaultResponse = Effect.fnUntraced(function* (invocation: ScriptedInvocation) {
+  const response = yield* sdk(() => defaultTestResponder(invocation));
+  if (response.delayMs === undefined) return response;
+  const { delayMs: _delayMs, ...ready } = response;
   const gate = yield* Deferred.make<void>();
   const user = invocation.history.findLast(
     (message) => message.role === "user" && !joinedNotice(message),
@@ -196,20 +196,20 @@ export const heldDefaultTurn = Effect.fnUntraced(function* (invocation: Scripted
 });
 
 /**
- * The test's view of held model turns. `waitFor` observes that turns whose user text contains
- * `text` have started; `release` lets them finish. Ending the test lets every held turn go.
+ * The test's view of held model responses. `waitFor` observes that responses whose user text
+ * contains `text` have started; `release` lets them finish. Ending the test lets every one go.
  */
-export const heldTurns = Effect.acquireRelease(
+export const heldResponses = Effect.acquireRelease(
   Effect.succeed({
     waitFor: (text: string, count = 1) =>
       until(
         () => Arr.countBy(delayed, (entry) => entry.user.includes(text)) >= count,
-        `${count} held turn(s) for ${text}`,
+        `${count} held response(s) for ${text}`,
       ),
     release: (text: string, count = 1) =>
       until(
         () => Arr.countBy(delayed, (entry) => entry.user.includes(text)) >= count,
-        `${count} held turn(s) for ${text}`,
+        `${count} held response(s) for ${text}`,
       ).pipe(Effect.andThen(releaseWhere((entry) => entry.user.includes(text)))),
   }),
   () => releaseWhere(() => true),

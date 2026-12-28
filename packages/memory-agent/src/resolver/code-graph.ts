@@ -3,7 +3,7 @@ import type { Declaration, ModuleExportName, Program } from "oxc-parser";
 import { CodeParserUnavailable } from "../code/written-strings.ts";
 import { goalBranchName } from "../kanban/worktree.ts";
 import { requireRuntime } from "../runtime/resources.ts";
-import { runProcess } from "../runtime/run-process.ts";
+import { nulSeparated, runProcess } from "../runtime/run-process.ts";
 import { posix } from "../runtime/synchronous-path.ts";
 import type { CodeGraph, CodeModule, ExportSymbol } from "./contracts.ts";
 
@@ -199,7 +199,7 @@ const git = (projectRoot: string, args: ReadonlyArray<string>) =>
   }).pipe(Effect.map(({ stdout }) => stdout));
 
 /** The commit to read: the Goal HEAD when the Goal branch exists, else the project's HEAD. */
-export const codeGraphCommit = Effect.fn("CodeGraph.commit")(function* (
+const codeGraphCommit = Effect.fn("CodeGraph.commit")(function* (
   projectRoot: string,
   goalInstanceId: Option.Option<string>,
 ) {
@@ -249,7 +249,7 @@ export const readCodeGraph = Effect.fn("CodeGraph.read")(function* (
     "--name-only",
     commit,
   ]).pipe(Effect.mapError(() => CodeGraphReadFailed.make({ step: "list" })));
-  const all = listed.split("\0").filter((file) => file.length > 0);
+  const all = nulSeparated(listed);
   const show = (file: string) =>
     git(projectRoot, ["show", `${commit}:${file}`]).pipe(
       Effect.mapError(() => CodeGraphReadFailed.make({ step: "show" })),

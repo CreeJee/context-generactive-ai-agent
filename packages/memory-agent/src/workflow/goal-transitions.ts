@@ -72,7 +72,7 @@ export const standingOf = (state: WorkflowState): Standing => ({
 
 /**
  * Where a session's Goal stands, read from its Goal and Plan. The phase rides along: a screen the
- * user opened, or the progress position `reconciledPhase` corrects before a turn.
+ * user opened, or the progress position `reconciledPhase` corrects before a run.
  */
 export type GoalState = Data.TaggedEnum<{
   /** No Goal. A Plan written before any Goal waits for one. */

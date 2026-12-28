@@ -205,8 +205,8 @@ const installConsole = (vm: QuickJSContext, logs: LogBook) => {
   console.dispose();
 };
 
-/** Settles a call in the program: with its result's JSON text, or with the error it throws. */
-const settleCall = (vm: QuickJSContext, pending: QuickJSDeferredPromise, reply: CallReply) =>
+/** Answers a call in the program: with its result's JSON text, or with the error it throws. */
+const answerCall = (vm: QuickJSContext, pending: QuickJSDeferredPromise, reply: CallReply) =>
   CallReply.match(reply, {
     Returned: ({ value }) =>
       Option.match(Option.fromUndefinedOr(value), {
@@ -225,7 +225,7 @@ const settleCall = (vm: QuickJSContext, pending: QuickJSDeferredPromise, reply: 
   });
 
 /** An evaluation's result as a Result: the value, or what was thrown. */
-const settledOf = (result: DisposableResult<QuickJSHandle, QuickJSHandle>) =>
+const evaluationResult = (result: DisposableResult<QuickJSHandle, QuickJSHandle>) =>
   result.error === undefined ? Result.succeed(result.value) : Result.fail(result.error);
 
 /** The program returned: its wrapper hands back JSON text, or nothing for `undefined`. */
@@ -286,12 +286,12 @@ const handlers = CodeRpcs.toLayer(
         const runPromise = Effect.runPromiseWith(yield* Effect.context());
         const call = vm.newFunction("__call", (name: QuickJSHandle, args: QuickJSHandle) => {
           const pending = vm.newPromise();
-          // Promise boundary for QuickJS: the guest awaits a promise the host settles.
+          // Promise boundary for QuickJS: the guest awaits a promise the host answers.
           void runPromise(
             callOut(queue, vm.getString(name), vm.getString(args)).pipe(
               Effect.flatMap((reply) =>
                 Effect.sync(() => {
-                  settleCall(vm, pending, reply);
+                  answerCall(vm, pending, reply);
                   pump();
                 }).pipe(Effect.when(Effect.map(Ref.get(ended), (over) => !over))),
               ),
@@ -304,24 +304,24 @@ const handlers = CodeRpcs.toLayer(
 
         const awaitProgram = (promise: QuickJSHandle) =>
           Effect.gen(function* () {
-            const settled = vm.resolvePromise(promise);
+            const programResult = vm.resolvePromise(promise);
             pump();
             const remaining = deadline - (yield* Clock.currentTimeMillis);
-            const done = yield* nativePromise(() => settled).pipe(
-              // QuickJS settles this promise with the program's result; it never rejects.
+            const done = yield* nativePromise(() => programResult).pipe(
+              // QuickJS resolves this promise with the program's result; it never rejects.
               Effect.orDie,
               Effect.timeoutOption(Duration.millis(Math.max(0, remaining))),
             );
             return Option.match(done, {
               onNone: () => Outcome.cases.TimedOut.make(logs.read()),
               onSome: (result) =>
-                Result.match(settledOf(result), {
+                Result.match(evaluationResult(result), {
                   onSuccess: (value) => returnedOutcome(vm, value, logs),
                   onFailure: (error) => threwOutcome(vm, error, logs),
                 }),
             });
           }).pipe(Effect.ensuring(Ref.set(ended, true)));
-        return yield* Result.match(settledOf(vm.evalCode(script, programFile)), {
+        return yield* Result.match(evaluationResult(vm.evalCode(script, programFile)), {
           onSuccess: awaitProgram,
           onFailure: (error) => Effect.succeed(threwOutcome(vm, error, logs)),
         });

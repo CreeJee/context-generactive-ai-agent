@@ -161,7 +161,7 @@ const make = Effect.gen(function* () {
     );
 
   /** Writes one outcome inside the caller's transaction. */
-  const settle = NodeOutcome.$match({
+  const writeOutcome = NodeOutcome.$match({
     indexed: (outcome) =>
       sql`INSERT INTO node_vectors VALUES (${outcome.seq}, ${embedder.identity})`,
     // The deletion trigger preserves removal IDs even if a purge already cascaded these rows.
@@ -243,7 +243,8 @@ const make = Effect.gen(function* () {
               .withTransaction(
                 Effect.forEach(
                   acceptedNodes,
-                  (node) => outcomeOf(node, segmentation, idsOf(node)).pipe(Effect.tap(settle)),
+                  (node) =>
+                    outcomeOf(node, segmentation, idsOf(node)).pipe(Effect.tap(writeOutcome)),
                   { concurrency: 1 },
                 ),
               )

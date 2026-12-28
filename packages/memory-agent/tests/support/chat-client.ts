@@ -27,7 +27,7 @@ import {
 import { AgUiEvent } from "../../src/loop/chunks.ts";
 import { optionalProperty } from "../../src/optional-property.ts";
 import { chatApi } from "./chat-api.ts";
-import type { ScriptedResponder, ScriptedTurn } from "../../src/testing/scripted-model.ts";
+import type { ScriptedResponder, ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { defaultTestResponder } from "./provider.ts";
 
 /**
@@ -48,12 +48,12 @@ export const sessionScopedResponder: ScriptedResponder = (invocation) => {
       ? { ...message, toolCallId: message.toolCallId.slice(0, -suffix.length) }
       : message,
   );
-  const turn: ScriptedTurn = defaultTestResponder({ ...invocation, history });
-  return turn.toolCalls === undefined
-    ? turn
+  const response: ScriptedResponse = defaultTestResponder({ ...invocation, history });
+  return response.toolCalls === undefined
+    ? response
     : {
-        ...turn,
-        toolCalls: turn.toolCalls.map((call) => ({
+        ...response,
+        toolCalls: response.toolCalls.map((call) => ({
           ...call,
           id: scopedCallId(call.id, sessionId),
         })),
@@ -105,7 +105,7 @@ export const openPage = Effect.fnUntraced(function* (session: string) {
     /** Every assistant message's text, in order. */
     answer: () => texts("assistant").join(""),
     pending: (): ReadonlyArray<PendingApproval> => MutableRef.get(view).interrupts?.pending ?? [],
-    /** Sends a user turn and reads its run to the end. A refused turn leaves the conversation. */
+    /** Sends a user statement and reads its run to the end. A refused one leaves the conversation. */
     send: Effect.fnUntraced(function* (
       content: UserContent,
       forwardedProps?: RunInput["forwardedProps"],
@@ -161,8 +161,8 @@ export type ChatPage = Effect.Success<ReturnType<typeof openPage>>;
 export const eventsOf = <E>(events: Stream.Stream<RunEvent, E>) =>
   Effect.map(Stream.runCollect(events), (all) => all.map(({ data }) => data));
 
-/** Sends one user turn on the chat API, as the page does, and collects its run's events. */
-export const runTurn = Effect.fnUntraced(function* (
+/** Sends one user statement on the chat API, as the page does, and collects its run's events. */
+export const sendStatement = Effect.fnUntraced(function* (
   session: string,
   runId: string,
   content: UserContent,

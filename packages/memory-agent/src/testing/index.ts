@@ -3,9 +3,9 @@ export { inMemoryVectorIndexLayer } from "./in-memory-vector-index.ts";
 export {
   defaultTestResponder,
   providerInvocation,
+  responseGate,
   selectTestModel,
   testProvider,
-  turnGate,
   type TestProvider,
   type TestProviderOptions,
 } from "./provider.ts";
@@ -14,8 +14,8 @@ export {
   scriptedModel,
   type ScriptedInvocation,
   type ScriptedResponder,
+  type ScriptedResponse,
   type ScriptedToolCall,
-  type ScriptedTurn,
 } from "./scripted-model.ts";
 export {
   OpenSqlClient,

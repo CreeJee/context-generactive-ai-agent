@@ -21,7 +21,7 @@ import {
 import type { ModelHandoffFailed } from "./model-handoff.ts";
 import type { CompactionStage, CompactResult } from "./run-state.ts";
 import { sessionSummarizer } from "./session-summary.ts";
-import { TurnSummaries } from "./turn-summaries.ts";
+import { StatementSummaries } from "./statement-summaries.ts";
 
 /**
  * What decides which part of a conversation its model is sent (docs/decisions.md "컨텍스트 엔진을
@@ -85,7 +85,7 @@ export interface ContextEngine {
 
 const make = Effect.gen(function* () {
   const config = yield* GlobalConfig;
-  const summaries = yield* TurnSummaries;
+  const summaries = yield* StatementSummaries;
   const active = yield* ActiveProvider;
   const usageLedger = yield* ApiUsage;
   const crypto = yield* SecureRandom.SecureRandom;

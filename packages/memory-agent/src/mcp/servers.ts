@@ -200,7 +200,7 @@ const connectTimeoutMs = 20_000;
 
 /**
  * How long runs leave a server alone after `failures` failed starts in a row: 30 seconds, doubled
- * for each failure after the first, at most 10 minutes. A failed start could cost every turn up to
+ * for each failure after the first, at most 10 minutes. A failed start could cost every run up to
  * the connect limit. Settings start it again at once.
  */
 export const failedServerWaitMs = (failures: number) =>
@@ -1142,10 +1142,10 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.catch(() => Effect.succeedNone));
 
   /** What a finished login leaves: the server connected with it, nothing, or why it failed. */
-  const settleLogin = (project: Project, server: ConfiguredServer, attempt: McpLoginAttempt) => {
+  const finishLogin = (project: Project, server: ConfiguredServer, attempt: McpLoginAttempt) => {
     const slot = slotOf(project, server);
     /** Only while this attempt is still the one shown; a logout or a later login replaced it. */
-    const settled = (next: Option.Option<LoginState>) =>
+    const recordLoginState = (next: Option.Option<LoginState>) =>
       Ref.update(logins, (current) =>
         Option.exists(
           HashMap.get(current, slot),
@@ -1161,15 +1161,15 @@ const make = Effect.gen(function* () {
       attempt.outcome,
       McpLoginOutcome.$match({
         succeeded: () =>
-          settled(Option.none()).pipe(
+          recordLoginState(Option.none()).pipe(
             Effect.andThen(closeWhere(usesLogin(project, server))),
             Effect.andThen(discover(startOf(project, server), "now")),
             Effect.asVoid,
           ),
-        cancelled: () => settled(Option.none()),
+        cancelled: () => recordLoginState(Option.none()),
         failed: ({ failure }) =>
           Effect.flatMap(redactor.hideDetail(failure), (hidden) =>
-            settled(Option.some(LoginState.failed({ failure: hidden }))),
+            recordLoginState(Option.some(LoginState.failed({ failure: hidden }))),
           ),
       }),
     );
@@ -1204,7 +1204,7 @@ const make = Effect.gen(function* () {
                       HashMap.set<SecretName, LoginState>(slot, LoginState.pending({ attempt })),
                     ).pipe(
                       Effect.andThen(
-                        Effect.forkIn(settleLogin(project, server, attempt), serviceScope),
+                        Effect.forkIn(finishLogin(project, server, attempt), serviceScope),
                       ),
                     ),
                 }),

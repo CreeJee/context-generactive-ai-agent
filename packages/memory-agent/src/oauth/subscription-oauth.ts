@@ -1,5 +1,4 @@
 export {
-  createKeychainCredentialStore,
   OAuthHarnessError,
   OAuthKeychain,
   createSubscriptionOAuthClient,

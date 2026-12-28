@@ -3,7 +3,7 @@ import type {
   BoardEditRefused,
   CardWorktreeFailed,
   GoalScheduleRefused,
-  HumanDecisionRefused,
+  DeveloperDecisionRefused,
   KanbanActionRefused,
   KanbanStartRefused,
   PersistedQueueItemsFailed,
@@ -26,7 +26,8 @@ export const kanbanRefusal = {
         ? ({ error: "invalid_kanban_settings" } as const)
         : { error: reason },
     ),
-  HumanDecisionRefused: ({ reason }: HumanDecisionRefused) => Effect.fail({ error: reason }),
+  DeveloperDecisionRefused: ({ reason }: DeveloperDecisionRefused) =>
+    Effect.fail({ error: reason }),
   KanbanActionRefused: ({ reason }: KanbanActionRefused) => Effect.fail({ error: reason }),
   BoardEditRefused: ({ reason }: BoardEditRefused) => Effect.fail({ error: reason }),
   KanbanStartRefused: ({ reason }: KanbanStartRefused) => Effect.fail({ error: reason }),
@@ -37,7 +38,7 @@ export const kanbanRefusal = {
   PersistedQueueItemsFailed: ({ reason }: PersistedQueueItemsFailed) =>
     Effect.fail(
       Match.valueTags(reason, {
-        // The dead letter was requeued or settled meanwhile.
+        // The dead letter was requeued or finished meanwhile.
         NotFound: () => ({ error: "queue_item_changed" }) as const,
         NotDeadLettered: () => ({ error: "queue_item_changed" }) as const,
         StorageFailed: () => ({ error: "kanban_storage_failed" }) as const,

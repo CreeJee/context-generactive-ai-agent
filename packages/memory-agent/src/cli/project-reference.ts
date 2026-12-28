@@ -19,7 +19,7 @@ export class CliFailure extends Schema.TaggedError<CliFailure, { readonly brand:
 ) {}
 
 /** What a caller that cannot resolve a project should try next. */
-export const projectHint =
+const projectHint =
   "run `projects` to list registered projects, then pass --project-id <id> or --project <root path>";
 
 /**
@@ -27,7 +27,7 @@ export const projectHint =
  * absolute against the working directory and resolved through its links. A path that does not
  * exist keeps its absolute form, which simply matches no project.
  */
-export const canonicalPath = Effect.fn("cli.canonicalPath")(function* (requested: string) {
+const canonicalPath = Effect.fn("cli.canonicalPath")(function* (requested: string) {
   const fs = yield* FileSystem.FileSystem;
   const expanded = requested.startsWith("~")
     ? path.join(os.homedir(), requested.slice(1))
@@ -37,7 +37,7 @@ export const canonicalPath = Effect.fn("cli.canonicalPath")(function* (requested
 });
 
 /** Anything that names a place rather than a project: absolute, relative, `~` or with separators. */
-export const looksLikePath = (value: string) =>
+const looksLikePath = (value: string) =>
   value === "." ||
   value === ".." ||
   value.startsWith("/") ||

@@ -8,7 +8,7 @@ export const edgeWeights = {
   // structure: derived by rule when a node is written
   calls: 0.95, // assistant -> tool_call it issued
   returns: 0.95, // tool_call -> its tool_result
-  reply: 0.9, // assistant -> user turn it answers
+  reply: 0.9, // assistant -> user statement it answers
   touches: 0.7, // nodes that refer to the same file or URL
   next: 0.6, // previous node -> next node in the same session
   cites: 0.9, // note -> a node it rests on

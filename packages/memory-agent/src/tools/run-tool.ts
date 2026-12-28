@@ -90,7 +90,7 @@ const failedCall = <E>(cause: Cause.Cause<E>): Effect.Effect<never, ToolFailed> 
 };
 
 /** A call that may fail in any way, with its result and failure as the model reads them. */
-export const preparedCall =
+const preparedCall =
   <A, E>(run: (call: ToolCall) => Effect.Effect<A, E>): PreparedCall =>
   (call) =>
     run(call).pipe(Effect.flatMap(toolOutput), Effect.catchCause(failedCall));

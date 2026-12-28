@@ -8,7 +8,7 @@ import { Subagents } from "../../src/subagents/subagents.ts";
 import { card } from "../../src/testing/kanban.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { testAgent } from "../support/test-env.ts";
-import { current, freshProject, heldDefaultTurn } from "./agent-env.ts";
+import { current, freshProject, heldDefaultResponse } from "./agent-env.ts";
 
 /** Steps asked of each run, and the tool names each was offered, keyed by its card text. */
 const steps = MutableHashMap.empty<string, ReadonlyArray<ReadonlyArray<string>>>();
@@ -23,7 +23,7 @@ const keyOf = (invocation: ScriptedInvocation) =>
 
 const responder = (invocation: ScriptedInvocation) =>
   Option.match(keyOf(invocation), {
-    onNone: () => heldDefaultTurn(invocation),
+    onNone: () => heldDefaultResponse(invocation),
     onSome: (key) => {
       const before = Option.getOrElse(MutableHashMap.get(steps, key), () => []);
       MutableHashMap.set(steps, key, [...before, invocation.toolNames]);

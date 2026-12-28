@@ -26,10 +26,11 @@ const program = Effect.gen(function* () {
     [
       run("vp", ["run", "agent#typecheck"], root),
       run("vp", ["run", "memory-agent#typecheck"], root),
+      run("tsc", ["-p", "tools/knip/tsconfig.json"], root),
       run("tsc", ["-p", "tools/profile/tsconfig.json"], root),
       run("tsc", ["-p", "lint/wording/tsconfig.json"], root),
     ],
-    { concurrency: 4 },
+    { concurrency: 5 },
   );
   const failed = Arr.findFirst(codes, (code) => code !== 0);
   yield* Option.match(failed, {

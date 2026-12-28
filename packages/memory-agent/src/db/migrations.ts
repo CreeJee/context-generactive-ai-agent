@@ -39,12 +39,68 @@ export const tanStackRowsMigration = `
   -- 저장 형식과 migration"); startup runs migrateTanStackRows with this step.
 `;
 
+export const boardRunNodesMigration = `
+  -- Kanban board child steps (card agents, verifiers, conflict resolvers) stay searchable by words
+  -- and readable as evidence, but are not embedded into long-term vector memory.
+  DROP TRIGGER nodes_immutable;
+  UPDATE nodes
+    SET detail = json_set(detail, '$.boardRun', json('true'))
+    WHERE kind = 'assistant'
+      AND json_extract(detail, '$.boardRun') IS NOT 1
+      -- A list of sessions, so nodes_session finds the rows: comparing each node with every
+      -- subagent took 50 s on a 4.5 GB database, past the time the desktop app waits for a start.
+      AND session_id IN (
+        SELECT 'subagent-' || id FROM subagents WHERE instr(parent_run_id, 'kanban:') = 1
+      );
+  CREATE TRIGGER nodes_immutable BEFORE UPDATE ON nodes
+  WHEN NOT (
+    new.seq = old.seq AND new.id = old.id
+    AND new.session_id IS old.session_id AND new.run_id IS old.run_id
+    AND new.kind = old.kind AND new.detail = old.detail AND new.created_at = old.created_at
+    AND (
+      (EXISTS (SELECT 1 FROM secret_sweep_permits WHERE node_seq = old.seq)
+        AND new.project_id = old.project_id)
+      OR (EXISTS (SELECT 1 FROM node_project_moves
+            WHERE from_project = old.project_id AND to_project = new.project_id)
+        AND new.text = old.text)
+    )
+  )
+  BEGIN SELECT RAISE(ABORT, 'nodes are immutable evidence'); END;
+  DROP INDEX IF EXISTS nodes_embeddable;
+  CREATE INDEX nodes_embeddable ON nodes(project_id, seq)
+    WHERE kind IN ('user', 'assistant', 'topic')
+      AND json_extract(detail, '$.boardRun') IS NOT 1
+      AND length(trim(text, char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279))) > 0;
+  `;
+
 /**
- * The step that splits kanban human decision requests into what they ask and the facts seen when
- * asking. 0.0.17 kept the facts in the workflow payload, JSON that SQL alone cannot move, so
- * startup runs `migrateHumanDecisionRows` with this step (`db/database.ts`).
+ * Values 0.11.4 stored under `human_decision` and `humanDecision` that no reader converts: the
+ * status an attempt stopped at, which its attempt, workflow result and deferred each keep, and the
+ * contract field of a card change that still waits for the planner. A quoted name inside a stored
+ * text is escaped, so only keys and values match.
  */
-export const humanDecisionFactsMigration = `
+export const developerDecisionValuesMigration = `
+  UPDATE kanban_card_attempts
+    SET outcome_json = replace(outcome_json, '"cardStatus":"human_decision"', '"cardStatus":"developer_decision"')
+    WHERE instr(outcome_json, '"cardStatus":"human_decision"') > 0;
+  UPDATE owner_workflow_executions
+    SET result_json = replace(result_json, '"cardStatus":"human_decision"', '"cardStatus":"developer_decision"')
+    WHERE instr(result_json, '"cardStatus":"human_decision"') > 0;
+  UPDATE owner_workflow_deferreds
+    SET exit_json = replace(exit_json, '"cardStatus":"human_decision"', '"cardStatus":"developer_decision"')
+    WHERE instr(exit_json, '"cardStatus":"human_decision"') > 0;
+  UPDATE board_change_requests
+    SET change_json = replace(change_json, '"humanDecision":', '"developerDecision":')
+    WHERE instr(change_json, '"humanDecision":') > 0;
+  `;
+
+/**
+ * The step that splits developer decision requests, `human_decision` in the database, into what
+ * they ask and the facts seen when asking. 0.0.17 kept the facts in the workflow payload, JSON that
+ * SQL alone cannot move, so startup runs `migrateDeveloperDecisionRows` with this step
+ * (`db/database.ts`).
+ */
+export const developerDecisionFactsMigration = `
   -- The facts a kanban human decision request saw, oldest first. Asking the same occasion again
   -- adds a row when they changed; rows are never rewritten. The first row of a 0.0.17 request is
   -- the facts its payload kept (migrateHumanDecisionRows).
@@ -411,7 +467,7 @@ export const executionSubjectsMigration = `
   CREATE UNIQUE INDEX kanban_card_attempts_queue_item ON kanban_card_attempts(queue_item_id);
 `;
 
-/** The step that keeps an attempt's unsettled tool calls as rows instead of a JSON array. */
+/** The step that keeps an attempt's unfinished tool calls as rows instead of a JSON array. */
 export const attemptPendingToolCallsMigration = `
   -- An attempt's unsettled tool calls as rows (decisions.md "시도의 미결 도구 호출은 행으로 둔다
   -- (2026-11-04)"). The JSON array was edited in place with json_insert and a json_each filter on
@@ -3570,7 +3626,7 @@ export const migrations: readonly string[] = [
   ALTER TABLE owner_workflow_executions ADD COLUMN created_at INTEGER;
   ALTER TABLE owner_workflow_executions ADD COLUMN updated_at INTEGER;
   `,
-  humanDecisionFactsMigration,
+  developerDecisionFactsMigration,
   `
   -- The secret sweep reads only the rows of the tables rewritten in place that were written since
   -- it last read them (decisions.md "비밀 정리는 쓰인 행만 다시 읽는다 (2026-11-04)"). It read
@@ -4013,6 +4069,8 @@ export const migrations: readonly string[] = [
   ALTER TABLE project_terms ADD COLUMN forbidden_synonyms TEXT NOT NULL DEFAULT '[]';
   `,
   userEditOriginMigration,
+  boardRunNodesMigration,
+  developerDecisionValuesMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

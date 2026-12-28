@@ -48,7 +48,7 @@ export interface CardWorktree {
  * branch, so the worktree and card branch go; changes the card left uncommitted are committed to
  * the card branch as a snapshot first, and the branch then stays. `Cancelled` work is committed to
  * the card branch as a snapshot before the worktree goes, so it stays recoverable. `Blocked` and
- * `HumanDecision` keep the worktree for the next attempt or for the person deciding. `Restarted`
+ * `DeveloperDecision` keep the worktree for the next attempt or for the person deciding. `Restarted`
  * commits leftover changes as a snapshot, keeps that commit under
  * `refs/kanban/snapshots/<goal>/<card>/g<generation>`, and removes the worktree and card branch so
  * the next lease starts at the Goal HEAD. In the project itself nothing is touched.
@@ -57,7 +57,7 @@ export type WorktreeDisposition = Data.TaggedEnum<{
   Done: {};
   Cancelled: {};
   Blocked: {};
-  HumanDecision: {};
+  DeveloperDecision: {};
   Restarted: { readonly generation: number };
 }>;
 export const WorktreeDisposition = Data.taggedEnum<WorktreeDisposition>();
@@ -70,17 +70,27 @@ export interface GoalFolder {
   readonly goalCheckout: boolean;
 }
 
-export type WorktreeSettlement = Data.TaggedEnum<{
+export type WorktreeCleanup = Data.TaggedEnum<{
   Removed: { readonly branchKept: boolean };
   Retained: {};
 }>;
-export const WorktreeSettlement = Data.taggedEnum<WorktreeSettlement>();
+export const WorktreeCleanup = Data.taggedEnum<WorktreeCleanup>();
 
 export type GoalSync = Data.TaggedEnum<{
   UpToDate: {};
   Merged: { readonly head: string };
 }>;
 export const GoalSync = Data.taggedEnum<GoalSync>();
+
+/** Whether a card's worktree now holds the work of the predecessors it starts on. */
+export type DependencySeed = Data.TaggedEnum<{
+  Seeded: {};
+  /** The predecessors' work conflicts with one another or with the Goal branch. */
+  Conflicted: {};
+  /** A predecessor has no card branch: it joined the Goal branch meanwhile, or starts over. */
+  Missing: {};
+}>;
+export const DependencySeed = Data.taggedEnum<DependencySeed>();
 
 export type CardIntegration = Data.TaggedEnum<{
   Integrated: { readonly commit: string };
@@ -210,7 +220,7 @@ export class CardWorktreeFailed extends Schema.TaggedError<
   operation: Schema.Literals([
     "goal_branch",
     "lease",
-    "settle",
+    "cleanup",
     "commit",
     "sync",
     "squash",
@@ -255,16 +265,16 @@ export class GoalMergeConflict extends Schema.TaggedError<
 export interface CardWorkspace {
   /**
    * The card's worktree for one attempt: made from the Goal branch HEAD, or the existing one when
-   * the card continues. While the scope is open nothing settles the worktree away.
+   * the card continues. While the scope is open nothing removes or cleans the worktree.
    */
   readonly lease: (card: CardRef) => Effect.Effect<CardWorktree, CardWorktreeFailed, Scope.Scope>;
   /** The card's worktree as it is now; `WorktreeMissing` when it is gone. */
   readonly present: (card: CardRef) => Effect.Effect<CardWorktree, CardWorktreeFailed>;
   /** Applies the retention rule for a card that left execution; see {@link WorktreeDisposition}. */
-  readonly settle: (
+  readonly cleanup: (
     card: CardRef,
     disposition: WorktreeDisposition,
-  ) => Effect.Effect<WorktreeSettlement, CardWorktreeFailed>;
+  ) => Effect.Effect<WorktreeCleanup, CardWorktreeFailed>;
   /**
    * Commits the card's uncommitted work, for verify and integration to see; none when there was
    * nothing. A merge left by {@link CardWorkspace.syncWithGoal} is committed as the merge once its
@@ -283,6 +293,33 @@ export interface CardWorkspace {
   readonly syncWithGoal: (
     card: CardRef,
   ) => Effect.Effect<GoalSync, CardWorktreeFailed | CardIntegrationConflict>;
+  /**
+   * Merges the Goal branch into a clean worktree that is not already in a merge; aborts the merge
+   * and leaves the worktree as it was when the merge conflicts, so {@link CardWorkspace.syncWithGoal}
+   * reports the conflict after the card finishes.
+   */
+  readonly catchUpWithGoal: (card: CardRef) => Effect.Effect<GoalSync, CardWorktreeFailed>;
+  /**
+   * Whether the worktree holds anything the card did itself, committed or not: more than the Goal
+   * branch or the predecessors' work it was seeded with.
+   */
+  readonly hasOwnWork: (card: CardRef) => Effect.Effect<boolean, CardWorktreeFailed>;
+  /**
+   * Starts a card that has no work of its own ({@link CardWorkspace.hasOwnWork}) on the Goal branch
+   * together with the committed work of its predecessors in verify, given prerequisites first. The
+   * combined commit is recorded, so a later merge of the Goal branch brings only the card's own
+   * edits over. Anything but `Seeded` leaves the worktree as it was.
+   */
+  readonly seedVerifyDependencies: (
+    card: CardRef,
+    verifyDependencies: readonly string[],
+  ) => Effect.Effect<DependencySeed, CardWorktreeFailed>;
+  /**
+   * Restores tracked edits and deletes untracked non-ignored files left by a verifier run in an
+   * isolated card worktree, keeping ignored caches such as `node_modules`. A worktree leased to an
+   * attempt meanwhile is left as it is.
+   */
+  readonly cleanAfterVerify: (card: CardRef) => Effect.Effect<void, CardWorktreeFailed>;
   /**
    * Puts the card on the Goal branch as one commit. The card must already contain the Goal HEAD
    * ({@link CardWorkspace.syncWithGoal}); otherwise `GoalAdvanced`. Integrations of one Goal run one
@@ -340,15 +377,18 @@ export interface CardWorktreesApi extends CardWorkspace {
     target: string,
     head: string,
   ) => Effect.Effect<TargetAdvance, CardWorktreeFailed>;
-  /** A checkout of the Goal branch at `head` for the Goal-level check, removed when the scope closes. */
+  /**
+   * A checkout of the Goal branch at `head`, reused across the Goal's checks and cleaned when the
+   * scope closes. Removed by {@link CardWorktreesApi.removeGoalFolder} when the Goal finishes.
+   */
   readonly goalCheckout: (
     goal: GoalRef,
     head: string,
   ) => Effect.Effect<CardWorktree, CardWorktreeFailed, Scope.Scope>;
   /**
    * A checkout of the Goal branch at the conflict's Goal head with the conflict's target commit
-   * merged in and the conflicts left as markers, for an agent to resolve. It is the Goal-level
-   * checkout, so it waits for a running check, and it is removed when the scope closes.
+   * merged in and the conflicts left as markers, for an agent to resolve. It shares the Goal-level
+   * checkout, so it waits for a running check, and is cleaned when the scope closes.
    */
   readonly conflictCheckout: (
     goal: GoalRef,
@@ -367,7 +407,8 @@ export interface CardWorktreesApi extends CardWorkspace {
   readonly goalFolder: (goalInstanceId: string) => Effect.Effect<GoalFolder, CardWorktreeFailed>;
   /**
    * Removes the Goal-level checkout unless a check still holds it, then the Goal's folder when
-   * nothing is left in it: true once the folder is gone. Card worktrees in it are settled one by one.
+   * nothing is left in it: true once the folder is gone. Card worktrees in it are cleaned up one by
+   * one.
    */
   readonly removeGoalFolder: (goal: GoalRef) => Effect.Effect<boolean, CardWorktreeFailed>;
   /** Worktrees below the worktrees base that the project's repository registers but whose folders are gone. */
@@ -425,12 +466,17 @@ const projectItself = (card: CardRef): CardWorktree => ({
  * The cards of a project that cannot have worktrees: each runs in the project itself, one at a
  * time, so its work is already where it belongs and there is nothing to keep, commit or merge.
  */
-export const sequentialWorkspace: CardWorkspace = {
+const sequentialWorkspace: CardWorkspace = {
   lease: (card) => Effect.succeed(projectItself(card)),
   present: (card) => Effect.succeed(projectItself(card)),
-  settle: () => Effect.succeed(WorktreeSettlement.Retained()),
+  cleanup: () => Effect.succeed(WorktreeCleanup.Retained()),
   commitWork: () => Effect.succeedNone,
   syncWithGoal: () => Effect.succeed(GoalSync.UpToDate()),
+  catchUpWithGoal: () => Effect.succeed(GoalSync.UpToDate()),
+  // It works on what is already in the project, its predecessors' work included.
+  hasOwnWork: () => Effect.succeed(true),
+  seedVerifyDependencies: () => Effect.succeed(DependencySeed.Seeded()),
+  cleanAfterVerify: () => Effect.void,
   squashIntoGoal: () => Effect.succeed(CardIntegration.NoChanges()),
 };
 

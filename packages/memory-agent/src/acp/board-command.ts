@@ -20,7 +20,7 @@ import {
 } from "../goal-board/goal-board.ts";
 import { i18n } from "../i18n.ts";
 import type { AppRequestFailed } from "./app-api.ts";
-import { DecisionKind } from "../kanban/human-decision-schema.ts";
+import { DecisionKind } from "../kanban/developer-decision-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type { CardRisk, CardStatus } from "../workflow/card.ts";
 import type { PlanStatus } from "../workflow/contracts.ts";
@@ -257,7 +257,7 @@ const columnTexts = {
   ready: msg({ message: "준비", comment: "Kanban card status: waiting for an agent" }),
   in_progress: msg({ message: "진행 중", comment: "Kanban card status: an agent works on it" }),
   verify: msg({ message: "검증", comment: "Kanban card status: its result is checked" }),
-  human_decision: msg({
+  developer_decision: msg({
     message: "판단 필요",
     comment: "Kanban card status: waits for a person's decision",
   }),
@@ -374,12 +374,12 @@ const decisionTexts: (kind: DecisionKind) => {
     targetBranch,
     domainChanges,
     adrChanges,
-    glossaryChanges,
+    vocabularyChanges,
     unansweredDefaults,
     assumptions,
   }) => ({
     title: msg`배포 전 검토`,
-    detail: msg`Goal이 ${{ targetBranch }}에 merge되기 전에 검토가 필요합니다. 도메인 변경 ${{ domainChanges }}건, ADR 변경 ${{ adrChanges }}건, 단어사전 변경 ${{ glossaryChanges }}건, 답 없이 기본값으로 진행한 질문 ${{ unansweredDefaults }}건, 에이전트 가정 ${{ assumptions }}건입니다.`,
+    detail: msg`Goal이 ${{ targetBranch }}에 merge되기 전에 검토가 필요합니다. 도메인 변경 ${{ domainChanges }}건, ADR 변경 ${{ adrChanges }}건, 어휘 변경 ${{ vocabularyChanges }}건, 답 없이 기본값으로 진행한 질문 ${{ unansweredDefaults }}건, 에이전트 가정 ${{ assumptions }}건입니다.`,
   }),
 });
 
@@ -434,10 +434,17 @@ const runningLines = (board: GoalBoard) =>
         ? [i18n._(msg`보드 루프가 멈췄습니다. \`/board restart\`로 다시 돌립니다.`)]
         : []),
       ...(running.paused ? [i18n._(msg`Goal이 일시 중지돼 새 카드를 시작하지 않습니다.`)] : []),
-      ...(running.uncheckedOutcomes.length > 0
+      ...(running.unjudgedCards.length > 0
         ? [
             i18n._(
-              msg`판정 없이 끝난 결과가 ${{ count: running.uncheckedOutcomes.length }}개 있습니다. \`/board recheck\`로 다시 검증합니다.`,
+              msg`판정 없이 끝난 카드 검증이 ${{ count: running.unjudgedCards.length }}개 있습니다. \`/board recheck\`로 다시 검증합니다.`,
+            ),
+          ]
+        : []),
+      ...(running.unjudgedOutcomes.length > 0
+        ? [
+            i18n._(
+              msg`판정 없이 끝난 결과가 ${{ count: running.unjudgedOutcomes.length }}개 있습니다. \`/board recheck\`로 다시 검증합니다.`,
             ),
           ]
         : []),
@@ -528,7 +535,7 @@ const cardText = (board: GoalBoard, card: ShownCard) => {
       ),
     ),
     ...Option.toArray(
-      Option.map(Option.fromUndefinedOr(card.humanDecision), (decision) =>
+      Option.map(Option.fromUndefinedOr(card.developerDecision), (decision) =>
         i18n._(msg`사람이 정할 것: ${{ decision }}`),
       ),
     ),
@@ -694,7 +701,7 @@ const refusalTexts = {
   card_not_blocked: msg`막힌 카드만 다시 대기열에 넣을 수 있습니다.`,
   card_not_running: msg`에이전트가 일하는 카드가 아닙니다.`,
   reorder_across_columns: msg`같은 열에 있는 카드의 자리로만 옮길 수 있습니다.`,
-  card_waiting: msg`사람의 판단을 기다리는 카드입니다. 판단에 답하면 옮겨집니다.`,
+  card_waiting: msg`개발자 판단을 기다리는 카드입니다. 판단에 답하면 옮겨집니다.`,
   card_has_dependents: msg`다른 카드가 이 카드를 기다리고 있어 옮길 수 없습니다. 그 카드의 \`/board depends\`를 먼저 고쳐 주십시오.`,
   transfer_target_invalid: msg`같은 프로젝트에서 Plan이 있는 다른 대화로만 옮길 수 있습니다.`,
   plan_dependencies_rejected: msg`카드 사이의 순서(의존 관계)가 맞지 않게 됩니다.`,

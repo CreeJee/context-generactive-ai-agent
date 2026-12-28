@@ -24,7 +24,11 @@ import { type EngineMcpApi, makeEngineMcpHandler, stopCase } from "../../src/eng
 import { CardFailure, CardHoldReason, CardYieldReason } from "../../src/kanban/failures.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { CardAttempts } from "../../src/kanban/card-attempts.ts";
-import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
+import {
+  DecisionKind,
+  DecisionOccasion,
+  DeveloperDecisions,
+} from "../../src/kanban/developer-decision.ts";
 import { connectClient } from "../../src/mcp/client.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { GoalQuestions } from "../../src/questions/questions.ts";
@@ -36,7 +40,7 @@ import { SubagentMessageSent } from "../../src/subagents/subagent-state.ts";
 import { card, goalInput } from "../../src/testing/kanban.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { AdrStatus } from "../../src/wiki/contracts.ts";
-import { ProjectGlossary } from "../../src/projects/project-glossary.ts";
+import { ProjectVocabulary } from "../../src/projects/project-vocabulary.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -270,10 +274,10 @@ testAgent()("engine MCP endpoint", (it) => {
         "trace_evidence",
         "list_wiki",
         "read_wiki_page",
-        "read_glossary",
-        "save_project_terms",
+        "read_vocabulary",
+        "save_vocabulary",
         "read_question_bundle",
-        "answer_stakeholder_question",
+        "answer_domain_question",
         "read_pre_release_briefing",
         "approve_wiki_overlay",
         "list_provider_accounts",
@@ -340,7 +344,7 @@ testAgent()("engine MCP endpoint", (it) => {
             ready: 0,
             in_progress: 0,
             verify: 0,
-            human_decision: 0,
+            developer_decision: 0,
             done: 0,
             blocked: 0,
           },
@@ -648,7 +652,7 @@ testAgent()("engine MCP endpoint", (it) => {
         const goalInstanceId = yield* goalWithCards(sessionId);
         const otherGoal = yield* goalWithCards(otherId);
         const asked = yield* current(
-          Effect.flatMap(HumanDecisions, (decisions) =>
+          Effect.flatMap(DeveloperDecisions, (decisions) =>
             decisions.request({
               sessionId,
               goalInstanceId,
@@ -692,7 +696,7 @@ testAgent()("engine MCP endpoint", (it) => {
         expect((yield* answer(asked.requestId, "requeue")).value).toMatchObject({
           answered: "requeue",
           decision: { request: asked.requestId, kind: "RetryExhausted" },
-          card: { id: "a", status: "human_decision" },
+          card: { id: "a", status: "developer_decision" },
           now: { id: "a", status: "ready" },
           board: { decisions: [] },
         });
@@ -726,7 +730,8 @@ testAgent()("engine MCP endpoint", (it) => {
           running: {
             loopStopped: false,
             paused: expect.any(Boolean),
-            uncheckedOutcomes: expect.any(Array),
+            unjudgedCards: expect.any(Array),
+            unjudgedOutcomes: expect.any(Array),
             targetBranch: null,
             otherGoals: [{ conversation: otherId, waitedFor: true }],
             goalInstanceId,
@@ -817,7 +822,7 @@ testAgent()("engine MCP endpoint", (it) => {
         yield* change({ action: "resume" });
         expect(yield* lastCall).toMatchObject({ workflowAction: "resume" });
 
-        const decisions = yield* current(HumanDecisions);
+        const decisions = yield* current(DeveloperDecisions);
         const author = BoardAuthor.cases.Orchestrator.make({ runId: "run-mcp-test" });
         const retryExhausted = (cardId: string) =>
           decisions.request({
@@ -918,28 +923,32 @@ testAgent()("engine MCP endpoint", (it) => {
       expect(yield* encodeJson(listed.value)).not.toContain('"_tag"');
     }),
   );
-  it.effect("a word saved from outside the engine is in the glossary an outside agent reads", () =>
-    Effect.gen(function* () {
-      const { project } = yield* freshProject();
-      const { handle, token } = yield* endpoint;
-      const client = yield* connected(handle, token);
-      const terms = [
-        {
-          term: "주문",
-          meaning: "What a customer asked for.",
-          source: "user",
-          reference: "said so",
-        },
-      ];
-      expect(
-        (yield* called(client, "save_project_terms", { folder: project.root, terms })).value,
-      ).toEqual({ savedTerms: ["주문"], totalTerms: 1 });
-      const prompt = yield* current(
-        Effect.flatMap(ProjectGlossary, (glossary) => glossary.promptForExternalAgent(project.id)),
-      );
-      expect(prompt).toContain("- 주문: What a customer asked for.");
-      expect(prompt).toContain("save_project_terms");
-    }),
+  it.effect(
+    "a word saved from outside the engine is in the vocabulary an outside agent reads",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* freshProject();
+        const { handle, token } = yield* endpoint;
+        const client = yield* connected(handle, token);
+        const terms = [
+          {
+            term: "주문",
+            meaning: "What a customer asked for.",
+            source: "user",
+            reference: "said so",
+          },
+        ];
+        expect(
+          (yield* called(client, "save_vocabulary", { folder: project.root, terms })).value,
+        ).toEqual({ savedTerms: ["주문"], totalTerms: 1 });
+        const prompt = yield* current(
+          Effect.flatMap(ProjectVocabulary, (vocabulary) =>
+            vocabulary.promptForExternalAgent(project.id),
+          ),
+        );
+        expect(prompt).toContain("- 주문: What a customer asked for.");
+        expect(prompt).toContain("save_vocabulary");
+      }),
   );
   it.effect("list_wiki names the Goal Overlay's status and its conflicts under plain keys", () =>
     Effect.gen(function* () {
@@ -955,8 +964,8 @@ testAgent()("engine MCP endpoint", (it) => {
       yield* current(
         Effect.gen(function* () {
           const wiki = yield* Wiki;
-          yield* wiki.putGlossaryTerm(project.id, goalInstanceId, entry);
-          yield* wiki.putGlossaryTerm(project.id, "goal-other", {
+          yield* wiki.putVocabularyTerm(project.id, goalInstanceId, entry);
+          yield* wiki.putVocabularyTerm(project.id, "goal-other", {
             ...entry,
             codeTerm: "purchase",
           });
@@ -1080,7 +1089,7 @@ testAgent()("engine MCP endpoint", (it) => {
       ).toEqual({ error: "conversation_not_found", conversation: "nowhere" });
 
       const answer = (question: string, choiceId: string) =>
-        called(client, "answer_stakeholder_question", {
+        called(client, "answer_domain_question", {
           conversation: sessionId,
           question,
           choiceId,
@@ -1519,11 +1528,11 @@ testAgent()("engine MCP endpoint", (it) => {
           },
         });
 
-        const turnSkillRouterOff = yield* called(client, "set_model_selection", {
+        const skillRouterOff = yield* called(client, "set_model_selection", {
           target: "skillRouter",
           model: null,
         });
-        expect(turnSkillRouterOff).toEqual({
+        expect(skillRouterOff).toEqual({
           refused: false,
           value: {
             target: "skillRouter",

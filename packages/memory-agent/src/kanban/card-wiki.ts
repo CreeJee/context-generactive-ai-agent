@@ -1,24 +1,24 @@
 import { Array as Arr, Effect, FileSystem, HashMap, HashSet, Path } from "effect";
 import { codeModuleOf } from "../resolver/code-graph.ts";
 import type { ForbiddenExport } from "../resolver/contracts.ts";
-import { checkGlossaryExports } from "../resolver/glossary-exports.ts";
-import type { StakeholderQuestion } from "../questions/contracts.ts";
+import { checkVocabularyExports } from "../resolver/vocabulary-exports.ts";
+import type { DomainQuestion } from "../questions/contracts.ts";
 import { questionStatusText } from "../questions/markdown.ts";
-import { runProcess } from "../runtime/run-process.ts";
-import { AdrStatus, type GlossaryTerm, type WikiView } from "../wiki/contracts.ts";
+import { nulSeparated, runProcess } from "../runtime/run-process.ts";
+import { AdrStatus, type VocabularyTerm, type WikiView } from "../wiki/contracts.ts";
 import { goalBranchName } from "./worktree.ts";
 
 /**
  * The wiki in a card's run: the Goal's effective view as read-only context for the card's agent
- * and verifier, and the 단어사전 export 검사 the verifier runs before its subagent.
+ * and verifier, and the 어휘 export 검사 the verifier runs before its subagent.
  */
 
 const listed = (title: string, items: ReadonlyArray<string>) =>
   items.length === 0 ? [] : [`${title}:`, ...items.map((item) => `- ${item}`)];
 
 /**
- * The view as prompt text; "" for an empty view, so the prompt stays as it was. Its glossary is not
- * here: every run reads it in the project glossary (`projects/project-glossary.ts`).
+ * The view as prompt text; "" for an empty view, so the prompt stays as it was. Its vocabulary is not
+ * here: every run reads it in the project vocabulary (`projects/project-vocabulary.ts`).
  */
 export const wikiContextText = (view: WikiView): string => {
   const rules = view.domainPages.flatMap(({ value: page }) =>
@@ -48,14 +48,14 @@ export const wikiContextText = (view: WikiView): string => {
 };
 
 /**
- * The Goal's stakeholder questions as prompt text: an open question is built with its default, an
+ * The Goal's domain questions as prompt text: an open question is built with its default, an
  * answered one (also while reconciling or after merge) with the answer. "" without questions.
  */
-export const questionContextText = (questions: ReadonlyArray<StakeholderQuestion>): string =>
+export const questionContextText = (questions: ReadonlyArray<DomainQuestion>): string =>
   questions.length === 0
     ? ""
     : [
-        "Stakeholder questions (build what each line says):",
+        "Domain questions (build what each line says):",
         ...questions.map(
           (question) =>
             `- ${question.questionId} ${question.question}: ${questionStatusText(question)}`,
@@ -66,33 +66,33 @@ const codeFile = /\.tsx?$/;
 const testFile = /(^|\/)(__tests__|tests)\/|\.(test|spec)\.tsx?$/;
 const noResolution = { files: HashSet.empty<string>(), packages: HashMap.empty<string, string>() };
 
-const lines = (stdout: string) => stdout.split("\n").filter((line) => line !== "");
-
 /**
- * The exports of the non-test .ts/.tsx files changed at `root` against the Goal HEAD (tracked
- * changes and new untracked files) that use a glossary entry's forbidden synonym. Reads only.
+ * The exports of the non-test .ts/.tsx files changed at `root` against the Goal commit it holds (tracked
+ * changes and new untracked files) that use a vocabulary entry's forbidden synonym. Reads only.
  */
 export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(function* (
   root: string,
   goalInstanceId: string,
-  glossaryTerms: ReadonlyArray<GlossaryTerm>,
+  vocabularyTerms: ReadonlyArray<VocabularyTerm>,
 ) {
-  if (glossaryTerms.every((glossaryTerm) => glossaryTerm.forbiddenSynonyms.length === 0)) {
+  if (vocabularyTerms.every((vocabularyTerm) => vocabularyTerm.forbiddenSynonyms.length === 0)) {
     return [];
   }
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const git = (args: ReadonlyArray<string>) =>
     runProcess({ command: "git", args: ["-C", root, ...args] }).pipe(
-      Effect.map(({ stdout }) => lines(stdout)),
+      Effect.map(({ stdout }) => nulSeparated(stdout)),
     );
   const changed = yield* git([
     "diff",
     "--name-only",
+    "-z",
     "--relative",
+    "--merge-base",
     `refs/heads/${goalBranchName(goalInstanceId)}`,
   ]);
-  const added = yield* git(["ls-files", "--others", "--exclude-standard"]);
+  const added = yield* git(["ls-files", "-z", "--others", "--exclude-standard"]);
   const candidates = Arr.dedupe([...changed, ...added]).filter(
     (file) => codeFile.test(file) && !testFile.test(file),
   );
@@ -107,13 +107,13 @@ export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(functio
       }),
     { concurrency: 1 },
   );
-  return checkGlossaryExports({ files: files.flat(), glossaryTerms }).forbidden;
+  return checkVocabularyExports({ files: files.flat(), vocabularyTerms }).forbidden;
 });
 
 /** The verifier's reason for forbidden exports. */
 export const forbiddenExportsNote = (forbidden: ReadonlyArray<ForbiddenExport>): string =>
   [
-    "Exports use a glossary term's forbidden synonym; rename them to the code term:",
+    "Exports use a vocabulary term's forbidden synonym; rename them to the code term:",
     ...forbidden.map(
       (hit) =>
         `- ${hit.path}: ${hit.symbol} uses "${hit.matchedForbidden}"; use codeTerm "${hit.canonicalCodeTerm}" (${hit.domainTerm})`,

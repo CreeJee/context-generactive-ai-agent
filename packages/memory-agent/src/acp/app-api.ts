@@ -43,7 +43,7 @@ import { KagiStatus } from "../kagi/contracts.ts";
 import { QueueEditRequest } from "../queue/queue-state.ts";
 import {
   CardFolderView,
-  HumanDecisionRequest,
+  DeveloperDecisionRequest,
   KanbanCardView,
   KanbanMode,
   KanbanScheduleView,
@@ -223,7 +223,7 @@ const BoardSummary = Schema.Struct({
         boundaries: Schema.optionalKey(Schema.Array(Schema.String)),
         risk: Schema.optionalKey(CardRisk),
         requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
-        humanDecision: Schema.optionalKey(Schema.String),
+        developerDecision: Schema.optionalKey(Schema.String),
         hold: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
         approval: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
       }),
@@ -261,6 +261,9 @@ const KanbanSummary = Schema.Union([
     plannerStalled: Schema.Boolean,
     goalPaused: Schema.Boolean,
     allHeld: Schema.Boolean,
+    unjudgedCards: Schema.Array(Schema.Struct({ cardId: Schema.String })).pipe(
+      Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+    ),
     unjudgedOutcomes: Schema.Array(Schema.Struct({ outcomeId: Schema.String })),
     goalCheck: Schema.NullOr(Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean })),
     schedule: Schema.NullOr(KanbanScheduleView),
@@ -898,7 +901,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /**
      * Leaves a message for a conversation that is answering: it reaches the run at its next tool
-     * call, or becomes the next turn the app starts by itself. `interrupt` also cuts the answer
+     * call, or starts the next run, which the app starts by itself. `interrupt` also cuts the answer
      * being written, unless a tool call has begun. Refused with `not_running` when nothing answers.
      */
     enqueue: (
@@ -921,7 +924,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /**
      * Takes a left message back out of the queue. Refused with `queue_delivered` once a run has
-     * read it, `queue_reserved` while the next turn is taking it, `queue_not_found` when it is gone.
+     * read it, `queue_reserved` while the next run is taking it, `queue_not_found` when it is gone.
      */
     removeQueued: (sessionId: string, messageId: string) =>
       send(
@@ -969,7 +972,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /**
      * Adds, edits, moves or cancels a card as a person does on the board. A change to an executing
-     * card is stored as a request the Goal's planner settles (`Requested`).
+     * card is stored as a request the Goal's planner resolves (`Requested`).
      */
     editBoard: (sessionId: string, edit: BoardEdit) =>
       send(
@@ -1010,11 +1013,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
       ),
 
-    /** Checks again the outcomes whose last check ended without a verdict. */
-    recheckOutcomes: (sessionId: string) =>
+    /** Checks again the card, outcome, and Goal checks whose last check ended without a verdict. */
+    recheckChecks: (sessionId: string) =>
       send(
         KanbanCommand,
-        KanbanCommand.cases.RecheckOutcomes.make({}),
+        KanbanCommand.cases.RecheckChecks.make({}),
         Schema.Struct({ rechecked: Schema.Literal(true) }),
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
       ),
@@ -1043,7 +1046,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     /** The board's cards and its Goal waiting for a person's decision. */
     decisions: (sessionId: string) =>
       request(
-        Schema.Array(HumanDecisionRequest),
+        Schema.Array(DeveloperDecisionRequest),
         `/api/sessions/${encodeURIComponent(sessionId)}/decisions`,
       ),
 
@@ -1053,7 +1056,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         Effect.orDie,
         Effect.flatMap((body) =>
           request(
-            HumanDecisionRequest,
+            DeveloperDecisionRequest,
             `/api/sessions/${encodeURIComponent(sessionId)}/decisions/${encodeURIComponent(requestId)}`,
             post(body),
           ),
@@ -1073,11 +1076,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/wiki`,
       ),
 
-    /** The Goal's stakeholder questions, their answers, bundles and copy text. */
+    /** The Goal's domain questions, their answers, bundles and copy text. */
     questions: (sessionId: string) =>
       request(SessionQuestionsView, `/api/sessions/${encodeURIComponent(sessionId)}/questions`),
 
-    /** A stakeholder's answer to one question, taken in as 4-A says. */
+    /** A person's answer to one domain question, taken in as 4-A says. */
     answerQuestion: (sessionId: string, questionId: string, answer: QuestionAnswerRequest) =>
       send(
         QuestionAnswerRequest,

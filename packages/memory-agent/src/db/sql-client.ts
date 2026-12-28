@@ -34,7 +34,7 @@ export const sqliteDriver = "memory-agent-sqlite";
  * Another connection's lock is waited out between attempts, never inside SQLite, whose wait
  * (`busy_timeout`, 0 here) blocks the thread. A failed attempt only looks at the lock, so it asks
  * often: at most every 30ms with jitter, for up to half a minute. The import worker's long writes
- * take their turn on this connection instead (`imports/write-turns.ts`); what is left to wait out
+ * take a slot on this connection instead (`imports/write-slots.ts`); what is left to wait out
  * here are its brief ones.
  */
 const lockRetry = Schedule.max([

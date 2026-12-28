@@ -10,8 +10,6 @@ catalog:
   "@huggingface/transformers": 4.3.2
   "@oxlint/plugins": 1.97.0
   "@react-router/fs-routes": ^8.4.0
-  "@streamdown/cjk": ^1.0.4
-  "@streamdown/code": ^2.0.0
   "@types/node": ^26.6.5
   "@types/react": ^19.3.0
   "@types/react-dom": ^19.3.0
@@ -21,12 +19,10 @@ catalog:
   "@effect/vitest": 4.2.0
   "@effect/platform-node-shared": 4.2.0
   "@effect/ai-openai-compat": 4.2.0
-  "@effect/atom-react": 4.2.0
   lucide-react: ^1.58.0
   react: ^19.3.0
   react-dom: ^19.3.0
   shadcn: ^4.21.0
-  streamdown: ^2.7.0
   tw-animate-css: ^1.4.0
   typescript: 7.1.1-rc
   vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
@@ -35,10 +31,7 @@ catalog:
   "@modelcontextprotocol/client": ^2.3.1
   "@modelcontextprotocol/server": ^2.3.1
   "@napi-rs/keyring": 2.1.1
-  cmdk: ^1.1.1
-  cross-spawn: 7.0.6
   sharp: 0.35.5
-  "@types/cross-spawn": 6.0.6
   "@secretlint/core": 13.0.7
   "@secretlint/profiler": 13.0.7
   "@secretlint/secretlint-rule-preset-recommend": 13.0.7
@@ -62,7 +55,6 @@ catalog:
   "@react-router/dev": ^8.4.0
   "@react-router/node": ^8.4.0
   "@tailwindcss/vite": ^4.3.3
-  bumpp: ^12.3.0
   isbot: ^5.2.2
   react-router: ^8.4.0
   tailwindcss: ^4.3.3
@@ -80,6 +72,10 @@ catalog:
   "@cfworker/json-schema": 4.1.1
   # Development-only wording check (lint/wording): Korean morphemes of the Lingui catalogs.
   kiwi-nlp: 0.24.1
+  # Unused files, dependencies and exports check (tools/knip).
+  knip: 6.56.2
+  # Knip's Effect Schema preprocessor needs the legacy TS 6 compiler API, removed in TS 7.
+  "typescript-legacy": "npm:typescript@~6.0.3"
   # UI text as Lingui messages: compile-time macros (t, msg, Trans) in the app, the runtime macro on
   # the server. native-tools transforms the macros and extracts the messages without Babel.
   # native-tools is pre-1.0, so every Lingui package is pinned exactly.
@@ -183,8 +179,10 @@ minimumReleaseAgeExclude:
   - "@ui-sdk/core@0.1.0-beta.23"
   - "@ui-sdk/react@0.1.0-beta.23"
   - webforai@5.3.0
+  - knip@6.56.2
 patchedDependencies:
   "@effect/platform-node-shared@4.2.0": patches/@effect__platform-node-shared@4.2.0.patch
   "@effect/platform-node@4.2.0": patches/@effect__platform-node@4.2.0.patch
   effect@4.2.0: patches/effect@4.2.0.patch
+  knip@6.56.2: patches/knip@6.56.2.patch
   react-simplikit@0.3.3: patches/react-simplikit@0.3.3.patch

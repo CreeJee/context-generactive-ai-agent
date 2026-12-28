@@ -353,8 +353,8 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
     });
   });
   const status = authState().pipe(Effect.mapError(() => operationFailure(provider, "auth")));
-  /** Only the attempt still pending settles the login state. */
-  const settleLogin = (
+  /** Only the attempt still pending changes the login state. */
+  const finishLogin = (
     attempt: LoginAttempt<ProductClientFailure>,
     exit: Exit.Exit<OAuthConnectionStatus, ProductClientFailure>,
   ) =>
@@ -393,7 +393,7 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
             Effect.andThen(
               attempt.completed.pipe(
                 Effect.exit,
-                Effect.flatMap((exit) => settleLogin(attempt, exit)),
+                Effect.flatMap((exit) => finishLogin(attempt, exit)),
                 Effect.forkDetach,
               ),
             ),
@@ -521,7 +521,7 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
               Effect.onExit((exit) =>
                 catalogLock.withPermits(1)(
                   Effect.gen(function* () {
-                    const settled = Exit.match(exit, {
+                    const nextEntry = Exit.match(exit, {
                       onSuccess: () =>
                         Effect.map(Clock.currentTimeMillis, (now): CatalogEntry | null => ({
                           ...entry,
@@ -530,7 +530,7 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
                       onFailure: () => Effect.succeed<CatalogEntry | null>(null),
                     });
                     yield* Effect.when(
-                      Effect.flatMap(settled, (next) => Ref.set(catalogEntry, next)),
+                      Effect.flatMap(nextEntry, (next) => Ref.set(catalogEntry, next)),
                       Effect.map(
                         Ref.get(catalogEntry),
                         (current) => current?.token === entry.token,

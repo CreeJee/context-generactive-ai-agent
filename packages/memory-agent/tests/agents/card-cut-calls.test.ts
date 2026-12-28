@@ -6,7 +6,7 @@ import { card } from "../../src/testing/kanban.ts";
 import type { PlanStep } from "../../src/workflow/contracts.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
-import { current, freshProject, heldDefaultTurn } from "./agent-env.ts";
+import { current, freshProject, heldDefaultResponse } from "./agent-env.ts";
 import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 
 const AgentRow = Schema.Struct({ id: Schema.String });
@@ -55,7 +55,7 @@ const callsOf = (subagentId: string) =>
     subagentThreadId(subagentId),
   );
 
-testAgent({ testProvider: { responder: heldDefaultTurn } })("card cut calls", (it) => {
+testAgent({ testProvider: { responder: heldDefaultResponse } })("card cut calls", (it) => {
   it.effect("a card's next verifier is told the calls its earlier verifier was cut in", () =>
     Effect.gen(function* () {
       yield* current(selectTestModel());

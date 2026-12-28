@@ -1,27 +1,27 @@
 import { describe, expect, it } from "vite-plus/test";
-import { checkGlossaryExports } from "./glossary-exports.ts";
+import { checkVocabularyExports } from "./vocabulary-exports.ts";
 
-const glossaryTerms = [
+const vocabularyTerms = [
   {
-    domainTerm: "단어사전",
-    codeTerm: "Glossary",
+    domainTerm: "어휘",
+    codeTerm: "Vocabulary",
     meaning: "bilingual terms",
     forbiddenSynonyms: ["term list", "Dictionary"],
     provenance: { source: "user" as const, quote: "q" },
   },
 ];
 
-describe("checkGlossaryExports", () => {
+describe("checkVocabularyExports", () => {
   it("sorts exports into forbidden, canonical and unmapped", () => {
-    const result = checkGlossaryExports({
-      glossaryTerms,
+    const result = checkVocabularyExports({
+      vocabularyTerms,
       files: [
         {
           path: "src/a.ts",
           exports: [
             { name: "loadTermList", kind: "value" },
             { name: "user_dictionary_store", kind: "value" },
-            { name: "GLOSSARYEntry", kind: "type" },
+            { name: "VOCABULARYEntry", kind: "type" },
             { name: "termsListing", kind: "value" },
           ],
         },
@@ -30,10 +30,10 @@ describe("checkGlossaryExports", () => {
     expect(
       result.forbidden.map((hit) => [hit.symbol, hit.matchedForbidden, hit.canonicalCodeTerm]),
     ).toEqual([
-      ["loadTermList", "term list", "Glossary"],
-      ["user_dictionary_store", "Dictionary", "Glossary"],
+      ["loadTermList", "term list", "Vocabulary"],
+      ["user_dictionary_store", "Dictionary", "Vocabulary"],
     ]);
-    expect(result.canonical.map((hit) => hit.symbol)).toEqual(["GLOSSARYEntry"]);
+    expect(result.canonical.map((hit) => hit.symbol)).toEqual(["VOCABULARYEntry"]);
     expect(result.unmapped).toEqual([{ path: "src/a.ts", symbol: "termsListing" }]);
   });
 });

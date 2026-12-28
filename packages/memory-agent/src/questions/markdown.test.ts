@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { StakeholderQuestion } from "./contracts.ts";
+import type { DomainQuestion } from "./contracts.ts";
 import { allCopyText, questionBundles } from "./markdown.ts";
 
 const question = (
   questionId: string,
   number: number,
   recipientRole: string,
-  answer: StakeholderQuestion["answer"] = null,
-): StakeholderQuestion => ({
+  answer: DomainQuestion["answer"] = null,
+): DomainQuestion => ({
   questionId,
   number,
   recipientRole,

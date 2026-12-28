@@ -3,7 +3,7 @@ import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import type {
   ScriptedResponder,
   ScriptedToolCall,
-  ScriptedTurn,
+  ScriptedResponse,
 } from "../../src/testing/scripted-model.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { scopedCallId } from "../support/chat-client.ts";
@@ -11,11 +11,11 @@ import { defaultTestResponder, joinedNotice } from "../support/provider.ts";
 
 /**
  * Golden scenarios script the model per user message `golden:<scenario>`: the n-th model call
- * after that message gets the n-th turn. Tool call ids carry the conversation, as provider ids are
+ * after that message gets the n-th response. Tool call ids carry the conversation, as provider ids are
  * unique across the database. Anything else (reviews, subagents) gets the shared test model.
  */
 
-/** Model turns that wait until the test opens the gate, counting how many wait. */
+/** Model responses that wait until the test opens the gate, counting how many wait. */
 const gate = () => {
   const state = { opened: Deferred.makeUnsafe<void>(), held: 0 };
   return {
@@ -40,9 +40,9 @@ const children = gate();
 export const childrenHeld = children.held;
 export const releaseChildren = children.open;
 
-/** A scripted turn that waits, so the test can act while the run is going. */
-const turns = gate();
-export const releaseTurns = turns.open;
+/** A scripted response that waits, so the test can act while the run is going. */
+const responses = gate();
+export const releaseResponses = responses.open;
 
 const call = (id: string, name: string, args: JsonValue): ScriptedToolCall => ({
   id,
@@ -122,7 +122,10 @@ const scripts = {
   // The read waits, so a message queued meanwhile goes out when it returns. The queued message is
   // then the last user message, and the shared model answers it.
   queue: [
-    { toolCalls: [call("queue-read", "read_file", { path: "notes.txt" })], waitFor: turns.waits },
+    {
+      toolCalls: [call("queue-read", "read_file", { path: "notes.txt" })],
+      waitFor: responses.waits,
+    },
   ],
   // A command call waiting for approval in `ask` mode.
   "hand-written": [
@@ -134,14 +137,14 @@ const scripts = {
     { toolCalls: [call("unknown", "no_such_tool", { path: "notes.txt" })] },
     { text: "unknown tool done" },
   ],
-  // Steering cuts this answer; the queued messages are the next turns.
+  // Steering cuts this answer; the queued messages start the next runs.
   steer: [{ text: "never shown", waitFor: Effect.never }],
   // The command still runs when the agent restarts, so its outcome is unknown.
   "goal-restart": [
     { toolCalls: [runShell("goal-run", "sleep 3; printf slept")] },
     { text: "never reached" },
   ],
-  // The Goal's next turn after the user continued past the cut run.
+  // The Goal's next run after the user continued past the cut run.
   "goal-after-restart": [
     {
       toolCalls: [
@@ -166,7 +169,7 @@ const scripts = {
     },
     { text: "parallel done" },
   ],
-} satisfies { readonly [scenario: string]: ReadonlyArray<ScriptedTurn> };
+} satisfies { readonly [scenario: string]: ReadonlyArray<ScriptedResponse> };
 
 const Scenario = Schema.Literals([
   "read",
@@ -215,13 +218,13 @@ const sharedModel: ScriptedResponder = (invocation) => {
       : message,
   );
   const child = invocation.system.some((prompt) => prompt.includes("You are a subagent"));
-  const turn = defaultTestResponder({ ...invocation, history });
+  const response = defaultTestResponder({ ...invocation, history });
   const scoped =
-    turn.toolCalls === undefined
-      ? turn
+    response.toolCalls === undefined
+      ? response
       : {
-          ...turn,
-          toolCalls: turn.toolCalls.map((tool) => ({ ...tool, id: `${tool.id}@${scope}` })),
+          ...response,
+          toolCalls: response.toolCalls.map((tool) => ({ ...tool, id: `${tool.id}@${scope}` })),
         };
   return child ? { ...scoped, waitFor: children.waits } : scoped;
 };
@@ -235,15 +238,15 @@ export const goldenResponder: ScriptedResponder = (invocation) => {
   if (Option.isNone(scenario)) return sharedModel(invocation);
   const step = Arr.countBy(messages.slice(lastUser + 1), (message) => message.role === "assistant");
   // Model calls after the script, such as a follow-up for a child's report, go to the shared model.
-  const script: ReadonlyArray<ScriptedTurn> = scripts[scenario.value];
-  const turn = script[step];
-  if (turn === undefined) return sharedModel(invocation);
+  const script: ReadonlyArray<ScriptedResponse> = scripts[scenario.value];
+  const response = script[step];
+  if (response === undefined) return sharedModel(invocation);
   const sessionId = invocation.run.threadId;
-  return turn.toolCalls === undefined
-    ? turn
+  return response.toolCalls === undefined
+    ? response
     : {
-        ...turn,
-        toolCalls: turn.toolCalls.map((tool) => ({
+        ...response,
+        toolCalls: response.toolCalls.map((tool) => ({
           ...tool,
           id: scopedCallId(tool.id, sessionId),
         })),

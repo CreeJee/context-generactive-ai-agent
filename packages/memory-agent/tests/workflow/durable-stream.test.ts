@@ -54,7 +54,7 @@ const withOwnerLogs = <A, E, R>(program: Effect.Effect<A, E, R>) =>
     withTestPlatform,
   );
 /** Lets the forked reader run up to its next wait on the test clock. */
-const settle = Effect.repeat(Effect.yieldNow, { times: 50 });
+const letFibersRun = Effect.repeat(Effect.yieldNow, { times: 50 });
 /** A tracer over the reader, and how many pages it has read so far. */
 const pageReads = () => {
   const spans: Array<Tracer.NativeSpan> = [];
@@ -139,16 +139,16 @@ describe("central SQLite run log", () => {
               Effect.withTracer(reads.tracer),
               Effect.forkChild,
             );
-          yield* settle;
+          yield* letFibersRun;
           yield* log.append(lifecycle("RUN_STARTED"));
-          yield* settle;
+          yield* letFibersRun;
           yield* log.append({
             type: "TEXT_MESSAGE_START",
             messageId: "message",
             role: "assistant",
           });
           yield* TestClock.adjust("16 millis");
-          yield* settle;
+          yield* letFibersRun;
           // The clock moved a frame, not the fallback second, and both writes came in one page.
           expect(tail.pollUnsafe()?._tag).toBe("Success");
           expect(reads.count()).toBe(2);
@@ -200,10 +200,10 @@ describe("central SQLite run log", () => {
         yield* Effect.forkChild(
           Stream.runDrain(log.read("-1")).pipe(Effect.withTracer(reads.tracer)),
         );
-        yield* settle;
+        yield* letFibersRun;
         yield* Effect.forEach(
           Array.from({ length: 10 }),
-          () => Effect.andThen(TestClock.adjust("1 second"), settle),
+          () => Effect.andThen(TestClock.adjust("1 second"), letFibersRun),
           { discard: true, concurrency: 1 },
         );
         // The first read, then one per second.

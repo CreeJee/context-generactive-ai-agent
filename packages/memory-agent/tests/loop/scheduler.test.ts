@@ -64,14 +64,14 @@ describe("step scheduler", () => {
       yield* offer(read("r1"));
       yield* offer(write("w1"));
       yield* offer(write("w2"));
-      const settled = yield* Effect.forkChild(responseEnded(true));
+      const allCallsEnded = yield* Effect.forkChild(responseEnded(true));
       yield* Effect.yieldNow;
       // r1 is still running and neither write waits for it or for the other.
       expect(yield* started).toEqual(["r1", "w1", "w2"]);
       yield* release("w2");
       yield* release("r1");
       yield* release("w1");
-      expect(yield* Fiber.join(settled)).toEqual([
+      expect(yield* Fiber.join(allCallsEnded)).toEqual([
         CallResult.Returned({ result: "r1" }),
         CallResult.Returned({ result: "w1" }),
         CallResult.Returned({ result: "w2" }),
@@ -84,11 +84,11 @@ describe("step scheduler", () => {
       const { offer, responseEnded, started, release } = yield* harness(["r1", "w1"]);
       yield* offer(read("r1"));
       yield* offer(write("w1"));
-      const settled = yield* Effect.forkChild(responseEnded(false));
+      const allCallsEnded = yield* Effect.forkChild(responseEnded(false));
       yield* Effect.yieldNow;
       // The running read is not cut; it still gives its result.
       yield* release("r1");
-      const outcomes = yield* Fiber.join(settled);
+      const outcomes = yield* Fiber.join(allCallsEnded);
       expect(yield* started).toEqual(["r1"]);
       expect(outcomes[0]).toEqual(CallResult.Returned({ result: "r1" }));
       expect(outcomes[1]).toMatchObject({

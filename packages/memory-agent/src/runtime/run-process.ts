@@ -7,6 +7,13 @@ interface CommandOptions {
   readonly timeout?: number;
 }
 
+/**
+ * The entries of a git call's `-z` output. Without `-z` git quotes a file name with Korean or
+ * another non-ASCII letter, and the quoted name is no file's path.
+ */
+export const nulSeparated = (stdout: string): ReadonlyArray<string> =>
+  stdout.split("\0").filter((entry) => entry !== "");
+
 export function runProcess(
   options: CommandOptions & {
     readonly command: string;

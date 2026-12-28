@@ -3,7 +3,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 import { CardAgent, CardVerdict, CardVerifier } from "../src/kanban/card-agent.ts";
 import { VerdictFailure } from "../src/kanban/failures.ts";
-import type { ScriptedInvocation, ScriptedTurn } from "../src/testing/scripted-model.ts";
+import type { ScriptedInvocation, ScriptedResponse } from "../src/testing/scripted-model.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
 import { defaultTestResponder, selectTestModel } from "./support/provider.ts";
@@ -34,11 +34,11 @@ const writeSkill = Effect.fnUntraced(function* (root: string) {
 const writeReadonlySkill = Effect.fnUntraced(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = path.join(root, "glossary");
+  const directory = path.join(root, "vocabulary");
   yield* fs.makeDirectory(directory, { recursive: true });
   yield* fs.writeFileString(
     path.join(directory, "SKILL.md"),
-    "---\nname: glossary\ndescription: Explain the project's words.\n---\nRead the glossary with read_file.",
+    "---\nname: vocabulary\ndescription: Explain the project's words.\n---\nRead the vocabulary with read_file.",
   );
 });
 
@@ -183,7 +183,7 @@ testAgent({ testProvider: {} })("kanban card agents read project skills", (it) =
             ].forEach((tool) => expect(given).toContain(tool));
             const system = verifier?.system.join("\n");
             expect(system).not.toContain("- review (project): Review the work.");
-            expect(system).not.toContain("- glossary (project): Explain the project's words.");
+            expect(system).not.toContain("- vocabulary (project): Explain the project's words.");
           }),
         { concurrency: 1 },
       );
@@ -197,9 +197,9 @@ const git = (cwd: string, ...args: ReadonlyArray<string>) =>
   );
 
 /** A verifier that changes `tracked.txt` as it passes the card, or only passes it. */
-const verifierTurn =
+const verifierResponder =
   (edit: boolean) =>
-  (invocation: ScriptedInvocation): ScriptedTurn => {
+  (invocation: ScriptedInvocation): ScriptedResponse => {
     if (!invocation.system.join("\n").includes("You verify one finished card"))
       return defaultTestResponder(invocation);
     const last = invocation.history.at(-1);
@@ -259,7 +259,7 @@ const verifiedInRepository = Effect.gen(function* () {
   });
 });
 
-testAgent({ testProvider: { responder: verifierTurn(true) } })(
+testAgent({ testProvider: { responder: verifierResponder(true) } })(
   "a verifier that changes the work it judges",
   (it) => {
     it.effect("does not pass it, and names the files it changed", () =>
@@ -277,7 +277,7 @@ testAgent({ testProvider: { responder: verifierTurn(true) } })(
   },
 );
 
-testAgent({ testProvider: { responder: verifierTurn(false) } })(
+testAgent({ testProvider: { responder: verifierResponder(false) } })(
   "a verifier that leaves the work as it is",
   (it) => {
     it.effect("passes it as it recorded", () =>

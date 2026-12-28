@@ -33,7 +33,7 @@ import { Checkouts, type Placement } from "./checkouts.ts";
 import type { PassProgress } from "./contracts.ts";
 import { readLinesFrom } from "./lines.ts";
 import { findTranscripts, importSources, type Transcript } from "./sources.ts";
-import { WriteTurns } from "./write-turns.ts";
+import { WriteSlots } from "./write-slots.ts";
 import { keepWorktreeParents, readKnownRoots } from "./worktree-parents.ts";
 
 /** How long a conversation's title may be; the session list shows one line. */
@@ -138,7 +138,7 @@ const make = (home: string) =>
     const projects = yield* Projects;
     const sessions = yield* Sessions;
     const bulk = yield* BulkNodes;
-    const turns = yield* WriteTurns;
+    const slots = yield* WriteSlots;
     const config = yield* GlobalConfig;
     const redactor = yield* SecretRedactor;
     const canonicalPath = (path: string) =>
@@ -436,7 +436,7 @@ const make = (home: string) =>
           // The sink also ends once more on the stream's end, with nothing taken.
           Stream.filter((piece) => Chunk.isNonEmpty(piece.items)),
           Stream.mapEffect((piece) =>
-            turns
+            slots
               .writing(
                 bulk.write({
                   source: transcript.source,

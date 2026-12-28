@@ -28,6 +28,7 @@ import {
 } from "./contracts.ts";
 import {
   notStartedStatus,
+  startsEarly,
   validatePlanDependencies,
   type PlanDependenciesRejected,
 } from "./plan-schedule.ts";
@@ -109,14 +110,14 @@ const field = <A>(current: A | undefined, next: A | null | undefined) =>
   next === undefined ? current : (next ?? undefined);
 
 const patched = (card: PlanStep, patch: CardPatch): PlanStep => {
-  const { boundaries, risk, requiredEvidence, humanDecision, ...core } = patch;
+  const { boundaries, risk, requiredEvidence, developerDecision, ...core } = patch;
   return {
     ...Struct.omit(card, cardContractKeys),
     ...core,
     ...optionalProperty("boundaries", field(card.boundaries, boundaries)),
     ...optionalProperty("risk", field(card.risk, risk)),
     ...optionalProperty("requiredEvidence", field(card.requiredEvidence, requiredEvidence)),
-    ...optionalProperty("humanDecision", field(card.humanDecision, humanDecision)),
+    ...optionalProperty("developerDecision", field(card.developerDecision, developerDecision)),
   };
 };
 
@@ -158,7 +159,7 @@ const restatus = (steps: readonly PlanStep[], card: PlanStep): PlanStep =>
       );
       return { ...card, status: notStartedStatus(steps, (id) => HashSet.has(done, id))(card) };
     }),
-    Match.whenOr("in_progress", "verify", "human_decision", "done", "blocked", () => card),
+    Match.whenOr("in_progress", "verify", "developer_decision", "done", "blocked", () => card),
     Match.exhaustive,
   );
 
@@ -269,12 +270,12 @@ export const planBoardEdit = Effect.fnUntraced(function* (
  * on whichever of the two the card's dependencies allow.
  */
 export const cardTransitions = {
-  backlog: ["ready", "human_decision", "blocked"],
-  ready: ["backlog", "in_progress", "human_decision", "blocked"],
-  in_progress: ["ready", "verify", "human_decision", "blocked"],
-  verify: ["ready", "in_progress", "done", "human_decision", "blocked"],
-  human_decision: ["backlog", "ready", "in_progress", "verify", "done", "blocked"],
-  blocked: ["backlog", "ready", "human_decision"],
+  backlog: ["ready", "developer_decision", "blocked"],
+  ready: ["backlog", "in_progress", "developer_decision", "blocked"],
+  in_progress: ["ready", "verify", "developer_decision", "blocked"],
+  verify: ["ready", "in_progress", "done", "developer_decision", "blocked"],
+  developer_decision: ["backlog", "ready", "in_progress", "verify", "done", "blocked"],
+  blocked: ["backlog", "ready", "developer_decision"],
   done: [],
 } as const satisfies { readonly [From in CardStatus]: readonly CardStatus[] };
 
@@ -305,7 +306,8 @@ export const planCardTransition = Effect.fnUntraced(function* (
   if (card.status !== transition.from)
     return yield* BoardEditRefused.make({ reason: "card_status_changed" });
   const allowed: readonly CardStatus[] = cardTransitions[transition.from];
-  if (!allowed.includes(transition.to))
+  const earlyStart = transition.to === "in_progress" && startsEarly(plan.steps)(card);
+  if (!allowed.includes(transition.to) && !earlyStart)
     return yield* BoardEditRefused.make({ reason: "card_transition_invalid" });
   const steps = restatusAll(
     plan.steps.map((step) => (step.id === card.id ? { ...step, status: transition.to } : step)),
@@ -347,7 +349,7 @@ export const planCardHold = Effect.fnUntraced(function* (
   };
 });
 
-/** Settles cards waiting for approval: approved, or the reviewer's verdict that leaves them to the user. */
+/** Decides cards waiting for approval: approved, or the reviewer's verdict that leaves them to the user. */
 export type CardApprovalChange = Data.TaggedEnum<{
   Approve: {};
   Review: { readonly review: CardApprovalReview };
@@ -371,7 +373,7 @@ export const planCardApproval = Effect.fnUntraced(function* (
     return yield* BoardEditRefused.make({ reason: "card_missing" });
   if (cards.some((card) => card.approval === undefined))
     return yield* BoardEditRefused.make({ reason: "card_not_pending" });
-  const settled = (card: PlanStep): PlanStep =>
+  const withDecision = (card: PlanStep): PlanStep =>
     CardApprovalChange.$match(change, {
       Approve: () => Struct.omit(card, ["approval"]),
       Review: ({ review }) =>
@@ -382,7 +384,7 @@ export const planCardApproval = Effect.fnUntraced(function* (
     plan: {
       ...plan,
       steps: restatusAll(
-        plan.steps.map((step) => (HashSet.has(ids, step.id) ? settled(step) : step)),
+        plan.steps.map((step) => (HashSet.has(ids, step.id) ? withDecision(step) : step)),
       ),
     },
     detail: CardApprovalChange.$match(change, {

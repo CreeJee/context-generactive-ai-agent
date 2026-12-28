@@ -74,16 +74,16 @@ describe("createLiveRuns", () => {
     }),
   );
 
-  it.effect("run end waits for settlement before releasing its lifetime", () =>
+  it.effect("run end waits for the work after the run before releasing its lifetime", () =>
     Effect.gen(function* () {
       const { runs, first } = yield* fixture;
-      const settling = yield* Deferred.make<void>();
+      const afterRunStarted = yield* Deferred.make<void>();
       const complete = yield* Deferred.make<void>();
       const claim = yield* runs.claim({
         sessionId: "session",
         runId: "first",
         controller: first,
-        settle: Deferred.succeed(settling, undefined).pipe(
+        afterRun: Deferred.succeed(afterRunStarted, undefined).pipe(
           Effect.andThen(Deferred.await(complete)),
         ),
       });
@@ -93,7 +93,7 @@ describe("createLiveRuns", () => {
       if (claim === null || active === null) return;
       const release = yield* Effect.forkChild(claim.release);
       const ended = yield* Effect.forkChild(active.ended);
-      yield* Deferred.await(settling);
+      yield* Deferred.await(afterRunStarted);
       expect(release.pollUnsafe()).toBeUndefined();
       expect(ended.pollUnsafe()).toBeUndefined();
       yield* Deferred.succeed(complete, undefined);

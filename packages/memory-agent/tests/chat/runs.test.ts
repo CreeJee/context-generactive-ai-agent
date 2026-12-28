@@ -155,7 +155,7 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
     }),
   );
 
-  it.effect("stores images with the user turn and sends provider-neutral image parts", () =>
+  it.effect("stores images with the user statement and sends provider-neutral image parts", () =>
     Effect.gen(function* () {
       yield* selectTestModel("fast-1", "low");
       const sessionId = yield* freshSession;
@@ -178,7 +178,7 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
       );
       expect(invocations()[0]?.system.join("\n")).toContain(attachmentInstructions);
 
-      // A later turn replays the earlier image as inline data the provider can read.
+      // A later run replays the earlier image as inline data the provider can read.
       yield* page.send("look at it again");
       expect(invocations()).toHaveLength(2);
       expect(

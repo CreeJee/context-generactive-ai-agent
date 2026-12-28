@@ -812,7 +812,7 @@ describe("subscription language model", () => {
 });
 
 describe("subscription request body", () => {
-  it.effect("ends an Anthropic conversation that ends on an answer with a user turn", () =>
+  it.effect("ends an Anthropic conversation that ends on an answer with a user message", () =>
     Effect.gen(function* () {
       const body = subscriptionBody({
         provider: "anthropic",

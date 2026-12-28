@@ -5,7 +5,7 @@ import { toPrompt } from "./prompt.ts";
 
 /**
  * The app's single model calls on Effect AI (docs/effect-ai-migration.md step 7): permission
- * review, report diagnosis, interpretation, turn summaries and structured generation ask one
+ * review, report diagnosis, interpretation, conversation summaries and structured generation ask one
  * question under one system prompt, with no tools and no history.
  */
 export interface SingleCall {

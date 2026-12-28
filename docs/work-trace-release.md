@@ -52,7 +52,7 @@ the preflight backup or deploy a forward-fix build.
 | reconnect/restart and exactly-once parent notification | `tests/work-trace-stream.test.ts`, `tests/work-trace-resume.test.ts`                                               |
 | legacy migration, nullable origin, redaction/tombstone | `tests/work-trace-migrations.test.ts`, `tests/work-trace-provenance.test.ts`, `tests/work-trace-lifecycle.test.ts` |
 | background work kept out of Work Trace                 | `tests/background-tasks-migration.test.ts`, `tests/agents/background-tasks.test.ts`                                |
-| exposure off/on without shadow-data loss               | `tests/chat/turns.test.ts`                                                                                         |
+| exposure off/on without shadow-data loss               | `tests/chat/runs.test.ts`                                                                                          |
 | indexed large-tree/replay budget                       | `tests/work-trace-release.test.ts`                                                                                 |
 
 Release verification commands:

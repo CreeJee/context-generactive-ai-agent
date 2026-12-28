@@ -69,6 +69,16 @@ export const verdictNeedsUser = VerdictFailure.match({
   ChangedWork: () => false,
 });
 
+/** Whether a verifier run ended without judging the work: it could not run or recorded no verdict. */
+export const verdictUnjudged = VerdictFailure.match({
+  Rejected: () => false,
+  ChangedWork: () => false,
+  NoVerdict: () => true,
+  NotFinished: () => true,
+  ModelSelectionRequired: () => true,
+  Unavailable: () => true,
+});
+
 /** How a card's agent run ended without finishing the card. */
 export const AgentFailureCode = Schema.Literals([
   "model_selection_required",
@@ -115,14 +125,14 @@ export type CardFailure = typeof CardFailure.Type;
 /**
  * What the card's next attempt reads about a failure it can act on: the verifier's own words, when
  * it wrote why it did not pass the work (the board shows them as the verifier's opinion), the files
- * a verifier changed and left in the card's folder, or the conflict markers its last run left.
+ * a verifier changed, or the conflict markers its last run left.
  */
 export const failureNote = (failure: CardFailure): ReadonlyArray<string> =>
   CardFailure.guards.Verification(failure) && VerdictFailure.guards.Rejected(failure.verdict)
     ? [`The verifier did not pass your last work: ${failure.verdict.note}`]
     : CardFailure.guards.Verification(failure) && VerdictFailure.guards.ChangedWork(failure.verdict)
       ? [
-          `A verifier changed files of your work instead of only judging it, so its verdict did not count: ${failure.verdict.files.join(", ")}. Its changes are still in your folder, uncommitted. Check each one, keep what the card needs and undo the rest.`,
+          `A verifier changed files of your work instead of only judging it, so its verdict did not count: ${failure.verdict.files.join(", ")}. Check that each of these files still holds your work, and undo anything the verifier left in it.`,
         ]
       : CardFailure.guards.Worktree(failure) && failure.reason === "ConflictUnresolved"
         ? [
@@ -171,7 +181,7 @@ export const CardHoldReason = JsonTaggedUnion({
   /** The card agent stopped the card with yield_card; no failure penalty. */
   Yielded: { reason: CardYieldReason },
   /**
-   * A stakeholder's answer changed a choice the card was built on (4-A 재조정); the card waits
+   * An answer to a domain question changed a choice the card was built on (4-A 재조정); the card waits
    * without a failure penalty until the planner marks it reconciled.
    */
   QuestionReconciling: { questionIds: Schema.Array(Schema.String) },

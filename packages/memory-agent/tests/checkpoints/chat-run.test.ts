@@ -3,7 +3,7 @@ import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { git } from "../../src/testing/kanban.ts";
-import type { ScriptedResponder, ScriptedTurn } from "../../src/testing/scripted-model.ts";
+import type { ScriptedResponder, ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { openPage } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { freshSession, TestEnv, testAgent } from "../support/test-env.ts";
@@ -33,7 +33,7 @@ const scripts = HashMap.make<Array<[string, ReadonlyArray<Call>]>>(
 const isUser = (message: StoredMessage) =>
   message.role === "user" && Schema.is(Schema.String)(message.content);
 
-const responder: ScriptedResponder = ({ history, run }): ScriptedTurn => {
+const responder: ScriptedResponder = ({ history, run }): ScriptedResponse => {
   const asked = history.findLastIndex(isUser);
   const said = history[asked]?.content;
   const calls = Schema.is(Schema.String)(said)

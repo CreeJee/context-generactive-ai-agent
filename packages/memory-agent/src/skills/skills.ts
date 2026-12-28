@@ -56,7 +56,7 @@ export const projectSkillsDirectory = (projectRoot: string) =>
   join(projectRoot, ".agents", "skills");
 
 /** Longest SKILL.md read, in characters, and longest description shown to the model. */
-export const maxSkillCharacters = 32_000;
+const maxSkillCharacters = 32_000;
 /** Size past which a SKILL.md cannot fit: UTF-8 spends at most 3 bytes per UTF-16 unit. */
 export const maxSkillBytes = maxSkillCharacters * 3;
 export const maxDescriptionCharacters = 1_024;

@@ -24,7 +24,7 @@ const encodeArguments = Schema.encodeEffect(
 );
 
 /** A fresh session whose user node starts the run, as chat.ts records it. */
-const userTurn = Effect.fnUntraced(function* (text: string) {
+const userStatement = Effect.fnUntraced(function* (text: string) {
   const { project } = yield* TestEnv;
   const session = yield* (yield* Sessions).create(project.id);
   const user = yield* (yield* Nodes).append({
@@ -39,13 +39,13 @@ const userTurn = Effect.fnUntraced(function* (text: string) {
 testAgent()(function (it) {
   it.effect("a chat run records the notify_session call and its result", () =>
     Effect.gen(function* () {
-      const { project, session, user } = yield* userTurn("다른 대화에 남겨 줘.");
+      const { project, session, user } = yield* userStatement("다른 대화에 남겨 줘.");
       const other = yield* (yield* Sessions).create(project.id);
       const tools = yield* notifyToolFor(project.id, session.id);
       const runId = `${session.id}:run`;
       const sent = yield* encodeArguments({ toSession: other.id, body: "아까 그 안건 보내요" });
       yield* scriptedRun({
-        turns: [
+        responses: [
           {
             text: "다른 대화에 남겨 둘게요.",
             toolCalls: [
@@ -99,12 +99,12 @@ testAgent()(function (it) {
 
   it.effect("a refused call is recorded as a failed tool result", () =>
     Effect.gen(function* () {
-      const { project, session, user } = yield* userTurn("남겨 줘.");
+      const { project, session, user } = yield* userStatement("남겨 줘.");
       const tools = yield* notifyToolFor(project.id, session.id);
       const runId = `${session.id}:run`;
       const sent = yield* encodeArguments({ toSession: "no-such-session", body: "hi" });
       yield* scriptedRun({
-        turns: [
+        responses: [
           {
             toolCalls: [
               {

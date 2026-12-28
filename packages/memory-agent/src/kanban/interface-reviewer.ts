@@ -1,9 +1,9 @@
 /**
  * The blind interface review of a Goal branch, run in the Goal's `.goal` checkout before the Goal
  * verifier: the reviewer sees only the changed files' declarations, never their code, the card's
- * words or anyone's excuses. Forbidden glossary exports reject with no model call; a wiki with
+ * words or anyone's excuses. Forbidden vocabulary exports reject with no model call; a wiki with
  * nothing in it or a change with no exports passes with none. Otherwise one tool-less,
- * history-less model call judges the declarations against the glossary, the domain rules and the
+ * history-less model call judges the declarations against the vocabulary, the domain rules and the
  * accepted ADRs.
  */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -14,7 +14,7 @@ import { singleAnswer } from "../model/single-call.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import type { ModelSelection } from "../providers/contracts.ts";
 import { extractDeclarations, type FileDeclaration } from "../resolver/declarations.ts";
-import { checkGlossaryExports } from "../resolver/glossary-exports.ts";
+import { checkVocabularyExports } from "../resolver/vocabulary-exports.ts";
 import { AdrStatus, type WikiView } from "../wiki/contracts.ts";
 import { VerdictFailure, type SpecCheckDetail } from "./failures.ts";
 
@@ -54,8 +54,8 @@ const decodeAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewAnsw
 
 const reviewTimeoutMs = 5 * 60 * 1000;
 
-export const interfaceReviewInstructions = `You review the public interface of a change against a project's domain wiki. You see only declaration signatures, never implementation code.
-Check that the exported names and signatures fit the glossary's terms, the domain rules and the accepted architecture decisions. Judge only what the signatures show.
+const interfaceReviewInstructions = `You review the public interface of a change against a project's domain wiki. You see only declaration signatures, never implementation code.
+Check that the exported names and signatures fit the vocabulary's terms, the domain rules and the accepted architecture decisions. Judge only what the signatures show.
 Answer with JSON alone: {"passed": boolean, "summary": string, "issues": [{"path": string, "symbol": string, "reason": string}]}.`;
 
 const signatureOf = (files: ReadonlyArray<FileDeclaration>) =>
@@ -70,13 +70,13 @@ const undecided = (failure: VerdictFailure) => InterfaceReview.NotPassed({ failu
 
 const isAccepted = AdrStatus.guards.accepted;
 
-/** The prompt: declarations, glossary reverse mapping, unmapped exports, domain rules, ADRs. */
+/** The prompt: declarations, vocabulary reverse mapping, unmapped exports, domain rules, ADRs. */
 const interfaceReviewPrompt = (
   files: ReadonlyArray<FileDeclaration>,
   view: WikiView,
   unmapped: ReadonlyArray<{ readonly path: string; readonly symbol: string }>,
 ) => {
-  const mapping = view.glossaryTerms.map(
+  const mapping = view.vocabularyTerms.map(
     ({ value: entry }) => `- ${entry.codeTerm} -> ${entry.domainTerm}: ${entry.meaning}`,
   );
   const pages = view.domainPages.map(({ value: page }) =>
@@ -94,8 +94,8 @@ const interfaceReviewPrompt = (
     );
   return [
     `# Declarations\n${signatureOf(files)}`,
-    `# Glossary (codeTerm -> domainTerm: meaning)\n${mapping.join("\n") || "(none)"}`,
-    `# Exports with no glossary term\n${unmapped.map(({ path, symbol }) => `- ${path}: ${symbol}`).join("\n") || "(none)"}`,
+    `# Vocabulary (codeTerm -> domainTerm: meaning)\n${mapping.join("\n") || "(none)"}`,
+    `# Exports with no vocabulary term\n${unmapped.map(({ path, symbol }) => `- ${path}: ${symbol}`).join("\n") || "(none)"}`,
     `# Domain pages and rules\n${pages.join("\n\n") || "(none)"}`,
     `# Accepted ADRs\n${adrs.join("\n\n") || "(none)"}`,
   ].join("\n\n");
@@ -111,29 +111,29 @@ export const reviewDeclarations = Effect.fn("InterfaceReviewer.reviewDeclaration
   },
 ) {
   const exporting = input.files.filter((file) => file.exports.length > 0);
-  const check = checkGlossaryExports({
+  const check = checkVocabularyExports({
     files: exporting.map((file) => ({
       path: file.path,
       exports: file.exports.map((name) => ({ name, kind: "value" as const })),
     })),
-    glossaryTerms: input.view.glossaryTerms.map(({ value }) => value),
+    vocabularyTerms: input.view.vocabularyTerms.map(({ value }) => value),
   });
   const wikiEmpty =
     input.view.domainPages.length === 0 &&
     !input.view.adrs.some(({ value }) => isAccepted(value.status)) &&
-    input.view.glossaryTerms.length === 0;
+    input.view.vocabularyTerms.length === 0;
   if (check.forbidden.length > 0) {
     const offending = exporting.filter((file) =>
       check.forbidden.some((hit) => hit.path === file.path),
     );
     return notPassed({
       check: "interface",
-      specSummary: `Exports use forbidden glossary synonyms: ${check.forbidden.map((hit) => `${hit.path}: ${hit.symbol}`).join(", ")}`,
+      specSummary: `Exports use forbidden vocabulary synonyms: ${check.forbidden.map((hit) => `${hit.path}: ${hit.symbol}`).join(", ")}`,
       extractedSignature: signatureOf(offending),
       rejectionReason: check.forbidden
         .map(
           (hit) =>
-            `${hit.symbol} (${hit.path}) uses "${hit.matchedForbidden}"; the glossary term for ${hit.domainTerm} is ${hit.canonicalCodeTerm}.`,
+            `${hit.symbol} (${hit.path}) uses "${hit.matchedForbidden}"; the vocabulary term for ${hit.domainTerm} is ${hit.canonicalCodeTerm}.`,
         )
         .join("\n"),
     });

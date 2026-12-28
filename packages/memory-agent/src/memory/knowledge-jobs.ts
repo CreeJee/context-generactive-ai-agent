@@ -37,7 +37,7 @@ import {
   type Adr,
   AdrStatus,
   type DomainRule,
-  type GlossaryTerm,
+  type VocabularyTerm,
   type KnowledgeArticle,
   RejectedAlternative,
 } from "../wiki/contracts.ts";
@@ -115,7 +115,7 @@ const AdrCandidate = Schema.Struct({
   nodeId: Schema.optional(Schema.String),
   quote: Schema.optional(Schema.String),
 });
-const GlossaryTermCandidate = Schema.Struct({
+const VocabularyTermCandidate = Schema.Struct({
   domainTerm: Schema.String,
   codeTerm: Schema.String,
   meaning: Schema.String,
@@ -137,7 +137,7 @@ const WikiCandidates = Schema.Struct({
     Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
   ),
   adrs: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
-  glossaryTerms: Schema.Array(Schema.Unknown).pipe(
+  vocabularyTerms: Schema.Array(Schema.Unknown).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
   ),
 });
@@ -147,7 +147,7 @@ const decodeDomainPageCandidate = Schema.decodeUnknownOption(DomainPageCandidate
 const decodeDomainRuleCandidate = Schema.decodeUnknownOption(DomainRuleCandidate);
 const decodeKnowledgeArticleCandidate = Schema.decodeUnknownOption(KnowledgeArticleCandidate);
 const decodeAdrCandidate = Schema.decodeUnknownOption(AdrCandidate);
-const decodeGlossaryTermCandidate = Schema.decodeUnknownOption(GlossaryTermCandidate);
+const decodeVocabularyTermCandidate = Schema.decodeUnknownOption(VocabularyTermCandidate);
 
 const CountRow = Schema.Struct({ count: Schema.Finite });
 const ClusterNodeRow = Schema.Struct({
@@ -183,7 +183,7 @@ const emptyAdded: WikiCompileAdded = {
   domainRules: 0,
   knowledgeArticles: 0,
   adrs: 0,
-  glossaryTerms: 0,
+  vocabularyTerms: 0,
 };
 
 const normalizeSlug = (text: string): string =>
@@ -246,7 +246,7 @@ interface ProposedEntries {
   readonly domainRules: ReadonlyArray<DomainRule>;
   readonly knowledgeArticles: ReadonlyArray<KnowledgeArticle>;
   readonly adrs: ReadonlyArray<Adr>;
-  readonly glossaryTerms: ReadonlyArray<GlossaryTerm>;
+  readonly vocabularyTerms: ReadonlyArray<VocabularyTerm>;
 }
 
 interface UsedWikiKeys {
@@ -270,7 +270,7 @@ const countProposedEntries = (proposed: ProposedEntries) =>
   proposed.domainRules.length +
   proposed.knowledgeArticles.length +
   proposed.adrs.length +
-  proposed.glossaryTerms.length;
+  proposed.vocabularyTerms.length;
 
 const ruleKeyOf = (slug: string, ruleId: string) => `${slug}/${ruleId}`;
 
@@ -403,20 +403,20 @@ const proposeAdr = (
     };
   });
 
-const proposeGlossaryTerm = (
-  glossaryTermCandidate: typeof GlossaryTermCandidate.Type,
+const proposeVocabularyTerm = (
+  vocabularyTermCandidate: typeof VocabularyTermCandidate.Type,
   evidenceNodesById: EvidenceNodesById,
   usedKeys: UsedWikiKeys,
-): Result.Result<GlossaryTerm, SkipReason> =>
+): Result.Result<VocabularyTerm, SkipReason> =>
   Result.gen(function* () {
     const domainTerm = yield* requireNonEmpty(
-      glossaryTermCandidate.domainTerm.trim().slice(0, 100),
+      vocabularyTermCandidate.domainTerm.trim().slice(0, 100),
     );
-    const codeTerm = yield* requireNonEmpty(glossaryTermCandidate.codeTerm.trim().slice(0, 100));
-    const meaning = yield* requireNonEmpty(glossaryTermCandidate.meaning.trim().slice(0, 600));
+    const codeTerm = yield* requireNonEmpty(vocabularyTermCandidate.codeTerm.trim().slice(0, 100));
+    const meaning = yield* requireNonEmpty(vocabularyTermCandidate.meaning.trim().slice(0, 600));
     const evidenceNode = yield* requireEvidenceNode(
       evidenceNodesById,
-      glossaryTermCandidate.nodeId,
+      vocabularyTermCandidate.nodeId,
     );
     yield* requireUserStatement(evidenceNode);
     yield* requireUnusedKey(usedKeys.domainTerms, domainTerm.toLowerCase());
@@ -425,13 +425,13 @@ const proposeGlossaryTerm = (
       domainTerm,
       codeTerm,
       meaning,
-      forbiddenSynonyms: filterMapNonEmpty(glossaryTermCandidate.forbiddenSynonyms, (text) =>
+      forbiddenSynonyms: filterMapNonEmpty(vocabularyTermCandidate.forbiddenSynonyms, (text) =>
         text.trim(),
       ),
       provenance: {
         source: "memory",
-        quote: verifiedQuote(glossaryTermCandidate.quote, evidenceNode.text),
-        nodeId: glossaryTermCandidate.nodeId,
+        quote: verifiedQuote(vocabularyTermCandidate.quote, evidenceNode.text),
+        nodeId: vocabularyTermCandidate.nodeId,
       },
     };
   });
@@ -513,17 +513,17 @@ const collectPayloadProposals = (
     ),
     collectProposals(
       Arr.getSomes(
-        Arr.map(payload.glossaryTerms, (candidate) => decodeGlossaryTermCandidate(candidate)),
+        Arr.map(payload.vocabularyTerms, (candidate) => decodeVocabularyTermCandidate(candidate)),
       ),
-      (glossaryTermCandidate, usedKeys) =>
-        proposeGlossaryTerm(glossaryTermCandidate, evidenceNodesById, usedKeys),
-      ({ proposed, usedKeys, ...rest }, glossaryTerm) => ({
+      (vocabularyTermCandidate, usedKeys) =>
+        proposeVocabularyTerm(vocabularyTermCandidate, evidenceNodesById, usedKeys),
+      ({ proposed, usedKeys, ...rest }, vocabularyTerm) => ({
         ...rest,
-        proposed: { ...proposed, glossaryTerms: [...proposed.glossaryTerms, glossaryTerm] },
+        proposed: { ...proposed, vocabularyTerms: [...proposed.vocabularyTerms, vocabularyTerm] },
         usedKeys: {
           ...usedKeys,
-          domainTerms: HashSet.add(usedKeys.domainTerms, glossaryTerm.domainTerm.toLowerCase()),
-          codeTerms: HashSet.add(usedKeys.codeTerms, glossaryTerm.codeTerm.toLowerCase()),
+          domainTerms: HashSet.add(usedKeys.domainTerms, vocabularyTerm.domainTerm.toLowerCase()),
+          codeTerms: HashSet.add(usedKeys.codeTerms, vocabularyTerm.codeTerm.toLowerCase()),
         },
       }),
     ),
@@ -813,7 +813,7 @@ const make = Effect.gen(function* () {
                 .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
               const processed = yield* Ref.updateAndGet(
                 processedRef,
-                (count) => count + outcome.settled + outcome.failed,
+                (count) => count + outcome.interpreted + outcome.failed,
               );
               yield* Ref.update(topicsRef, (count) => count + outcome.topicsAdded);
               yield* Ref.update(correctionsRef, (count) => count + outcome.correctionsAdded);
@@ -881,7 +881,7 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const approveOverlayUnlessGlossaryOnly = (projectId: string, proposalId: string) =>
+  const approveOverlayUnlessVocabularyOnly = (projectId: string, proposalId: string) =>
     wiki
       .approveOverlay(projectId, proposalId)
       .pipe(Effect.catchTag("OverlayEmpty", () => Effect.void));
@@ -934,7 +934,7 @@ const make = Effect.gen(function* () {
     readonly domainSlugs: ReadonlyArray<string>;
     readonly knowledgeSlugs: ReadonlyArray<string>;
     readonly adrIds: ReadonlyArray<string>;
-    readonly glossaryTerms: ReadonlyArray<string>;
+    readonly vocabularyTerms: ReadonlyArray<string>;
   }
 
   const askModelForWikiCandidates = (
@@ -1012,7 +1012,7 @@ const make = Effect.gen(function* () {
             domainRules: [],
             knowledgeArticles: [],
             adrs: [],
-            glossaryTerms: [],
+            vocabularyTerms: [],
           },
           usedKeys: {
             pageSlugs: HashSet.fromIterable(baseKeys.pageSlugs),
@@ -1053,7 +1053,7 @@ const make = Effect.gen(function* () {
                 domainSlugs: Arr.take(Arr.fromIterable(progress.usedKeys.pageSlugs), 40),
                 knowledgeSlugs: Arr.take(Arr.fromIterable(progress.usedKeys.knowledgeSlugs), 40),
                 adrIds: Arr.take(Arr.fromIterable(progress.usedKeys.adrIds), 40),
-                glossaryTerms: Arr.take(Arr.fromIterable(progress.usedKeys.domainTerms), 60),
+                vocabularyTerms: Arr.take(Arr.fromIterable(progress.usedKeys.domainTerms), 60),
               };
               const progressAfterCluster = yield* askModelForWikiCandidates(
                 runtime,
@@ -1123,7 +1123,7 @@ const make = Effect.gen(function* () {
 
         const proposalId = yield* crypto.uuidV4();
         const writeInOrder = { concurrency: 1, discard: true } as const;
-        const glossaryTermsWritten = yield* Effect.gen(function* () {
+        const vocabularyTermsWritten = yield* Effect.gen(function* () {
           yield* wiki.discardPendingWikiProposals(projectId);
           yield* wiki.openWikiProposal(projectId, proposalId);
           yield* Effect.forEach(
@@ -1146,16 +1146,16 @@ const make = Effect.gen(function* () {
             (adr) => wiki.putAdr(projectId, proposalId, adr),
             writeInOrder,
           );
-          const glossaryWrites = yield* Effect.forEach(
-            proposed.glossaryTerms,
-            (glossaryTerm) =>
-              wiki.putGlossaryTerm(projectId, proposalId, glossaryTerm).pipe(
+          const vocabularyWrites = yield* Effect.forEach(
+            proposed.vocabularyTerms,
+            (vocabularyTerm) =>
+              wiki.putVocabularyTerm(projectId, proposalId, vocabularyTerm).pipe(
                 Effect.as(true),
-                Effect.catchTag("GlossaryTermTaken", () => Effect.succeed(false)),
+                Effect.catchTag("VocabularyTermTaken", () => Effect.succeed(false)),
               ),
             { concurrency: 1 },
           );
-          return Arr.countBy(glossaryWrites, (wasWritten) => wasWritten);
+          return Arr.countBy(vocabularyWrites, (wasWritten) => wasWritten);
         }).pipe(
           Effect.onError(() => wiki.discardOverlay(proposalId).pipe(Effect.ignore)),
           Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })),
@@ -1166,7 +1166,7 @@ const make = Effect.gen(function* () {
           domainRules: proposed.domainRules.length,
           knowledgeArticles: proposed.knowledgeArticles.length,
           adrs: proposed.adrs.length,
-          glossaryTerms: glossaryTermsWritten,
+          vocabularyTerms: vocabularyTermsWritten,
         };
         return {
           clustersProcessed: clusters.length,
@@ -1304,7 +1304,7 @@ const make = Effect.gen(function* () {
     proposalId: string,
   ) {
     yield* requirePendingWikiProposal(projectId, proposalId);
-    yield* approveOverlayUnlessGlossaryOnly(projectId, proposalId).pipe(
+    yield* approveOverlayUnlessVocabularyOnly(projectId, proposalId).pipe(
       Effect.andThen(wiki.promoteOverlay(proposalId)),
       Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })),
     );

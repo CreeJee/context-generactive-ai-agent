@@ -784,7 +784,7 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
       const outcome = yield* Deferred.make<McpLoginOutcome>();
       const finished = yield* Ref.make(false);
       const claimed = yield* Ref.make(false);
-      /** Settles once: the listener closes, then the outcome is reported. */
+      /** Finishes once: the listener closes, then the outcome is reported. */
       const finish = (result: McpLoginOutcome): Effect.Effect<void> =>
         Effect.gen(function* () {
           if (yield* Ref.getAndSet(finished, true)) return;
@@ -803,7 +803,7 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
       );
       // The request Scope closes after its response is written, so finishing from its finalizer
       // never interrupts the callback that is answering.
-      const settleAfterResponse = (result: McpLoginOutcome) =>
+      const finalizeResponse = (result: McpLoginOutcome) =>
         Effect.addFinalizer(() => Effect.asVoid(Effect.forkDetach(finish(result))));
       const respond = (text: string, status: number) =>
         HttpServerResponse.text(text, {
@@ -837,7 +837,7 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
           callback.searchParams.get("state") === state
             ? yield* completed(callback.searchParams)
             : failedLogin({ code: "login_failed", detail: "state mismatch" });
-        yield* settleAfterResponse(result);
+        yield* finalizeResponse(result);
         return McpLoginOutcome.$match(result, {
           succeeded: () =>
             respond(i18n._(msg`로그인했습니다. 이 창을 닫고 앱으로 돌아가 주십시오.`), 200),

@@ -539,7 +539,7 @@ export const jsonSchemaIssues = ({
  * The arguments repaired to fit `schema`, when they do not fit it as sent and the repair makes them
  * fit. A schema the validator cannot read repairs nothing.
  */
-export const repairedInput = ({
+const repairedInput = ({
   schema,
   params,
 }: {

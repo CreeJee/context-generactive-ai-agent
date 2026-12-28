@@ -366,7 +366,7 @@ const score = Effect.gen(function* () {
               at16: 0,
             }),
           ),
-          // Append each row as it settles, success or failure.
+          // Append each row as it ends, success or failure.
           Effect.tap(dump),
         ),
     { concurrency },

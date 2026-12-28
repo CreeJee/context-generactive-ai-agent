@@ -1,4 +1,4 @@
-// Development tool: checks what Korean wording says (banned phrases, glossary spellings, sentence
+// Development tool: checks what Korean wording says (banned phrases, preferred spellings, sentence
 // endings), which Lingui does not. It reads the catalogs `lingui extract` writes, and for the Claude
 // Code hook the messages of an edited source file. Which files it reads comes from `../policy.ts`.
 // Runs from the commit hook, the Claude Code PostToolUse hook, and by hand.

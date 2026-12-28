@@ -10,14 +10,14 @@ export const queueDeliveredEvent = "memory-agent.queue.delivered";
 
 /**
  * How a queued message reached the agent: `tool_boundary` added to the conversation when a tool
- * call returned, `next_turn` sent as the next turn after the run completed.
+ * call returned, `next_run` started the next run after the run completed.
  */
-export const DeliveryVia = Schema.Literals(["tool_boundary", "next_turn"]);
+export const DeliveryVia = Schema.Literals(["tool_boundary", "next_run"]);
 export type DeliveryVia = typeof DeliveryVia.Type;
 
 const ItemState = JsonTaggedUnion({
   /**
-   * Goes out at the next tool-call boundary, or as the next turn the server starts when the run
+   * Goes out at the next tool-call boundary, or in the next run the server starts when the run
    * completes. `delivery` says whether the message also cut the answer being written
    * (`interrupt`) or waited for it (`wake`).
    */
@@ -48,7 +48,7 @@ export type QueuedMessage = typeof QueuedMessage.Type;
 
 /** Where the next delivery happens, as `QueueSnapshot.nextDelivery` names it. */
 const Delivery = JsonTaggedUnion({
-  /** The head waits: the server sends it as the next turn once nothing runs (2026-11-02). */
+  /** The head waits: the server starts the next run with it once nothing runs (2026-11-02). */
   server: {},
   blocked: { messageId: Schema.String, reason: Schema.Literals(["editing", "held"]) },
   empty: {},
@@ -68,8 +68,8 @@ export const QueueRequest = Schema.Struct({
   text: Schema.String,
   attachmentIds: Schema.Array(Schema.String),
   /**
-   * wake: the next tool-call boundary, or the next turn once the run completes. interrupt: also
-   * cuts the answer being written. The server sends the next turn either way, with no page needed.
+   * wake: the next tool-call boundary, or the next run once the run completes. interrupt: also
+   * cuts the answer being written. The server starts the next run either way, with no page needed.
    */
   delivery: UserMessageDelivery,
 });

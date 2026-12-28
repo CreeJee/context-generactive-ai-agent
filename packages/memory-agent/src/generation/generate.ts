@@ -9,7 +9,7 @@ import { jsonSchemaIssues } from "../tools/input-repair.ts";
 import type { GenerationImage, GenerationRequest } from "./contracts.ts";
 
 /** Standing instructions for one generation: the request is the user's message. */
-export const generationInstructions = (schema: GenerationRequest["schema"]) =>
+const generationInstructions = (schema: GenerationRequest["schema"]) =>
   `You answer one request from an app, such as writing a commit message, a pull request, a branch name or a title. The user's message is the request and the material to work from. Do not use tools, ask questions or explain.
 
 Reply with a single JSON value that matches this JSON Schema, and nothing else: no prose and no code fence.

@@ -60,13 +60,13 @@ export type EmbedderRuntime = EmbeddingOverview["running"];
 export const EmbedderRuntime = Data.taggedEnum<EmbedderRuntime>();
 
 /**
- * Whether someone waits on an embedding: `interactive` (a question, a turn's rules) goes to the
+ * Whether someone waits on an embedding: `interactive` (a question, a run's rules) goes to the
  * worker before any `background` work (the backfill) still waiting for it.
  */
 export type EmbeddingPriority = "interactive" | "background";
 
 /** A query is asked by someone waiting; documents are indexed in the background. */
-export const defaultPriority = {
+const defaultPriority = {
   query: "interactive",
   document: "background",
 } as const satisfies Record<EmbeddingRole, EmbeddingPriority>;

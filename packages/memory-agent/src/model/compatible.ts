@@ -136,7 +136,7 @@ const compatibleToolCallId = (id: string, attempt: number) =>
       ).slice(0, 8)}`
     : joinedToolCallId(id);
 
-/** The model a compatible request goes to; turns any other model wrote are replayed as foreign. */
+/** The model a compatible request goes to; answers any other model wrote are replayed as foreign. */
 export const compatibleTarget = (model: string): ReplayTarget => ({
   source: { provider: "openai-compatible", api: "openai-completions", model },
   toolCallId: compatibleToolCallId,
@@ -235,9 +235,9 @@ const callArguments = (part: Prompt.ToolCallPart) =>
   partOptions(part).arguments ?? JSON.stringify(part.params);
 
 /**
- * What a part an image-blind model reads instead of an image: an earlier turn's image becomes a
+ * What a part an image-blind model reads instead of an image: an earlier message's image becomes a
  * note, so a conversation can continue on the model without pretending it saw anything
- * (decisions.md 2026-11-02). A new turn's image is refused before a run starts (`AgentChat`).
+ * (decisions.md 2026-11-02). A new statement's image is refused before a run starts (`AgentChat`).
  */
 const imagePlaceholder: ChatContentPart = { type: "text", text: "[image from an earlier message]" };
 
@@ -294,7 +294,7 @@ const userMessage = (
   );
 
 /**
- * An assistant turn, with the reasoning it streamed sent back in `reasoning_content`: chat
+ * An assistant message, with the reasoning it streamed sent back in `reasoning_content`: chat
  * templates that keep thinking between tool calls (GLM on vLLM) read it there. Another model's
  * reasoning is already text here (`providerPrompt`).
  */
@@ -438,7 +438,7 @@ export const compatibleBody = Effect.fnUntraced(function* (request: CompatibleRe
  * The tokens one image part counts for in the local context guard, as other chat apps budget
  * images instead of counting their base64 characters (decisions.md 2026-11-02).
  */
-export const tokensPerImage = 1_000;
+const tokensPerImage = 1_000;
 
 /**
  * The image parts of a Chat Completions message, in user content and in tool results' trailing
@@ -467,7 +467,7 @@ const withoutImageData = (message: ChatMessage): ChatMessage =>
  *
  * When the request would not fit, the images older than the newest one leave in one generous pass,
  * each as the placeholder an image-blind model reads, so a conversation can continue instead of
- * ending at the guard; the newest image is what the turn turns on and never leaves. A request that
+ * ending at the guard; the newest image is what the request is about and never leaves. A request that
  * still does not fit is refused (`ContextLimitExceeded`), as one without images is.
  */
 const withinContext = (
@@ -966,8 +966,8 @@ const translateEvent = (
     Match.orElse((chunk) => translateChunk(toolCalling, state, decodeChunk(chunk))),
   );
 
-/** The turn's reason as TanStack reported it: a call makes it `tool_calls`. */
-const turnFinishReason = (state: Translation): FinishReason => {
+/** The response's reason as TanStack reported it: a call makes it `tool_calls`. */
+const responseFinishReason = (state: Translation): FinishReason => {
   const reason = Option.filter(state.finishReason, isFinishReason);
   return Option.filter(reason, (known) => known === "length").pipe(
     Option.orElse(() =>
@@ -979,7 +979,7 @@ const turnFinishReason = (state: Translation): FinishReason => {
 };
 
 /**
- * The end of the stream: what is open closes and the turn finishes. An unfinished stream fails as
+ * The end of the stream: what is open closes and the response finishes. An unfinished stream fails as
  * cut (`Disconnected`, with the transport codes its body `dropped` with) when it ended before
  * `[DONE]`, and as unreadable when the server ended it.
  */
@@ -1015,7 +1015,7 @@ const finished =
                 },
                 {
                   type: "finish",
-                  reason: finishReasons[turnFinishReason(done)],
+                  reason: finishReasons[responseFinishReason(done)],
                   usage: finishUsage(done.usage),
                 },
               ]),
@@ -1151,7 +1151,7 @@ const transportCodes = (reason: HttpClientError.TransportError | HttpClientError
   errorCodesOf(reason.cause);
 
 /**
- * Where a streamed request's body puts the transport codes of its dropped connection, so the turn's
+ * Where a streamed request's body puts the transport codes of its dropped connection, so the call's
  * `Disconnected` failure carries them to the run's error and a report. Each streamed request
  * provides its own; without one the codes are only logged.
  */
@@ -1268,7 +1268,7 @@ export const compatibleModel = Effect.fnUntraced(function* (options: CompatibleM
           Effect.mapError((error) => withDiagnostic(error, diagnostic)),
         );
         return events.pipe(
-          // None marks the end of the stream, where the turn finishes.
+          // None marks the end of the stream, where the response finishes.
           Stream.map(Option.some),
           Stream.concat(Stream.succeed(Option.none<OpenAiClient.ChatCompletionStreamEvent>())),
           Stream.mapAccumEffect(
@@ -1284,9 +1284,9 @@ export const compatibleModel = Effect.fnUntraced(function* (options: CompatibleM
                   Ref.get(dropped).pipe(
                     Effect.flatMap((codes) => Effect.fromResult(finished(codes)(state))),
                     Effect.tap(([done]) =>
-                      // One provider turn's outcome as counts only: no prompt, reply, model, endpoint or key.
-                      Effect.logInfo("Compatible model turn finished", {
-                        finishReason: turnFinishReason(done),
+                      // One provider response's outcome as counts only: no prompt, reply, model, endpoint or key.
+                      Effect.logInfo("Compatible model response finished", {
+                        finishReason: responseFinishReason(done),
                         toolDefinitions: payload.tools?.length ?? 0,
                         toolCalls: done.endedCalls,
                       }),

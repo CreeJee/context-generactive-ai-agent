@@ -23,7 +23,7 @@ import { isTruthy } from "../truthy.ts";
 
 /**
  * Provider-free Effect AI model for tests: the agent loop, tools and persistence still run; only
- * the model's turns are scripted.
+ * the model's responses are scripted.
  */
 
 export interface ScriptedToolCall {
@@ -33,10 +33,10 @@ export interface ScriptedToolCall {
   readonly arguments: string;
 }
 
-export interface ScriptedTurn {
+export interface ScriptedResponse {
   readonly text?: string;
   readonly toolCalls?: ReadonlyArray<ScriptedToolCall>;
-  /** Wait before emitting this turn. Useful for cancellation and concurrency tests. */
+  /** Wait before emitting this response. Useful for cancellation and concurrency tests. */
   readonly delayMs?: number;
   /** Wait for a test-controlled release; interrupting the step ends the wait. */
   readonly waitFor?: Effect.Effect<void, Cause.UnknownError>;
@@ -62,7 +62,7 @@ export interface ScriptedInvocation {
 
 export type ScriptedResponder = (
   invocation: ScriptedInvocation,
-) => ScriptedTurn | Effect.Effect<ScriptedTurn, Cause.UnknownError>;
+) => ScriptedResponse | Effect.Effect<ScriptedResponse, Cause.UnknownError>;
 
 type Part = Response.StreamPartEncoded;
 
@@ -85,7 +85,7 @@ const failed = (description: string) =>
     reason: AiError.UnknownError.make({ description }),
   });
 
-/** A scripted failure as the user sees it: the text the turn was scripted to fail with. */
+/** A scripted failure as the user sees it: the text the response was scripted to fail with. */
 export const shownScriptedFailure = (error: AiError.AiError): ShownFailure =>
   Predicate.isTagged(error.reason, "UnknownError") && error.reason.description !== undefined
     ? { message: error.reason.description }
@@ -109,23 +109,25 @@ const callParts = (call: ScriptedToolCall): Array<Part> => [
   },
 ];
 
-/** The parts a turn streams: its text, then its calls and finish, or the failure after its text. */
-const turnStream = (turn: ScriptedTurn): Stream.Stream<Part, AiError.AiError> => {
+/** The parts a response streams: its text, then its calls and finish, or the failure after its text. */
+const responseStream = (response: ScriptedResponse): Stream.Stream<Part, AiError.AiError> => {
   const opened = Stream.fromIterable<Part>([
     { type: "response-metadata", modelId: model },
-    ...(turn.text === undefined
+    ...(response.text === undefined
       ? []
       : [
           { type: "text-start", id: textId } as const,
-          { type: "text-delta", id: textId, delta: turn.text } as const,
+          { type: "text-delta", id: textId, delta: response.text } as const,
           { type: "text-end", id: textId } as const,
         ]),
   ]);
-  const calls = turn.toolCalls ?? [];
-  const failure = Option.orElse(Option.map(Option.fromNullishOr(turn.failAfterText), failed), () =>
-    Option.map(Option.fromNullishOr(turn.failWith), (reason) =>
-      AiError.make({ module: "ScriptedLanguageModel", method: "streamText", reason }),
-    ),
+  const calls = response.toolCalls ?? [];
+  const failure = Option.orElse(
+    Option.map(Option.fromNullishOr(response.failAfterText), failed),
+    () =>
+      Option.map(Option.fromNullishOr(response.failWith), (reason) =>
+        AiError.make({ module: "ScriptedLanguageModel", method: "streamText", reason }),
+      ),
   );
   return Stream.concat(
     opened,
@@ -136,7 +138,7 @@ const turnStream = (turn: ScriptedTurn): Stream.Stream<Part, AiError.AiError> =>
           {
             type: "finish",
             reason: calls.length > 0 ? "tool-calls" : "stop",
-            usage: turn.usage ?? { inputTokens: {}, outputTokens: {} },
+            usage: response.usage ?? { inputTokens: {}, outputTokens: {} },
           },
         ]),
       onSome: (error) => Stream.fail(error),
@@ -174,49 +176,49 @@ const withoutOwnDiscovery = (history: ReadonlyArray<StoredMessage>) =>
   );
 
 /**
- * A model that answers each step with the next scripted turn, or with what `turns` responds, and
+ * A model that answers each step with the next of `responses`, or with what they respond, and
  * records every step it was asked for in `invocations`. `forRun` makes the model a run asks; the
- * runs share the turns, the record and the calls waiting for their discovery.
+ * runs share the responses, the record and the calls waiting for their discovery.
  */
 export const scriptedModel = Effect.fnUntraced(function* (
-  turns: Arr.NonEmptyReadonlyArray<ScriptedTurn> | ScriptedResponder,
+  responses: Arr.NonEmptyReadonlyArray<ScriptedResponse> | ScriptedResponder,
 ) {
   const invocations = yield* Ref.make<ReadonlyArray<ScriptedInvocation>>([]);
-  /** Turns that call lazy tools, by the discovery call made for them. */
-  const afterDiscovery = yield* Ref.make(HashMap.empty<string, ScriptedTurn>());
-  const respond: ScriptedResponder = Predicate.isFunction(turns)
-    ? turns
+  /** Responses that call lazy tools, by the discovery call made for them. */
+  const afterDiscovery = yield* Ref.make(HashMap.empty<string, ScriptedResponse>());
+  const respond: ScriptedResponder = Predicate.isFunction(responses)
+    ? responses
     : (invocation) =>
-        Effect.fromOption(Arr.get(turns, invocation.index)).pipe(
+        Effect.fromOption(Arr.get(responses, invocation.index)).pipe(
           Effect.mapError(
             () =>
               new Cause.UnknownError(
                 undefined,
-                `scripted model ran out of turns at index ${invocation.index}`,
+                `scripted model ran out of responses at index ${invocation.index}`,
               ),
           ),
         );
   /**
-   * Like a model, the turn first asks for the lazy tools among its calls, then makes the calls
+   * Like a model, the response first asks for the lazy tools among its calls, then makes the calls
    * once their schemas are sent.
    */
   const discoveryFor = (
-    turn: ScriptedTurn,
+    scripted: ScriptedResponse,
     request: LanguageModel.ProviderOptions,
     id: string,
-  ): Effect.Effect<ScriptedTurn> => {
+  ): Effect.Effect<ScriptedResponse> => {
     const lazy = lazyToolNames(request);
-    const toolNames = (turn.toolCalls ?? [])
+    const toolNames = (scripted.toolCalls ?? [])
       .filter(
         (call) =>
           lazy.includes(call.name) && !request.tools.some((tool) => tool.name === call.name),
       )
       .map((call) => call.name);
     return Arr.isReadonlyArrayNonEmpty(toolNames)
-      ? Effect.as(Ref.update(afterDiscovery, HashMap.set(id, turn)), {
+      ? Effect.as(Ref.update(afterDiscovery, HashMap.set(id, scripted)), {
           toolCalls: [{ id, name: discoveryToolName, arguments: JSON.stringify({ toolNames }) }],
         })
-      : Effect.succeed(turn);
+      : Effect.succeed(scripted);
   };
   const streamText = (run: ScriptedRun) => (request: LanguageModel.ProviderOptions) =>
     Stream.unwrap(
@@ -230,15 +232,17 @@ export const scriptedModel = Effect.fnUntraced(function* (
           onSome: (id) =>
             Ref.modify(
               afterDiscovery,
-              (held): [Option.Option<ScriptedTurn>, HashMap.HashMap<string, ScriptedTurn>] => [
+              (
+                held,
+              ): [Option.Option<ScriptedResponse>, HashMap.HashMap<string, ScriptedResponse>] => [
                 HashMap.get(held, id),
                 HashMap.remove(held, id),
               ],
             ),
         });
         return yield* Option.match(waiting, {
-          // The turn waited once already, when the responder gave it.
-          onSome: (turn) => Effect.succeed(turnStream(turn)),
+          // The response waited once already, when the responder gave it.
+          onSome: (scripted) => Effect.succeed(responseStream(scripted)),
           onNone: () =>
             Effect.gen(function* () {
               const invocation = yield* Ref.modify(
@@ -258,7 +262,7 @@ export const scriptedModel = Effect.fnUntraced(function* (
               const scripted = yield* Effect.isEffect(response)
                 ? response
                 : Effect.succeed(response);
-              const turn = yield* discoveryFor(
+              const sent = yield* discoveryFor(
                 scripted,
                 request,
                 // Unique across runs, as the run's stored conversation keeps it.
@@ -266,12 +270,12 @@ export const scriptedModel = Effect.fnUntraced(function* (
               );
               yield* Effect.when(
                 Effect.andThen(
-                  turn.waitFor ?? Effect.void,
-                  turn.delayMs === undefined ? Effect.void : Effect.sleep(turn.delayMs),
+                  sent.waitFor ?? Effect.void,
+                  sent.delayMs === undefined ? Effect.void : Effect.sleep(sent.delayMs),
                 ),
-                Effect.succeed(turn === scripted),
+                Effect.succeed(sent === scripted),
               );
-              return turnStream(turn);
+              return responseStream(sent);
             }),
         });
       }).pipe(

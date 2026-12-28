@@ -54,7 +54,7 @@ import {
 } from "../../src/kanban/card-agent.ts";
 import { CardAttemptOutcome, CardAttempts } from "../../src/kanban/card-attempts.ts";
 import { CardRuns, handleCardRun } from "../../src/kanban/card-queue.ts";
-import { CardFailure, CardHoldReason } from "../../src/kanban/failures.ts";
+import { CardFailure, CardHoldReason, VerdictFailure } from "../../src/kanban/failures.ts";
 import { GoalSchedules } from "../../src/kanban/goal-schedules.ts";
 import { KanbanTools } from "../../src/kanban/tools.ts";
 import { GoalOrder } from "../../src/kanban/goal-order.ts";
@@ -64,10 +64,10 @@ import {
   DecisionAnswer,
   DecisionKind,
   DecisionState,
-  HumanDecisionRefused,
-  HumanDecisions,
-  type HumanDecisionRequest,
-} from "../../src/kanban/human-decision.ts";
+  DeveloperDecisionRefused,
+  DeveloperDecisions,
+  type DeveloperDecisionRequest,
+} from "../../src/kanban/developer-decision.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
 import { CardWorktrees } from "../../src/kanban/worktree.ts";
@@ -147,10 +147,10 @@ const eventually = <A, E, R>(check: Effect.Effect<A, E, R>, done: (value: A) => 
 
 /** Answers a card's request as a person on the board does, then wakes the board's loop. */
 const answer = Effect.fn("answer")(function* (
-  request: HumanDecisionRequest,
+  request: DeveloperDecisionRequest,
   decided: DecisionAnswer,
 ) {
-  const answered = yield* (yield* HumanDecisions).answer({ ...request, answer: decided });
+  const answered = yield* (yield* DeveloperDecisions).answer({ ...request, answer: decided });
   yield* (yield* KanbanOrchestrator).poke(request.goalInstanceId);
   return answered;
 });
@@ -247,12 +247,15 @@ const cutDeliveredAgain = (registers: boolean) =>
 
 layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   it.effect(
-    "syncs a card with an advanced Goal and verifies it again before squashing",
+    "syncs a card with an advanced Goal before verifying it once",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const write = yield* writer;
         const verified = yield* Ref.make<ReadonlyArray<string>>([]);
+        const bSawA = yield* Ref.make(false);
         const bWrote = yield* Deferred.make<void>();
         const releaseB = yield* Deferred.make<void>();
         const run = yield* openOwner(
@@ -269,13 +272,22 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           yield* Effect.scope,
           {
             cores: 4,
-            verify: (input) => Ref.update(verified, (ids) => [...ids, input.card.id]),
+            verify: (input) =>
+              Effect.gen(function* () {
+                yield* Ref.update(verified, (ids) => [...ids, input.card.id]);
+                if (input.card.id === "b") {
+                  const hasA = yield* fs
+                    .exists(path.join(input.worktree.toolRoot, "a.txt"))
+                    .pipe(Effect.orDie);
+                  yield* Ref.set(bSawA, hasA);
+                }
+              }),
           },
         );
         const { goalInstanceId } = yield* run(
           Effect.gen(function* () {
             const board = yield* startBoard(fixture, [card("a"), card("b")]);
-            // b's worktree exists before a joins the Goal, so b must sync before it can join.
+            // b's worktree exists before a joins the Goal, so b syncs before its single verification.
             yield* Deferred.await(bWrote);
             yield* waitForCards(board.sessionId, (cards) => status(cards, "a") === "done");
             yield* Deferred.succeed(releaseB, undefined);
@@ -283,9 +295,108 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             return board;
           }),
         );
-        expect(yield* Ref.get(verified)).toEqual(["a", "b", "b"]);
+        expect(yield* Ref.get(verified)).toEqual(["a", "b"]);
+        expect(yield* Ref.get(bSawA)).toBe(true);
         expect(yield* goalFile(fixture, goalInstanceId, "a.txt")).toBe("a");
         expect(yield* goalFile(fixture, goalInstanceId, "b.txt")).toBe("b");
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "re-syncs and verifies a card again when the Goal branch advances during verification",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const write = yield* writer;
+        const verified = yield* Ref.make<ReadonlyArray<string>>([]);
+        const bVerifying = yield* Deferred.make<void>();
+        const releaseVerify = yield* Deferred.make<void>();
+        const run = yield* openOwner(
+          fixture,
+          (agent) =>
+            Effect.as(write(agent, `${agent.card.id}.txt`, `${agent.card.id}\n`), finished),
+          yield* Effect.scope,
+          {
+            verify: (input) =>
+              Effect.gen(function* () {
+                const seen = yield* Ref.updateAndGet(verified, (ids) => [...ids, input.card.id]);
+                if (seen.length === 1) {
+                  yield* Deferred.succeed(bVerifying, undefined);
+                  yield* Deferred.await(releaseVerify);
+                }
+              }),
+          },
+        );
+        const { goalInstanceId } = yield* run(
+          Effect.gen(function* () {
+            const board = yield* startBoard(fixture, [card("b")]);
+            yield* Deferred.await(bVerifying);
+            yield* advanceGoal(fixture, board.goalInstanceId, "from elsewhere\n");
+            yield* Deferred.succeed(releaseVerify, undefined);
+            yield* waitForCards(board.sessionId, allDone);
+            return board;
+          }),
+        );
+        expect(yield* Ref.get(verified)).toEqual(["b", "b"]);
+        expect(yield* goalFile(fixture, goalInstanceId, "a.txt")).toBe("from elsewhere");
+        expect(yield* goalFile(fixture, goalInstanceId, "b.txt")).toBe("b");
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "catches a retried card's clean worktree up with an integrated sibling before running again",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const write = yield* writer;
+        const bStarted = yield* Deferred.make<void>();
+        const aIntegrated = yield* Deferred.make<void>();
+        const retrySawShared = yield* Ref.make(false);
+        const run = yield* openOwner(
+          fixture,
+          (agent) =>
+            Effect.gen(function* () {
+              if (agent.card.id === "a") {
+                yield* Deferred.await(bStarted);
+                yield* write(agent, "shared.txt", "from a\n");
+                return finished;
+              }
+              if (agent.attemptNo === 1) {
+                yield* agent
+                  .register({ runId: "b-attempt-1", traceAttemptId: null })
+                  .pipe(Effect.orDie);
+                yield* Deferred.succeed(bStarted, undefined);
+                yield* Deferred.await(aIntegrated);
+                return CardAgentOutcome.Failed({
+                  failure: CardFailure.cases.Agent.make({ code: "failed" }),
+                });
+              }
+              const hasShared = yield* fs
+                .exists(path.join(agent.worktree.toolRoot, "shared.txt"))
+                .pipe(Effect.orDie);
+              yield* Ref.set(retrySawShared, hasShared);
+              yield* write(agent, "b.txt", "from b\n");
+              return finished;
+            }),
+          yield* Effect.scope,
+          { cores: 4 },
+        );
+        const { goalInstanceId } = yield* run(
+          Effect.gen(function* () {
+            const board = yield* startBoard(fixture, [card("a"), card("b")]);
+            yield* waitForCards(board.sessionId, (cards) => status(cards, "a") === "done");
+            yield* Deferred.succeed(aIntegrated, undefined);
+            yield* waitForCards(board.sessionId, allDone);
+            return board;
+          }),
+        );
+        expect(yield* Ref.get(retrySawShared)).toBe(true);
+        expect(yield* goalFile(fixture, goalInstanceId, "shared.txt")).toBe("from a");
+        expect(yield* goalFile(fixture, goalInstanceId, "b.txt")).toBe("from b");
       }),
     gitTimeout,
   );
@@ -398,7 +509,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
             const cards = yield* waitForCards(
               board.sessionId,
-              (cards) => status(cards, "b") === "human_decision",
+              (cards) => status(cards, "b") === "developer_decision",
             );
             expect(cards.map((step) => step.id)).toEqual(["a", "b"]);
             const ladder = yield* (yield* CardAttempts).ladder(board.goalInstanceId, "b");
@@ -406,7 +517,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(ladder.reason).toEqual(
               CardHoldReason.cases.MergeConflict.make({ files: ["a.txt"] }),
             );
-            const [request] = yield* (yield* HumanDecisions).pending(board.sessionId);
+            const [request] = yield* (yield* DeveloperDecisions).pending(board.sessionId);
             expect(request).toMatchObject({
               cardId: "b",
               kind: DecisionKind.cases.IntegrationConflict.make({ files: ["a.txt"] }),
@@ -470,14 +581,14 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             );
             yield* waitForCards(
               board.sessionId,
-              (cards) => status(cards, "a") === "human_decision",
+              (cards) => status(cards, "a") === "developer_decision",
             );
             expect(yield* Ref.get(calls)).toBe(6);
             expect(yield* attempts.ladder(board.goalInstanceId, "a")).toMatchObject({
               replans: 1,
               reason: CardHoldReason.cases.RepeatedFailure.make({ failure: boom }),
             });
-            const decisions = yield* HumanDecisions;
+            const decisions = yield* DeveloperDecisions;
             // The request moves the card before its wait is stored.
             const [request] = yield* eventually(
               decisions.pending(board.sessionId),
@@ -915,7 +1026,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 error: "board_edit_refused",
                 reason: "card_status_changed",
                 status: "ready",
-                allowed: ["backlog", "in_progress", "human_decision", "blocked"],
+                allowed: ["backlog", "in_progress", "developer_decision", "blocked"],
               });
               // Nothing changed, so pages are not told the board moved.
               expect(yield* events.revision).toBe(published);
@@ -923,7 +1034,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               expect(
                 Exit.isFailure(
                   yield* Effect.exit(
-                    edit({ action: "settle_change_request", requestId: 1, decision: "reject" }),
+                    edit({ action: "resolve_change_request", requestId: 1, decision: "reject" }),
                   ),
                 ),
               ).toBe(true);
@@ -1010,7 +1121,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "settles users' change requests to a running card: rejected, applied, reassigned",
+    "resolves users' change requests to a running card: rejected, applied, reassigned",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -1051,7 +1162,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
             const rejected = yield* request("Rejected title");
             expect(
-              yield* actions.settleChangeRequest(
+              yield* actions.resolveChangeRequest(
                 board.sessionId,
                 rejected,
                 ChangeDecision.cases.Reject.make({ reason: "out of scope" }),
@@ -1064,7 +1175,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             });
 
             const applied = yield* request("Applied title");
-            yield* actions.settleChangeRequest(
+            yield* actions.resolveChangeRequest(
               board.sessionId,
               applied,
               ChangeDecision.cases.Apply.make({}),
@@ -1081,7 +1192,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(yield* requestStatus(applied)).toMatchObject({ status: "applied" });
 
             const reassigned = yield* request("Reassigned title");
-            yield* actions.settleChangeRequest(
+            yield* actions.resolveChangeRequest(
               board.sessionId,
               reassigned,
               ChangeDecision.cases.Reassign.make({}),
@@ -1207,7 +1318,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const board = yield* startBoard(fixture, [card("a"), card("b"), card("c")]);
             const workflows = yield* Workflows;
             const attempts = yield* CardAttempts;
-            const decisions = yield* HumanDecisions;
+            const decisions = yield* DeveloperDecisions;
             const actions = yield* KanbanBoardActions;
             const changeGoal = Effect.fnUntraced(function* (statement: string) {
               yield* workflows.updateGoal(board.sessionId, { ...goalInput, statement });
@@ -1240,9 +1351,9 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             );
             const cards = yield* waitForCards(board.sessionId, () => true);
             expect(cards.map((step) => step.status)).toEqual([
-              "human_decision",
-              "human_decision",
-              "human_decision",
+              "developer_decision",
+              "developer_decision",
+              "developer_decision",
             ]);
             expect(yield* decisions.pending(board.sessionId)).toMatchObject(
               ["a", "b", "c"].map((cardId) => ({
@@ -1275,7 +1386,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const late = yield* Effect.flip(
               answer(b, DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" })),
             );
-            expect(late).toBeInstanceOf(HumanDecisionRefused);
+            expect(late).toBeInstanceOf(DeveloperDecisionRefused);
             expect(late).toMatchObject({ reason: "request_closed" });
 
             // Back in Plan, a new Goal takes over the session: the loop stops and closes c's wait.
@@ -1559,6 +1670,225 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             ).toEqual(["a"]);
           }),
         );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "cleans untracked files left by a verifier so the next sync round succeeds",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const write = yield* writer;
+        const verifying = yield* Deferred.make<void>();
+        const releaseVerify = yield* Deferred.make<void>();
+        const rounds = yield* Ref.make(0);
+        const sawLitter = yield* Ref.make(false);
+        const run = yield* openOwner(
+          fixture,
+          (agent) => write(agent, "card.txt", "done\n").pipe(Effect.as(finished)),
+          yield* Effect.scope,
+          {
+            verify: (input) =>
+              Effect.gen(function* () {
+                const count = yield* Ref.updateAndGet(rounds, Num.increment);
+                const litter = path.join(input.worktree.toolRoot, "verifier-litter.tmp");
+                if (count === 1) {
+                  yield* fs.writeFileString(litter, "temp\n").pipe(Effect.orDie);
+                  yield* Deferred.succeed(verifying, undefined);
+                  yield* Deferred.await(releaseVerify);
+                  return CardVerdict.Passed({ evidence: ["round 1"] });
+                }
+                yield* Ref.set(sawLitter, yield* fs.exists(litter).pipe(Effect.orDie));
+                return CardVerdict.Passed({ evidence: ["round 2"] });
+              }),
+          },
+        );
+        const { goalInstanceId } = yield* run(
+          Effect.gen(function* () {
+            const board = yield* startBoard(fixture, [card("c")]);
+            yield* Deferred.await(verifying);
+            yield* advanceGoal(fixture, board.goalInstanceId, "sibling\n");
+            yield* Deferred.succeed(releaseVerify, undefined);
+            yield* waitForCards(board.sessionId, allDone);
+            return board;
+          }),
+        );
+        expect(yield* Ref.get(rounds)).toBe(2);
+        expect(yield* Ref.get(sawLitter)).toBe(false);
+        expect(yield* goalFile(fixture, goalInstanceId, "a.txt")).toBe("sibling");
+        expect(yield* goalFile(fixture, goalInstanceId, "card.txt")).toBe("done");
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "starts a dependent card from its predecessor's verify commit and waits for done before verifying it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const write = yield* writer;
+        const aVerifying = yield* Deferred.make<void>();
+        const releaseA = yield* Deferred.make<void>();
+        const bSawA = yield* Ref.make<string | null>(null);
+        const bVerifiedWhileAOpen = yield* Ref.make(false);
+        const aDone = yield* Ref.make(false);
+        const run = yield* openOwner(
+          fixture,
+          (agent) =>
+            Effect.gen(function* () {
+              if (agent.card.id === "a") {
+                yield* write(agent, "a.txt", "from a\n");
+                return finished;
+              }
+              const content = yield* fs
+                .readFileString(path.join(agent.worktree.toolRoot, "a.txt"))
+                .pipe(
+                  Effect.map((text) => text.trim()),
+                  Effect.orElseSucceed(() => null),
+                );
+              yield* Ref.set(bSawA, content);
+              yield* write(agent, "b.txt", "from b\n");
+              return finished;
+            }),
+          yield* Effect.scope,
+          {
+            cores: 2,
+            verify: (input) =>
+              Effect.gen(function* () {
+                if (input.card.id === "a") {
+                  yield* Deferred.succeed(aVerifying, undefined);
+                  yield* Deferred.await(releaseA);
+                  yield* Ref.set(aDone, true);
+                  return;
+                }
+                if (!(yield* Ref.get(aDone))) yield* Ref.set(bVerifiedWhileAOpen, true);
+              }),
+          },
+        );
+        const { goalInstanceId } = yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(
+              fixture,
+              [card("a"), { ...card("b"), dependsOn: ["a"] }],
+              { a: ["shared/"], b: ["shared/"] },
+            );
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* Deferred.await(aVerifying);
+            yield* waitForCards(board.sessionId, (cards) => status(cards, "b") === "verify");
+            yield* Deferred.succeed(releaseA, undefined);
+            yield* waitForCards(board.sessionId, allDone);
+            return board;
+          }),
+        );
+        expect(yield* Ref.get(bSawA)).toBe("from a");
+        expect(yield* Ref.get(bVerifiedWhileAOpen)).toBe(false);
+        expect(yield* goalFile(fixture, goalInstanceId, "a.txt")).toBe("from a");
+        expect(yield* goalFile(fixture, goalInstanceId, "b.txt")).toBe("from b");
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "transplants a dependent that started early onto its predecessor's fixed Goal commit without resurrecting dropped files",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const write = yield* writer;
+        const aVerifying = yield* Deferred.make<void>();
+        const releaseA = yield* Deferred.make<void>();
+        const aVerifyCount = yield* Ref.make(0);
+        const bVerifySaw = yield* Ref.make<{
+          readonly aText: string | null;
+          readonly discardedExists: boolean;
+        } | null>(null);
+        const context = yield* Layer.buildWithScope(
+          kanbanBoardOwner({
+            fixture,
+            agent: scriptedAgent((agent) =>
+              Effect.gen(function* () {
+                if (agent.card.id === "a") {
+                  if (agent.attemptNo === 1) {
+                    yield* write(agent, "a.txt", "v1\n");
+                    yield* write(agent, "discarded.txt", "bad\n");
+                    return finished;
+                  }
+                  yield* fs
+                    .remove(path.join(agent.worktree.toolRoot, "discarded.txt"))
+                    .pipe(Effect.orDie);
+                  yield* write(agent, "a.txt", "v2\n");
+                  return finished;
+                }
+                yield* write(agent, "b.txt", "from b\n");
+                return finished;
+              }),
+            ),
+            verifier: Layer.succeed(
+              CardVerifier,
+              CardVerifier.of({
+                verify: (input) =>
+                  Effect.gen(function* () {
+                    if (input.card.id === "a") {
+                      const count = yield* Ref.updateAndGet(aVerifyCount, Num.increment);
+                      if (count === 1) {
+                        yield* Deferred.succeed(aVerifying, undefined);
+                        yield* Deferred.await(releaseA);
+                        return CardVerdict.Failed({
+                          failure: VerdictFailure.cases.Rejected.make({
+                            note: "remove discarded.txt",
+                          }),
+                        });
+                      }
+                      return CardVerdict.Passed({ evidence: ["a ok"] });
+                    }
+                    const aText = yield* fs
+                      .readFileString(path.join(input.worktree.toolRoot, "a.txt"))
+                      .pipe(
+                        Effect.map((text) => text.trim()),
+                        Effect.orElseSucceed(() => null),
+                      );
+                    const discardedExists = yield* fs
+                      .exists(path.join(input.worktree.toolRoot, "discarded.txt"))
+                      .pipe(Effect.orDie);
+                    yield* Ref.set(bVerifySaw, { aText, discardedExists });
+                    return CardVerdict.Passed({ evidence: ["b ok"] });
+                  }),
+              }),
+            ),
+            cores: 2,
+          }),
+          yield* Effect.scope,
+        );
+        const { goalInstanceId } = yield* Effect.provideContext(
+          Effect.gen(function* () {
+            const board = yield* startBoard(fixture, [
+              card("a"),
+              { ...card("b"), dependsOn: ["a"] },
+            ]);
+            yield* Deferred.await(aVerifying);
+            yield* waitForCards(board.sessionId, (cards) => status(cards, "b") === "verify");
+            yield* Deferred.succeed(releaseA, undefined);
+            yield* waitForCards(board.sessionId, allDone);
+            return board;
+          }),
+          context,
+        );
+        expect(yield* Ref.get(bVerifySaw)).toEqual({ aText: "v2", discardedExists: false });
+        expect(yield* goalFile(fixture, goalInstanceId, "a.txt")).toBe("v2");
+        expect(yield* goalFile(fixture, goalInstanceId, "b.txt")).toBe("from b");
+        const files = yield* git(
+          fixture.project,
+          "ls-tree",
+          "--name-only",
+          `ctx/goal/${goalInstanceId}`,
+        );
+        expect(files.split("\n")).not.toContain("discarded.txt");
       }),
     gitTimeout,
   );

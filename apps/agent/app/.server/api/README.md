@@ -49,7 +49,7 @@
 
 - 모든 handler가 `../agent.ts`의 `agent` 런타임 context에서 돈다.
 - OAuth 계정을 바꾼다: `OAuthProfiles.importLegacy`(OS keychain에서 import)와 `remove`/`rename`/`select`, `OAuthAccountLogins.start`/`cancel`/`receiveCallback`(로그인은 다른 탭에서 끝나고, 브라우저가 다른 기기에 있으면 붙여 넣은 주소로 끝난다). `ProviderRegistry` 공급자의 `auth.connect`/`disconnect`/`cancel`도 여기에 속한다.
-- `Effect.forkDetach`로 백그라운드 fiber를 띄운다. 계정 add는 `manager.settled`를 기다린다. auth pending은 250ms 간격으로 상태를 polling하고(`Effect.repeat`), 끝나면 `publishGlobal("auth")`를 발행한다.
+- `Effect.forkDetach`로 백그라운드 fiber를 띄운다. 계정 add는 `manager.finished`를 기다린다. auth pending은 250ms 간격으로 상태를 polling하고(`Effect.repeat`), 끝나면 `publishGlobal("auth")`를 발행한다.
 - projects group `pick`은 서버 기기에서 폴더 선택 창 프로세스를 띄운다(`ChildProcessSpawner`). 요청이 끊기면 Scope와 함께 창을 닫는다. 고른 경로는 `FileSystem.realPath`로 정규화한다.
 - sessions group의 `generateImage`는 `AgentChat.imageOrigin`으로 대화를 확인하고(409 `run_in_progress`), 그 대화의 모델로 만든 시작 경로로 `ImageMediaWorkflow.generate`를 부른 뒤 `AgentChat.recordImage`로 결과를 대화에 적는다. 승인이 필요하다는 거절은 대화에 아무것도 적기 전에 돌아간다.
 - sessions group의 `generateImage`가 `ImageMediaWorkflow.generate`로 유료 외부 이미지 생성을 호출한다. 요청이 끊겨 handler가 interrupt되면 `Effect.abortSignal`로 넘긴 signal이 그 호출을 멈춘다.

@@ -82,7 +82,7 @@ export interface StepScheduler<Request, E, R> {
   /**
    * The response ended, `complete` with a finish of `stop`, `tool-calls` or `pause`. Writes start,
    * or are answered as not run when it was not complete. Waits for every call and gives their
-   * results in call order; a failure of an admission check or hook fails it after all calls settled.
+   * results in call order; a failure of an admission check or hook fails it after all calls ended.
    */
   readonly responseEnded: (
     complete: boolean,
@@ -132,7 +132,7 @@ export const stepScheduler = Effect.fnUntraced(function* <Request, E, R>(options
     Deferred.succeed(finished, complete).pipe(
       Effect.andThen(Ref.get(calls)),
       Effect.flatMap(Fiber.awaitAll),
-      // Every call settled first; then the first failure in call order, if any, fails the step.
+      // Every call ends first; then the first failure in call order, if any, fails the step.
       Effect.flatMap(Effect.all),
     );
 

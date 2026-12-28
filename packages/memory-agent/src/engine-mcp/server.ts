@@ -85,9 +85,13 @@ import {
   ProjectPermissionMode,
 } from "../projects/contracts.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
-import { ProjectTerms, SaveProjectTermsInput, saveProjectTermsSpec } from "../projects/terms.ts";
+import {
+  ProjectVocabularyTerms,
+  SaveVocabularyInput,
+  saveVocabularySpec,
+} from "../projects/vocabulary-terms.ts";
 import { preReleaseBriefing } from "../questions/briefing.ts";
-import type { StakeholderQuestion } from "../questions/contracts.ts";
+import type { DomainQuestion } from "../questions/contracts.ts";
 import { allCopyText, questionBundles } from "../questions/markdown.ts";
 import { GoalQuestions } from "../questions/questions.ts";
 import { path } from "../runtime/synchronous-path.ts";
@@ -102,7 +106,7 @@ import { waitForBoard } from "./wait-board.ts";
 type MemoryReads = MemorySearch | Nodes | Graph | Interpretations;
 
 /** What the wiki tools read with: the wiki, and the store that names a conversation's Goal. */
-type WikiReads = Wiki | ProjectTerms | SqlClient.SqlClient;
+type WikiReads = Wiki | ProjectVocabularyTerms | SqlClient.SqlClient;
 
 /** What the question, briefing and Overlay tools use besides the wiki's. */
 type FactoryUses = GoalQuestions | KanbanBoardActions | KanbanOrchestrator | AppEvents;
@@ -262,7 +266,7 @@ const ReadWikiPageInput = Schema.Struct({
   }),
   conversation: WikiConversation,
 });
-const ReadGlossaryInput = Schema.Struct({
+const ReadVocabularyInput = Schema.Struct({
   folder: Folder,
   query: Schema.optionalKey(
     Schema.String.annotate({
@@ -271,9 +275,9 @@ const ReadGlossaryInput = Schema.Struct({
   ),
   conversation: WikiConversation,
 });
-const SaveProjectTermsToolInput = Schema.Struct({
+const SaveVocabularyToolInput = Schema.Struct({
   folder: Folder,
-  ...SaveProjectTermsInput.fields,
+  ...SaveVocabularyInput.fields,
 });
 const ConversationOnlyInput = Schema.Struct({ conversation: Conversation });
 const QuestionsInput = Schema.Struct({
@@ -292,7 +296,7 @@ const AnswerQuestionInput = Schema.Struct({
   }),
   choiceId: Schema.String.annotate({ description: "The id of one of the question's choices." }),
   note: Schema.optionalKey(
-    Schema.String.annotate({ description: "What the stakeholder added in their own words." }),
+    Schema.String.annotate({ description: "Additional context in the respondent's own words." }),
   ),
 });
 const ApproveOverlayInput = Schema.Struct({
@@ -569,11 +573,11 @@ const listWikiSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(L
 const readWikiPageSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ReadWikiPageInput),
 );
-const readGlossarySchema = Schema.toStandardJSONSchemaV1(
-  Schema.toStandardSchemaV1(ReadGlossaryInput),
+const readVocabularySchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(ReadVocabularyInput),
 );
-const saveProjectTermsSchema = Schema.toStandardJSONSchemaV1(
-  Schema.toStandardSchemaV1(SaveProjectTermsToolInput),
+const saveVocabularySchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(SaveVocabularyToolInput),
 );
 const conversationOnlySchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ConversationOnlyInput),
@@ -633,9 +637,9 @@ const instructions = `Tools of the context-agent engine on this computer: its Go
 A Goal belongs to one engine conversation. Its Plan is a board of cards; when the Plan is approved the board runs as kanban and card agents work the cards in their own git worktrees.
 Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), wait on a board without polling with wait_goal_board (it returns when the board needs you or changes), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
 Inspect a Goal's subagents, card worktree folder and transcript with read_goal_agents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_goal_session.
-Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
-Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base. Save a word the user confirmed with save_project_terms.
-A Goal's stakeholder questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_stakeholder_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
+Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user statement it answered, with the corrections made since, with trace_evidence.
+Read the project's wiki (domain pages and rules, ADRs, vocabulary) with list_wiki, read_wiki_page and read_vocabulary; pass a conversation to see its Goal's Overlay on top of Base. Save a word the user confirmed with save_vocabulary.
+A Goal's domain questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_domain_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
 Read and update global engine settings with read_engine_settings and update_engine_settings, and manage registered projects and protected branches with list_projects, read_project and configure_project.
 list_provider_accounts shows each provider's subscription accounts, compatible endpoints (with URL, key presence and registered models), quota, optional model catalogs and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; set_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, executor, verifier, skillRouter, improvement); configure_compatible_endpoint manages compatible endpoints, renames accounts/endpoints, discovers models, registers/removes models and tests models without ever taking or returning credentials.`;
 
@@ -815,7 +819,8 @@ const runningView = Effect.fnUntraced(function* (
   return {
     loopStopped: running.loopStopped,
     paused: running.paused,
-    uncheckedOutcomes: running.uncheckedOutcomes,
+    unjudgedCards: running.unjudgedCards,
+    unjudgedOutcomes: running.unjudgedOutcomes,
     targetBranch: running.targetBranch,
     otherGoals: running.otherGoals.map((other) =>
       Struct.pick(other, ["conversation", "title", "statement", "waitedFor"]),
@@ -953,7 +958,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     ready: 0,
     in_progress: 0,
     verify: 0,
-    human_decision: 0,
+    developer_decision: 0,
     done: 0,
     blocked: 0,
   };
@@ -1330,7 +1335,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           domainPages: index.domainPages,
           knowledgeArticles: index.knowledgeArticles,
           adrs: index.adrs,
-          glossaryTermCount: index.glossaryTermCount,
+          vocabularyTermCount: index.vocabularyTermCount,
           challengedProvenance: challenged.map(({ nodeId }) => nodeId),
         });
       }),
@@ -1371,13 +1376,13 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     });
   });
 
-  const readGlossary = Effect.fn("EngineMcp.readGlossary")(function* ({
+  const readVocabulary = Effect.fn("EngineMcp.readVocabulary")(function* ({
     folder,
     query,
     conversation,
-  }: typeof ReadGlossaryInput.Type) {
+  }: typeof ReadVocabularyInput.Type) {
     return yield* wikiRead(folder, conversation, ({ wiki, projectId, baseRevision, overlay }) =>
-      Effect.map(wiki.readGlossaryTerms(projectId, overlay, (query ?? "").trim()), (terms) => ({
+      Effect.map(wiki.readVocabularyTerms(projectId, overlay, (query ?? "").trim()), (terms) => ({
         baseRevision,
         goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
         entries: terms.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
@@ -1385,13 +1390,13 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
   });
 
-  const saveProjectTerms = Effect.fn("EngineMcp.saveProjectTerms")(function* ({
+  const saveVocabulary = Effect.fn("EngineMcp.saveVocabulary")(function* ({
     folder,
     ...terms
-  }: typeof SaveProjectTermsToolInput.Type) {
+  }: typeof SaveVocabularyToolInput.Type) {
     const project = yield* projectAt(yield* api.projects, folder);
     if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
-    return yield* (yield* ProjectTerms).save(project.value.id, terms).pipe(
+    return yield* (yield* ProjectVocabularyTerms).save(project.value.id, terms).pipe(
       Effect.flatMap(answered),
       Effect.catchTag("ToolFailed", ({ code, detail }) => refused({ error: code, detail })),
     );
@@ -1488,7 +1493,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     });
 
   /** A question as the model reads it, with its effective choice and where its answer stands. */
-  const questionView = (question: StakeholderQuestion) => ({
+  const questionView = (question: DomainQuestion) => ({
     ...question,
     effectiveChoiceId: question.answer?.choiceId ?? question.defaultChoiceId,
     resolution: question.answer?.resolution ?? null,
@@ -1499,7 +1504,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     folder,
     recipientRole,
   }: typeof QuestionsInput.Type) {
-    const matchesRole = (question: StakeholderQuestion) =>
+    const matchesRole = (question: DomainQuestion) =>
       recipientRole === undefined ||
       question.recipientRole.toLowerCase() === recipientRole.trim().toLowerCase();
     if (conversation !== undefined) {
@@ -1552,7 +1557,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     });
   });
 
-  const answerStakeholderQuestion = Effect.fn("EngineMcp.answerStakeholderQuestion")(function* ({
+  const answerDomainQuestion = Effect.fn("EngineMcp.answerDomainQuestion")(function* ({
     conversation,
     question,
     choiceId,
@@ -2655,7 +2660,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       "list_goals",
       {
         description:
-          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, its place in the project's Goal order (`order`, from 1: boards take free slots in this order), how many cards stand in each column (backlog, ready, in_progress, verify, human_decision, done, blocked), whether the board runs as kanban, and the cards waiting for approval. A conversation with a draft Goal (not completed or failed) and no Plan yet is listed too, with `plan` and `order` null, `kanbanActive` false, every count 0 and `awaitingApproval` empty. Every item names its `goalInstanceId` (null before one), `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board, change_goal_board and answer_goal_decision.",
+          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, its place in the project's Goal order (`order`, from 1: boards take free slots in this order), how many cards stand in each column (backlog, ready, in_progress, verify, developer_decision, done, blocked), whether the board runs as kanban, and the cards waiting for approval. A conversation with a draft Goal (not completed or failed) and no Plan yet is listed too, with `plan` and `order` null, `kanbanActive` false, every count 0 and `awaitingApproval` empty. Every item names its `goalInstanceId` (null before one), `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board, change_goal_board and answer_goal_decision.",
         inputSchema: listGoalsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -2675,7 +2680,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       "read_goal_board",
       {
         description:
-          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `humanDecision`, `held` (kept in backlog until released), `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval), `failures` (failures in a row), `notBefore` (clock milliseconds before which it is not run again, or null), `stop` (why the loop stopped or delayed it, `{ reason, ...fields }`, or null; a Yielded stop keeps its own reason as `yieldReason: { type: MissingPrerequisite|TooLarge|RuleUnclear, note }`) and `commitSha` (the Goal branch commit its work landed as, or null). `view` summary keeps on each card only number, id, title, status, dependsOn, risk, held, awaitingApproval, failures, notBefore, stop and commitSha. The answer names the Goal's `goalInstanceId` (null before a Goal), its `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which outcomes ended without a verdict (`uncheckedOutcomes`), its `targetBranch`, the project's other kanban Goals (`otherGoals`, each with `waitedFor`), its `goalInstanceId`, `mode` (worktree or sequential), `goalBranch`, `plannerStalled`, `waitingOn` (Goal instances not merged yet), `allHeld` (every card left waits for a person's hold), `merge` (`{ state, ...fields }` or null) and `goalCheck` (`{ failure: { reason, ...fields }, needsUser }` or null). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null) or `{ kind: \"external_agent\", agent }`.",
+          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `developerDecision`, `held` (kept in backlog until released), `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval), `failures` (failures in a row), `notBefore` (clock milliseconds before which it is not run again, or null), `stop` (why the loop stopped or delayed it, `{ reason, ...fields }`, or null; a Yielded stop keeps its own reason as `yieldReason: { type: MissingPrerequisite|TooLarge|RuleUnclear, note }`) and `commitSha` (the Goal branch commit its work landed as, or null). `view` summary keeps on each card only number, id, title, status, dependsOn, risk, held, awaitingApproval, failures, notBefore, stop and commitSha. The answer names the Goal's `goalInstanceId` (null before a Goal), its `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which cards ended verification without a verdict (`unjudgedCards`), which outcomes ended without a verdict (`unjudgedOutcomes`), its `targetBranch`, the project's other kanban Goals (`otherGoals`, each with `waitedFor`), its `goalInstanceId`, `mode` (worktree or sequential), `goalBranch`, `plannerStalled`, `waitingOn` (Goal instances not merged yet), `allHeld` (every card left waits for a person's hold), `merge` (`{ state, ...fields }` or null) and `goalCheck` (`{ failure: { reason, ...fields }, needsUser }` or null). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null) or `{ kind: \"external_agent\", agent }`.",
         inputSchema: readBoardSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -2696,8 +2701,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       {
         description: `Make one change to a conversation's Goal board, as a person does on the board. The engine decides where a card lands and refuses what its state does not allow. Name a card by its id (stable) or \`#number\` from read_goal_board, and another conversation's Goal by its conversation id from list_goals (a unique start of 4 characters or more is enough). change.action:
 Cards:
-- add: a new card at the end of the Plan: \`title\`, optional \`description\`, \`acceptanceCriteria\`, \`dependsOn\` (cards), \`boundaries\`, \`risk\` (low, medium, high), \`requiredEvidence\`, \`humanDecision\`.
-- edit: change \`card\`'s fields; give only the ones to change (the same fields as add; null clears boundaries, risk, requiredEvidence or humanDecision). A card an agent is working on gets a change request the Goal's planner settles (\`requested\`: true).
+- add: a new card at the end of the Plan: \`title\`, optional \`description\`, \`acceptanceCriteria\`, \`dependsOn\` (cards), \`boundaries\`, \`risk\` (low, medium, high), \`requiredEvidence\`, \`developerDecision\`.
+- edit: change \`card\`'s fields; give only the ones to change (the same fields as add; null clears boundaries, risk, requiredEvidence or developerDecision). A card an agent is working on gets a change request the Goal's planner resolves (\`requested\`: true).
 - move: put \`card\` in the place of \`to\`, a card of the same column.
 - hold: keep a backlog or ready card from running until it is released. release: let a held card follow its dependencies again. Both work on a draft or ready Plan before the board runs as kanban.
 - requeue: put a card back on the queue: a card whose open decision is RetryExhausted gets the answer requeue; a card with another kind of open decision is refused (decision_pending); else a blocked card goes back to ready. When the loop had stopped (\`running.loopStopped\`) it runs again.
@@ -2709,7 +2714,7 @@ The Plan and its board:
 - start: approve a ready Plan and run it as a kanban board (as Move run; clears stageOnly), or run an executing Plan without a board as a kanban board. When the loop had stopped it runs again.
 - pause / resume: pause the Goal (no new card starts; running ones finish) / resume it.
 - restart: run the board's loop again after it stopped (\`running.loopStopped\`).
-- recheck: check again the outcomes whose check ended without a verdict (\`running.uncheckedOutcomes\`).
+- recheck: check again the card checks, outcomes and Goal-level check that ended without a verdict (\`running.unjudgedCards\`, \`running.unjudgedOutcomes\`, \`running.goalCheck\`).
 - retarget: make the branch checked out in the project now the Goal's target branch; only before any card branch exists.
 - wait / unwait: this Goal starts no card until \`goal\`'s Goal (one of \`running.otherGoals\`) merges / stops waiting for it.
 - order: put this Goal in front of \`before\`'s Goal in the project's Goal order, or last with \`before\`: null.
@@ -2768,7 +2773,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "list_wiki",
       {
         description:
-          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, `ruleCount`), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), `glossaryTermCount`, and any memory nodeIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
+          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, `ruleCount`), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), `vocabularyTermCount`, and any memory nodeIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
         inputSchema: listWikiSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -2785,50 +2790,50 @@ Answer only what the user decided. Answers the decision, the card before and aft
       (input) => run(readWikiPage(input)),
     );
     server.registerTool(
-      "read_glossary",
+      "read_vocabulary",
       {
         description:
-          "Read the folder's project glossaryTerms: each Korean domainTerm with its English codeTerm, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose domainTerm or codeTerm contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
-        inputSchema: readGlossarySchema,
+          "Read the folder's project vocabulary: each Korean domainTerm with its English codeTerm, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose domainTerm or codeTerm contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
+        inputSchema: readVocabularySchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
-      (input) => run(readGlossary(input)),
+      (input) => run(readVocabulary(input)),
     );
     server.registerTool(
-      saveProjectTermsSpec.name,
+      saveVocabularySpec.name,
       {
-        description: saveProjectTermsSpec.description,
-        inputSchema: saveProjectTermsSchema,
+        description: saveVocabularySpec.description,
+        inputSchema: saveVocabularySchema,
         // It also removes words.
         annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       },
-      (input) => run(saveProjectTerms(input)),
+      (input) => run(saveVocabulary(input)),
     );
     server.registerTool(
       "read_question_bundle",
       {
         description:
-          "Read stakeholder questions for a conversation's Goal (`conversation`) or across every Goal of a project (`folder`), optionally filtered by `recipientRole` (e.g. PM, PO). Each question has `number` (from 1), questionId, recipientRole, origin, question, context, choices (id, label, experience, buildCost), defaultChoiceId and defaultRationale, `answer` (null until answered; choiceId, note, resolution, suggestedGoal), `effectiveChoiceId` (what the work follows now) and `resolution`. `reconciling` lists the questions whose answer waits for the planner to reconcile the cards. `bundles` gives one copy-paste text per recipient role (`copyText`) and `allCopyText` all of them. Read-only. Answers `{ error }`: invalid_input, conversation_not_found, project_not_found, goal_missing.",
+          "Read domain questions for a conversation's Goal (`conversation`) or across every Goal of a project (`folder`), optionally filtered by `recipientRole` (e.g. PM, PO). Each question has `number` (from 1), questionId, recipientRole, origin, question, context, choices (id, label, experience, buildCost), defaultChoiceId and defaultRationale, `answer` (null until answered; choiceId, note, resolution, suggestedGoal), `effectiveChoiceId` (what the work follows now) and `resolution`. `reconciling` lists the questions whose answer waits for the planner to reconcile the cards. `bundles` gives one copy-paste text per recipient role (`copyText`) and `allCopyText` all of them. Read-only. Answers `{ error }`: invalid_input, conversation_not_found, project_not_found, goal_missing.",
         inputSchema: questionsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(readQuestionBundle(input)),
     );
     server.registerTool(
-      "answer_stakeholder_question",
+      "answer_domain_question",
       {
         description:
-          "Record a stakeholder's answer to a Goal question, as the user relays it. Name the question by its questionId or `#number` from read_question_bundle; `choiceId` is one of its choices' ids, `note` what they added. The same choice as the one the work follows only updates the note (confirmed_default). Before the merge a different choice applies at once while no affected card started (applied_pre_merge); otherwise the affected cards stop and wait, without a failure, until the planner reconciles them (reconciling). After the merge it is kept unapplied with a suggested follow-up Goal (unapplied_post_merge); merged work is not reopened. Answer only what the stakeholder decided. Answers the stored answer, or `{ error }`: conversation_not_found, project_not_found, goal_missing, question_not_found, choice_invalid (with the `choices` it takes).",
+          "Record an answer to a Goal domain question, as the user relays it. Name the question by its questionId or `#number` from read_question_bundle; `choiceId` is one of its choices' ids, `note` what they added. The same choice as the one the work follows only updates the note (confirmed_default). Before the merge a different choice applies at once while no affected card started (applied_pre_merge); otherwise the affected cards stop and wait, without a failure, until the planner reconciles them (reconciling). After the merge it is kept unapplied with a suggested follow-up Goal (unapplied_post_merge); merged work is not reopened. Answer only what was decided. Answers the stored answer, or `{ error }`: conversation_not_found, project_not_found, goal_missing, question_not_found, choice_invalid (with the `choices` it takes).",
         inputSchema: answerQuestionSchema,
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       },
-      (input) => run(answerStakeholderQuestion(input)),
+      (input) => run(answerDomainQuestion(input)),
     );
     server.registerTool(
       "read_pre_release_briefing",
       {
         description:
-          "Read a conversation's Goal pre-release briefing, what a person reviews before the Goal merges: `overlayStatus`, `wikiDiff` (the Overlay against Base: domain pages, rules, ADRs and glossary added, modified and removed, with a Korean `summaryMarkdown`), `questions` (implementedDefaults: unanswered ones built with their default; answered; reconcilingCount), `assumptions` (agent assumptions) and `canRelease` (the spec is not a draft and no answer waits to be reconciled). Never a code diff. Read-only. Answers `{ error }`: conversation_not_found, project_not_found, goal_missing.",
+          "Read a conversation's Goal pre-release briefing, what a person reviews before the Goal merges: `overlayStatus`, `wikiDiff` (the Overlay against Base: domain pages, rules, ADRs and vocabulary added, modified and removed, with a Korean `summaryMarkdown`), `questions` (implementedDefaults: unanswered ones built with their default; answered; reconcilingCount), `assumptions` (agent assumptions) and `canRelease` (the spec is not a draft and no answer waits to be reconciled). Never a code diff. Read-only. Answers `{ error }`: conversation_not_found, project_not_found, goal_missing.",
         inputSchema: conversationOnlySchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },

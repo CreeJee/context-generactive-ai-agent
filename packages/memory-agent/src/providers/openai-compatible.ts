@@ -202,9 +202,7 @@ export const validateCompatibleModel = Effect.fnUntraced(function* (
   );
   return { ...value, id: value.id.trim() };
 });
-export const validateCompatibleLabel = (
-  label: string,
-): Effect.Effect<string, OpenAICompatibleFailed> =>
+const validateCompatibleLabel = (label: string): Effect.Effect<string, OpenAICompatibleFailed> =>
   Effect.succeed(label.trim()).pipe(
     Effect.filterOrFail((value) => value !== "" && value.length <= 80, invalidSettings),
   );

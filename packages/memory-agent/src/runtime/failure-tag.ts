@@ -18,7 +18,7 @@ export const tagOfUnknown = EffectFunction.flow(
 );
 
 /** The tag of a failure's tagged `reason`, such as a platform error's `PermissionDenied`. */
-export const reasonTagOf = EffectFunction.flow(
+const reasonTagOf = EffectFunction.flow(
   Schema.decodeUnknownOption(Schema.Struct({ reason: Tagged })),
   Option.map(({ reason }) => tagOf(reason)),
 );

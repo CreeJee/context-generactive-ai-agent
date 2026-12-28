@@ -117,7 +117,7 @@ MCP 도구는 실행 중에 생기므로 브라우저가 정의를 모릅니다.
 ## 대화 상태와 새로고침
 
 - 대화 threadId는 항상 세션 id입니다(클라이언트가 보낸 값은 무시).
-- `RunStore`(`loop/store.ts`)가 run마다 대화(`StoredMessage`), run 상태, interrupt, metadata, 턴 요약을 SQLite(`chat_threads`, 메시지 한 개당 한 행인 `chat_thread_messages`, `chat_runs`, `chat_interrupts`, `chat_metadata`, 세션 요약 `session_summaries`)에 저장합니다.
+- `RunStore`(`loop/store.ts`)가 run마다 대화(`StoredMessage`), run 상태, interrupt, metadata, 세션 요약을 SQLite(`chat_threads`, 메시지 한 개당 한 행인 `chat_thread_messages`, `chat_runs`, `chat_interrupts`, `chat_metadata`, 세션 요약 `session_summaries`)에 저장합니다.
 - 새로고침한 페이지는 `GET /api/sessions/:session/messages`(채팅 API의 `snapshot`)로 최근 대화 페이지와 진행 중인 run, 대기 중인 승인을 되살립니다. 다른 세션의 thread는 읽을 수 없습니다.
 - 이 저장소는 화면 복원용이고 기억의 원본은 여전히 `nodes`입니다. chat state가 없는 예전 세션은 노드에서 대화를 다시 만들어 엽니다.
 - 테스트는 `tests/loop/store.test.ts`, `tests/chat/history.test.ts`.
@@ -130,15 +130,15 @@ MCP 도구는 실행 중에 생기므로 브라우저가 정의를 모릅니다.
 - `ChatState`가 만들어질 때 `running`으로 남은 run은 `failed`/`server_restarted`로 바뀝니다. 다시 실행하지 않습니다.
 - 작성 중인 답변은 1초마다 스냅샷으로 저장하며, 취소하거나 실패하면 즉시 저장합니다.
 - `MessageQueue`는 답변 중에 보낸 메시지를 순서대로 둡니다(`waiting`, `editing`, `held`, `delivered`, `failed`). `deliverable`은 앞에서부터 `waiting`만 돌려주고 편집 중이거나 확인이 필요한 메시지에서 멈춥니다. 새 프로세스는 남은 `waiting`/`editing`을 `held`로 바꿉니다.
-- `QueueDelivery.forRun` middleware는 도구 결과 뒤(`beforeModel`) 대기 메시지를 provider의 live-turn steering과 대화에 함께 넣고 사용자 노드로 기록합니다. `steer`를 지원하지 않는 provider에서는 다음 모델 요청의 대화로 전달합니다.
-- `AgentChat.enqueue`, `editQueued`, `queued`가 대기열 API입니다. 조회는 `{ items, nextDelivery }`를 돌려줍니다. 답변이 정상으로 끝나면 서버가 대기열의 첫 메시지를 선택·예약해 다음 턴으로 보냅니다. 편집 저장·제거·확인 뒤에도 도는 run이 없으면 서버가 다시 봅니다. 전달 가능한 묶음은 도구 경계에서만 계산합니다. run이 취소·실패로 끝나면 남은 메시지를 `held`로 둡니다. 테스트는 `tests/queue.test.ts`, `tests/queue-next-turn.test.ts`.
+- `QueueDelivery.forRun` middleware는 도구 결과 뒤(`beforeModel`) 대기 메시지를 provider의 진행 중 run steering과 대화에 함께 넣고 사용자 노드로 기록합니다. `steer`를 지원하지 않는 provider에서는 다음 모델 요청의 대화로 전달합니다.
+- `AgentChat.enqueue`, `editQueued`, `queued`가 대기열 API입니다. 조회는 `{ items, nextDelivery }`를 돌려줍니다. 답변이 정상으로 끝나면 서버가 대기열의 첫 메시지를 선택·예약해 다음 run으로 보냅니다. 편집 저장·제거·확인 뒤에도 도는 run이 없으면 서버가 다시 봅니다. 전달 가능한 묶음은 도구 경계에서만 계산합니다. run이 취소·실패로 끝나면 남은 메시지를 `held`로 둡니다. 테스트는 `tests/chat/run-and-queue.test.ts`.
 - 테스트(`tests/chat/`)는 채팅 API를 쓰는 탭(`tests/support/chat-client.ts`)으로 중간 새로고침 후 이어 읽기, 취소, 동시 run 거절, 재시작 후 실패 기록, 재시작을 넘긴 승인을 확인합니다.
 
 ## 이미지
 
 - 앱이 올린 이미지는 `Attachments`가 `<storage>/attachments/<sha256>`에 저장하고, 사용자 노드에 순서대로 연결합니다(`node_attachments`).
 - 채팅 요청의 이미지 파트는 `/api/attachments/<id>` URL로만 받습니다. 모르는 첨부는 400, 이미지를 못 읽는 모델은 422입니다.
-- provider에는 이번 턴 이미지의 파일 경로와 이전 턴 이미지의 `data:` URL을 어댑터가 지원하는 형식으로 넘깁니다.
+- provider에는 이번 run 이미지의 파일 경로와 이전 run 이미지의 `data:` URL을 어댑터가 지원하는 형식으로 넘깁니다.
 - 본문의 `#1`은 첫 번째 첨부 이미지를 뜻한다고 모델 지침에 적어 둡니다. 대화 기록 API는 사용자 메시지에 이미지 파트를 다시 붙입니다.
 
 ## 보안 경계
@@ -200,12 +200,12 @@ node packages/memory-agent/bin/context-agent-cli.ts read-evidence <노드-id> --
 node packages/memory-agent/bin/context-agent-cli.ts trace-evidence <노드-id>
 ```
 
-| 명령             | 하는 일                                   | 대응 도구        |
-| ---------------- | ----------------------------------------- | ---------------- |
-| `find-memory`    | 저장된 기억 검색                          | `find_memory`    |
-| `read-evidence`  | 노드 원문 페이지와 출처·정정 이력         | `read_evidence`  |
-| `trace-evidence` | 발언을 일으킨 사용자 턴까지 거슬러 올라감 | `trace_evidence` |
-| `projects`       | 저장소의 프로젝트 목록(id·이름·root·숨김) | (발견용)         |
+| 명령             | 하는 일                                     | 대응 도구        |
+| ---------------- | ------------------------------------------- | ---------------- |
+| `find-memory`    | 저장된 기억 검색                            | `find_memory`    |
+| `read-evidence`  | 노드 원문 페이지와 출처·정정 이력           | `read_evidence`  |
+| `trace-evidence` | 발언을 일으킨 사용자 발언까지 거슬러 올라감 | `trace_evidence` |
+| `projects`       | 저장소의 프로젝트 목록(id·이름·root·숨김)   | (발견용)         |
 
 ### 프로젝트 고르기
 

@@ -6,7 +6,7 @@ import type { ScriptedResponder } from "../../src/testing/scripted-model.ts";
 import { isTruthy } from "../../src/truthy.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
-import { runTurn, streamedText } from "../support/chat-client.ts";
+import { sendStatement, streamedText } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { waitUntil } from "../support/wait-until.ts";
@@ -131,17 +131,19 @@ const sessionIn = Effect.fnUntraced(function* (scenario: Scenario) {
   return session;
 });
 
-/** Ask for a new independent Goal through a real chat turn and wait until the run settles. */
+/** Ask for a new independent Goal through a real chat run and wait until the run ends. */
 const requestNewGoal = Effect.fnUntraced(function* (session: string) {
   const runId = `${session}:new-goal`;
-  const body = streamedText(yield* runTurn(session, runId, "Please start a new independent goal"));
+  const body = streamedText(
+    yield* sendStatement(session, runId, "Please start a new independent goal"),
+  );
   yield* waitUntil(
     Effect.zipWith(
       sqlGet("SELECT status FROM chat_runs WHERE run_id = ?", runId),
       requestStatus(runId),
       (run, request) => run?.status !== "running" && request?.status !== "accepted",
     ),
-    "new Goal request settles",
+    "the new Goal request to be resolved",
     3000,
   );
   return { runId, body };

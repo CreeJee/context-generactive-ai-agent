@@ -12,9 +12,9 @@ import { SummaryEnd, type SessionSummary } from "../chat-store/metadata.ts";
 import type { StoredMessage } from "../chat-store/schema.ts";
 import {
   manualCompactionNamespace,
-  recordedTurns,
+  recordedStatements,
   startsRun,
-  userTurns,
+  userStatements,
 } from "../agent/compaction.ts";
 import { modelHandoffNamespace } from "../agent/handoff-state.ts";
 import { RunStore } from "../loop/store.ts";
@@ -22,7 +22,7 @@ import { Nodes } from "../memory/nodes.ts";
 import { Sessions } from "./sessions.ts";
 
 /**
- * A conversation copied from another up to a chosen turn (docs/decisions.md "대화를 고른 지점에서
+ * A conversation copied from another up to a chosen message (docs/decisions.md "대화를 고른 지점에서
  * 갈라 새 대화로 잇는다"). Only the messages go over, with what compaction keeps of them; the
  * source's Goal, cards, queue and approvals stay with it. The copied messages are not recorded in
  * memory again: the fork reads them where the source recorded them (`session_forks`).
@@ -66,7 +66,7 @@ export const forkCut: {
  */
 const endsWithin = (copied: ReadonlyArray<StoredMessage>) => (summary: SessionSummary) =>
   SummaryEnd.match(summary.end, {
-    Turn: ({ turn }) => turn < userTurns(copied).length,
+    Statement: ({ statement }) => statement < userStatements(copied).length,
     Step: ({ callId }) =>
       copied.some(
         (message) => message.role === "assistant" && message.toolCalls?.[0]?.id === callId,
@@ -111,18 +111,19 @@ const make = Effect.gen(function* () {
 
   /**
    * The last node seq of the source that a fork of its first `cut` messages carries: the node
-   * before the first user turn after the cut that memory recorded, or everything recorded so far.
-   * A run the orchestrator started between the cut and that turn is carried too; its nodes answer
+   * before the first user statement after the cut that memory recorded, or everything recorded so
+   * far. A run the orchestrator started between the cut and that statement is carried too; its nodes answer
    * no message of the fork.
    */
   const carriedThrough = (sourceId: string, messages: ReadonlyArray<StoredMessage>, cut: number) =>
     Effect.gen(function* () {
-      const turns = userTurns(messages);
-      const records = recordedTurns(messages, yield* nodes.userMessages(sourceId));
+      const statementIndexes = userStatements(messages);
+      const records = recordedStatements(messages, yield* nodes.userMessages(sourceId));
       const next = Option.flatten(
         EffectArray.findFirst(
           records,
-          (record, turn) => (turns[turn] ?? -1) >= cut && Option.isSome(record),
+          (record, statement) =>
+            (statementIndexes[statement] ?? -1) >= cut && Option.isSome(record),
         ),
       );
       const seq = yield* Option.match(next, {

@@ -58,7 +58,7 @@ export const SaveProjectCommandsInput = Schema.Struct({
   ),
 });
 
-export const saveProjectCommandsSpec = {
+const saveProjectCommandsSpec = {
   name: "save_project_commands",
   description: `Keep the command lines this project is run with (its tests, build, lint, type check, code generation) on the project's command list, which every later conversation of the project starts with. Save a command once you know it is how this project does the job: from AGENTS.md, a CI file, the package scripts, the task runner's own listing, or from having run it. Take off a listed command that failed because the project changed, and put on the one that replaced it. The list holds at most ${maxProjectCommands} commands, so keep the ones worth running again, not every variation of one. A listed command is a note, not a permission: it still runs through run_command. Returns the list as it is now.`,
   parameters: SaveProjectCommandsInput,

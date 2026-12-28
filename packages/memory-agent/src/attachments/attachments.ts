@@ -292,7 +292,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  // The service owns native Sharp and filesystem work until it settles. These SDK operations
+  // The service owns native Sharp and filesystem work until it ends. These SDK operations
   // cannot be aborted safely midway through publishing their files.
   const conversions = yield* SynchronizedRef.make(HashMap.empty<string, Fiber.Fiber<ModelImage>>());
   const conversionFor = Effect.fn("Attachments.conversionFor")(function* (attachment: Attachment) {
@@ -412,7 +412,7 @@ const make = Effect.gen(function* () {
     /** Model derivative, eagerly made on upload with a lazy fallback for pre-existing files. */
     forModel,
 
-    /** `data:` URL of an image file, for replaying earlier turns to the model. */
+    /** `data:` URL of an image file, for replaying earlier messages to the model. */
     dataUrl,
 
     /** Records the images a message carried, in order. */

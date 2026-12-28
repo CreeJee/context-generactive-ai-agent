@@ -4,7 +4,10 @@ import { Effect, FileSystem, Path } from "effect";
 import { expect } from "vite-plus/test";
 import { migrateDatabase } from "../../src/db/database.ts";
 import { migrations } from "../../src/db/migrations.ts";
-import { memoryNoteKindsMigration } from "../../src/db/memory-kinds-migration.ts";
+import {
+  memoryNoteKindsMigration,
+  rebuildMemoryKinds,
+} from "../../src/db/memory-kinds-migration.ts";
 import { withTestPlatform } from "../support/platform.ts";
 
 const version = migrations.indexOf(memoryNoteKindsMigration) + 1;
@@ -64,9 +67,14 @@ it.live("the note kinds rebuild keeps every node, edge, index, trigger and issue
 
     expect(db.prepare("SELECT * FROM nodes ORDER BY seq").all()).toEqual(nodes);
     expect(db.prepare("SELECT * FROM edges ORDER BY rowid").all()).toEqual(edges);
-    // Every index and trigger attached before the rebuild is still there as it was, and the
-    // tables end with exactly a fresh install's, so later migrations' indexes count but no stray.
-    expect(schemaOf(db)).toEqual(expect.arrayContaining(attached));
+    // Every index and trigger attached before the rebuild is kept verbatim by the rebuild itself,
+    // and full migration ends with a fresh install's exact schema after later index updates.
+    const rebuilt = yield* scopedDatabase(() =>
+      oldDatabase(path.join(directory, "rebuilt.sqlite")),
+    );
+    rebuilt.exec("PRAGMA foreign_keys = OFF");
+    expect(rebuildMemoryKinds(rebuilt)).toBeUndefined();
+    expect(schemaOf(rebuilt)).toEqual(attached);
     const fresh = yield* scopedDatabase(
       () => new DatabaseSync(path.join(directory, "fresh.sqlite")),
     );

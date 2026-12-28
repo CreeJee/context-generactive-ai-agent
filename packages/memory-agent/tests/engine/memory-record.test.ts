@@ -49,7 +49,7 @@ layer(otherAgent.pipe(Layer.provideMerge(TestEnv.layer())), { excludeTestService
             replyTo: Effect.succeedSome(user.id),
           });
           yield* scriptedRun({
-            turns: [{ text: "owner answer" }],
+            responses: [{ text: "owner answer" }],
             runId,
             conversation: [{ role: "user", content: "hello" }],
             hooks: [hook],

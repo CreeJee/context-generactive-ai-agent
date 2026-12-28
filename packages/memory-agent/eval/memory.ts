@@ -35,7 +35,7 @@ const footprint = Effect.fn("eval.footprint")(function* (
   return Math.round(Number(match[1]) * scale);
 });
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-const settle = Effect.fn("eval.settle")(function* () {
+const footprintAfterCollection = Effect.fn("eval.footprintAfterCollection")(function* () {
   // Three rounds: collect, then give the process 300 ms to return the memory.
   yield* Effect.sync(() => globalThis.gc?.()).pipe(
     // Native callback heartbeat/debounce timing remains at the protocol boundary.
@@ -61,9 +61,9 @@ const embed = Effect.fn("eval.embed")(function* (mode: EmbeddingMode, texts: rea
       Effect.flatMap(Embedder, (embedder) => embedder.embed(texts, "document")),
       services,
     );
-    return yield* settle();
+    return yield* footprintAfterCollection();
   }).pipe(Effect.scoped);
-  return { afterEmbedMB, afterReleaseMB: yield* settle() };
+  return { afterEmbedMB, afterReleaseMB: yield* footprintAfterCollection() };
 });
 
 const mixed = [textOfTokens(8000), ...Array.from({ length: 15 }, () => textOfTokens(60))];

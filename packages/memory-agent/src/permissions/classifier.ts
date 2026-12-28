@@ -50,9 +50,9 @@ export type Verdict = typeof Verdict.Type & { readonly decidedBy: "classifier" |
 
 const decodeVerdict = Schema.decodeUnknownOption(Schema.fromJsonString(Verdict));
 
-/** User turns shown to the reviewer, and how much of each. */
-const userTurns = 12;
-const turnCharacters = 1_500;
+/** User statements shown to the reviewer, and how much of each. */
+const userStatements = 12;
+const statementCharacters = 1_500;
 const reviewTimeoutMs = 60_000;
 
 export interface ReviewRequest {
@@ -155,12 +155,12 @@ const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
 
   const prompt = Effect.fnUntraced(function* (request: ReviewRequest) {
-    const turns = (yield* nodes.recentOfKind(request.sessionId, "user", userTurns))
-      .map((node, index) => `${index + 1}. ${node.text.slice(0, turnCharacters)}`)
+    const statements = (yield* nodes.recentOfKind(request.sessionId, "user", userStatements))
+      .map((node, index) => `${index + 1}. ${node.text.slice(0, statementCharacters)}`)
       .join("\n");
     return [
       `Project root: ${request.project.root}`,
-      `Recent user messages, oldest first:\n${turns || "(none)"}`,
+      `Recent user messages, oldest first:\n${statements || "(none)"}`,
       `Tool: ${request.toolName}`,
       `Arguments (JSON): ${request.argumentsJson}`,
     ].join("\n\n");

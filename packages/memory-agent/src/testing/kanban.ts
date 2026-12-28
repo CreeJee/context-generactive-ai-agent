@@ -34,7 +34,7 @@ import { ProjectScheduler } from "../kanban/scheduler.ts";
 import { CardAttempts, type CardAttemptKey } from "../kanban/card-attempts.ts";
 import { executionSubjects } from "../workflow/execution-subjects.ts";
 import { OutcomeLedger } from "../workflow/outcome-ledger.ts";
-import { HumanDecisions } from "../kanban/human-decision.ts";
+import { DeveloperDecisions } from "../kanban/developer-decision.ts";
 import {
   cardAttemptExecutionLayer,
   CardAttemptExecution,
@@ -53,7 +53,7 @@ import { ownerWorkflowEngineLayer } from "../workflow/owner-workflow-engine.ts";
 import { StartingRuns, workflowRunBindings } from "../workflow/run-bindings.ts";
 import { BoardAuthor } from "../workflow/card.ts";
 import {
-  NewGoalSettlement,
+  NewGoalResolution,
   Workflows,
   type PlanStep,
   type UpdatePlan,
@@ -135,15 +135,6 @@ export type KanbanFixture = Effect.Success<typeof kanbanFixture>;
 export const scriptedAgent = (run: (run: CardAgentRun) => Effect.Effect<CardAgentOutcome>) =>
   Layer.succeed(CardAgent, CardAgent.of({ run }));
 
-/** A verifier that passes every card unless told otherwise. */
-export const passingVerifier = Layer.succeed(
-  CardVerifier,
-  CardVerifier.of({
-    verify: (input) =>
-      Effect.succeed(CardVerdict.Passed({ evidence: [`verified ${input.card.id}`] })),
-  }),
-);
-
 /** The owner services the card queue needs, below its workers. */
 const kanbanOwnerBase = (fixture: KanbanFixture, cores: number) =>
   cardQueueFactoryLayer.pipe(
@@ -156,7 +147,7 @@ const kanbanOwnerBase = (fixture: KanbanFixture, cores: number) =>
     Layer.provideMerge(
       Layer.mergeAll(
         Workflows.layer,
-        HumanDecisions.layer,
+        DeveloperDecisions.layer,
         CardAttempts.layer,
         CardRuns.layer,
         GoalOrder.layer,
@@ -174,7 +165,7 @@ const kanbanOwnerBase = (fixture: KanbanFixture, cores: number) =>
   );
 
 /** A Goal-level check that passes every Goal branch. */
-export const passingGoalVerifier = Layer.succeed(
+const passingGoalVerifier = Layer.succeed(
   GoalVerifier,
   GoalVerifier.of({
     verify: () => Effect.succeed(CardVerdict.Passed({ evidence: ["goal verified"] })),
@@ -182,7 +173,7 @@ export const passingGoalVerifier = Layer.succeed(
 );
 
 /** An outcome check that finds every outcome met. */
-export const passingOutcomeVerifier = Layer.succeed(
+const passingOutcomeVerifier = Layer.succeed(
   OutcomeVerifier,
   OutcomeVerifier.of({
     verify: (input) =>
@@ -191,7 +182,7 @@ export const passingOutcomeVerifier = Layer.succeed(
 );
 
 /** A conflict resolver without a model: every conflict goes to a person. */
-export const unavailableConflictResolver = Layer.succeed(
+const unavailableConflictResolver = Layer.succeed(
   GoalConflictResolver,
   GoalConflictResolver.of({
     resolve: () =>
@@ -204,7 +195,7 @@ export const unavailableConflictResolver = Layer.succeed(
 );
 
 /** An auto mode reviewer that approves every card. */
-export const approvingCardReviewer = Layer.succeed(
+const approvingCardReviewer = Layer.succeed(
   CardApprovalReviewer,
   CardApprovalReviewer.of({ review: () => Effect.succeedNone }),
 );
@@ -495,10 +486,10 @@ export const replaceGoal = Effect.fn("replaceGoal")(function* (sessionId: string
   });
   yield* sql`UPDATE chat_runs SET status = 'completed' WHERE run_id = ${runId}`;
   yield* (yield* StartingRuns).leave(runId);
-  const settled = yield* workflows.settleNewGoalRequest(sessionId, runId);
-  if (!NewGoalSettlement.$is("applied")(settled))
-    return yield* Effect.die(`the new Goal was not applied: ${settled._tag}`);
-  return settled.goalInstanceId;
+  const resolution = yield* workflows.resolveNewGoalRequest(sessionId, runId);
+  if (!NewGoalResolution.$is("applied")(resolution))
+    return yield* Effect.die(`the new Goal was not applied: ${resolution._tag}`);
+  return resolution.goalInstanceId;
 });
 
 /** Records an agent run row the way a chat run of the card would leave it. */

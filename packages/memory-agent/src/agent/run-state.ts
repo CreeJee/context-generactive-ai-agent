@@ -43,12 +43,12 @@ export type CancelResult = typeof CancelResult.Type;
 
 /**
  * Answer to `/compact`: how many earlier tool outputs the model is no longer sent in full, how
- * many more turns now go as their summary, and the conversation's estimated tokens before and
- * after. `summaryFailed` when the turns could not be summarized; the tool output is cleared anyway.
+ * many more user statements now go, with what answered them, as their summary, and the
+ * conversation's estimated tokens before and after. `summaryFailed` when they could not be summarized; the tool output is cleared anyway.
  */
 export const CompactResult = Schema.Struct({
   cleared: Schema.Finite,
-  summarizedTurns: Schema.Finite,
+  summarizedStatements: Schema.Finite,
   summaryFailed: Schema.Boolean,
   tokensBefore: Schema.Finite,
   tokensAfter: Schema.Finite,
@@ -94,7 +94,7 @@ export const ContextView = Schema.Struct({
 });
 export type ContextView = typeof ContextView.Type;
 
-/** What a background task runs: a sh skill, or a turn of an external agent. */
+/** What a background task runs: a sh skill, or a prompt to an external agent. */
 export const BackgroundKind = Schema.Literals(["shell", "external_agent"]);
 export type BackgroundKind = typeof BackgroundKind.Type;
 

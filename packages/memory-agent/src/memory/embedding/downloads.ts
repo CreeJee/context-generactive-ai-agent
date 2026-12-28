@@ -34,7 +34,7 @@ export interface DownloadReport {
 }
 
 /** A report that goes nowhere: for tests and evaluations, which track no downloads. */
-export const untrackedDownload: DownloadReport = {
+const untrackedDownload: DownloadReport = {
   progress: () => Effect.void,
   ended: () => Effect.void,
 };

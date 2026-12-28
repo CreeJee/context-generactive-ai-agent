@@ -10,8 +10,8 @@ import type { ModelCatalog, SessionModel } from "./app-api.ts";
  * `effort`: that fork sets the model itself over the app's HTTP API, and would otherwise send its
  * own effort choice here too.
  */
-export const modelOptionId = "model";
-export const effortOptionId = "reasoning_effort";
+const modelOptionId = "model";
+const effortOptionId = "reasoning_effort";
 
 const compatibleProvider = "openai-compatible";
 

@@ -2,7 +2,7 @@ import * as Num from "effect/Number";
 import { Array as EffectArray, Effect, Option } from "effect";
 import { isTruthy } from "../src/truthy.ts";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
-import { recentRawUserTurns, retrievalTokenLimit } from "../src/agent/compaction-policy.ts";
+import { recentRawUserStatements, retrievalTokenLimit } from "../src/agent/compaction-policy.ts";
 import {
   compactEffect,
   estimateConversation,
@@ -13,8 +13,8 @@ import {
 } from "../src/agent/compaction.ts";
 import { type SessionSummary, SummaryEnd } from "../src/chat-store/metadata.ts";
 
-const legacyBlockTurns = 10;
-const legacyRecentTurns = 4;
+const legacyBlockStatements = 10;
+const legacyRecentStatements = 4;
 const fixedPrefixTokens = 2_000;
 const checkpoints = [16, 20, 26] as const;
 
@@ -44,17 +44,17 @@ export interface CompactionEvaluation {
   };
 }
 
-const userText = (turn: number) => {
-  if (turn === 3)
+const userText = (question: number) => {
+  if (question === 3)
     return `배포 창은 화요일 오후로 정한다. original-decision ${"초기 결정 설명 ".repeat(35)}`;
-  if (turn === 14)
+  if (question === 14)
     return `앞 결정을 정정한다. 배포 창은 목요일 오후로 바꾼다. corrected-decision ${"정정 근거 ".repeat(35)}`;
-  if (turn === 26) return "최종 배포 창과 그 근거를 원문에서 확인해 줘.";
-  return `장기 대화 질문 ${turn}. ${"구현 세부사항과 검증 결과를 기록한다. ".repeat(35)}`;
+  if (question === 26) return "최종 배포 창과 그 근거를 원문에서 확인해 줘.";
+  return `장기 대화 질문 ${question}. ${"구현 세부사항과 검증 결과를 기록한다. ".repeat(35)}`;
 };
 
-const answerText = (turn: number) =>
-  `장기 대화 답변 ${turn}. ${"확인한 파일과 테스트 결과를 설명한다. ".repeat(28)}`;
+const answerText = (question: number) =>
+  `장기 대화 답변 ${question}. ${"확인한 파일과 테스트 결과를 설명한다. ".repeat(28)}`;
 
 /** The first answer read a large log before it answered. */
 const firstToolCall: StoredMessage[] = [
@@ -76,52 +76,54 @@ const firstToolCall: StoredMessage[] = [
   },
 ];
 
-const answered = (turn: number): StoredMessage[] => [
-  ...(turn === 1 ? firstToolCall : []),
-  { role: "assistant", content: answerText(turn) },
+const answered = (question: number): StoredMessage[] => [
+  ...(question === 1 ? firstToolCall : []),
+  { role: "assistant", content: answerText(question) },
 ];
 
-function conversation(turns: number): StoredMessage[] {
-  return Array.from({ length: turns }, (_, index) => index + 1).flatMap((turn): StoredMessage[] => [
-    { role: "user", content: userText(turn) },
-    // The last question is still waiting for its answer.
-    ...(turn === turns ? [] : answered(turn)),
-  ]);
+function conversation(questions: number): StoredMessage[] {
+  return Array.from({ length: questions }, (_, index) => index + 1).flatMap(
+    (question): StoredMessage[] => [
+      { role: "user", content: userText(question) },
+      // The last question is still waiting for its answer.
+      ...(question === questions ? [] : answered(question)),
+    ],
+  );
 }
 
 const userIndexes = (messages: readonly StoredMessage[]) =>
   messages.flatMap((message, index) => (message.role === "user" ? [index] : []));
 
 function legacyRequest(messages: readonly StoredMessage[]): StoredMessage[] {
-  const turns = userIndexes(messages);
-  const eligible = Math.max(0, turns.length - legacyRecentTurns);
-  const summarized = Math.floor(eligible / legacyBlockTurns) * legacyBlockTurns;
-  const firstKept = turns[summarized];
+  const statementIndexes = userIndexes(messages);
+  const eligible = Math.max(0, statementIndexes.length - legacyRecentStatements);
+  const summarized = Math.floor(eligible / legacyBlockStatements) * legacyBlockStatements;
+  const firstKept = statementIndexes[summarized];
   if (summarized === 0 || firstKept === undefined) return [...messages];
   return [
     {
       role: "assistant",
-      content: `[Legacy combined summary rewritten through user turn ${summarized}. ${summarized >= 14 ? "The deployment window is Thursday afternoon." : "The deployment window is Tuesday afternoon."}]`,
+      content: `[Legacy combined summary rewritten through user statement ${summarized}. ${summarized >= 14 ? "The deployment window is Thursday afternoon." : "The deployment window is Tuesday afternoon."}]`,
     },
     ...messages.slice(firstKept),
   ];
 }
 
-const nodeId = (turn: number) => `node-user-${turn}`;
+const nodeId = (question: number) => `node-user-${question}`;
 const nodeText = (id: string) => {
-  const turn = Number(id.replace("node-user-", ""));
-  return Number.isInteger(turn) && turn > 0 ? userText(turn) : null;
+  const question = Number(id.replace("node-user-", ""));
+  return Number.isInteger(question) && question > 0 ? userText(question) : null;
 };
 
-/** The session's summary, written on through the turns before the latest two. */
-function sessionSummary(turns: number): Option.Option<SessionSummary> {
-  const through = turns - recentRawUserTurns;
+/** The session's summary, written on through the user statements before the latest two. */
+function sessionSummary(statements: number): Option.Option<SessionSummary> {
+  const through = statements - recentRawUserStatements;
   const decision =
     through < 14 ? "배포 창은 화요일 오후라는 초기 결정" : "배포 창은 목요일 오후라는 최신 정정";
   return Option.liftPredicate(
     {
-      text: `- ${decision}을 포함해 1-${through}턴을 요약했다. (node ${nodeId(through)})`,
-      end: SummaryEnd.cases.Turn.make({ turn: through, nodeId: nodeId(through + 1) }),
+      text: `- ${decision}을 포함해 1-${through}번 발언을 요약했다. (node ${nodeId(through)})`,
+      end: SummaryEnd.cases.Statement.make({ statement: through, nodeId: nodeId(through + 1) }),
     },
     () => through > 0,
   );
@@ -137,7 +139,7 @@ const retrieval = {
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
 const currentRequest = Effect.fnUntraced(function* (messages: readonly StoredMessage[]) {
   const state: CompactionState = {
-    manual: { clearedThrough: 0, summarizedTurns: 0 },
+    manual: { clearedThrough: 0, summarizedStatements: 0 },
     summary: sessionSummary(userIndexes(messages).length),
   };
   const result = yield* compactEffect({
@@ -204,12 +206,12 @@ export const evaluateCompactionEffect: Effect.Effect<
   const correctionAppliedRate =
     appendixText.includes("목요일 오후") && !appendixText.includes(nodeId(3)) ? 1 : 0;
   const legacy = profile(
-    "legacy-conservative (10-turn combined summary, 4 raw turns, no retrieval)",
+    "legacy-conservative (10-statement combined summary, 4 raw statements, no retrieval)",
     legacyRequests,
-    Math.floor((checkpoints.at(-1)! - legacyRecentTurns) / legacyBlockTurns),
+    Math.floor((checkpoints.at(-1)! - legacyRecentStatements) / legacyBlockStatements),
   );
   const current = profile(
-    "current (one session summary written on before each rebuild, 2 raw turns, bounded retrieval)",
+    "current (one session summary written on before each rebuild, 2 raw statements, bounded retrieval)",
     currentRequests,
     checkpoints.length,
   );

@@ -11,7 +11,7 @@ import {
   type UserMessageDelivery,
 } from "../../src/queue/queue-state.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
-import { type ChatPage, openPage, runTurn } from "../support/chat-client.ts";
+import { type ChatPage, openPage, sendStatement } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import {
@@ -19,17 +19,17 @@ import {
   current,
   freshSession,
   gatedResponder,
-  holdDelayedTurns,
+  holdDelayedResponses,
   invocationsOf,
   until,
   userTexts,
 } from "./tab.ts";
 
-/** A fresh session with a chosen model whose delayed model turns wait for `release`. */
+/** A fresh session with a chosen model whose delayed responses wait for `release`. */
 const chatSession = Effect.gen(function* () {
   yield* current(selectTestModel());
   const id = yield* freshSession;
-  const release = yield* holdDelayedTurns(id);
+  const release = yield* holdDelayedResponses(id);
   return { id, release, invocations: yield* invocationsOf(id) };
 });
 
@@ -44,7 +44,7 @@ const enqueue = (sessionId: string, text: string, delivery: UserMessageDelivery)
     agent.enqueue(sessionId, { text, attachmentIds: [], delivery }),
   );
 
-/** Send from the page without waiting: the send settles only once the run's stream ends. */
+/** Send from the page without waiting: the send ends only once the run's stream does. */
 const sendInBackground = (page: ChatPage, text: string) =>
   Effect.forkChild(page.send(text), { startImmediately: true });
 
@@ -66,30 +66,32 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat runs", (it) => 
     }),
   );
 
-  it.effect("a turn whose page leaves before its run starts still reaches the conversation", () =>
-    Effect.gen(function* () {
-      const session = yield* chatSession;
-      const agent = yield* agentChat;
-      const starting = yield* Effect.forkChild(
-        agent.start(
-          {
-            input: {
-              runId: `${session.id}-left`,
-              messages: [{ id: "m-1", role: "user", content: "hi" }],
+  it.effect(
+    "a statement whose page leaves before its run starts still reaches the conversation",
+    () =>
+      Effect.gen(function* () {
+        const session = yield* chatSession;
+        const agent = yield* agentChat;
+        const starting = yield* Effect.forkChild(
+          agent.start(
+            {
+              input: {
+                runId: `${session.id}-left`,
+                messages: [{ id: "m-1", role: "user", content: "hi" }],
+              },
             },
-          },
-          session.id,
-          null,
-        ),
-        { startImmediately: true },
-      );
-      // The request ends before the turn has a run.
-      yield* Fiber.interrupt(starting);
-      yield* until(() => session.invocations().length === 1, "the turn's run to start");
-      const reloaded = yield* openPage(session.id);
-      yield* reloaded.rejoin;
-      expect(reloaded.texts("user")).toEqual(["hi"]);
-    }),
+            session.id,
+            null,
+          ),
+          { startImmediately: true },
+        );
+        // The request ends before the statement has a run.
+        yield* Fiber.interrupt(starting);
+        yield* until(() => session.invocations().length === 1, "the statement's run to start");
+        const reloaded = yield* openPage(session.id);
+        yield* reloaded.rejoin;
+        expect(reloaded.texts("user")).toEqual(["hi"]);
+      }),
   );
 
   it.effect("cancel stops the running run and reports that it really stopped", () =>
@@ -164,7 +166,9 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat runs", (it) => 
       const agent = yield* agentChat;
       yield* sendInBackground(yield* openPage(session.id), "please be slow");
       yield* until(() => session.invocations().length === 1, "the first run to start");
-      expect(yield* Effect.flip(runTurn(session.id, `${session.id}-second`, "hi"))).toMatchObject({
+      expect(
+        yield* Effect.flip(sendStatement(session.id, `${session.id}-second`, "hi")),
+      ).toMatchObject({
         error: "run_in_progress",
       });
       yield* agent.cancel(session.id);
@@ -198,7 +202,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       expect(yield* queue.claimNext(sessionId)).toBeNull();
       yield* queue.releaseNext(sessionId, first.id);
       expect((yield* queue.claimNext(sessionId))?.id).toBe(first.id);
-      yield* queue.markDelivered(first.id, "next_turn", null);
+      yield* queue.markDelivered(first.id, "next_run", null);
       expect((yield* queue.claimNext(sessionId))?.id).toBe(second.id);
     }),
   );
@@ -210,7 +214,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
         const sessionId = yield* freshSession;
         const queue = yield* MessageQueue;
         const terminal = yield* queue.add(sessionId, "already delivered", [], "wake");
-        yield* queue.markDelivered(terminal.id, "next_turn", null);
+        yield* queue.markDelivered(terminal.id, "next_run", null);
         const failed = yield* queue.add(sessionId, "already failed", [], "wake");
         yield* queue.markFailed(failed.id, "unavailable");
         expect(yield* queue.deliverable(sessionId)).toEqual([]);
@@ -285,16 +289,16 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
   );
 
   it.effect(
-    "server-authoritative turns persist once instead of resending the whole transcript",
+    "server-authoritative statements persist once instead of resending the whole transcript",
     () =>
       Effect.gen(function* () {
         const session = yield* chatSession;
         const page = yield* openPage(session.id);
-        yield* page.send("first turn");
-        yield* page.send("second turn");
+        yield* page.send("first statement");
+        yield* page.send("second statement");
 
         const reloaded = yield* openPage(session.id);
-        expect(reloaded.texts("user")).toEqual(["first turn", "second turn"]);
+        expect(reloaded.texts("user")).toEqual(["first statement", "second statement"]);
       }),
     15_000,
   );
@@ -354,8 +358,8 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       yield* enqueue(session.id, "and the tests", "wake");
       yield* enqueue(session.id, "shorter please", "interrupt");
 
-      // The slow answer is never released: the cut ends it, then each message is a turn.
-      yield* until(() => session.invocations().length === 3, "both steered turns");
+      // The slow answer is never released: the cut ends it, then each message gets a run.
+      yield* until(() => session.invocations().length === 3, "both steered runs");
       expect(session.invocations().map((invocation) => invocation.history.at(-1))).toMatchObject([
         { role: "user", content: "please be slow" },
         { role: "user", content: "and the tests" },
@@ -381,7 +385,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
     }),
   );
 
-  it.effect("after a normal finish the server sends each queued message as a turn", () =>
+  it.effect("after a normal finish the server starts a run with each queued message", () =>
     Effect.gen(function* () {
       const session = yield* chatSession;
       const agent = yield* agentChat;
@@ -400,8 +404,8 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       yield* Fiber.join(sending);
       expect(page.answer()).toContain("done");
 
-      // No tool call happened, so each waiting message is a turn of its own, in order.
-      yield* until(() => session.invocations().length === 3, "both queued turns");
+      // No tool call happened, so each waiting message gets a run of its own, in order.
+      yield* until(() => session.invocations().length === 3, "both queued runs");
       expect(session.invocations().map((invocation) => invocation.history.at(-1))).toMatchObject([
         { role: "user", content: "please be slow" },
         { role: "user", content: "hello, freshly edited" },
@@ -427,36 +431,39 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
     }),
   );
 
-  it.effect("a failed queue settlement holds what was waiting until the user confirms it", () =>
-    Effect.gen(function* () {
-      const session = yield* chatSession;
-      const runStore = yield* RunStore;
-      // A settled finish would have the server send the message next.
-      const sending = yield* sendInBackground(yield* openPage(session.id), "please be slow");
-      yield* until(() => session.invocations().length === 1, "the answer to start");
-      yield* enqueue(session.id, "and the tests", "wake");
-      const runId = (yield* statusOf(session.id)).running!.runId;
-      const original = runStore.run;
-      const lookup = vi.spyOn(runStore, "run").mockImplementation((id) =>
-        id === runId
-          ? Effect.fail(
-              SqlError.SqlError.make({
-                reason: SqlError.classifySqliteError(new Error("store unavailable")),
-              }),
-            )
-          : original(id),
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(() => lookup.mockRestore()));
-      yield* session.release;
-      yield* Fiber.join(sending);
-      yield* queueOf(session.id).pipe(
-        Effect.repeat({
-          until: (snapshot) =>
-            snapshot.items[0] !== undefined && QueueItemState.$is("held")(snapshot.items[0].state),
-          schedule: Schedule.spaced(20),
-        }),
-      );
-    }),
+  it.effect(
+    "a queue that failed to advance holds what was waiting until the user confirms it",
+    () =>
+      Effect.gen(function* () {
+        const session = yield* chatSession;
+        const runStore = yield* RunStore;
+        // A recorded finish would have the server send the message next.
+        const sending = yield* sendInBackground(yield* openPage(session.id), "please be slow");
+        yield* until(() => session.invocations().length === 1, "the answer to start");
+        yield* enqueue(session.id, "and the tests", "wake");
+        const runId = (yield* statusOf(session.id)).running!.runId;
+        const original = runStore.run;
+        const lookup = vi.spyOn(runStore, "run").mockImplementation((id) =>
+          id === runId
+            ? Effect.fail(
+                SqlError.SqlError.make({
+                  reason: SqlError.classifySqliteError(new Error("store unavailable")),
+                }),
+              )
+            : original(id),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => lookup.mockRestore()));
+        yield* session.release;
+        yield* Fiber.join(sending);
+        yield* queueOf(session.id).pipe(
+          Effect.repeat({
+            until: (snapshot) =>
+              snapshot.items[0] !== undefined &&
+              QueueItemState.$is("held")(snapshot.items[0].state),
+            schedule: Schedule.spaced(20),
+          }),
+        );
+      }),
   );
 
   it.effect("a cancel holds what was waiting until the user confirms it, then it is sent", () =>
@@ -474,8 +481,8 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       expect(held?.state).toEqual(QueueItemState.held({ draft: null }));
       const confirmed = yield* agent.editQueued(session.id, held.id, QueueEdit.confirm());
       expect(confirmed?.state).toEqual(QueueItemState.waiting({ delivery: "wake" }));
-      // Confirming is the user's go: with nothing running, the server sends it as the next turn.
-      yield* until(() => session.invocations().length === 2, "the confirmed turn");
+      // Confirming is the user's go: with nothing running, the server starts the next run with it.
+      yield* until(() => session.invocations().length === 2, "the confirmed message's run");
       expect(session.invocations()[1]?.history.at(-1)).toMatchObject({
         role: "user",
         content: "never mind",
@@ -539,7 +546,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
         expect((yield* after.deliverable(sessionId)).map((message) => message.text)).toEqual([
           "second, edited",
         ]);
-        yield* after.markDelivered(b.id, "next_turn", null);
+        yield* after.markDelivered(b.id, "next_run", null);
         expect((yield* after.snapshot(sessionId)).nextDelivery).toEqual(
           NextDelivery.blocked({ messageId: c.id, reason: "held" }),
         );

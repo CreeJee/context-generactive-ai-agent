@@ -55,7 +55,7 @@ const noCards: BoardColumnCounts = {
   ready: 0,
   in_progress: 0,
   verify: 0,
-  human_decision: 0,
+  developer_decision: 0,
   done: 0,
   blocked: 0,
 };

@@ -3,11 +3,6 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
 
-/* Streamdown ships its Tailwind classes in its bundles; let Tailwind see them. */
-@source "../node_modules/streamdown/dist/*.js";
-@source "../node_modules/@streamdown/code/dist/*.js";
-@source "../node_modules/@streamdown/cjk/dist/*.js";
-
 @custom-variant dark (&:is(.dark *));
 
 /* shadcn/tailwind.css's `data-selected` custom variant only matches a literal `data-selected="true"`

@@ -10,7 +10,7 @@ import { JsonValue } from "../json.ts";
  * Exit, its Cause, a tagged error's name and the stored workflow result. The case names are listed
  * as releases wrote them, apart from the schemas, which may change after this step.
  */
-export const storedCases = {
+const storedCases = {
   VerdictFailure: [
     "Rejected",
     "NoVerdict",
@@ -80,7 +80,7 @@ export const storedCases = {
 } as const;
 
 /** The tags of the structs that are no union's case, which the JSON leaves out now. */
-export const storedLabels = {
+const storedLabels = {
   AssignmentHold: "GoalChanged",
   BoardCall: "BoardCall",
   GoalExecutionPayload: "GoalExecutionPayload",
@@ -109,7 +109,7 @@ const isObject = (value: JsonValue): value is JsonObject =>
   Predicate.isObject(value) && !isArray(value);
 
 /** The JSON with its tags moved. A renamed tag keeps its place among the fields. */
-export const moveTags = (moves: TagMoves) => {
+const moveTags = (moves: TagMoves) => {
   const field = ([key, value]: readonly [string, JsonValue]): ReadonlyArray<
     readonly [string, JsonValue]
   > =>

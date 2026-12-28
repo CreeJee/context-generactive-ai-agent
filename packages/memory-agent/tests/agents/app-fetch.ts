@@ -51,7 +51,10 @@ import { ProjectSkills } from "../../src/skills/project-skills.ts";
 import { KanbanActionRefused, KanbanBoardActions } from "../../src/kanban/board-actions.ts";
 import { GoalOrder } from "../../src/kanban/goal-order.ts";
 import { GoalSchedules, type GoalScheduleRefused } from "../../src/kanban/goal-schedules.ts";
-import { type HumanDecisionRefused, HumanDecisions } from "../../src/kanban/human-decision.ts";
+import {
+  type DeveloperDecisionRefused,
+  DeveloperDecisions,
+} from "../../src/kanban/developer-decision.ts";
 import { KanbanOrchestrator, type KanbanStartRefused } from "../../src/kanban/orchestrator.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
 import { Boards } from "../../src/workflow/board.ts";
@@ -620,8 +623,10 @@ const route = Effect.fnUntraced(function* (
             Start: () => orchestrator.start(sessionId).pipe(changed),
             RestartLoop: () =>
               Effect.as(actions.restartLoop(sessionId), { restarted: true } as const),
+            RecheckChecks: () =>
+              Effect.as(orchestrator.recheckChecks(sessionId), { rechecked: true } as const),
             RecheckOutcomes: () =>
-              Effect.as(orchestrator.recheckOutcomes(sessionId), { rechecked: true } as const),
+              Effect.as(orchestrator.recheckChecks(sessionId), { rechecked: true } as const),
             SetDependencies: ({ dependsOn }) =>
               actions.setDependencies(sessionId, dependsOn).pipe(
                 changed,
@@ -645,7 +650,7 @@ const route = Effect.fnUntraced(function* (
     ),
     Match.when("decisions", () =>
       Effect.gen(function* () {
-        const decisions = yield* HumanDecisions;
+        const decisions = yield* DeveloperDecisions;
         if (itemId === undefined)
           return yield* answeredAt(
             "GET /api/sessions/:session/decisions",
@@ -661,7 +666,7 @@ const route = Effect.fnUntraced(function* (
                 orchestrator.poke(done.goalInstanceId),
               ),
             ),
-            Effect.catchTag("HumanDecisionRefused", ({ reason }: HumanDecisionRefused) =>
+            Effect.catchTag("DeveloperDecisionRefused", ({ reason }: DeveloperDecisionRefused) =>
               Effect.fail({ error: reason }),
             ),
           ),
@@ -811,7 +816,7 @@ export const appFetch = Effect.gen(function* () {
     | AgentChat
     | AppEvents
     | Boards
-    | HumanDecisions
+    | DeveloperDecisions
     | KanbanBoardActions
     | KanbanOrchestrator
     | FileSystem.FileSystem

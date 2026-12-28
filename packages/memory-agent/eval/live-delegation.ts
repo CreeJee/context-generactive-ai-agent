@@ -92,7 +92,7 @@ const Busy = Schema.Struct({ busy: Schema.Finite });
  * reach the parent only in its completion follow-up, after the first run ended. A status change is
  * marked delivered once the run that told it ended, so none may wait.
  */
-const settled = (sessionId: string) =>
+const delegatedWorkEnded = (sessionId: string) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql`SELECT
         (SELECT count(*) FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
@@ -245,7 +245,7 @@ const arm = Effect.fn("eval.arm")(function* (variant: "baseline-guidance" | "opt
   );
   const errors = events.flatMap(({ data }) => (AgUiEvent.guards.RUN_ERROR(data) ? [data] : []));
   if (errors.length > 0) throw new Error(`pilot_run_failed: ${stringifyJson(errors)}`);
-  yield* Effect.provideContext(settled(services.session.id), servicesContext);
+  yield* Effect.provideContext(delegatedWorkEnded(services.session.id), servicesContext);
   const messages = yield* services.runStore.thread(services.session.id);
   const last = messages.findLast((message) => message.role === "assistant");
   const answer = last === undefined ? "" : messageText(last);

@@ -28,9 +28,13 @@ import { Sessions } from "../../src/sessions/sessions.ts";
 import { ProjectSkills } from "../../src/skills/project-skills.ts";
 import { openPage, sessionScopedResponder } from "../support/chat-client.ts";
 import { fakeServer, lines } from "../support/fake-mcp.ts";
-import { selectTestModel, turnGate } from "../support/provider.ts";
+import { selectTestModel, responseGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
-import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
+import {
+  DecisionKind,
+  DecisionOccasion,
+  DeveloperDecisions,
+} from "../../src/kanban/developer-decision.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { CardAgent } from "../../src/kanban/card-agent.ts";
 import { card, git, goalInput } from "../../src/testing/kanban.ts";
@@ -1205,7 +1209,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       // An editor that takes approvals only inside a prompt, as Zed.
       const { newSession, prompt, permissions, text, work } = yield* editor("allow");
       const sessionId = yield* newSession;
-      // A Goal's run that waits for an approval keeps every new turn out (`approval_pending`).
+      // A Goal's run that waits for an approval keeps every new run out (`approval_pending`).
       yield* runningGoal(sessionId);
       const page = yield* openPage(sessionId);
       yield* page.send("shell: printf from-page $1");
@@ -2038,7 +2042,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
 
       // The orchestrator gave up on card `a` after three attempts and asks the user.
       const asked = yield* current(
-        Effect.flatMap(HumanDecisions, (decisions) =>
+        Effect.flatMap(DeveloperDecisions, (decisions) =>
           decisions.request({
             sessionId,
             goalInstanceId,
@@ -2091,7 +2095,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         { type: "RestartLoop" },
         { type: "Retarget" },
         { type: "Start" },
-        { type: "RecheckOutcomes" },
+        { type: "RecheckChecks" },
       ]);
 
       // On a running board: a held card, another Goal to wait for, a target it cannot move.
@@ -2280,92 +2284,98 @@ testAgent({ testProvider: { signedIn: false } })("ACP sign-in", (it) => {
   );
 });
 
-/** Slow model turns of the cancellation block wait here until it ends. */
-const slowTurn = turnGate();
+/** Slow model responses of the cancellation block wait here until it ends. */
+const slowResponse = responseGate();
 
-testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })("ACP cancellation", (it) => {
-  it.effect(
-    "cancel stops the app's run",
-    () =>
-      Effect.gen(function* () {
-        yield* Effect.addFinalizer(() => Effect.sync(slowTurn.release));
-        const { provider } = yield* TestEnv;
-        const { agent, newSession } = yield* editor();
-        const sessionId = yield* newSession;
-        const invocations = () =>
-          provider!.invocations.filter((invocation) => invocation.run.threadId === sessionId);
-        const prompt = agent.request(acp.methods.agent.session.prompt, {
-          sessionId,
-          prompt: [{ type: "text", text: "slow" }],
-        });
-        yield* until(() => invocations().length === 1, "ACP invocation");
-        yield* sdk(() => agent.notify(acp.methods.agent.session.cancel, { sessionId }));
-        expect((yield* sdk(() => prompt)).stopReason).toBe("cancelled");
-        expect(invocations()).toHaveLength(1);
-      }),
-    10_000,
-  );
-});
+testAgent({ testProvider: { delayedResponseGate: slowResponse.waitFor } })(
+  "ACP cancellation",
+  (it) => {
+    it.effect(
+      "cancel stops the app's run",
+      () =>
+        Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.sync(slowResponse.release));
+          const { provider } = yield* TestEnv;
+          const { agent, newSession } = yield* editor();
+          const sessionId = yield* newSession;
+          const invocations = () =>
+            provider!.invocations.filter((invocation) => invocation.run.threadId === sessionId);
+          const prompt = agent.request(acp.methods.agent.session.prompt, {
+            sessionId,
+            prompt: [{ type: "text", text: "slow" }],
+          });
+          yield* until(() => invocations().length === 1, "ACP invocation");
+          yield* sdk(() => agent.notify(acp.methods.agent.session.cancel, { sessionId }));
+          expect((yield* sdk(() => prompt)).stopReason).toBe("cancelled");
+          expect(invocations()).toHaveLength(1);
+        }),
+      10_000,
+    );
+  },
+);
 
-/** Slow model turns of the live changes block wait here, so a prompt stays open until released. */
-const heldTurn = turnGate();
+/** Slow model responses of the live changes block wait here, so a prompt stays open until released. */
+const heldResponse = responseGate();
 
-testAgent({ testProvider: { delayedTurnGate: heldTurn.waitFor } })("ACP live changes", (it) => {
-  it.effect(
-    "a name and a Goal changed in the app reach the editor while its prompt still runs",
-    () =>
-      Effect.gen(function* () {
-        yield* Effect.addFinalizer(() => Effect.sync(heldTurn.release));
-        const { api, newSession, prompt, updates } = yield* editor();
-        const sessionId = yield* newSession;
-        const told = (sent: SessionNotification) =>
-          sent.update.sessionUpdate === "session_info_update" ? [sent.update] : [];
-        const titles = () =>
-          updates.flatMap(told).flatMap(({ title }) => (isTruthy(title) ? [title] : []));
-        const goals = () =>
-          updates
-            .flatMap(told)
-            .flatMap(({ _meta }) => (isTruthy(_meta) ? [_meta["context-agent"]] : []));
-        yield* prompt(sessionId, `/goal ${saveGoal}`);
-        // The prompt stays open, so neither its end nor a look between runs tells the editor.
-        const held = yield* Effect.forkChild(prompt(sessionId, "slow"));
-        yield* until(
-          AgentChat.pipe(
-            Effect.flatMap((chat) => chat.status(sessionId)),
-            Effect.map((state) => state.running !== null),
-            current,
-          ),
-          "the held prompt's run",
-        );
-        yield* api.renameSession(sessionId, "Named in the app");
-        // Something besides the prompt pauses the Goal, as the board changes it, and says so.
-        yield* (yield* Workflows).controlGoal(sessionId, "pause");
-        yield* (yield* AppEvents).publishSession(sessionId, "run-state");
-        yield* until(() => titles().includes("Named in the app"), "the app's name in the editor");
-        yield* until(
-          () =>
-            Schema.is(Schema.Struct({ goal: Schema.Struct({ status: Schema.Literal("paused") }) }))(
-              goals().at(-1),
+testAgent({ testProvider: { delayedResponseGate: heldResponse.waitFor } })(
+  "ACP live changes",
+  (it) => {
+    it.effect(
+      "a name and a Goal changed in the app reach the editor while its prompt still runs",
+      () =>
+        Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.sync(heldResponse.release));
+          const { api, newSession, prompt, updates } = yield* editor();
+          const sessionId = yield* newSession;
+          const told = (sent: SessionNotification) =>
+            sent.update.sessionUpdate === "session_info_update" ? [sent.update] : [];
+          const titles = () =>
+            updates.flatMap(told).flatMap(({ title }) => (isTruthy(title) ? [title] : []));
+          const goals = () =>
+            updates
+              .flatMap(told)
+              .flatMap(({ _meta }) => (isTruthy(_meta) ? [_meta["context-agent"]] : []));
+          yield* prompt(sessionId, `/goal ${saveGoal}`);
+          // The prompt stays open, so neither its end nor a look between runs tells the editor.
+          const held = yield* Effect.forkChild(prompt(sessionId, "slow"));
+          yield* until(
+            AgentChat.pipe(
+              Effect.flatMap((chat) => chat.status(sessionId)),
+              Effect.map((state) => state.running !== null),
+              current,
             ),
-          "the paused Goal in the editor",
-        );
-        yield* Effect.sync(heldTurn.release);
-        expect((yield* Fiber.join(held)).stopReason).toBe("end_turn");
-      }),
-  );
-});
+            "the held prompt's run",
+          );
+          yield* api.renameSession(sessionId, "Named in the app");
+          // Something besides the prompt pauses the Goal, as the board changes it, and says so.
+          yield* (yield* Workflows).controlGoal(sessionId, "pause");
+          yield* (yield* AppEvents).publishSession(sessionId, "run-state");
+          yield* until(() => titles().includes("Named in the app"), "the app's name in the editor");
+          yield* until(
+            () =>
+              Schema.is(
+                Schema.Struct({ goal: Schema.Struct({ status: Schema.Literal("paused") }) }),
+              )(goals().at(-1)),
+            "the paused Goal in the editor",
+          );
+          yield* Effect.sync(heldResponse.release);
+          expect((yield* Fiber.join(held)).stopReason).toBe("end_turn");
+        }),
+    );
+  },
+);
 
-/** Held model turns of the agents at work block wait here until the test lets them go. */
-const workingTurn = turnGate();
+/** Held model responses of the agents at work block wait here until the test lets them go. */
+const workingResponse = responseGate();
 
-testAgent({ testProvider: { delayedTurnGate: workingTurn.waitFor } })(
+testAgent({ testProvider: { delayedResponseGate: workingResponse.waitFor } })(
   "ACP agents at work",
   (it) => {
     it.effect(
       "the editor hears the agents at work, and its stop with no prompt open is the app's stop",
       () =>
         Effect.gen(function* () {
-          yield* Effect.addFinalizer(() => Effect.sync(workingTurn.release));
+          yield* Effect.addFinalizer(() => Effect.sync(workingResponse.release));
           const { agent, agentsAtWork, newSession } = yield* editor();
           const sessionId = yield* newSession;
           const { project } = yield* TestEnv;
@@ -2382,7 +2392,7 @@ testAgent({ testProvider: { delayedTurnGate: workingTurn.waitFor } })(
           });
           const goalInstanceId = (yield* workflows.goalInstanceId(sessionId))!;
           yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
-          // The card's turn waits, so its agent stays at work until the test lets it go.
+          // The card's response waits, so its agent stays at work until the test lets it go.
           yield* CardAgent.pipe(
             current,
             Effect.flatMap((cards) =>
@@ -2414,7 +2424,7 @@ testAgent({ testProvider: { delayedTurnGate: workingTurn.waitFor } })(
             Effect.map(workflows.get(sessionId), ({ goal }) => goal?.status === "paused"),
             "the Goal paused by the editor's stop",
           );
-          yield* Effect.sync(workingTurn.release);
+          yield* Effect.sync(workingResponse.release);
           yield* until(() => atWork().length === 0, "no agent at work in the editor");
           // Told once each time the list changed, not again for each event.
           expect(agentsAtWork.map(({ agents }) => agents.length)).toEqual([1, 0]);

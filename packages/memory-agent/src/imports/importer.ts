@@ -39,6 +39,7 @@ import { homeDirectory } from "../runtime/host-system.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { AppEvents } from "../events/app-events.ts";
 import { Indexer } from "../memory/embedding/indexer.ts";
+import { BoardActivity } from "../memory/board-activity.ts";
 import { Projects } from "../projects/projects.ts";
 import { runtimeWorker, runtimeWorkerOptions } from "../runtime/resources.ts";
 import { ImportSourceName } from "./items.ts";
@@ -86,7 +87,7 @@ const spawnWorker =
     spawned: Deferred.Deferred<Worker, ImportWorkerFailed>,
   ) =>
   () => {
-    // A spawn that throws is only retried by the protocol; settle the wait below with it.
+    // A spawn that throws is only retried by the protocol; fail the wait below with it.
     try {
       const worker = new Worker(file, options);
       worker.unref();
@@ -107,8 +108,8 @@ const rpcSession = (setup: ImportWorkerSetup) =>
     );
     const options = yield* runtimeWorkerOptions(setup);
     const workers = NodeWorker.layer(spawnWorker(file, options, spawned));
-    // A count may be asked for while a pass streams; each holds a slot until it is answered. The
-    // pass's write turns hold two more, and a turn must not wait for a slot while it holds the
+    // A count may be asked for while a pass streams; each holds a call until it is answered. The
+    // pass's write slots hold two more calls, and one must not wait for a call while it holds the
     // server's connection.
     const protocol = yield* Layer.build(
       RpcClient.layerProtocolWorker({ size: 1, concurrency: 8 }).pipe(Layer.provide(workers)),
@@ -116,12 +117,12 @@ const rpcSession = (setup: ImportWorkerSetup) =>
     const client = yield* RpcClient.make(ImportRpcs).pipe(Effect.provideContext(protocol));
     const worker = yield* Deferred.await(spawned);
     // Each piece of a pass is written while the server's connection is held for it, in line with
-    // the server's own statements (`write-turns.ts`).
+    // the server's own statements (`write-slots.ts`).
     const sql = yield* SqlClient.SqlClient;
-    yield* client.WriteTurns().pipe(
+    yield* client.WriteSlots().pipe(
       Stream.runForEach(() =>
-        Effect.scoped(Effect.andThen(sql.reserve, client.Turn())).pipe(
-          // A turn not given only makes that piece wait out its timeout.
+        Effect.scoped(Effect.andThen(sql.reserve, client.WriteSlot())).pipe(
+          // A slot not given only makes that piece wait out its timeout.
           Effect.ignore,
         ),
       ),
@@ -357,18 +358,13 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
     const runOnce = Effect.flatMap(begin, Deferred.await);
 
     /**
-     * Indexes and embeds what a migration added, taking as long as it takes. The indexer gives up
-     * its permit between batches, so a conversation held meanwhile is still indexed first: its
-     * nodes are the newest by time, and that is the order pending nodes come out in.
+     * Indexes what a migration added, taking as long as it takes. The indexer gives up its permit
+     * between batches, so a conversation held meanwhile is still indexed first: its nodes are the
+     * newest by time, and that is the order pending nodes come out in.
      */
-    const backfill = Effect.all([indexer.lexicalAll(), indexer.indexAll()], {
-      discard: true,
-      concurrency: 1,
-    }).pipe(
+    const backfill = <E extends { readonly _tag: string }>(drain: Effect.Effect<number, E>) =>
       // Pending nodes stay pending; the next pass or start indexes them.
-      ignoreLogged("import_backfill_failed"),
-      oneDrainAtATime.withPermits(1),
-    );
+      drain.pipe(ignoreLogged("import_backfill_failed"), oneDrainAtATime.withPermits(1));
 
     const interpreting = yield* FiberHandle.make();
     /**
@@ -389,14 +385,25 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
       ),
       { onlyIfMissing: true },
     );
-    /** What follows a pass that wrote nodes. Interpretation searches them, so it comes last. */
-    const settleWritten = Effect.andThen(backfill, interpretInBackground);
+    const afterBoardRuns = yield* (yield* BoardActivity).afterRuns;
+    /**
+     * What follows a pass that wrote nodes. The words are searchable at once; embedding waits for
+     * board runs. Interpretation searches the nodes, so it comes last.
+     */
+    const indexWritten = Effect.andThen(
+      backfill(indexer.lexicalAll()),
+      backfill(indexer.indexAll()).pipe(
+        Effect.andThen(interpretInBackground),
+        Effect.asVoid,
+        afterBoardRuns,
+      ),
+    );
 
     /** Starts a pass (or joins the running one) and returns at once; its backlog follows it. */
     const startPass = Effect.flatMap(begin, (done) =>
       Effect.forkIn(
         Deferred.await(done).pipe(
-          Effect.flatMap((written) => (written > 0 ? settleWritten : Effect.void)),
+          Effect.flatMap((written) => (written > 0 ? indexWritten : Effect.void)),
           // The pass already recorded its outcome; settings shows it.
           ignoreLogged("import_pass_failed"),
         ),
@@ -420,7 +427,7 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
     const watchLoop = Effect.gen(function* () {
       const settings = yield* config.read;
       const pass = Effect.flatMap(runOnce, (written) =>
-        Effect.when(settleWritten, Effect.succeed(written > 0)),
+        Effect.when(indexWritten, Effect.succeed(written > 0)),
       );
       yield* Effect.when(pass, Effect.succeed(settings.importsEnabled === true));
     }).pipe(
@@ -520,5 +527,5 @@ export class Importer extends Context.Service<Importer, Effect.Success<ReturnTyp
       Effect.flatMap(home === undefined ? homeDirectory : Effect.succeed(home), (home) =>
         make(watching, home, interpret),
       ),
-    );
+    ).pipe(Layer.provide(BoardActivity.layer));
 }

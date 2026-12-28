@@ -4,20 +4,20 @@
 
 ## 프로파일
 
-| 항목             | 기존 보수적 프로파일                     | 채택한 현재 프로파일                          |
-| ---------------- | ---------------------------------------- | --------------------------------------------- |
-| 요약 블록        | 10 user turns를 한 결합 요약으로 다시 씀 | 4 user turns마다 독립적인 불변 블록 추가      |
-| 원문 보존        | 최근 4 user turns                        | 최근 2 user turns                             |
-| 완료된 도구 결과 | 요약 임계점까지 원문 유지                | 다음 모델 요청부터 node pointer로 교체        |
-| 자동 retrieval   | 없음                                     | 현재 세션 우선, 최대 5개·600 estimated tokens |
+| 항목             | 기존 보수적 프로파일                        | 채택한 현재 프로파일                          |
+| ---------------- | ------------------------------------------- | --------------------------------------------- |
+| 요약 블록        | 사용자 발언 10개를 한 결합 요약으로 다시 씀 | 사용자 발언 4개마다 독립적인 불변 블록 추가   |
+| 원문 보존        | 최근 사용자 발언 4개                        | 최근 사용자 발언 2개                          |
+| 완료된 도구 결과 | 요약 임계점까지 원문 유지                   | 다음 모델 요청부터 node pointer로 교체        |
+| 자동 retrieval   | 없음                                        | 현재 세션 우선, 최대 5개·600 estimated tokens |
 
-현재 기본값은 4턴 요약 블록, 최근 원문 2턴, retrieval 600 estimated tokens를 유지한다.
+현재 기본값은 사용자 발언 4개마다 요약 블록, 최근 원문 2개, retrieval 600 estimated tokens를 유지한다.
 
 2026-11-13부터 요약 블록은 세션마다 이어 쓰는 요약 하나로 바뀌었다(`docs/decisions.md` "진행 중인 run도 줄이고, 진행 메모는 근거와 함께 남긴다"). 요청은 앞 요청에 이어 붙이고 다시 계산할 때만 요약을 바꿔 보내므로, 블록을 불변으로 둘 이유가 없어졌다. 평가의 current 프로파일도 그 요약으로 바꿨다.
 
 ## 시나리오와 지표
 
-`packages/memory-agent/eval/compaction.ts`는 16·20·26턴 체크포인트가 있는 한국어 장기 대화를 만든다. 대화에는 큰 도구 결과, 초기 결정, 뒤의 정정, 마지막 원문 근거 질문이 포함된다. 실제 `compact()`를 사용해 현재 프로파일의 요청을 만들고 다음을 측정한다.
+`packages/memory-agent/eval/compaction.ts`는 사용자 발언 16·20·26개째에 체크포인트가 있는 한국어 장기 대화를 만든다. 대화에는 큰 도구 결과, 초기 결정, 뒤의 정정, 마지막 원문 근거 질문이 포함된다. 실제 `compact()`를 사용해 현재 프로파일의 요청을 만들고 다음을 측정한다.
 
 - 모델 요청의 평균 estimated input tokens
 - 연속 요청 사이에서 byte-identical한 메시지 prefix와 2,000-token 고정 system/tool prefix를 합친 cacheable-prefix 비율
@@ -66,7 +66,7 @@ pnpm exec vp test packages/memory-agent/tests/compaction-eval.test.ts packages/m
 **전체 작업의 실제 API usage 기준선은 현재 기록만으로 복원할 수 없다.** 위 9,244→5,556은 결정론적 *추정 입력*이며 실제 provider 응답 usage, 총비용 또는 앱의 구독 표시량 감소가 아니다. 약 40% 캐시 비율과 요청당 약 1% 구독 잔량 감소도 사용자의 관측이며 모델·기간·분모가 확인되지 않았다.
 
 - 주 채팅의 `recordContextUsage`는 세션에서 가장 최근 provider 응답의 입력·optional 캐시만 덮어쓴다. 출력 토큰과 응답별 이력은 남지 않는다. `chat_runs.usage`에 run-level usage 패치가 있지만 **응답별 합계와 일치하는지는 검증되지 않았다**.
-- 자동·수동 턴 요약은 별도 `chat()` 호출이고 usage를 주 채팅 집계에 기록하지 않는다. 자식 agent의 별도 `chat()`, 메모리 해석 및 권한 분류 모델 호출도 주 채팅 사용량 관측으로 귀속되지 않는다. 현재 임베딩은 로컬 실행이며 text provider 토큰으로 더하지 않는다.
+- 자동·수동 세션 요약은 별도 `chat()` 호출이고 usage를 주 채팅 집계에 기록하지 않는다. 자식 agent의 별도 `chat()`, 메모리 해석 및 권한 분류 모델 호출도 주 채팅 사용량 관측으로 귀속되지 않는다. 현재 임베딩은 로컬 실행이며 text provider 토큰으로 더하지 않는다.
 - 동일/비슷한 코딩 작업 완료까지 **모든 provider 응답**의 입력·출력·캐시 읽기·캐시 쓰기(있는 경우)를 원문이나 인증 정보를 기록하지 않고 작업·run·호출 목적별로 수집해야 한다. 실패·재시도·요약·서브에이전트·재조회 호출 수, 성공 여부 및 지연을 함께 비교한다. 미보고 필드는 0이 아니라 **unknown**이다.
 - OpenAI의 cached input은 전체 input의 **부분집합**이라 더하지 않는다. 설치된 Anthropic adapter는 `usage.input_tokens`를 promptTokens, `cache_read_input_tokens`를 cachedTokens, `cache_creation_input_tokens`를 cacheWriteTokens로 _별도_ 전달한다. Anthropic에는 OpenAI 식 `promptTokens - cachedTokens`를 적용하면 안 된다. 설치된 일부 API-key adapter는 명시적 cache 0을 optional 필드에서 생략할 수 있으므로 0과 미보고의 구별도 수집 단계에서 확인해야 한다.
 - 시스템 지침·도구 정의·동적 prefix 및 도구 결과 각각의 **실제** 토큰 기여도는 저장되지 않는다. 기존 고정 prefix 2,000-token 수치는 평가 fixture의 가정이지 프로덕션 측정치가 아니다. 이것과 전체 호출의 실측 usage 기준선이 마련되기 전에는 A/B 토큰 절감이나 Codex 대비 동등 비용을 주장할 수 없다.

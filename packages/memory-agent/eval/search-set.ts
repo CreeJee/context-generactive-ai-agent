@@ -10,8 +10,8 @@
  * node_modules/.vp-tmp/cga-bench made by the bench-copy-stage skill. The usual order: recorded,
  * rounds, pool, judge, then score; a new search system writes a run, judge grades what only it
  * returned, and score compares it with the others. `rerank` reorders other runs' top ids with a
- * local reranker model as another run. `turns` adds needs in the turn path's query shape, and
- * `rerank-inputs` runs the app's reranker over the app's candidates with its input made in several
+ * local reranker model as another run. `user-statements` adds needs in the shape of a run's own lookup query,
+ * and `rerank-inputs` runs the app's reranker over the app's candidates with its input made in several
  * ways, a run each.
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
@@ -28,7 +28,7 @@ import { RerankDevice, RerankDtype, rerankRun } from "./search-set/rerank.ts";
 import { rerankInputs } from "./search-set/rerank-inputs.ts";
 import { writeRounds } from "./search-set/rounds.ts";
 import { scoreRuns } from "./search-set/score.ts";
-import { writeTurns } from "./search-set/turns.ts";
+import { writeUserStatements } from "./search-set/user-statements.ts";
 
 const copy = Argument.Directory("copy", { mustExist: true }).pipe(
   Argument.withDescription("a copy of a storage folder: agent.db, vectors/, models/"),
@@ -153,24 +153,24 @@ const rerank = Command.make(
   Command.provide(({ copy }) => copyDatabase(copy)),
 );
 
-const turns = Command.make(
-  "turns",
+const userStatements = Command.make(
+  "user-statements",
   {
     copy,
     any: Flag.Int("any").pipe(
-      Flag.withDescription("turns drawn from all turns, counting those already written"),
+      Flag.withDescription("statements drawn from all of them, counting those already written"),
       Flag.withDefault(150),
     ),
     long: Flag.Int("long").pipe(
       Flag.withDescription(
-        "turns drawn from those whose query is longer than the reranker reads, counting those already written",
+        "statements drawn from those whose query is longer than the reranker reads, counting those already written",
       ),
       Flag.withDefault(150),
     ),
   },
-  ({ copy, any, long }) => writeTurns({ storage: copy, any, long }),
+  ({ copy, any, long }) => writeUserStatements({ storage: copy, any, long }),
 ).pipe(
-  Command.withDescription("recall needs with the turn path's query, as `turn` items"),
+  Command.withDescription("recall needs with a run's own lookup query, as `latest-first` items"),
   Command.provide(({ copy }) => copyDatabase(copy)),
 );
 
@@ -263,7 +263,7 @@ const searchSet = Command.make("search-set").pipe(
   Command.withSubcommands([
     recorded,
     rounds,
-    turns,
+    userStatements,
     pool,
     appRun,
     rerank,

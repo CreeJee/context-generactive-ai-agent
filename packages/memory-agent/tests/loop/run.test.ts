@@ -40,7 +40,7 @@ import { optionalProperty } from "../../src/optional-property.ts";
 import { providerTools } from "../../src/providers/provider-tools.ts";
 import { serviceShutdown } from "../../src/runtime/run-cancellation.ts";
 import { contextLimitExceededCode } from "../../src/runtime/shown-failure.ts";
-import { scriptedModel, type ScriptedTurn } from "../../src/testing/scripted-model.ts";
+import { scriptedModel, type ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { ToolFailed } from "../../src/tools/failure.ts";
 import { CallPlan, runTool } from "../../src/tools/run-tool.ts";
 
@@ -83,15 +83,15 @@ const rows = (query: string) =>
 const Path = Schema.Struct({ path: Schema.String });
 
 /**
- * A model scripted with `turns`, a read tool, and a write tool that needs approval. Its plan runs a
+ * A model scripted with `responses`, a read tool, and a write tool that needs approval. Its plan runs a
  * path below `project/` as that relative path without asking, and asks about a `~/` path as the
  * path below the home folder it stands for, `/home` until `moveHome` changes it. A write waits for
  * what `holdWrites` gives before it ends.
  */
 const harness = Effect.fnUntraced(function* (
-  ...turns: readonly [ScriptedTurn, ...Array<ScriptedTurn>]
+  ...responses: readonly [ScriptedResponse, ...Array<ScriptedResponse>]
 ) {
-  const { model, invocations } = yield* scriptedModel(turns);
+  const { model, invocations } = yield* scriptedModel(responses);
   const ran = yield* Ref.make<ReadonlyArray<string>>([]);
   const home = yield* Ref.make("/home");
   const held = yield* Ref.make<Effect.Effect<void>>(Effect.void);

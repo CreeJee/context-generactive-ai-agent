@@ -24,7 +24,7 @@ import { logFailure } from "../runtime/logged-failures.ts";
  * Clean-up of card worktrees once their Goal ends (docs/kanban-orchestration.md "worktree 정리").
  * A Goal folder below the worktrees base is this owner's when its Goal instance is in this
  * database: instance ids are random UUIDs, so another install's folders and a deleted
- * conversation's are never touched. Card worktrees go through {@link CardWorktrees.settle}, so work
+ * conversation's are never touched. Card worktrees go through {@link CardWorktrees.cleanup}, so work
  * nobody committed stays on the card branch, and no branch is deleted here.
  */
 
@@ -47,7 +47,7 @@ export interface SweepSummary {
 /** Something below the worktrees base nothing uses again. */
 type Orphan = Data.TaggedEnum<{
   Card: { readonly card: CardRef; readonly disposition: WorktreeDisposition };
-  /** An ended Goal's own folder with its Goal-level checkout, once its cards are settled. */
+  /** An ended Goal's own folder with its Goal-level checkout, once its cards are cleaned up. */
   Goal: { readonly goal: KanbanGoal };
 }>;
 const Orphan = Data.taggedEnum<Orphan>();
@@ -85,17 +85,17 @@ const make = Effect.gen(function* () {
     return (yield* workflows.get(goal.sessionId)).plan?.status === "closed";
   });
 
-  /** Settles one card's worktree; false when it stays. */
-  const settleCard = (card: CardRef, disposition: WorktreeDisposition) =>
-    worktrees.settle(card, disposition).pipe(
+  /** Cleans up one card's worktree; false when it stays. */
+  const cleanupCardWorktree = (card: CardRef, disposition: WorktreeDisposition) =>
+    worktrees.cleanup(card, disposition).pipe(
       Effect.as(true),
       Effect.catchReason(
         "CardWorktreeFailed",
         "InUse",
-        // The attempt holding it settles it when its delivery ends.
+        // The attempt holding it cleans it up when its delivery ends.
         () => Effect.succeed(false),
         (_, failure) =>
-          warned("Card worktree was not settled", {
+          warned("Card worktree was not cleaned up", {
             goalInstanceId: card.goalInstanceId,
             cardId: card.cardId,
           })(failure),
@@ -112,23 +112,23 @@ const make = Effect.gen(function* () {
       );
 
   /**
-   * Settles what a Goal that ended leaves: each card's worktree as cancelled, its work kept on the
-   * card branch, then the Goal's folder once it is empty. A card an attempt still holds is settled
-   * when its delivery ends.
+   * Cleans up what a Goal that ended leaves: each card's worktree as cancelled, its work kept on the
+   * card branch, then the Goal's folder once it is empty. A card an attempt still holds is cleaned
+   * up when its delivery ends.
    */
-  const settleGoal = Effect.fn("CardWorkspaceJanitor.settleGoal")(
+  const cleanupEndedGoal = Effect.fn("CardWorkspaceJanitor.cleanupEndedGoal")(
     function* (goal: KanbanGoal) {
       if (goal.mode === "sequential") return;
       const folder = yield* worktrees.goalFolder(goal.goalInstanceId);
-      const settled = yield* Effect.forEach(
+      const cleaned = yield* Effect.forEach(
         folder.cardIds,
-        (cardId) => settleCard(cardOf(goal, cardId), WorktreeDisposition.Cancelled()),
+        (cardId) => cleanupCardWorktree(cardOf(goal, cardId), WorktreeDisposition.Cancelled()),
         { concurrency: 1 },
       );
       const removed = yield* removeGoalFolder(goal);
       yield* Effect.annotateCurrentSpan({
         cards: folder.cardIds.length,
-        settled: Arr.countBy(settled, Boolean),
+        cleaned: Arr.countBy(cleaned, Boolean),
         removed: removed ? 1 : 0,
       });
     },
@@ -136,13 +136,13 @@ const make = Effect.gen(function* () {
   );
 
   /** After a delivery's lease closed: a Goal that ended meanwhile left the card's worktree to it. */
-  const settleDelivered = Effect.fn("CardWorkspaceJanitor.settleDelivered")(
+  const cleanupDeliveredCard = Effect.fn("CardWorkspaceJanitor.cleanupDeliveredCard")(
     function* (goalInstanceId: string, cardId: string) {
       const goal = yield* attempts.goal(goalInstanceId);
       if (Option.isNone(goal) || !(yield* ended(goal.value))) return;
       yield* Effect.when(
         removeGoalFolder(goal.value),
-        settleCard(cardOf(goal.value, cardId), WorktreeDisposition.Cancelled()),
+        cleanupCardWorktree(cardOf(goal.value, cardId), WorktreeDisposition.Cancelled()),
       );
     },
     Effect.catchTags({
@@ -180,13 +180,14 @@ const make = Effect.gen(function* () {
             ],
           }
         : kept;
-    // A new Goal took over: the board's next look settles its folder.
+    // A new Goal took over: the board's next look cleans up its folder.
     if ((yield* workflows.goalInstanceId(goal.sessionId)) !== goalInstanceId) return kept;
     const pending = HashSet.fromIterable(
       Iterable.map(yield* attempts.pending(goalInstanceId), (attempt) => attempt.cardId),
     );
-    const steps = (yield* workflows.get(goal.sessionId)).plan?.steps ?? [];
-    const orphans = folder.cardIds.flatMap((cardId) => {
+    const workflow = yield* workflows.get(goal.sessionId);
+    const steps = workflow.plan?.steps ?? [];
+    const cardOrphans = folder.cardIds.flatMap((cardId) => {
       const step = steps.find((candidate) => candidate.id === cardId);
       if (HashSet.has(pending, cardId) || (step !== undefined && step.status !== "done")) return [];
       return [
@@ -197,17 +198,29 @@ const make = Effect.gen(function* () {
         }),
       ];
     });
-    return { ...kept, skipped: found - orphans.length, orphans };
+    const goalOrphan =
+      workflow.plan?.status === "completed" &&
+      HashSet.size(pending) === 0 &&
+      (folder.goalCheckout ||
+        folder.cardIds.length === 0 ||
+        cardOrphans.length === folder.cardIds.length);
+    const orphans = goalOrphan ? [...cardOrphans, Orphan.Goal({ goal })] : cardOrphans;
+    return {
+      ...kept,
+      skipped:
+        goalOrphan && cardOrphans.length === folder.cardIds.length ? 0 : found - orphans.length,
+      orphans,
+    };
   });
 
   const clean = Orphan.$match({
-    Card: ({ card, disposition }) => settleCard(card, disposition),
+    Card: ({ card, disposition }) => cleanupCardWorktree(card, disposition),
     Goal: ({ goal }) => removeGoalFolder(goal),
   });
 
   /**
    * Looks at everything below the worktrees base: `report` logs what nothing uses again, `delete`
-   * also settles it. Registered worktrees whose folders are gone are forgotten by `git worktree
+   * also cleans it up. Registered worktrees whose folders are gone are forgotten by `git worktree
    * prune`. Each finding is a warning with its Goal, card and judgement.
    */
   const sweep = Effect.fn("CardWorkspaceJanitor.sweep")(function* (mode: SweepMode) {
@@ -294,7 +307,7 @@ const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { settleGoal, settleDelivered, sweep };
+  return { cleanupEndedGoal, cleanupDeliveredCard, sweep };
 });
 
 /** Clean-up of card worktrees left by Goals that ended. Owner process only. */

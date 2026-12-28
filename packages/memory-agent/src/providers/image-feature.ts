@@ -8,14 +8,14 @@ import {
 import type { ImageFeatureStatus } from "./contracts.ts";
 import type { ImageRouteDecision } from "./image-router.ts";
 
-export interface ImageTurnIntent {
+export interface ImageRunIntent {
   readonly kind: "none" | "generate_image";
   readonly source: "composer_action" | "api";
 }
 
 export interface ImageContextGateInput {
   readonly status: ImageFeatureStatus;
-  readonly intent: ImageTurnIntent;
+  readonly intent: ImageRunIntent;
   readonly route: ImageRouteDecision | null;
 }
 
@@ -38,7 +38,7 @@ export interface ImageFeatureApi {
 export function decideImageContext(input: ImageContextGateInput): ImageContextGateDecision {
   const reasons = failedReasons([
     [!input.status.imageGenerationEnabled, "user image generation setting is disabled"],
-    [input.intent.kind !== "generate_image", "turn has no explicit image intent"],
+    [input.intent.kind !== "generate_image", "statement has no explicit image intent"],
     [input.route === null, "no eligible image route was selected"],
   ]);
 
@@ -58,7 +58,7 @@ export function decideImageContext(input: ImageContextGateInput): ImageContextGa
   });
 }
 
-export const imageProviderWorkflowPrompt = `Image generation is available for this turn only.
+export const imageProviderWorkflowPrompt = `Image generation is available for this run only.
 Use the image_generation Provider Tool only for the user's explicit image request.
 Do not claim a specific executor image model when the provider does not disclose one.
 Do not retry or switch to another paid route after failure without user confirmation.`;

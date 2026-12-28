@@ -8,7 +8,7 @@ import type { AppEventFrame } from "../events/contracts.ts";
  */
 
 /** The 깨움 사유 a board holds, in priority order. */
-export const wakeReasons = [
+const wakeReasons = [
   "decision",
   "approval",
   "all_held",
@@ -34,6 +34,9 @@ export interface WaitSnapshot {
     readonly plannerStalled: boolean;
     readonly allHeld: boolean;
     readonly merge: { readonly state: string } | null;
+    readonly unjudgedCards?: ReadonlyArray<string>;
+    readonly unjudgedOutcomes?: ReadonlyArray<string>;
+    readonly goalCheck?: object | null;
   } | null;
   readonly cards: ReadonlyArray<{
     readonly id: string;
@@ -53,7 +56,7 @@ export interface WaitSnapshot {
 }
 
 /** Merge states after which the Goal no longer waits on its board. */
-const settledMerges: ReadonlyArray<string> = [
+const completedMerges: ReadonlyArray<string> = [
   "Merged",
   "ManualMerge",
   "PullRequestCreated",
@@ -107,7 +110,7 @@ export const wakeReason = (snapshot: WaitSnapshot): WakeReason | null => {
     merged:
       running?.merge !== null &&
       running?.merge !== undefined &&
-      settledMerges.includes(running.merge.state),
+      completedMerges.includes(running.merge.state),
     completed:
       snapshot.goal?.status === "completed" ||
       snapshot.goal?.status === "failed" ||
@@ -118,7 +121,7 @@ export const wakeReason = (snapshot: WaitSnapshot): WakeReason | null => {
 };
 
 /** What a waiter compares to see that the board changed. */
-export const boardFingerprint = (snapshot: WaitSnapshot): string =>
+const boardFingerprint = (snapshot: WaitSnapshot): string =>
   JSON.stringify({
     plan: snapshot.plan === null ? null : [snapshot.plan.version, snapshot.plan.status],
     goal: snapshot.goal?.status ?? null,
@@ -146,6 +149,9 @@ export const boardFingerprint = (snapshot: WaitSnapshot): string =>
             snapshot.running.plannerStalled,
             snapshot.running.allHeld,
             snapshot.running.merge,
+            snapshot.running.unjudgedCards ?? [],
+            snapshot.running.unjudgedOutcomes ?? [],
+            snapshot.running.goalCheck ?? null,
           ],
   });
 
@@ -175,7 +181,7 @@ export const waitForBoard = Effect.fnUntraced(function* <S extends WaitSnapshot,
   readonly waitForChange: boolean;
 }) {
   const baseline = yield* Ref.make(Option.none<string>());
-  const settle = (snapshot: S) =>
+  const evaluate = (snapshot: S) =>
     Ref.modify(baseline, (seen): [Option.Option<WaitAnswer<S>>, Option.Option<string>] => {
       const fingerprint = boardFingerprint(snapshot);
       const reason = wakeReason(snapshot);
@@ -195,7 +201,7 @@ export const waitForBoard = Effect.fnUntraced(function* <S extends WaitSnapshot,
   const events = yield* options.events;
   const found = yield* events.pipe(
     Stream.filter(readsAgain),
-    Stream.mapEffect(() => Effect.flatMap(options.read, settle)),
+    Stream.mapEffect(() => Effect.flatMap(options.read, evaluate)),
     Stream.filter(Option.isSome),
     Stream.runHead,
     Effect.map(Option.flatten),

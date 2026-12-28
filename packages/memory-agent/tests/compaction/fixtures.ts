@@ -1,4 +1,4 @@
-import { Cause, Effect, Function as EffectFunction, Option } from "effect";
+import { Effect, Function as EffectFunction, Option } from "effect";
 import {
   requestHistory,
   type Budget,
@@ -8,12 +8,6 @@ import {
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { type Node, Nodes } from "../../src/memory/nodes.ts";
-
-export const call = <A>(operation: () => A | PromiseLike<A>) =>
-  Effect.tryPromise({
-    try: () => Promise.resolve(operation()),
-    catch: (cause) => new Cause.UnknownError(cause),
-  });
 
 export const noLimit = 1_000_000;
 
@@ -43,7 +37,7 @@ export const nextRequest = Effect.fnUntraced(function* (
 });
 
 /**
- * A conversation of `answers.length + 1` user turns, recorded in memory the way runs record it.
+ * A conversation of `answers.length + 1` user statements, recorded in memory the way runs record it.
  * The first answer used a tool.
  */
 interface ConversationAt {
@@ -89,7 +83,7 @@ function conversationBody(nodes: Nodes["Service"], at: ConversationAt, answers: 
       },
       { role: "tool", toolCallId: "old-1", content: toolOutput },
     ];
-    const turns = yield* Effect.forEach(
+    const answeredStatements = yield* Effect.forEach(
       answers,
       Effect.fnUntraced(function* (answer, index) {
         const question = `질문 ${index + 1}`;
@@ -107,12 +101,14 @@ function conversationBody(nodes: Nodes["Service"], at: ConversationAt, answers: 
     );
     const last = `질문 ${answers.length + 1}`;
     const lastNode = yield* nodes.append({ ...at, kind: "user", text: last });
-    const userNodes: Node[] = [...turns.map((turn) => turn.userNode), lastNode];
+    const userNodes: Node[] = [...answeredStatements.map(({ userNode }) => userNode), lastNode];
     const messages: StoredMessage[] = [
-      ...turns.flatMap((turn) => turn.messages),
+      ...answeredStatements.flatMap(({ messages }) => messages),
       { role: "user", content: last },
     ];
-    const toolResult = Option.getOrThrow(Option.firstSomeOf(turns.map((turn) => turn.toolResult)));
+    const toolResult = Option.getOrThrow(
+      Option.firstSomeOf(answeredStatements.map((answered) => answered.toolResult)),
+    );
     return { userNodes, messages, toolOutput, toolResult };
   });
 }

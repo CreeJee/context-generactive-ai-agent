@@ -136,6 +136,82 @@ function notStartedStatusBody(
   return (step) => (cardWaitsForNobody(step) && edges(step).every(isDone) ? "ready" : "backlog");
 }
 
+interface AncestorSearch {
+  readonly seen: HashSet.HashSet<string>;
+  readonly order: Chunk.Chunk<string>;
+}
+
+/** Reachable known dependencies of each step in topological order (prerequisites first). */
+const ancestorIds = (steps: readonly DependencyStep[]) => {
+  const byId = HashMap.fromIterable(Iterable.map(steps, (step) => [step.id, step] as const));
+  const edges = knownDependencies(steps);
+  const visit = (id: string, state: AncestorSearch): AncestorSearch => {
+    if (HashSet.has(state.seen, id)) return state;
+    const marked: AncestorSearch = { ...state, seen: HashSet.add(state.seen, id) };
+    const node = HashMap.get(byId, id);
+    if (Option.isNone(node)) return marked;
+    const afterDeps = EffectArray.reduce(edges(node.value), marked, (current, dep) =>
+      visit(dep, current),
+    );
+    return { ...afterDeps, order: Chunk.append(afterDeps.order, id) };
+  };
+  return (step: DependencyStep): ReadonlyArray<string> => {
+    const start: AncestorSearch = { seen: HashSet.make(step.id), order: Chunk.empty() };
+    return Chunk.toReadonlyArray(
+      EffectArray.reduce(edges(step), start, (current, dep) => visit(dep, current)).order,
+    );
+  };
+};
+
+const statusMap = (steps: readonly PlanStep[]) =>
+  HashMap.fromIterable(Iterable.map(steps, (step) => [step.id, step.status] as const));
+
+/** Whether every reachable known dependency of `step` is done. */
+export const dependenciesDone = (steps: readonly PlanStep[]) => {
+  const status = statusMap(steps);
+  const ancestors = ancestorIds(steps);
+  return (step: DependencyStep) =>
+    ancestors(step).every((id) => Option.contains(HashMap.get(status, id), "done"));
+};
+
+/** Whether every reachable known dependency of `step` is done or committed in verify. */
+export const dependenciesCommitted = (steps: readonly PlanStep[]) => {
+  const status = statusMap(steps);
+  const ancestors = ancestorIds(steps);
+  return (step: DependencyStep) =>
+    ancestors(step).every((id) =>
+      Option.exists(HashMap.get(status, id), (s) => s === "done" || s === "verify"),
+    );
+};
+
+/**
+ * Whether a waiting card may start before its dependencies are done, on the work those in verify
+ * committed. Only a worktree board can: there each card's work has a branch of its own.
+ */
+export const startsEarly = (steps: readonly PlanStep[]) => {
+  const committed = dependenciesCommitted(steps);
+  return (step: PlanStep) =>
+    step.status === "backlog" && cardWaitsForNobody(step) && committed(step);
+};
+
+/**
+ * Whether a card waits in verify for its dependencies: it started on their committed work and joins
+ * the Goal branch after them. Such a card holds no other card back over files they share, because
+ * that card may be a dependency sent back for rework, or one the dependency waits for.
+ */
+export const waitsInVerify = (steps: readonly PlanStep[]) => {
+  const done = dependenciesDone(steps);
+  return (step: PlanStep) => step.status === "verify" && !done(step);
+};
+
+/** Reachable known dependencies currently in verify, prerequisites before dependents. */
+export const verifyDependencies = (steps: readonly PlanStep[]) => {
+  const status = statusMap(steps);
+  const ancestors = ancestorIds(steps);
+  return (step: DependencyStep): ReadonlyArray<string> =>
+    ancestors(step).filter((id) => Option.contains(HashMap.get(status, id), "verify"));
+};
+
 export interface UnmetDependency {
   readonly id: string;
   /** In the model-facing progress vocabulary, which plan texts keep. */
@@ -153,7 +229,7 @@ const scheduleStage = {
   in_progress: "inProgress",
   verify: "inProgress",
   blocked: "blocked",
-  human_decision: "blocked",
+  developer_decision: "blocked",
   backlog: "notStarted",
   ready: "notStarted",
 } as const satisfies Record<CardStatus, string>;

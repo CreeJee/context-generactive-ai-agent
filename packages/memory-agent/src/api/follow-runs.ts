@@ -11,7 +11,7 @@ export interface RunSight {
   readonly opened: boolean;
   /** The run the page is reading now. */
   readonly reading: string | null;
-  /** A turn or an answer of this page is on its way, and reads its own run. */
+  /** A statement or an answer of this page is on its way, and reads its own run. */
   readonly sending: boolean;
 }
 

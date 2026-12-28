@@ -6,6 +6,7 @@ import {
   DateTime,
   Effect,
   HashMap,
+  HashSet,
   Iterable,
   Layer,
   Match,
@@ -48,6 +49,11 @@ export const CardAttemptOutcome = JsonTaggedUnion({
   Stopped: { cardStatus: Schema.NullOr(CardStatus) },
   /** The agent stopped the card with yield_card; no failure penalty and nothing committed. */
   Yielded: { reason: CardYieldReason },
+  /**
+   * The card was to start on the work of predecessors still in verify, and that work is not there
+   * to start on: it conflicts, or a predecessor went back to work. No agent ran.
+   */
+  DependenciesUnmet: {},
 });
 export type CardAttemptOutcome = typeof CardAttemptOutcome.Type;
 
@@ -78,11 +84,11 @@ export interface PlannerRounds {
 }
 
 /** How many times in a row the board wakes its planner without a newly met outcome. */
-export const maxPlannerRounds = 3;
+const maxPlannerRounds = 3;
 
 /**
  * Whether the board stopped waking its planner: it woke it `maxPlannerRounds` times and no new
- * outcome was met. A user turn in the conversation counts again from zero.
+ * outcome was met. A user statement in the conversation counts again from zero.
  */
 export const plannerStalled = (planner: PlannerRounds) => planner.rounds > maxPlannerRounds;
 
@@ -516,14 +522,18 @@ const make = Effect.gen(function* () {
 
     /**
      * Names an agent run a delivery started, before the agent can do anything, with the
-     * generation of the agent conversation it runs in.
+     * generation of the agent conversation it runs in. The run tells its agent the attempt's
+     * `notes`, so they leave the card with it: an attempt that ends before any agent ran loses
+     * none. Notes added to the card since the attempt was offered stay.
      */
     registerRun: Effect.fn("CardAttempts.registerRun")(function* (
       key: CardAttemptKey,
       generation: number,
       run: { readonly runId: string; readonly traceAttemptId: string | null },
+      notes: readonly string[],
     ) {
       const at = yield* now;
+      const told = yield* encodeNotes(notes).pipe(Effect.mapError(unencoded("run")));
       yield* Effect.gen(function* () {
         yield* sql`INSERT OR IGNORE INTO kanban_card_runs
             (run_id, goal_instance_id, card_id, attempt_no, generation, trace_attempt_id,
@@ -534,6 +544,15 @@ const make = Effect.gen(function* () {
         yield* sql`UPDATE kanban_card_attempts SET delivery_run_id = ${run.runId}, updated_at = ${at}
             WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
               AND attempt_no = ${key.attemptNo}`;
+        // Only while the card still begins with them: an attempt's second run finds them gone.
+        yield* sql`UPDATE kanban_cards SET notes_json = (
+              SELECT json_group_array(kept.value ORDER BY kept.key) FROM json_each(notes_json) kept
+              WHERE kept.key >= json_array_length(${told}))
+            WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
+              AND NOT EXISTS (
+                SELECT 1 FROM json_each(${told}) told
+                LEFT JOIN json_each(kanban_cards.notes_json) kept ON kept.key = told.key
+                WHERE kept.value IS NOT told.value)`;
       }).pipe(sql.withTransaction, Effect.mapError(failed("run")));
     }),
 
@@ -578,6 +597,25 @@ const make = Effect.gen(function* () {
         });
         return delivery;
       }).pipe(sql.withTransaction, Effect.mapError(failed("attempt"))),
+
+    /**
+     * The Goal's cards whose latest attempt found the work it was to start on not there
+     * (`DependenciesUnmet`): starting one again before its dependencies are done would end the same.
+     */
+    dependenciesUnmet: (goalInstanceId: string) =>
+      sql`SELECT attempt.card_id AS "cardId" FROM kanban_card_attempts attempt
+          WHERE attempt.goal_instance_id = ${goalInstanceId}
+            AND attempt.outcome_json ->> '$.type' = 'DependenciesUnmet'
+            AND attempt.attempt_no = (SELECT max(latest.attempt_no) FROM kanban_card_attempts latest
+              WHERE latest.goal_instance_id = attempt.goal_instance_id
+                AND latest.card_id = attempt.card_id)`.pipe(
+        rows(Schema.Struct({ cardId: Schema.String })),
+        Effect.mapBoth({
+          onSuccess: (found) =>
+            HashSet.fromIterable(Iterable.map(found, (attempt) => attempt.cardId)),
+          onFailure: failed("attempt"),
+        }),
+      ),
 
     /** Whether the card ran before, so a new attempt continues instead of starting over. */
     hasRuns: (goalInstanceId: string, cardId: string) =>
@@ -706,21 +744,21 @@ const make = Effect.gen(function* () {
         }),
       ),
 
-    /** Settles a pending change request; one already settled stays as it was. */
-    settleChangeRequest: Effect.fn("CardAttempts.settleChangeRequest")(function* (
+    /** Resolves a pending change request; one already resolved stays as it was. */
+    resolveChangeRequest: Effect.fn("CardAttempts.resolveChangeRequest")(function* (
       requestId: number,
-      settlement: {
+      resolution: {
         readonly status: "applied" | "reassigned" | "rejected";
         readonly reason: string | null;
       },
     ) {
       const at = DateTime.formatIso(yield* DateTime.now);
-      const settled = yield* sql`UPDATE board_change_requests
-          SET status = ${settlement.status}, reason = ${settlement.reason}, resolved_at = ${at}
+      const resolved = yield* sql`UPDATE board_change_requests
+          SET status = ${resolution.status}, reason = ${resolution.reason}, resolved_at = ${at}
           WHERE id = ${requestId} AND status = 'pending' RETURNING id`.pipe(
         Effect.mapError(failed("change_request")),
       );
-      return settled.length > 0;
+      return resolved.length > 0;
     }),
 
     /** Names the queue item that carries an attempt; its workflow does before offering it. */

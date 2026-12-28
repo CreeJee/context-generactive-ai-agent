@@ -94,7 +94,7 @@ const vectorsDirectory = (storage: string, identity: string) =>
   path.join(storage, "vectors", sha256(identity).slice(0, 16));
 
 /** The lexical index folder the app built for this lexical layout. */
-export const lexicalDirectory = (storage: string) =>
+const lexicalDirectory = (storage: string) =>
   path.join(storage, "lexical", sha256(lexicalLayout).slice(0, 16));
 
 /**

@@ -19,12 +19,13 @@ import {
   CardWorktreeFailedReason,
   cardWorktreeFailedReasonName,
   CardWorktrees,
+  DependencySeed,
   GoalRetarget,
   goalsInRepositoryOf,
   GoalSync,
   TargetAdvance,
   WorktreeDisposition,
-  WorktreeSettlement,
+  WorktreeCleanup,
 } from "../../src/kanban/worktree.ts";
 import { gitCardWorktreesLayer, worktreesBesideStorage } from "../../src/kanban/git-worktrees.ts";
 
@@ -55,6 +56,26 @@ const fixture = Effect.gen(function* () {
     ),
   );
   return { fs, path, home, project, worktreesLayer };
+});
+
+/** Puts a pnpm that runs `script` first on PATH, and gives the project a lockfile it installs. */
+const standInPnpm = Effect.fnUntraced(function* (
+  { fs, path, home, project }: Effect.Success<typeof fixture>,
+  script: string,
+) {
+  const bin = path.join(home, "bin");
+  yield* fs.makeDirectory(bin);
+  yield* fs.writeFileString(path.join(bin, "pnpm"), `#!/bin/sh\n${script}\n`);
+  yield* fs.chmod(path.join(bin, "pnpm"), 0o755);
+  const searched = yield* Config.String("PATH").pipe(Config.withDefault(""));
+  yield* Effect.acquireRelease(
+    Effect.sync(() => vi.stubEnv("PATH", `${bin}:${searched}`)),
+    () => Effect.sync(() => vi.unstubAllEnvs()),
+  );
+  yield* fs.writeFileString(path.join(project, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+  yield* fs.writeFileString(path.join(project, ".gitignore"), "node_modules\n");
+  yield* git(project, "add", "pnpm-lock.yaml", ".gitignore");
+  yield* git(project, "commit", "-qm", "lockfile");
 });
 
 /** The integration's tag, beside the failure reason's tag, in one list. */
@@ -128,7 +149,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 CardWorktreeFailedReason.cases.InUse.make({}),
               );
               expect(
-                (yield* Effect.flip(worktrees.settle(card, WorktreeDisposition.Done()))).reason,
+                (yield* Effect.flip(worktrees.cleanup(card, WorktreeDisposition.Done()))).reason,
               ).toEqual(CardWorktreeFailedReason.cases.InUse.make({}));
               yield* fs.writeFileString(path.join(worktree.toolRoot, "progress.txt"), "half\n");
               return worktree;
@@ -136,8 +157,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           );
 
           // Blocked keeps the worktree; the next attempt continues in it with the earlier files.
-          expect(yield* worktrees.settle(card, WorktreeDisposition.Blocked())).toEqual(
-            WorktreeSettlement.Retained(),
+          expect(yield* worktrees.cleanup(card, WorktreeDisposition.Blocked())).toEqual(
+            WorktreeCleanup.Retained(),
           );
           const again = yield* Effect.scoped(worktrees.lease(card));
           expect(again.toolRoot).toBe(leased.toolRoot);
@@ -145,23 +166,23 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             "half\n",
           );
           // A finished card's uncommitted changes stay on its branch; a clean one's branch goes.
-          expect(yield* worktrees.settle(card, WorktreeDisposition.Done())).toEqual(
-            WorktreeSettlement.Removed({ branchKept: true }),
+          expect(yield* worktrees.cleanup(card, WorktreeDisposition.Done())).toEqual(
+            WorktreeCleanup.Removed({ branchKept: true }),
           );
           expect(yield* fs.exists(leased.toolRoot)).toBe(false);
           expect(yield* git(project, "show", "ctx/card/g1/c1:progress.txt")).toBe("half");
           const clean = { ...card, cardId: "c3" };
           yield* Effect.scoped(worktrees.lease(clean));
-          expect(yield* worktrees.settle(clean, WorktreeDisposition.Done())).toEqual(
-            WorktreeSettlement.Removed({ branchKept: false }),
+          expect(yield* worktrees.cleanup(clean, WorktreeDisposition.Done())).toEqual(
+            WorktreeCleanup.Removed({ branchKept: false }),
           );
           expect(yield* git(project, "branch", "--list", "ctx/card/g1/c3")).toBe("");
 
           // Cancelled work stays recoverable on the card branch.
           const other = yield* Effect.scoped(worktrees.lease(cancelled));
           yield* fs.writeFileString(path.join(other.toolRoot, "draft.txt"), "draft\n");
-          expect(yield* worktrees.settle(cancelled, WorktreeDisposition.Cancelled())).toEqual(
-            WorktreeSettlement.Removed({ branchKept: true }),
+          expect(yield* worktrees.cleanup(cancelled, WorktreeDisposition.Cancelled())).toEqual(
+            WorktreeCleanup.Removed({ branchKept: true }),
           );
           expect(yield* fs.exists(other.toolRoot)).toBe(false);
           expect(yield* git(project, "show", "ctx/card/g1/c2:draft.txt")).toBe("draft");
@@ -196,7 +217,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* worktrees.squashIntoGoal(prerequisite, "prerequisite");
         const goalHead = yield* git(project, "rev-parse", "ctx/goal/g9");
 
-        yield* worktrees.settle(card, WorktreeDisposition.Restarted({ generation: 1 }));
+        yield* worktrees.cleanup(card, WorktreeDisposition.Restarted({ generation: 1 }));
         const again = yield* Effect.scoped(worktrees.lease(card));
         expect(yield* git(again.toolRoot, "rev-parse", "HEAD")).toBe(goalHead);
         expect(yield* fs.exists(path.join(again.toolRoot, "pre.txt"))).toBe(true);
@@ -338,8 +359,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           expect(yield* worktrees.retargetGoal(goal, "feature", "main")).toEqual(
             GoalRetarget.CardsStarted({ branches: ["ctx/card/g3/c1"] }),
           );
-          expect(yield* worktrees.settle(card, WorktreeDisposition.Done())).toEqual(
-            WorktreeSettlement.Removed({ branchKept: false }),
+          expect(yield* worktrees.cleanup(card, WorktreeDisposition.Done())).toEqual(
+            WorktreeCleanup.Removed({ branchKept: false }),
           );
           // The card's squash commit is in neither user branch.
           expect(yield* worktrees.retargetGoal(goal, "feature", "main")).toEqual(
@@ -410,28 +431,180 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "installs a new card worktree's dependencies from its lockfile, preferring the local cache, and leases it even when that fails",
+    "starts a card on its predecessors' work in verify, and later brings only the card's own edits to their final form",
+    () =>
+      run(({ fs, path, project }) =>
+        Effect.gen(function* () {
+          const worktrees = yield* CardWorktrees;
+          yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g1" });
+          const card = (cardId: string) => ({ projectRoot: project, goalInstanceId: "g1", cardId });
+          const edit = (cardId: string, files: Readonly<Record<string, string>>) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const worktree = yield* worktrees.lease(card(cardId));
+                yield* Effect.forEach(
+                  Object.entries(files),
+                  ([file, text]) => fs.writeFileString(path.join(worktree.toolRoot, file), text),
+                  { concurrency: 1, discard: true },
+                );
+                yield* worktrees.commitWork(card(cardId), `${cardId} work`);
+              }),
+            );
+          const join = (cardId: string) =>
+            Effect.andThen(
+              worktrees.syncWithGoal(card(cardId)),
+              worktrees.squashIntoGoal(card(cardId), `Card ${cardId}`),
+            );
+          yield* edit("a", { "a.txt": "first a\n" });
+          yield* edit("b", { "b.txt": "first b\n" });
+          yield* edit("same-file", { "a.txt": "not a\n" });
+
+          // Work that conflicts, or that is not there, leaves the card where it was.
+          const { toolRoot } = yield* Effect.scoped(worktrees.lease(card("c")));
+          const started = yield* git(toolRoot, "rev-parse", "HEAD");
+          expect(yield* worktrees.seedVerifyDependencies(card("c"), ["a", "same-file"])).toEqual(
+            DependencySeed.Conflicted(),
+          );
+          expect(yield* worktrees.seedVerifyDependencies(card("c"), ["a", "gone"])).toEqual(
+            DependencySeed.Missing(),
+          );
+          expect(yield* git(toolRoot, "rev-parse", "HEAD")).toBe(started);
+          expect(yield* git(toolRoot, "status", "--porcelain")).toBe("");
+
+          expect(yield* worktrees.seedVerifyDependencies(card("c"), ["a", "b"])).toEqual(
+            DependencySeed.Seeded(),
+          );
+          expect(yield* git(toolRoot, "show", "HEAD:a.txt")).toBe("first a");
+          expect(yield* git(toolRoot, "show", "HEAD:b.txt")).toBe("first b");
+          expect(yield* worktrees.hasOwnWork(card("c"))).toBe(false);
+          yield* edit("c", { "c.txt": "from c\n" });
+          expect(yield* worktrees.hasOwnWork(card("c"))).toBe(true);
+
+          // The predecessors were sent back, and joined the Goal with other work than c started on.
+          yield* edit("a", { "a.txt": "final a\n" });
+          yield* edit("b", { "b.txt": "final b\n" });
+          yield* join("a");
+          yield* join("b");
+          expect(CardIntegration.$is("Integrated")(yield* join("c"))).toBe(true);
+          expect(yield* git(project, "show", "ctx/goal/g1:a.txt")).toBe("final a");
+          expect(yield* git(project, "show", "ctx/goal/g1:b.txt")).toBe("final b");
+          expect(yield* git(project, "show", "ctx/goal/g1:c.txt")).toBe("from c");
+          expect(yield* git(project, "show", "--format=%s", "--name-only", "ctx/goal/g1")).toBe(
+            "Card c\n\nc.txt",
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "keeps an early card's committed work when its own edits conflict with the final form of its predecessor's",
+    () =>
+      run(({ fs, path, project }) =>
+        Effect.gen(function* () {
+          const worktrees = yield* CardWorktrees;
+          yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g1" });
+          const card = (cardId: string) => ({ projectRoot: project, goalInstanceId: "g1", cardId });
+          const edit = (cardId: string, text: string) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const { toolRoot } = yield* worktrees.lease(card(cardId));
+                yield* fs.writeFileString(path.join(toolRoot, "a.txt"), text);
+                yield* worktrees.commitWork(card(cardId), `${cardId} work`);
+              }),
+            );
+          yield* edit("a", "first a\n");
+          const { toolRoot } = yield* Effect.scoped(worktrees.lease(card("c")));
+          yield* worktrees.seedVerifyDependencies(card("c"), ["a"]);
+          yield* edit("c", "from c\n");
+          yield* edit("a", "final a\n");
+          yield* worktrees.squashIntoGoal(card("a"), "Card a");
+
+          // Taking the Goal in before an attempt never leaves a merge behind.
+          expect(yield* worktrees.catchUpWithGoal(card("c"))).toEqual(GoalSync.UpToDate());
+          expect(yield* git(toolRoot, "status", "--porcelain")).toBe("");
+
+          const conflict = yield* Effect.flip(worktrees.syncWithGoal(card("c")));
+          expect(conflict).toBeInstanceOf(CardIntegrationConflict);
+          expect(conflict).toMatchObject({ files: ["a.txt"] });
+          expect(yield* git(toolRoot, "show", "HEAD:a.txt")).toBe("from c");
+          yield* fs.writeFileString(path.join(toolRoot, "a.txt"), "final a, and c\n");
+          yield* worktrees.commitWork(card("c"), "c resolves");
+          expect(yield* worktrees.syncWithGoal(card("c"))).toEqual(GoalSync.UpToDate());
+          expect(
+            CardIntegration.$is("Integrated")(yield* worktrees.squashIntoGoal(card("c"), "Card c")),
+          ).toBe(true);
+          expect(yield* git(project, "show", "ctx/goal/g1:a.txt")).toBe("final a, and c");
+        }),
+      ),
+  );
+
+  it.effect("does not take a Goal branch that moved on for the card's own work", () =>
+    run(({ fs, path, project }) =>
+      Effect.gen(function* () {
+        const worktrees = yield* CardWorktrees;
+        yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g1" });
+        const card = (cardId: string) => ({ projectRoot: project, goalInstanceId: "g1", cardId });
+        const waiting = yield* Effect.scoped(worktrees.lease(card("c")));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const { toolRoot } = yield* worktrees.lease(card("a"));
+            yield* fs.writeFileString(path.join(toolRoot, "a.txt"), "from a\n");
+            yield* worktrees.commitWork(card("a"), "a work");
+          }),
+        );
+        yield* worktrees.squashIntoGoal(card("a"), "Card a");
+        expect(yield* worktrees.hasOwnWork(card("c"))).toBe(false);
+        expect(GoalSync.$is("Merged")(yield* worktrees.catchUpWithGoal(card("c")))).toBe(true);
+        expect(yield* worktrees.hasOwnWork(card("c"))).toBe(false);
+        yield* fs.writeFileString(path.join(waiting.toolRoot, "new.txt"), "not committed yet\n");
+        expect(yield* worktrees.hasOwnWork(card("c"))).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect(
+    "installs the Goal checkout's dependencies again after an install that failed, and only then",
     () =>
       Effect.gen(function* () {
         const setup = yield* fixture;
         const { fs, path, home, project } = setup;
-        // A stand-in pnpm on PATH records how it was called, and fails for card c2.
-        const bin = path.join(home, "bin");
-        yield* fs.makeDirectory(bin);
-        yield* fs.writeFileString(
-          path.join(bin, "pnpm"),
-          '#!/bin/sh\nmkdir -p node_modules && echo "$*" > node_modules/.installed\ncase "$PWD" in */c2) exit 1;; esac\n',
+        const installs = path.join(home, "installs");
+        const online = path.join(home, "online");
+        // It leaves a node_modules folder behind even when it fails halfway.
+        yield* standInPnpm(
+          setup,
+          `mkdir -p node_modules && echo install >> "${installs}"\ntest -e "${online}"`,
         );
-        yield* fs.chmod(path.join(bin, "pnpm"), 0o755);
-        const searched = yield* Config.String("PATH").pipe(Config.withDefault(""));
-        yield* Effect.acquireRelease(
-          Effect.sync(() => vi.stubEnv("PATH", `${bin}:${searched}`)),
-          () => Effect.sync(() => vi.unstubAllEnvs()),
+        yield* provideLayer(setup.worktreesLayer)(
+          Effect.gen(function* () {
+            const worktrees = yield* CardWorktrees;
+            const goal = { projectRoot: project, goalInstanceId: "g1" };
+            yield* worktrees.prepareGoal(goal);
+            const head = yield* git(project, "rev-parse", "HEAD");
+            const installsAfterCheck = Effect.andThen(
+              Effect.scoped(worktrees.goalCheckout(goal, head)),
+              Effect.map(fs.readFileString(installs), (text) => text.trim().split("\n").length),
+            );
+            expect(yield* installsAfterCheck).toBe(1);
+            yield* fs.writeFileString(online, "");
+            expect(yield* installsAfterCheck).toBe(2);
+            expect(yield* installsAfterCheck).toBe(2);
+          }),
         );
-        yield* fs.writeFileString(path.join(project, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
-        yield* fs.writeFileString(path.join(project, ".gitignore"), "node_modules\n");
-        yield* git(project, "add", "pnpm-lock.yaml", ".gitignore");
-        yield* git(project, "commit", "-qm", "lockfile");
+      }),
+  );
+
+  it.effect(
+    "installs a new card worktree's dependencies from its lockfile, preferring the local cache, and leases it even when that fails",
+    () =>
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const { fs, path, project } = setup;
+        // It records how it was called, and fails for card c2.
+        yield* standInPnpm(
+          setup,
+          'mkdir -p node_modules && echo "$*" > node_modules/.installed\ncase "$PWD" in */c2) exit 1;; esac',
+        );
         yield* provideLayer(setup.worktreesLayer)(
           Effect.gen(function* () {
             const worktrees = yield* CardWorktrees;
@@ -698,5 +871,54 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         ).toEqual(["main", "thread"]);
       }),
     ),
+  );
+
+  it.effect(
+    "reuses the Goal checkout across checks while cleaning untracked files and keeping node_modules",
+    () =>
+      run(({ fs, path, project }) =>
+        Effect.gen(function* () {
+          const worktrees = yield* CardWorktrees;
+          const goal = { projectRoot: project, goalInstanceId: "g1" };
+          yield* fs.writeFileString(path.join(project, ".gitignore"), "node_modules/\n");
+          yield* git(project, "add", ".gitignore");
+          yield* git(project, "commit", "--quiet", "-m", "ignore node_modules");
+          yield* worktrees.prepareGoal(goal);
+          const head1 = yield* git(project, "rev-parse", "HEAD");
+          yield* fs.writeFileString(path.join(project, "next.txt"), "v2\n");
+          yield* git(project, "add", "next.txt");
+          yield* git(project, "commit", "--quiet", "-m", "second commit");
+          const head2 = yield* git(project, "rev-parse", "HEAD");
+
+          const cachedPath = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const checkout = yield* worktrees.goalCheckout(goal, head1);
+              expect(yield* fs.exists(path.join(checkout.toolRoot, "next.txt"))).toBe(false);
+              yield* fs.makeDirectory(path.join(checkout.toolRoot, "node_modules"), {
+                recursive: true,
+              });
+              const cached = path.join(checkout.toolRoot, "node_modules", "cached");
+              yield* fs.writeFileString(cached, "keep\n");
+              yield* fs.writeFileString(path.join(checkout.toolRoot, "litter.tmp"), "drop\n");
+              return cached;
+            }),
+          );
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const checkout = yield* worktrees.goalCheckout(goal, head2);
+              expect(yield* fs.readFileString(path.join(checkout.toolRoot, "next.txt"))).toBe(
+                "v2\n",
+              );
+              expect(yield* fs.exists(path.join(checkout.toolRoot, "litter.tmp"))).toBe(false);
+              expect(yield* fs.exists(cachedPath)).toBe(true);
+              expect(yield* fs.readFileString(cachedPath)).toBe("keep\n");
+            }),
+          );
+
+          expect(yield* worktrees.removeGoalFolder(goal)).toBe(true);
+          expect((yield* worktrees.goalFolder(goal.goalInstanceId)).goalCheckout).toBe(false);
+        }),
+      ),
   );
 });

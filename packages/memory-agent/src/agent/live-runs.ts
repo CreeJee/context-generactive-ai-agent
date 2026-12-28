@@ -57,7 +57,7 @@ export const createLiveRuns = Effect.gen(function* () {
       readonly controller: AbortController;
       readonly releaseResources?: Effect.Effect<void>;
       readonly cancelExecution?: Effect.Effect<void>;
-      readonly settle?: Effect.Effect<void>;
+      readonly afterRun?: Effect.Effect<void>;
     }): Effect.fn.Return<{
       readonly track: <A, E, R>(stream: Stream.Stream<A, E, R>) => Stream.Stream<A, E, R>;
       readonly release: Effect.Effect<void>;
@@ -85,7 +85,7 @@ export const createLiveRuns = Effect.gen(function* () {
               : state,
           ),
         ),
-        Effect.andThen(options.settle ?? Effect.void),
+        Effect.andThen(options.afterRun ?? Effect.void),
         Effect.ensuring(Deferred.succeed(done, undefined)),
         Effect.when(Effect.map(Ref.getAndSet(released, true), (was) => !was)),
         Effect.asVoid,

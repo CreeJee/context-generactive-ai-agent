@@ -294,7 +294,7 @@ export {
   type ImageContextGateDecision,
   type ImageContextGateInput,
   type ImageFeatureApi,
-  type ImageTurnIntent,
+  type ImageRunIntent,
 } from "./providers/image-feature.ts";
 export { ImageFeatureStatus } from "./providers/contracts.ts";
 export {
@@ -352,9 +352,14 @@ export {
   Projects,
 } from "./projects/projects.ts";
 export { maxProjectCommands, ProjectCommand, ProjectCommands } from "./projects/commands.ts";
-export { maxProjectTerms, ProjectTerm, ProjectTerms, TermSource } from "./projects/terms.ts";
+export {
+  maxVocabularyTerms,
+  VocabularyTermEntry,
+  ProjectVocabularyTerms,
+  TermSource,
+} from "./projects/vocabulary-terms.ts";
 export { FolderPick, ListedProject } from "./projects/contracts.ts";
-export { ProjectGlossary } from "./projects/project-glossary.ts";
+export { ProjectVocabulary } from "./projects/project-vocabulary.ts";
 export { projectAtFolder, projectOfFolder } from "./projects/folder-project.ts";
 export { Session, SessionFolderRejected, SessionNotFound, Sessions } from "./sessions/sessions.ts";
 export {
@@ -413,8 +418,8 @@ export {
   DecisionCloseReason,
   DecisionKind,
   DecisionOccasion,
-  HumanDecisionRefused,
-  HumanDecisions,
+  DeveloperDecisionRefused,
+  DeveloperDecisions,
   answeredCardStatus,
   decisionChoices,
   goalDecisionCardId,
@@ -423,8 +428,8 @@ export {
   type DecisionInboxItem,
   type DecisionRequestInput,
   type DecisionState,
-  type HumanDecisionRequest,
-} from "./kanban/human-decision.ts";
+  type DeveloperDecisionRequest,
+} from "./kanban/developer-decision.ts";
 export { KanbanOrchestrator, KanbanStartRefused } from "./kanban/orchestrator.ts";
 export { KanbanStorageFailed } from "./kanban/card-attempts.ts";
 export { CardWorktreeFailed } from "./kanban/worktree.ts";
@@ -478,7 +483,7 @@ export { Importer, ImportWorkerFailed, ImportActivity } from "./imports/importer
 export { ImportFailure, ImportOverview, UnplacedFolder } from "./imports/contracts.ts";
 export { ImportSourceName } from "./imports/items.ts";
 export { ContextEngines } from "./agent/context-engine.ts";
-export { TurnSummaries } from "./agent/turn-summaries.ts";
+export { StatementSummaries } from "./agent/statement-summaries.ts";
 export { MessageQueue, QueueChangeRefused } from "./queue/queue.ts";
 export { QueueDelivery, queueDeliveredEvent, type DeliveryBinding } from "./queue/delivery.ts";
 export {
@@ -766,8 +771,8 @@ export {
   QuestionNotFound,
   QuestionNotSelfContained,
   QuestionOrigin,
-  StakeholderQuestion,
-  StakeholderQuestionInput,
+  DomainQuestion,
+  DomainQuestionInput,
 } from "./questions/contracts.ts";
 export {
   GoalQuestions,

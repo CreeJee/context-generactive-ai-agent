@@ -26,7 +26,7 @@ export const wordingExempt = [
   "**/*.spec.{ts,tsx}",
   "**/*.browser.{ts,tsx}",
   "packages/memory-agent/src/db/migrations.ts",
-  // Deterministic copy-paste text for stakeholders, not a Lingui message (decisions.md, Goal 5).
+  // Deterministic copy-paste text for whoever answers a domain question, not a Lingui message (decisions.md, Goal 5).
   "packages/memory-agent/src/questions/markdown.ts",
   "packages/memory-agent/src/questions/briefing.ts",
   "packages/memory-agent/src/memory/native-search/read-fixture.ts",
@@ -107,7 +107,7 @@ export const phraseRules = {
 } as const satisfies Readonly<Record<string, PhraseRule>>;
 
 /** One concept and the single way the wording names it. */
-export interface GlossaryEntry {
+export interface PreferredSpelling {
   readonly use: string;
   readonly avoid: ReadonlyArray<string>;
 }
@@ -117,14 +117,25 @@ export interface GlossaryEntry {
  * decisions are recorded in docs/decisions.md.
  * A Latin spelling in `avoid` matches without case, so a case variant of `use` never goes there.
  */
-export const glossary = {
+export const preferredSpellings = {
   // The board's top-level unit keeps its product name, as in the kanban and chat code.
   goal: { use: "Goal", avoid: ["목표"] },
   // A Goal's Plan keeps its product name too.
   plan: { use: "Plan", avoid: ["계획", "플랜"] },
   // What a run produced reads as plain Korean.
   outcome: { use: "결과", avoid: ["outcome"] },
-} as const satisfies Readonly<Record<string, GlossaryEntry>>;
+  // Shared terms and phrases across wiki and project runs (docs/vocabulary.md).
+  vocabulary: { use: "어휘", avoid: ["단어사전", "용어집", "glossary", "vocabulary"] },
+  // Role-grouped, code-free product behavior questions (docs/vocabulary.md).
+  domainQuestion: { use: "도메인 질문", avoid: ["이해관계자 질문", "stakeholder question"] },
+  // Kanban and runtime gates resolved by a developer; short label "판단" stays allowed.
+  developerDecision: {
+    use: "개발자 판단",
+    avoid: ["인간 결정", "사람의 결정", "사람의 판단", "human decision"],
+  },
+  // Batch-extracted wiki changes awaiting approval before touching Wiki Base.
+  wikiProposal: { use: "위키 제안", avoid: ["증류 오버레이", "distilled overlay"] },
+} as const satisfies Readonly<Record<string, PreferredSpelling>>;
 
 /** Kiwi tags whose morpheme ends a sentence: final endings, and connective endings before a full stop. */
 export const finalEndingTag = "EF";

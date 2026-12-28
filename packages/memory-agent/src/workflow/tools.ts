@@ -61,7 +61,7 @@ const ClosePlanInput = Schema.Struct({
 const startNewGoal = {
   name: "start_new_goal",
   description:
-    "Request a separate independent-success Goal from Goal, Plan or a verified completed workflow. Requires the exact current Goal instance ID from the workflow prompt (null only for legacy/unbound); the owner rechecks it. A live calling run cannot apply the transition immediately. Preserves prior Goal/Plan/run evidence without inheriting verification. Purpose revisions use update_goal; method changes use update_plan. A refusal for execution_outstanding lists in taskIds the session's tasks that still run or can be resumed; they hold the new Goal back until they finish or the user cancels them. A refusal for run_active lists in runIds the session's other runs that still run or wait on an approval. Tell the user which tasks or runs hold the new Goal back and end the turn: retrying start_new_goal does not settle them.",
+    "Request a separate independent-success Goal from Goal, Plan or a verified completed workflow. Requires the exact current Goal instance ID from the workflow prompt (null only for legacy/unbound); the owner rechecks it. A live calling run cannot apply the transition immediately. Preserves prior Goal/Plan/run evidence without inheriting verification. Purpose revisions use update_goal; method changes use update_plan. A refusal for execution_outstanding lists in taskIds the session's tasks that still run or can be resumed; they hold the new Goal back until they finish or the user cancels them. A refusal for run_active lists in runIds the session's other runs that still run or wait on an approval. Tell the user which tasks or runs hold the new Goal back and end the turn: retrying start_new_goal does not finish them.",
   parameters: StartNewGoal,
 } as const;
 
@@ -125,7 +125,7 @@ type WorkflowTool =
 /**
  * What a Plan save answers: the saved version and each step's id, title, status and dependencies.
  * The steps' text is what the call itself sent, and the workflow instructions carry it in full;
- * answering it again made each save tens of kilobytes that every later turn read again.
+ * answering it again made each save tens of kilobytes that every later run read again.
  */
 const savedPlan = ({ phase, plan }: WorkflowState) => ({
   phase,
@@ -334,7 +334,7 @@ const make = Effect.gen(function* () {
     };
   };
 
-  /** The stakeholder question tools' calls in `sessionId`; each reads the session's Goal anew. */
+  /** The domain question tools' calls in `sessionId`; each reads the session's Goal anew. */
   const questionCalls = (sessionId: string, runId: string) => {
     const handlers = (call: ToolCall) => {
       const markReconciled: Option.Option<MarkReconciled<MarkReconciledError>> = Option.map(
@@ -467,8 +467,8 @@ const plannerPlanningWork =
  * 맡긴다").
  */
 const goalAlignment = `Before the Goal is saved, make sure you and the user mean the same thing:
-- Read first, then ask. Look in the project's files, its glossary ([Project glossary]) and memory for what the request refers to, and look up what you do not know.
-- One word, one meaning. For each word of the request that could be read two ways, that this project uses in its own sense, or that you did not know, find what it means and propose that meaning to the user, with where you found it. Save it with save_project_terms once the user confirmed it; what the user said themselves is confirmed. Use the listed terms in the Goal and in every card. A meaning you could not find is a blocking question, never a guess.
+- Read first, then ask. Look in the project's files, its vocabulary ([Project vocabulary]) and memory for what the request refers to, and look up what you do not know.
+- One word, one meaning. For each word of the request that could be read two ways, that this project uses in its own sense, or that you did not know, find what it means and propose that meaning to the user, with where you found it. Save it with save_vocabulary once the user confirmed it; what the user said themselves is confirmed. Use the listed terms in the Goal and in every card. A meaning you could not find is a blocking question, never a guess.
 - One Goal, one result. A Goal is a result that can be finished and checked on its own. When the request holds several such results, tell the user, shape only the first as this Goal, and name the others as non-goals that later Goals take up. Many outcomes that do not depend on each other are a sign of several Goals.
 - Word each outcome as something a verifier can check by reading files or running a check, not as an intention ("works well", "is improved").
 - Record as an assumption everything you decided that the user did not say, and as a non-goal everything near the request that you leave out.`;
@@ -478,8 +478,8 @@ const goalAlignmentMessage =
   "the Goal in a sentence, each outcome, what you leave out, each assumption you made, each new term with the meaning you propose, and the questions whose answers would change an outcome";
 
 /** How the planner weighs sources, extracts specs into the Goal Overlay and checks the Plan graph. */
-export const wikiGuidance = `Authority order when sources disagree: the user's confirmation in this Goal, then past decisions in the memory graph, then the Base wiki (domain pages, developer ADRs, glossary), then the code.
-Extract specs on demand: a domain change gets domain pages and glossary terms in the Goal Overlay (edit_wiki_overlay); a non-domain change gets one developer ADR page; code behavior you have not confirmed becomes a blocking question that asks the user's intent.
+export const wikiGuidance = `Authority order when sources disagree: the user's confirmation in this Goal, then past decisions in the memory graph, then the Base wiki (domain pages, developer ADRs, vocabulary), then the code.
+Extract specs on demand: a domain change gets domain pages and vocabulary terms in the Goal Overlay (edit_wiki_overlay); a non-domain change gets one developer ADR page; code behavior you have not confirmed becomes a blocking question that asks the user's intent.
 Before you mark a Plan ready, check its card dependencies and sizes with resolve_plan_graph and fix what it reports.`;
 
 /**
@@ -525,7 +525,7 @@ ${applicableRules || "(none)"}${resolved.degraded.includes("source") ? "\nOne or
       ? `Goal v${state.goal.version} (${state.goal.status}): ${state.goal.statement}
 Outcomes (keep each id while the outcome means the same; give a changed meaning a new id${standings.length > 0 ? "; the status is the outcome ledger's: only the verifier's verdict makes one met" : ""}):
 ${compactList(state.goal.outcomes.map(outcomeLine(standings)), state.goal.outcomes.length)}
-Constraints (apply across every continuation; a new turn does not reset limits):
+Constraints (apply across every continuation; a new run does not reset limits):
 ${compactList(state.goal.constraints, state.goal.constraints.length)}
 Non-goals:
 ${compactList(state.goal.nonGoals, state.goal.nonGoals.length)}
@@ -547,8 +547,8 @@ ${compactList(state.goal.openQuestions.filter((question) => question.blocking).m
         return `${common}
 The user delegated an outcome, not merely a request to describe a goal. You are its planner, not its executor. First agree with the user on what is wanted; the Plan comes only after that.
 ${goalAlignment}
-In the run that first saves the Goal, save it as a draft whose outcomes each have a stable id, save no Plan, and end your turn by telling the user ${goalAlignmentMessage}. The board never starts in that run: it starts only after the user had a turn to answer the Goal.
-When the user has answered, record the answer in the Goal with edit_goal: a confirmed assumption becomes a constraint or is removed, an answered question is removed, a confirmed term is saved with save_project_terms, a correction changes the outcome it is about. If the answer changed what is wanted in a way the user has not seen written, show the changed parts and ask once more. When the user agrees and no blocking question is left, make the Goal active and save a ready Plan whose cards together serve every outcome.
+In the run that first saves the Goal, save it as a draft whose outcomes each have a stable id, save no Plan, and end that run by telling the user ${goalAlignmentMessage}. The board never starts in that run: it starts only after the user could answer the Goal.
+When the user has answered, record the answer in the Goal with edit_goal: a confirmed assumption becomes a constraint or is removed, an answered question is removed, a confirmed term is saved with save_vocabulary, a correction changes the outcome it is about. If the answer changed what is wanted in a way the user has not seen written, show the changed parts and ask once more. When the user agrees and no blocking question is left, make the Goal active and save a ready Plan whose cards together serve every outcome.
 Give the Plan ordered steps with stable unique ids, dependencies (dependsOn names only other step ids in this Plan, without cycles), acceptance criteria, risks, applicable rule ids and the Goal outcome ids each step serves. A non-blocking open question does not by itself require a draft Plan: save a ready Plan when its steps can proceed, and leave the unresolved decision for the step it actually affects. Never assume an answer to a blocking question or mark a Plan ready if the unresolved decision prevents safe execution of its next step. Never present investigation as implementation.
 When that run ends, the project's permission mode decides who approves the Plan: in ask the user reads the Plan and approves it, in auto and full the owner approves it. The approved Plan runs on its kanban board, where card agents execute the cards and a verifier judges each outcome. Do not ask for the approval in your message and do not say the board started; say that the Plan is ready. Each card agent reads the Goal's statement, constraints, non-goals and assumptions with its card, so keep them true for every card. Do not implement the cards, verify outcomes or record progress yourself.
 ${plannerPlanningWork}

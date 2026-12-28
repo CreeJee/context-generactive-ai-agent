@@ -8,7 +8,7 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * How far a conversation gets, in percent of the size it is compacted at (`Budget.leaveOutAt`),
- * before its turns are summarized; 0 summarizes from the start. It stays well below that size, so
+ * before its earlier part is summarized; 0 summarizes from the start. It stays well below that size, so
  * the summaries are ready before anything has to go.
  */
 export const SummaryStartPercent = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 }));

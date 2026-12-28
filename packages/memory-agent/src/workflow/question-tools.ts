@@ -1,12 +1,12 @@
 import { Effect, Match, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { QuestionAnswerRefused, StakeholderQuestionInput } from "../questions/contracts.ts";
+import { QuestionAnswerRefused, DomainQuestionInput } from "../questions/contracts.ts";
 import { GoalQuestions } from "../questions/questions.ts";
 import { Workflows } from "./workflow.ts";
 
 /**
- * The planner's stakeholder question tools (read_goal_questions, edit_goal_questions) and the
+ * The planner's domain question tools (read_goal_questions, edit_goal_questions) and the
  * card agent's record_assumption. Their inputs and answers are plain objects keyed by `action` and
  * `error`, never `_tag`; a refusal answers an error code instead of failing the call.
  */
@@ -49,8 +49,8 @@ const AssumptionText = {
 };
 
 const QuestionEdit = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("add"), question: StakeholderQuestionInput }),
-  Schema.Struct({ action: Schema.Literal("edit"), question: StakeholderQuestionInput }),
+  Schema.Struct({ action: Schema.Literal("add"), question: DomainQuestionInput }),
+  Schema.Struct({ action: Schema.Literal("edit"), question: DomainQuestionInput }),
   Schema.Struct({ action: Schema.Literal("delete"), questionId: Schema.String }),
   Schema.Struct({
     action: Schema.Literal("mark_reconciled"),
@@ -74,16 +74,16 @@ export type RecordAssumptionInput = typeof RecordAssumptionInput.Type;
 export const readGoalQuestions = {
   name: "read_goal_questions",
   description:
-    "Read this Goal's stakeholder questions (each with its number, choices, default and answer: choiceId, note and resolution confirmed_default, applied_pre_merge, reconciling or unapplied_post_merge) and the agent assumptions the planner and card agents recorded.",
+    "Read this Goal's domain questions (each with its number, choices, default and answer: choiceId, note and resolution confirmed_default, applied_pre_merge, reconciling or unapplied_post_merge) and the agent assumptions the planner and card agents recorded.",
   parameters: Schema.Struct({}),
 } as const;
 
 export const editGoalQuestions = {
   name: "edit_goal_questions",
-  description: `Change this Goal's stakeholder questions or agent assumptions, one edit per call. Send it as edit; edit.action picks the change:
-- add: a new question (questionId not yet used); edit: replace a question with the same questionId. Write recipientRole, question, context, choices and defaultRationale for a non-developer: no code paths, wiki links or commit hashes. defaultChoiceId must name one of its choices; the work follows it until the stakeholder answers.
+  description: `Change this Goal's domain questions or agent assumptions, one edit per call. Send it as edit; edit.action picks the change:
+- add: a new question (questionId not yet used); edit: replace a question with the same questionId. Write recipientRole, question, context, choices and defaultRationale for a non-developer: no code paths, wiki links or commit hashes. defaultChoiceId must name one of its choices; the work follows it until the question is answered.
 - delete: remove a question by questionId.
-- mark_reconciled: after adapting the board to stakeholder answers, mark those questions reconciled (questionIds; every reconciling question when omitted). The cards in reconciledCardIds lose their QuestionReconciling hold.
+- mark_reconciled: after adapting the board to domain question answers, mark those questions reconciled (questionIds; every reconciling question when omitted). The cards in reconciledCardIds lose their QuestionReconciling hold.
 - record_assumption: a small non-blocking assumption the work proceeds on (summary, rationale, optional cardId); delete_assumption removes one by assumptionId.
 Refusals answer an error code: choice_invalid (defaultChoiceId names no choice), QuestionNotSelfContained (field and matched text), question_exists, question_not_found, assumption_not_found, goal_finished, no_goal, board_unavailable.`,
   parameters: EditGoalQuestionsInput,
@@ -162,7 +162,7 @@ export const questionToolHandlers = <E, R, ME>({
       if (current.finished) return { error: "goal_finished" as const };
       const { projectId } = current;
       const exists = (questionId: string) => questions.hasQuestion(projectId, goal, questionId);
-      const put = (question: StakeholderQuestionInput) =>
+      const put = (question: DomainQuestionInput) =>
         questions.putQuestion(projectId, goal, question).pipe(
           Effect.as({ saved: true as const, questionId: question.questionId }),
           Effect.catchTags({

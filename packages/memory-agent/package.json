@@ -1,5 +1,4 @@
 {
-  "$schema": "./node_modules/@effect/tsgo/schema.json",
   "name": "memory-agent",
   "version": "0.0.0",
   "private": true,
@@ -75,7 +74,6 @@
     "@cfworker/json-schema": "catalog:",
     "@effect/ai-openai-compat": "catalog:",
     "@effect/platform-node": "catalog:",
-    "@effect/tsgo": "catalog:",
     "@huggingface/transformers": "catalog:",
     "@jitl/quickjs-singlefile-mjs-release-sync": "catalog:",
     "@lingui/core": "catalog:",
@@ -86,7 +84,6 @@
     "@secretlint/core": "catalog:",
     "@secretlint/profiler": "catalog:",
     "@secretlint/secretlint-rule-preset-recommend": "catalog:",
-    "cross-spawn": "catalog:",
     "dayjs": "catalog:",
     "effect": "catalog:",
     "js-tiktoken": "catalog:",
@@ -98,8 +95,6 @@
     "sucrase": "catalog:",
     "turbovec": "workspace:*",
     "undici": "catalog:",
-    "vite": "catalog:",
-    "vite-plus": "catalog:",
     "webforai": "catalog:"
   },
   "devDependencies": {
@@ -108,9 +103,7 @@
     "@lingui/conf": "catalog:",
     "@lingui/format-po": "catalog:",
     "@lingui/native-tools": "catalog:",
-    "@types/cross-spawn": "catalog:",
     "@types/node": "catalog:",
-    "bumpp": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:"

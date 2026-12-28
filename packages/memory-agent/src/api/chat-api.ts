@@ -50,7 +50,7 @@ const Conflict = chatRefusal(409, [
   "owner_mismatch",
   "automatic_goal_admission_unavailable",
   "queued_message_not_next",
-  "no_user_turn",
+  "no_user_statement",
   "model_unavailable_for_account",
   "image_direct_workflow_required",
   "notification_followup_deferred",
@@ -107,7 +107,7 @@ const UserMessage = Schema.Struct({
 
 /**
  * One run of a session, in AG-UI `RunAgentInput` field names. The session is the thread, and the
- * server holds the conversation, so the page sends only its new user turn. The server runs no
+ * server holds the conversation, so the page sends only its new user statement. The server runs no
  * client tools and reads no client context or state.
  */
 export const RunInput = Schema.Struct({

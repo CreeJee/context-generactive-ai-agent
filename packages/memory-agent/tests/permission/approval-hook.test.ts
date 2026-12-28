@@ -55,7 +55,7 @@ const countedTool = Effect.fnUntraced(function* (name: string) {
   return { tool, runs: Ref.get(runs) };
 });
 
-/** One model turn that calls `tool` with `id` and `argumentsJson`, through the approval hook. */
+/** One model response that calls `tool` with `id` and `argumentsJson`, through the approval hook. */
 const reviewedRun = Effect.fnUntraced(function* (
   approvalHook: RunHook<SecureRandom.SecureRandom>,
   tool: RunTool,
@@ -64,7 +64,7 @@ const reviewedRun = Effect.fnUntraced(function* (
 ) {
   const runId = yield* Effect.flatMap(SecureRandom.SecureRandom, (crypto) => crypto.uuidV7());
   yield* scriptedRun({
-    turns: [
+    responses: [
       { toolCalls: [{ id, name: tool.tool.name, arguments: argumentsJson }] },
       { text: "finished" },
     ],

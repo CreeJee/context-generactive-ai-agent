@@ -3,7 +3,7 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * The project wiki's values (decisions.md "위키는 엔진 SQLite의 Base와 Goal Overlay에 둔다"): domain
- * pages and their rules, developer ADRs and the bilingual glossary, as Base or as a Goal's
+ * pages and their rules, developer ADRs and the bilingual vocabulary, as Base or as a Goal's
  * effective view (Base + its active Overlay).
  */
 
@@ -72,26 +72,26 @@ export const Adr = Schema.Struct({
 export type Adr = typeof Adr.Type;
 
 /** A Korean domain term and its English code term root. */
-export const GlossaryTerm = Schema.Struct({
+export const VocabularyTerm = Schema.Struct({
   domainTerm: Schema.String,
   codeTerm: Schema.String,
   meaning: Schema.String,
   forbiddenSynonyms: Schema.Array(Schema.String),
   provenance: Provenance,
 });
-export type GlossaryTerm = typeof GlossaryTerm.Type;
+export type VocabularyTerm = typeof VocabularyTerm.Type;
 
 /**
- * A word of the project as a run reads it: a wiki glossary term, a term a conversation saved
+ * A word of the project as a run reads it: a wiki vocabulary term, a term a conversation saved
  * (`project_terms`, which has no codeTerm), or one both keep.
  */
-export const ProjectGlossaryEntry = Schema.Struct({
+export const ProjectVocabularyEntry = Schema.Struct({
   term: Schema.String,
   codeTerm: Schema.NullOr(Schema.String),
   meaning: Schema.String,
   forbiddenSynonyms: Schema.Array(Schema.String),
 });
-export type ProjectGlossaryEntry = typeof ProjectGlossaryEntry.Type;
+export type ProjectVocabularyEntry = typeof ProjectVocabularyEntry.Type;
 
 /** Reusable, non-normative domain background knowledge (split-wiki `Knowledge/` boundary). */
 export const KnowledgeArticle = Schema.Struct({
@@ -129,13 +129,13 @@ export const WikiEntryKind = Schema.Literals([
   "domain_page",
   "domain_rule",
   "adr",
-  "glossary_term",
+  "vocabulary_term",
   "knowledge_article",
 ]);
 export type WikiEntryKind = typeof WikiEntryKind.Type;
 
 /** An effective-view value; `fromOverlay` marks one the Goal's Overlay changed. */
-export const Viewed = <S extends Schema.Top>(value: S) =>
+const Viewed = <S extends Schema.Top>(value: S) =>
   Schema.Struct({ value, fromOverlay: Schema.Boolean });
 
 /**
@@ -146,7 +146,7 @@ export const WikiView = Schema.Struct({
   domainPages: Schema.Array(Viewed(DomainPage)),
   knowledgeArticles: Schema.Array(Viewed(KnowledgeArticle)),
   adrs: Schema.Array(Viewed(Adr)),
-  glossaryTerms: Schema.Array(Viewed(GlossaryTerm)),
+  vocabularyTerms: Schema.Array(Viewed(VocabularyTerm)),
 });
 export type WikiView = typeof WikiView.Type;
 
@@ -192,7 +192,7 @@ export const WikiIndex = Schema.Struct({
       fromOverlay: Schema.Boolean,
     }),
   ),
-  glossaryTermCount: Schema.Int,
+  vocabularyTermCount: Schema.Int,
 });
 export type WikiIndex = typeof WikiIndex.Type;
 
@@ -213,11 +213,11 @@ export const OverlayChanges = Schema.Struct({
   domainRules: Changes(DomainRule),
   knowledgeArticles: Changes(KnowledgeArticle),
   adrs: Schema.Struct({ ...Changes(Adr).fields, superseded: Schema.Array(Adr) }),
-  glossaryTerms: Changes(GlossaryTerm),
+  vocabularyTerms: Changes(VocabularyTerm),
 });
 export type OverlayChanges = typeof OverlayChanges.Type;
 
-/** The keys Base holds, each kind apart; glossary terms lowercased. */
+/** The keys Base holds, each kind apart; vocabulary terms lowercased. */
 export const BaseKeys = Schema.Struct({
   pageSlugs: Schema.Array(Schema.String),
   ruleKeys: Schema.Array(Schema.String),
@@ -228,7 +228,7 @@ export const BaseKeys = Schema.Struct({
 });
 export type BaseKeys = typeof BaseKeys.Type;
 
-/** A memory node a wiki entry cites as provenance that later turns corrected or retracted. */
+/** A memory node a wiki entry cites as provenance that later statements corrected or retracted. */
 export const ChallengedProvenanceNode = Schema.Struct({
   nodeId: Schema.String,
   appliedCount: Schema.Int,
@@ -253,11 +253,11 @@ export const OverlaySummary = Schema.Struct({
 });
 export type OverlaySummary = typeof OverlaySummary.Type;
 
-/** A glossary write whose domainTerm or codeTerm another entry already holds, case aside. */
-export class GlossaryTermTaken extends Schema.TaggedError<
-  GlossaryTermTaken,
+/** A vocabulary write whose domainTerm or codeTerm another entry already holds, case aside. */
+export class VocabularyTermTaken extends Schema.TaggedError<
+  VocabularyTermTaken,
   { readonly brand: unique symbol }
->()("GlossaryTermTaken", {
+>()("VocabularyTermTaken", {
   field: Schema.Literals(["domainTerm", "codeTerm"]),
   term: Schema.String,
 }) {}

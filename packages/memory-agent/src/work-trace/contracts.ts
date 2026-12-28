@@ -150,7 +150,7 @@ export const AttemptFailureReason = JsonTaggedUnion({
   ContextLimitExceeded: {},
   /** The child's own runtime died: a defect, or a store write it could not finish. */
   AgentCrashed: {},
-  /** The attempt stopped beating without settling. */
+  /** The attempt stopped beating without recording its end. */
   HeartbeatLost: {},
   /** The server stopped while the attempt was live. */
   ServerRestarted: {},

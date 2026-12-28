@@ -45,6 +45,8 @@ export const NodeDetail = Schema.Struct({
   ),
   /** assistant: said by an external ACP agent in a direct conversation, not the app's model. */
   externalAgent: Schema.optional(Schema.String),
+  /** assistant: written by a kanban board child (card agent, verifier, or conflict resolver). */
+  boardRun: Schema.optional(Schema.Boolean),
   /**
    * Migrated from another coding agent's local transcript ('claude-code', 'codex'), not said here.
    * Its approvals and permissions were that tool's, and do not carry over.
@@ -52,7 +54,7 @@ export const NodeDetail = Schema.Struct({
   importedFrom: Schema.optional(Schema.String),
   /** Project-owned topic node created only after an explicit memory-promotion disposition. */
   memoryCandidateId: Schema.optional(Schema.String),
-  /** User message whose turn authorized the promotion disposition. */
+  /** User message whose run authorized the promotion disposition. */
   authorizedByUserNodeId: Schema.optional(Schema.String),
   /** plan: the Plan version this node holds. */
   planVersion: Schema.optional(Schema.Int),
@@ -179,7 +181,7 @@ export const EdgeRow = Schema.Struct({
 });
 
 /** An edge from its decoded `edges` row. */
-export const edgeOfRow = (row: typeof EdgeRow.Type): Edge => ({
+const edgeOfRow = (row: typeof EdgeRow.Type): Edge => ({
   fromId: row.from_id,
   toId: row.to_id,
   kind: row.kind,
@@ -473,7 +475,7 @@ const make = Effect.gen(function* () {
     get: (id: string) => one(id).pipe(found, stored),
 
     /**
-     * The most recent node of a kind in a session, e.g. the user turn a continued run answers. A
+     * The most recent node of a kind in a session, e.g. the user statement a continued run answers. A
      * forked session's lineage counts as its own: these read what its copied messages recorded.
      */
     latestOfKind: (sessionId: string, kind: NodeKind) =>

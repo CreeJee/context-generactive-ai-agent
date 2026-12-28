@@ -1,6 +1,6 @@
 import { Array as Arr, Effect, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
-import { maxProjectTerms, ProjectTerms } from "../src/projects/terms.ts";
+import { maxVocabularyTerms, ProjectVocabularyTerms } from "../src/projects/vocabulary-terms.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
@@ -25,7 +25,7 @@ testAgent()("project terms", (it) => {
     Effect.gen(function* () {
       const project = yield* freshProject;
       const other = yield* freshProject;
-      const terms = yield* ProjectTerms;
+      const terms = yield* ProjectVocabularyTerms;
       expect(yield* terms.list(project.id)).toEqual([]);
       yield* terms.change(project.id, {
         terms: [
@@ -57,31 +57,31 @@ testAgent()("project terms", (it) => {
   it.effect("a list that would be too long is refused and stays as it was", () =>
     Effect.gen(function* () {
       const project = yield* freshProject;
-      const terms = yield* ProjectTerms;
+      const terms = yield* ProjectVocabularyTerms;
       const tool = [terms.toolFor(project.id)];
       const numbered = (count: number, from = 0) =>
         Arr.makeBy(count, (index) => ({ ...card, term: `term ${from + index}` }));
       // The answer names what was saved, without the list or where each meaning was found.
       expect(
-        yield* callTool(tool, "save_project_terms", { terms: numbered(2), remove: ["Plan"] }),
+        yield* callTool(tool, "save_vocabulary", { terms: numbered(2), remove: ["Plan"] }),
       ).toEqual({ savedTerms: ["term 0", "term 1"], totalTerms: 2, notListed: ["Plan"] });
-      yield* callTool(tool, "save_project_terms", { terms: numbered(maxProjectTerms) });
+      yield* callTool(tool, "save_vocabulary", { terms: numbered(maxVocabularyTerms) });
       expect(
         yield* failureCode(
-          callTool(tool, "save_project_terms", { terms: numbered(1, maxProjectTerms) }),
+          callTool(tool, "save_vocabulary", { terms: numbered(1, maxVocabularyTerms) }),
         ),
       ).toBe("too_many_terms");
-      expect(yield* terms.list(project.id)).toHaveLength(maxProjectTerms);
+      expect(yield* terms.list(project.id)).toHaveLength(maxVocabularyTerms);
     }),
   );
 
   it.effect("a guess is not a source", () =>
     Effect.gen(function* () {
       const project = yield* freshProject;
-      const tool = [(yield* ProjectTerms).toolFor(project.id)];
+      const tool = [(yield* ProjectVocabularyTerms).toolFor(project.id)];
       expect(
         yield* Effect.exit(
-          callTool(tool, "save_project_terms", { terms: [{ ...card, source: "assumed" }] }),
+          callTool(tool, "save_vocabulary", { terms: [{ ...card, source: "assumed" }] }),
         ),
       ).toMatchObject({ _tag: "Failure" });
     }),

@@ -138,7 +138,7 @@ const ResultInput = Schema.Struct({
 const getBackgroundResult = {
   name: "get_background_result",
   description:
-    "Retrieve one background task's saved, redacted result by taskId: a sh skill run or an external agent's (ACP) turn. Result is JSON text, paged in 4000-character chunks with nextOffset; read all required pages before relying on it. Returns running if unfinished; interrupted after restart means do not retry blindly. A notification alone is not a result.",
+    "Retrieve one background task's saved, redacted result by taskId: a sh skill run or an external agent's (ACP) answer. Result is JSON text, paged in 4000-character chunks with nextOffset; read all required pages before relying on it. Returns running if unfinished; interrupted after restart means do not retry blindly. A notification alone is not a result.",
   parameters: ResultInput,
 } as const;
 
@@ -151,10 +151,10 @@ const cancelBackgroundTask = {
 
 /**
  * What a task still running tells the model. The server waits for it: the session's Plan holds
- * until it ends, and its notification starts the next turn.
+ * until it ends, and its notification starts the next run.
  */
 const awaitedByServer =
-  "Do not poll it or watch its progress: end your turn when nothing else is left, and its completion notification starts your next turn.";
+  "Do not poll it or watch its progress: end this run when nothing else is left, and its completion notification starts your next run.";
 
 /** What a task whose end could not be saved reads as. */
 const endNotSaved: BackgroundResult = {
@@ -177,7 +177,7 @@ const make = Effect.gen(function* () {
   /** Each running task's session, by task id. */
   const sessions = yield* Ref.make(HashMap.empty<string, string>());
   /** Each task as it ends, with its session. */
-  const settled = yield* PubSub.unbounded<{
+  const taskEnds = yield* PubSub.unbounded<{
     readonly taskId: string;
     readonly sessionId: string;
   }>();
@@ -368,7 +368,7 @@ const make = Effect.gen(function* () {
         // background work runs.
         Effect.ensuring(
           Ref.update(sessions, HashMap.remove(taskId)).pipe(
-            Effect.andThen(PubSub.publish(settled, { taskId, sessionId })),
+            Effect.andThen(PubSub.publish(taskEnds, { taskId, sessionId })),
             Effect.andThen(events.publishSession(sessionId, "run-state")),
           ),
         ),
@@ -459,7 +459,7 @@ const make = Effect.gen(function* () {
       const waited = Effect.scoped(
         Effect.gen(function* () {
           // Subscribed before the read, so an end between the two is not missed.
-          const ends = yield* PubSub.subscribe(settled);
+          const ends = yield* PubSub.subscribe(taskEnds);
           const awaitEnd = PubSub.take(ends).pipe(
             Effect.repeat({ until: (end) => end.taskId === taskId }),
             Effect.andThen(ended(sessionId, taskId)),
@@ -499,7 +499,7 @@ const make = Effect.gen(function* () {
         })),
       ),
     /** The session of each task as it ends. */
-    completions: Stream.map(Stream.fromPubSub(settled), ({ sessionId }) => sessionId),
+    completions: Stream.map(Stream.fromPubSub(taskEnds), ({ sessionId }) => sessionId),
     hasSession: (sessionId: string) =>
       Effect.map(Ref.get(sessions), (running) => HashMap.some(running, (id) => id === sessionId)),
     stopSession: Effect.fn("BackgroundTasks.stopSession")(function* (sessionId: string) {

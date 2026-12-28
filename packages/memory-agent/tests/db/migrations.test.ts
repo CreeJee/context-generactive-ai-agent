@@ -203,13 +203,13 @@ testAgent({ beforeOpen: seed0017 })("upgrade from 0.0.17", (it) => {
           concurrency: 1,
         }),
       ).toEqual(Array.from({ length: 2 }, () => ({ _tag: "stopped", reason: "state_reconciled" })));
-      const turn = (userTurn: boolean) =>
+      const afterNextRun = (hasUserStatement: boolean) =>
         Effect.andThen(
-          execution.start(sessions.goalCompleted, "next", completed, userTurn),
+          execution.start(sessions.goalCompleted, "next", completed, hasUserStatement),
           execution.get(sessions.goalCompleted),
         );
-      expect(yield* turn(false)).toEqual({ _tag: "stopped", reason: "state_reconciled" });
-      expect(yield* turn(true)).toEqual({ _tag: "idle" });
+      expect(yield* afterNextRun(false)).toEqual({ _tag: "stopped", reason: "state_reconciled" });
+      expect(yield* afterNextRun(true)).toEqual({ _tag: "idle" });
     }),
   );
 });

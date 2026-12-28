@@ -20,12 +20,12 @@ import type {
 import {
   DecisionAnswer,
   goalDecisionCardId,
-  type HumanDecisionRequest,
+  type DeveloperDecisionRequest,
   preReleaseChoices,
 } from "../kanban/contracts.ts";
 import type { GoalMergeState, KanbanCardView, KanbanMode } from "../kanban/contracts.ts";
 import type { CardHoldReason, VerdictFailure } from "../kanban/failures.ts";
-import { DecisionKind } from "../kanban/human-decision-schema.ts";
+import { DecisionKind } from "../kanban/developer-decision-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { SessionChange } from "../api/app-api/sessions.ts";
 import { loopStopped } from "../runtime/loop-health.ts";
@@ -52,7 +52,7 @@ export type GoalBoardApi = Pick<
   | "changeWorkflow"
   | "startKanban"
   | "restartKanbanLoop"
-  | "recheckOutcomes"
+  | "recheckChecks"
   | "setGoalDependencies"
   | "retargetKanban"
   | "moveGoal"
@@ -74,7 +74,7 @@ export interface ShownCard {
   /** The evidence its check asks for, when it says. */
   readonly requiredEvidence?: ReadonlyArray<string>;
   /** What a person decides before the card may finish, when it says. */
-  readonly humanDecision?: string;
+  readonly developerDecision?: string;
   /** Put on hold: it stays in backlog, and nothing runs it until it is released. */
   readonly held: boolean;
   /** Added by the Goal's planner while the board runs; it waits for approval before it may run. */
@@ -127,7 +127,7 @@ export interface RunningBoard {
   /** The Goal instance the board runs, and how its cards run. */
   readonly goalInstanceId: string;
   readonly mode: KanbanMode;
-  /** The board stopped waking its planner until a user turn. */
+  /** The board stopped waking its planner until a user statement. */
   readonly plannerStalled: boolean;
   /** The Goals it waits for that have not merged yet. */
   readonly waitingOn: ReadonlyArray<string>;
@@ -141,8 +141,10 @@ export interface RunningBoard {
   readonly loopStopped: boolean;
   /** The Goal is paused: no new card starts. */
   readonly paused: boolean;
+  /** Cards whose last verification ended without a verdict; `recheck` checks them again. */
+  readonly unjudgedCards: ReadonlyArray<string>;
   /** Outcomes whose last check ended without a verdict; `recheck` checks them again. */
-  readonly uncheckedOutcomes: ReadonlyArray<string>;
+  readonly unjudgedOutcomes: ReadonlyArray<string>;
   /** The branch the Goal merges into; null on a detached HEAD or before it is scheduled. */
   readonly targetBranch: string | null;
   /** The project's other kanban Goals, each marked when this one waits for it. */
@@ -210,8 +212,8 @@ const RequiredEvidence = Schema.Array(Schema.String).annotate({
   identifier: "CardRequiredEvidence",
   description: "The evidence its check asks for, one item each.",
 });
-const HumanDecision = Schema.String.annotate({
-  identifier: "CardHumanDecision",
+const DeveloperDecisionNote = Schema.String.annotate({
+  identifier: "CardDeveloperDecision",
   description: "What a person decides before the card may finish.",
 });
 
@@ -250,7 +252,7 @@ export const BoardChange = Schema.Union([
     boundaries: Schema.optionalKey(Boundaries),
     risk: Schema.optionalKey(CardRisk),
     requiredEvidence: Schema.optionalKey(RequiredEvidence),
-    humanDecision: Schema.optionalKey(HumanDecision),
+    developerDecision: Schema.optionalKey(DeveloperDecisionNote),
   }),
   Schema.Struct({
     action: Schema.Literal("edit"),
@@ -262,7 +264,7 @@ export const BoardChange = Schema.Union([
     boundaries: Schema.optionalKey(Schema.NullOr(Boundaries)),
     risk: Schema.optionalKey(Schema.NullOr(CardRisk)),
     requiredEvidence: Schema.optionalKey(Schema.NullOr(RequiredEvidence)),
-    humanDecision: Schema.optionalKey(Schema.NullOr(HumanDecision)),
+    developerDecision: Schema.optionalKey(Schema.NullOr(DeveloperDecisionNote)),
   }),
   Schema.Struct({
     action: Schema.Literal("transfer"),
@@ -350,7 +352,7 @@ export interface BoardChanged {
   readonly card: Option.Option<ShownCard>;
   /** The card after the change (the new card, for `add`); none once it left the board. */
   readonly now: Option.Option<ShownCard>;
-  /** A change to a card an agent is working on waits as a request the Goal's planner settles. */
+  /** A change to a card an agent is working on waits as a request the Goal's planner resolves. */
   readonly requested: boolean;
   /** The other conversation's Goal the change named: `transfer`, `wait`, `unwait`, `order`. */
   readonly other: Option.Option<NamedGoal>;
@@ -382,7 +384,7 @@ const choicesOf: (kind: DecisionKind) => ReadonlyArray<DecisionChoice> = Decisio
 
 const decodeAnswer = Schema.decodeUnknownOption(Schema.toType(DecisionAnswer));
 
-const shownDecision = (request: HumanDecisionRequest): ShownDecision => ({
+const shownDecision = (request: DeveloperDecisionRequest): ShownDecision => ({
   request: request.requestId,
   card: request.cardId === goalDecisionCardId ? null : request.cardId,
   kind: request.kind,
@@ -399,6 +401,7 @@ const runningBoard = ({
   plannerStalled,
   goalPaused,
   allHeld,
+  unjudgedCards,
   unjudgedOutcomes,
   goalCheck,
   schedule,
@@ -414,7 +417,8 @@ const runningBoard = ({
     goalCheck,
     loopStopped: loopStopped(loop),
     paused: goalPaused,
-    uncheckedOutcomes: unjudgedOutcomes.map(({ outcomeId }) => outcomeId),
+    unjudgedCards: unjudgedCards.map(({ cardId }) => cardId),
+    unjudgedOutcomes: unjudgedOutcomes.map(({ outcomeId }) => outcomeId),
     targetBranch: schedule?.targetBranch ?? null,
     otherGoals: (schedule?.otherGoals ?? []).map((other) => ({
       goalInstanceId: other.goalInstanceId,
@@ -438,7 +442,7 @@ const loopFacts = (known: KanbanCardView | undefined) => ({
 const shownBoard = (
   view: BoardSummary,
   kanban: KanbanSummary,
-  decisions: ReadonlyArray<HumanDecisionRequest>,
+  decisions: ReadonlyArray<DeveloperDecisionRequest>,
 ): GoalBoard => ({
   plan: view.plan,
   kanbanActive: kanban.active,
@@ -455,7 +459,7 @@ const shownBoard = (
     ...optionalProperty("boundaries", card.boundaries),
     ...optionalProperty("risk", card.risk),
     ...optionalProperty("requiredEvidence", card.requiredEvidence),
-    ...optionalProperty("humanDecision", card.humanDecision),
+    ...optionalProperty("developerDecision", card.developerDecision),
     held: card.hold !== undefined,
     awaitingApproval: card.approval !== undefined,
   })),
@@ -743,7 +747,7 @@ export const goalBoard = (api: GoalBoardApi) => {
                 : api.startKanban(sessionId),
             ),
           restart: () => command(api.restartKanbanLoop(sessionId)),
-          recheck: () => command(api.recheckOutcomes(sessionId)),
+          recheck: () => command(api.recheckChecks(sessionId)),
           retarget: () => command(api.retargetKanban(sessionId)),
           pause: () =>
             command(

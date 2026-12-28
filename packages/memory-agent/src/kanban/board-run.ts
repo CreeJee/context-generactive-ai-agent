@@ -8,7 +8,7 @@ import type { BoardAgent, BoardAgentRole } from "../subagents/subagent-state.ts"
 export const boardRunId = (goalInstanceId: string, ...parts: ReadonlyArray<string | number>) =>
   ["kanban", goalInstanceId, ...parts].join(":");
 
-/** Whether the board started the run, rather than a chat turn. */
+/** Whether the board started the run, rather than a chat. */
 export const isBoardRun = (runId: string) => runId.startsWith("kanban:");
 
 const runIdRest = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -30,7 +30,7 @@ const boardAgentNames: ReadonlyArray<{ readonly role: BoardAgentRole; readonly n
 
 /**
  * The Goal and role of an agent the board started, read from the run it last ran under and its
- * name; none for an agent a chat turn started, whatever it is named.
+ * name; none for an agent a chat run started, whatever it is named.
  */
 export const boardAgentOf = (agent: {
   readonly runId: string;

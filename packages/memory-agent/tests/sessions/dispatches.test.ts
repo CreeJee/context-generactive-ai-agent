@@ -117,12 +117,12 @@ testAgent()(function (it) {
     }),
   );
 
-  it.effect("the user's turn in a conversation ends its chain", () =>
+  it.effect("the user's statement in a conversation ends its chain", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const { a, b } = yield* threeSessions;
       yield* leave(a, b, "wake");
-      // The two tables' times are compared as text, so the user's turn gets a millisecond of its own.
+      // The two tables' times are compared as text, so the user's statement gets its own millisecond.
       yield* Effect.sleep("5 millis");
       yield* env.use(
         Effect.flatMap(Nodes, (nodes) =>

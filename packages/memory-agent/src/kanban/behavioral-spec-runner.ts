@@ -27,7 +27,7 @@ import type { SpecAnchor, WikiView } from "../wiki/contracts.ts";
 import type { SpecCheckDetail } from "./failures.ts";
 
 /** How long one spec may run. */
-export const specRunTimeout = Duration.minutes(10);
+const specRunTimeout = Duration.minutes(10);
 
 /** What one spec command did: `exitCode` is null when it ran past its timeout. */
 export interface SpecCommandResult {
@@ -96,7 +96,7 @@ export type BehavioralSpecOutcome = Data.TaggedEnum<{
 export const BehavioralSpecOutcome = Data.taggedEnum<BehavioralSpecOutcome>();
 
 /** A spec reference split into its file and optional 1-based line. */
-export const parseSpecRef = (specRef: string) => {
+const parseSpecRef = (specRef: string) => {
   const match = /^(.*):(\d+)$/.exec(specRef);
   return match === null
     ? { file: specRef, line: Option.none<number>() }
@@ -108,7 +108,7 @@ const e2eConfigNames = ["e2e.config.ts", "e2e.config.mts", "e2e.config.js", "e2e
 const lineNear = 3;
 
 /** Every anchor of the view's domain rules, in page order. */
-export const specAnchorsOf = (view: WikiView): ReadonlyArray<SpecAnchor> =>
+const specAnchorsOf = (view: WikiView): ReadonlyArray<SpecAnchor> =>
   view.domainPages.flatMap(({ value }) =>
     value.rules.flatMap((rule) => Option.toArray(Option.fromNullishOr(rule.specAnchor))),
   );
@@ -116,7 +116,7 @@ export const specAnchorsOf = (view: WikiView): ReadonlyArray<SpecAnchor> =>
 const lineAt = (source: string, offset: number) => source.slice(0, offset).split("\n").length;
 
 /** What an e2e spec file's parse shows: e2e imports, describe calls and test call line spans. */
-export const e2eSpecOutline = Effect.fn("BehavioralSpec.e2eSpecOutline")(function* (
+const e2eSpecOutline = Effect.fn("BehavioralSpec.e2eSpecOutline")(function* (
   file: string,
   source: string,
 ) {

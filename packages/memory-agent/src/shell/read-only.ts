@@ -241,7 +241,7 @@ const gitSubcommands = {
  * above with arguments it only reads with. An option before the subcommand (`-c`, `-C`,
  * `--git-dir`, …) is not read-only, except one `--no-pager`.
  */
-export const readOnlyGitStep = (words: ReadonlyArray<string>): boolean => {
+const readOnlyGitStep = (words: ReadonlyArray<string>): boolean => {
   const [subcommand, ...args] = words[1] === "--no-pager" ? words.slice(2) : words.slice(1);
   return Option.match(lookup<ArgumentRule>(gitSubcommands, subcommand ?? ""), {
     onNone: () => false,

@@ -26,7 +26,7 @@
 - `emptyUserMessageMigration` — chat_threads.messages에서 빈 user ModelMessage만 제거하는 SQL 단계(대화를 메시지 행으로 옮기기 전의 옛 단계)
 - `threadMessagesMigration` — 대화마다 JSON 배열 하나(`chat_threads.messages`)이던 transcript를 메시지 한 개당 한 행(`chat_thread_messages`, `seq`는 0부터의 순번)으로 옮기는 SQL 단계. sweep 표시와 진행 기록도 옮기고, 그 열을 지운다
 - `threadDisplayMessagesMigration` — history 투영(`chat_history_projection`, `chat_history_groups`)을 화면 메시지 행(`chat_thread_display_messages`: `seq`, `display_id`, `first_message_seq`)과 `chat_threads.display_revision`·`display_format`으로 바꾸는 SQL 단계. 준비된 페이지는 id를 그대로 옮기고, 그룹이 메시지를 정확히 덮지 않는 thread는 시작할 때 다시 만든다. 메시지 행 UPDATE 트리거가 role·id를 그대로 둔 변경에는 화면 메시지를 최신으로 남긴다
-- `humanDecisionFactsMigration` — `human_decision_facts` 테이블을 만드는 단계. 시작 시 이 단계와 함께 `migrateHumanDecisionRows`가 실행된다
+- `developerDecisionFactsMigration` — `human_decision_facts` 테이블을 만드는 단계. 시작 시 이 단계와 함께 `migrateDeveloperDecisionRows`가 실행된다
 - 하위 디렉터리 없음
 
 ## Invariants
@@ -63,7 +63,7 @@
 - 마이그레이션 DDL과 DML을 실행한다. 테이블, 인덱스, 트리거를 생성하고, lexical 색인이 대신하게 된 FTS·형태소 테이블을 지우며, 대화 메시지 정리·이동 등을 한다.
 - `effect_sql_migrations` 테이블을 만들고 INSERT OR IGNORE로 기록한다(Migrator 메타데이터).
 - `tanStackRowsMigration` 단계에서 `migrateTanStackRows()`를 실행해 TanStack이 쓴 chat 행을 Effect AI 형태로 다시 쓴다.
-- `humanDecisionFactsMigration` 단계에서 `migrateHumanDecisionRows()`를 실행해 0.0.17이 payload에 넣은 사람 결정의 사실과 시각을 `human_decision_facts` 첫 행과 `created_at`으로 옮기고 payload를 다시 encode한다. 읽지 못하는 행은 그대로 둔다.
+- `developerDecisionFactsMigration` 단계에서 `migrateDeveloperDecisionRows()`를 실행해 0.0.17이 payload에 넣은 개발자 판단의 사실과 시각을 `human_decision_facts` 첫 행과 `created_at`으로 옮기고 payload를 다시 encode한다. 읽지 못하는 행은 그대로 둔다.
 - `BEGIN IMMEDIATE`, `COMMIT`, `ROLLBACK`, SAVEPOINT로 트랜잭션을 제어하고 SQLite 쓰기 잠금을 잡는다.
 - 마이그레이션을 적용한 시작에서 `PRAGMA wal_checkpoint(TRUNCATE)`로 WAL을 DB 파일에 쓰고 WAL 파일을 0 바이트로 줄인다.
 - `FreePages.layer`가 `PRAGMA incremental_vacuum`으로 빈 페이지를 파일 시스템에 돌려준다. 실패는 태그만 경고로 남기고 다음 확인을 기다린다.

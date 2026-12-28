@@ -3,7 +3,7 @@ import { getAsset, isSea } from "node:sea";
 import { Schema } from "effect";
 import { ReleaseChannel } from "./release-contract.ts";
 
-export const releaseInfoAsset = "release/info.json";
+const releaseInfoAsset = "release/info.json";
 
 export const ReleaseInfo = Schema.Struct({
   version: Schema.String,

@@ -73,8 +73,8 @@ const make = Effect.gen(function* () {
     execute: (sessionId) => sql`SELECT id FROM nodes WHERE session_id = ${sessionId}
       AND kind = 'user' ORDER BY seq DESC LIMIT 1`,
   });
-  // Only an answer in the turn still open: after a user message nothing has answered yet.
-  const answerInOpenTurn = SqlSchema.findOneOption({
+  // Only an answer in the exchange still open: after a user message nothing has answered yet.
+  const answerInOpenExchange = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: IdRow,
     execute: (sessionId) => sql`
@@ -116,18 +116,18 @@ const make = Effect.gen(function* () {
   /**
    * Writes one conversation as nodes, keeping the times the other tool recorded. This is the bulk
    * path on purpose: `Nodes.append` stamps the present and opens a transaction per node, which is
-   * right for a live turn and wrong for a transcript of thousands of lines.
+   * right for a live run and wrong for a transcript of thousands of lines.
    */
   const write = (migration: Migration) =>
     Effect.gen(function* () {
       const { source, projectId, sessionId } = migration;
       // Resuming mid-transcript (a later pass, or the next piece of a long one) must continue the
-      // turn it stopped in, so the state comes from the session rather than from this batch.
+      // exchange it stopped in, so the state comes from the session rather than from this batch.
       const previousId = yield* Ref.make(yield* idOf(lastInSession(sessionId)));
-      /** The user node of the open turn, and the answer it has so far. */
-      const turn = yield* Ref.make({
+      /** The user node of the open exchange, and the answer it has so far. */
+      const openExchange = yield* Ref.make({
         user: yield* idOf(lastUser(sessionId)),
-        assistant: yield* idOf(answerInOpenTurn(sessionId)),
+        assistant: yield* idOf(answerInOpenExchange(sessionId)),
       });
       const written = yield* Ref.make(0);
       // Lines this batch writes join the set too, so a line repeated within the batch counts once.
@@ -159,12 +159,12 @@ const make = Effect.gen(function* () {
         detail: NodeDetail,
       ) {
         const id = yield* crypto.uuidV4();
-        // A user turn opens its own run, and what answers it joins that run. `history.ts` groups a
-        // transcript by run id, so this is what makes a migrated conversation render as turns.
+        // A user statement opens its own run, and what answers it joins that run. `history.ts` groups
+        // a transcript by run id, so this is what makes a migrated conversation render as runs.
         const runId =
           kind === "user"
             ? `imported:${id}`
-            : `imported:${(yield* Ref.get(turn)).user ?? sessionId}`;
+            : `imported:${(yield* Ref.get(openExchange)).user ?? sessionId}`;
         const [inserted] = yield* sql`INSERT INTO nodes ${sql.insert({
           id,
           project_id: projectId,
@@ -200,16 +200,16 @@ const make = Effect.gen(function* () {
       });
 
       /**
-       * The assistant turn a tool call belongs to. When the assistant called a tool without saying
+       * The assistant statement a tool call belongs to. When the assistant called a tool without saying
        * anything, there is no statement to hang the call on, so an empty one stands in — the same
        * node the live recorder writes in that case, so both look alike to `trace_evidence`.
        */
       const assistantFor = Effect.fnUntraced(function* (at: string) {
-        const open = yield* Ref.get(turn);
+        const open = yield* Ref.get(openExchange);
         if (isTruthy(open.assistant)) return open.assistant;
         const id = yield* append("assistant", "", at, null, {});
         yield* link(id, open.user, "reply", at);
-        yield* Ref.set(turn, { user: open.user, assistant: id });
+        yield* Ref.set(openExchange, { user: open.user, assistant: id });
         return id;
       });
 
@@ -235,12 +235,12 @@ const make = Effect.gen(function* () {
                 item.externalId,
                 Effect.gen(function* () {
                   const id = yield* append(item.role, item.text, item.at, item.externalId, {});
-                  const { user } = yield* Ref.get(turn);
+                  const { user } = yield* Ref.get(openExchange);
                   yield* item.role === "user"
-                    ? Ref.set(turn, { user: id, assistant: null })
+                    ? Ref.set(openExchange, { user: id, assistant: null })
                     : Effect.andThen(
                         link(id, user, "reply", item.at),
-                        Ref.set(turn, { user, assistant: id }),
+                        Ref.set(openExchange, { user, assistant: id }),
                       );
                 }),
               ),

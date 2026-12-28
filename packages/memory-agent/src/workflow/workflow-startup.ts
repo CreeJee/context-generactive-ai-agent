@@ -6,11 +6,11 @@ import { Workflows } from "./workflow.ts";
 /**
  * The check every start runs before the owner engine resumes a workflow. It repairs sessions an
  * earlier version left in a Goal state no transition makes, stops the automatic runs of those and
- * of sessions whose Goal is not running, and settles new-Goal requests the restart left accepted.
+ * of sessions whose Goal is not running, and resolves new-Goal requests the restart left accepted.
  */
 export class WorkflowStartup extends Context.Service<
   WorkflowStartup,
-  { readonly repaired: number; readonly halted: number; readonly settled: number }
+  { readonly repaired: number; readonly halted: number; readonly resolved: number }
 >()("memory-agent/workflow/workflow-startup/WorkflowStartup") {
   static readonly layer = Layer.effect(
     WorkflowStartup,
@@ -32,19 +32,19 @@ export class WorkflowStartup extends Context.Service<
         discard: true,
         concurrency: 1,
       });
-      const settled = yield* workflows.settleAbandonedNewGoalRequests;
+      const resolved = yield* workflows.resolveAbandonedNewGoalRequests;
       yield* Effect.annotateCurrentSpan({
         repaired: repaired.length,
         halted: halted.length,
-        settled,
+        resolved,
       });
-      return WorkflowStartup.of({ repaired: repaired.length, halted: halted.length, settled });
+      return WorkflowStartup.of({ repaired: repaired.length, halted: halted.length, resolved });
     }).pipe(
       // A failed check leaves the sessions as an earlier version did; the app still starts.
       Effect.catchCause((cause) =>
         Effect.as(
           Effect.logError("Workflow startup check failed", cause),
-          WorkflowStartup.of({ repaired: 0, halted: 0, settled: 0 }),
+          WorkflowStartup.of({ repaired: 0, halted: 0, resolved: 0 }),
         ),
       ),
       Effect.withSpan("WorkflowStartup.check"),

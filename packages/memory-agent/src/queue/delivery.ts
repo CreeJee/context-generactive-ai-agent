@@ -29,7 +29,7 @@ const make = Effect.gen(function* () {
       (found) => found.filter((attachment) => attachment !== null),
     );
 
-  /** The queued message as the user turn the model receives. */
+  /** The queued message as the user message the model receives. */
   const toUserMessage = (message: QueuedMessage) =>
     Effect.map(imagesOf(message), (images) => ({
       id: message.id,
@@ -50,7 +50,7 @@ const make = Effect.gen(function* () {
       }),
     }));
 
-  /** Every delivered message is evidence, like any user turn, and kept without a pasted key. */
+  /** Every delivered message is evidence, like any user statement, and kept without a pasted key. */
   const record = (binding: DeliveryBinding, message: QueuedMessage) =>
     Effect.gen(function* () {
       const kept = yield* redactor.redactText(message.text);
@@ -69,7 +69,7 @@ const make = Effect.gen(function* () {
     messages.at(-1)?.role === "tool";
 
   /**
-   * Marks the waiting messages delivered, tells the page which, and gives them as user turns, in
+   * Marks the waiting messages delivered, tells the page which, and gives them as user messages, in
    * queue order. Nothing joins when the step is not `due`. Their nodes are written in the
    * background, after the nodes of the step the model just ended.
    */

@@ -344,7 +344,7 @@ export interface LinePage {
 }
 
 /** Characters of file content returned per read page. */
-export const readPageCharacters = 16_000;
+const readPageCharacters = 16_000;
 
 /**
  * One page of a text file by 1-based line numbers. Line endings are kept exactly, so CRLF files
@@ -358,11 +358,10 @@ function linePageBody(text: string, startLine: number, maxLines: number): LinePa
 }
 
 /** Lines with their endings kept, so joining them gives the text back. */
-export const splitLines = (text: string): readonly string[] =>
-  text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+const splitLines = (text: string): readonly string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 
 /** {@link linePage} over lines already split with {@link splitLines}. */
-export const linePageOf: {
+const linePageOf: {
   (
     startLine: number,
     maxLines: number,
