@@ -6,10 +6,10 @@ import { nodePlatformLayer } from "../src/runtime/node-platform.ts";
 import { runProcess } from "../src/runtime/run-process.ts";
 import {
   createSubscriptionOAuthClient,
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   OAuthKeychain,
   type SubscriptionOAuthClient,
-} from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
 import { NormalizedStreamEvent, providerProtocols } from "../src/oauth/protocol.ts";
 
 const textRequest = (model: string) =>
@@ -120,8 +120,8 @@ const program = Effect.gen(function* () {
   const cleanupFailed = yield* Ref.make(false);
   yield* validate(client).pipe(
     Effect.tapError((error) => {
-      const code = Schema.is(OAuthHarnessError)(error) ? error.code : "validation_failed";
-      const status = Schema.is(OAuthHarnessError)(error) ? error.status : null;
+      const code = Schema.is(SubscriptionOAuthError)(error) ? error.code : "validation_failed";
+      const status = Schema.is(SubscriptionOAuthError)(error) ? error.status : null;
       return Console.error(
         `ANTHROPIC_VALIDATION failed ${code}${status === null ? "" : ` status=${status}`}`,
       );

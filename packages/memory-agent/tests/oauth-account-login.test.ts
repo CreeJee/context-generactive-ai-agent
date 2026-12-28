@@ -27,13 +27,13 @@ import {
 import { providerProtocols, type OAuthProvider } from "../src/oauth/protocol.ts";
 import {
   createSubscriptionOAuthClient,
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   type CallbackLoginAttempt,
   type CallbackLoginRefused,
   type CredentialStore,
   type OAuthConnectionStatus,
   type StoredCredential,
-} from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
 import { withOAuthTestPlatform } from "./support/platform.ts";
 
 const credential = (suffix: string): StoredCredential => ({
@@ -78,11 +78,11 @@ const fixture = Effect.fn("oauthLoginTest.fixture")(function* () {
     { id: string; succeed: Effect.Effect<void>; fail: Effect.Effect<void> }
   >();
   const start = Effect.fnUntraced(function* (provider: OAuthProvider, id: string) {
-    const done = yield* Deferred.make<OAuthConnectionStatus, OAuthHarnessError>();
+    const done = yield* Deferred.make<OAuthConnectionStatus, SubscriptionOAuthError>();
     const succeed = Effect.flatMap(Clock.currentTimeMillis, (now) =>
       Deferred.succeed(done, { provider, connected: true, expiresAt: now + 60000 }),
     ).pipe(Effect.asVoid);
-    const fail = Effect.asVoid(Deferred.fail(done, OAuthHarnessError.fromCode("cancelled")));
+    const fail = Effect.asVoid(Deferred.fail(done, SubscriptionOAuthError.fromCode("cancelled")));
     MutableHashMap.set(attempts, provider, { id, succeed, fail });
     const attempt: CallbackLoginAttempt = {
       provider,

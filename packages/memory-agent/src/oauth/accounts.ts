@@ -23,14 +23,14 @@ import {
   OAuthKeychain,
   StoredCredentialSchema,
   type CredentialStore,
-  type OAuthHarnessError,
+  type SubscriptionOAuthError,
   type OAuthProfileIdRejected,
   type StoredCredential,
-} from "./validation-harness.ts";
+} from "./subscription-oauth.ts";
 
 export { OAuthProfile } from "./contracts.ts";
 
-type ProfileCredentialFailure = OAuthHarnessError | OAuthProfileIdRejected;
+type ProfileCredentialFailure = SubscriptionOAuthError | OAuthProfileIdRejected;
 
 export interface ProfileCredentialStore {
   readonly read: (

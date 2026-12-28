@@ -32,9 +32,9 @@ import {
   type OAuthProvider,
 } from "../oauth/protocol.ts";
 import {
-  OAuthHarnessFailure,
+  SubscriptionOAuthFailure,
   type SubscriptionClientFailure,
-} from "../oauth/validation-harness.ts";
+} from "../oauth/subscription-oauth.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type {
   ModelSelection,
@@ -87,7 +87,7 @@ export const SubscriptionStreamFailedReason = Schema.TaggedUnion({
   ResponseInterrupted: { codes: ResponseInterrupted.fields.codes },
   RequestOutcomeUnknown: {},
   /** The login could not be read or refreshed, so no request was sent with it. */
-  LoginUnusable: { code: OAuthHarnessFailure },
+  LoginUnusable: { code: SubscriptionOAuthFailure },
   InvalidReasoning: {},
   InvalidToolCall: {},
   InvalidBlockEnd: {},
@@ -334,7 +334,7 @@ const streamFailure = (
     // A login that is gone, rejected on refresh or unreadable is the user's to fix, not the
     // connection's: only a refresh the network cut stays a request whose outcome is unknown.
     Match.when(
-      { _tag: "OAuthHarnessError", code: (code) => code !== "transport_unavailable" },
+      { _tag: "SubscriptionOAuthError", code: (code) => code !== "transport_unavailable" },
       ({ code }) =>
         SubscriptionStreamFailed.make({
           provider,
@@ -357,7 +357,7 @@ const streamFailure = (
     Match.tag("ProviderStreamFailed", (failure) =>
       SubscriptionStreamFailed.make({ provider, reason: failure.reason }),
     ),
-    Match.tag("OAuthHarnessError", () =>
+    Match.tag("SubscriptionOAuthError", () =>
       SubscriptionStreamFailed.make({
         provider,
         reason: SubscriptionStreamFailedReason.cases.RequestOutcomeUnknown.make({}),

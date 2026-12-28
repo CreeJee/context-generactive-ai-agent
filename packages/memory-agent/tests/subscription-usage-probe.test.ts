@@ -11,7 +11,7 @@ import {
 import {
   createSubscriptionOAuthClient,
   type StoredCredential,
-} from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
 import { withOAuthTestPlatform } from "./support/platform.ts";
 
 const urlOf = (input: Parameters<typeof fetch>[0]) =>

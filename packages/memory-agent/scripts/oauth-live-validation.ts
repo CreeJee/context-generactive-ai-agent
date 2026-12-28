@@ -6,10 +6,10 @@ import { nodePlatformLayer } from "../src/runtime/node-platform.ts";
 import { runProcess } from "../src/runtime/run-process.ts";
 import {
   createSubscriptionOAuthClient,
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   OAuthKeychain,
   type SubscriptionOAuthClient,
-} from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
 import { NormalizedStreamEvent, providerProtocols } from "../src/oauth/protocol.ts";
 
 const textRequest = (model: string) =>
@@ -131,7 +131,7 @@ const program = Effect.gen(function* () {
   yield* validate(client).pipe(
     Effect.tapError((error) =>
       Console.error(
-        `OPENAI_VALIDATION failed ${Schema.is(OAuthHarnessError)(error) ? error.code : "validation_failed"}`,
+        `OPENAI_VALIDATION failed ${Schema.is(SubscriptionOAuthError)(error) ? error.code : "validation_failed"}`,
       ),
     ),
     // The validation credentials are removed on every exit, Ctrl+C included.

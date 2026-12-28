@@ -5,7 +5,7 @@ import {
   type StreamingOAuthClient,
 } from "../model/subscription.ts";
 import type { OAuthProfileRejected } from "../oauth/accounts.ts";
-import type { OAuthHarnessError } from "../oauth/validation-harness.ts";
+import type { SubscriptionOAuthError } from "../oauth/subscription-oauth.ts";
 import {
   ModelUnavailable,
   SubscriptionModelSelection,
@@ -34,7 +34,7 @@ const promptCacheFor: Readonly<
 /** A signed-in client, held until the run's scope closes. */
 type RunClient = Effect.Effect<
   StreamingOAuthClient,
-  OAuthHarnessError | OAuthProfileRejected,
+  SubscriptionOAuthError | OAuthProfileRejected,
   Scope.Scope
 >;
 

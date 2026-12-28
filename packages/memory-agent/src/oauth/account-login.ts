@@ -23,15 +23,15 @@ import {
   CallbackLoginRefused,
   CallbackRefusal,
   createSubscriptionOAuthClient,
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   OAuthKeychain,
   type CallbackLoginAttempt,
-} from "./validation-harness.ts";
+} from "./subscription-oauth.ts";
 
 type LoginStarter = (
   provider: OAuthProvider,
   id: string,
-) => Effect.Effect<CallbackLoginAttempt, OAuthHarnessError>;
+) => Effect.Effect<CallbackLoginAttempt, SubscriptionOAuthError>;
 interface Attempt {
   readonly id: string;
   readonly label: string;
@@ -124,11 +124,11 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
       Effect.flatMap((connection) =>
         Effect.gen(function* () {
           yield* Effect.when(
-            Effect.fail(OAuthHarnessError.fromCode("cancelled")),
+            Effect.fail(SubscriptionOAuthError.fromCode("cancelled")),
             Ref.get(attempt.cancelled),
           );
           yield* Effect.when(
-            Effect.fail(OAuthHarnessError.fromCode("not_connected")),
+            Effect.fail(SubscriptionOAuthError.fromCode("not_connected")),
             Effect.succeed(!connection.connected),
           );
           yield* store.publish(provider, attempt.id, attempt.label, accounts);
@@ -151,9 +151,9 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
             : // Best-effort removal of the unpublished slot; the login already failed.
               accounts.remove(provider, attempt.id).pipe(
                 Effect.catchTags({
-                  OAuthHarnessError: (error) =>
+                  SubscriptionOAuthError: (error) =>
                     Effect.logWarning("OAuth login slot cleanup failed", {
-                      error: "OAuthHarnessError",
+                      error: "SubscriptionOAuthError",
                       code: error.code,
                     }),
                   OAuthProfileIdRejected: () =>
@@ -210,7 +210,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
     };
     yield* SynchronizedRef.modifyEffect(entries, (current) =>
       Option.isSome(runningEntry(current, provider))
-        ? Effect.fail(OAuthHarnessError.fromCode("login_in_progress"))
+        ? Effect.fail(SubscriptionOAuthError.fromCode("login_in_progress"))
         : Effect.succeed([
             undefined,
             HashMap.set(
@@ -229,7 +229,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
       return yield* profiles(provider);
     }).pipe(
       // A login that cannot start leaves the provider's accounts as they were.
-      Effect.catchTag("OAuthHarnessError", () =>
+      Effect.catchTag("SubscriptionOAuthError", () =>
         SynchronizedRef.update(
           entries,
           HashMap.set<OAuthProvider, LoginEntry>(

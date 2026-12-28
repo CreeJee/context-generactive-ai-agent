@@ -20,7 +20,7 @@ import type { Project } from "../projects/projects.ts";
 import type { Session } from "../sessions/sessions.ts";
 import { SecretStore } from "../config/secrets.ts";
 import { Database } from "../db/database.ts";
-import { OAuthKeychain } from "../oauth/validation-harness.ts";
+import { OAuthKeychain } from "../oauth/subscription-oauth.ts";
 import { OpenAICompatibleSettings } from "../providers/openai-compatible.ts";
 import { fakeEmbedderLayer } from "../testing/fake-embedder.ts";
 import { inMemoryVectorIndexLayer } from "../testing/in-memory-vector-index.ts";

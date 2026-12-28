@@ -11,7 +11,7 @@ import { GlobalConfig } from "../src/config/global-config.ts";
 import { StorageRoot } from "../src/config/storage-root.ts";
 import { Database } from "../src/db/database.ts";
 import { OAuthProfiles } from "../src/oauth/accounts.ts";
-import { OAuthKeychain } from "../src/oauth/validation-harness.ts";
+import { OAuthKeychain } from "../src/oauth/subscription-oauth.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
 import { SubscriptionProviderRegistry } from "../src/providers/subscriptions.ts";
 import { withOAuthTestPlatform, withTestPlatform } from "./support/platform.ts";

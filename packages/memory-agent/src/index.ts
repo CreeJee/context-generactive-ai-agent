@@ -50,9 +50,9 @@ export {
 } from "./oauth/account-login.ts";
 export {
   CallbackLoginRefused,
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   OAuthKeychain,
-} from "./oauth/validation-harness.ts";
+} from "./oauth/subscription-oauth.ts";
 export { logDefect, logFailure } from "./runtime/logged-failures.ts";
 export { failedSpansLayer, workerFailedSpansLayer } from "./runtime/failed-spans.ts";
 export { ReportDiagnoser, ReportDiagnosisError } from "./report/diagnosis.ts";

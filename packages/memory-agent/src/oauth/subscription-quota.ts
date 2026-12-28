@@ -26,7 +26,7 @@ import {
   openAiSubscriptionUsage,
   type SubscriptionUsageRateLimited,
 } from "./subscription-usage-probe.ts";
-import { invalidatesStoredCredential, type OAuthHarnessError } from "./validation-harness.ts";
+import { invalidatesStoredCredential, type SubscriptionOAuthError } from "./subscription-oauth.ts";
 
 export {
   SubscriptionAccountQuota,
@@ -58,7 +58,7 @@ export class SubscriptionUsage extends Context.Service<
       accountId: string,
     ) => Effect.Effect<
       readonly SubscriptionQuotaWindow[],
-      OAuthHarnessError | SubscriptionUsageRateLimited
+      SubscriptionOAuthError | SubscriptionUsageRateLimited
     >;
   }
 >()("memory-agent/oauth/subscription-quota/SubscriptionUsage") {
@@ -124,7 +124,7 @@ export class SubscriptionQuota extends Context.Service<
           Effect.map((windows) =>
             windows.length > 0 ? Result.succeed(windows) : Result.fail("lookup_failed" as const),
           ),
-          Effect.catchTag("OAuthHarnessError", (error) => {
+          Effect.catchTag("SubscriptionOAuthError", (error) => {
             // A signed-out account, or one whose refresh token the provider just rejected.
             const signedOut = error.code === "not_connected" || invalidatesStoredCredential(error);
             const reason: SubscriptionQuotaUnavailableReason = signedOut
@@ -132,7 +132,7 @@ export class SubscriptionQuota extends Context.Service<
               : "lookup_failed";
             return Effect.when(
               Effect.logWarning("subscription usage lookup failed").pipe(
-                Effect.annotateLogs({ error: "OAuthHarnessError", code: error.code }),
+                Effect.annotateLogs({ error: "SubscriptionOAuthError", code: error.code }),
               ),
               Effect.succeed(!signedOut),
             ).pipe(Effect.as(Result.fail(reason)));

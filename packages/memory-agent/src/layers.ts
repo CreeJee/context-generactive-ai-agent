@@ -106,7 +106,7 @@ import { SubscriptionProviderRegistry } from "./providers/subscriptions.ts";
 import { SubscriptionAccountClients } from "./oauth/account-bound.ts";
 import { OAuthProfiles } from "./oauth/accounts.ts";
 import { OAuthAccountLogins } from "./oauth/account-login.ts";
-import { OAuthKeychain } from "./oauth/validation-harness.ts";
+import { OAuthKeychain } from "./oauth/subscription-oauth.ts";
 import { ImageGenerationSettings } from "./config/image-generation-settings.ts";
 import { ImageGeneration } from "./providers/image-generation.ts";
 import { QueueDelivery } from "./queue/delivery.ts";

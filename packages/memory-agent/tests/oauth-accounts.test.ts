@@ -20,12 +20,12 @@ import {
 } from "../src/oauth/accounts.ts";
 import type { OAuthProvider } from "../src/oauth/protocol.ts";
 import {
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   OAuthKeychain,
   type CredentialStore,
   type CredentialStoreStage,
   type StoredCredential,
-} from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
 import { withTestPlatform } from "./support/platform.ts";
 
 /** The rejection code, or the keychain failure's code and stage when the vault failed. */
@@ -33,7 +33,7 @@ const failureText = (error: OAuthProfileRejected | OAuthProfileStoreFailed) =>
   Match.valueTags(error, {
     OAuthProfileRejected: (rejected) => rejected.reason,
     OAuthProfileStoreFailed: (failed) =>
-      Schema.is(OAuthHarnessError)(failed.cause)
+      Schema.is(SubscriptionOAuthError)(failed.cause)
         ? `${failed.cause.code}:${failed.cause.credentialStage}`
         : String(failed.cause),
   });
@@ -46,7 +46,7 @@ const rejects = Effect.fn("oauthAccounts.rejects")(function* <A>(
 /** The vault refused the operation at `stage`. */
 const unavailable = (stage: CredentialStoreStage) =>
   Effect.fail(
-    OAuthHarnessError.fromCode("credential_store_unavailable", null, {
+    SubscriptionOAuthError.fromCode("credential_store_unavailable", null, {
       provider: "openai",
       operation: "credential_store",
       credentialStage: stage,

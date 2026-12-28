@@ -21,12 +21,12 @@ import { Database } from "../src/db/database.ts";
 import { createAccountBoundSubscriptionClients } from "../src/oauth/account-bound.ts";
 import { OAuthProfiles, type ProfileCredentialStore } from "../src/oauth/accounts.ts";
 import {
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   type CredentialStore,
   type OAuthConnectionStatus,
   type StoredCredential,
-} from "../src/oauth/validation-harness.ts";
-import type { SubscriptionOAuthClient } from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
+import type { SubscriptionOAuthClient } from "../src/oauth/subscription-oauth.ts";
 import { providerProtocols, type OAuthProvider } from "../src/oauth/protocol.ts";
 import { createSubscriptionProvider } from "../src/providers/subscription-provider.ts";
 import { createSubscriptionRuntime } from "../src/providers/subscription-runtime.ts";
@@ -252,12 +252,15 @@ describe("account-bound subscription provider", () => {
                   Effect.gen(function* () {
                     const completion = yield* Deferred.make<
                       OAuthConnectionStatus,
-                      OAuthHarnessError
+                      SubscriptionOAuthError
                     >();
                     MutableRef.set(
                       finish,
                       intent === "reject"
-                        ? Deferred.fail(completion, OAuthHarnessError.fromCode("provider_rejected"))
+                        ? Deferred.fail(
+                            completion,
+                            SubscriptionOAuthError.fromCode("provider_rejected"),
+                          )
                         : Deferred.succeed(completion, connection("openai", true)),
                     );
                     return {
@@ -304,7 +307,7 @@ describe("account-bound subscription provider", () => {
                 Effect.succeed({
                   provider: "openai" as const,
                   authorizationUrl: "https://example.com/login",
-                  completed: Effect.fail(OAuthHarnessError.fromCode("provider_rejected")),
+                  completed: Effect.fail(SubscriptionOAuthError.fromCode("provider_rejected")),
                   cancel: Effect.void,
                   receiveCallback: () => Effect.die("unexpected pasted callback"),
                 }),
@@ -313,7 +316,8 @@ describe("account-bound subscription provider", () => {
         accounts: {
           read: () => Effect.succeed(null),
           write: () => Effect.void,
-          remove: () => Effect.fail(OAuthHarnessError.fromCode("credential_store_unavailable")),
+          remove: () =>
+            Effect.fail(SubscriptionOAuthError.fromCode("credential_store_unavailable")),
         },
       });
       const attempt = yield* bound.client.startLogin;

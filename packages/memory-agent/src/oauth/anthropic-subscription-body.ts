@@ -1,11 +1,10 @@
-import { Function as EffectFunction } from "effect";
 import { Option, Schema } from "effect";
 import { claudeCodeVersion } from "./protocol.ts";
 
 // Anthropic rejects a subscription request without this block (429), and strips it before the model reads it.
 const CLAUDE_CODE_BILLING = `x-anthropic-billing-header: cc_version=${claudeCodeVersion}; cc_entrypoint=sdk-cli;`;
 
-const AnthropicValidationRequestSchema = Schema.Struct({
+const AnthropicRequest = Schema.Struct({
   model: Schema.optional(Schema.String),
   max_tokens: Schema.optional(Schema.Finite),
   stream: Schema.optional(Schema.Boolean),
@@ -27,11 +26,16 @@ const AnthropicValidationRequestSchema = Schema.Struct({
 
 const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
 
-const decodeRequest = Schema.decodeUnknownOption(
-  Schema.fromJsonString(AnthropicValidationRequestSchema),
-);
+const decodeRequest = Schema.decodeUnknownOption(Schema.fromJsonString(AnthropicRequest));
 
-const prepareAnthropicValidationBodyBody = (serializedBody: string, sessionId: string) => {
+/** A model request as Anthropic takes it from a subscription, and the betas it needs. */
+export const prepareAnthropicSubscriptionBody = ({
+  serializedBody,
+  sessionId,
+}: {
+  readonly serializedBody: string;
+  readonly sessionId: string;
+}) => {
   const decoded = Option.getOrThrowWith(
     decodeRequest(serializedBody),
     () => new Error("invalid_anthropic_request"),
@@ -59,11 +63,3 @@ const prepareAnthropicValidationBodyBody = (serializedBody: string, sessionId: s
     betas: decoded.thinking?.block_binding === undefined ? [] : [THINKING_BINDING_BETA],
   };
 };
-export const prepareAnthropicValidationBody: {
-  (
-    sessionId: string,
-  ): (serializedBody: string) => ReturnType<typeof prepareAnthropicValidationBodyBody>;
-} & typeof prepareAnthropicValidationBodyBody = EffectFunction.dual(
-  2,
-  prepareAnthropicValidationBodyBody,
-);

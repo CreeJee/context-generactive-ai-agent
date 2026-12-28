@@ -22,13 +22,13 @@ import {
 import { providerProtocols, type OAuthProvider } from "./protocol.ts";
 import {
   createSubscriptionOAuthClient,
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   OAuthKeychain,
   type CredentialStore,
   type LoginAttempt,
   type OAuthConnectionStatus,
   type SubscriptionOAuthClient,
-} from "./validation-harness.ts";
+} from "./subscription-oauth.ts";
 
 const cleanupFailed = (annotations: Readonly<Record<string, string>>) =>
   Effect.logWarning("OAuth login cleanup failed", annotations);
@@ -37,7 +37,7 @@ const legacyKey = "__legacy__";
 
 /** What adding an account fails with once the browser login itself has succeeded. */
 export type AccountLoginFailure =
-  | OAuthHarnessError
+  | SubscriptionOAuthError
   | OAuthProfileRejected
   | OAuthProfileStoreFailed;
 
@@ -102,7 +102,7 @@ export const createAccountBoundSubscriptionClients = Effect.fnUntraced(function*
     );
   const current = Effect.flatMap(selection, ({ id, legacyAllowed }) =>
     id === null && !legacyAllowed
-      ? Effect.fail(OAuthHarnessError.fromCode("not_connected"))
+      ? Effect.fail(SubscriptionOAuthError.fromCode("not_connected"))
       : clientFor(id),
   );
   const signedOut: OAuthConnectionStatus = { provider, connected: false, expiresAt: null };
@@ -120,11 +120,11 @@ export const createAccountBoundSubscriptionClients = Effect.fnUntraced(function*
         Effect.flatMap((connection) =>
           Effect.gen(function* () {
             yield* Effect.when(
-              Effect.fail(OAuthHarnessError.fromCode("cancelled")),
+              Effect.fail(SubscriptionOAuthError.fromCode("cancelled")),
               Ref.get(cancelled),
             );
             yield* Effect.when(
-              Effect.fail(OAuthHarnessError.fromCode("not_connected")),
+              Effect.fail(SubscriptionOAuthError.fromCode("not_connected")),
               Effect.succeed(!connection.connected),
             );
             yield* profiles.publish(
@@ -152,7 +152,8 @@ export const createAccountBoundSubscriptionClients = Effect.fnUntraced(function*
             // Cleanup only: the login's own failure stands, so this one is logged by tag.
             Effect.catchTags({
               OAuthProfileStoreFailed: () => cleanupFailed({ error: "OAuthProfileStoreFailed" }),
-              OAuthHarnessError: ({ code }) => cleanupFailed({ error: "OAuthHarnessError", code }),
+              SubscriptionOAuthError: ({ code }) =>
+                cleanupFailed({ error: "SubscriptionOAuthError", code }),
               OAuthProfileIdRejected: () => cleanupFailed({ error: "OAuthProfileIdRejected" }),
             }),
           ),
@@ -182,7 +183,7 @@ export const createAccountBoundSubscriptionClients = Effect.fnUntraced(function*
                 Effect.tap(() => forget(legacyKey)),
               ),
             )
-          : Effect.fail(OAuthHarnessError.fromCode("not_connected")),
+          : Effect.fail(SubscriptionOAuthError.fromCode("not_connected")),
     });
     return yield* Option.match(Option.fromNullishOr((yield* selection).id), {
       onSome: (next) => Effect.flatMap(clientFor(next), (client) => client.status),
@@ -193,12 +194,12 @@ export const createAccountBoundSubscriptionClients = Effect.fnUntraced(function*
   // A run calls this once at adapter creation. Later global selection changes cannot move it.
   const forRun: Effect.Effect<
     SubscriptionOAuthClient,
-    OAuthHarnessError | OAuthProfileRejected,
+    SubscriptionOAuthError | OAuthProfileRejected,
     Scope.Scope
   > = Effect.gen(function* () {
     const { id, legacyAllowed } = yield* selection;
     yield* Effect.when(
-      Effect.fail(OAuthHarnessError.fromCode("not_connected")),
+      Effect.fail(SubscriptionOAuthError.fromCode("not_connected")),
       Effect.succeed(id === null && !legacyAllowed),
     );
     yield* profiles.acquireRun(provider, id ?? legacyKey);

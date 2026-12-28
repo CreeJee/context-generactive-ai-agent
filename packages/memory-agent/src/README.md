@@ -18,7 +18,7 @@
 - `ChatState`, `StoredMessage`(type) — chat-state, chat-store 스키마
 - `ProjectImprovement`, `ImprovementItem` / `ImprovementReport` / `ImprovementScan`(type) — improve 디렉터리에서 다시 내보낸다
 - `OpenAICompatibleSettings` / `OpenAICompatibleFailed` / `makeOpenAICompatibleSettings` 등과 `OpenAICompatibleConfiguration` / `OpenAICompatibleStatus` / `CompatibleAccountsView` / `CompatibleAccountStatus` / `CompatibleConnectionInput` / `CompatibleModelInput` — OpenAI 호환 provider 설정과 그 스키마다
-- `OAuthProfiles` / `OAuthProfileRejected` / `OAuthProfileStoreFailed` / `createProfileCredentialStore`, `OAuthAccountLogins` / `createOAuthAccountLoginManager` / `AccountLoginState`, `OAuthHarnessError` / `OAuthKeychain`, `SubscriptionQuota` / `SubscriptionUsage` / `SubscriptionQuotaReport` 등 — oauth 디렉터리에서 다시 내보낸다
+- `OAuthProfiles` / `OAuthProfileRejected` / `OAuthProfileStoreFailed` / `createProfileCredentialStore`, `OAuthAccountLogins` / `createOAuthAccountLoginManager` / `AccountLoginState`, `SubscriptionOAuthError` / `OAuthKeychain`, `SubscriptionQuota` / `SubscriptionUsage` / `SubscriptionQuotaReport` 등 — oauth 디렉터리에서 다시 내보낸다
 - `ReportDiagnoser` / `ReportDiagnosisError`, `ReportDelivery` / `ReportDeliveryError` / `maxEvidenceBytes` / `maxReportBytes`, `bundleLimits` / `collectReportBundle` / `ReportBundle`, delivery·diagnosis 계약 스키마 — report 디렉터리에서 다시 내보낸다
 - `logDefect` / `logFailure` — `runtime/logged-failures.ts`에서 다시 내보낸다
 - `StorageRoot` / `defaultStorageRoot`, `GlobalConfig` / `GlobalConfigFailed` / `Settings` / `SummaryStartPercent` / `EmbeddingChoice` / `GpuCheck` / `CrossProviderMediaConsentSettings`, `ImageGenerationSettings`, `SecretStore` / `SecretStoreFailed` / `keychainService` — config 디렉터리에서 다시 내보낸다

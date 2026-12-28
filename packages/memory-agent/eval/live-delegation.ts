@@ -31,7 +31,7 @@ import {
 import { SubscriptionProviderRegistry } from "../src/providers/subscriptions.ts";
 import { storedOAuthProfiles } from "./stored-profiles.ts";
 import { providerProtocols } from "../src/oauth/protocol.ts";
-import { createSubscriptionOAuthClient, OAuthKeychain } from "../src/oauth/validation-harness.ts";
+import { createSubscriptionOAuthClient, OAuthKeychain } from "../src/oauth/subscription-oauth.ts";
 import { createSubscriptionProvider } from "../src/providers/subscription-provider.ts";
 import { createSubscriptionRuntime } from "../src/providers/subscription-runtime.ts";
 import { Sessions } from "../src/sessions/sessions.ts";

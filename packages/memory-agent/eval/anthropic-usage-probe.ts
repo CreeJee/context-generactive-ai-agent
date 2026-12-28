@@ -3,7 +3,7 @@ import { storedOAuthProfiles } from "./stored-profiles.ts";
 import { nodePlatformLayer } from "../src/runtime/node-platform.ts";
 import { anthropicSubscriptionUsageProbe } from "../src/oauth/subscription-usage-probe.ts";
 import { providerProtocols } from "../src/oauth/protocol.ts";
-import { createSubscriptionOAuthClient, OAuthKeychain } from "../src/oauth/validation-harness.ts";
+import { createSubscriptionOAuthClient, OAuthKeychain } from "../src/oauth/subscription-oauth.ts";
 
 // V1 evidence probe (docs/subscription-quota-research.md). Opens the user's app DB read-only, picks
 // the single stored Anthropic profile and sends exactly one usage request through app code. Prints
@@ -39,7 +39,7 @@ const program = Effect.gen(function* () {
   });
   const probe = yield* anthropicSubscriptionUsageProbe({ client }).pipe(
     Effect.map((result) => ({ outcome: "response", ...result })),
-    Effect.catchTag("OAuthHarnessError", (error) =>
+    Effect.catchTag("SubscriptionOAuthError", (error) =>
       Effect.succeed({
         outcome: "error",
         code: error.code,

@@ -6,10 +6,10 @@ import { nodePlatformLayer } from "../src/runtime/node-platform.ts";
 import { runProcess } from "../src/runtime/run-process.ts";
 import {
   createSubscriptionOAuthClient,
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   type CredentialStore,
   type StoredCredential,
-} from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
 import { providerProtocols } from "../src/oauth/protocol.ts";
 
 const program = Effect.gen(function* () {
@@ -47,7 +47,7 @@ const program = Effect.gen(function* () {
   Effect.scoped,
   Effect.tapError((error) =>
     Console.error(
-      Schema.is(OAuthHarnessError)(error)
+      Schema.is(SubscriptionOAuthError)(error)
         ? `OPENAI_LOGIN_CHECK failed code=${error.code} operation=${error.operation ?? "none"} status=${error.status ?? "none"}`
         : `OPENAI_LOGIN_CHECK failed ${error.message}`,
     ),

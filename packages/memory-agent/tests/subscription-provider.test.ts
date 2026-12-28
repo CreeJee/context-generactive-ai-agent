@@ -5,10 +5,10 @@ import { describe, expect, test } from "vite-plus/test";
 import type { Settings } from "../src/config/global-config.ts";
 import type { JsonValue } from "../src/json.ts";
 import {
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   type LoginAttempt,
   type OAuthConnectionStatus,
-} from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
 import { providerProtocols } from "../src/oauth/protocol.ts";
 import { AuthConnectionState, ModelUnavailable } from "../src/providers/contracts.ts";
 import {
@@ -99,12 +99,12 @@ const gatedCatalog = Effect.fn("subscriptionProviderTest.gatedCatalog")(function
     client: {
       ...fake.client,
       modelCatalog: Effect.gen(function* () {
-        const completion = yield* Deferred.make<ReadonlyArray<JsonValue>, OAuthHarnessError>();
+        const completion = yield* Deferred.make<ReadonlyArray<JsonValue>, SubscriptionOAuthError>();
         const gate = {
           release: (pages: ReadonlyArray<JsonValue>) => Deferred.succeed(completion, pages),
           reject: Deferred.fail(
             completion,
-            OAuthHarnessError.fromCode("transport_unavailable", null),
+            SubscriptionOAuthError.fromCode("transport_unavailable", null),
           ),
           interrupted: false,
         };
@@ -403,7 +403,7 @@ describe("subscription provider product services", () => {
 
   effectTest.live("reports safe login diagnostics and does not surface raw provider text", () =>
     Effect.gen(function* () {
-      const completion = yield* Deferred.make<OAuthConnectionStatus, OAuthHarnessError>();
+      const completion = yield* Deferred.make<OAuthConnectionStatus, SubscriptionOAuthError>();
       const signedOut = Effect.succeed({
         provider: "openai" as const,
         connected: false,
@@ -428,7 +428,7 @@ describe("subscription provider product services", () => {
       expect(AuthConnectionState.$is("pending")(yield* provider.auth.connect)).toBe(true);
       yield* Deferred.fail(
         completion,
-        OAuthHarnessError.fromCode("provider_rejected", 403, {
+        SubscriptionOAuthError.fromCode("provider_rejected", 403, {
           provider: "openai",
           operation: "token_exchange",
           providerCode: "access_denied",
@@ -451,13 +451,13 @@ describe("subscription provider product services", () => {
 
   effectTest.live("shows a safe credential-store stage even when status reads also fail", () =>
     Effect.gen(function* () {
-      const login = yield* Deferred.make<OAuthConnectionStatus, OAuthHarnessError>();
+      const login = yield* Deferred.make<OAuthConnectionStatus, SubscriptionOAuthError>();
       const provider = yield* createSubscriptionProvider({
         protocol: providerProtocols.openai,
         config: settingsStore(),
         client: {
           status: Effect.fail(
-            OAuthHarnessError.fromCode("credential_store_unavailable", null, {
+            SubscriptionOAuthError.fromCode("credential_store_unavailable", null, {
               provider: "openai",
               operation: "credential_store",
               credentialStage: "read",
@@ -479,7 +479,7 @@ describe("subscription provider product services", () => {
       expect(AuthConnectionState.$is("pending")(yield* provider.auth.connect)).toBe(true);
       yield* Deferred.fail(
         login,
-        OAuthHarnessError.fromCode("credential_store_unavailable", null, {
+        SubscriptionOAuthError.fromCode("credential_store_unavailable", null, {
           provider: "openai",
           operation: "credential_store",
           credentialStage: "write",

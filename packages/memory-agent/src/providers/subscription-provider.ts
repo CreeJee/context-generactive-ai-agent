@@ -22,7 +22,7 @@ import type { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type { OAuthProfileRejected, OAuthProfileStoreFailed } from "../oauth/accounts.ts";
 import {
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   type LoginAttempt,
   type OAuthConnectionStatus,
 } from "../oauth/subscription-oauth.ts";
@@ -37,8 +37,8 @@ import {
   type ProviderModel,
 } from "./contracts.ts";
 
-/** What a subscription's account operations fail with; only an `OAuthHarnessError` is told apart. */
-type ProductClientFailure = OAuthHarnessError | OAuthProfileRejected | OAuthProfileStoreFailed;
+/** What a subscription's account operations fail with; only a `SubscriptionOAuthError` is told apart. */
+type ProductClientFailure = SubscriptionOAuthError | OAuthProfileRejected | OAuthProfileStoreFailed;
 
 /** The account operations the product reaches a subscription through. */
 interface ProductOAuthClient {
@@ -246,11 +246,11 @@ const loginFailureMessages = {
   not_connected: msg`공급자에 연결되어 있지 않습니다.`,
   provider_rejected: msg`공급자가 로그인 요청을 거절했습니다.`,
   transport_unavailable: msg`로그인 서버나 공급자에 연결하지 못했습니다.`,
-} satisfies Record<OAuthHarnessError["code"], MessageDescriptor>;
+} satisfies Record<SubscriptionOAuthError["code"], MessageDescriptor>;
 /** A login that ended without a known cause. */
 const loginIncomplete = msg`로그인을 끝내지 못했습니다. 다시 로그인해 주십시오.`;
 
-const isHarnessError = Schema.is(OAuthHarnessError);
+const isSubscriptionOAuthError = Schema.is(SubscriptionOAuthError);
 
 const anthropicInstalledCatalog = [
   {
@@ -301,9 +301,9 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
     Option.none<Data.TaggedEnum.Value<AuthConnectionState, "error">>(),
   );
   const failureState = (
-    harnessError: Option.Option<OAuthHarnessError>,
+    oauthError: Option.Option<SubscriptionOAuthError>,
   ): Data.TaggedEnum.Value<AuthConnectionState, "error"> =>
-    Option.match(harnessError, {
+    Option.match(oauthError, {
       onNone: () => AuthConnectionState.error({ provider, message: i18n._(loginIncomplete) }),
       onSome: (error) =>
         AuthConnectionState.error({
@@ -345,8 +345,8 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
         client.status.pipe(
           Effect.map(connectionState),
           Effect.catchIf(
-            (failure): failure is OAuthHarnessError =>
-              isHarnessError(failure) && failure.code === "credential_store_unavailable",
+            (failure): failure is SubscriptionOAuthError =>
+              isSubscriptionOAuthError(failure) && failure.code === "credential_store_unavailable",
             (failure) => failure.pipe(Option.some, failureState, Effect.succeed),
           ),
         ),
@@ -372,7 +372,7 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
               failureState(
                 Option.liftPredicate(
                   Exit.isFailure(exit) ? Cause.squash(exit.cause) : null,
-                  isHarnessError,
+                  isSubscriptionOAuthError,
                 ),
               ),
             ),
@@ -385,7 +385,7 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
     return yield* client.startLogin.pipe(
       Effect.matchEffect({
         onFailure: (failure) => {
-          const failed = failureState(Option.liftPredicate(failure, isHarnessError));
+          const failed = failureState(Option.liftPredicate(failure, isSubscriptionOAuthError));
           return Effect.as(Ref.set(loginError, Option.some(failed)), failed);
         },
         onSuccess: (attempt) =>

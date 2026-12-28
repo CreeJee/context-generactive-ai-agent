@@ -5,7 +5,7 @@ import { expect } from "vite-plus/test";
 import {
   createKeychainCredentialStore,
   createSubscriptionOAuthClient,
-} from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
 import { providerProtocols } from "../src/oauth/protocol.ts";
 import {
   createChunkedPasswordEntry,

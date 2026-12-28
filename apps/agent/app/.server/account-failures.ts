@@ -1,5 +1,9 @@
 import { Effect, Match } from "effect";
-import type { CallbackLoginRefused, OAuthHarnessError, OAuthProfileRejected } from "memory-agent";
+import type {
+  CallbackLoginRefused,
+  SubscriptionOAuthError,
+  OAuthProfileRejected,
+} from "memory-agent";
 
 /**
  * The refusal for each expected failure of a subscription account change, by tag; handlers pass
@@ -9,7 +13,7 @@ import type { CallbackLoginRefused, OAuthHarnessError, OAuthProfileRejected } fr
 export const accountRefusal = {
   OAuthProfileRejected: ({ reason }: OAuthProfileRejected) => Effect.fail({ error: reason }),
   OAuthProfileStoreFailed: () => Effect.fail({ error: "account_store_unavailable" } as const),
-  OAuthHarnessError: ({ code }: OAuthHarnessError) =>
+  SubscriptionOAuthError: ({ code }: SubscriptionOAuthError) =>
     Effect.fail({
       error: code === "login_in_progress" ? code : "account_login_failed",
     } as const),

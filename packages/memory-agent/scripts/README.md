@@ -2,14 +2,14 @@
 
 ## Overview
 
-`packages/memory-agent/scripts`는 구독형 OAuth 공급자(OpenAI, Anthropic)를 실제 계정으로 한 번씩 검증하는 수동 실행용 Effect CLI 스크립트 모음이다. 각 스크립트는 `packages/memory-agent/src/oauth/validation-harness.ts`의 `createSubscriptionOAuthClient`와 `packages/memory-agent/src/oauth/protocol.ts`의 `providerProtocols`를 사용한다. 브라우저 로그인, refresh, 스트리밍 텍스트, tool call을 차례로 확인하고, 단계마다 `OPENAI_VALIDATION ...`, `ANTHROPIC_VALIDATION ...`, `OPENAI_LOGIN_CHECK ...` 형식의 상태 줄을 출력한다. 결과는 종료 코드로 알린다. `packages/memory-agent/package.json`과 `vite.config.ts`에는 이 파일들을 실행하는 script가 등록되어 있지 않으므로, 직접 실행하는 진단 도구다.
+`packages/memory-agent/scripts`는 구독형 OAuth 공급자(OpenAI, Anthropic)를 실제 계정으로 한 번씩 검증하는 수동 실행용 Effect CLI 스크립트 모음이다. 각 스크립트는 `packages/memory-agent/src/oauth/subscription-oauth.ts`의 `createSubscriptionOAuthClient`와 `packages/memory-agent/src/oauth/protocol.ts`의 `providerProtocols`를 사용한다. 브라우저 로그인, refresh, 스트리밍 텍스트, tool call을 차례로 확인하고, 단계마다 `OPENAI_VALIDATION ...`, `ANTHROPIC_VALIDATION ...`, `OPENAI_LOGIN_CHECK ...` 형식의 상태 줄을 출력한다. 결과는 종료 코드로 알린다. `packages/memory-agent/package.json`과 `vite.config.ts`에는 이 파일들을 실행하는 script가 등록되어 있지 않으므로, 직접 실행하는 진단 도구다.
 
 ## Interface
 
 - `OAuthCheckReason` — `Schema.TaggedUnion`으로, 일회성 OAuth 점검의 실패 이유를 담는다(`browser_open_failed`, `login_not_connected`, `refresh_not_connected`, `stream_text_missing`, `tool_call_missing`, `cleanup_failed`). 공급자 응답 내용은 담지 않는다. (`oauth-check-failure.ts`)
 - `OAuthCheckFailed` — `Schema.TaggedError("OAuthCheckFailed")`이며 `reason: OAuthCheckReason` 필드를 가진다. `message` getter는 reason 태그 이름만 돌려준다. (`oauth-check-failure.ts`)
 - `scripts/oauth-live-validation.ts` — CLI 진입점이다. `providerProtocols.openai`로 앱 keychain(`OAuthKeychain`)을 써서 로그인, refresh, 스트리밍 텍스트, `echo_probe` tool call을 검증한 뒤 자격 증명을 지운다. 모델은 `CONTEXT_AGENT_OPENAI_VALIDATION_MODEL` 환경 변수로 정하며 기본값은 `gpt-5.6-sol`이다. 요청 본문은 Responses API 형식이다(`instructions`, `input`, `store: false`).
-- `scripts/anthropic-oauth-live-validation.ts` — CLI 진입점이다. `providerProtocols.anthropic`으로 같은 4단계를 검증한다. 모델은 `CONTEXT_AGENT_ANTHROPIC_VALIDATION_MODEL` 환경 변수로 정하며 기본값은 `claude-sonnet-4-6`이다. 요청 본문은 Messages API 형식이다(`system`, `messages`, `tool_choice: {type: "tool"}`). 실패하면 `OAuthHarnessError`의 `status`도 출력한다.
+- `scripts/anthropic-oauth-live-validation.ts` — CLI 진입점이다. `providerProtocols.anthropic`으로 같은 4단계를 검증한다. 모델은 `CONTEXT_AGENT_ANTHROPIC_VALIDATION_MODEL` 환경 변수로 정하며 기본값은 `claude-sonnet-4-6`이다. 요청 본문은 Messages API 형식이다(`system`, `messages`, `tool_choice: {type: "tool"}`). 실패하면 `SubscriptionOAuthError`의 `status`도 출력한다.
 - `scripts/openai-login-check.ts` — CLI 진입점이다. OpenAI 브라우저 로그인만 진단한다. keychain 대신 `Ref` 기반 메모리 `CredentialStore`를 쓰며, 실패하면 `code`/`operation`/`status`를 출력한다.
 
 ## Invariants

@@ -18,7 +18,7 @@ import { memoryAgentLayer } from "../src/layers.ts";
 import { readStructuredEvidence } from "../src/memory/evidence.ts";
 import { storedOAuthProfiles } from "./stored-profiles.ts";
 import { NormalizedStreamEvent, providerProtocols } from "../src/oauth/protocol.ts";
-import { createSubscriptionOAuthClient, OAuthKeychain } from "../src/oauth/validation-harness.ts";
+import { createSubscriptionOAuthClient, OAuthKeychain } from "../src/oauth/subscription-oauth.ts";
 import { ModelSelection } from "../src/providers/contracts.ts";
 import { toPrompt } from "../src/model/prompt.ts";
 import { subscriptionBody } from "../src/model/subscription.ts";

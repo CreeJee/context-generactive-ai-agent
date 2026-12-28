@@ -4,7 +4,7 @@
 
 `packages/memory-agent/src/oauth`는 OpenAI(ChatGPT/Codex)와 Anthropic(Claude) 구독 계정의 OAuth 연결을 맡는다. PKCE 로그인, OS keychain에 둔 토큰, SQLite `oauth_profiles`에 둔 다중 계정 프로필, 계정별 클라이언트 선택이 여기에 있다. 두 프로바이더의 SSE 모델 스트림을 공통 `NormalizedStreamEvent`로 바꾸는 프로토콜 정의, 구독 사용량·쿼터 조회, Windows 시스템 프록시를 거치는 토큰 요청도 이 디렉터리에 있다.
 
-memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogins` 서비스와 `createAccountBoundSubscriptionClients`로 실행마다 고정된 계정의 클라이언트를 얻는다. `subscription-oauth.ts`는 `validation-harness.ts`의 클라이언트와 키체인 API를 다시 내보내는 진입점이다.
+memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogins` 서비스와 `createAccountBoundSubscriptionClients`로 실행마다 고정된 계정의 클라이언트를 얻는다. 프로바이더 하나의 로그인 클라이언트와 키체인은 `subscription-oauth.ts`에 있다.
 
 ## Interface
 
@@ -16,9 +16,9 @@ memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogi
 - `ProviderStreamFailed` / `ProviderStreamFailedReason` (`RequestNotSent`, `ProviderStatusRejected`, `ResponseInterrupted{codes}`, `RequestOutcomeUnknown`) — 모델 스트림 실패와 그 이유의 TaggedUnion. `codes`는 끊긴 본문 읽기의 transport 코드(`UND_ERR_SOCKET` 등)
 - `ProviderFeatureRejectedError`, `ReasoningSummaryProtocolFailed`(+`ReasoningSummaryProtocolFailedReason`) — Anthropic이 요청 본문의 기능(`prompt-cache`, `deferred-tools`, `tool-schemas`)을 거부한 오류, reasoning summary 프로토콜 위반 오류
 - `ToolArguments` — `Schema.Record(String, JsonValue)` 도구 인자 스키마. `JsonValue`도 다시 내보낸다
-- `createSubscriptionOAuthClient` / `SubscriptionOAuthClient` / `SubscriptionOAuthClientOptions` — 프로바이더 하나의 로그인·상태·모델 카탈로그·연결 해제를 맡는 클라이언트. 구현은 `validation-harness.ts`에 있고 `subscription-oauth.ts`가 다시 내보낸다
+- `createSubscriptionOAuthClient` / `SubscriptionOAuthClient` / `SubscriptionOAuthClientOptions` — 프로바이더 하나의 로그인·상태·모델 카탈로그·연결 해제를 맡는 클라이언트(`subscription-oauth.ts`)
 - `OAuthKeychain` — Context.Service. 레거시 `store`와 `profileStore(id)`(프로필별 keychain slot)를 제공한다
-- `OAuthHarnessError` (`fromCode("not_connected"|"cancelled"|"login_in_progress"...)`), `OAuthProfileIdRejected` — OAuth 하네스 오류와 프로필 id 거부 오류
+- `SubscriptionOAuthError` (`fromCode("not_connected"|"cancelled"|"login_in_progress"...)`), `OAuthProfileIdRejected` — 구독 OAuth 오류와 프로필 id 거부 오류
 - `CredentialStore`, `StoredCredential` / `StoredCredentialSchema`, `createKeychainCredentialStore`, `LoginAttempt`, `OAuthConnectionStatus`, `SubscriptionClientFailure` — 자격 증명 저장소 계약과 로그인 시도·연결 상태 타입
 - `CallbackLoginAttempt` — `SubscriptionOAuthClient.startLogin`이 돌려주는 로그인. `LoginAttempt`에 `receiveCallback(callbackUrl)`을 더한다. 다른 기기의 브라우저가 끝난 localhost 주소를 손으로 붙여 넣어 로그인을 끝낸다
 - `CallbackLoginRefused` / `CallbackRefusal` — 붙여 넣은 주소가 로그인을 끝내지 못한 까닭(`InvalidUrl`, `StateMismatch`, `NotPending`, `AlreadyCompleted`, `ProviderDenied{providerCode}`, `LoginFailed`). 주소, code, state는 담지 않는다
@@ -30,7 +30,7 @@ memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogi
 - `createAccountBoundSubscriptionClients` / `AccountLoginFailure` — 선택된 계정에 묶인 클라이언트 묶음. catalogKey, forRun(Scope), account(id), client{status, modelCatalog, startLogin, disconnect}를 반환한다
 - `SubscriptionAccountClients` (+`.layer`, `OAuthProfiles` 필요) — 두 프로바이더의 계정 클라이언트 묶음을 앱에 하나만 둔다. 프로바이더 레지스트리와 `SubscriptionUsage`가 같은 계정 클라이언트를 써서 refresh token을 함께 갱신한다
 - `createChunkedPasswordEntry` / `PasswordEntry` / `OpenPasswordEntry` / `CredentialFragmentsFailed` / `ChunkedPasswordFailure` — OS vault 크기 제한을 넘는 비밀번호를 조각으로 나눠 저장하는 엔트리
-- `prepareAnthropicValidationBody` — `EffectFunction.dual`(sessionId, serializedBody). Anthropic 요청 본문에 Claude Code billing/identity system 블록과 metadata.user_id를 넣고 필요한 beta 목록을 반환한다
+- `prepareAnthropicSubscriptionBody({ serializedBody, sessionId })` — Anthropic 요청 본문에 Claude Code billing/identity system 블록과 metadata.user_id를 넣고 필요한 beta 목록을 반환한다
 - `SubscriptionQuota`, `SubscriptionUsage` (Context.Service), `SubscriptionQuotaError`, 스키마 `SubscriptionQuotaReport`/`SubscriptionQuotaStatus`/`SubscriptionQuotaWindow`/`SubscriptionAccountQuota`/`SubscriptionQuotaUnavailableReason` — 구독 쿼터 조회 서비스와 보고 스키마. 서비스는 `subscription-quota.ts`, 스키마는 `contracts.ts`에 있고 `subscription-quota.ts`가 다시 내보낸다
 - `contracts.ts` — `/api/accounts`·`/api/accounts/quota`가 브라우저로 보내는 Schema(`OAuthProfile`, `AccountLoginState` 타입, `SubscriptionAccountsView`, 쿼터 스키마). 서버 코드를 import하지 않아 브라우저 번들이 쓴다
 - `anthropicSubscriptionUsage`, `anthropicSubscriptionUsageProbe`, `openAiSubscriptionUsage`, `SubscriptionUsageClient`, `SubscriptionUsageProbe`, `SubscriptionUsageWindow` — 프로바이더별 사용량 조회(`subscription-usage-probe.ts`). 요청은 계정 클라이언트의 `subscriptionUsage`로 보내서, 만료가 가까운 토큰은 그 계정의 모델 요청과 같은 갱신 lock 아래에서 먼저 갱신한다
@@ -59,7 +59,7 @@ memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogi
 - `ProviderStreamFailedReason`에서 요청이 프로바이더에 닿지 않았음을 증명하는 것은 `RequestNotSent`(dns/connect/tls)뿐이다. `RequestOutcomeUnknown`은 보낸 것으로 취급한다. `ProviderStatusRejected`는 status class만 남기고 응답 body는 남기지 않는다.
 - OpenAI 콜백 redirect host는 `127.0.0.1`, 포트는 1455로 고정이다(Codex 등록값. Windows에서 localhost가 ::1로 풀릴 수 있음). refreshStatuses는 openai [401], anthropic [401, 403]이다.
 - Anthropic 구독 요청은 Claude Code로 위장하지 않는다. User-Agent는 `context-agent`이고 Claude Code 전용 헤더(`x-app`, `X-Stainless-*`, `X-Claude-Code-Session-Id`, browser-access)와 `claude-code-20250219` beta를 보내지 않는다. 꼭 필요한 것은 billing system 블록과 `oauth-2025-04-20` beta뿐이다.
-- `prepareAnthropicValidationBody`는 원래 system 앞에 billing 블록만 붙인다(모델은 이 블록을 보지 못한다). `thinking.block_binding`이 있을 때만 `thinking-binding-controls-2026-08-01` beta를 추가한다. 디코드할 수 없는 본문이면 `Error("invalid_anthropic_request")`를 throw한다.
+- `prepareAnthropicSubscriptionBody`는 원래 system 앞에 billing 블록만 붙인다(모델은 이 블록을 보지 못한다). `thinking.block_binding`이 있을 때만 `thinking-binding-controls-2026-08-01` beta를 추가한다. 디코드할 수 없는 본문이면 `Error("invalid_anthropic_request")`를 throw한다.
 - 조각 저장(`createChunkedPasswordEntry`): Windows `CRED_MAX_CREDENTIAL_BLOB_SIZE` 2,560바이트와 UTF-16 인코딩 때문에 한 조각은 1,280자로 제한한다. manifest는 `context-agent:chunked-password:v1:` 접두에 generation(UUIDv4)·count(1..256)·SHA-256 digest를 담는다. 새 generation은 모든 조각 쓰기가 성공한 뒤에만 공개한다. 조각 삭제는 모두 시도하고 첫 실패를 결과로 삼는다. 읽는 중 manifest가 바뀌면 한 번 더 읽는다.
 - Effect 요구사항: `createAccountBoundSubscriptionClients`와 `createOAuthAccountLoginManager`는 `OAuthKeychain`, `SecureRandom.SecureRandom`, `Digest.Digest`, `ChildProcessSpawner`가 필요하다. `OAuthProfiles` 생성에는 `SqlClient`와 `OAuthKeychain`, `OAuthAccountLogins.layer`에는 `OAuthProfiles`가 필요하다. `createChunkedPasswordEntry`는 `SecureRandom.SecureRandom`과 `Digest.Digest`가 필요하다.
 

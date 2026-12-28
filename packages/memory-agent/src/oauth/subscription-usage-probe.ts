@@ -1,6 +1,6 @@
 import { Cause, DateTime, Duration, Effect, Option, Schema } from "effect";
 import { providerProtocols, type OAuthProvider } from "./protocol.ts";
-import { OAuthHarnessError, type SubscriptionOAuthClient } from "./validation-harness.ts";
+import { SubscriptionOAuthError, type SubscriptionOAuthClient } from "./subscription-oauth.ts";
 
 /** The internal usage endpoints third-party clients call (docs/subscription-quota-research.md). */
 export const anthropicUsageUrl = providerProtocols.anthropic.usageUrl;
@@ -73,7 +73,7 @@ const requestUsage = Effect.fn("requestSubscriptionUsage")(function* (options: {
           ? SubscriptionUsageRateLimited.make({
               retryAfter: retryAfterOf(response.headers.get("retry-after"), now()),
             })
-          : OAuthHarnessError.fromCode("provider_rejected", response.status, context),
+          : SubscriptionOAuthError.fromCode("provider_rejected", response.status, context),
     ),
   );
   const body = yield* Effect.tryPromise({
@@ -82,7 +82,7 @@ const requestUsage = Effect.fn("requestSubscriptionUsage")(function* (options: {
   }).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(UsageObject)),
     Effect.mapError(() =>
-      OAuthHarnessError.fromCode("provider_rejected", response.status, context),
+      SubscriptionOAuthError.fromCode("provider_rejected", response.status, context),
     ),
   );
   return { status: response.status, body };

@@ -26,12 +26,12 @@ import { HttpClientRequest, FetchHttpClient } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
 import {
   createSubscriptionOAuthClient,
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   providerKeychainService,
   type CredentialStore,
   type StoredCredential,
   type SubscriptionOAuthClient,
-} from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
 import {
   NormalizedStreamEvent,
   ProviderFeatureRejectedError,
@@ -348,15 +348,15 @@ const fakeProvider = Effect.fn("fakeOAuthProvider")(function* (provider: OAuthPr
   };
 });
 
-const login = Effect.fn("loginOAuthFixture")(function* (harness: SubscriptionOAuthClient) {
-  const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
+const login = Effect.fn("loginOAuthFixture")(function* (oauthClient: SubscriptionOAuthClient) {
+  const attempt = yield* oauthClient.startLogin({ timeoutMs: 1_000 });
   const browser = yield* (yield* testHttpClient()).get(attempt.authorizationUrl);
   expect(browser.status).toBe(200);
   return yield* attempt.completed;
 });
 
 test("identifies the provider, operation and HTTP status without exposing response data", () => {
-  const error = OAuthHarnessError.fromCode("provider_rejected", 429, {
+  const error = SubscriptionOAuthError.fromCode("provider_rejected", 429, {
     provider: "openai",
     operation: "model_stream",
   });
@@ -376,11 +376,11 @@ it.live("reports a browser denial without exposing OAuth callback parameters", (
   Effect.scoped(
     Effect.gen(function* () {
       const fake = yield* fakeProvider("openai");
-      const harness = yield* createSubscriptionOAuthClient({
+      const oauthClient = yield* createSubscriptionOAuthClient({
         protocol: fake.protocol,
         store: new MemoryCredentialStore(),
       });
-      const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
+      const attempt = yield* oauthClient.startLogin({ timeoutMs: 1_000 });
       const authorize = new URL(attempt.authorizationUrl);
       const callback = new URL(authorize.searchParams.get("redirect_uri")!);
       callback.searchParams.set("state", authorize.searchParams.get("state")!);
@@ -404,7 +404,7 @@ it.live("reports credential write failure without blaming the provider or exposi
         read: () => Effect.succeed(null),
         write: () =>
           Effect.fail(
-            OAuthHarnessError.fromCode("credential_store_unavailable", null, {
+            SubscriptionOAuthError.fromCode("credential_store_unavailable", null, {
               provider: "openai",
               operation: "credential_store",
               credentialStage: "write",
@@ -412,8 +412,8 @@ it.live("reports credential write failure without blaming the provider or exposi
           ),
         remove: () => Effect.void,
       };
-      const harness = yield* createSubscriptionOAuthClient({ protocol: fake.protocol, store });
-      const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
+      const oauthClient = yield* createSubscriptionOAuthClient({ protocol: fake.protocol, store });
+      const attempt = yield* oauthClient.startLogin({ timeoutMs: 1_000 });
       const browser = yield* (yield* testHttpClient()).get(attempt.authorizationUrl);
       expect(browser.status).toBe(502);
       const text = yield* browser.text;
@@ -432,7 +432,7 @@ it.live("classifies token exchange transport failures without exposing native er
   Effect.scoped(
     Effect.gen(function* () {
       const fake = yield* fakeProvider("openai");
-      const harness = yield* createSubscriptionOAuthClient({
+      const oauthClient = yield* createSubscriptionOAuthClient({
         protocol: fake.protocol,
         store: new MemoryCredentialStore(),
         fetch: () =>
@@ -442,7 +442,7 @@ it.live("classifies token exchange transport failures without exposing native er
             }),
           ),
       });
-      const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
+      const attempt = yield* oauthClient.startLogin({ timeoutMs: 1_000 });
       expect((yield* (yield* testHttpClient()).get(attempt.authorizationUrl)).status).toBe(502);
       const failure = yield* Effect.flip(attempt.completed);
       expect(failure).toMatchObject({
@@ -462,7 +462,7 @@ it.live("retries an OpenAI pre-connect timeout once on a scoped proxy route", ()
       const scope = yield* Effect.scope;
       const fake = yield* fakeProvider("openai");
       const proxyCalls = MutableRef.make(0);
-      const harness = yield* createSubscriptionOAuthClient({
+      const oauthClient = yield* createSubscriptionOAuthClient({
         protocol: fake.protocol,
         store: new MemoryCredentialStore(),
         fetch: connectTimeout,
@@ -481,7 +481,7 @@ it.live("retries an OpenAI pre-connect timeout once on a scoped proxy route", ()
             };
           }),
       });
-      expect(yield* login(harness)).toMatchObject({ provider: "openai", connected: true });
+      expect(yield* login(oauthClient)).toMatchObject({ provider: "openai", connected: true });
       expect(MutableRef.get(proxyCalls)).toBe(1);
       expect(fake.counts().tokenRequests).toBe(1);
     }),
@@ -494,7 +494,7 @@ it.live.each(["direct", "unavailable", "attempted"] as const)(
     Effect.scoped(
       Effect.gen(function* () {
         const fake = yield* fakeProvider("openai");
-        const harness = yield* createSubscriptionOAuthClient({
+        const oauthClient = yield* createSubscriptionOAuthClient({
           protocol: fake.protocol,
           store: new MemoryCredentialStore(),
           fetch: connectTimeout,
@@ -511,7 +511,7 @@ it.live.each(["direct", "unavailable", "attempted"] as const)(
                 )
               : Effect.succeed({ route, response: null }),
         });
-        const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
+        const attempt = yield* oauthClient.startLogin({ timeoutMs: 1_000 });
         expect((yield* (yield* testHttpClient()).get(attempt.authorizationUrl)).status).toBe(502);
         const failure = yield* Effect.flip(attempt.completed);
         expect(failure).toMatchObject({
@@ -529,7 +529,7 @@ it.live("does not replay an authorization code after a non-connect failure", () 
     Effect.gen(function* () {
       const fake = yield* fakeProvider("openai");
       const proxyCalls = MutableRef.make(0);
-      const harness = yield* createSubscriptionOAuthClient({
+      const oauthClient = yield* createSubscriptionOAuthClient({
         protocol: fake.protocol,
         store: new MemoryCredentialStore(),
         fetch: () => Promise.reject(new DOMException("timed out", "TimeoutError")),
@@ -539,7 +539,7 @@ it.live("does not replay an authorization code after a non-connect failure", () 
             return { route: "unavailable" as const, response: null };
           }),
       });
-      const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
+      const attempt = yield* oauthClient.startLogin({ timeoutMs: 1_000 });
       expect((yield* (yield* testHttpClient()).get(attempt.authorizationUrl)).status).toBe(502);
       expect(yield* Effect.flip(attempt.completed)).toMatchObject({
         code: "transport_unavailable",
@@ -556,7 +556,7 @@ it.live("exposes only a validated provider error code from a failed token exchan
       const scope = yield* Effect.scope;
       const runSdk = yield* nativeRunner();
       const fake = yield* fakeProvider("openai");
-      const harness = yield* createSubscriptionOAuthClient({
+      const oauthClient = yield* createSubscriptionOAuthClient({
         protocol: fake.protocol,
         store: new MemoryCredentialStore(),
         fetch: (input, init) =>
@@ -578,7 +578,7 @@ it.live("exposes only a validated provider error code from a failed token exchan
             ).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause))),
           ),
       });
-      const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
+      const attempt = yield* oauthClient.startLogin({ timeoutMs: 1_000 });
       expect((yield* (yield* testHttpClient()).get(attempt.authorizationUrl)).status).toBe(502);
       expect(yield* Effect.flip(attempt.completed)).toMatchObject({
         code: "provider_rejected",
@@ -590,14 +590,17 @@ it.live("exposes only a validated provider error code from a failed token exchan
   ).pipe(withOAuthTestPlatform),
 );
 
-describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (provider) => {
+describe.each(["openai", "anthropic"] as const)("%s subscription OAuth client", (provider) => {
   it.live("uses PKCE/state, exchanges the callback internally, and exposes only status", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fake = yield* fakeProvider(provider);
         const store = new MemoryCredentialStore();
-        const harness = yield* createSubscriptionOAuthClient({ protocol: fake.protocol, store });
-        const status = yield* login(harness);
+        const oauthClient = yield* createSubscriptionOAuthClient({
+          protocol: fake.protocol,
+          store,
+        });
+        const status = yield* login(oauthClient);
 
         expect(status).toMatchObject({ provider, connected: true });
         expect(jsonStringify(status)).not.toContain("secret");
@@ -621,7 +624,7 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
           expect(fake.tokenBodies[0]).toContain(`"state":"${expectedState}"`);
           expect(fake.tokenBodies[0]).toContain(`"code_verifier":"${expectedState}"`);
         }
-        expect(yield* harness.disconnect).toEqual({
+        expect(yield* oauthClient.disconnect).toEqual({
           provider,
           connected: false,
           expiresAt: null,
@@ -634,13 +637,15 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
     Effect.scoped(
       Effect.gen(function* () {
         const fake = yield* fakeProvider(provider);
-        const harness = yield* createSubscriptionOAuthClient({
+        const oauthClient = yield* createSubscriptionOAuthClient({
           protocol: fake.protocol,
           store: new MemoryCredentialStore(),
         });
-        yield* login(harness);
+        yield* login(oauthClient);
 
-        const events = yield* Stream.runCollect(harness.stream('{"model":"test","stream":true}'));
+        const events = yield* Stream.runCollect(
+          oauthClient.stream('{"model":"test","stream":true}'),
+        );
 
         expect(events).toEqual(
           provider === "openai"
@@ -693,16 +698,16 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
         Effect.scoped(
           Effect.gen(function* () {
             const fake = yield* fakeProvider(provider);
-            const harness = yield* createSubscriptionOAuthClient({
+            const oauthClient = yield* createSubscriptionOAuthClient({
               protocol: fake.protocol,
               store: new MemoryCredentialStore(),
             });
-            yield* login(harness);
+            yield* login(oauthClient);
             yield* Effect.forEach(
               ["claude-opus-5-5", "claude-opus-5", "claude-opus-4-8"],
               (model) =>
                 Stream.runDrain(
-                  harness.stream(
+                  oauthClient.stream(
                     subscriptionBody({
                       provider,
                       selection: { provider, model, reasoningEffort: "high" },
@@ -740,12 +745,12 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
     Effect.scoped(
       Effect.gen(function* () {
         const fake = yield* fakeProvider(provider);
-        const harness = yield* createSubscriptionOAuthClient({
+        const oauthClient = yield* createSubscriptionOAuthClient({
           protocol: fake.protocol,
           store: new MemoryCredentialStore(),
         });
-        yield* login(harness);
-        const pages = yield* harness.modelCatalog;
+        yield* login(oauthClient);
+        const pages = yield* oauthClient.modelCatalog;
 
         expect(pages).toHaveLength(provider === "anthropic" ? 2 : 1);
         expect(jsonStringify(pages)).not.toContain("secret");
@@ -764,13 +769,13 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
     Effect.scoped(
       Effect.gen(function* () {
         const fake = yield* fakeProvider(provider);
-        const harness = yield* createSubscriptionOAuthClient({
+        const oauthClient = yield* createSubscriptionOAuthClient({
           protocol: fake.protocol,
           store: new MemoryCredentialStore(),
         });
-        yield* login(harness);
+        yield* login(oauthClient);
         fake.requireRefresh();
-        yield* harness.modelCatalog;
+        yield* oauthClient.modelCatalog;
 
         expect(fake.counts().refreshRequests).toBe(1);
         expect(fake.catalogHeaders.at(-1)?.authorization).toBe("Bearer access-secret-2");
@@ -783,11 +788,14 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
       Effect.gen(function* () {
         const fake = yield* fakeProvider(provider);
         const store = new MemoryCredentialStore();
-        const harness = yield* createSubscriptionOAuthClient({ protocol: fake.protocol, store });
-        yield* login(harness);
+        const oauthClient = yield* createSubscriptionOAuthClient({
+          protocol: fake.protocol,
+          store,
+        });
+        yield* login(oauthClient);
         fake.requireRefresh();
 
-        const collect = Stream.runCollect(harness.stream('{"stream":true}'));
+        const collect = Stream.runCollect(oauthClient.stream('{"stream":true}'));
         const [first, second] = yield* Effect.all([collect, collect], {
           concurrency: "unbounded",
         });
@@ -808,15 +816,18 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
       Effect.gen(function* () {
         const fake = yield* fakeProvider(provider);
         const store = new MemoryCredentialStore();
-        const harness = yield* createSubscriptionOAuthClient({ protocol: fake.protocol, store });
-        yield* login(harness);
+        const oauthClient = yield* createSubscriptionOAuthClient({
+          protocol: fake.protocol,
+          store,
+        });
+        yield* login(oauthClient);
         const credential = Option.getOrUndefined(MutableHashMap.get(store.values, provider))!;
         MutableHashMap.set(store.values, provider, {
           ...credential,
           expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 20_000,
         });
 
-        expect(yield* harness.status).toMatchObject({ provider, connected: true });
+        expect(yield* oauthClient.status).toMatchObject({ provider, connected: true });
         expect(fake.counts().refreshRequests).toBe(1);
         expect(Option.getOrUndefined(MutableHashMap.get(store.values, provider))?.accessToken).toBe(
           "access-secret-2",
@@ -830,8 +841,11 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
       Effect.gen(function* () {
         const fake = yield* fakeProvider(provider);
         const store = new MemoryCredentialStore();
-        const harness = yield* createSubscriptionOAuthClient({ protocol: fake.protocol, store });
-        yield* login(harness);
+        const oauthClient = yield* createSubscriptionOAuthClient({
+          protocol: fake.protocol,
+          store,
+        });
+        yield* login(oauthClient);
         const credential = Option.getOrUndefined(MutableHashMap.get(store.values, provider))!;
         MutableHashMap.set(store.values, provider, {
           ...credential,
@@ -839,7 +853,7 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
         });
         fake.rejectRefresh();
 
-        expect(yield* harness.status).toEqual({
+        expect(yield* oauthClient.status).toEqual({
           provider,
           connected: false,
           expiresAt: null,
@@ -855,8 +869,11 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
       Effect.gen(function* () {
         const fake = yield* fakeProvider(provider);
         const store = new MemoryCredentialStore();
-        const harness = yield* createSubscriptionOAuthClient({ protocol: fake.protocol, store });
-        yield* login(harness);
+        const oauthClient = yield* createSubscriptionOAuthClient({
+          protocol: fake.protocol,
+          store,
+        });
+        yield* login(oauthClient);
         const credential = Option.getOrUndefined(MutableHashMap.get(store.values, provider))!;
         const expired = {
           ...credential,
@@ -865,7 +882,7 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
         MutableHashMap.set(store.values, provider, expired);
         fake.rejectRefresh(403);
 
-        expect(yield* Effect.flip(harness.status)).toMatchObject({
+        expect(yield* Effect.flip(oauthClient.status)).toMatchObject({
           code: "provider_rejected",
           status: 403,
         });
@@ -899,11 +916,11 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
           write: (key, value) => store.write(key, value),
           remove: (key) => store.remove(key),
         };
-        const harness = yield* createSubscriptionOAuthClient({
+        const oauthClient = yield* createSubscriptionOAuthClient({
           protocol: fake.protocol,
           store: gated,
         });
-        yield* login(harness);
+        yield* login(oauthClient);
         const credential = Option.getOrUndefined(MutableHashMap.get(store.values, provider))!;
         MutableHashMap.set(store.values, provider, {
           ...credential,
@@ -911,9 +928,9 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
         });
 
         MutableRef.set(holdNextRead, true);
-        const stale = yield* Effect.forkChild(harness.status, { startImmediately: true });
+        const stale = yield* Effect.forkChild(oauthClient.status, { startImmediately: true });
         yield* Deferred.await(reading);
-        yield* harness.status;
+        yield* oauthClient.status;
         yield* Deferred.succeed(held, undefined);
 
         expect(yield* Fiber.join(stale)).toMatchObject({ provider, connected: true });
@@ -996,8 +1013,8 @@ describe("provider wire contracts", () => {
               ),
             ),
         });
-        const drain = (harness: SubscriptionOAuthClient) =>
-          Stream.runDrain(harness.stream('{"model":"test","stream":true}'));
+        const drain = (oauthClient: SubscriptionOAuthClient) =>
+          Stream.runDrain(oauthClient.stream('{"model":"test","stream":true}'));
 
         const rejected = (feature: ProviderFeatureRejectedError["feature"]) =>
           ProviderFeatureRejectedError.make({ provider: "anthropic", feature, status: 400 });
@@ -1028,13 +1045,13 @@ describe("provider wire contracts", () => {
           expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
         });
         const failureOf = Effect.fn("modelStreamFailure")(function* (fetcher: typeof fetch) {
-          const harness = yield* createSubscriptionOAuthClient({
+          const oauthClient = yield* createSubscriptionOAuthClient({
             protocol: providerProtocols.openai,
             store,
             fetch: fetcher,
           });
           const failure = yield* Effect.flip(
-            Stream.runDrain(harness.stream('{"model":"test","stream":true}')),
+            Stream.runDrain(oauthClient.stream('{"model":"test","stream":true}')),
           );
           return yield* Schema.decodeUnknownEffect(ProviderStreamFailed)(failure).pipe(
             Effect.map((error) => error.reason),
@@ -1107,11 +1124,11 @@ describe("OAuth callback safety", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const fake = yield* fakeProvider("openai");
-        const harness = yield* createSubscriptionOAuthClient({
+        const oauthClient = yield* createSubscriptionOAuthClient({
           protocol: fake.protocol,
           store: new MemoryCredentialStore(),
         });
-        const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
+        const attempt = yield* oauthClient.startLogin({ timeoutMs: 1_000 });
         const authorization = new URL(attempt.authorizationUrl);
         const callback = new URL(authorization.searchParams.get("redirect_uri") ?? "");
         callback.searchParams.set("code", "authorization-code-secret");
@@ -1119,7 +1136,7 @@ describe("OAuth callback safety", () => {
         yield* (yield* testHttpClient()).get(String(callback));
 
         const thrown = yield* Effect.flip(attempt.completed);
-        expect(thrown).toBeInstanceOf(OAuthHarnessError);
+        expect(thrown).toBeInstanceOf(SubscriptionOAuthError);
         const message = String(thrown);
         expect(message).toContain("state_mismatch");
         expect(message).not.toContain("authorization-code-secret");
@@ -1132,11 +1149,11 @@ describe("OAuth callback safety", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const fake = yield* fakeProvider("openai");
-        const harness = yield* createSubscriptionOAuthClient({
+        const oauthClient = yield* createSubscriptionOAuthClient({
           protocol: fake.protocol,
           store: new MemoryCredentialStore(),
         });
-        const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
+        const attempt = yield* oauthClient.startLogin({ timeoutMs: 1_000 });
         const authorization = new URL(attempt.authorizationUrl);
         const state = authorization.searchParams.get("state") ?? "";
         const callback = new URL(authorization.searchParams.get("redirect_uri") ?? "");
@@ -1156,18 +1173,18 @@ describe("OAuth callback safety", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const fake = yield* fakeProvider("openai");
-        const timeoutHarness = yield* createSubscriptionOAuthClient({
+        const timedOutClient = yield* createSubscriptionOAuthClient({
           protocol: fake.protocol,
           store: new MemoryCredentialStore(),
         });
-        const timed = yield* timeoutHarness.startLogin({ timeoutMs: 10 });
+        const timed = yield* timedOutClient.startLogin({ timeoutMs: 10 });
         expect(yield* Effect.flip(timed.completed)).toMatchObject({ code: "callback_timeout" });
 
-        const cancelHarness = yield* createSubscriptionOAuthClient({
+        const cancelledClient = yield* createSubscriptionOAuthClient({
           protocol: fake.protocol,
           store: new MemoryCredentialStore(),
         });
-        const cancelled = yield* cancelHarness.startLogin({ timeoutMs: 1_000 });
+        const cancelled = yield* cancelledClient.startLogin({ timeoutMs: 1_000 });
         yield* cancelled.cancel;
         expect(yield* Effect.flip(cancelled.completed)).toMatchObject({ code: "cancelled" });
       }),
@@ -1200,11 +1217,11 @@ describe("OAuth callback safety", () => {
               }),
             remove: (provider) => store.remove(provider),
           };
-          const harness = yield* createSubscriptionOAuthClient({
+          const oauthClient = yield* createSubscriptionOAuthClient({
             protocol: fake.protocol,
             store: deferred,
           });
-          const attempt = yield* harness.startLogin({ timeoutMs: 5_000 });
+          const attempt = yield* oauthClient.startLogin({ timeoutMs: 5_000 });
           const browser = yield* Effect.forkChild(
             (yield* testHttpClient()).get(attempt.authorizationUrl),
             { startImmediately: true },
