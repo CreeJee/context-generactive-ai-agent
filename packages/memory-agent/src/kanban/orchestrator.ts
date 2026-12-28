@@ -162,7 +162,7 @@ export type FailureStep = Data.TaggedEnum<{
   Retry: {};
   Backoff: { readonly delay: Duration.Duration };
   Replan: {};
-  HumanDecision: {};
+  DeveloperDecision: {};
 }>;
 export const FailureStep = Data.taggedEnum<FailureStep>();
 
@@ -177,7 +177,7 @@ const failureStep = (ladder: CardLadder, backoff: Duration.Duration): FailureSte
       ? FailureStep.Backoff({ delay: backoff })
       : ladder.replans === 0
         ? FailureStep.Replan()
-        : FailureStep.HumanDecision();
+        : FailureStep.DeveloperDecision();
 
 /**
  * Goal branch conflicts a card resolves in its own worktree in a row; the next one goes to a
@@ -558,7 +558,7 @@ const make = (options: KanbanOrchestratorOptions) =>
             })),
             move(goal, cardId, from, "blocked", `card ${cardId} keeps failing (${code}); replan`),
           ),
-        HumanDecision: () =>
+        DeveloperDecision: () =>
           Effect.gen(function* () {
             yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
               ...current,
@@ -1895,9 +1895,7 @@ const make = (options: KanbanOrchestratorOptions) =>
        * The user asks again for every check of the session's board that ended without a verdict,
        * once they changed what kept it from one, such as the verifier's model or account.
        */
-      recheckOutcomes: Effect.fn("KanbanOrchestrator.recheckOutcomes")(function* (
-        sessionId: string,
-      ) {
+      recheckChecks: Effect.fn("KanbanOrchestrator.recheckChecks")(function* (sessionId: string) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
         if (goalInstanceId === null) return;
         const goal = yield* attempts.goal(goalInstanceId);

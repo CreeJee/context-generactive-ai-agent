@@ -108,8 +108,8 @@ describe("renderWikiMarkdown", () => {
       "adr/0002.md",
       "domain/goal.md",
       "domain/kanban.md",
-      "glossary.md",
       "knowledge/overview.md",
+      "vocabulary.md",
     ]);
     expect(renderWikiMarkdown(reversed)).toEqual(files);
     expect(JSON.stringify(renderWikiMarkdown(reversed))).toBe(JSON.stringify(files));

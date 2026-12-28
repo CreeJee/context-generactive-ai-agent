@@ -98,7 +98,7 @@ const adrText = (adr: Adr, fromOverlay: boolean): string =>
     ),
   ].join("\n");
 
-const glossaryLines = (entry: VocabularyTerm, fromOverlay: boolean): ReadonlyArray<string> => [
+const vocabularyLines = (entry: VocabularyTerm, fromOverlay: boolean): ReadonlyArray<string> => [
   `## ${entry.domainTerm} — \`${entry.codeTerm}\``,
   "",
   ...overlayMark(fromOverlay),
@@ -142,12 +142,12 @@ export const renderWikiMarkdown = (view: WikiView): Readonly<Record<string, stri
   );
   const vocabularyTerms = [
     [
-      "glossary.md",
+      "vocabulary.md",
       [
-        "# Glossary",
+        "# Vocabulary",
         "",
         ...sorted(view.vocabularyTerms, (entry) => entry.value.domainTerm.toLowerCase()).flatMap(
-          ({ value, fromOverlay }) => glossaryLines(value, fromOverlay),
+          ({ value, fromOverlay }) => vocabularyLines(value, fromOverlay),
         ),
       ].join("\n"),
     ] as const,

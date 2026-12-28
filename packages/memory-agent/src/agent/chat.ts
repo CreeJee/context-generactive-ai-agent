@@ -633,7 +633,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const orchestratorNotifications = yield* OrchestratorNotifications;
   const projectCommands = yield* ProjectCommands;
   const projectTerms = yield* ProjectVocabularyTerms;
-  const projectGlossary = yield* ProjectVocabulary;
+  const projectVocabulary = yield* ProjectVocabulary;
   const contextEngines = yield* ContextEngines;
   const workflows = yield* Workflows;
   const boards = yield* Boards;
@@ -2602,7 +2602,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                   Effect.provideContext(workflowRuleContext),
                 ),
                 yield* projectCommands.hookFor(projectId),
-                yield* projectGlossary.hookFor({ projectId, sessionId }, true),
+                yield* projectVocabulary.hookFor({ projectId, sessionId }, true),
                 linkedSessions.hookFor(linked),
               ]),
           // Before approval hooks, so a refused repeat is never reviewed or put to the user.

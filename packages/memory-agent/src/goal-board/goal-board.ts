@@ -52,7 +52,7 @@ export type GoalBoardApi = Pick<
   | "changeWorkflow"
   | "startKanban"
   | "restartKanbanLoop"
-  | "recheckOutcomes"
+  | "recheckChecks"
   | "setGoalDependencies"
   | "retargetKanban"
   | "moveGoal"
@@ -212,8 +212,8 @@ const RequiredEvidence = Schema.Array(Schema.String).annotate({
   identifier: "CardRequiredEvidence",
   description: "The evidence its check asks for, one item each.",
 });
-const HumanDecision = Schema.String.annotate({
-  identifier: "CardHumanDecision",
+const DeveloperDecisionNote = Schema.String.annotate({
+  identifier: "CardDeveloperDecision",
   description: "What a person decides before the card may finish.",
 });
 
@@ -252,7 +252,7 @@ export const BoardChange = Schema.Union([
     boundaries: Schema.optionalKey(Boundaries),
     risk: Schema.optionalKey(CardRisk),
     requiredEvidence: Schema.optionalKey(RequiredEvidence),
-    developerDecision: Schema.optionalKey(HumanDecision),
+    developerDecision: Schema.optionalKey(DeveloperDecisionNote),
   }),
   Schema.Struct({
     action: Schema.Literal("edit"),
@@ -264,7 +264,7 @@ export const BoardChange = Schema.Union([
     boundaries: Schema.optionalKey(Schema.NullOr(Boundaries)),
     risk: Schema.optionalKey(Schema.NullOr(CardRisk)),
     requiredEvidence: Schema.optionalKey(Schema.NullOr(RequiredEvidence)),
-    developerDecision: Schema.optionalKey(Schema.NullOr(HumanDecision)),
+    developerDecision: Schema.optionalKey(Schema.NullOr(DeveloperDecisionNote)),
   }),
   Schema.Struct({
     action: Schema.Literal("transfer"),
@@ -747,7 +747,7 @@ export const goalBoard = (api: GoalBoardApi) => {
                 : api.startKanban(sessionId),
             ),
           restart: () => command(api.restartKanbanLoop(sessionId)),
-          recheck: () => command(api.recheckOutcomes(sessionId)),
+          recheck: () => command(api.recheckChecks(sessionId)),
           retarget: () => command(api.retargetKanban(sessionId)),
           pause: () =>
             command(

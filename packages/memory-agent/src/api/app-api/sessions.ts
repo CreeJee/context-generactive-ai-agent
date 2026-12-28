@@ -160,7 +160,9 @@ export const KanbanCommand = JsonTaggedUnion({
   SetDependencies: { dependsOn: Schema.Array(Schema.String) },
   /** Targets the branch checked out in the project now, before the Goal has work of its own. */
   Retarget: {},
-  /** Checks again the outcomes whose last check ended without a verdict. */
+  /** Checks again the card, outcome, and Goal checks whose last check ended without a verdict. */
+  RecheckChecks: {},
+  /** Legacy 0.11.4 wire alias for RecheckChecks. */
   RecheckOutcomes: {},
 });
 export type KanbanCommand = typeof KanbanCommand.Type;

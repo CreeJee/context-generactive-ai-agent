@@ -6,7 +6,7 @@
 
 ## Interface
 
-- `goalBoard(api)` — `{ read(sessionId), goals(sessionId), change(sessionId, change), answer(sessionId, reply) }`. `api`는 `GoalBoardApi`(`AppApi`의 `projects`, `projectBoards`, `board`, `kanban`, `decisions`, `editBoard`, `boardIntent`, `answerDecision`, `changeWorkflow`, `startKanban`, `restartKanbanLoop`, `recheckOutcomes`, `setGoalDependencies`, `retargetKanban`, `moveGoal`)입니다.
+- `goalBoard(api)` — `{ read(sessionId), goals(sessionId), change(sessionId, change), answer(sessionId, reply) }`. `api`는 `GoalBoardApi`(`AppApi`의 `projects`, `projectBoards`, `board`, `kanban`, `decisions`, `editBoard`, `boardIntent`, `answerDecision`, `changeWorkflow`, `startKanban`, `restartKanbanLoop`, `recheckChecks`, `setGoalDependencies`, `retargetKanban`, `moveGoal`)입니다.
   - `read`는 `GET /api/sessions/:id/board`, `GET /api/sessions/:id/kanban`, `GET /api/sessions/:id/decisions`를 함께 읽어 `GoalBoard`를 돌려줍니다.
   - `goals`는 프로젝트마다 `GET /api/projects/:id/boards`를 읽어 이 대화의 열린 Plan이 있는 프로젝트를 찾고, 그 프로젝트의 열린 Plan을 Goal 순서로 `ProjectGoals`(`{ projectId, goals: ProjectGoal[] }`)에 담습니다. 어느 목록에도 없으면(끝났거나 닫힌 Plan, 보관한 대화) `plan_not_listed`입니다.
   - `change`는 바꾸기 전의 보드를 읽어 카드와 다른 Goal의 이름을 풀고, 앱에 요청을 보낸 뒤, 보드를 다시 읽어 `BoardChanged`를 돌려줍니다.
@@ -31,7 +31,7 @@
 - 카드 이름은 `#2`(두 번째 카드), 카드 id, 또는 숫자만 쓴 이름입니다. 숫자만 쓴 이름은 같은 id의 카드가 먼저이고, 없으면 그 자리의 카드입니다. `#`이 붙으면 늘 자리입니다.
 - 다른 대화의 Goal은 대화 id나, 그 id로 시작하는 네 글자 이상의 글로 가리킵니다. 시작하는 글은 맞는 대화가 하나일 때만 씁니다. 이 대화 자신은 가리킬 수 없습니다. `transfer`와 `order`는 프로젝트의 열린 Plan(`goals`) 가운데서, `wait`과 `unwait`은 칸반 보드의 `running.otherGoals` 가운데서 찾습니다. 보드가 칸반으로 돌지 않으면 `wait`과 `unwait`은 앱에 묻지 않고 `not_kanban`입니다.
 - 번호는 읽은 순간의 Plan 순서입니다. 그사이 Plan이 바뀌면 다른 카드를 가리킬 수 있으므로, 보드 글은 카드 id를 함께 보입니다.
-- 바꾸는 요청은 웹 보드와 같은 길로 갑니다. `add`, `edit`, `close`는 `BoardEdit`(`POST /api/sessions/:id/board`의 `AddCard`, `EditCard`, `ClosePlan`), 카드의 나머지는 `BoardIntent`(`POST /api/sessions/:id/kanban`의 `Hold`, `Release`, `Requeue`, `Approve`, `Cancel`, `move`는 `Reorder`, `transfer`는 `Transfer`), 보드 명령은 같은 경로의 `KanbanCommand`(`Start`, `RestartLoop`, `RecheckOutcomes`, `Retarget`, `wait`·`unwait`은 바뀐 목록 전체의 `SetDependencies`), `order`는 `POST /api/projects/:id/kanban`의 `MoveGoal`, 답은 `POST /api/sessions/:id/decisions/:requestId`입니다. 작성자는 앱이 사람(`User`)으로 적습니다.
+- 바꾸는 요청은 웹 보드와 같은 길로 갑니다. `add`, `edit`, `close`는 `BoardEdit`(`POST /api/sessions/:id/board`의 `AddCard`, `EditCard`, `ClosePlan`), 카드의 나머지는 `BoardIntent`(`POST /api/sessions/:id/kanban`의 `Hold`, `Release`, `Requeue`, `Approve`, `Cancel`, `move`는 `Reorder`, `transfer`는 `Transfer`), 보드 명령은 같은 경로의 `KanbanCommand`(`Start`, `RestartLoop`, `RecheckChecks`, `Retarget`, `wait`·`unwait`은 바뀐 목록 전체의 `SetDependencies`; `0.11.4` 호환용 `RecheckOutcomes` 별칭도 서버가 수락), `order`는 `POST /api/projects/:id/kanban`의 `MoveGoal`, 답은 `POST /api/sessions/:id/decisions/:requestId`입니다. 작성자는 앱이 사람(`User`)으로 적습니다.
 - `edit`은 늘 `EditCard`로 보냅니다. 에이전트가 일하는 카드(in_progress)의 변경은 앱이 요청으로 남깁니다(웹 보드의 변경 요청 `ChangeRequest`와 같은 결과). 카드 상태를 여기서 다시 판단하지 않습니다.
 - `requeue`: 카드에 열린 판단이 RetryExhausted면 그 판단에 `requeue`로 답하고, 다른 종류의 열린 판단이 있으면 `decision_pending`(`card`, `decision`)으로 거절하며, 없으면 `BoardIntent.Requeue`를 보냅니다. `start`: Plan이 ready면 `Move run`(Plan 승인, 칸반 시작, stageOnly 해제), 아니면 `KanbanCommand.Start`. `requeue`나 `start` 전에 읽은 보드의 `running.loopStopped`가 true였으면 뒤에 `RestartLoop`을 보냅니다. `pause`·`resume`은 `/api/sessions/:id`의 `SessionChange.Control`입니다.
 - `hold`·`release`는 칸반 보드가 없어도 draft나 ready Plan의 backlog/ready 카드에 됩니다(앱의 `KanbanBoardActions`가 `Workflows.holdCard`로). executing Plan은 칸반 보드가 있어야 합니다.

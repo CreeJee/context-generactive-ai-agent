@@ -815,7 +815,7 @@ const make = Effect.gen(function* () {
         ).pipe(
           Effect.provideContext(checkContext),
           Effect.catch((error) =>
-            Effect.as(logFailure("Glossary export check skipped")(error), []),
+            Effect.as(logFailure("Vocabulary export check skipped")(error), []),
           ),
         ),
     });

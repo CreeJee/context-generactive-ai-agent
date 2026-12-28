@@ -88,8 +88,8 @@ const ResolveChangeRequestInput = Schema.Union([
   }),
 ]);
 
-const toDecision = (settle: typeof ResolveChangeRequestInput.Type): ChangeDecision =>
-  Match.value(settle).pipe(
+const toDecision = (request: typeof ResolveChangeRequestInput.Type): ChangeDecision =>
+  Match.value(request).pipe(
     Match.discriminatorsExhaustive("decision")({
       apply: () => ChangeDecision.cases.Apply.make({}),
       reassign: () => ChangeDecision.cases.Reassign.make({}),
@@ -200,11 +200,11 @@ const editBoard = {
 - split: replace a card that is not running with smaller cards. The parts keep its dependencies, and cards that depended on it wait for every part.
 - merge: replace cards that are not running with one card that does all of their work. Cards that depended on any of them depend on the new card.
 - insert_prerequisite: add one card for work that cards stopped with a MissingPrerequisite yield need first. Every card in cardIds must be blocked with a Yielded hold; each comes to depend on the new card, restarts in a fresh agent conversation on a clean worktree from the Goal HEAD (its failure streak kept) and goes to backlog, so it becomes ready once the new card is done. List every card asking for the same work in one call.
-- mark_reconciled: after adapting the board to stakeholder answers (question_answered), mark those questions reconciled (questionIds; every reconciling question of the Goal when omitted). The cards in reconciledCardIds lose their QuestionReconciling hold; blocked ones go back to ready, or backlog while a dependency is unfinished, keeping their failure streak.
+- mark_reconciled: after adapting the board to domain question answers (question_answered), mark those questions reconciled (questionIds; every reconciling question of the Goal when omitted). The cards in reconciledCardIds lose their QuestionReconciling hold; blocked ones go back to ready, or backlog while a dependency is unfinished, keeping their failure streak.
 - cancel: take a card off the board. A running attempt is stopped; the card's work stays on its branch.
 - move: move a card between statuses. Moving a running card stops its attempt. Moving a blocked card back to ready after replanning it starts a new failure streak; the next repeated failure goes to a person. A refused move answers the card's status now and the statuses it may move to.
 - requeue: put a blocked card the queue dead-lettered back on the queue. It continues in its worktree.
-- resolve_change_request: settle a user's pending change to a running card. decision apply continues the card with the change at once, reassign applies it and restarts the card in a fresh agent conversation, reject keeps the card as it is and records your reason for the user.
+- resolve_change_request: resolve a user's pending change to a running card. decision apply continues the card with the change at once, reassign applies it and restarts the card in a fresh agent conversation, reject keeps the card as it is and records your reason for the user.
 - apply_goal_change: after the Goal changed, give one verdict per card goalChange.cards names (a card without one continues): continue, amend (change the card and tell its agent), stop (block it with a reason), replace (a new card takes its place) or needs_decision (a person decides). Only cards serving a changed or dropped outcome are held, or every unfinished card when the statement, constraints or non-goals changed; the others keep running. The held cards resume once this is saved.
 - recheck: check again the checks that ended without a verdict: the cards in unjudgedCards, the outcomes in unjudgedOutcomes and the goalCheck whose needsUser is false. Refused with needs_user when every such check waits for the user (no verifier model chosen, its account's limit spent or its login refused), or nothing_to_recheck.
 - retarget: make the branch checked out in the project now the Goal's target (the board's schedule.targetBranch) and restart the Goal branch from it, so new cards start from that branch. Only before the Goal has work of its own; refused with not_worktree, merge_started, detached_head, goal_has_work (the Goal branch has commits neither branch holds) or cards_started (branches ctx/card/<goalInstanceId>/* exist, cancelled cards' included).
@@ -341,11 +341,11 @@ const make = Effect.gen(function* () {
                 Effect.map(actions.requeueCard(sessionId, cardId, author), (requeued) => ({
                   requeued,
                 })),
-              resolve_change_request: (settle) =>
+              resolve_change_request: (request) =>
                 actions.resolveChangeRequest(
                   sessionId,
-                  settle.requestId,
-                  toDecision(settle),
+                  request.requestId,
+                  toDecision(request),
                   author,
                 ),
               apply_goal_change: ({ verdicts }) =>
@@ -383,7 +383,7 @@ Your part is what the loop cannot decide. Read the board with read_kanban_board,
 - A user's change request to a running card: resolve_change_request (apply, reassign, or reject with a reason).
 - A changed Goal: apply_goal_change for the cards it holds; they wait for it. A new outcome holds no card: add cards for it.
 - A blocked card with a Yielded hold: its agent stopped it with yield_card. Read the reason and note: MissingPrerequisite needs a card for the missing work: give the cards whose notes ask for the same work one insert_prerequisite call listing them all, never one card each. TooLarge needs a split, RuleUnclear needs a decision or a question to the user.
-- Cards with a QuestionReconciling hold: a stakeholder's answer changed a choice they were built on. Adapt the board to the new choice (edit, add or split cards; never reopen done cards: add cards instead), then mark_reconciled with the question ids and the cards that may continue.
+- Cards with a QuestionReconciling hold: a domain question answer changed a choice they were built on. Adapt the board to the new choice (edit, add or split cards; never reopen done cards: add cards instead), then mark_reconciled with the question ids and the cards that may continue.
 - A blocked card whose deliveries ran out: requeue once the cause is understood.
 - The user asks the board to target the branch they now have checked out: retarget.
 - A Goal outcome that is unplanned or not_met: add cards that serve it (their outcomes name its id), reading a not_met verdict for what is missing.
@@ -396,7 +396,8 @@ const reasonText = {
   goal_changed:
     "The Goal changed: classify the cards it holds with edit_kanban_board apply_goal_change.",
   replan_requested: "A card keeps failing and asks to be replanned.",
-  change_requested: "A user asked to change a running card: settle it.",
+  change_requested:
+    "A user asked to change a running card: resolve it with resolve_change_request.",
   outcomes_open: "A Goal outcome is unplanned or not_met: add cards that serve it.",
   file_overlap:
     "A card's expected files overlap a running card of another Goal; the later card waits. Reorder or split cards if waiting is not right.",
@@ -409,7 +410,7 @@ const reasonText = {
   card_yielded:
     "A card agent stopped its card with yield_card: read each yielded card's reason and note on the board. MissingPrerequisite: merge the requests that ask for the same work into one insert_prerequisite call listing every such card. TooLarge: split the card. RuleUnclear: decide or ask the user.",
   question_answered:
-    "A stakeholder answered a question with a choice other than the one the work followed, before the merge. The cards it affects wait with a QuestionReconciling hold (running ones were stopped without a failure; done cards stay done). Change, add or split cards for the new choice, then call edit_kanban_board mark_reconciled with the question ids and the cards that may continue; the Goal does not verify or merge until then.",
+    "A domain question was answered with a choice other than the one the work followed, before the merge. The cards it affects wait with a QuestionReconciling hold (running ones were stopped without a failure; done cards stay done). Change, add or split cards for the new choice, then call edit_kanban_board mark_reconciled with the question ids and the cards that may continue; the Goal does not verify or merge until then.",
 } as const satisfies { readonly [Reason in KanbanAttentionReason]: string };
 
 /** The automatic follow-up prompt when the loop needs the model. */

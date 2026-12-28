@@ -1067,7 +1067,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         );
       return yield* Match.valueTags(disposition, {
         Blocked: () => retained,
-        HumanDecision: () => retained,
+        DeveloperDecision: () => retained,
         Done: () => remove(false),
         Cancelled: () => remove(true),
         Restarted: ({ generation }) =>

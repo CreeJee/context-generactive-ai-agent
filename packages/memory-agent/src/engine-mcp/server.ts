@@ -296,7 +296,7 @@ const AnswerQuestionInput = Schema.Struct({
   }),
   choiceId: Schema.String.annotate({ description: "The id of one of the question's choices." }),
   note: Schema.optionalKey(
-    Schema.String.annotate({ description: "What the stakeholder added in their own words." }),
+    Schema.String.annotate({ description: "Additional context in the respondent's own words." }),
   ),
 });
 const ApproveOverlayInput = Schema.Struct({
@@ -638,7 +638,7 @@ A Goal belongs to one engine conversation. Its Plan is a board of cards; when th
 Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), wait on a board without polling with wait_goal_board (it returns when the board needs you or changes), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
 Inspect a Goal's subagents, card worktree folder and transcript with read_goal_agents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_goal_session.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
-Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_vocabulary; pass a conversation to see its Goal's Overlay on top of Base. Save a word the user confirmed with save_vocabulary.
+Read the project's wiki (domain pages and rules, ADRs, vocabulary) with list_wiki, read_wiki_page and read_vocabulary; pass a conversation to see its Goal's Overlay on top of Base. Save a word the user confirmed with save_vocabulary.
 A Goal's domain questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_domain_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
 Read and update global engine settings with read_engine_settings and update_engine_settings, and manage registered projects and protected branches with list_projects, read_project and configure_project.
 list_provider_accounts shows each provider's subscription accounts, compatible endpoints (with URL, key presence and registered models), quota, optional model catalogs and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; set_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, executor, verifier, skillRouter, improvement); configure_compatible_endpoint manages compatible endpoints, renames accounts/endpoints, discovers models, registers/removes models and tests models without ever taking or returning credentials.`;
@@ -2823,7 +2823,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "answer_domain_question",
       {
         description:
-          "Record a stakeholder's answer to a Goal question, as the user relays it. Name the question by its questionId or `#number` from read_question_bundle; `choiceId` is one of its choices' ids, `note` what they added. The same choice as the one the work follows only updates the note (confirmed_default). Before the merge a different choice applies at once while no affected card started (applied_pre_merge); otherwise the affected cards stop and wait, without a failure, until the planner reconciles them (reconciling). After the merge it is kept unapplied with a suggested follow-up Goal (unapplied_post_merge); merged work is not reopened. Answer only what the stakeholder decided. Answers the stored answer, or `{ error }`: conversation_not_found, project_not_found, goal_missing, question_not_found, choice_invalid (with the `choices` it takes).",
+          "Record an answer to a Goal domain question, as the user relays it. Name the question by its questionId or `#number` from read_question_bundle; `choiceId` is one of its choices' ids, `note` what they added. The same choice as the one the work follows only updates the note (confirmed_default). Before the merge a different choice applies at once while no affected card started (applied_pre_merge); otherwise the affected cards stop and wait, without a failure, until the planner reconciles them (reconciling). After the merge it is kept unapplied with a suggested follow-up Goal (unapplied_post_merge); merged work is not reopened. Answer only what was decided. Answers the stored answer, or `{ error }`: conversation_not_found, project_not_found, goal_missing, question_not_found, choice_invalid (with the `choices` it takes).",
         inputSchema: answerQuestionSchema,
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       },
@@ -2833,7 +2833,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "read_pre_release_briefing",
       {
         description:
-          "Read a conversation's Goal pre-release briefing, what a person reviews before the Goal merges: `overlayStatus`, `wikiDiff` (the Overlay against Base: domain pages, rules, ADRs and glossary added, modified and removed, with a Korean `summaryMarkdown`), `questions` (implementedDefaults: unanswered ones built with their default; answered; reconcilingCount), `assumptions` (agent assumptions) and `canRelease` (the spec is not a draft and no answer waits to be reconciled). Never a code diff. Read-only. Answers `{ error }`: conversation_not_found, project_not_found, goal_missing.",
+          "Read a conversation's Goal pre-release briefing, what a person reviews before the Goal merges: `overlayStatus`, `wikiDiff` (the Overlay against Base: domain pages, rules, ADRs and vocabulary added, modified and removed, with a Korean `summaryMarkdown`), `questions` (implementedDefaults: unanswered ones built with their default; answered; reconcilingCount), `assumptions` (agent assumptions) and `canRelease` (the spec is not a draft and no answer waits to be reconciled). Never a code diff. Read-only. Answers `{ error }`: conversation_not_found, project_not_found, goal_missing.",
         inputSchema: conversationOnlySchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },

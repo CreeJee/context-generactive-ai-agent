@@ -17,7 +17,7 @@ const listed = (title: string, items: ReadonlyArray<string>) =>
   items.length === 0 ? [] : [`${title}:`, ...items.map((item) => `- ${item}`)];
 
 /**
- * The view as prompt text; "" for an empty view, so the prompt stays as it was. Its glossary is not
+ * The view as prompt text; "" for an empty view, so the prompt stays as it was. Its vocabulary is not
  * here: every run reads it in the project vocabulary (`projects/project-vocabulary.ts`).
  */
 export const wikiContextText = (view: WikiView): string => {
@@ -70,7 +70,7 @@ const lines = (stdout: string) => stdout.split("\n").filter((line) => line !== "
 
 /**
  * The exports of the non-test .ts/.tsx files changed at `root` against the Goal HEAD (tracked
- * changes and new untracked files) that use a glossary entry's forbidden synonym. Reads only.
+ * changes and new untracked files) that use a vocabulary entry's forbidden synonym. Reads only.
  */
 export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(function* (
   root: string,
@@ -113,7 +113,7 @@ export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(functio
 /** The verifier's reason for forbidden exports. */
 export const forbiddenExportsNote = (forbidden: ReadonlyArray<ForbiddenExport>): string =>
   [
-    "Exports use a glossary term's forbidden synonym; rename them to the code term:",
+    "Exports use a vocabulary term's forbidden synonym; rename them to the code term:",
     ...forbidden.map(
       (hit) =>
         `- ${hit.path}: ${hit.symbol} uses "${hit.matchedForbidden}"; use codeTerm "${hit.canonicalCodeTerm}" (${hit.domainTerm})`,

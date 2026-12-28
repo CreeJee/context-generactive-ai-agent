@@ -7970,7 +7970,7 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 5시간 구독 한도 `429` 구간 기록에서 이미 코딩을 마치고 `verify`에 들어간 카드들이 `CardVerifier`에서 `VerdictFailure.NotFinished`(`provider_rate_limited`)로 끝났는데, `OutcomeVerifier`·`GoalVerifier`와 달리 `orchestrator.ts`의 `verifyIn`이 이를 `failCard`로 처리했다. 그래서 끝난 카드가 `ready`(`generation + 1`, `failureStreak + 1`)로 밀려나 처음부터 다시 코딩하다 `blocked`(`ReplanRequested`)까지 번졌다.
 
 - `verdictUnjudged`(`NoVerdict`, `NotFinished`, `ModelSelectionRequired`, `Unavailable`)는 실패 사다리를 올리지 않고 카드를 `verify`에 그대로 보류한다(`unjudgedCards`). `Rejected`와 `ChangedWork`만 기존처럼 `failCard`로 보낸다.
-- 보류된 카드는 `checks_unjudged`로 계획자에게 알리고, `KanbanBoardView.unjudgedCards`·`RunningBoard.uncheckedCards`·`/board`·MCP(`read_goal_board`, `wait_goal_board`)에 드러낸다. `recheck`는 사람만 풀 수 있는 실패(`verdictNeedsUser`)를 제외하고, 사용자의 `recheckOutcomes`는 모든 보류 카드·결과·Goal 검증을 다시 실행한다.
+- 보류된 카드는 `checks_unjudged`로 계획자에게 알리고, `KanbanBoardView.unjudgedCards`·`RunningBoard.uncheckedCards`·`/board`·MCP(`read_goal_board`, `wait_goal_board`)에 드러낸다. `recheck`는 사람만 풀 수 있는 실패(`verdictNeedsUser`)를 제외하고, 사용자의 `recheckChecks`(`KanbanCommand.RecheckChecks`, `0.11.4` 호환용 `RecheckOutcomes` 별칭 유지)는 모든 보류 카드·결과·Goal 검증을 다시 실행한다.
 - `unjudgedCards` 기록은 검증 fiber 종료 전에 끝나고 `run-state` 발행과 `pokes`는 `Fiber.await` 뒤로 미뤄, 종료 직후 `recheck`가 `FiberMap`에 걸려 버려지거나 다음 look이 즉시 중복 검증을 시작하지 않게 한다.
 
 ## 카드 검증 프롬프트에 Goal 브랜치 대비 변경 파일과 diff를 넣는다 (2026-12-27)

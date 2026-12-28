@@ -81,9 +81,9 @@ export const readGoalQuestions = {
 export const editGoalQuestions = {
   name: "edit_goal_questions",
   description: `Change this Goal's domain questions or agent assumptions, one edit per call. Send it as edit; edit.action picks the change:
-- add: a new question (questionId not yet used); edit: replace a question with the same questionId. Write recipientRole, question, context, choices and defaultRationale for a non-developer: no code paths, wiki links or commit hashes. defaultChoiceId must name one of its choices; the work follows it until the stakeholder answers.
+- add: a new question (questionId not yet used); edit: replace a question with the same questionId. Write recipientRole, question, context, choices and defaultRationale for a non-developer: no code paths, wiki links or commit hashes. defaultChoiceId must name one of its choices; the work follows it until the question is answered.
 - delete: remove a question by questionId.
-- mark_reconciled: after adapting the board to stakeholder answers, mark those questions reconciled (questionIds; every reconciling question when omitted). The cards in reconciledCardIds lose their QuestionReconciling hold.
+- mark_reconciled: after adapting the board to domain question answers, mark those questions reconciled (questionIds; every reconciling question when omitted). The cards in reconciledCardIds lose their QuestionReconciling hold.
 - record_assumption: a small non-blocking assumption the work proceeds on (summary, rationale, optional cardId); delete_assumption removes one by assumptionId.
 Refusals answer an error code: choice_invalid (defaultChoiceId names no choice), QuestionNotSelfContained (field and matched text), question_exists, question_not_found, assumption_not_found, goal_finished, no_goal, board_unavailable.`,
   parameters: EditGoalQuestionsInput,

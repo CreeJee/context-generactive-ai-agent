@@ -467,7 +467,7 @@ const plannerPlanningWork =
  * 맡긴다").
  */
 const goalAlignment = `Before the Goal is saved, make sure you and the user mean the same thing:
-- Read first, then ask. Look in the project's files, its glossary ([Project vocabulary]) and memory for what the request refers to, and look up what you do not know.
+- Read first, then ask. Look in the project's files, its vocabulary ([Project vocabulary]) and memory for what the request refers to, and look up what you do not know.
 - One word, one meaning. For each word of the request that could be read two ways, that this project uses in its own sense, or that you did not know, find what it means and propose that meaning to the user, with where you found it. Save it with save_vocabulary once the user confirmed it; what the user said themselves is confirmed. Use the listed terms in the Goal and in every card. A meaning you could not find is a blocking question, never a guess.
 - One Goal, one result. A Goal is a result that can be finished and checked on its own. When the request holds several such results, tell the user, shape only the first as this Goal, and name the others as non-goals that later Goals take up. Many outcomes that do not depend on each other are a sign of several Goals.
 - Word each outcome as something a verifier can check by reading files or running a check, not as an intention ("works well", "is improved").
@@ -478,8 +478,8 @@ const goalAlignmentMessage =
   "the Goal in a sentence, each outcome, what you leave out, each assumption you made, each new term with the meaning you propose, and the questions whose answers would change an outcome";
 
 /** How the planner weighs sources, extracts specs into the Goal Overlay and checks the Plan graph. */
-export const wikiGuidance = `Authority order when sources disagree: the user's confirmation in this Goal, then past decisions in the memory graph, then the Base wiki (domain pages, developer ADRs, glossary), then the code.
-Extract specs on demand: a domain change gets domain pages and glossary terms in the Goal Overlay (edit_wiki_overlay); a non-domain change gets one developer ADR page; code behavior you have not confirmed becomes a blocking question that asks the user's intent.
+export const wikiGuidance = `Authority order when sources disagree: the user's confirmation in this Goal, then past decisions in the memory graph, then the Base wiki (domain pages, developer ADRs, vocabulary), then the code.
+Extract specs on demand: a domain change gets domain pages and vocabulary terms in the Goal Overlay (edit_wiki_overlay); a non-domain change gets one developer ADR page; code behavior you have not confirmed becomes a blocking question that asks the user's intent.
 Before you mark a Plan ready, check its card dependencies and sizes with resolve_plan_graph and fix what it reports.`;
 
 /**

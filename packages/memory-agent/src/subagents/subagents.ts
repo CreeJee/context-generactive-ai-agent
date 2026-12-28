@@ -494,7 +494,7 @@ const make = Effect.gen(function* () {
   const memos = yield* ProgressMemos;
   const attachments = yield* Attachments;
   const projectCommands = yield* ProjectCommands;
-  const projectGlossary = yield* ProjectVocabulary;
+  const projectVocabulary = yield* ProjectVocabulary;
   const contextEngines = yield* ContextEngines;
   const queue = yield* MessageQueue;
   const delivery = yield* QueueDelivery;
@@ -987,7 +987,7 @@ const make = Effect.gen(function* () {
         },
         yield* Effect.provideContext(projectInstructionsHook(binding.project.root), platform),
         yield* projectCommands.hookFor(binding.project.id),
-        yield* projectGlossary.hookFor(
+        yield* projectVocabulary.hookFor(
           { projectId: binding.project.id, sessionId: binding.sessionId },
           false,
         ),

@@ -3,6 +3,7 @@ import { expect } from "vite-plus/test";
 import type { JsonValue } from "../../src/json.ts";
 import { AgUiEvent } from "../../src/loop/chunks.ts";
 import { workflowPhaseRefusalCode } from "../../src/workflow/tool-refusal.ts";
+import { BoardAuthor } from "../../src/workflow/card.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { runTurn, toolResults } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -73,6 +74,11 @@ const startRunningBoard = (sessionId: string) =>
             },
           ],
         });
+        yield* workflows.holdCard(
+          sessionId,
+          { cardId: "p1", hold: true },
+          BoardAuthor.cases.User.make({}),
+        );
         yield* workflows.move(sessionId, "run");
       }),
     ),
