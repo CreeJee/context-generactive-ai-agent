@@ -164,8 +164,9 @@ const retiredToolEffects = {
   read_subagent_tool_result: "read",
   // Removed with 0.5.1 tool streamlining.
   save_code_skill: "effectful",
+  run_skill: "effectful",
   delegate_to_agent: "effectful",
-  // Replaced by save_code_skill, which also saves ts skills.
+  // Replaced by save_code_skill, itself removed since.
   save_shell_skill: "effectful",
   // Replaced by completion notifications and their follow-up; it only read status.
   wait_subagents: "read",

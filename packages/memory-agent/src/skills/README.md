@@ -29,7 +29,7 @@
 
 - `Skills`: 스킬 폴더를 읽기만 한다
 - `ProjectSkills.setDisabled`: `sessions.disabled_skills`를 바꾼다
-- `AgentSkills`: `skill_candidates`·`promoted_skills`·`skill_runs`를 읽고 쓴다. 승격은 후보 DELETE와 `promoted_skills` UPSERT를 한 트랜잭션으로 한다
+- `AgentSkills`: `skill_candidates`·`promoted_skills`를 읽고 쓴다. 옛 버전이 대화마다 저장한 후보(`session_id`가 있는 행)는 그 대화에 보여 주기만 하고, 옛 `skill_runs` 행은 읽지 않는다. 승격은 후보 DELETE와 `promoted_skills` UPSERT를 한 트랜잭션으로 한다
 - `SkillReviews`: 후보마다 모델 호출 한 번과 `api_usage`의 `skill-review` 기록, 사용자 폴더 `.agents/skills/<name>` 읽기·삭제·쓰기
 - `SkillRouter`: 모델 호출 한 번과 `api_usage`의 `skill-routing` 기록
 - `committedSkillFolders`: run 폴더에서 `git ls-tree`를 실행한다

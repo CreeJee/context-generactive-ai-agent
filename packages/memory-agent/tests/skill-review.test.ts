@@ -4,14 +4,13 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SqlClient } from "effect/sql";
 import { Projects } from "../src/projects/projects.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
-import { expect, test } from "vite-plus/test";
-import type { StoredMessage } from "../src/chat-store/schema.ts";
+import { expect } from "vite-plus/test";
 import { AgentSkills } from "../src/skills/agent-skills.ts";
-import { SkillReviews, skillRunsIn } from "../src/skills/skill-review.ts";
+import { SkillReviews } from "../src/skills/skill-review.ts";
 import { selectTestModel } from "./support/provider.ts";
 import { TestEnv, freshSession, testAgent } from "./support/test-env.ts";
 
-/** An assistant message calling `tool` for the skill `skill`. */
+/** Runs git with `args` in `root` and expects it to succeed. */
 const git = Effect.fn("skillReviewTest.git")(function* (root: string, args: string[]) {
   const platform = yield* Layer.build(NodeServices.layer);
   const spawner = Context.get(platform, ChildProcessSpawner.ChildProcessSpawner);
@@ -25,42 +24,6 @@ const git = Effect.fn("skillReviewTest.git")(function* (root: string, args: stri
   expect(exitCode).toBe(0);
 }, Effect.scoped);
 
-const call = (id: string, tool: string, skill: string): StoredMessage => ({
-  role: "assistant",
-  toolCalls: [
-    { id, type: "function", function: { name: tool, arguments: JSON.stringify({ name: skill }) } },
-  ],
-});
-const answer = (toolCallId: string, content: string): StoredMessage => ({
-  role: "tool",
-  toolCallId,
-  content,
-});
-const failure = (toolCallId: string, error: string): StoredMessage => ({
-  role: "tool",
-  toolCallId,
-  content: "",
-  error,
-});
-
-test("a run counts for the content its skill has at the end, and only once it has an answer", () => {
-  const runs = skillRunsIn([
-    call("a", "run_skill", "lint"),
-    answer("a", "old version"),
-    call("b", "save_code_skill", "lint"),
-    answer("b", "saved"),
-    call("c", "run_skill", "lint"),
-    failure("c", "exit 1"),
-    call("d", "run_skill", "build"),
-    answer("d", "built"),
-    call("e", "run_skill", "build"),
-  ]);
-  expect(runs).toEqual([
-    { name: "lint", toolCallId: "c", failed: true, result: "exit 1" },
-    { name: "build", toolCallId: "d", failed: false, result: "built" },
-  ]);
-});
-
 testAgent({ testProvider: {} })("skill review", (it) => {
   it.effect(
     "a promoted candidate reaches every conversation and the user's skill folder; a kept one stays",
@@ -70,29 +33,24 @@ testAgent({ testProvider: {} })("skill review", (it) => {
         const sessionId = yield* freshSession;
         yield* selectTestModel();
         const agentSkills = yield* AgentSkills;
-        yield* agentSkills.saveCandidate({
-          projectId: project.id,
-          sessionId,
-          name: "promote-me",
-          files: {
-            "SKILL.md": "---\nname: promote-me\ndescription: Print the project's name\n---\n",
-            "scripts/run.sh": "printf promote $1\n",
+        yield* agentSkills.syncFound(project.id, "outside", [
+          {
+            name: "promote-me",
+            files: {
+              "SKILL.md": "---\nname: promote-me\ndescription: Print the project's name\n---\n",
+              "scripts/run.sh": "printf promote $1\n",
+            },
           },
-        });
-        yield* agentSkills.saveCandidate({
-          projectId: project.id,
-          sessionId,
-          name: "one-off",
-          files: {
-            "SKILL.md": "---\nname: one-off\ndescription: Print one value\n---\n",
-            "scripts/run.sh": "printf once $1\n",
+          {
+            name: "one-off",
+            files: {
+              "SKILL.md": "---\nname: one-off\ndescription: Print one value\n---\n",
+              "scripts/run.sh": "printf once $1\n",
+            },
           },
-        });
-        const reviews = yield* SkillReviews;
-        yield* reviews.afterRun(project, sessionId, [
-          call("r1", "run_skill", "promote-me"),
-          answer("r1", "promote"),
         ]);
+        const reviews = yield* SkillReviews;
+        yield* reviews.afterRun(project, sessionId);
 
         const other = yield* agentSkills.visible(project.id, yield* freshSession);
         expect(other.map((skill) => [skill._tag, skill.name])).toEqual([
@@ -106,19 +64,15 @@ testAgent({ testProvider: {} })("skill review", (it) => {
         );
 
         const sql = yield* SqlClient.SqlClient;
-        const kept = yield* sql<{ kept_reason: string; reviewed_runs: number }>`
-          SELECT kept_reason, reviewed_runs FROM skill_candidates
-          WHERE session_id = ${sessionId} AND name = 'one-off'`;
-        expect(kept).toEqual([{ kept_reason: "검토 결과: keep", reviewed_runs: 0 }]);
-        const [reviewedAt] = yield* sql<{ reviewed_at: string }>`
-          SELECT reviewed_at FROM skill_candidates WHERE session_id = ${sessionId}`;
+        const keptCandidates = sql<{ name: string; kept_reason: string; reviewed_at: string }>`
+          SELECT name, kept_reason, reviewed_at FROM skill_candidates
+          WHERE project_id = ${project.id}`;
+        const kept = yield* keptCandidates;
+        expect(kept).toMatchObject([{ name: "one-off", kept_reason: "검토 결과: keep" }]);
 
-        // Nothing changed and nothing ran again: no second review.
-        yield* reviews.afterRun(project, sessionId, []);
-        expect(
-          yield* sql<{ reviewed_at: string }>`
-            SELECT reviewed_at FROM skill_candidates WHERE session_id = ${sessionId}`,
-        ).toEqual([reviewedAt]);
+        // Nothing changed: no second review.
+        yield* reviews.afterRun(project, sessionId);
+        expect(yield* keptCandidates).toEqual(kept);
       }),
   );
 
@@ -151,7 +105,7 @@ testAgent({ testProvider: {} })("skill review", (it) => {
         const project = yield* (yield* Projects).add(root);
         const sessionId = (yield* (yield* Sessions).create(project.id)).id;
         const reviews = yield* SkillReviews;
-        yield* reviews.afterRun(project, sessionId, []);
+        yield* reviews.afterRun(project, sessionId);
 
         const agentSkills = yield* AgentSkills;
         const visibleNames = Effect.map(agentSkills.visible(project.id, sessionId), (visible) =>
@@ -170,12 +124,12 @@ testAgent({ testProvider: {} })("skill review", (it) => {
         const copy = path.join(skills, "promote-me-outside/SKILL.md");
         const promotedText = yield* fs.readFileString(copy);
         yield* fs.remove(path.join(skills, "promote-me-outside"), { recursive: true });
-        yield* reviews.afterRun(project, sessionId, []);
+        yield* reviews.afterRun(project, sessionId);
         expect(yield* fs.readFileString(copy)).toBe(promotedText);
 
         // A changed copy stays as it is and is reviewed as an edit of the promoted skill.
         yield* writeSkill("promote-me-outside", "changed");
-        yield* reviews.afterRun(project, sessionId, []);
+        yield* reviews.afterRun(project, sessionId);
         expect(yield* fs.readFileString(copy)).toContain("changed");
         const promoted = yield* agentSkills.promotedCopies(project.id);
         expect(promoted.map((skill) => skill.files["SKILL.md"])).toEqual([
@@ -199,16 +153,16 @@ testAgent({ testProvider: {} })("skill review", (it) => {
       yield* fs.writeFileString(path.join(folder, "SKILL.md"), "mine\n");
 
       const sessionId = yield* freshSession;
-      yield* (yield* AgentSkills).saveCandidate({
-        projectId: project.id,
-        sessionId,
-        name: "promote-me-mine",
-        files: {
-          "SKILL.md": "---\nname: promote-me-mine\ndescription: Print\n---\n",
-          "scripts/run.sh": "printf app $1\n",
+      yield* (yield* AgentSkills).syncFound(project.id, "outside", [
+        {
+          name: "promote-me-mine",
+          files: {
+            "SKILL.md": "---\nname: promote-me-mine\ndescription: Print\n---\n",
+            "scripts/run.sh": "printf app $1\n",
+          },
         },
-      });
-      yield* (yield* SkillReviews).afterRun(project, sessionId, []);
+      ]);
+      yield* (yield* SkillReviews).afterRun(project, sessionId);
 
       expect(yield* fs.readDirectory(folder)).toEqual(["SKILL.md"]);
       const sql = yield* SqlClient.SqlClient;

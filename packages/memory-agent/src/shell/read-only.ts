@@ -8,8 +8,6 @@ import { path } from "../runtime/synchronous-path.ts";
  * that answers the careful way for any text it cannot read.
  *
  * - {@link looksOnly}: the script only looks, so it runs without asking.
- * - {@link runsArguments}: the script runs its arguments as a command, so one approval of it
- *   would cover any command.
  * - {@link pathsLeaving}: the paths a script names outside the folders it may change.
  * - {@link gitStateChange}: a `git` step that is not known to leave the repository as it is.
  *
@@ -458,86 +456,6 @@ const fromProgram = (piece: Piece): Piece =>
   Arr.dropWhile(piece, (word) => isAssignment(word) || HashSet.has(prefixWords, word.raw));
 
 const baseName = (program: string) => program.split("/").at(-1) ?? "";
-
-const expands = (word: Word) => /[$`]/u.test(word.raw);
-
-/**
- * A word holding a command substitution this reading cannot follow: its parentheses or backticks
- * do not pair up inside the word, or the command inside it names a variable.
- */
-const opaqueSubstitution = ({ raw }: Word) => {
-  const count = (pattern: RegExp) => Array.from(raw.matchAll(pattern)).length;
-  return (
-    /\$\(|`/u.test(raw) &&
-    (raw.replaceAll("$(", "").includes("$") ||
-      count(/\(/gu) !== count(/\)/gu) ||
-      count(/`/gu) % 2 !== 0)
-  );
-};
-
-/** Shell words that run nothing, so an expanded argument of theirs is only a value. */
-const inertPrograms = HashSet.make(
-  "echo",
-  "printf",
-  "[",
-  "test",
-  "cd",
-  "shift",
-  "exit",
-  "return",
-  "local",
-  "case",
-  "for",
-);
-/** Interpreters that hand the arguments after a script's path to that script. */
-const scriptInterpreters = HashSet.make("node", "python", "python3");
-/** Interpreter options that take code or a module to run, so no script path is certain. */
-const codeOptions = ["-e", "-c", "-p", "-r", "-m"];
-const longCodeOptions = ["--eval", "--import", "--require"];
-const shells = HashSet.make("sh", "bash", "zsh", "dash", "ksh");
-
-/** Whether one command runs what the script's arguments hold. `piped` commands read a pipe. */
-const pieceRunsArguments = (piece: Piece, piped: boolean): boolean => {
-  const [program, ...args] = fromProgram(piece);
-  if (program === undefined) return false;
-  const name = baseName(program.text);
-  if (expands(program) || name === "eval" || (piped && HashSet.has(shells, name))) return true;
-  if (HashSet.has(inertPrograms, name)) return false;
-  const separator = args.findIndex((word) => word.raw === "--");
-  const interpreterTakesScript =
-    HashSet.has(scriptInterpreters, name) &&
-    !args.some(
-      (word) =>
-        codeOptions.includes(word.text) ||
-        longCodeOptions.some((option) => word.text.startsWith(option)),
-    );
-  return args.some((word, index) => {
-    const afterSeparator = separator !== -1 && index > separator;
-    const afterScriptPath =
-      interpreterTakesScript &&
-      args.slice(0, index).some((before) => !expands(before) && !before.text.startsWith("-"));
-    return expands(word) && !afterSeparator && !afterScriptPath;
-  });
-};
-
-/**
- * True when a sh skill's script runs its arguments as a command, so that approving it once would
- * approve any command. An allowlist: a word with `$` or a backtick may stand only where it cannot
- * become a program or an option, which is after a literal `--`, as an argument of a shell word that runs
- * nothing, on the right of an assignment, or after the script path of `node` or `python`.
- * Everything else is `true`, as is a script this reading cannot follow.
- */
-export const runsArguments = (script: string): boolean => {
-  const { steps, unreadable } = scan(script);
-  return (
-    unreadable ||
-    steps.some((step) =>
-      step.some(
-        (piece, index) => piece.some(opaqueSubstitution) || pieceRunsArguments(piece, index > 0),
-      ),
-    )
-  );
-};
 
 /** A `git` command without the `-C <folder>` before its subcommand. */
 const withoutGitFolder = ([git = "", ...words]: ReadonlyArray<string>): ReadonlyArray<string> =>

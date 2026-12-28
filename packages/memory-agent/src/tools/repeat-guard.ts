@@ -17,7 +17,7 @@ const sameResultLimit = 3;
  */
 const sameFailureLimit = 20;
 
-/** A command that did not succeed, as run_skill and the outside command tools answer it. */
+/** A command that did not succeed, as run_command answers it. */
 const decodeUnsucceeded = Schema.decodeUnknownOption(
   Schema.Struct({
     status: Schema.Literals(["failed", "timed_out", "cancelled"]),

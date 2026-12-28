@@ -16,9 +16,9 @@ import {
 const { isAbsolute, join, relative, resolve } = path;
 
 /**
- * The one path policy every tool asks: the file tools, the outside tools, `run_skill`'s working
- * directory, a card's sh scripts and saving a code skill. `paths.ts` holds the checks; this module
- * decides which of them a path meets.
+ * The one path policy every tool asks: the file tools, the outside tools, `run_command`'s working
+ * directory and a card's sh scripts. `paths.ts` holds the checks; this module decides which of
+ * them a path meets.
  *
  * - A relative path is read below the run's root.
  * - An absolute path below the run's root is read as the root-relative path it spells.
@@ -27,7 +27,7 @@ const { isAbsolute, join, relative, resolve } = path;
  *   says so (`pathMapped`). A file the copy does not have but the user's folder does (one git does
  *   not track, like `.env` or `node_modules`) is read in the user's folder; writes always go to the
  *   copy.
- * - Any other absolute path is outside: only the outside tools, and `run_skill` below a temporary
+ * - Any other absolute path is outside: only the outside tools, and `run_command` below a temporary
  *   folder, take it.
  *
  * Paths are compared as real paths by device and inode, so a linked root (`/tmp` →
@@ -250,7 +250,7 @@ export const temporaryRoots = Effect.flatMap(temporaryDirectory, (temporary) =>
 ).pipe(Effect.map(Arr.dedupe));
 
 /**
- * `run_skill`'s working directory: a project path as the file tools read it, or a folder below a
+ * `run_command`'s working directory: a project path as the file tools read it, or a folder below a
  * temporary folder. `relative` is what the result shows: root-relative, or the absolute temporary
  * folder.
  */

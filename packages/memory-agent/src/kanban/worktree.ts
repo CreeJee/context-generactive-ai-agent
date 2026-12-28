@@ -35,9 +35,9 @@ export const cardBranchName: {
   (goal: string, card: string): string;
 } = EffectFunction.dual(2, (goal: string, card: string) => `${cardBranchFolder(goal)}/${card}`);
 
-/** A worktree as the card's file tools and code skills see it. */
+/** A worktree as the card's file tools and commands see it. */
 export interface CardWorktree {
-  /** Where the project sits inside the worktree; the card's file tools and code skills start here. */
+  /** Where the project sits inside the worktree; the card's file tools and commands start here. */
   readonly toolRoot: string;
   /** Folders the card's tools must not reach, such as the user's checkout and other worktrees. */
   readonly deniedRoots: readonly string[];

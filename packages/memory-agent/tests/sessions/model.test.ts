@@ -154,15 +154,15 @@ testAgent({
             pinnedConversationModel,
           );
           const agentSkills = yield* AgentSkills;
-          yield* agentSkills.saveCandidate({
-            projectId: project.id,
-            sessionId: pinnedConversation.id,
-            name: "promote-me",
-            files: {
-              "SKILL.md": "---\nname: promote-me\ndescription: Promote\n---\nPromote\n",
+          yield* agentSkills.syncFound(project.id, "outside", [
+            {
+              name: "promote-me",
+              files: {
+                "SKILL.md": "---\nname: promote-me\ndescription: Promote\n---\nPromote\n",
+              },
             },
-          });
-          yield* (yield* SkillReviews).afterRun(project, pinnedConversation.id, []);
+          ]);
+          yield* (yield* SkillReviews).afterRun(project, pinnedConversation.id);
           expect(
             yield* sqlAll(
               "SELECT model FROM api_usage_responses WHERE root_session_id = ? AND purpose = 'skill-review'",

@@ -221,7 +221,7 @@ const make = Effect.gen(function* () {
      */
     deepestContaining: (folder: string) => Effect.map(deepest(folder), Option.map(toProject)),
 
-    /** Registering a root widens what file tools and code skills may touch, so it is checked here. */
+    /** Registering a root widens what file tools and commands may touch, so it is checked here. */
     add: (requestedRoot: string) =>
       Effect.gen(function* () {
         const absolute = path.resolve(requestedRoot);

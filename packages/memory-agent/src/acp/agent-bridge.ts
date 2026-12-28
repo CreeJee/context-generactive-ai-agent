@@ -106,6 +106,7 @@ import { type ProviderId, SubscriptionAccountProvider } from "../providers/contr
 import type { AccountLoginState } from "../oauth/contracts.ts";
 import { openInBrowser } from "../runtime/open-in-browser.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
+import { runCommandSpec } from "../tools/definitions.ts";
 import {
   RunFailureCode,
   runFailureCodeOf,
@@ -520,17 +521,6 @@ const askedCall = Match.type<PendingInterrupts["pending"][number]>().pipe(
 const decodeCommandScript = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ script: Schema.String })),
 );
-const decodeSkillScript = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      program: Schema.Struct({ runtime: Schema.Literal("sh"), script: Schema.String }),
-    }),
-  ),
-);
-/** A run_skill call of a ts skill gives `input`; a sh skill takes `args` alone. */
-const decodeSkillInput = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ input: Schema.Unknown })),
-);
 
 /**
  * What an approval request says besides its title, so that an editor shows what is asked and why:
@@ -538,21 +528,13 @@ const decodeSkillInput = Schema.decodeUnknownOption(
  * for a call that has none of these.
  */
 const approvalDetail = ({ toolName, argumentsJson, reason }: AskedCall) => {
-  const script = Match.value(toolName).pipe(
-    Match.when("run_command", () =>
-      Option.map(decodeCommandScript(argumentsJson), (command) => command.script),
-    ),
-    Match.when("save_code_skill", () =>
-      Option.map(decodeSkillScript(argumentsJson), ({ program }) => program.script),
-    ),
-    Match.orElse(() => Option.none<string>()),
-  );
-  const runsScript =
-    Option.isSome(script) ||
-    (toolName === "run_skill" && Option.isNone(decodeSkillInput(argumentsJson)));
+  const script =
+    toolName === runCommandSpec.name
+      ? Option.map(decodeCommandScript(argumentsJson), (command) => command.script)
+      : Option.none<string>();
   return [
     ...Option.toArray(script),
-    ...(runsScript
+    ...(Option.isSome(script)
       ? [
           i18n._(
             msg({

@@ -11,11 +11,11 @@ const refusalHints = HashMap.fromIterable<string, string>([
     "Project file tools take paths relative to the project, with / separators and no . or .. segments, or absolute paths inside it; outside tools take absolute paths.",
   ],
   ["credential", "Credential files are never read or changed, even with approval."],
-  ["git_internal", "Files inside .git are not changed directly; run git through a sh skill."],
+  ["git_internal", "Files inside .git are not changed directly; run git through run_command."],
   ["inside_project", "The path is inside the project; use the project file tools instead."],
   [
     "outside_project",
-    "The path is outside the project. Project file tools and run_skill's workdir take paths inside it; run_skill's workdir may also be below a temporary folder; use the outside tools for other files.",
+    "The path is outside the project. Project file tools and run_command's workdir take paths inside it; run_command's workdir may also be below a temporary folder; use the outside tools for other files.",
   ],
   [
     "outside_tool_root",

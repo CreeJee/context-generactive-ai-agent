@@ -7,7 +7,7 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  */
 
 /**
- * How approval-required tools (saving code skills, writes outside the project) are allowed.
+ * How approval-required tools (commands that do not only look, writes outside the project) are allowed.
  * `ask`: the user answers every call. `auto`: a classifier allows, asks or blocks each call first.
  * `full`: approval-required calls run immediately under the app's path and credential restrictions.
  * `supervised`: as `ask`, and the user also answers every file change inside the project.

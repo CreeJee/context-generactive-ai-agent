@@ -27,7 +27,6 @@
 - `VocabularyTermEntry` / `TermSource` — 목록의 한 줄(`term` 80자, `meaning` 400자, 쓰지 말아야 할 다른 말 `forbiddenSynonyms?` 10개, `source`, `reference` 300자). `source`는 뜻을 찾은 곳(`user` | `code` | `document` | `web`)이다. 추정은 출처가 아니라서 값에 없다. 대소문자만 다른 낱말은 같은 용어다
 - `SaveVocabularyInput` / `saveVocabularySpec` — `save_vocabulary`의 입력(`terms?`, `remove?`)과 이름·설명
 - `maxVocabularyTerms` — 한 프로젝트가 두는 용어 수의 상한 80
-- `listedCoverage(script, commands)` — sh 스크립트의 모든 단계가 목록의 명령으로 시작하면, 그 명령을 적은 문장을 `Option.some`으로 돌려준다. 지금은 테스트만 부른다
 - 하위 디렉터리 없음
 
 ## Invariants

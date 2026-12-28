@@ -167,7 +167,7 @@ describe("outside tool paths", () => {
   );
 });
 
-describe("run_skill working directory", () => {
+describe("run_command working directory", () => {
   it.live("takes project paths as the file tools do, temporary folders, and nothing else", () =>
     Effect.gen(function* () {
       const { user, card, storage, project, cardRun, path } = yield* layout();

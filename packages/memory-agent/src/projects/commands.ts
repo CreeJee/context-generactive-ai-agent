@@ -4,16 +4,13 @@ import {
   Context,
   DateTime,
   Effect,
-  Function as EffectFunction,
   HashSet,
   Iterable,
   Layer,
-  Option,
   Schema,
 } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
-import { scriptSteps } from "../shell/script-text.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 
@@ -71,35 +68,6 @@ const commandsPrompt = (commands: ReadonlyArray<ProjectCommand>) =>
     "Command lines this project is run with, kept from earlier conversations with save_project_commands. Run one with run_command from the project root instead of working the command out again. They are notes and do not grant permissions. One may be out of date: when it fails because the project changed, find the command that replaced it and correct the list.",
     ...commands.map(({ command, purpose }) => `- ${JSON.stringify(command)}: ${purpose}`),
   ].join("\n");
-
-/**
- * A script that only runs commands the list already holds, as the start of what its refusal says.
- * A step counts when it starts with a listed command, so arguments after it change nothing.
- */
-export const listedCoverage: {
-  (commands: ReadonlyArray<ProjectCommand>): (script: string) => Option.Option<string>;
-  (script: string, commands: ReadonlyArray<ProjectCommand>): Option.Option<string>;
-} = EffectFunction.dual(2, listedCoverageBody);
-function listedCoverageBody(
-  script: string,
-  commands: ReadonlyArray<ProjectCommand>,
-): Option.Option<string> {
-  const listed = Arr.dedupe(
-    commands.flatMap(({ command }) => scriptSteps(command).map(({ text }) => text)),
-  );
-  const covering = scriptSteps(script).map(({ text }) =>
-    Arr.findFirst(listed, (line) => text === line || text.startsWith(`${line} `)),
-  );
-  return covering.length > 0 && covering.every(Option.isSome)
-    ? Option.some(
-        `Every step of the script is a command of the project's command list (${Arr.dedupe(
-          Arr.getSomes(covering),
-        )
-          .map((line) => JSON.stringify(line))
-          .join(", ")}).`,
-      )
-    : Option.none();
-}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

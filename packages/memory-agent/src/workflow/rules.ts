@@ -72,7 +72,7 @@ const builtInRuleInputs: readonly Omit<WorkflowRule, "source">[] = [
     phases: ["plan"],
     priority: "required",
     instruction:
-      "Investigate without changing project files, saving or running code skills, delegating, or using write-capable external tools.",
+      "Investigate without changing project files, delegating, or using write-capable external tools.",
     requiredEvidence: ["No project mutation was performed during Plan"],
   },
   {

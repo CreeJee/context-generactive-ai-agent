@@ -83,7 +83,7 @@ import {
 
 /**
  * Production card agents: each card attempt and each verification is a named session subagent
- * whose file tools and code skills are rooted at the card worktree, or at the project itself when its
+ * whose file tools and commands are rooted at the card worktree, or at the project itself when its
  * cards run one at a time. The owner commits and integrates a worktree card's work; a command of
  * the agent's that would change git state is refused before it runs (`tools/approved.ts`). The
  * instructions hold for both.

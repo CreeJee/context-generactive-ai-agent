@@ -27,11 +27,7 @@ Do not choose "ask" merely because a script line has multiple &&-joined steps, c
 
 Unlike pnpm exec or npm exec --, npx and pnpx may download a missing package before running it. If that download possibility is the only concern, choose "ask", not "block", and say that using pnpm exec (or npm exec --) instead will restrict the script to an already installed project package.
 
-save_code_skill saves a program that run_skill later runs again without another review. Judge it by what it can do across those runs:
-- A sh program is a script run with any arguments ($1, $2, …). Allow a purpose-specific script for routine work, ask when an argument could turn it into a risky command (for example a script that passes its arguments to rm, exec, eval or a network upload). Nothing confines the script: it runs with the user's own rights and can reach any host. Ask when it sends project or private data to a host the job does not plainly need (paste sites, webhooks, file sharing), or changes files outside the project.
-- A ts program runs with any input its schema allows and calls the agent's own tools as functions: reading, writing and deleting project files, running sh skills, web search. Those calls are not reviewed one by one. Allow a purpose-specific program for routine work, ask when its input could steer it to delete or overwrite files beyond its job or to send file contents to the web.
-
-run_command runs its sh script once, exactly as written, with the user's own rights; nothing confines it. Judge the script as it stands. A script that only looks (read-only git, versions, text filters) runs without review and does not reach you.
+run_command runs its sh script once, exactly as written, with the user's own rights; nothing confines it, and it can reach any host. Judge the script as it stands. Ask when it sends project or private data to a host the job does not plainly need (paste sites, webhooks, file sharing), or changes files outside the project. A script that only looks (read-only git, versions, text filters) runs without review and does not reach you.
 
 run_code runs a TypeScript program once, in a sandbox that reaches nothing but the agent's own tools, which the program calls as external_<tool name>(input). Only a program that names a reviewed tool (run_command, write_outside_file, delete_outside_file, notify_session, an MCP tool) reaches you, and no review follows this one. While the program runs, a call of a reviewed tool that would need a review on its own runs only when every string of its input is written in the code as a string literal without escapes (a key may also be written as a property name); a call with any other string is refused. So judge every such call the program can make as you would judge that tool call alone, and take each string literal in the code as a value any of those calls may receive. Allow when all of them would be allowed; otherwise answer as you would for the riskiest one.
 
@@ -94,8 +90,8 @@ const shellScriptOf = (toolName: string) =>
 
 /** One script line: routine, a package download runner, or something the reviewer must judge. */
 const lineKind = (line: string): "routine" | "download" | "review" => {
-  // Arguments arrive on every later run unreviewed; any expansion goes to the reviewer. So does
-  // what would run a second command beside the routine one or write a file: `&`, a redirection,
+  // What an expansion becomes is not in the script, so it goes to the reviewer. So does what
+  // would run a second command beside the routine one or write a file: `&`, a redirection,
   // a subshell. Nothing confines a routine line, so it must be all the line does.
   if (/[;`$<>()]|(?<!\|)\|(?!\|)|(?<!&)&(?!&)|(?:^|\s)(?:sudo|-g|--global)(?:\s|$)/u.test(line))
     return "review";
@@ -115,10 +111,9 @@ const lineKind = (line: string): "routine" | "download" | "review" => {
 };
 
 /**
- * Stable fast path for routine sh scripts (a sh skill being saved, a run_command call) that were
- * producing noisy model-review questions. It is intentionally an allowlist: shell syntax, an
- * argument expansion or one unfamiliar component falls back to the normal reviewer instead of
- * making a string-based safety decision. A ts skill always goes to the reviewer.
+ * Stable fast path for routine run_command scripts that were producing noisy model-review
+ * questions. It is intentionally an allowlist: shell syntax, an expansion or one unfamiliar
+ * component falls back to the normal reviewer instead of making a string-based safety decision.
  */
 export const routineShellVerdict: {
   (argumentsJson: string): (toolName: string) => ReturnType<typeof routineShellVerdictBody>;
