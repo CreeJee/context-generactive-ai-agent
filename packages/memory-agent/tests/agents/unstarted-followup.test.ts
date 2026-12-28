@@ -12,6 +12,7 @@ import {
 } from "../../src/testing/scripted-model.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlGet } from "../support/sql.ts";
+import { leaveTaskEnd } from "../support/task-end.ts";
 import { testAgent } from "../support/test-env.ts";
 import { freshSession, send, until } from "./agent-env.ts";
 
@@ -51,21 +52,7 @@ testAgent({
         yield* send(sessionId, "hello");
         MutableRef.set(modelGone, true);
         const notifications = yield* OrchestratorNotifications;
-        const ended = `${sessionId}:ended`;
-        yield* notifications.putOnce({
-          id: ended,
-          sessionId,
-          sender: "task",
-          delivery: "wake",
-          payload: {
-            _tag: "TaskStatus",
-            taskId: `${sessionId}:task`,
-            parentRunId: `${sessionId}:run`,
-            kind: "completed",
-            summary: "Task ended",
-            detail: {},
-          },
-        });
+        const ended = yield* leaveTaskEnd(sessionId, "Task ended");
         // Taking a message out of the queue makes the server look at the session again, as the end of
         // a subagent does.
         const queued = yield* (yield* MessageQueue).add(sessionId, "taken back", [], "wake");

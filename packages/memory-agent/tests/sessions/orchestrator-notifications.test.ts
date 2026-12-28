@@ -1,163 +1,157 @@
 import { Effect, HashSet } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
-import { OrchestratorNotifications, Sessions, type MessageDelivery } from "memory-agent";
+import { OrchestratorNotifications, Sessions } from "memory-agent";
+import type { NotificationDelivery } from "../../src/agent/notification-delivery.ts";
 import {
   boardCallWrites,
   taskStatusWrites,
 } from "../../src/sessions/orchestrator-notifications.ts";
+import type { TaskStatusChange } from "../../src/work-trace/task-status.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
-import { sqlGet } from "../support/sql.ts";
+import { sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
+/** The status change that tells the end of the task `taskId`. */
+const taskEnd = (taskId: string, summary = "Done"): TaskStatusChange => ({
+  _tag: "TaskStatus",
+  taskId,
+  parentRunId: "run-1",
+  kind: "completed",
+  summary,
+  detail: { attemptId: "a-1" },
+});
+
 /**
- * A new conversation of the test project and what puts one message of another conversation, or
- * the end of one background task, in its notifications. Tests in a block share the agent, so
- * every test takes its own target.
+ * A new conversation of the test project, its notifications and the writes that put one there.
+ * Tests in a block share the agent, so every test takes its own conversation and names its rows
+ * after it.
  */
 const target = Effect.gen(function* () {
   const env = yield* TestEnv;
-  const { project, session } = env;
-  const to = yield* env.use(Effect.flatMap(Sessions, (sessions) => sessions.create(project.id)));
-  const put = (body: string) =>
-    env.use(
-      Effect.flatMap(OrchestratorNotifications, (notifications) =>
-        notifications.put({
-          sessionId: to.id,
-          sender: "conversation",
-          delivery: "next_run",
-          payload: { projectId: project.id, fromSessionId: session.id, fromRunId: "run-1", body },
-        }),
-      ),
+  const to = yield* env.use(
+    Effect.flatMap(Sessions, (sessions) => sessions.create(env.project.id)),
+  );
+  const sql = yield* env.use(SqlClient.SqlClient);
+  const idOf = (name: string) => `${to.id}:${name}`;
+  const putTaskEnd = (name: string, delivery: NotificationDelivery, summary?: string) =>
+    Effect.as(
+      taskStatusWrites(sql).putOnce({
+        id: idOf(name),
+        sessionId: to.id,
+        delivery,
+        payload: taskEnd(name, summary),
+      }),
+      idOf(name),
     );
-  const putTask = (taskId: string, delivery: MessageDelivery) =>
-    env.use(
-      Effect.flatMap(OrchestratorNotifications, (notifications) =>
-        notifications.put({
-          sessionId: to.id,
-          sender: "task",
-          delivery,
-          payload: {
-            _tag: "BackgroundEnd",
-            taskId,
-            parentRunId: "run-1",
-            kind: "shell",
-            title: "ls",
-            status: "completed",
-          },
-        }),
+  const notifications = env.use(OrchestratorNotifications);
+  return {
+    env,
+    to,
+    notifications,
+    idOf,
+    putTaskEnd,
+    redact: taskStatusWrites(sql).redact,
+    replaceBoardCall: boardCallWrites(sql).replace,
+    /** The task rows that wait and that messages telling `told` do not tell. */
+    untold: (told: ReadonlyArray<string>) =>
+      env.use(
+        Effect.flatMap(notifications, (store) =>
+          store.untoldTaskNotifications(to.id, HashSet.fromIterable(told)),
+        ),
       ),
-    );
-  return { env, to, put, putTask };
+    hold: env.use(Effect.flatMap(WorkTraceStore, (trace) => trace.holdParentNotifications(to.id))),
+    resume: env.use(
+      Effect.flatMap(WorkTraceStore, (trace) => trace.resumeParentNotifications(to.id)),
+    ),
+  };
 });
+
+const idsOf = (rows: ReadonlyArray<{ readonly id: string }>) => rows.map((row) => row.id);
 
 const stateOf = (id: string) =>
   sqlGet("SELECT state, delivered_run_id FROM orchestrator_notifications WHERE id = ?", id);
 
 testAgent()(function (it) {
-  it.effect("notifications put for a conversation wait there, oldest first", () =>
+  it.effect("a task's rows wait, oldest first, until the conversation tells them", () =>
     Effect.gen(function* () {
-      const { env, to, put } = yield* target;
-      const first = yield* put("one");
-      const second = yield* put("two");
-      expect(first).toEqual({
-        id: expect.any(String),
-        sessionId: to.id,
-        sender: "conversation",
-        delivery: "next_run",
-        payload: {
-          projectId: env.project.id,
-          fromSessionId: env.session.id,
-          fromRunId: "run-1",
-          body: "one",
-        },
-        state: "waiting",
-        deliveredRunId: null,
-        createdAt: expect.any(String),
-        deliveredAt: null,
-      });
-      expect(
-        yield* env.use(
-          Effect.flatMap(OrchestratorNotifications, (notifications) =>
-            notifications.pending(to.id),
-          ),
-        ),
-      ).toEqual([first, second]);
+      const { putTaskEnd, untold } = yield* target;
+      const first = yield* putTaskEnd("one", "next_run");
+      const second = yield* putTaskEnd("two", "next_run");
+      expect(yield* untold([])).toEqual([
+        { id: first, payload: taskEnd("one"), createdAt: expect.any(String) },
+        { id: second, payload: taskEnd("two"), createdAt: expect.any(String) },
+      ]);
+      expect(idsOf(yield* untold([first]))).toEqual([second]);
+      // Being given the rows writes nothing: they are given again.
+      expect(idsOf(yield* untold([]))).toEqual([first, second]);
     }),
   );
 
-  it.effect("untold gives the waiting rows the conversation does not tell", () =>
+  it.effect("the end of a background task an older version stored is still given", () =>
     Effect.gen(function* () {
-      const { env, to, put } = yield* target;
-      const first = yield* put("one");
-      const second = yield* put("two");
-      const notifications = yield* env.use(OrchestratorNotifications);
-      const untold = (told: HashSet.HashSet<string>) =>
-        env.use(notifications.untold(to.id, "conversation", told));
-      expect(yield* untold(HashSet.empty())).toEqual([first, second]);
-      expect(yield* untold(HashSet.make(first.id))).toEqual([second]);
-      // Being given the rows writes nothing: they are given again.
-      expect(yield* untold(HashSet.empty())).toEqual([first, second]);
+      const { to, idOf, untold } = yield* target;
+      yield* sqlRun(
+        `INSERT INTO orchestrator_notifications (id, session_id, sender, delivery, payload, state,
+          created_at)
+        VALUES (?, ?, 'task', 'wake', ?, 'waiting', '2026-11-01T00:00:00.000Z')`,
+        idOf("shell"),
+        to.id,
+        '{"type":"BackgroundEnd","taskId":"shell","parentRunId":"run-1","kind":"shell","title":"ls","status":"completed"}',
+      );
+      expect(yield* untold([])).toEqual([
+        {
+          id: idOf("shell"),
+          payload: {
+            _tag: "BackgroundEnd",
+            taskId: "shell",
+            parentRunId: "run-1",
+            kind: "shell",
+            title: "ls",
+            status: "completed",
+          },
+          createdAt: "2026-11-01T00:00:00.000Z",
+        },
+      ]);
     }),
   );
 
   it.effect("heard marks the rows the model answered delivered by that run", () =>
     Effect.gen(function* () {
-      const { env, to, put } = yield* target;
-      const done = yield* put("done");
-      const other = yield* put("other");
-      const notifications = yield* env.use(OrchestratorNotifications);
-      const heard = (delivered: HashSet.HashSet<string>) =>
-        env.use(notifications.heard(to.id, "run-a", delivered));
-      expect(yield* heard(HashSet.make(done.id))).toEqual([done.id]);
-      expect(yield* env.use(notifications.pending(to.id))).toEqual([other]);
-      expect(yield* stateOf(done.id)).toEqual({ state: "delivered", delivered_run_id: "run-a" });
+      const { env, to, notifications, putTaskEnd, untold } = yield* target;
+      const done = yield* putTaskEnd("done", "next_run");
+      const other = yield* putTaskEnd("other", "next_run");
+      const { heard } = yield* notifications;
+      yield* env.use(heard(to.id, "run-a", HashSet.make(done)));
+      expect(idsOf(yield* untold([]))).toEqual([other]);
+      expect(yield* stateOf(done)).toEqual({ state: "delivered", delivered_run_id: "run-a" });
       // A row already delivered stays as it is, and no ids mark nothing.
-      expect(yield* heard(HashSet.make(done.id))).toEqual([]);
-      expect(yield* heard(HashSet.empty())).toEqual([]);
+      yield* env.use(heard(to.id, "run-b", HashSet.make(done)));
+      yield* env.use(heard(to.id, "run-b", HashSet.empty()));
+      expect(yield* stateOf(done)).toEqual({ state: "delivered", delivered_run_id: "run-a" });
+      expect(idsOf(yield* untold([]))).toEqual([other]);
     }),
   );
 
-  it.effect("a conversation whose notifications are on hold is given nothing", () =>
-    Effect.gen(function* () {
-      const { env, to, put } = yield* target;
-      const row = yield* put("wait out");
-      const notifications = yield* env.use(OrchestratorNotifications);
-      yield* env.use(
-        Effect.flatMap(WorkTraceStore, (trace) => trace.holdParentNotifications(to.id)),
-      );
-      expect(yield* env.use(notifications.untold(to.id, "conversation", HashSet.empty()))).toEqual(
-        [],
-      );
-      expect(yield* env.use(notifications.pending(to.id))).toEqual([row]);
-    }),
+  it.effect(
+    "a conversation whose notifications are on hold is given nothing until they resume",
+    () =>
+      Effect.gen(function* () {
+        const { hold, resume, putTaskEnd, untold } = yield* target;
+        const row = yield* putTaskEnd("wait-out", "next_run");
+        yield* hold;
+        expect(yield* untold([])).toEqual([]);
+        yield* resume;
+        expect(idsOf(yield* untold([]))).toEqual([row]);
+      }),
   );
 
   it.effect("a waiting row survives the agent closing and opening again", () =>
     Effect.gen(function* () {
-      const { env, to, put } = yield* target;
-      const row = yield* put("persist");
+      const { env, putTaskEnd, untold } = yield* target;
+      const row = yield* putTaskEnd("persist", "next_run");
       yield* env.reopen;
-      expect(
-        yield* env.use(
-          Effect.flatMap(OrchestratorNotifications, (notifications) =>
-            notifications.pending(to.id),
-          ),
-        ),
-      ).toEqual([row]);
-    }),
-  );
-
-  it.effect("untold gives only the named sender's rows", () =>
-    Effect.gen(function* () {
-      const { env, to, put, putTask } = yield* target;
-      const message = yield* put("one");
-      const end = yield* putTask("task-a", "next_run");
-      const notifications = yield* env.use(OrchestratorNotifications);
-      expect(yield* env.use(notifications.untold(to.id, "task", HashSet.empty()))).toEqual([end]);
-      expect(yield* env.use(notifications.untold(to.id, "conversation", HashSet.empty()))).toEqual([
-        message,
-      ]);
+      expect(idsOf(yield* untold([]))).toEqual([row]);
     }),
   );
 
@@ -165,240 +159,175 @@ testAgent()(function (it) {
     "a waiting row that wakes is reported until the model answers it, and not while notifications are held",
     () =>
       Effect.gen(function* () {
-        const { env, to, putTask } = yield* target;
-        const notifications = yield* env.use(OrchestratorNotifications);
-        const wakes = env.use(notifications.wakes(to.id));
+        const { env, to, notifications, hold, resume, putTaskEnd, untold } = yield* target;
+        const store = yield* notifications;
+        const wakes = env.use(store.wakes(to.id));
         // A row that waits for a run that starts anyway wakes nothing.
-        yield* putTask("task-later", "next_run");
+        yield* putTaskEnd("later", "next_run");
         expect(yield* wakes).toBe(false);
-        const waking = yield* putTask("task-waking", "wake");
+        const waking = yield* putTaskEnd("waking", "wake");
         expect(yield* wakes).toBe(true);
-        yield* env.use(
-          Effect.flatMap(WorkTraceStore, (trace) => trace.holdParentNotifications(to.id)),
-        );
+        yield* hold;
         expect(yield* wakes).toBe(false);
-        yield* env.use(
-          Effect.flatMap(WorkTraceStore, (trace) => trace.resumeParentNotifications(to.id)),
-        );
+        yield* resume;
         expect(yield* wakes).toBe(true);
         // Being given the row changes nothing.
-        yield* env.use(notifications.untold(to.id, "task", HashSet.empty()));
+        yield* untold([]);
         expect(yield* wakes).toBe(true);
-        yield* env.use(notifications.heard(to.id, "run-a", HashSet.make(waking.id)));
+        yield* env.use(store.heard(to.id, "run-a", HashSet.make(waking)));
         expect(yield* wakes).toBe(false);
       }),
   );
 
-  it.effect("a row put once under an id is stored once", () =>
+  it.effect("a message another conversation left with an older version wakes nothing", () =>
     Effect.gen(function* () {
-      const { env, to } = yield* target;
-      const notifications = yield* env.use(OrchestratorNotifications);
-      const putOnce = (title: string) =>
-        env.use(
-          notifications.putOnce({
-            id: "task-1",
-            sessionId: to.id,
-            sender: "task",
-            delivery: "wake",
-            payload: {
-              _tag: "BackgroundEnd",
-              taskId: "task-1",
-              parentRunId: "run-1",
-              kind: "shell",
-              title,
-              status: "completed",
-            },
-          }),
-        );
-      yield* putOnce("ls");
-      yield* putOnce("pwd");
-      const rows = yield* env.use(notifications.pending(to.id));
-      expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ id: "task-1", payload: { title: "ls" } });
-      // A row that was delivered stays delivered when its sender puts it again.
-      yield* env.use(notifications.deliver(to.id, "run-a", ["task-1"]));
-      yield* putOnce("ls");
-      expect(yield* stateOf("task-1")).toEqual({ state: "delivered", delivered_run_id: "run-a" });
-    }),
-  );
-
-  it.effect("keeps a task's status change and gives it to the task sender's reader", () =>
-    Effect.gen(function* () {
-      const { env, to } = yield* target;
-      const notifications = yield* env.use(OrchestratorNotifications);
-      const payload = {
-        _tag: "TaskStatus",
-        taskId: "t-1",
-        parentRunId: "run-1",
-        kind: "completed",
-        summary: "Done",
-        detail: { attemptId: "a-1" },
-      } as const;
-      yield* env.use(
-        notifications.putOnce({
-          id: "status-kept",
-          sessionId: to.id,
-          sender: "task",
-          delivery: "wake",
-          payload,
-        }),
+      const { env, to, notifications, idOf, untold } = yield* target;
+      yield* sqlRun(
+        `INSERT INTO orchestrator_notifications (id, session_id, sender, delivery, payload, state,
+          created_at)
+        VALUES (?, ?, 'conversation', 'wake', '{}', 'waiting', '2026-11-01T00:00:00.000Z')`,
+        idOf("dispatch"),
+        to.id,
       );
-      expect(
-        (yield* env.use(notifications.untold(to.id, "task", HashSet.empty()))).map(
-          (entry) => entry.payload,
-        ),
-      ).toEqual([payload]);
+      // No run tells it any more, so a run started for it would start another for ever.
+      expect(yield* env.use((yield* notifications).wakes(to.id))).toBe(false);
+      expect(yield* untold([])).toEqual([]);
     }),
   );
 
   it.effect("taskStatusWrites stores a change once and redacts a deleted task's words", () =>
     Effect.gen(function* () {
-      const { env, to, putTask } = yield* target;
-      const writes = taskStatusWrites(yield* env.use(SqlClient.SqlClient));
-      const change = (id: string, taskId: string, summary: string) =>
-        ({
-          id,
-          sessionId: to.id,
-          delivery: "wake",
-          payload: {
-            _tag: "TaskStatus",
-            taskId,
-            parentRunId: "run-1",
-            kind: "completed",
-            summary,
-            detail: { attemptId: "a-1" },
-          },
-        }) as const;
-      const first = change("status-once", "t-1", "Done");
-      const other = change("status-other", "t-2", "Other");
-      yield* writes.putOnce(first);
-      yield* writes.putOnce(change("status-once", "t-1", "Done again"));
-      yield* writes.putOnce(other);
-      // A background end of the same task id is not a status change: its words stay.
-      const end = yield* putTask("t-1", "next_run");
-      const notifications = yield* env.use(OrchestratorNotifications);
-      const payloads = Effect.map(env.use(notifications.pending(to.id)), (rows) =>
+      const { env, to, notifications, putTaskEnd, redact, untold } = yield* target;
+      const once = yield* putTaskEnd("once", "wake");
+      yield* putTaskEnd("once", "wake", "Done again");
+      const other = yield* putTaskEnd("other", "wake", "Other");
+      const payloads = Effect.map(untold([]), (rows) =>
         Object.fromEntries(rows.map((row) => [row.id, row.payload])),
       );
       expect(yield* payloads).toEqual({
-        "status-once": first.payload,
-        "status-other": other.payload,
-        [end.id]: end.payload,
+        [once]: taskEnd("once"),
+        [other]: taskEnd("other", "Other"),
       });
-      yield* writes.redact("t-1");
+      yield* redact("once");
       expect(yield* payloads).toEqual({
-        "status-once": {
-          ...first.payload,
-          summary: "Deleted task lifecycle notification",
-          detail: {},
-        },
-        "status-other": other.payload,
-        [end.id]: end.payload,
+        [once]: { ...taskEnd("once", "Deleted task lifecycle notification"), detail: {} },
+        [other]: taskEnd("other", "Other"),
       });
+      // A row that was delivered stays delivered when its sender puts it again.
+      yield* env.use((yield* notifications).heard(to.id, "run-a", HashSet.make(once)));
+      yield* putTaskEnd("once", "wake");
+      expect(yield* stateOf(once)).toEqual({ state: "delivered", delivered_run_id: "run-a" });
     }),
   );
 
   it.effect("boardCallWrites keeps one waiting call for a Goal", () =>
     Effect.gen(function* () {
-      const { env, to } = yield* target;
-      const writes = boardCallWrites(yield* env.use(SqlClient.SqlClient));
-      const notifications = yield* env.use(OrchestratorNotifications);
+      const { env, to, notifications, idOf, replaceBoardCall, untold } = yield* target;
+      const store = yield* notifications;
       const call = (
-        id: string,
+        name: string,
         goalInstanceId: string,
         reasons: ReadonlyArray<"outcomes_open" | "replan_requested" | "file_overlap">,
       ) =>
-        writes.replace({
-          id,
+        replaceBoardCall({
+          id: idOf(name),
           sessionId: to.id,
           call: { _tag: "BoardCall", goalInstanceId, reasons },
         });
-      const waiting = Effect.map(
-        env.use(notifications.untold(to.id, "board", HashSet.empty())),
-        (entries) => entries.map((entry) => entry.id),
-      );
+      const waiting = (goalInstanceId: string) =>
+        env.use(store.boardCallsFor(to.id, goalInstanceId));
 
       yield* call("c-1", "g-1", ["outcomes_open"]);
-      expect(
-        (yield* env.use(notifications.untold(to.id, "board", HashSet.empty()))).map(
-          (entry) => entry.payload,
-        ),
-      ).toEqual([{ _tag: "BoardCall", goalInstanceId: "g-1", reasons: ["outcomes_open"] }]);
+      expect(yield* waiting("g-1")).toEqual([
+        {
+          id: idOf("c-1"),
+          payload: { _tag: "BoardCall", goalInstanceId: "g-1", reasons: ["outcomes_open"] },
+          createdAt: expect.any(String),
+        },
+      ]);
+      // The task reader is not given the board's call.
+      expect(yield* untold([])).toEqual([]);
 
       // A call the model answered stays; the new one waits beside it.
-      yield* env.use(notifications.deliver(to.id, "run-1", ["c-1"]));
+      yield* env.use(store.heard(to.id, "run-1", HashSet.make(idOf("c-1"))));
       yield* call("c-2", "g-1", ["replan_requested"]);
-      expect(yield* waiting).toEqual(["c-2"]);
-      expect(yield* stateOf("c-1")).toEqual({ state: "delivered", delivered_run_id: "run-1" });
+      expect(idsOf(yield* waiting("g-1"))).toEqual([idOf("c-2")]);
+      expect(yield* stateOf(idOf("c-1"))).toEqual({
+        state: "delivered",
+        delivered_run_id: "run-1",
+      });
 
       // A call that still waits is replaced.
       yield* call("c-3", "g-1", ["file_overlap"]);
-      expect(yield* waiting).toEqual(["c-3"]);
-      expect(yield* stateOf("c-2")).toBeUndefined();
+      expect(idsOf(yield* waiting("g-1"))).toEqual([idOf("c-3")]);
+      expect(yield* stateOf(idOf("c-2"))).toBeUndefined();
 
       // With no reasons no call waits for the Goal; another Goal's call stays.
       yield* call("c-4", "g-2", ["outcomes_open"]);
       yield* call("c-5", "g-1", []);
-      expect(yield* waiting).toEqual(["c-4"]);
-      expect(yield* stateOf("c-5")).toBeUndefined();
+      expect(yield* waiting("g-1")).toEqual([]);
+      expect(idsOf(yield* waiting("g-2"))).toEqual([idOf("c-4")]);
+      expect(yield* stateOf(idOf("c-5"))).toBeUndefined();
     }),
   );
 
   it.effect("wakes does not count the board's call", () =>
     Effect.gen(function* () {
-      const { env, to, putTask } = yield* target;
-      const writes = boardCallWrites(yield* env.use(SqlClient.SqlClient));
-      const notifications = yield* env.use(OrchestratorNotifications);
-      yield* writes.replace({
-        id: "call-not-waking",
+      const { env, to, notifications, idOf, putTaskEnd, replaceBoardCall } = yield* target;
+      const wakes = env.use((yield* notifications).wakes(to.id));
+      yield* replaceBoardCall({
+        id: idOf("call"),
         sessionId: to.id,
         call: { _tag: "BoardCall", goalInstanceId: "g-1", reasons: ["outcomes_open"] },
       });
-      expect(yield* env.use(notifications.wakes(to.id))).toBe(false);
-      yield* putTask("task-waking", "wake");
-      expect(yield* env.use(notifications.wakes(to.id))).toBe(true);
+      expect(yield* wakes).toBe(false);
+      yield* putTaskEnd("waking", "wake");
+      expect(yield* wakes).toBe(true);
     }),
   );
 
   it.effect("wakesSince counts only waking rows stored after the given time", () =>
     Effect.gen(function* () {
-      const { env, to, putTask } = yield* target;
-      const notifications = yield* env.use(OrchestratorNotifications);
-      const { createdAt } = yield* putTask("task-waking", "wake");
-      const wakesSince = (since: string) => env.use(notifications.wakesSince(to.id, since));
+      const { env, to, notifications, hold, putTaskEnd, untold } = yield* target;
+      const store = yield* notifications;
+      yield* putTaskEnd("waking", "wake");
+      const createdAt = (yield* untold([])).map((row) => row.createdAt).join();
+      const wakesSince = (since: string) => env.use(store.wakesSince(to.id, since));
       expect(yield* wakesSince(createdAt)).toBe(false);
       expect(yield* wakesSince("2000-01-01T00:00:00.000Z")).toBe(true);
-      yield* env.use(
-        Effect.flatMap(WorkTraceStore, (trace) => trace.holdParentNotifications(to.id)),
-      );
-      expect(yield* wakesSince(createdAt)).toBe(false);
+      yield* hold;
       expect(yield* wakesSince("2000-01-01T00:00:00.000Z")).toBe(false);
     }),
   );
 
-  it.effect("waitingSessions lists the conversations a sender's rows wait in", () =>
+  it.effect("sessionsWithBoardCalls lists the conversations a board's call waits in", () =>
     Effect.gen(function* () {
-      const { env, to: answered } = yield* target;
-      const { to: waiting } = yield* target;
-      const writes = boardCallWrites(yield* env.use(SqlClient.SqlClient));
-      const notifications = yield* env.use(OrchestratorNotifications);
-      yield* writes.replace({
-        id: "call-answered",
-        sessionId: answered.id,
-        call: { _tag: "BoardCall", goalInstanceId: "g-1", reasons: ["outcomes_open"] },
-      });
-      yield* writes.replace({
-        id: "call-waiting",
-        sessionId: waiting.id,
-        call: { _tag: "BoardCall", goalInstanceId: "g-2", reasons: ["outcomes_open"] },
-      });
-      yield* env.use(notifications.deliver(answered.id, "run-1", ["call-answered"]));
+      const answered = yield* target;
+      const waiting = yield* target;
+      const store = yield* answered.notifications;
+      yield* Effect.forEach(
+        [answered, waiting],
+        ({ to, idOf, replaceBoardCall }) =>
+          replaceBoardCall({
+            id: idOf("call"),
+            sessionId: to.id,
+            call: {
+              _tag: "BoardCall",
+              goalInstanceId: `${to.id}:goal`,
+              reasons: ["outcomes_open"],
+            },
+          }),
+        { discard: true, concurrency: 1 },
+      );
+      yield* answered.env.use(
+        store.heard(answered.to.id, "run-1", HashSet.make(answered.idOf("call"))),
+      );
       // The tests of this block share the table: only this test's two conversations are looked at.
       expect(
-        (yield* env.use(notifications.waitingSessions("board", "wake"))).filter(
-          (sessionId) => sessionId === answered.id || sessionId === waiting.id,
+        (yield* answered.env.use(store.sessionsWithBoardCalls)).filter(
+          (sessionId) => sessionId === answered.to.id || sessionId === waiting.to.id,
         ),
-      ).toEqual([waiting.id]);
+      ).toEqual([waiting.to.id]);
     }),
   );
 });

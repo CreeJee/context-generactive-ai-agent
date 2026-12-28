@@ -46,7 +46,7 @@ export const ChatApiHandlers = HttpApiBuilder.group(
           Effect.flatMap(Effect.fromResult),
         ),
       run: ({ params, payload }) =>
-        chat.start({ input: payload }, params.session, null).pipe(
+        chat.start(payload, params.session).pipe(
           Effect.catchTags({
             SessionNotFound: sessionNotFound,
             ProjectNotFound: () => refused({ error: "project_not_found" }),

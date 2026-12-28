@@ -8,6 +8,7 @@ import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlGet } from "../support/sql.ts";
+import { leaveTaskEnd } from "../support/task-end.ts";
 import { scriptedRun } from "../support/loop-run.ts";
 
 /** The one row of `orchestrator_notifications` the id names, as fixture SQL reads it. */
@@ -43,25 +44,6 @@ const conversation = Effect.gen(function* () {
   return yield* (yield* Sessions).create(project.id);
 });
 
-/** One waiting status change of a task the conversation started, under the id `id`. */
-const leaveChange = (sessionId: string, id: string, summary: string) =>
-  Effect.flatMap(OrchestratorNotifications, (notifications) =>
-    notifications.putOnce({
-      id,
-      sessionId,
-      sender: "task",
-      delivery: "wake",
-      payload: {
-        _tag: "TaskStatus",
-        taskId: `task-of-${id}`,
-        parentRunId: "parent-run",
-        kind: "completed",
-        summary,
-        detail: {},
-      },
-    }),
-  );
-
 /** The user statement a conversation's run starts from. */
 const userStatement = (text: string) => [{ role: "user" as const, content: text }];
 
@@ -69,9 +51,8 @@ testAgent()(function (it) {
   it.effect("a run is told the waiting status change and delivers it when it finishes", () =>
     Effect.gen(function* () {
       const session = yield* conversation;
-      const id = `${session.id}:change`;
       const summary = "하위 작업이 끝났다";
-      yield* leaveChange(session.id, id, summary);
+      const id = yield* leaveTaskEnd(session.id, summary);
       const runId = `${session.id}:run`;
       yield* scriptedRun({
         runId,
@@ -98,9 +79,8 @@ testAgent()(function (it) {
     () =>
       Effect.gen(function* () {
         const session = yield* conversation;
-        const id = `${session.id}:change`;
         const summary = "한 번만 넣을 상태 변화";
-        yield* leaveChange(session.id, id, summary);
+        const id = yield* leaveTaskEnd(session.id, summary);
         const runId = `${session.id}:run`;
         yield* scriptedRun({
           runId,
@@ -133,8 +113,7 @@ testAgent()(function (it) {
   it.effect("a run that fails after the model answered keeps the change delivered", () =>
     Effect.gen(function* () {
       const session = yield* conversation;
-      const id = `${session.id}:change`;
-      yield* leaveChange(session.id, id, "답한 뒤 실패");
+      const id = yield* leaveTaskEnd(session.id, "답한 뒤 실패");
       const runId = `${session.id}:run`;
       yield* scriptedRun({
         runId,

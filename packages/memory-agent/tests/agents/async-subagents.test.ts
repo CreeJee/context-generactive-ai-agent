@@ -636,17 +636,15 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
           idempotencyKey: `${sessionId}:crash-delivery`,
         });
         expect(
-          (yield* (yield* current(OrchestratorNotifications)).untold(
+          (yield* (yield* current(OrchestratorNotifications)).untoldTaskNotifications(
             sessionId,
-            "task",
             HashSet.empty(),
           )).map((entry) => entry.id),
         ).toContain(notificationId);
         yield* env.reopen;
         expect(
-          (yield* (yield* env.use(OrchestratorNotifications)).untold(
+          (yield* (yield* env.use(OrchestratorNotifications)).untoldTaskNotifications(
             sessionId,
-            "task",
             HashSet.empty(),
           )).map((entry) => entry.id),
         ).toContain(notificationId);

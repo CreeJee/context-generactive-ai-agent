@@ -2,7 +2,6 @@ import { it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import { describe } from "vite-plus/test";
 import { WriteOutsideFileInput } from "../../src/tools/definitions.ts";
-import { NotifySessionInput } from "../../src/sessions/dispatches.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
 import { matchGolden, toolRequestBodies } from "../support/requests.ts";
 
@@ -15,9 +14,18 @@ import { matchGolden, toolRequestBodies } from "../support/requests.ts";
 const cases = [
   { name: "write_outside_file", description: "Write a file.", parameters: WriteOutsideFileInput },
   {
-    name: "notify_session",
-    description: "Notify another session.",
-    parameters: NotifySessionInput,
+    name: "save_note",
+    description: "Save a note.",
+    parameters: Schema.Struct({
+      title: Schema.NonEmptyString.annotate({ description: "What it is about." }),
+      body: Schema.String.pipe(
+        Schema.check(Schema.isMinLength(1)),
+        Schema.check(Schema.isMaxLength(8000)),
+      ).annotate({ description: "At most 8000 characters." }),
+      kind: Schema.optionalKey(
+        Schema.Literals(["draft", "final"]).annotate({ description: "draft by default." }),
+      ),
+    }),
   },
   {
     name: "list_files",

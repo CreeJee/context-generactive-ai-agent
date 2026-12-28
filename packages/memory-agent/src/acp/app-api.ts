@@ -48,7 +48,7 @@ import {
 import { ImportOverview } from "../imports/contracts.ts";
 import { ScanState } from "../improve/contracts.ts";
 import { KagiStatus } from "../kagi/contracts.ts";
-import { QueueEditRequest } from "../queue/queue-state.ts";
+import { QueueEditRequest, type UserMessageDelivery } from "../queue/queue-state.ts";
 import {
   CardFolderView,
   DeveloperDecisionRequest,
@@ -81,7 +81,6 @@ import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
 import { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
-import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
 import { SubagentMessageSent, SubagentStatusView } from "../subagents/subagent-state.ts";
 import { CardRisk, CardStatus } from "../workflow/card.ts";
 import {

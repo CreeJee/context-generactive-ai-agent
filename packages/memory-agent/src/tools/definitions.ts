@@ -138,17 +138,15 @@ export const deleteOutsideFileSpec = {
 } as const;
 
 /**
- * Names of the tools that never run without an approval, in either permission mode. Three call
- * plans make exceptions: a run_command call that only looks (`approved.ts`), a
- * run_code program that names none of these tools (`code.ts`), and a notify_session call that
- * wakes no conversation (`sessions/dispatches.ts`).
+ * Names of the tools that never run without an approval, in either permission mode. Two call plans
+ * make exceptions: a run_command call that only looks (`approved.ts`), and a run_code program that
+ * names none of these tools (`code.ts`).
  */
 export const approvalRequiredToolNames = HashSet.fromIterable([
   runCommandSpec.name,
   writeOutsideFileSpec.name,
   deleteOutsideFileSpec.name,
   "run_code",
-  "notify_session",
 ]);
 
 /** The tools that change a file inside the project. Only `supervised` asks about them. */

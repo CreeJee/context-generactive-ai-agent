@@ -46,11 +46,7 @@ const seed = Effect.fnUntraced(function* () {
 
 /** The operation a request recorded and still has to finish; null when it needs none. */
 const pendingOperationId = LifecycleRequest.$match({
-  requested: ({ operationId }) => operationId,
-  cancelling: ({ operationId }) => operationId,
-  waiting_for_stop: ({ operationId }) => operationId,
-  purging: ({ operationId }) => operationId,
-  failed: ({ operationId }) => operationId,
+  recorded: ({ operationId }) => operationId,
   completed: () => null,
   blocked: () => null,
 });
@@ -152,8 +148,8 @@ describe("Work Trace task lifecycle", () => {
             intent: "archive",
             idempotencyKey: "archive-1",
           });
-          expect(LifecycleRequest.$is("cancelling")(requested)).toBe(true);
-          if (!LifecycleRequest.$is("cancelling")(requested)) return;
+          expect(LifecycleRequest.$is("recorded")(requested)).toBe(true);
+          if (!LifecycleRequest.$is("recorded")(requested)) return;
           expect(
             LifecycleOutcome.$is("waiting_for_stop")(
               yield* trace.finalizeTaskLifecycle(requested.operationId),
@@ -234,7 +230,7 @@ describe("Work Trace task lifecycle", () => {
         expect(yield* told.wakes("s1")).toBe(true);
         // A run that starts anyway is given both.
         expect(
-          (yield* told.untold("s1", "task", HashSet.empty()))
+          (yield* told.untoldTaskNotifications("s1", HashSet.empty()))
             .map(({ payload }) => payload.parentRunId)
             .toSorted(),
         ).toEqual(["kanban:g:S1:1", "parent-1"]);
@@ -381,7 +377,7 @@ describe("Work Trace task lifecycle", () => {
           intent: "delete",
           idempotencyKey: "crash-delete-1",
         });
-        expect(LifecycleRequest.$is("requested")(requested)).toBe(true);
+        expect(LifecycleRequest.$is("recorded")(requested)).toBe(true);
         yield* trace.recoverLifecycleOperations();
         expect((yield* trace.tasks("s1"))[0]?.status).toBe("deleted");
         yield* trace.recoverLifecycleOperations();

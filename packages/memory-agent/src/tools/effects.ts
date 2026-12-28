@@ -52,10 +52,6 @@ export const builtinToolEffects = {
   edit_wiki_overlay: "effectful",
   // A card verifier's verdict decides whether the card is integrated.
   record_card_verdict: "effectful",
-  // Content-only handover, but the dispatch row it inserts is durable, so the response ends
-  // before it runs; its refusals write nothing and are recorded through `refused`. A wake also
-  // starts a run in the other conversation.
-  notify_session: "effectful",
   // Changes the project's command list, which later runs read.
   save_project_commands: "effectful",
   // Changes the project's term list, which later runs and cards read.
@@ -113,7 +109,6 @@ export const builtinToolWorkFolder = {
   resolve_plan_graph: "keeps",
   edit_wiki_overlay: "keeps",
   record_card_verdict: "keeps",
-  notify_session: "keeps",
   save_project_commands: "keeps",
   save_vocabulary: "keeps",
   yield_card: "keeps",
@@ -157,6 +152,7 @@ const retiredToolEffects = {
   save_code_skill: "effectful",
   run_skill: "effectful",
   delegate_to_agent: "effectful",
+  notify_session: "effectful",
   // Removed with the background tasks those tools started.
   get_background_result: "read",
   cancel_background_task: "effectful",

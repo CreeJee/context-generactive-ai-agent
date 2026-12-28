@@ -2,10 +2,7 @@ import { Effect } from "effect";
 import type { SecureRandom } from "effect/crypto";
 import type { StoredMessage } from "../chat-store/schema.ts";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
-import type {
-  NotificationEntry,
-  OrchestratorNotifications,
-} from "../sessions/orchestrator-notifications.ts";
+import type { OrchestratorNotifications } from "../sessions/orchestrator-notifications.ts";
 import {
   hasTaskNotifications,
   heardBy,
@@ -14,36 +11,31 @@ import {
   type TaskNotifications,
 } from "./orchestrator-message.ts";
 
-type TaskEntry = Extract<NotificationEntry, { readonly sender: "task" }>;
-
-/** The task sender's rows as the message builders read them: status changes and background ends. */
-const fromEntries = (entries: ReadonlyArray<TaskEntry>): TaskNotifications => ({
-  tasks: entries.flatMap(({ id, payload }) =>
-    payload._tag === "TaskStatus" ? [{ ...payload, id }] : [],
-  ),
-  background: entries.flatMap(({ payload }) => (payload._tag === "BackgroundEnd" ? [payload] : [])),
-});
-
 /**
- * What a parent session has not been told of: its Work Trace tasks' status changes and its
- * background tasks' ends. Both wait in the orchestrator's notifications (sender `task`): one its
- * conversation does not tell yet joins it, and once the run ended and saved its conversation, the
- * ones it delivered are marked delivered.
+ * What a parent session has not been told of: its Work Trace tasks' status changes, and the ends of
+ * the background tasks an older version ran. Both wait in the orchestrator's notifications
+ * (sender `task`).
  */
 export const taskNotifications = (services: {
   readonly notifications: OrchestratorNotifications["Service"];
   readonly crypto: SecureRandom.SecureRandom["Service"];
 }) => {
   const { notifications, crypto } = services;
-  const consume = (sessionId: string, conversation: ReadonlyArray<StoredMessage>) =>
-    Effect.map(notifications.untold(sessionId, "task", toldIn(conversation).told), fromEntries);
+  /** Those `conversation` does not tell yet, as the message builders read them. */
+  const untold = (sessionId: string, conversation: ReadonlyArray<StoredMessage>) =>
+    Effect.map(
+      notifications.untoldTaskNotifications(sessionId, toldIn(conversation).told),
+      (entries): TaskNotifications => ({
+        tasks: entries.flatMap(({ id, payload }) =>
+          payload._tag === "TaskStatus" ? [{ ...payload, id }] : [],
+        ),
+        background: entries.flatMap(({ payload }) =>
+          payload._tag === "BackgroundEnd" ? [payload] : [],
+        ),
+      }),
+    );
   return {
-    consume,
-    /**
-     * Whether the session has a notification that wakes it (`wake` delivery), unless the user
-     * stopped its notifications. A `next_run` one waits for a run that starts anyway.
-     */
-    wakes: notifications.wakes,
+    untold,
     /**
      * Before each model call of the run, the notifications its conversation does not tell yet join
      * it as the orchestrator's message. Once the run ended and saved its conversation, those it
@@ -52,11 +44,11 @@ export const taskNotifications = (services: {
      */
     hookFor: (sessionId: string, runId: string): RunHook => ({
       joining: (_scope, conversation) =>
-        consume(sessionId, conversation).pipe(
-          Effect.flatMap((notifications: TaskNotifications) =>
-            hasTaskNotifications(notifications)
+        untold(sessionId, conversation).pipe(
+          Effect.flatMap((found) =>
+            hasTaskNotifications(found)
               ? Effect.map(
-                  Effect.flatMap(crypto.uuidV7(), notificationsMessage(notifications)),
+                  Effect.flatMap(crypto.uuidV7(), notificationsMessage(found)),
                   (message): StoredMessage[] => [message],
                 )
               : Effect.succeed<StoredMessage[]>([]),

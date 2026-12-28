@@ -69,9 +69,10 @@ describe("Work Trace heartbeats", () => {
           }),
         ]);
         expect(
-          (yield* (yield* OrchestratorNotifications).untold("s1", "task", HashSet.empty())).flatMap(
-            ({ payload }) => (payload._tag === "TaskStatus" ? [payload.kind] : []),
-          ),
+          (yield* (yield* OrchestratorNotifications).untoldTaskNotifications(
+            "s1",
+            HashSet.empty(),
+          )).flatMap(({ payload }) => (payload._tag === "TaskStatus" ? [payload.kind] : [])),
         ).toContain("failed");
       }),
     ),

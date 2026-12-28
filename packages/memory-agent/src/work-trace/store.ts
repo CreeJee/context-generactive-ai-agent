@@ -16,7 +16,7 @@ import {
   type AttemptFailureStage,
   AttemptStatus,
   HeartbeatState,
-  type LifecycleIntent,
+  LifecycleIntent,
   type ResumeBlocker,
   type RunEventKind,
   TaskStatus,
@@ -77,10 +77,8 @@ const IdRow = Schema.Struct({ id: Schema.String });
 const LifecycleOperationRow = Schema.Struct({
   id: Schema.String,
   project_id: Schema.String,
-  origin_session_id: Schema.NullOr(Schema.String),
-  target_kind: Schema.Literals(["task", "session"]),
   target_id: Schema.String,
-  intent: Schema.Literals(["archive", "restore", "delete"]),
+  intent: LifecycleIntent,
   status: Schema.Literals([
     "requested",
     "cancelling",
@@ -90,22 +88,13 @@ const LifecycleOperationRow = Schema.Struct({
     "blocked",
     "failed",
   ]),
-  idempotency_key: Schema.String,
   blocker: Schema.NullOr(Schema.String),
-  requested_at: Schema.Finite,
-  updated_at: Schema.Finite,
-  completed_at: Schema.NullOr(Schema.Finite),
 });
 const LifecycleTaskRow = Schema.Struct({
   project_id: Schema.String,
-  origin_session_id: Schema.NullOr(Schema.String),
-  agent_id: Schema.NullOr(Schema.String),
-  parent_run_id: Schema.String,
   active_attempt_id: Schema.NullOr(Schema.String),
   archived_at: Schema.NullOr(Schema.Finite),
-  delete_requested_at: Schema.NullOr(Schema.Finite),
   deleted_at: Schema.NullOr(Schema.Finite),
-  purge_receipt_id: Schema.NullOr(Schema.String),
 });
 const StoredFailure = Schema.fromJsonString(AttemptFailure);
 /** One task of a conversation. */
@@ -206,47 +195,20 @@ export type ResumeClaim = Data.TaggedEnum<{
 }>;
 export const ResumeClaim = Data.taggedEnum<ResumeClaim>();
 
-/** A lifecycle operation as its row records it. */
-export interface LifecycleOperationView {
-  readonly operationId: string;
-  readonly projectId: string;
-  readonly sessionId: string | null;
-  readonly targetKind: "task" | "session";
-  readonly targetId: string;
-  readonly intent: LifecycleIntent;
-  readonly blocker: string | null;
-  readonly requestedAt: number;
-  readonly updatedAt: number;
-  readonly completedAt: number | null;
-}
-
-/** An operation still to finish. A new task operation names the child to stop first. */
-type PendingOperation = LifecycleOperationView & {
-  readonly agentId?: string | null;
-  readonly activeAttemptId?: string | null;
-};
-
 /**
- * What asking for an archive, restore or delete gives: the recorded operation under its row's
- * status, or, when none was recorded, `completed` for a target already in the asked state and
- * `blocked` with why it cannot change.
+ * What asking for an archive, restore or delete gives. `completed` and `blocked` name an operation
+ * only for a request made again, whose first one recorded it.
  */
 export type LifecycleRequest = Data.TaggedEnum<{
-  requested: PendingOperation;
-  cancelling: PendingOperation;
-  waiting_for_stop: PendingOperation;
-  purging: PendingOperation;
-  failed: PendingOperation;
-  completed: Omit<Partial<LifecycleOperationView>, "operationId"> & {
-    readonly operationId?: string | null;
+  /** Recorded and still to finish. */
+  recorded: { readonly operationId: string };
+  /** The target is in the asked state. */
+  completed: {
     readonly targetId: string;
     readonly intent: LifecycleIntent;
-    readonly receiptId?: string | null;
+    readonly operationId?: string;
   };
-  blocked: Omit<Partial<LifecycleOperationView>, "operationId" | "blocker"> & {
-    readonly blocker: string | null;
-    readonly operationId?: string | null;
-  };
+  blocked: { readonly blocker: string | null; readonly operationId?: string };
 }>;
 export const LifecycleRequest = Data.taggedEnum<LifecycleRequest>();
 
@@ -811,20 +773,44 @@ const make = Effect.gen(function* () {
       });
     }).pipe(sql.withTransaction);
 
-  /** A retried request answers with the operation it recorded, under that row's status. */
-  const lifecycleOperationView = (row: typeof LifecycleOperationRow.Type): LifecycleRequest =>
-    LifecycleRequest[row.status]({
-      operationId: row.id,
-      projectId: row.project_id,
-      sessionId: row.origin_session_id,
-      targetKind: row.target_kind,
-      targetId: row.target_id,
-      intent: row.intent,
-      blocker: row.blocker,
-      requestedAt: row.requested_at,
-      updatedAt: row.updated_at,
-      completedAt: row.completed_at,
-    });
+  /** Where the operation recorded under this key stands, for a request made again. */
+  const recordedLifecycle = Effect.fnUntraced(function* (idempotencyKey: string) {
+    const found = yield* first(sql`SELECT * FROM lifecycle_operations
+      WHERE idempotency_key = ${idempotencyKey}`);
+    if (!isTruthy(found)) return Option.none<LifecycleRequest>();
+    const { id, target_id, intent, status, blocker } = yield* decodeLifecycleOperation(found);
+    return Option.some(
+      Match.value(status).pipe(
+        Match.withReturnType<LifecycleRequest>(),
+        Match.when("completed", () =>
+          LifecycleRequest.completed({ operationId: id, targetId: target_id, intent }),
+        ),
+        Match.when("blocked", () => LifecycleRequest.blocked({ operationId: id, blocker })),
+        Match.orElse(() => LifecycleRequest.recorded({ operationId: id })),
+      ),
+    );
+  });
+
+  /** Records an operation before anything is stopped for it. */
+  const recordLifecycle = Effect.fnUntraced(function* (operation: {
+    readonly projectId: string;
+    readonly sessionId: string;
+    readonly targetKind: "task" | "session";
+    readonly targetId: string;
+    readonly intent: LifecycleIntent;
+    readonly status: "requested" | "cancelling";
+    readonly idempotencyKey: string;
+  }) {
+    const now = yield* Clock.currentTimeMillis;
+    const operationId = yield* crypto.uuidV4();
+    yield* run(sql`INSERT INTO lifecycle_operations
+      (id, project_id, origin_session_id, target_kind, target_id, intent, status,
+       idempotency_key, requested_at, updated_at)
+      VALUES (${operationId}, ${operation.projectId}, ${operation.sessionId},
+        ${operation.targetKind}, ${operation.targetId}, ${operation.intent}, ${operation.status},
+        ${operation.idempotencyKey}, ${now}, ${now})`);
+    return LifecycleRequest.recorded({ operationId });
+  });
 
   /**
    * Whether a running board of another conversation's Goal waits for one of this conversation's
@@ -847,10 +833,8 @@ const make = Effect.gen(function* () {
     readonly idempotencyKey: string;
   }) =>
     Effect.gen(function* () {
-      const retried = yield* first(sql`SELECT * FROM lifecycle_operations
-        WHERE idempotency_key = ${input.idempotencyKey}`);
-      if (isTruthy(retried))
-        return lifecycleOperationView(yield* decodeLifecycleOperation(retried));
+      const retried = yield* recordedLifecycle(input.idempotencyKey);
+      if (Option.isSome(retried)) return retried.value;
       const session = yield* decodeSessionLifecycle(
         yield* first(
           sql`SELECT project_id, archived_at FROM sessions WHERE id = ${input.sessionId}`,
@@ -864,24 +848,12 @@ const make = Effect.gen(function* () {
         return LifecycleRequest.blocked({ blocker: "session_not_archived" });
       if (input.intent === "archive" && session.archived_at !== null)
         return LifecycleRequest.completed({ targetId: input.sessionId, intent: input.intent });
-      const now = yield* Clock.currentTimeMillis;
-      const operationId = yield* crypto.uuidV4();
-      yield* run(sql`INSERT INTO lifecycle_operations
-        (id, project_id, origin_session_id, target_kind, target_id, intent, status,
-         idempotency_key, requested_at, updated_at)
-        VALUES (${operationId}, ${session.project_id}, ${input.sessionId}, 'session',
-          ${input.sessionId}, ${input.intent}, 'cancelling', ${input.idempotencyKey}, ${now}, ${now})`);
-      return LifecycleRequest.cancelling({
-        operationId,
+      return yield* recordLifecycle({
+        ...input,
         projectId: session.project_id,
-        sessionId: input.sessionId,
         targetKind: "session",
         targetId: input.sessionId,
-        intent: input.intent,
-        blocker: null,
-        requestedAt: now,
-        updatedAt: now,
-        completedAt: null,
+        status: "cancelling",
       });
     }).pipe(sql.withTransaction);
 
@@ -1088,64 +1060,33 @@ const make = Effect.gen(function* () {
     readonly idempotencyKey: string;
   }) =>
     Effect.gen(function* () {
-      const retried = yield* first(sql`SELECT * FROM lifecycle_operations
-        WHERE idempotency_key = ${input.idempotencyKey}`);
-      if (isTruthy(retried))
-        return lifecycleOperationView(yield* decodeLifecycleOperation(retried));
-      const found = yield* first(sql`SELECT project_id, origin_session_id, agent_id, parent_run_id,
-          active_attempt_id, archived_at, delete_requested_at, deleted_at, purge_receipt_id
+      const retried = yield* recordedLifecycle(input.idempotencyKey);
+      if (Option.isSome(retried)) return retried.value;
+      const found = yield* first(sql`SELECT project_id, active_attempt_id, archived_at, deleted_at
         FROM work_tasks WHERE id = ${input.taskId} AND origin_session_id = ${input.sessionId}`);
-      if (!isTruthy(found))
-        return LifecycleRequest.blocked({ blocker: "task_not_found", operationId: null });
+      if (!isTruthy(found)) return LifecycleRequest.blocked({ blocker: "task_not_found" });
       const task = yield* decodeLifecycleTask(found);
       if (task.deleted_at !== null)
-        return LifecycleRequest.completed({
-          targetId: input.taskId,
-          intent: "delete",
-          receiptId: task.purge_receipt_id,
-          operationId: null,
-        });
+        return LifecycleRequest.completed({ targetId: input.taskId, intent: "delete" });
       if (input.intent === "restore" && task.archived_at === null)
-        return LifecycleRequest.blocked({ blocker: "task_not_archived", operationId: null });
+        return LifecycleRequest.blocked({ blocker: "task_not_archived" });
       if (input.intent === "archive" && task.archived_at !== null)
-        return LifecycleRequest.completed({
-          targetId: input.taskId,
-          intent: input.intent,
-          operationId: null,
-        });
+        return LifecycleRequest.completed({ targetId: input.taskId, intent: input.intent });
+      const recorded = yield* recordLifecycle({
+        ...input,
+        projectId: task.project_id,
+        targetKind: "task",
+        targetId: input.taskId,
+        status: task.active_attempt_id === null ? "requested" : "cancelling",
+      });
       const now = yield* Clock.currentTimeMillis;
-      const id = yield* crypto.uuidV4();
-      const status = task.active_attempt_id === null ? "requested" : "cancelling";
-      yield* run(sql`INSERT INTO lifecycle_operations
-        (id, project_id, origin_session_id, target_kind, target_id, intent, status,
-         idempotency_key, requested_at, updated_at)
-        VALUES (${id}, ${task.project_id}, ${task.origin_session_id}, 'task', ${input.taskId},
-          ${input.intent}, ${status}, ${input.idempotencyKey}, ${now}, ${now})`);
       yield* Effect.when(
         run(sql`UPDATE work_tasks SET delete_requested_at = ${now}, updated_at = ${now}
           WHERE id = ${input.taskId}`),
         Effect.succeed(input.intent === "delete"),
       );
-      return LifecycleRequest[status]({
-        operationId: id,
-        projectId: task.project_id,
-        sessionId: task.origin_session_id,
-        targetKind: "task",
-        targetId: input.taskId,
-        intent: input.intent,
-        blocker: null,
-        requestedAt: now,
-        updatedAt: now,
-        completedAt: null,
-        agentId: task.agent_id,
-        activeAttemptId: task.active_attempt_id,
-      });
+      return recorded;
     }).pipe(sql.withTransaction);
-
-  const lifecycleTaskOf = (taskId: string) =>
-    first(sql`SELECT project_id, origin_session_id, agent_id, parent_run_id, active_attempt_id,
-        archived_at, delete_requested_at, deleted_at, purge_receipt_id
-      FROM work_tasks WHERE id = ${taskId}`).pipe(Effect.flatMap(decodeLifecycleTask));
 
   const notifyLifecycle = (
     operation: typeof LifecycleOperationRow.Type,
@@ -1201,9 +1142,10 @@ const make = Effect.gen(function* () {
         yield* notifyLifecycle(operation, null);
         return LifecycleOutcome.completed({ operationId, targetId: operation.target_id });
       }
-      const task = yield* lifecycleTaskOf(operation.target_id);
       const now = yield* Clock.currentTimeMillis;
-      if (task.active_attempt_id !== null) {
+      const active = yield* first(sql`SELECT 1 FROM work_tasks
+        WHERE id = ${operation.target_id} AND active_attempt_id IS NOT NULL`);
+      if (isTruthy(active)) {
         yield* run(sql`UPDATE lifecycle_operations SET status = 'waiting_for_stop', updated_at = ${now}
           WHERE id = ${operationId}`);
         return LifecycleOutcome.waiting_for_stop({ operationId, targetId: operation.target_id });

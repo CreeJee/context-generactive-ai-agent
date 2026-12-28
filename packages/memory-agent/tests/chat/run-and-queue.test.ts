@@ -75,13 +75,10 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat runs", (it) => 
         const starting = yield* Effect.forkChild(
           agent.start(
             {
-              input: {
-                runId: `${session.id}-left`,
-                messages: [{ id: "m-1", role: "user", content: "hi" }],
-              },
+              runId: `${session.id}-left`,
+              messages: [{ id: "m-1", role: "user", content: "hi" }],
             },
             session.id,
-            null,
           ),
           { startImmediately: true },
         );

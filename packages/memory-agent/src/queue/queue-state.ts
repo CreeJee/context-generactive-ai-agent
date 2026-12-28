@@ -1,9 +1,14 @@
 /** Browser-safe shapes of the message queue (R03: follow-up messages while a run answers). */
 import { Data, Schema } from "effect";
-import { UserMessageDelivery } from "../sessions/message-delivery.ts";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
-export { UserMessageDelivery };
+/**
+ * When a user's waiting message is handed to the conversation: `interrupt` cuts into the run in
+ * progress, `wake` waits for it. Both start a run when the conversation is idle: the user is
+ * waiting for an answer, so the message never waits for a run that starts anyway.
+ */
+export const UserMessageDelivery = Schema.Literals(["interrupt", "wake"]);
+export type UserMessageDelivery = typeof UserMessageDelivery.Type;
 
 /** Custom stream event telling the page that queued messages reached the agent in this run. */
 export const queueDeliveredEvent = "memory-agent.queue.delivered";

@@ -346,25 +346,8 @@ export {
   UserMessageDelivery,
 } from "./queue/queue-state.ts";
 export {
-  DispatchStoreFailed,
-  maxDispatchBodyCharacters,
-  NotifySessionInput,
-  NotifyTargetRejected,
-  NotifyTargetRejectedReason,
-  SessionDispatch,
-  SessionDispatches,
-  SessionDispatchState,
-} from "./sessions/dispatches.ts";
-export { MessageDelivery } from "./sessions/message-delivery.ts";
-export {
-  ConversationMessage,
-  NotificationSender,
-  NotificationState,
   NotificationStoreFailed,
-  notificationPayloads,
   OrchestratorNotifications,
-  type NewNotificationEntry,
-  type NotificationEntry,
 } from "./sessions/orchestrator-notifications.ts";
 
 export { Edge, EdgeKind, edgeWeights, type NodeLink } from "./memory/edges.ts";

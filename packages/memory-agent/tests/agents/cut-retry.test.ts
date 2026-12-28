@@ -12,11 +12,11 @@ import { messageText } from "../../src/agent/compaction.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { ProviderRegistry } from "../../src/providers/registry.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
-import { OrchestratorNotifications } from "../../src/sessions/orchestrator-notifications.ts";
 import { MessageQueue } from "../../src/queue/queue.ts";
 import { QueueEdit } from "../../src/queue/queue-state.ts";
 import { ProviderRetries } from "../../src/workflow/provider-retry.ts";
 import { sqlAll } from "../support/sql.ts";
+import { leaveTaskEnd } from "../support/task-end.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { current, freshSession, send, until } from "./agent-env.ts";
 
@@ -198,22 +198,8 @@ const deliveredByRun = (sessionId: string, id: string, index: number) =>
     `the notification to be delivered by run ${index + 1}`,
   );
 
-/** Puts a message another conversation of the project left for the session, waking it. */
-const told = Effect.fnUntraced(function* (sessionId: string) {
-  const { project } = yield* TestEnv;
-  const from = yield* freshSession;
-  const entry = yield* current(
-    Effect.flatMap(OrchestratorNotifications, (notifications) =>
-      notifications.put({
-        sessionId,
-        sender: "conversation",
-        delivery: "wake",
-        payload: { projectId: project.id, fromSessionId: from, fromRunId: "run-1", body: "done" },
-      }),
-    ),
-  );
-  return entry.id;
-});
+/** Leaves the end of a task for the session, waking it. */
+const told = (sessionId: string) => current(leaveTaskEnd(sessionId, "Done"));
 
 /** Wakes the conversation as a page does when it removes a queued message. */
 const wake = (sessionId: string) =>
@@ -471,7 +457,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
     20_000,
   );
 
-  it.effect("a message that comes after a failure the user has to fix wakes the conversation", () =>
+  it.effect("a task that ends after a failure the user has to fix wakes the conversation", () =>
     Effect.gen(function* () {
       const sessionId = yield* started("login lost then told");
       yield* loginFailed(sessionId);
@@ -489,7 +475,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
     }),
   );
 
-  it.effect("a message that comes while a failed run waits to run again goes with the retry", () =>
+  it.effect("a task that ends while a failed run waits to run again is told by the retry", () =>
     Effect.gen(function* () {
       const sessionId = yield* started("outage then told");
       const agent = yield* current(AgentChat);
@@ -615,7 +601,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
     }),
   );
 
-  it.effect("a message that came before the failure does not wake after it", () =>
+  it.effect("a task that ended before the failure does not wake the conversation after it", () =>
     Effect.gen(function* () {
       yield* current(selectTestModel());
       const sessionId = yield* freshSession;

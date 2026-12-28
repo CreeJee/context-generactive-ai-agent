@@ -5,7 +5,6 @@ import { recordCardVerdict, yieldCard } from "../src/kanban/subagent-card-agent.
 import { ProgressMemos } from "../src/memory/progress-memo.ts";
 import { ProjectCommands } from "../src/projects/commands.ts";
 import { ProjectVocabularyTerms } from "../src/projects/vocabulary-terms.ts";
-import { SessionDispatches } from "../src/sessions/dispatches.ts";
 import { Subagents } from "../src/subagents/subagents.ts";
 import { ApprovedTools } from "../src/tools/approved.ts";
 import { CodeTools } from "../src/tools/code.ts";
@@ -57,14 +56,6 @@ testAgent()("builtin tool effects", (it) => {
         const memos = (yield* ProgressMemos).toolFor(binding);
         const commands = (yield* ProjectCommands).toolFor(project.id);
         const terms = (yield* ProjectVocabularyTerms).toolFor(project.id);
-        const notify = (yield* SessionDispatches).notifyToolFor({
-          projectId: project.id,
-          fromSessionId: session.id,
-          fromRunId: binding.runId,
-          needsApproval: true,
-          wake: () => Effect.void,
-          left: () => Effect.void,
-        });
         const children = yield* (yield* Subagents).toolsFor({
           project,
           sessionId: session.id,
@@ -92,7 +83,6 @@ testAgent()("builtin tool effects", (it) => {
           memos.tool.name,
           commands.tool.name,
           terms.tool.name,
-          notify.tool.name,
           ...children.tools.map((entry) => entry.tool.name),
           programs.runCode.tool.name,
           ...kagiToolNames,

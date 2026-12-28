@@ -23,7 +23,7 @@
 - `definitions.ts`는 브라우저에서 import해도 안전해야 한다. 서버 구현은 `approved.ts`에 둔다.
 - `CallPlan`은 호출 하나를 어떻게 돌릴지 정한다. `AsGiven`은 받은 인수 그대로 승인과 검토 훅을 거친다. `WithoutApproval`은 승인 없는 도구가 하는 일만 하는 인수로 묻지 않고 돈다. `Rewritten`은 바꾼 인수를 승인과 검토 훅이 본다.
 - `run_command`는 스크립트를 저장하지 않고 한 번 실행한다. OS 샌드박스 없이 사용자 권한으로 돈다(decisions.md "호스트 명령은 샌드박스 없이 돌리고 스캔으로 가른다 (2026-12-06)"). 읽기만 하는 스크립트(`shell/read-only.ts`의 `looksOnly`)는 승인 프롬프트와 권한 검토 훅이 묻지 않는다. 그 판단은 `runsUnasked` 한 곳에 있고, Windows에서는 언제나 승인 길로 간다. 결과의 `command`는 스크립트의 첫 줄이다.
-- `approvalRequiredToolNames`의 도구(`run_command`, `write_outside_file`, `delete_outside_file`, `run_code`, `notify_session`)는 어떤 권한 모드에서도 승인이나 검토 없이 실행되지 않는다. 예외는 읽기만 하는 `run_command`, 이 도구들의 이름을 적지 않은 `run_code` 프로그램, 아무도 깨우지 않는 `notify_session`이다. `supervised`에서는 `write_file`, `edit_file`, `delete_file`도 더해진다.
+- `approvalRequiredToolNames`의 도구(`run_command`, `write_outside_file`, `delete_outside_file`, `run_code`)는 어떤 권한 모드에서도 승인이나 검토 없이 실행되지 않는다. 예외는 읽기만 하는 `run_command`와, 이 도구들의 이름을 적지 않은 `run_code` 프로그램이다. `supervised`에서는 `write_file`, `edit_file`, `delete_file`도 더해진다.
 - `run_code`는 AST(`code/written-strings.ts`)가 검토 대상 도구의 이름을 참조한 프로그램만 승인이나 검토를 거친다. 도는 중의 검토 대상 호출은 인자의 문자열과 key가 모두 코드에 literal로 적혀 있을 때만 돌고, 아니면 그 호출만 `not_reviewed`로 실패한다. 파서(oxc-parser, runtime 패키지)를 불러오지 못하면 `code_reader_unavailable`로 실패한다.
 - 루프는 승인 검사보다 먼저 인수를 디코드한다. 스키마에 맞지 않는 호출은 승인 검사에 닿지 않는다.
 - 인터럽트(취소)된 호출은 `ToolFailed`로 바꾸지 않고 인터럽트로 유지한다.
