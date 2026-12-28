@@ -20,7 +20,7 @@
 - `SubagentBinding` — subagent 도구 호출이 속한 부모 run 정보(project, sessionId, runId, selection, abortSignal, tools, systemPrompts, approvalTools, origin, refuseToolCall). `origin`은 자식 지시가 부모의 subagent 호출이 아닌 곳에서 올 때의 출처 node다(카드 에이전트와 검증자의 Plan 버전 node). `refuseToolCall`은 채팅 부모가 물려주는 워크플로 호출 거절 검사다(보드 카드 run에는 없다).
 - `SubagentReceipt` — 도구 호출이 부모 모델에게 돌려주는 receipt(status, subagentId, agent, taskId, attemptId, delivery).
 - `SubagentReport` — `get_subagent_reports`가 돌려주는 보고서 union 타입이며 `SubagentReceipt`와 `SubagentStatus`를 기반으로 한다. 답이 있는 보고서는 자식 세션의 진행 메모(`memo`, `memoView` 모양)도 담는다.
-- `childRunTools` (`role.ts`) — `RunTool` 배열에서 부모 전용 도구(`start_new_goal`, `update_goal`, `edit_goal`, `update_plan`, `edit_plan`, `close_plan`, `delegate_to_agent`, `cancel_background_task`, `get_background_result`, `update_memo`)를 뺀다. 부모의 `update_memo`는 부모 세션의 메모를 쓰므로, 자식은 자기 세션에 묶인 `update_memo`를 따로 받는다.
+- `childRunTools` (`role.ts`) — `RunTool` 배열에서 부모 전용 도구(`start_new_goal`, `update_goal`, `edit_goal`, `update_plan`, `edit_plan`, `close_plan`, `read_wiki`, `edit_wiki_overlay`, `resolve_plan_graph`, `read_goal_questions`, `edit_goal_questions`, `update_memo`)를 뺀다. 부모의 `update_memo`는 부모 세션의 메모를 쓰므로, 자식은 자기 세션에 묶인 `update_memo`를 따로 받는다.
 - `SubagentStatus` (`subagent-state.ts`) — `"running" | "completed" | "failed" | "cancelled" | "interrupted"` Schema.
 - `SubagentView` (`subagent-state.ts`) — 하위 에이전트 하나의 상태와 마지막 task·답 Schema(id, name(일회성이면 null), status, lastTask, lastAnswer, error, createdAt, updatedAt, board). 에이전트 하나의 대화 기록 응답(`GET /api/sessions/:session/subagents/:subagent`의 `subagent`)이 이것이고, Work Trace 상세의 "마지막 답"이 읽는다. `board`는 칸반 보드가 띄운 에이전트일 때 `BoardAgent`(goalInstanceId, cardId(Goal 자체의 에이전트면 null), role)이고, 채팅 run이 띄운 에이전트이면 null이다. 화면이 이름을 해석하지 않도록 서버가 채운다.
 - `SubagentStatusView` / `TitledBoardAgent` (`subagent-state.ts`) — task와 answer가 없는 상태 Schema(id, name, status, error, createdAt, updatedAt, board). `board`는 `BoardAgent`에 카드 제목 `cardTitle`을 더한 것이다. 카드가 대화의 지금 Goal의 것이고 Plan에 있을 때만 제목이 있고, Goal 자체의 에이전트, Plan에서 빠진 카드, 앞선 Goal의 카드는 null이다(카드 id는 Plan이 정하므로 앞선 Goal의 카드와 겹칠 수 있다). 제목은 `AgentChat.subagentStatuses`가 Plan에서 채운다.
@@ -65,7 +65,7 @@
 - 자식 run의 AG-UI 이벤트를 메모리 run 로그(`memoryRunLogs`, 채팅의 것과 같은 모양)에 남긴다. 로그는 run 시작에 열리고 `run.accepted` 표시로 시작하며 run이 끝나면 닫힌다. 끝난 로그는 5분 남는다. 로그에 쓰지 못해도 자식은 멈추지 않고 경고만 남긴다. 화면은 단계가 저장되기 전의 글과 도구 호출을 이 로그로 본다(`followRun`). 재시작하면 로그는 없어진다.
 - 자식 모델 run은 `runChat`과 `ActiveProvider`를 통해 LLM provider를 호출한다(네트워크). `ApiUsage` hook으로 사용량 ledger를 기록한다.
 - 자식 tool 호출은 `runTool`과 `CodeTools`를 통해 공유 workspace의 파일을 읽고 쓸 수 있다. 권한은 `PermissionClassifier`, `PermissionReviews`, `RelayedApprovals`(`ApprovalRequester`)를 거친다.
-- `Subagents.toolsFor`는 도구만 돌려준다. 끊긴 자식을 다시 시도하는 것은 부모 모델의 `resume_subagent`와 서버 재시작 뒤의 이어 가기다. 상태 알림을 대화에 넣는 일은 `agent/task-notifications.ts`가 백그라운드 작업의 끝과 함께 맡는다.
+- `Subagents.toolsFor`는 도구만 돌려준다. 끊긴 자식을 다시 시도하는 것은 부모 모델의 `resume_subagent`와 서버 재시작 뒤의 이어 가기다. 상태 알림을 대화에 넣는 일은 `agent/task-notifications.ts`가 맡는다.
 - 동시성 자원으로 `FiberMap`(activeChildren)을 쓰고, 자식 fiber를 `Effect.forkScoped`/`Effect.forkIn`으로 백그라운드 실행하며 `Deferred`로 결과를 기다린다. `PubSub.unbounded` completions 채널에는 sessionId로 완료 알림을 publish한다. 취소 경로에는 `AbortSignal`과 `Effect.interrupt`가 있다.
 - `Clock.currentTimeMillis`로 시각을 읽고, `SecureRandom.SecureRandom`으로 id를 생성한다.
 

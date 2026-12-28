@@ -517,12 +517,9 @@ describe("run loop", () => {
         const { run, invocations } = yield* harness({ text: "done" });
         const checks: ReadonlyArray<readonly [string, CutCallCheck]> = [
           ["c1", CutCallCheck.NotChecked()],
-          ["c2", CutCallCheck.NotStarted()],
-          ["c3", CutCallCheck.Finished({ result: "exit 0" })],
-          ["c4", CutCallCheck.StoppedByRestart()],
-          ["c5", CutCallCheck.FileHasIntended()],
-          ["c6", CutCallCheck.FileUnchanged()],
-          ["c7", CutCallCheck.FileOther()],
+          ["c2", CutCallCheck.FileHasIntended()],
+          ["c3", CutCallCheck.FileUnchanged()],
+          ["c4", CutCallCheck.FileOther()],
         ];
         yield* Effect.forEach(
           [...checks.map(([id]) => id), "failing", "ended"],
@@ -562,14 +559,10 @@ describe("run loop", () => {
           told?.split(`Call ${id}: write_file\nArguments: {"path":"a"}\n`)[1]?.split("\n")[0];
         expect(checks.map(([id]) => toldOf(id))).toEqual([
           "Result unknown. The call started and no end was recorded: it may have run fully, partly, or not at all. Check the actual state before you make it again.",
-          "Did not run: the server has no record of it starting. Nothing changed.",
-          "Finished after the cut, as recorded by the server:",
-          "Stopped by the server restart while running. It may have done part of its work; check before running it again.",
           "Checked by the server after the cut: the file now has the content this call meant to write.",
           "Checked by the server after the cut: the file still has its old content, so the call did not take effect.",
           "Checked by the server after the cut: the file matches neither its old content nor what this call meant to write; read it before going on.",
         ]);
-        expect(told).toContain("as recorded by the server:\nexit 0");
         // A failed check leaves the call unknown; a call with a recorded end is not checked.
         expect(toldOf("failing")).toMatch(/^Result unknown\./);
         expect(toldOf("ended")).toBe("Returned:");

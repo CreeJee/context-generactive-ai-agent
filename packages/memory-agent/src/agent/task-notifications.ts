@@ -6,7 +6,6 @@ import type {
   NotificationEntry,
   OrchestratorNotifications,
 } from "../sessions/orchestrator-notifications.ts";
-import type { BackgroundEnd } from "../tools/background.ts";
 import {
   hasTaskNotifications,
   heardBy,
@@ -22,19 +21,7 @@ const fromEntries = (entries: ReadonlyArray<TaskEntry>): TaskNotifications => ({
   tasks: entries.flatMap(({ id, payload }) =>
     payload._tag === "TaskStatus" ? [{ ...payload, id }] : [],
   ),
-  background: entries.flatMap(({ payload }): BackgroundEnd[] =>
-    payload._tag === "BackgroundEnd"
-      ? [
-          {
-            taskId: payload.taskId,
-            parentRunId: payload.parentRunId,
-            kind: payload.kind,
-            title: payload.title,
-            status: payload.status,
-          },
-        ]
-      : [],
-  ),
+  background: entries.flatMap(({ payload }) => (payload._tag === "BackgroundEnd" ? [payload] : [])),
 });
 
 /**

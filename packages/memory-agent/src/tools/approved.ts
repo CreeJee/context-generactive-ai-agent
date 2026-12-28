@@ -1,22 +1,7 @@
 import * as Num from "effect/Number";
-import {
-  Array as Arr,
-  Context,
-  Effect,
-  FileSystem,
-  Function as EffectFunction,
-  Layer,
-  Match,
-  Option,
-  Schema,
-} from "effect";
+import { Array as Arr, Context, Effect, FileSystem, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { ChildProcessSpawner } from "effect/process";
-import {
-  BackgroundOperationFailed,
-  BackgroundTasks,
-  type BackgroundBinding,
-} from "./background.ts";
 import { StorageRoot } from "../config/storage-root.ts";
 import {
   folderMentions,
@@ -39,20 +24,7 @@ import type { Project } from "../projects/projects.ts";
 import { homeDirectory, temporaryDirectory } from "../runtime/host-system.ts";
 import { gitStateChange, looksOnlyOn, pathsLeaving } from "../shell/read-only.ts";
 import { defaultTimeoutSeconds, maxTimeoutSeconds, runCommand } from "../shell/run.ts";
-
-/** One argument quoted for a POSIX shell. */
-const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
-
-/**
- * The command line that runs exactly this script text with these arguments inline, so an edit
- * after the check cannot change what runs; arguments are never parsed.
- */
-const skillCommand: {
-  (text: string, args: readonly string[]): (name: string) => string;
-  (name: string, text: string, args: readonly string[]): string;
-} = EffectFunction.dual(3, (name: string, text: string, args: readonly string[]) =>
-  ["/bin/sh", "-c", text, name, ...args].map(quoted).join(" "),
-);
+import { scriptLines } from "../shell/script-text.ts";
 import {
   deleteOutsideFileSpec,
   runCommandSpec,
@@ -66,27 +38,12 @@ import { FileTools } from "./files.ts";
 import { byPathPlace } from "./outside.ts";
 import { CallPlan, runTool, type ToolCall } from "./run-tool.ts";
 
-/** One script to run: a command written for this call. */
-interface ScriptRun {
-  readonly kind: keyof typeof scriptWording;
-  /** `$0` of the script. */
-  readonly name: string;
-  /** What the result and a background task call the run. */
-  readonly label: string;
-  readonly text: string;
-  readonly args: readonly string[];
-  readonly workdir?: string;
-  readonly timeoutSeconds?: number;
-  readonly yieldMs?: number;
-}
+/** One argument quoted for a POSIX shell. */
+const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
-/** How a note about a script's paths names the script, and what it asks for. */
-const scriptWording = {
-  command: {
-    subject: "This script",
-    relativePaths: "Run it again with paths relative to the working directory.",
-  },
-} as const;
+/** The command line that runs exactly this script text, whose `$0` is the tool's name. */
+const scriptCommand = (text: string) =>
+  ["/bin/sh", "-c", text, runCommandSpec.name].map(quoted).join(" ");
 
 /**
  * A script that is not run, as the model reads it. Nothing ran, so the call changed nothing.
@@ -100,36 +57,7 @@ const scriptRefused = (code: string, detail: string) =>
  * unasked there (`looksOnlyOn`). The project's permission mode is not read: a script that only
  * looks is not asked about in any of them. A mode that asks about every command decides here.
  */
-export const runsUnasked: {
-  (script: string): (project: WithToolScope<Project>) => boolean;
-  (project: WithToolScope<Project>, script: string): boolean;
-} = EffectFunction.dual(2, (_project: WithToolScope<Project>, script: string) =>
-  looksOnlyOn(process.platform, script),
-);
-
-/** A script's first line that says something, as the short name of its run. */
-const firstLine = (script: string) =>
-  Option.getOrElse(
-    Arr.findFirst(script.split("\n"), (line) =>
-      Option.liftPredicate(line.trim(), (trimmed) => trimmed !== "" && !trimmed.startsWith("#")),
-    ),
-    () => "sh",
-  );
-
-const ShellResult = Schema.Struct({
-  workdir: Schema.String,
-  pathMapped: Schema.optionalKey(Schema.String),
-  command: Schema.String,
-  shell: Schema.String,
-  status: Schema.Literals(["succeeded", "failed", "timed_out", "cancelled"]),
-  exitCode: Schema.NullOr(Schema.Finite),
-  signal: Schema.NullOr(Schema.String),
-  durationMs: Schema.Finite,
-  stdout: Schema.String,
-  stderr: Schema.String,
-  stdoutTruncated: Schema.Boolean,
-  stderrTruncated: Schema.Boolean,
-});
+export const runsUnasked = (script: string) => looksOnlyOn(process.platform, script);
 
 const defaultApprovalMode = (mode: PermissionMode): "prompt" | "reviewed" => {
   if (userAnswersEveryCall(mode)) return "prompt";
@@ -139,7 +67,6 @@ const defaultApprovalMode = (mode: PermissionMode): "prompt" | "reviewed" => {
 const make = Effect.gen(function* () {
   const storage = yield* StorageRoot;
   const files = yield* FileTools;
-  const background = yield* BackgroundTasks;
   const fileSystem = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* Effect.context<FileSystem.FileSystem | SecureRandom.SecureRandom>();
@@ -168,11 +95,7 @@ const make = Effect.gen(function* () {
       );
 
   /** The approved tools' calls for `project`, each failing with what the model reads. */
-  const callsFor = (
-    project: WithToolScope<Project>,
-    sessionId: string,
-    binding?: BackgroundBinding,
-  ) => {
+  const callsFor = (project: WithToolScope<Project>) => {
     /**
      * What a script of a run the board started may not do, if this script does it. A card's
      * agent, a verifier and a conflict resolver work in their own folder and leave git to the
@@ -222,12 +145,12 @@ const make = Effect.gen(function* () {
     });
 
     /**
-     * Runs one script with the user's own rights, and gives back its output or, when it is still
-     * running after `yieldMs`, a background task. Interrupting the call stops the command.
+     * Runs one script with the user's own rights, and gives back its output. Interrupting the call
+     * stops the command.
      */
     const runScript = (
-      { kind, name, label, text, args, workdir, timeoutSeconds, yieldMs }: ScriptRun,
-      { toolCallId, showOutput }: ToolCall,
+      { script: text, workdir, timeoutSeconds }: typeof RunCommandInput.Type,
+      { showOutput }: ToolCall,
     ) =>
       Effect.gen(function* () {
         const directory = yield* resolveWorkingDirectory(
@@ -247,12 +170,11 @@ const make = Effect.gen(function* () {
         const spellings = Arr.dedupe(userFolder.map(({ spelling }) => spelling)).join(", ");
         const named = Option.liftPredicate(userFolder, Arr.isReadonlyArrayNonEmpty);
         const mapsFolder = Option.isSome(named) && isPlainPath(project.root);
-        const { subject, relativePaths } = scriptWording[kind];
         yield* Option.isSome(named) && !mapsFolder
           ? Effect.fail(
               scriptRefused(
                 "user_folder_path",
-                `${subject} names the user's project folder by its absolute path (${spellings}). This run works in a kanban card's own copy of the project, whose path cannot replace it in the script, so the script may read the user's folder instead of this copy. ${relativePaths}`,
+                `This script names the user's project folder by its absolute path (${spellings}). This run works in a kanban card's own copy of the project, whose path cannot replace it in the script, so the script may read the user's folder instead of this copy. Run it again with paths relative to the working directory.`,
               ),
             )
           : Effect.void;
@@ -267,16 +189,15 @@ const make = Effect.gen(function* () {
           ),
           { onNone: () => Effect.void, onSome: Effect.fail },
         );
-        const command = skillCommand(name, script.text, args);
         const scriptNotes = [
           ...(Arr.isReadonlyArrayNonEmpty(script.mapped)
             ? [
-                `${subject} names the user's project folder (${spellings}). This run works in a kanban card's own copy of the project, so the script ran with that folder as ${project.root}.`,
+                `This script names the user's project folder (${spellings}). This run works in a kanban card's own copy of the project, so the script ran with that folder as ${project.root}.`,
               ]
             : []),
           ...(Arr.isReadonlyArrayNonEmpty(script.readInUserFolder)
             ? [
-                `This card's copy of the project does not have these paths, because git does not track them (like .env or node_modules), so the script read them in the user's project folder, where it cannot write: ${script.readInUserFolder.join(", ")}.`,
+                `This card's copy of the project does not have these paths, because git does not track them (like .env or node_modules), so the script read them in the user's project folder: ${script.readInUserFolder.join(", ")}.`,
               ]
             : []),
         ];
@@ -298,8 +219,8 @@ const make = Effect.gen(function* () {
           minimum: 1,
           maximum: maxTimeoutSeconds,
         });
-        const execute = runCommand({
-          command,
+        const result = yield* runCommand({
+          command: scriptCommand(script.text),
           cwd: directory.absolute,
           timeoutSeconds: seconds,
           env: process.env,
@@ -308,75 +229,17 @@ const make = Effect.gen(function* () {
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
-        const inBackground = (bound: BackgroundBinding) =>
-          Effect.gen(function* () {
-            const receipt = yield* background.start(
-              bound,
-              toolCallId,
-              "shell",
-              label,
-              execute.pipe(
-                Effect.mapBoth({
-                  onFailure: (cause) => BackgroundOperationFailed.make({ cause }),
-                  onSuccess: (result) =>
-                    JSON.stringify({
-                      workdir: directory.relative,
-                      ...mapped,
-                      ...result,
-                      command: label,
-                    }),
-                }),
-              ),
-            );
-            const saved = yield* background.waitResult(
-              bound.sessionId,
-              receipt.taskId,
-              yieldMs ?? 10_000,
-            );
-            return yield* Option.match(Option.fromNullishOr(saved), {
-              onNone: () => Effect.succeed(receipt),
-              onSome: (result) =>
-                Match.value(result).pipe(
-                  Match.when({ status: "completed" }, ({ result: text }) =>
-                    Schema.decodeEffect(Schema.fromJsonString(ShellResult))(text),
-                  ),
-                  Match.orElse((running) => Effect.succeed({ taskId: receipt.taskId, ...running })),
-                ),
-            });
-          });
-        const inline = Effect.map(execute, (result) => ({
+        return {
           workdir: directory.relative,
           ...mapped,
           ...result,
-          command: label,
-        }));
-        return yield* Option.match(Option.fromNullishOr(binding), {
-          onNone: () => inline,
-          onSome: inBackground,
-        });
+          command: scriptLines(text)[0] ?? "sh",
+        };
       });
 
     return {
-      /** A script run once and not saved. */
       runCommand: (input: typeof RunCommandInput.Type, call: ToolCall) =>
-        guardedEffect(
-          runCommandSpec.name,
-          Effect.gen(function* () {
-            const { script, workdir, timeoutSeconds } = input;
-            return yield* runScript(
-              {
-                kind: "command",
-                name: runCommandSpec.name,
-                label: firstLine(script),
-                text: script,
-                args: [],
-                ...optionalProperty("workdir", workdir),
-                ...optionalProperty("timeoutSeconds", timeoutSeconds),
-              },
-              call,
-            );
-          }),
-        ),
+        guardedEffect(runCommandSpec.name, runScript(input, call)),
 
       /**
        * A path in the project is written as write_file writes it; its call needed no approval
@@ -464,18 +327,16 @@ const make = Effect.gen(function* () {
      */
     toolsFor: (
       project: WithToolScope<Project>,
-      _sessionId: string,
       approval: "prompt" | "reviewed" = defaultApprovalMode(project.permissionMode),
-      binding?: BackgroundBinding,
     ) => {
-      const calls = callsFor(project, _sessionId, binding);
+      const calls = callsFor(project);
       const needsApproval = approval === "prompt";
       return [
         runTool({
           ...runCommandSpec,
           needsApproval,
           plan: (input) => {
-            if (runsUnasked(project, input.script)) {
+            if (runsUnasked(input.script)) {
               return Effect.succeed(CallPlan.WithoutApproval({ params: input }));
             }
             return Effect.succeed(CallPlan.AsGiven<typeof input>());
@@ -501,7 +362,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** Code skills and outside writes: saving a skill and every outside write requires approval. */
+/** Commands and outside writes: the tools whose calls the user or a review approves. */
 export class ApprovedTools extends Context.Service<ApprovedTools, Effect.Success<typeof make>>()(
   "memory-agent/tools/approved/ApprovedTools",
 ) {

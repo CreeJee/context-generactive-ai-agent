@@ -1,13 +1,15 @@
 import { Duration, Effect, MutableRef } from "effect";
 import { expect } from "vite-plus/test";
+import { AgentChat } from "../../src/agent/chat.ts";
 import { ModelUnavailable } from "../../src/providers/contracts.ts";
+import { QueueEdit } from "../../src/queue/queue-state.ts";
+import { MessageQueue } from "../../src/queue/queue.ts";
 import { OrchestratorNotifications } from "../../src/sessions/orchestrator-notifications.ts";
 import {
   scriptedModel,
   scriptedSource,
   shownScriptedFailure,
 } from "../../src/testing/scripted-model.ts";
-import { BackgroundTasks } from "../../src/tools/background.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlGet } from "../support/sql.ts";
 import { testAgent } from "../support/test-env.ts";
@@ -40,7 +42,7 @@ testAgent({
   },
 })("an automatic run that does not start", (it) => {
   it.effect(
-    "leaves the ended background task waiting, and the next run hears it",
+    "leaves the ended task waiting, and the next run hears it",
     () =>
       Effect.gen(function* () {
         yield* selectTestModel();
@@ -48,37 +50,37 @@ testAgent({
         // An automatic run starts only after the conversation's last run completed.
         yield* send(sessionId, "hello");
         MutableRef.set(modelGone, true);
-        const tasks = yield* BackgroundTasks;
-        const receipt = yield* tasks.start(
-          { sessionId, runId: `${sessionId}:run`, abortSignal: yield* Effect.abortSignal },
-          `${sessionId}:call`,
-          "shell",
-          "pwd",
-          Effect.succeed("/"),
-        );
+        const notifications = yield* OrchestratorNotifications;
+        const ended = `${sessionId}:ended`;
+        yield* notifications.putOnce({
+          id: ended,
+          sessionId,
+          sender: "task",
+          delivery: "wake",
+          payload: {
+            _tag: "TaskStatus",
+            taskId: `${sessionId}:task`,
+            parentRunId: `${sessionId}:run`,
+            kind: "completed",
+            summary: "Task ended",
+            detail: {},
+          },
+        });
+        // Taking a message out of the queue makes the server look at the session again, as the end of
+        // a subagent does.
+        const queued = yield* (yield* MessageQueue).add(sessionId, "taken back", [], "wake");
+        yield* (yield* AgentChat).editQueued(sessionId, queued.id, QueueEdit.remove());
         // The automatic run reads the notifications before it prepares its model, and saves no message.
         yield* until(
           () => MutableRef.get(unstarted) > 0,
           "the automatic run to be refused its model",
         );
-        yield* until(
-          (yield* OrchestratorNotifications).wakes(sessionId),
-          "the end to still wake the session",
-        );
-        expect(
-          yield* sqlGet(
-            "SELECT state FROM orchestrator_notifications WHERE id = ?",
-            receipt.taskId,
-          ),
-        ).toEqual({ state: "waiting" });
+        yield* until(notifications.wakes(sessionId), "the end to still wake the session");
+        const state = sqlGet("SELECT state FROM orchestrator_notifications WHERE id = ?", ended);
+        expect(yield* state).toEqual({ state: "waiting" });
         MutableRef.set(modelGone, false);
         yield* send(sessionId, "next");
-        expect(
-          yield* sqlGet(
-            "SELECT state FROM orchestrator_notifications WHERE id = ?",
-            receipt.taskId,
-          ),
-        ).toEqual({ state: "delivered" });
+        expect(yield* state).toEqual({ state: "delivered" });
       }),
     // Each wait may take 6 seconds, longer than a test's default 5.
     15_000,

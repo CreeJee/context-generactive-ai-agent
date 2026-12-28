@@ -22,7 +22,7 @@ testAgent()("outside writes into the project", (it) => {
       const { project } = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tools = (yield* ApprovedTools).toolsFor(project, "session-1", "prompt");
+      const tools = (yield* ApprovedTools).toolsFor(project, "prompt");
       const given = path.join(project.root, "notes", "a.md");
 
       // The call needs no approval and runs with the path write_file takes.
@@ -92,7 +92,6 @@ testAgent()("outside writes into the project", (it) => {
           root: card,
           toolScope: { deniedRoots: [project.root], userRoot: project.root },
         },
-        "session-1",
         "reviewed",
       );
       const given = path.join(project.root, "a.md");

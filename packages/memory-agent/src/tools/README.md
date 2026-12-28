@@ -9,13 +9,12 @@
 - `files.ts` `FileTools` — 프로젝트 파일
 - `outside.ts` `OutsideTools` — 프로젝트 밖 파일 읽기
 - `approved.ts` `ApprovedTools` — 승인 대상인 `run_command`, `write_outside_file`, `delete_outside_file`
-- `background.ts` `BackgroundTasks` — 백그라운드 작업의 시작·결과·취소
 - `code.ts` `CodeTools` — `run_code`
 - `memory.ts` `MemoryTools`, `skills.ts` `SkillTools`, `kagi.ts` `KagiTools`, `web-fetch.ts` `WebTools`, `report-evidence.ts`(제보 증거)
 
 도구를 부르는 방식은 `run-tool.ts`(호출 계약과 `CallPlan`), `input-repair.ts`(인수 수리), `discovery.ts`(lazy 도구 찾기), `repeat-guard.ts`(같은 호출 반복 막기), `effects.ts`(도구별 부작용 표)가 정한다. `definitions.ts`는 브라우저에서도 import 가능한 화면·서버 공용 계약이다.
 
-셸 명령을 돌리는 도구는 `run_command` 하나다. 스킬을 저장하거나 실행하는 도구와 외부 에이전트에 일을 맡기는 도구는 없다. 옛 대화 기록에는 그 이름이 남아 있다.
+셸 명령을 돌리는 도구는 `run_command` 하나다. 명령은 호출이 기다리는 동안만 돈다. 스킬을 저장하거나 실행하는 도구, 외부 에이전트에 일을 맡기는 도구, 명령을 백그라운드로 넘기는 도구는 없다. 옛 대화 기록에는 그 이름이 남아 있고, 옛 버전이 저장한 백그라운드 작업의 끝 알림은 `background-end.ts`의 Schema로 읽는다.
 
 ## Invariants
 
@@ -36,8 +35,6 @@
 - 밖 파일 도구에 프로젝트 안 경로를 주면 같은 일을 하는 파일 도구로 돌고, 결과에 `insideProject` 문장이 붙는다. 프로젝트 규칙(`.gitignore`, 링크·`.git`·credential 거부, 카드 범위 제한)이 그대로 걸린다. 그런 쓰기와 지우기는 `write_file`·`delete_file`처럼 승인을 묻지 않는다.
 - 칸반 카드에서 사용자 프로젝트 폴더 아래 절대 경로는 카드 worktree의 같은 자리로 읽고, 결과에 `pathMapped` 문장을 붙인다. git이 추적하지 않아 카드 worktree에 없는 파일은 사용자 폴더에서 읽는다. 쓰기는 늘 카드 worktree로 간다. credential 거부는 그대로다.
 - 카드의 `run_command` 스크립트가 사용자 프로젝트 폴더를 적고 있으면 그 경로를 카드 worktree 경로로 바꿔 실행하고 `pathMapped`에 적는다. 카드 worktree에 없는 경로는 바꾸지 않는다(`mapUserFolderMentions`). 카드 worktree 경로가 스크립트에 그대로 들어갈 수 없으면 `user_folder_path`로 실패시킨다.
-- 백그라운드 작업의 상태는 결과의 상태다. 0이 아닌 코드로 끝난 명령도 보고서를 남겼으면 `completed`이고, 보고서 안의 `status`가 그 끝을 말한다. 작업 자체가 실패하면 `failed`, 멈추면 `cancelled`, 프로세스가 재시작되면 `interrupted`다.
-- 백그라운드 작업은 Work Trace task가 아니다. 끝은 orchestrator notifications의 행 하나로 세션에 알린다. 끝을 적는 `UPDATE`와 알림 넣기는 한 transaction이 아니므로, 서비스를 시작할 때 끝났는데 알림 행이 없는 작업마다 행을 채운다. `waitResult`로 결과를 받은 run은 그 끝을 이미 안 것이므로 그 행을 바로 delivered로 바꾼다.
 - 메모리 도구의 설명은 요청마다 앞에 붙는다. 다른 프로젝트 label의 순서가 바뀌면 prompt cache가 깨지므로 대화마다 처음 본 순서를 지킨다.
 - `find_memory`·`read_evidence`·`trace_evidence`의 이름·설명·입력은 엔진 MCP 창구(`engine-mcp/server.ts`)가 그대로 쓴다.
 - `reportRunToolsForSession`의 trace 콜백은 소스 세션으로 이미 범위가 정해져 있어야 한다.
@@ -47,7 +44,7 @@
 
 - 자식 프로세스: `run_command`가 `shell/run.ts`로 스크립트를 실행하고 `process.env`를 그대로 넘긴다.
 - 파일 시스템: `write_outside_file`/`delete_outside_file`이 프로젝트 밖 텍스트 파일을, `write_file`/`edit_file`/`delete_file`이 프로젝트 파일을 바꾼다. 한 step의 호출은 함께 돌므로 같은 파일의 변경은 읽기부터 쓰기까지 한 번에 하나씩 한다.
-- SQLite: `BackgroundTasks`가 작업마다 `background_tasks` 한 행을 만들고, 끝나면 마스킹한 결과로 바꾼다. 시작할 때 앞 프로세스가 남긴 실행 중 행을 `interrupted`로 바꾼다. 끝난 작업마다 `orchestrator_notifications`에 한 행을 넣는다. 메모리 도구와 리포트 증거 도구는 SELECT만 한다.
+- SQLite: 메모리 도구와 리포트 증거 도구는 SELECT만 한다.
 - 네트워크: `kagi_search`/`kagi_extract`가 Kagi API를 부른다. 응답이 실패해도 요금이 나올 수 있다. `web_fetch`는 지정한 http(s) 페이지를 GET한다.
 
 ## Verification

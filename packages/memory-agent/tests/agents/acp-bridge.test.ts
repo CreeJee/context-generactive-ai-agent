@@ -1321,7 +1321,6 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         // The page's run stays in its command until the test lets it end.
         const waiting = `call run_command ${yield* encodeJson({
           script: `until [ -f '${release}' ]; do sleep 0.1; done`,
-          yieldMs: 30_000,
         })}`;
         const answering = yield* Effect.forkChild((yield* openPage(sessionId)).send(waiting));
         const updated = (status: string) =>

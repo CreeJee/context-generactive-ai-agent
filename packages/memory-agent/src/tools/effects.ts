@@ -32,8 +32,6 @@ export const builtinToolEffects = {
   kagi_extract: "effectful",
   // A remote GET changes no domain state and costs nothing (unlike the billed Kagi calls).
   web_fetch: "read",
-  get_background_result: "read",
-  cancel_background_task: "effectful",
   run_subagent: "effectful",
   resume_subagent: "effectful",
   get_subagent_reports: "read",
@@ -102,8 +100,6 @@ export const builtinToolWorkFolder = {
   kagi_search: "keeps",
   kagi_extract: "keeps",
   web_fetch: "keeps",
-  get_background_result: "keeps",
-  cancel_background_task: "keeps",
   run_subagent: "changes",
   resume_subagent: "changes",
   get_subagent_reports: "keeps",
@@ -166,6 +162,9 @@ const retiredToolEffects = {
   save_code_skill: "effectful",
   run_skill: "effectful",
   delegate_to_agent: "effectful",
+  // Removed with the background tasks those tools started.
+  get_background_result: "read",
+  cancel_background_task: "effectful",
   // Replaced by save_code_skill, itself removed since.
   save_shell_skill: "effectful",
   // Replaced by completion notifications and their follow-up; it only read status.

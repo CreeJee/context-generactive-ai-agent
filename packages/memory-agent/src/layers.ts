@@ -125,7 +125,6 @@ import { OrchestratorNotifications } from "./sessions/orchestrator-notifications
 import { Sessions } from "./sessions/sessions.ts";
 import { SessionForks } from "./sessions/fork.ts";
 import { ApprovedTools } from "./tools/approved.ts";
-import { BackgroundTasks } from "./tools/background.ts";
 import { CodeTools } from "./tools/code.ts";
 import { FileTools } from "./tools/files.ts";
 import { KagiTools } from "./tools/kagi.ts";
@@ -505,7 +504,6 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     Layer.provideMerge(retrieval),
     Layer.provideMerge(
       Layer.mergeAll(
-        BackgroundTasks.layer,
         CodeTools.layer,
         CutCallChecks.layer,
         // Above memory: a fork copies a conversation with the run store and reads its nodes.

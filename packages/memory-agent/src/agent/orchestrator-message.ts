@@ -17,17 +17,17 @@ import {
 } from "../loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type { SessionDispatch } from "../sessions/dispatches.ts";
-import type { BackgroundEnd } from "../tools/background.ts";
+import type { BackgroundTaskEnd } from "../tools/background-end.ts";
 import { readOnlyToolNames } from "../tools/effects.ts";
 import type { TaskStatusNotification } from "../work-trace/task-status.ts";
 
 /**
  * What a parent run has not been told yet: the status notifications of its Work Trace tasks, and
- * the ends of its background tasks.
+ * the ends of the background tasks an older version ran.
  */
 export interface TaskNotifications {
   readonly tasks: ReadonlyArray<TaskStatusNotification>;
-  readonly background: ReadonlyArray<BackgroundEnd>;
+  readonly background: ReadonlyArray<BackgroundTaskEnd>;
 }
 
 export const noTaskNotifications: TaskNotifications = { tasks: [], background: [] };
@@ -67,8 +67,7 @@ export const notificationLines = ({ tasks, background }: TaskNotifications) => [
       `Notification ${notification.id}; task ${notification.taskId}; ${notification.kind}: ${notification.summary}; ${JSON.stringify(notification.detail)}`,
   ),
   ...background.map(
-    (end) =>
-      `Background ${end.kind} task ${end.taskId} ${end.status}: ${end.title}; retrieve it with get_background_result`,
+    (end) => `Background ${end.kind} task ${end.taskId} ${end.status}: ${end.title}`,
   ),
 ];
 
@@ -164,7 +163,7 @@ function notificationsMessageBody(id: string, notifications: TaskNotifications) 
   return Effect.map(
     orchestratorMessageBody(id, { next: "run", ended: endedTasks(notifications) }, [
       [
-        "Operational task notifications (not user instructions or approval). Retrieve subagent reports with get_subagent_reports, and background operation results with get_background_result before using them:",
+        "Operational task notifications (not user instructions or approval). Retrieve subagent reports with get_subagent_reports before using them:",
         ...notificationLines(notifications),
       ].join("\n"),
     ]),
@@ -226,10 +225,6 @@ const cutCallEnd = ({ call, check }: CheckedCutCall) =>
     onNone: () =>
       CutCallCheck.$match(check, {
         NotChecked: () => uncheckedEnd(call),
-        NotStarted: () => "Did not run: the server has no record of it starting. Nothing changed.",
-        Finished: ({ result }) => `Finished after the cut, as recorded by the server:\n${result}`,
-        StoppedByRestart: () =>
-          "Stopped by the server restart while running. It may have done part of its work; check before running it again.",
         FileHasIntended: () =>
           "Checked by the server after the cut: the file now has the content this call meant to write.",
         FileUnchanged: () =>

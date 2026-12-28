@@ -1,7 +1,6 @@
 import { Schema } from "effect";
-import { BackgroundKind } from "../agent/run-state.ts";
 import { KanbanAttentionReason } from "../kanban/attention.ts";
-import { BackgroundEndedStatus } from "../tools/background-end.ts";
+import { BackgroundEndedStatus, BackgroundKind } from "../tools/background-end.ts";
 import { TaskStatusKind } from "../work-trace/task-status.ts";
 import { MessageDelivery } from "./message-delivery.ts";
 import { jsonTagged } from "../json-tagged-union.ts";
@@ -23,7 +22,7 @@ export const WaitingNotification = Schema.Union([
     body: Schema.String,
     delivery: MessageDelivery,
   }).pipe(jsonTagged),
-  /** The end of a background task the conversation started. */
+  /** The end of a background task the conversation started in an older version. */
   Schema.TaggedStruct("BackgroundEnd", {
     id: Schema.String,
     createdAt: Schema.String,

@@ -33,6 +33,7 @@ describe("endedTasks", () => {
         ],
         background: [
           {
+            _tag: "BackgroundEnd",
             taskId: "b1",
             parentRunId: "chat-run",
             kind: "shell",
@@ -40,6 +41,7 @@ describe("endedTasks", () => {
             status: "completed",
           },
           {
+            _tag: "BackgroundEnd",
             taskId: "b2",
             parentRunId: boardRunId("goal-1", "p1", 1),
             kind: "shell",
@@ -59,6 +61,7 @@ describe("toldIds", () => {
         tasks: [notification("t-1", "run-1")],
         background: [
           {
+            _tag: "BackgroundEnd",
             taskId: "b-1",
             parentRunId: "run-1",
             kind: "shell",

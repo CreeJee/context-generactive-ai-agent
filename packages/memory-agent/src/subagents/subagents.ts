@@ -1042,10 +1042,7 @@ const make = Effect.gen(function* () {
           modelFailure: modelFailureOf(model.shownFailure),
           defersTools: model.defersTools ?? false,
           cutCallsMessage,
-          checkCutCall: cutCallChecks.checkerFor({
-            background: Option.none(),
-            roots: binding.project,
-          }),
+          checkCutCall: cutCallChecks.checkerFor({ roots: binding.project }),
         },
         {
           threadId,

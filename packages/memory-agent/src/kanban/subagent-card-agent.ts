@@ -516,7 +516,7 @@ const make = Effect.gen(function* () {
     ...allowed(cardToolNames)([
       ...fileTools.toolsFor(project),
       ...outsideTools.toolsFor(project),
-      ...approvedTools.toolsFor(project, sessionId, "reviewed"),
+      ...approvedTools.toolsFor(project, "reviewed"),
       ...evidenceTools(projectId, sessionId),
       ...skills.tools,
       projectCommands.toolFor(projectId),

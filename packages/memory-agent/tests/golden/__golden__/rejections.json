@@ -51,7 +51,6 @@
   "conversation": {
     "artifacts": [],
     "attempts": [],
-    "backgroundResults": [],
     "bindings": [],
     "events": [],
     "execution": [],
@@ -280,7 +279,6 @@
   "other": {
     "artifacts": [],
     "attempts": [],
-    "backgroundResults": [],
     "bindings": [],
     "events": [],
     "execution": [],

@@ -13,8 +13,6 @@ const parentToolNames = HashSet.fromIterable([
   "resolve_plan_graph",
   "read_goal_questions",
   "edit_goal_questions",
-  "cancel_background_task",
-  "get_background_result",
   // A child keeps a memo of its own session instead.
   "update_memo",
 ]);

@@ -67,8 +67,6 @@ const programCallable = {
   read_skill: true,
   kagi_search: true,
   kagi_extract: true,
-  get_background_result: false,
-  cancel_background_task: false,
   run_subagent: false,
   resume_subagent: false,
   get_subagent_reports: false,

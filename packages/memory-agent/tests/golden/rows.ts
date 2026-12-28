@@ -227,11 +227,6 @@ const conversationRows = Effect.fnUntraced(function* (sessionId: string) {
        WHERE session_id = ?`,
       sessionId,
     ),
-    backgroundResults: yield* rows(
-      `SELECT id, kind, title, status, result FROM background_tasks WHERE session_id = ?
-       ORDER BY rowid`,
-      sessionId,
-    ),
     nodes: yield* rows(
       "SELECT kind, run_id, text, detail FROM nodes WHERE session_id = ? ORDER BY seq",
       sessionId,

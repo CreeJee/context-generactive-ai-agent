@@ -237,7 +237,6 @@ import {
   type TraceTaskDetail,
   type TraceTaskView,
 } from "../work-trace/contracts.ts";
-import { BackgroundTasks } from "../tools/background.ts";
 import { AppEvents } from "../events/app-events.ts";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
@@ -615,7 +614,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const skillTools = yield* SkillTools;
   const skillReviews = yield* SkillReviews;
   const subagents = yield* Subagents;
-  const background = yield* BackgroundTasks;
   const cutCallChecks = yield* CutCallChecks;
   const externalAgents = yield* ExternalAgents;
   const search = yield* MemorySearch;
@@ -795,7 +793,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const notificationWakeups = yield* Queue.unbounded<string>();
   const serializeNotification = yield* keyedSerialLimit();
   const wakeNotifications = (sessionId: string) => Queue.offer(notificationWakeups, sessionId);
-  yield* Stream.merge(subagents.completions, background.completions).pipe(
+  yield* subagents.completions.pipe(
     Stream.runForEach(wakeNotifications),
     Effect.forkScoped({ startImmediately: true }),
   );
@@ -1337,7 +1335,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       // automatic runs.
       yield* stopRetries(sessionId);
       yield* workTrace.holdParentNotifications(sessionId);
-      yield* background.stopSession(sessionId);
       const parent = yield* liveRuns.get(sessionId);
       if (isTruthy(parent)) {
         // Archiving or deleting the session cancels its run, as the user's cancel does.
@@ -1504,7 +1501,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ...(kanbanFollowup !== null ? [kanbanAttentionPrompt(reasonsOf(kanbanFollowup.calls))] : []),
       ...(notificationFollowup
         ? [
-            "This is an automatic task completion follow-up, not a new user request or approval. It may instead follow a message another conversation left. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.",
+            "This is an automatic task completion follow-up, not a new user request or approval. It may instead follow a message another conversation left. Review operational notifications, retrieve subagent reports with get_subagent_reports, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.",
           ]
         : []),
       ...(cutFollowup !== null ? [cutFollowupPrompts[cutFollowup]] : []),
@@ -1668,7 +1665,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       concurrency: 1,
     });
     // A report session is not offered the approved tools, which can mutate.
-    const phaseApprovedTools = readOnly ? [] : approvedTools.toolsFor(project, sessionId);
+    const phaseApprovedTools = readOnly ? [] : approvedTools.toolsFor(project);
     const allSharedTools = redactor.withHiddenResults([
       ...memoryTools.toolsFor(answers, memoryScope, Effect.map(linked, readableSessions)),
       ...(reportSource !== null ? [] : [memos.toolFor({ projectId, sessionId, runId })]),
@@ -1726,7 +1723,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         ...sharedTools.filter(({ tool }) => tool.name !== saveVocabularySpec.name),
         ...(readOnly
           ? []
-          : redactor.withHiddenResults(approvedTools.toolsFor(project, sessionId, "reviewed"))),
+          : redactor.withHiddenResults(approvedTools.toolsFor(project, "reviewed"))),
       ],
       systemPrompts: promptLayout(
         standingPrompts,
@@ -2141,10 +2138,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               hooks: [yield* recorder.hookFor(binding), indexInBackground],
               modelFailure: modelFailureOf(shownExternalFailure),
               cutCallsMessage,
-              checkCutCall: cutCallChecks.checkerFor({
-                background: Option.some(background),
-                roots: project,
-              }),
+              checkCutCall: cutCallChecks.checkerFor({ roots: project }),
             },
             {
               threadId: sessionId,
@@ -2679,10 +2673,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             modelFailure: modelFailureOf(runModel.shownFailure),
             defersTools: runModel.defersTools ?? false,
             cutCallsMessage,
-            checkCutCall: cutCallChecks.checkerFor({
-              background: Option.some(background),
-              roots: project,
-            }),
+            checkCutCall: cutCallChecks.checkerFor({ roots: project }),
           },
           {
             threadId: sessionId,
@@ -2788,7 +2779,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         if (!isTruthy(live)) {
           const children =
             (yield* subagents.hasRunning(sessionId)) ||
-            (yield* background.hasSession(sessionId)) ||
             ((yield* kanbanBoard(sessionId)) &&
               (yield* workflows.get(sessionId)).goal?.status !== "paused");
           if (!children)
@@ -2798,11 +2788,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           yield* workTrace.holdParentNotifications(sessionId);
           yield* pauseBoard(sessionId);
           const stopped = yield* Effect.all(
-            [
-              kanbanOrchestrator.stopCards(sessionId),
-              subagents.stopSession(sessionId),
-              background.stopSession(sessionId),
-            ],
+            [kanbanOrchestrator.stopCards(sessionId), subagents.stopSession(sessionId)],
             { concurrency: "unbounded", discard: true },
           ).pipe(Effect.timeoutOption(cancelWaitMs), Effect.map(Option.isSome));
           const last = yield* lastRun(sessionId);
@@ -2821,7 +2807,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             live.cancel.pipe(Effect.andThen(live.ended)),
             kanbanOrchestrator.stopCards(sessionId),
             subagents.stopSession(sessionId),
-            background.stopSession(sessionId),
           ],
           { concurrency: "unbounded", discard: true },
         ).pipe(Effect.timeoutOption(cancelWaitMs), Effect.map(Option.isSome));
@@ -3099,7 +3084,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                     .pipe(fallbackLogged("Provider retry waits unreadable", Option.none)),
                 ),
           actions: workflowActions(workflow, { running: Boolean(live) }),
-          background: yield* background.running(sessionId),
         };
         return state;
       }).pipe(

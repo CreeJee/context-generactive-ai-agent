@@ -196,18 +196,12 @@ export type CutCall = typeof CutCall.Type;
 
 /**
  * What the server saw of a cut call that left no end, when the next run tells it. It only reads
- * records and files; it never runs the call again. A file check says what the file holds now, not
+ * files; it never runs the call again. A file check says what the file holds now, not
  * that the call succeeded.
  */
 export type CutCallCheck = Data.TaggedEnum<{
   /** Nothing the server can check; the call is told as unknown. */
   NotChecked: {};
-  /** The server has no record of the call starting. */
-  NotStarted: {};
-  /** The call finished after the cut; `result` is what its model would have read. */
-  Finished: { readonly result: string };
-  /** The server restart stopped the call while it ran. */
-  StoppedByRestart: {};
   /** The file now has the content the call meant to write, or is gone if it meant to delete it. */
   FileHasIntended: {};
   /** The file still has its old content. */

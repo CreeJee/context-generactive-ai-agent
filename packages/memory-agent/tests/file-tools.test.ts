@@ -558,7 +558,6 @@ describe("a cut file call, as the server checks it", () => {
         CutCallChecks.layer.pipe(Layer.provide(StorageRoot.layer(path.join(base, "storage")))),
       );
       const check = Context.get(checks, CutCallChecks).checkerFor({
-        background: Option.none(),
         roots: { root },
       });
       const cut = (name: string, input: JsonValue) =>
@@ -638,6 +637,10 @@ describe("a cut file call, as the server checks it", () => {
       // Arguments that do not decode, and tools that are not checked.
       expect(yield* cut("write_file", { path: "written.txt" })).toEqual(CutCallCheck.NotChecked());
       expect(yield* cut("read_file", { path: "written.txt" })).toEqual(CutCallCheck.NotChecked());
+      // A command may have run in part, and nothing records how far it got.
+      expect(yield* cut("run_command", { script: "pnpm install" })).toEqual(
+        CutCallCheck.NotChecked(),
+      );
       // Nothing was written.
       expect(yield* fs.readFileString(path.join(root, "kept.txt"))).toBe("old\n");
     }).pipe(withTestPlatform),

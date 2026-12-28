@@ -7999,6 +7999,14 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 - Goal 브랜치가 없는 순차 모드나 비-git 폴더에서는 빈 문자열로 생략하고, 실패해도 로그만 남기고 검증은 그대로 진행한다.
 - `forbiddenExports`가 먼저 통과한 경우에만 계산해 금지 동의어 조기 거절에는 불필요한 `git diff`를 돌리지 않는다.
 
+## 끊긴 명령은 "결과 모름"으로 알리고, 쓰이지 않던 백그라운드 작업을 지운다 (2026-12-28)
+
+백그라운드 작업을 띄우던 연결은 2026-12-13에 스킬 도구들과 함께 사라졌는데, 끊긴 호출 확인은 계속 `background_tasks`의 행을 찾았다. 행은 언제나 없으므로, 일부가 돌았을 수 있는 채팅의 `run_command`를 "시작하지 않았고 바뀐 것이 없다"고 모델에게 알렸다.
+
+- 끝을 남기지 못한 `run_command`는 `NotChecked`("결과 모름, 다시 부르기 전에 상태를 확인하라")다. 2026-12-04 계획 057의 `background_tasks` 확인을 대신한다.
+- 시작하는 곳이 없는 `BackgroundTasks`, 도구 `get_background_result`·`cancel_background_task`, `SessionRunState.background`를 지운다.
+- 표 `background_tasks`와 알림 payload `BackgroundEnd`의 Schema는 남긴다. 옛 DB에 그 행이 있다.
+
 ## 끝난 계획과 조사 문서를 지운다 (2026-12-28)
 
 에이전트가 끝난 계획, 한 번 쓰고 만 조사, 지운 기능(`run_skill`, `save_code_skill`, `delegate_to_agent`)을 설명하는 README를 지금 사실로 읽었다. 사용자는 문서를 줄이고 지금과 맞지 않는 것을 없애기로 했다.

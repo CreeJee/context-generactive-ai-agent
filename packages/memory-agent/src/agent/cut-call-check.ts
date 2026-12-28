@@ -9,11 +9,9 @@ import {
 import { readTextFileEffect, sha256 } from "../files/text.ts";
 import { type CutCall, CutCallCheck } from "../loop/store.ts";
 import { mentionsHidden } from "../secrets/restore.ts";
-import { type BackgroundTasks, type CallTask, firstResultPage } from "../tools/background.ts";
 import {
   DeleteOutsideFileInput,
   deleteOutsideFileSpec,
-  runCommandSpec,
   WriteOutsideFileInput,
   writeOutsideFileSpec,
 } from "../tools/definitions.ts";
@@ -21,21 +19,6 @@ import { deleteFileInput, editFileInput, writeFileInput } from "../tools/files.t
 
 /** Checks nothing: the cut call is told as unknown. */
 export const uncheckedCutCall = (_call: CutCall) => Effect.succeed(CutCallCheck.NotChecked());
-
-/** What a cut call's background task tells; `missing` is what a call with no task tells. */
-const byTask = (task: Option.Option<CallTask>, missing: CutCallCheck) =>
-  Option.match(task, {
-    onNone: () => missing,
-    onSome: (found) =>
-      Match.value(found).pipe(
-        // Another run may still be running it.
-        Match.when({ status: "running" }, () => CutCallCheck.NotChecked()),
-        Match.when({ status: "interrupted" }, () => CutCallCheck.StoppedByRestart()),
-        Match.orElse((ended) =>
-          CutCallCheck.Finished({ result: JSON.stringify(firstResultPage(ended)) }),
-        ),
-      ),
-  });
 
 /** A file as the server reads it: the sha256 of its bytes, or none when there is no file. */
 type FileState = Option.Option<string>;
@@ -130,12 +113,8 @@ const compared = (now: FileState, intent: FileIntent) =>
         : CutCallCheck.NotChecked();
 
 /**
- * What the server can check of a thread's cut calls. It only reads records and files; it never
- * runs a call again.
- *
- * `background` is given where the thread's runs start every command and delegation as a background
- * task (they had a background binding), so a call with no task row never started. A run_skill call
- * with no row may have been a ts skill, which runs inline, so it stays unchecked.
+ * What the server can check of a thread's cut calls: the files its file calls name. It only reads;
+ * it never runs a call again. A command leaves nothing to read, so it stays unchecked.
  *
  * A file call's path is resolved as its tool resolves it in `roots`, the run's root and scope; a
  * path the tool would refuse, an argument that does not decode and a file that cannot be read as
@@ -146,14 +125,12 @@ const make = Effect.gen(function* () {
   const storage = yield* StorageRoot;
   return {
     /** The check of a thread's cut calls, for its runs' tools: see {@link checker}. */
-    checkerFor: (options: {
-      readonly background: Option.Option<BackgroundTasks["Service"]>;
-      readonly roots: ToolRoots;
-    }) => checker({ ...options, platform, storageRoot: storage.path }),
+    checkerFor: (options: { readonly roots: ToolRoots }) =>
+      checker({ ...options, platform, storageRoot: storage.path }),
   };
 });
 
-/** What the server checks of a cut call, by reading its records and files. */
+/** What the server checks of a cut call, by reading its files. */
 export class CutCallChecks extends Context.Service<CutCallChecks, Effect.Success<typeof make>>()(
   "memory-agent/agent/cut-call-check/CutCallChecks",
 ) {
@@ -161,7 +138,6 @@ export class CutCallChecks extends Context.Service<CutCallChecks, Effect.Success
 }
 
 const checker = (options: {
-  readonly background: Option.Option<BackgroundTasks["Service"]>;
   readonly roots: ToolRoots;
   readonly platform: Context.Context<FileSystem.FileSystem>;
   readonly storageRoot: string;
@@ -183,7 +159,7 @@ const checker = (options: {
         );
   });
 
-  const checkFile = (call: CutCall) =>
+  return (call: CutCall) =>
     fileIntent(call).pipe(
       Effect.flatMap(
         Option.match({
@@ -197,30 +173,5 @@ const checker = (options: {
         TextFileRejected: () => Effect.succeed(CutCallCheck.NotChecked()),
       }),
       Effect.provideContext(platform),
-    );
-
-  const checkCommand = (call: CutCall) =>
-    Option.match(options.background, {
-      onNone: () => Effect.succeed(CutCallCheck.NotChecked()),
-      onSome: (background) => {
-        const task = (missing: CutCallCheck) =>
-          Effect.map(background.callTask(call), (found) => byTask(found, missing));
-        return Match.value(call.name).pipe(
-          Match.when(runCommandSpec.name, () => task(CutCallCheck.NotStarted())),
-          Match.when("delegate_to_agent", () => task(CutCallCheck.NotStarted())),
-          Match.when("run_skill", () => task(CutCallCheck.NotChecked())),
-          Match.orElse(() => Effect.succeed(CutCallCheck.NotChecked())),
-        );
-      },
-    });
-
-  return (call: CutCall) =>
-    Match.value(call.name).pipe(
-      Match.when(
-        (name) =>
-          name === runCommandSpec.name || name === "delegate_to_agent" || name === "run_skill",
-        () => checkCommand(call),
-      ),
-      Match.orElse(() => checkFile(call)),
     );
 };

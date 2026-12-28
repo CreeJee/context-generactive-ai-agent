@@ -1,11 +1,8 @@
-import { Effect, HashMap, HashSet, Match, Option, Ref, Schema } from "effect";
+import { Effect, HashMap, Match, Option, Ref, Schema } from "effect";
 import { JsonValue } from "../json.ts";
 import { RunFailed, type RunHook } from "../loop/run.ts";
 import { type CallAnswer } from "../loop/scheduler.ts";
 import { ToolFailed } from "./failure.ts";
-
-/** Tools that wait on work in progress: the same answer again is what waiting looks like. */
-const waitingToolNames = HashSet.fromIterable(["get_background_result"]);
 
 /** How many times in a row one call may return the same result before it is refused. */
 const sameResultLimit = 3;
@@ -140,8 +137,6 @@ const beforeCall = (
   name: string,
   args: string,
 ): readonly [Option.Option<ToolFailed>, Guard] => {
-  if (HashSet.has(waitingToolNames, name))
-    return [Option.none(), { ...guard, streak: Option.none(), failing: Option.none() }];
   const refused = refusalOf(guard, name, args);
   return Option.isSome(refused)
     ? [

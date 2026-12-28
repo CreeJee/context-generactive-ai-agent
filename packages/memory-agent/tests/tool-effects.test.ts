@@ -8,7 +8,6 @@ import { ProjectVocabularyTerms } from "../src/projects/vocabulary-terms.ts";
 import { SessionDispatches } from "../src/sessions/dispatches.ts";
 import { Subagents } from "../src/subagents/subagents.ts";
 import { ApprovedTools } from "../src/tools/approved.ts";
-import { BackgroundTasks } from "../src/tools/background.ts";
 import { CodeTools } from "../src/tools/code.ts";
 import { approvalRequiredToolNames } from "../src/tools/definitions.ts";
 import {
@@ -48,7 +47,7 @@ testAgent()("builtin tool effects", (it) => {
         );
         const files = (yield* FileTools).toolsFor(project);
         const outside = (yield* OutsideTools).toolsFor(project);
-        const approved = (yield* ApprovedTools).toolsFor(project, session.id);
+        const approved = (yield* ApprovedTools).toolsFor(project);
         const skills = yield* (yield* SkillTools).toolsFor(project, session.id);
         const web = yield* (yield* WebTools).runTools;
         const workflowTools = yield* WorkflowTools;
@@ -56,7 +55,6 @@ testAgent()("builtin tool effects", (it) => {
           workflowTools.toolsFor(session.id, phase, binding.runId),
         );
         const kanban = (yield* KanbanTools).toolsFor(session.id, binding.runId);
-        const background = (yield* BackgroundTasks).toolsFor(session.id);
         const memos = (yield* ProgressMemos).toolFor(binding);
         const commands = (yield* ProjectCommands).toolFor(project.id);
         const terms = (yield* ProjectVocabularyTerms).toolFor(project.id);
@@ -92,7 +90,6 @@ testAgent()("builtin tool effects", (it) => {
           ...web.map((entry) => entry.tool.name),
           ...workflow.map((entry) => entry.tool.name),
           ...kanban.map((entry) => entry.tool.name),
-          ...background.map((entry) => entry.tool.name),
           memos.tool.name,
           commands.tool.name,
           terms.tool.name,
