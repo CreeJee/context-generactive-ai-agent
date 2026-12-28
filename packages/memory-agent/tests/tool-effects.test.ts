@@ -19,7 +19,6 @@ import { FileTools } from "../src/tools/files.ts";
 import { kagiToolNames } from "../src/tools/kagi.ts";
 import { MemoryToolScope, MemoryTools } from "../src/tools/memory.ts";
 import { OutsideTools } from "../src/tools/outside.ts";
-import { listReportEvidence, readReportItem } from "../src/tools/report-evidence.ts";
 import { SkillTools } from "../src/tools/skills.ts";
 import { WebTools } from "../src/tools/web-fetch.ts";
 import { recordAssumption } from "../src/workflow/question-tools.ts";
@@ -94,8 +93,6 @@ testAgent()("builtin tool effects", (it) => {
           commands.tool.name,
           terms.tool.name,
           notify.tool.name,
-          listReportEvidence.name,
-          readReportItem.name,
           ...children.tools.map((entry) => entry.tool.name),
           programs.runCode.tool.name,
           ...kagiToolNames,

@@ -37,9 +37,6 @@ export const builtinToolEffects = {
   get_subagent_reports: "read",
   // Writes the session's progress memo, a memory record.
   update_memo: "effectful",
-  // Report-session evidence tools only perform scoped SELECTs and redaction.
-  list_report_evidence: "read",
-  read_report_item: "read",
   start_new_goal: "effectful",
   update_goal: "effectful",
   edit_goal: "effectful",
@@ -104,8 +101,6 @@ export const builtinToolWorkFolder = {
   resume_subagent: "changes",
   get_subagent_reports: "keeps",
   update_memo: "keeps",
-  list_report_evidence: "keeps",
-  read_report_item: "keeps",
   start_new_goal: "keeps",
   update_goal: "keeps",
   edit_goal: "keeps",
@@ -167,6 +162,9 @@ const retiredToolEffects = {
   cancel_background_task: "effectful",
   // Replaced by save_code_skill, itself removed since.
   save_shell_skill: "effectful",
+  // Removed with the conversation that analyzed a problem report.
+  list_report_evidence: "read",
+  read_report_item: "read",
   // Replaced by completion notifications and their follow-up; it only read status.
   wait_subagents: "read",
   // Removed with report adoption and memory promotion; they saved claims and promotions.

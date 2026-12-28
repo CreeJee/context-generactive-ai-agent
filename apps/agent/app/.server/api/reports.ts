@@ -1,7 +1,6 @@
-import { Effect, Option, Predicate, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
 import {
-  AppEvents,
   collectReportBundle,
   GlobalConfig,
   Projects,
@@ -11,7 +10,6 @@ import {
 } from "memory-agent";
 import { AppApi, ReportDeliveryCommand } from "memory-agent/app-api";
 import { reportSession } from "../report-evidence.ts";
-import { openReportSession } from "../report-sessions.ts";
 import { refusalsOnly } from "./agent-chat-refusals.ts";
 
 const encodeEvidence = Schema.encodeEffect(Schema.fromJsonString(ReportBundle));
@@ -27,12 +25,9 @@ export const ReportsApiHandlers = HttpApiBuilder.group(
     const config = yield* GlobalConfig;
     const diagnoser = yield* ReportDiagnoser;
     const projects = yield* Projects;
-    const events = yield* AppEvents;
-    // The report session and its evidence read the database and what the bundle reports on.
-    const reportServices = yield* Effect.context<
-      | Effect.Services<ReturnType<typeof collectReportBundle>>
-      | Effect.Services<ReturnType<typeof openReportSession>>
-    >();
+    // The evidence reads the database and what the bundle reports on.
+    const reportServices =
+      yield* Effect.context<Effect.Services<ReturnType<typeof collectReportBundle>>>();
 
     /** The webhook's status and whether defects are sent to it. */
     const deliveryStatus = Effect.gen(function* () {
@@ -42,16 +37,6 @@ export const ReportsApiHandlers = HttpApiBuilder.group(
     });
 
     return handlers.handleAll({
-      openSession: ({ payload: { projectId, sourceSessionId } }) =>
-        openReportSession(projectId, sourceSessionId).pipe(
-          Effect.filterOrFail(
-            Predicate.isNotNull,
-            () => ({ error: "report_source_not_found" }) as const,
-          ),
-          Effect.tap(() => events.publishProject(projectId, "sessions")),
-          Effect.provideContext(reportServices),
-          refusalsOnly,
-        ),
       evidence: ({ query: { project, session } }) =>
         Effect.gen(function* () {
           // The project the page names is no authority: the session must be in it.

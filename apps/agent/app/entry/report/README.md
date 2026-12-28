@@ -2,7 +2,7 @@
 
 ## Overview
 
-`apps/agent` 웹 앱의 `/report` 문제 제보 화면을 이루는 클라이언트 모듈 모음이다. `report-client.ts`는 `appFetch`로 앱 API의 reports group(`/api/reports/*`)을 Effect와 Schema로 호출한다. 이 라우트는 세션 열기, 증거 묶음 조회, 모델 진단, Discord 웹훅 전송과 결함 자동 전송 설정을 맡는다. 나머지 파일이 맡는 일은 다음과 같다.
+`apps/agent` 웹 앱의 `/report` 문제 제보 화면을 이루는 클라이언트 모듈 모음이다. `report-client.ts`는 `appFetch`로 앱 API의 reports group(`/api/reports/*`)을 Effect와 Schema로 호출한다. 이 라우트는 증거 묶음 조회, 모델 진단, Discord 웹훅 전송과 결함 자동 전송 설정을 맡는다. 나머지 파일이 맡는 일은 다음과 같다.
 
 - `report-draft` / `report-draft-model`: 사용자 설명 입력 UI와 최종 문안·증거 상태 모델
 - `report-bundle` / `report-bundle-model`: 읽기 전용 증거 묶음 미리보기 UI와 누락·잘림 계산
@@ -16,7 +16,7 @@
 ## Interface
 
 - `makeReportClient` — fetch를 주입받아 제보 API 클라이언트 객체를 만든다(테스트용 주입 지점).
-- `openReportSession` / `readReportEvidence` / `requestDiagnosis` — `appFetch`로 바인딩된 클라이언트 함수다. 각각 POST `/api/reports/sessions`, GET `/api/reports/evidence?project&session`, POST `/api/reports/diagnosis`를 호출하고 응답을 Schema로 디코드한다.
+- `readReportEvidence` / `requestDiagnosis` — `appFetch`로 바인딩된 클라이언트 함수다. 각각 GET `/api/reports/evidence?project&session`, POST `/api/reports/diagnosis`를 호출하고 응답을 Schema로 디코드한다.
 - `readDeliveryStatus` / `sendReport` / `setDefectReports` — `/api/reports/delivery`의 GET 상태 조회, `send` 명령 POST(`sendReport`는 `(report, resend)` dual), `defect_reports` 토글 POST를 맡는다.
 - `ReportRequestFailed` — `Schema.TaggedError`이다. `operation`(session|evidence|diagnosis|delivery), `phase`(transport|status|response), 선택 필드 `httpStatus`를 담는다.
 - `/api/reports/delivery` 요청 본문은 계약의 `ReportDeliveryCommand`(`memory-agent/app-api`, `send{text, evidence, resend}`와 `defect_reports{enabled}`)다.
@@ -53,7 +53,7 @@
 
 ## Side Effects
 
-- 네트워크: `appFetch`(`../shared/backend-restart`)로 로컬 백엔드를 호출한다. 대상은 POST `/api/reports/sessions`, GET `/api/reports/evidence`(cache no-store), POST `/api/reports/diagnosis`, GET·POST `/api/reports/delivery`이다. 서버는 전송 POST를 받으면 Discord 웹훅 메시지를 보내거나 결함 자동 전송 설정을 바꾼다.
+- 네트워크: `appFetch`(`../shared/backend-restart`)로 로컬 백엔드를 호출한다. 대상은 GET `/api/reports/evidence`(cache no-store), POST `/api/reports/diagnosis`, GET·POST `/api/reports/delivery`이다. 서버는 전송 POST를 받으면 Discord 웹훅 메시지를 보내거나 결함 자동 전송 설정을 바꾼다.
 - `ReportDelivery`는 React 컴포넌트 안에서 `Effect.runFork`로 fiber를 띄우고 `Fiber.interrupt`로 중단한다.
 - 클립보드: `copyReportText`가 호출자가 넘긴 클립보드 write 함수를 호출한다.
 - `ReportBundlePreview`는 렌더할 때마다 `JSON.stringify`와 `TextEncoder`로 묶음 크기를 계산한다(순수 계산이지만 렌더 비용이 든다).

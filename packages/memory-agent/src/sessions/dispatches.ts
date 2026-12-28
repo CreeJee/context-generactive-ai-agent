@@ -56,8 +56,6 @@ export const NotifyTargetRejectedReason = Schema.Literals([
   "other_project",
   /** The target is the dispatching conversation itself. */
   "self_target",
-  /** The target is a report conversation bound to a source, not a chat of its own. */
-  "report_target",
 ]);
 export type NotifyTargetRejectedReason = typeof NotifyTargetRejectedReason.Type;
 
@@ -130,19 +128,11 @@ const toDispatch = (entry: ConversationEntry): SessionDispatch => ({
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const notifications = yield* OrchestratorNotifications;
-  /**
-   * One chat conversation of a project: a row of `sessions` that is not a report conversation
-   * (`report_sessions`). A run's subagent threads are not `sessions` rows either.
-   */
+  /** One conversation of a project. A run's subagent threads are not `sessions` rows. */
   const targetOf = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: Schema.Struct({ id: Schema.String, project_id: Schema.String, report: Schema.Finite }),
-    execute: (toSessionId) =>
-      sql`
-    SELECT s.id, s.project_id, EXISTS (
-      SELECT 1 FROM report_sessions r WHERE r.report_session_id = s.id
-    ) AS report
-    FROM sessions s WHERE s.id = ${toSessionId}`,
+    Result: Schema.Struct({ project_id: Schema.String }),
+    execute: (toSessionId) => sql`SELECT project_id FROM sessions WHERE id = ${toSessionId}`,
   });
   /**
    * The paths of the messages other conversations left a conversation since its user last spoke
@@ -172,9 +162,8 @@ const make = Effect.gen(function* () {
   const closesLoop = (fromSessionId: string, toSessionId: string) =>
     Effect.map(chainOf(fromSessionId), (chain) => chain.includes(toSessionId));
   /**
-   * Why `toSessionId` cannot take a dispatch of `fromSessionId`, if it cannot: only a chat
-   * conversation of the same project that is not the dispatching conversation and not a report
-   * conversation takes one.
+   * Why `toSessionId` cannot take a dispatch of `fromSessionId`, if it cannot: only another
+   * conversation of the same project takes one.
    */
   const rejectionOf = (fromSessionId: string, projectId: string, toSessionId: string) =>
     Effect.map(
@@ -182,15 +171,13 @@ const make = Effect.gen(function* () {
       (target): Option.Option<NotifyTargetRejectedReason> => {
         if (toSessionId === fromSessionId) return Option.some("self_target");
         if (Option.isNone(target)) return Option.some("unknown_target");
-        if (target.value.project_id !== projectId) return Option.some("other_project");
-        return target.value.report !== 0 ? Option.some("report_target") : Option.none();
+        return target.value.project_id === projectId ? Option.none() : Option.some("other_project");
       },
     );
 
   /**
-   * Stores one dispatch for `toSessionId` after checking it is a chat conversation of the same
-   * project that is not the dispatching conversation and not a report conversation. Nothing is
-   * written when the target is rejected.
+   * Stores one dispatch for `toSessionId` after checking it is another conversation of the same
+   * project. Nothing is written when the target is rejected.
    */
   const notify =
     ({ projectId, fromSessionId, fromRunId }: NotifyRequest) =>
@@ -293,11 +280,9 @@ const make = Effect.gen(function* () {
               detail:
                 error.reason === "self_target"
                   ? "A conversation cannot notify itself; the message is already in this conversation."
-                  : error.reason === "report_target"
-                    ? "The target conversation is a report conversation bound to a source; notify another conversation."
-                    : error.reason === "other_project"
-                      ? "The target conversation belongs to another project; only a conversation of the same project can be notified."
-                      : `No conversation ${error.toSessionId} exists in this app; check the id in the session list.`,
+                  : error.reason === "other_project"
+                    ? "The target conversation belongs to another project; only a conversation of the same project can be notified."
+                    : `No conversation ${error.toSessionId} exists in this app; check the id in the session list.`,
               refused: true,
             });
       const dispatch = notify({ projectId, fromSessionId, fromRunId });

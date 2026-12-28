@@ -96,9 +96,10 @@ msgstr "## 증거 묶음 (context-agent-evidence.json)"
 msgid "## 증거 묶음 요약"
 msgstr "## 증거 묶음 요약"
 
+#. Link from the report page to the engine status page
 #: app/routes/report.tsx
-msgid "← 앱으로 돌아가기"
-msgstr "← 앱으로 돌아가기"
+msgid "← 엔진 상태 보기"
+msgstr "← 엔진 상태 보기"
 
 #. Accessible name of the AI diagnosis section
 #: app/routes/report.tsx
@@ -321,10 +322,6 @@ msgstr "백그라운드 루프"
 msgid "버전"
 msgstr "버전"
 
-#: app/routes/report.tsx
-msgid "별도 분석 세션이 열렸습니다."
-msgstr "별도 분석 세션이 열렸습니다."
-
 #: app/entry/report/report-delivery-model.ts
 msgid "보내지 못했습니다: {reason}. 위의 복사·텍스트 파일 저장으로 직접 게시할 수 있습니다."
 msgstr "보내지 못했습니다: {reason}. 위의 복사·텍스트 파일 저장으로 직접 게시할 수 있습니다."
@@ -347,19 +344,6 @@ msgstr "보드 #{ref} · {status} · 루프 {health}"
 #: app/routes/report.tsx
 msgid "복사·저장"
 msgstr "복사·저장"
-
-#: app/routes/report.tsx
-msgid "분석 세션 다시 열기"
-msgstr "분석 세션 다시 열기"
-
-#. Link that opens the separate analysis chat session
-#: app/routes/report.tsx
-msgid "분석 세션 보기"
-msgstr "분석 세션 보기"
-
-#: app/routes/report.tsx
-msgid "분석 세션을 열 수 없습니다. 증상 제보문은 계속 작성·저장할 수 있습니다."
-msgstr "분석 세션을 열 수 없습니다. 증상 제보문은 계속 작성·저장할 수 있습니다."
 
 #. Author of a chat message in the evidence preview
 #: app/entry/report/report-bundle.tsx

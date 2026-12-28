@@ -19,7 +19,7 @@ export class ReportRequestFailed extends Schema.TaggedError<
   ReportRequestFailed,
   { readonly brand: unique symbol }
 >()("ReportRequestFailed", {
-  operation: Schema.Literals(["session", "evidence", "diagnosis", "delivery"]),
+  operation: Schema.Literals(["evidence", "diagnosis", "delivery"]),
   phase: Schema.Literals(["transport", "status", "response"]),
   /** Only the status code is kept from a rejected response; its body is never read. */
   httpStatus: Schema.optional(Schema.Int),
@@ -52,22 +52,6 @@ export function makeReportClient(fetcher: typeof fetch) {
       });
       return yield* Schema.decodeEffect(Schema.fromJsonString(input.schema))(text);
     }).pipe(Effect.scoped);
-
-  const sessionInput = Schema.fromJsonString(
-    Schema.Struct({ projectId: Schema.String, sourceSessionId: Schema.String }),
-  );
-  const openReportSession = Effect.fn("Report.openSession")(function* (
-    input: typeof sessionInput.Type,
-  ) {
-    const body = yield* Schema.encodeEffect(sessionInput)(input);
-    const page = yield* request({
-      schema: Schema.Struct({ reportSessionId: Schema.String }),
-      operation: "session",
-      url: "/api/reports/sessions",
-      init: { method: "POST", headers: { "Content-Type": "application/json" }, body },
-    });
-    return page;
-  });
 
   const readReportEvidence = (input: { readonly project: string; readonly session: string }) =>
     request({
@@ -118,7 +102,6 @@ export function makeReportClient(fetcher: typeof fetch) {
 
   return {
     setDefectReports,
-    openReportSession,
     readReportEvidence,
     requestDiagnosis,
     readDeliveryStatus,
@@ -126,7 +109,6 @@ export function makeReportClient(fetcher: typeof fetch) {
   };
 }
 export const {
-  openReportSession,
   readReportEvidence,
   requestDiagnosis,
   readDeliveryStatus,

@@ -16,11 +16,7 @@ import {
 import { ReportBundlePreview } from "../entry/report/report-bundle";
 import { copyReportText } from "../entry/report/report-copy";
 import { ReportDelivery } from "../entry/report/report-delivery";
-import {
-  openReportSession,
-  readReportEvidence,
-  requestDiagnosis,
-} from "../entry/report/report-client";
+import { readReportEvidence, requestDiagnosis } from "../entry/report/report-client";
 import { ReportDiagnosisReview } from "../entry/report/report-diagnosis";
 import {
   diagnosisFailure,
@@ -49,7 +45,6 @@ type ReportSource = { readonly project: string; readonly session: string };
 
 /** The page's requests in progress, one of each kind. */
 type ReportTasks = {
-  session: Fiber.Fiber<void> | null;
   evidence: Fiber.Fiber<void> | null;
   diagnosis: Fiber.Fiber<void> | null;
 };
@@ -82,16 +77,12 @@ export default function ReportPage() {
   const [searchParams] = useSearchParams();
   const projectParam = searchParams.get("project");
   const sessionParam = searchParams.get("session");
-  const query = isTruthy(projectParam) ? new URLSearchParams({ project: projectParam }) : null;
-  if (query !== null && isTruthy(sessionParam)) query.set("session", sessionParam);
-  const backLink = query === null ? "/" : `/?${query}`;
 
   return (
     <ReportForm
       key={`${projectParam ?? ""}\0${sessionParam ?? ""}`}
       projectParam={projectParam}
       sessionParam={sessionParam}
-      backLink={backLink}
     />
   );
 }
@@ -99,11 +90,9 @@ export default function ReportPage() {
 function ReportForm({
   projectParam,
   sessionParam,
-  backLink,
 }: {
   projectParam: string | null;
   sessionParam: string | null;
-  backLink: string;
 }) {
   const { t } = useLingui();
   const source =
@@ -123,26 +112,8 @@ function ReportForm({
         });
   const [evidence, setEvidence] = useState<EvidenceState>(EvidenceState.none());
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
-  const [analysisSession, setAnalysisSession] = useState<{
-    projectId: string;
-    reportSessionId: string;
-  } | null>(null);
   const [diagnosis, setDiagnosis] = useState<DiagnosisState>(DiagnosisState.idle());
-  const [sessionFailed, setSessionFailed] = useState(false);
-  const tasks = useRef<ReportTasks>({ session: null, evidence: null, diagnosis: null });
-
-  const openSession = useCallback((target: ReportSource) => {
-    replaceTask(tasks.current, {
-      name: "session",
-      next: openReportSession({ projectId: target.project, sourceSessionId: target.session }).pipe(
-        Effect.match({
-          onSuccess: ({ reportSessionId }) =>
-            setAnalysisSession({ projectId: target.project, reportSessionId }),
-          onFailure: () => setSessionFailed(true),
-        }),
-      ),
-    });
-  }, []);
+  const tasks = useRef<ReportTasks>({ evidence: null, diagnosis: null });
 
   const collectEvidence = useCallback((target: ReportSource) => {
     replaceTask(tasks.current, {
@@ -160,16 +131,13 @@ function ReportForm({
   useEffect(() => {
     const active = tasks.current;
     if (isTruthy(projectParam) && isTruthy(sessionParam)) {
-      const target = { project: projectParam, session: sessionParam };
-      openSession(target);
-      collectEvidence(target);
+      collectEvidence({ project: projectParam, session: sessionParam });
     }
     return () => {
-      replaceTask(active, { name: "session", next: null });
       replaceTask(active, { name: "evidence", next: null });
       replaceTask(active, { name: "diagnosis", next: null });
     };
-  }, [projectParam, sessionParam, openSession, collectEvidence]);
+  }, [projectParam, sessionParam, collectEvidence]);
 
   const displayedEvidence =
     EvidenceState.$is("none")(evidence) && source !== null ? EvidenceState.loading() : evidence;
@@ -236,8 +204,10 @@ function ReportForm({
   return (
     <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 text-foreground">
       <header className="space-y-2">
-        <a href={backLink} className="text-sm text-primary underline">
-          <Trans>← 앱으로 돌아가기</Trans>
+        <a href="/" className="text-sm text-primary underline">
+          <Trans comment="Link from the report page to the engine status page">
+            ← 엔진 상태 보기
+          </Trans>
         </a>
         <h1 className="text-2xl font-semibold">
           <Trans comment="Heading of the problem report page">문제 제보</Trans>
@@ -249,37 +219,6 @@ function ReportForm({
           </Trans>
         </p>
       </header>
-      {analysisSession && (
-        <p className="text-sm">
-          <Trans>별도 분석 세션이 열렸습니다.</Trans>{" "}
-          <a
-            className="text-primary underline"
-            href={`/?project=${encodeURIComponent(analysisSession.projectId)}&session=${encodeURIComponent(analysisSession.reportSessionId)}`}
-          >
-            <Trans comment="Link that opens the separate analysis chat session">
-              분석 세션 보기
-            </Trans>
-          </a>
-        </p>
-      )}
-      {sessionFailed && (
-        <div className="space-y-1 text-sm">
-          <p role="alert">
-            <Trans>분석 세션을 열 수 없습니다. 증상 제보문은 계속 작성·저장할 수 있습니다.</Trans>
-          </p>
-          <button
-            type="button"
-            className="text-primary underline"
-            onClick={() => {
-              if (source === null) return;
-              setSessionFailed(false);
-              openSession(source);
-            }}
-          >
-            <Trans>분석 세션 다시 열기</Trans>
-          </button>
-        </div>
-      )}
       <ReportDraft fields={fields} onChange={setFields} text={text} onTextChange={setEditedText} />
       {editedText !== null && (
         <div className="space-y-1 text-sm">

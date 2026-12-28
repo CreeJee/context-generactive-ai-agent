@@ -39,7 +39,6 @@ const BadRequest = chatRefusal(400, [
 const Unauthorized = chatRefusal(401, ["login_required"]);
 const NotFound = chatRefusal(404, ["session_not_found", "project_not_found", "run_not_found"]);
 const Conflict = chatRefusal(409, [
-  "report_requires_local_model",
   "run_in_progress",
   "external_agent_unavailable",
   "run_id_conflict",
@@ -60,7 +59,6 @@ const PreconditionFailed = chatRefusal(412, ["model_selection_required"]);
 const Unprocessable = chatRefusal(422, [
   "images_not_supported",
   "provider_image_generation_unavailable",
-  "report_image_generation_unavailable",
   "image_route_unavailable",
 ]);
 const Internal = chatRefusal(500, ["goal_workflow_admission_failed"]);

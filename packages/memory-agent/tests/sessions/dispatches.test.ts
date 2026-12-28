@@ -4,7 +4,7 @@ import { Nodes, Projects, SessionDispatch, SessionDispatches, Sessions } from "m
 import type { DispatchDelivery } from "../../src/sessions/dispatches.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
 import { callTool, failureCode } from "../support/run-tools.ts";
-import { sqlGet, sqlRun } from "../support/sql.ts";
+import { sqlGet } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 const decodeDispatch = Schema.decodeUnknownEffect(SessionDispatch);
@@ -261,29 +261,6 @@ testAgent()(function (it) {
         ),
       ).toBe("notify_unknown_target");
       expect(yield* rowsFor("no-such-session")).toEqual({ rows: 0 });
-    }),
-  );
-
-  it.effect("a report conversation is refused", () =>
-    Effect.gen(function* () {
-      const env = yield* TestEnv;
-      const { project, session } = env;
-      const report = yield* env.use(
-        Effect.flatMap(Sessions, (sessions) => sessions.create(project.id)),
-      );
-      yield* sqlRun(
-        "INSERT INTO report_sessions (report_session_id, source_session_id, project_id, created_at) VALUES (?, ?, ?, '2026-01-01')",
-        report.id,
-        session.id,
-        project.id,
-      );
-      const tools = yield* env.use(notifyToolFor(project.id, session.id));
-      expect(
-        yield* failureCode(
-          callTool([tools], "notify_session", { toSession: report.id, body: "hi" }),
-        ),
-      ).toBe("notify_report_target");
-      expect(yield* rowsFor(report.id)).toEqual({ rows: 0 });
     }),
   );
 

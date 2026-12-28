@@ -71,8 +71,6 @@ const programCallable = {
   resume_subagent: false,
   get_subagent_reports: false,
   update_memo: false,
-  list_report_evidence: true,
-  read_report_item: true,
   start_new_goal: false,
   update_goal: false,
   edit_goal: false,

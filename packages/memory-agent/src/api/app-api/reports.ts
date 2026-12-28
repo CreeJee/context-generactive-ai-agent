@@ -20,21 +20,6 @@ const appRefusal = refusalWith(appRefusalFields);
 /** A project or conversation id as a report request names it; the server checks they belong together. */
 const ReportIdentifier = Schema.NonEmptyString.check(Schema.isMaxLength(256));
 
-/** The conversation a report is about, in the project the page shows it under. */
-export const OpenReportSession = Schema.Struct({
-  projectId: ReportIdentifier,
-  sourceSessionId: ReportIdentifier,
-});
-export type OpenReportSession = typeof OpenReportSession.Type;
-
-/** The report's own conversation, opened once per reported conversation. */
-export const ReportSessionOpened = Schema.Struct({
-  reportSessionId: Schema.String,
-  sourceSessionId: Schema.String,
-  projectId: Schema.String,
-});
-export type ReportSessionOpened = typeof ReportSessionOpened.Type;
-
 /**
  * Sends the reviewed report once, with the evidence bundle the user previewed; `resend` confirms a
  * text that was or may have been sent already. `defect_reports` turns sending defects on or off.
@@ -83,9 +68,6 @@ const DiagnosisFailed = ReportDiagnosisFailure.literals.map((reason) =>
   ]),
 );
 
-/** The conversation is not in that project, or is itself a report's. */
-const ReportSourceNotFound = appRefusal(404, ["report_source_not_found"]);
-
 /** The conversation is not in that project. */
 const UnknownSession = appRefusal(404, ["session_not_found"]);
 
@@ -99,7 +81,6 @@ const SettingsUnavailable = appRefusal(500, ["settings_unavailable"]);
 export const reportsRefusals = [
   ...DeliveryFailed,
   ...DiagnosisFailed,
-  ReportSourceNotFound,
   UnknownSession,
   EvidenceUnavailable,
   SettingsUnavailable,
@@ -111,12 +92,6 @@ export const reportsRefusals = [
  */
 export class ReportsGroup extends HttpApiGroup.make("reports")
   .add(
-    /** Opens the report's own conversation for a conversation; no run starts, the source stays. */
-    HttpApiEndpoint.post("openSession", "/api/reports/sessions", {
-      payload: OpenReportSession,
-      success: ReportSessionOpened,
-      error: ReportSourceNotFound,
-    }),
     /**
      * The conversation's evidence bundle, collected whole, redacted and cut to its limits. The ids
      * are no authority: the conversation must be in the project.

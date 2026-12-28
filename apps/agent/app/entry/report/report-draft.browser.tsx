@@ -1,7 +1,7 @@
 import { it } from "@effect/vitest";
 import { i18n } from "@lingui/core";
 import { I18nProvider } from "@lingui/react";
-import { Cause, Effect } from "effect";
+import { Array, Cause, Effect } from "effect";
 import { BundleEvent, type ReportBundle } from "memory-agent/definitions";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { render } from "vitest-browser-react";
@@ -70,13 +70,12 @@ describe("independent report entry", () => {
     ),
   );
 
-  it.live("asks once for the named session and its evidence, and again only on a retry", () =>
+  it.live("asks once for the named session's evidence, and again only on a retry", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const sessions = "/api/reports/sessions";
-        const evidence = "/api/reports/evidence";
         const fetchedPaths: string[] = [];
-        const requests = (path: string) => fetchedPaths.filter((fetched) => fetched === path);
+        const evidenceRequests = () =>
+          Array.countBy(fetchedPaths, (fetched) => fetched === "/api/reports/evidence");
         const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
           const raw = input instanceof Request ? input.url : String(input);
           fetchedPaths.push(new URL(raw, window.location.origin).pathname);
@@ -98,21 +97,13 @@ describe("independent report entry", () => {
             </I18nProvider>,
           ),
         );
-        const reopen = screen.getByRole("button", { name: "분석 세션 다시 열기" });
         const recollect = screen.getByRole("button", { name: "증거 묶음 다시 모으기" });
-        yield* sdkCall(() => expect.element(reopen).toBeVisible());
         yield* sdkCall(() => expect.element(recollect).toBeVisible());
-        expect([requests(sessions).length, requests(evidence).length]).toEqual([1, 1]);
-
-        yield* sdkCall(() => reopen.click());
-        yield* sdkCall(() => expect.poll(() => requests(sessions).length).toBe(2));
-        yield* sdkCall(() => expect.element(reopen).toBeVisible());
-        expect(requests(evidence).length).toBe(1);
+        expect(evidenceRequests()).toBe(1);
 
         yield* sdkCall(() => recollect.click());
-        yield* sdkCall(() => expect.poll(() => requests(evidence).length).toBe(2));
+        yield* sdkCall(() => expect.poll(evidenceRequests).toBe(2));
         yield* sdkCall(() => expect.element(recollect).toBeVisible());
-        expect(requests(sessions).length).toBe(2);
       }),
     ),
   );

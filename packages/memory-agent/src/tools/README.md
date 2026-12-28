@@ -10,7 +10,7 @@
 - `outside.ts` `OutsideTools` — 프로젝트 밖 파일 읽기
 - `approved.ts` `ApprovedTools` — 승인 대상인 `run_command`, `write_outside_file`, `delete_outside_file`
 - `code.ts` `CodeTools` — `run_code`
-- `memory.ts` `MemoryTools`, `skills.ts` `SkillTools`, `kagi.ts` `KagiTools`, `web-fetch.ts` `WebTools`, `report-evidence.ts`(제보 증거)
+- `memory.ts` `MemoryTools`, `skills.ts` `SkillTools`, `kagi.ts` `KagiTools`, `web-fetch.ts` `WebTools`
 
 도구를 부르는 방식은 `run-tool.ts`(호출 계약과 `CallPlan`), `input-repair.ts`(인수 수리), `discovery.ts`(lazy 도구 찾기), `repeat-guard.ts`(같은 호출 반복 막기), `effects.ts`(도구별 부작용 표)가 정한다. `definitions.ts`는 브라우저에서도 import 가능한 화면·서버 공용 계약이다.
 
@@ -37,7 +37,6 @@
 - 카드의 `run_command` 스크립트가 사용자 프로젝트 폴더를 적고 있으면 그 경로를 카드 worktree 경로로 바꿔 실행하고 `pathMapped`에 적는다. 카드 worktree에 없는 경로는 바꾸지 않는다(`mapUserFolderMentions`). 카드 worktree 경로가 스크립트에 그대로 들어갈 수 없으면 `user_folder_path`로 실패시킨다.
 - 메모리 도구의 설명은 요청마다 앞에 붙는다. 다른 프로젝트 label의 순서가 바뀌면 prompt cache가 깨지므로 대화마다 처음 본 순서를 지킨다.
 - `find_memory`·`read_evidence`·`trace_evidence`의 이름·설명·입력은 엔진 MCP 창구(`engine-mcp/server.ts`)가 그대로 쓴다.
-- `reportRunToolsForSession`의 trace 콜백은 소스 세션으로 이미 범위가 정해져 있어야 한다.
 - 문구는 Lingui 런타임 매크로(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다.
 
 ## Side Effects
