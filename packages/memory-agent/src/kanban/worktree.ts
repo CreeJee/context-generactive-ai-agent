@@ -82,6 +82,16 @@ export type GoalSync = Data.TaggedEnum<{
 }>;
 export const GoalSync = Data.taggedEnum<GoalSync>();
 
+/** Whether a card's worktree now holds the work of the predecessors it starts on. */
+export type DependencySeed = Data.TaggedEnum<{
+  Seeded: {};
+  /** The predecessors' work conflicts with one another or with the Goal branch. */
+  Conflicted: {};
+  /** A predecessor has no card branch: it joined the Goal branch meanwhile, or starts over. */
+  Missing: {};
+}>;
+export const DependencySeed = Data.taggedEnum<DependencySeed>();
+
 export type CardIntegration = Data.TaggedEnum<{
   Integrated: { readonly commit: string };
   AlreadyIntegrated: { readonly commit: string };
@@ -255,7 +265,7 @@ export class GoalMergeConflict extends Schema.TaggedError<
 export interface CardWorkspace {
   /**
    * The card's worktree for one attempt: made from the Goal branch HEAD, or the existing one when
-   * the card continues. While the scope is open nothing settles the worktree away.
+   * the card continues. While the scope is open nothing removes or cleans the worktree.
    */
   readonly lease: (card: CardRef) => Effect.Effect<CardWorktree, CardWorktreeFailed, Scope.Scope>;
   /** The card's worktree as it is now; `WorktreeMissing` when it is gone. */
@@ -290,18 +300,24 @@ export interface CardWorkspace {
    */
   readonly catchUpWithGoal: (card: CardRef) => Effect.Effect<GoalSync, CardWorktreeFailed>;
   /**
-   * Seeds a fresh worktree with committed predecessor branches currently in verify (in
-   * topological order) and records the combined tree under a base ref so later Goal syncs
-   * transplant only the card's own edits. Returns false without modifying the base ref when a
-   * predecessor branch is missing or conflicts.
+   * Whether the worktree holds anything the card did itself, committed or not: more than the Goal
+   * branch or the predecessors' work it was seeded with.
+   */
+  readonly hasOwnWork: (card: CardRef) => Effect.Effect<boolean, CardWorktreeFailed>;
+  /**
+   * Starts a card that has no work of its own ({@link CardWorkspace.hasOwnWork}) on the Goal branch
+   * together with the committed work of its predecessors in verify, given prerequisites first. The
+   * combined commit is recorded, so a later merge of the Goal branch brings only the card's own
+   * edits over. Anything but `Seeded` leaves the worktree as it was.
    */
   readonly seedVerifyDependencies: (
     card: CardRef,
     verifyDependencies: readonly string[],
-  ) => Effect.Effect<boolean, CardWorktreeFailed>;
+  ) => Effect.Effect<DependencySeed, CardWorktreeFailed>;
   /**
    * Restores tracked edits and deletes untracked non-ignored files left by a verifier run in an
-   * isolated card worktree, keeping ignored caches such as `node_modules`.
+   * isolated card worktree, keeping ignored caches such as `node_modules`. A worktree leased to an
+   * attempt meanwhile is left as it is.
    */
   readonly cleanAfterVerify: (card: CardRef) => Effect.Effect<void, CardWorktreeFailed>;
   /**
@@ -391,7 +407,8 @@ export interface CardWorktreesApi extends CardWorkspace {
   readonly goalFolder: (goalInstanceId: string) => Effect.Effect<GoalFolder, CardWorktreeFailed>;
   /**
    * Removes the Goal-level checkout unless a check still holds it, then the Goal's folder when
-   * nothing is left in it: true once the folder is gone. Card worktrees in it are settled one by one.
+   * nothing is left in it: true once the folder is gone. Card worktrees in it are cleaned up one by
+   * one.
    */
   readonly removeGoalFolder: (goal: GoalRef) => Effect.Effect<boolean, CardWorktreeFailed>;
   /** Worktrees below the worktrees base that the project's repository registers but whose folders are gone. */
@@ -456,7 +473,9 @@ const sequentialWorkspace: CardWorkspace = {
   commitWork: () => Effect.succeedNone,
   syncWithGoal: () => Effect.succeed(GoalSync.UpToDate()),
   catchUpWithGoal: () => Effect.succeed(GoalSync.UpToDate()),
-  seedVerifyDependencies: () => Effect.succeed(true),
+  // It works on what is already in the project, its predecessors' work included.
+  hasOwnWork: () => Effect.succeed(true),
+  seedVerifyDependencies: () => Effect.succeed(DependencySeed.Seeded()),
   cleanAfterVerify: () => Effect.void,
   squashIntoGoal: () => Effect.succeed(CardIntegration.NoChanges()),
 };

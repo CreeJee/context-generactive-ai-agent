@@ -6,17 +6,19 @@ import { SqlClient } from "effect/sql";
 import { describe, expect } from "vite-plus/test";
 import { Database } from "../../src/db/database.ts";
 import {
+  developerDecisionValuesMigration,
   humanDecisionFactsMigration,
   migrations,
   uncertainCardDecisionsMigration,
 } from "../../src/db/migrations.ts";
 import { CardAttemptOutcome, KanbanStorageFailed } from "../../src/kanban/card-attempts.ts";
-import { CardFailure } from "../../src/kanban/failures.ts";
+import { CardFailure, VerdictFailure } from "../../src/kanban/failures.ts";
 import { DeveloperDecisionPayload } from "../../src/kanban/developer-decision-schema.ts";
 import {
   OwnerWorkflowStorage,
   ownerWorkflowStorageLayer,
 } from "../../src/workflow/owner-workflow-storage.ts";
+import { UserChange } from "../../src/workflow/contracts.ts";
 import { sqlAll } from "../support/sql.ts";
 
 const identity = (cardId: string) => ({
@@ -36,10 +38,20 @@ const legacy = (cardId: string, createdAt: number) =>
 const tempFile = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  return path.join(yield* fs.makeTempDirectoryScoped({ prefix: "human-decision-" }), "owner.db");
+  return path.join(
+    yield* fs.makeTempDirectoryScoped({ prefix: "developer-decision-" }),
+    "owner.db",
+  );
 }).pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer]));
 
-describe("human decision rows from 0.0.17", () => {
+/** The attempt's outcome as the engine stores it: an Exit of the workflow's own codec. */
+const AttemptExit = Schema.toCodecJson(
+  Schema.Exit(CardAttemptOutcome, KanbanStorageFailed, Schema.Defect()),
+);
+/** The execution's result: that Exit inside the storage's `Complete`. */
+const StoredResult = Schema.fromJsonString(Schema.TaggedStruct("Complete", { exit: AttemptExit }));
+
+describe("developer decision rows from 0.0.17", () => {
   it.effect("move their facts out of the payload and keep their identity", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -387,14 +399,6 @@ describe("card decisions about a run whose effects are unknown", () => {
 });
 
 describe("card attempt workflows that ended Fenced", () => {
-  /** The attempt's outcome as the engine stores it: an Exit of the workflow's own codec. */
-  const AttemptExit = Schema.toCodecJson(
-    Schema.Exit(CardAttemptOutcome, KanbanStorageFailed, Schema.Defect()),
-  );
-  /** The execution's result: that Exit inside the storage's `Complete`. */
-  const StoredResult = Schema.fromJsonString(
-    Schema.TaggedStruct("Complete", { exit: AttemptExit }),
-  );
   const notStarted = Exit.succeed(
     CardAttemptOutcome.cases.Failed.make({
       failure: CardFailure.cases.Agent.make({ code: "not_started" }),
@@ -456,6 +460,117 @@ describe("card attempt workflows that ended Fenced", () => {
           Effect.provideService(SqlClient.SqlClient, Context.get(context, SqlClient.SqlClient)),
         );
         yield* Scope.close(scope, Exit.void);
+      }),
+    ),
+  );
+});
+
+describe("values 0.11.4 stored under human_decision that no reader converts", () => {
+  it.effect("read under their developer decision names, and prose keeps its words", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* tempFile;
+        const note = `the note says "human_decision"`;
+        const stopped = { type: "Stopped", cardStatus: "human_decision" };
+        const outcomes = [
+          yield* encodeJson(stopped),
+          yield* encodeJson({
+            type: "Failed",
+            failure: { type: "Verification", verdict: { type: "Rejected", note } },
+          }),
+        ];
+        const exitJson = yield* encodeJson({ _tag: "Success", value: stopped });
+        const resultJson = yield* encodeJson({
+          _tag: "Complete",
+          exit: { _tag: "Success", value: stopped },
+        });
+        const change = yield* encodeJson({
+          type: "Edit",
+          patch: { title: note, humanDecision: "pick a store" },
+        });
+        const step = migrations.indexOf(developerDecisionValuesMigration);
+        expect(step).toBeGreaterThanOrEqual(0);
+        yield* Effect.acquireUseRelease(
+          Effect.sync(() => new DatabaseSync(file)),
+          (sqlite) =>
+            Effect.sync(() => {
+              sqlite.exec("PRAGMA foreign_keys = OFF");
+              migrations.slice(0, step).forEach((each) => sqlite.exec(each));
+              sqlite.exec(`PRAGMA user_version = ${step};
+                INSERT INTO projects (id, root, name, created_at) VALUES ('p', '/test', 'test', 'old');
+                INSERT INTO sessions (id, project_id, created_at) VALUES ('s', 'p', 'old');`);
+              const attempt = sqlite.prepare(`INSERT INTO kanban_card_attempts (goal_instance_id,
+                card_id, attempt_no, goal_version, plan_version, outcome_json, handled, created_at,
+                updated_at) VALUES ('g', 'a', ?, 1, 1, ?, 1, 0, 0)`);
+              outcomes.forEach((outcome, index) => attempt.run(index + 1, outcome));
+              sqlite
+                .prepare(
+                  `INSERT INTO owner_workflow_executions (execution_id, workflow_name, payload_json,
+                    status, result_json) VALUES ('ended', 'KanbanCardAttempt', '{}', 'completed', ?)`,
+                )
+                .run(resultJson);
+              sqlite
+                .prepare(
+                  `INSERT INTO owner_workflow_deferreds
+                    VALUES ('ended', 'DurableQueue/KanbanCard/item', 'KanbanCardAttempt', ?)`,
+                )
+                .run(exitJson);
+              sqlite
+                .prepare(
+                  `INSERT INTO board_change_requests (session_id, card_id, plan_version,
+                    change_json, created_at) VALUES ('s', 'a', 1, ?, 'old')`,
+                )
+                .run(change);
+            }),
+          (sqlite) => Effect.sync(() => sqlite.close()),
+        );
+
+        const context = yield* Layer.build(Database.layer(file));
+        yield* Effect.gen(function* () {
+          const waiting = CardAttemptOutcome.cases.Stopped.make({
+            cardStatus: "developer_decision",
+          });
+          const Outcome = Schema.fromJsonString(CardAttemptOutcome);
+          const attempts = yield* sqlAll(
+            "SELECT outcome_json FROM kanban_card_attempts ORDER BY attempt_no",
+          );
+          expect(
+            yield* Effect.forEach(
+              attempts,
+              ({ outcome_json }) => Schema.decodeUnknownEffect(Outcome)(outcome_json),
+              { concurrency: 1 },
+            ),
+          ).toEqual([
+            waiting,
+            CardAttemptOutcome.cases.Failed.make({
+              failure: CardFailure.cases.Verification.make({
+                verdict: VerdictFailure.cases.Rejected.make({ note }),
+              }),
+            }),
+          ]);
+          const [execution] = yield* sqlAll("SELECT result_json FROM owner_workflow_executions");
+          expect(
+            (yield* Schema.decodeUnknownEffect(StoredResult)(execution?.result_json)).exit,
+          ).toEqual(Exit.succeed(waiting));
+          const [deferred] = yield* sqlAll("SELECT exit_json FROM owner_workflow_deferreds");
+          expect(
+            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(AttemptExit))(
+              deferred?.exit_json,
+            ),
+          ).toEqual(Exit.succeed(waiting));
+          const [request] = yield* sqlAll("SELECT change_json FROM board_change_requests");
+          expect(
+            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(UserChange))(
+              request?.change_json,
+            ),
+          ).toEqual(
+            UserChange.cases.Edit.make({
+              patch: { title: note, developerDecision: "pick a store" },
+            }),
+          );
+        }).pipe(
+          Effect.provideService(SqlClient.SqlClient, Context.get(context, SqlClient.SqlClient)),
+        );
       }),
     ),
   );

@@ -951,6 +951,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               { goalInstanceId: goalU.goalInstanceId, cardId: "u", attemptNo: 1 },
               1,
               { runId: "run-0", traceAttemptId: null },
+              [],
             );
             yield* orchestrator.start(goalU.sessionId);
             // Goal M finishes, but main is protected: a person picks how it merges.

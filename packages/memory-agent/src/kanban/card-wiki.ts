@@ -4,7 +4,7 @@ import type { ForbiddenExport } from "../resolver/contracts.ts";
 import { checkVocabularyExports } from "../resolver/vocabulary-exports.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
 import { questionStatusText } from "../questions/markdown.ts";
-import { runProcess } from "../runtime/run-process.ts";
+import { nulSeparated, runProcess } from "../runtime/run-process.ts";
 import { AdrStatus, type VocabularyTerm, type WikiView } from "../wiki/contracts.ts";
 import { goalBranchName } from "./worktree.ts";
 
@@ -66,10 +66,8 @@ const codeFile = /\.tsx?$/;
 const testFile = /(^|\/)(__tests__|tests)\/|\.(test|spec)\.tsx?$/;
 const noResolution = { files: HashSet.empty<string>(), packages: HashMap.empty<string, string>() };
 
-const lines = (stdout: string) => stdout.split("\n").filter((line) => line !== "");
-
 /**
- * The exports of the non-test .ts/.tsx files changed at `root` against the Goal HEAD (tracked
+ * The exports of the non-test .ts/.tsx files changed at `root` against the Goal commit it holds (tracked
  * changes and new untracked files) that use a vocabulary entry's forbidden synonym. Reads only.
  */
 export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(function* (
@@ -84,15 +82,17 @@ export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(functio
   const path = yield* Path.Path;
   const git = (args: ReadonlyArray<string>) =>
     runProcess({ command: "git", args: ["-C", root, ...args] }).pipe(
-      Effect.map(({ stdout }) => lines(stdout)),
+      Effect.map(({ stdout }) => nulSeparated(stdout)),
     );
   const changed = yield* git([
     "diff",
     "--name-only",
+    "-z",
     "--relative",
+    "--merge-base",
     `refs/heads/${goalBranchName(goalInstanceId)}`,
   ]);
-  const added = yield* git(["ls-files", "--others", "--exclude-standard"]);
+  const added = yield* git(["ls-files", "-z", "--others", "--exclude-standard"]);
   const candidates = Arr.dedupe([...changed, ...added]).filter(
     (file) => codeFile.test(file) && !testFile.test(file),
   );

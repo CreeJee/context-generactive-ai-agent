@@ -17,7 +17,7 @@ import { Hex } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
 import type { WithToolScope } from "../files/paths.ts";
 import { Embedder } from "../memory/embedding/embedder.ts";
-import { hasRunningGoalBoard } from "../memory/goal-activity.ts";
+import { BoardActivity } from "../memory/board-activity.ts";
 import { fuseRanks } from "../memory/rank-fusion.ts";
 import type { Project } from "../projects/projects.ts";
 import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
@@ -141,6 +141,7 @@ export interface FoundSkills {
 const make = Effect.gen(function* () {
   const skills = yield* ProjectSkills;
   const embedder = yield* Embedder;
+  const boardActivity = yield* BoardActivity;
   const sql = yield* SqlClient.SqlClient;
   const digest = yield* Digest.Digest;
   const scope = yield* Effect.scope;
@@ -250,9 +251,12 @@ const make = Effect.gen(function* () {
     } satisfies FoundSkills;
   });
 
-  /** Board runs and runs started while a Goal executes rank skills by words only without ONNX work. */
+  /**
+   * Board runs, and any run while one is active, rank skills by their words alone, so the embedding
+   * model does not take the processor from card builds and tests.
+   */
   const skipEmbedding = (project: WithToolScope<Project>) =>
-    project.toolScope?.boardRun === true ? Effect.succeed(true) : hasRunningGoalBoard(sql);
+    project.toolScope?.boardRun === true ? Effect.succeed(true) : boardActivity.hasActiveRun;
 
   return {
     /** Starts embedding the vectors a run's skills miss, so its first search finds them made. */
@@ -271,7 +275,7 @@ const make = Effect.gen(function* () {
      * The skills a run of `sessionId` can use now that fit `query` best. The catalog is read as it
      * is at the call, so a skill deleted meanwhile is never found and one saved meanwhile is.
      * The vectors its skills miss are made in the background, and they are compared by words until
-     * then. While a Goal board executes (or inside a board child), no embedding model runs.
+     * then. In a board run, and while one is active, no embedding model runs.
      */
     find: Effect.fn("SkillSearch.find")(function* (
       project: WithToolScope<Project>,
@@ -307,5 +311,7 @@ const make = Effect.gen(function* () {
 export class SkillSearch extends Context.Service<SkillSearch, Effect.Success<typeof make>>()(
   "memory-agent/skills/skill-search/SkillSearch",
 ) {
-  static readonly layer = Layer.effect(SkillSearch, make).pipe(Layer.provide(NodeCrypto.layer));
+  static readonly layer = Layer.effect(SkillSearch, make).pipe(
+    Layer.provide([BoardActivity.layer, NodeCrypto.layer]),
+  );
 }

@@ -20,6 +20,7 @@ import type { WithToolScope } from "../files/paths.ts";
 import type { RunHook } from "../loop/run.ts";
 import type { Project } from "../projects/projects.ts";
 import { findExecutable } from "../runtime/host.ts";
+import { nulSeparated } from "../runtime/run-process.ts";
 import { changesWorkFolder } from "../tools/effects.ts";
 
 /**
@@ -129,8 +130,6 @@ interface GitOutput {
 }
 
 const lines = (text: string) => text.split("\n").filter((line) => line.length > 0);
-
-const nulSeparated = (text: string) => text.split("\0").filter((entry) => entry.length > 0);
 
 /** A file whose lines say what git ignores below its folder. */
 const isIgnoreFile = (name: string) => name === ".gitignore" || name.endsWith("/.gitignore");

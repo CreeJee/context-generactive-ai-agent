@@ -820,11 +820,18 @@ const make = Effect.gen(function* () {
         ),
     });
 
+  /** What the card changed; "" for a card already on the Goal branch, whose report names the cause. */
   const cardChanges = (input: CardVerification) =>
-    cardChangesTextAt(input.worktree.toolRoot, input.goalInstanceId, input.card.boundaries).pipe(
-      Effect.provideContext(checkContext),
-      Effect.catch((error) => Effect.as(logFailure("Card diff summary skipped")(error), "")),
-    );
+    input.onGoalBranch === true
+      ? Effect.succeed("")
+      : cardChangesTextAt(
+          input.worktree.toolRoot,
+          input.goalInstanceId,
+          input.card.boundaries,
+        ).pipe(
+          Effect.provideContext(checkContext),
+          Effect.catch((error) => Effect.as(logFailure("Card diff summary skipped")(error), "")),
+        );
 
   const verifyCardWithAgent = Effect.fnUntraced(function* (
     input: CardVerification,

@@ -9,7 +9,7 @@ import { Array as Arr, Effect, FileSystem, HashMap, HashSet, Option, Order, Sche
 import type { Comment, Program } from "oxc-parser";
 import { CodeParserUnavailable } from "../code/written-strings.ts";
 import { requireRuntime } from "../runtime/resources.ts";
-import { runProcess } from "../runtime/run-process.ts";
+import { nulSeparated, runProcess } from "../runtime/run-process.ts";
 import { path, posix } from "../runtime/synchronous-path.ts";
 import { codeModuleOf } from "./code-graph.ts";
 
@@ -46,12 +46,13 @@ export const changedSourceFiles = Effect.fn("Declarations.changedSourceFiles")(f
       "diff",
       "--relative",
       "--name-only",
+      "-z",
       "--diff-filter=AM",
       `refs/heads/${targetBranch}...HEAD`,
     ],
     maxBuffer: 64 * 1024 * 1024,
   }).pipe(Effect.mapError(() => ChangedFilesUnreadable.make({ targetBranch })));
-  return out.stdout.split("\n").filter(isDeclarationSource);
+  return nulSeparated(out.stdout).filter(isDeclarationSource);
 });
 
 /** Drops the `//# sourceMappingURL=` lines tsc writes into an emitted `.d.ts`. */

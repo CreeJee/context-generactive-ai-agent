@@ -22,6 +22,7 @@ import { StorageRoot } from "../config/storage-root.ts";
 import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { canonicalPathEffect, isCredentialPath, pathsOverlap } from "../files/paths.ts";
 import { findExecutable } from "../runtime/host.ts";
+import { nulSeparated } from "../runtime/run-process.ts";
 import { requireRuntime } from "../runtime/resources.ts";
 import { path as hostPath } from "../runtime/synchronous-path.ts";
 import {
@@ -30,6 +31,7 @@ import {
   CardWorktreeFailed,
   CardWorktreeFailedReason,
   CardWorktrees,
+  DependencySeed,
   GoalMergeConflict,
   GoalMergeResolution,
   GoalRetarget,
@@ -144,8 +146,6 @@ const worktreeIncludeFile = ".worktreeinclude";
 /** How many included files are copied at once; each copy runs on a libuv worker thread. */
 const includeCopyConcurrency = 4;
 
-const nulSeparated = (text: string) => text.split("\0").filter((entry) => entry.length > 0);
-
 /** Longest a worktree's install may take before the card starts without it. */
 const installTimeout = Duration.minutes(5);
 
@@ -235,22 +235,25 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   /**
    * Installs a new worktree's dependencies (`dependencyInstalls`). Ignored folders such as
    * `node_modules` are not in a worktree, so without them a card cannot run the project's tests or
-   * builds. A missing tool, a failed install or one past `installTimeout` is logged, and the card
-   * starts without them and reports what it could not run.
+   * builds. A missing tool, a failed install or one past `installTimeout` is logged and answered
+   * with false, and the card starts without them and reports what it could not run.
    */
-  const installDependencies = Effect.fnUntraced(
+  const installDependencies: (folder: string) => Effect.Effect<boolean> = Effect.fnUntraced(
     function* (folder: string) {
       const present = yield* Effect.filter(installers, (install) =>
         fs.exists(path.join(folder, install.lockfile)).pipe(Effect.orElseSucceed(() => false)),
       );
       const install = present[0];
-      if (install === undefined) return;
+      if (install === undefined) return true;
       const executable = install.executable;
       if (executable === null)
-        return yield* Effect.logWarning("Worktree dependencies not installed", {
-          folder,
-          missing: install.lockfile,
-        });
+        return yield* Effect.as(
+          Effect.logWarning("Worktree dependencies not installed", {
+            folder,
+            missing: install.lockfile,
+          }),
+          false,
+        );
       // Package managers print their errors on either stream; the end of each says why it failed.
       const tail = <E>(output: Stream.Stream<Uint8Array, E>) =>
         output.pipe(
@@ -275,6 +278,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             }),
         ),
       ).pipe(Effect.timeout(installTimeout));
+      const installed = Number(exitCode) === 0;
       yield* Effect.when(
         Effect.logWarning("Worktree dependencies not installed", {
           folder,
@@ -283,10 +287,13 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
           stdout,
           stderr,
         }),
-        Effect.succeed(Number(exitCode) !== 0),
+        Effect.succeed(!installed),
       );
+      return installed;
     },
-    Effect.catch(logFailure("Worktree dependencies not installed")),
+    Effect.catch((cause) =>
+      Effect.as(logFailure("Worktree dependencies not installed")(cause), false),
+    ),
   );
   /**
    * Copies one file over `to`, keeping its mode and times. It is cloned where the file system can
@@ -316,17 +323,14 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       if (!(yield* fs.exists(include))) return;
       // Ignored folders come as one entry ending in `/`; nothing below them is listed.
       const untracked = (exclude: string) =>
-        Effect.map(
-          expect(operation, repository, [
-            "ls-files",
-            "-z",
-            "--others",
-            "--ignored",
-            "--directory",
-            exclude,
-          ]),
-          nulSeparated,
-        );
+        names(operation, repository, [
+          "ls-files",
+          "-z",
+          "--others",
+          "--ignored",
+          "--directory",
+          exclude,
+        ]);
       const [named, ignored] = yield* Effect.all(
         [untracked(`--exclude-from=${include}`), untracked("--exclude-standard")],
         { concurrency: 2 },
@@ -380,6 +384,16 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     Effect.flatMap(run(operation, cwd, args), (output) =>
       output.exitCode === 0
         ? Effect.succeed(output.stdout.trim())
+        : fail(operation, reasons.GitFailed.make({ exitCode: output.exitCode })),
+    );
+  /**
+   * The file names a git call lists. It must be called with `-z`: otherwise git quotes a name with
+   * Korean or another non-ASCII letter, and the quoted name is no file's path.
+   */
+  const names = (operation: Operation, cwd: string, args: ReadonlyArray<string>) =>
+    Effect.flatMap(run(operation, cwd, args), (output) =>
+      output.exitCode === 0
+        ? Effect.succeed(nulSeparated(output.stdout))
         : fail(operation, reasons.GitFailed.make({ exitCode: output.exitCode })),
     );
   /** A git question answered by exit code 0 or 1. */
@@ -672,7 +686,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     after: string,
   ) {
     if (before === after) return;
-    const changed = lines(yield* expect(operation, folder, ["diff", "--name-only", before, after]));
+    const changed = yield* names(operation, folder, ["diff", "--name-only", "-z", before, after]);
     if (changed.some(touchesDependencyManifest)) yield* installDependencies(folder);
   });
 
@@ -707,90 +721,115 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     return Option.some(yield* expect(operation, worktree.path, ["rev-parse", "HEAD"]));
   });
 
-  const transplantOntoGoal = Effect.fnUntraced(function* (
+  /**
+   * Merges the Goal branch into the card. A card started on predecessors still in verify has their
+   * unfinished work below its own (`seedVerifyDependencies`), and the Goal branch now holds it in
+   * its final form. For that card the Goal branch is first put on top of the work it started on, so
+   * git takes that work as the common base and brings only the card's own edits over. HEAD keeps
+   * the card's work throughout; a conflicted merge stays in the worktree.
+   */
+  const mergeGoal = Effect.fnUntraced(function* (
     worktree: GitWorktree,
     card: CardRef,
-    baseCommit: string,
-    head: string,
-    onConflict: "leave" | "abort",
   ): Effect.fn.Return<GoalSync, CardWorktreeFailed | CardIntegrationConflict> {
+    const goalBranch = goalBranchName(card.goalInstanceId);
     const baseRef = baseRefName(card.goalInstanceId, card.cardId);
-    const before = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
-    const [currentTree, baseTree] = yield* Effect.all(
-      [
-        expect("sync", worktree.path, ["rev-parse", "HEAD^{tree}"]),
-        expect("sync", worktree.repository, ["rev-parse", `${baseCommit}^{tree}`]),
-      ],
-      { concurrency: 2 },
-    );
-    if (currentTree === baseTree) {
-      yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", head]).pipe(
-        Effect.uninterruptible,
-      );
-      yield* deleteRefIfPresent("sync", worktree.repository, baseRef);
-      yield* reinstallIfManifestChanged("sync", worktree.path, before, head);
-      return before === head ? GoalSync.UpToDate() : GoalSync.Merged({ head });
-    }
-    const delta = yield* expect("sync", worktree.repository, [
-      "commit-tree",
-      currentTree,
-      "-p",
-      baseCommit,
-      "-m",
-      `Card ${card.cardId} delta`,
-    ]);
-    yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", head]).pipe(
-      Effect.uninterruptible,
-    );
-    const applied = yield* run("sync", worktree.path, ["cherry-pick", "--no-commit", delta]).pipe(
-      Effect.uninterruptible,
-    );
-    if (applied.exitCode === 0) {
-      yield* deleteRefIfPresent("sync", worktree.repository, baseRef);
-      const committed = yield* commitIn(
-        "sync",
-        worktree,
-        `Rebase card ${card.cardId} onto ${goalBranchName(card.goalInstanceId)}`,
-      );
-      const after = Option.getOrElse(committed, () => head);
-      yield* reinstallIfManifestChanged("sync", worktree.path, before, after);
-      return GoalSync.Merged({ head: after });
-    }
-    if (onConflict === "abort") {
-      yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", before]).pipe(
-        Effect.uninterruptible,
-      );
-      yield* expect("sync", worktree.path, ["clean", "-fd", "--quiet"]);
+    const head = yield* goalHead("sync", worktree.repository, card.goalInstanceId);
+    const startedOn = yield* revision("sync", worktree.repository, baseRef);
+    if (
+      Option.isNone(startedOn) &&
+      (yield* answers("sync", worktree.path, ["merge-base", "--is-ancestor", head, "HEAD"]))
+    )
       return GoalSync.UpToDate();
-    }
-    const files = lines(
-      yield* expect("sync", worktree.path, ["diff", "--name-only", "--diff-filter=U"]),
-    );
-    if (files.length === 0) {
-      yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", before]).pipe(
-        Effect.uninterruptible,
-      );
-      yield* expect("sync", worktree.path, ["clean", "-fd", "--quiet"]);
-      return yield* fail("sync", reasons.GitFailed.make({ exitCode: applied.exitCode }));
-    }
-    yield* deleteRefIfPresent("sync", worktree.repository, baseRef);
-    return yield* CardIntegrationConflict.make({
-      goalInstanceId: card.goalInstanceId,
-      cardId: card.cardId,
-      files,
+    const incoming = yield* Option.match(startedOn, {
+      onNone: () => Effect.succeed(head),
+      onSome: (base) =>
+        expect("sync", worktree.repository, [
+          "commit-tree",
+          `${head}^{tree}`,
+          "-p",
+          base,
+          "-p",
+          head,
+          "-m",
+          `${goalBranch} on what card ${card.cardId} started on`,
+        ]),
     });
+    const merged = yield* run("sync", worktree.path, [
+      "merge",
+      "--no-ff",
+      "--no-edit",
+      "--no-verify",
+      "-m",
+      `Merge ${goalBranch} into card ${card.cardId}`,
+      incoming,
+    ]).pipe(Effect.uninterruptible);
+    if (merged.exitCode === 0) {
+      yield* deleteRefIfPresent("sync", worktree.repository, baseRef);
+      return GoalSync.Merged({
+        head: yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]),
+      });
+    }
+    const files = yield* names("sync", worktree.path, [
+      "diff",
+      "--name-only",
+      "-z",
+      "--diff-filter=U",
+    ]);
+    return yield* files.length === 0
+      ? Effect.andThen(
+          expect("sync", worktree.path, ["merge", "--abort"]).pipe(Effect.uninterruptible),
+          fail("sync", reasons.GitFailed.make({ exitCode: merged.exitCode })),
+        )
+      : Effect.fail(
+          CardIntegrationConflict.make({
+            goalInstanceId: card.goalInstanceId,
+            cardId: card.cardId,
+            files,
+          }),
+        );
+  });
+
+  /**
+   * The commit two commits merge into, made without any worktree; `Conflicted` when they conflict.
+   */
+  const mergedCommit = Effect.fnUntraced(function* (
+    repository: string,
+    onto: string,
+    commit: string,
+    message: string,
+  ) {
+    const merged = yield* run("sync", repository, [
+      "merge-tree",
+      "--write-tree",
+      "--no-messages",
+      onto,
+      commit,
+    ]);
+    const [tree = ""] = lines(merged.stdout);
+    return yield* Match.value(merged.exitCode).pipe(
+      Match.when(0, () =>
+        expect("sync", repository, ["commit-tree", tree, "-p", onto, "-p", commit, "-m", message]),
+      ),
+      Match.when(1, () => Effect.fail(DependencySeed.Conflicted())),
+      Match.orElse((exitCode) => fail("sync", reasons.GitFailed.make({ exitCode }))),
+    );
   });
 
   /** Files a merge left conflicted that still carry conflict markers. */
   const unresolved = Effect.fnUntraced(function* (operation: Operation, worktree: string) {
-    const conflicted = lines(
-      yield* expect(operation, worktree, ["diff", "--name-only", "--diff-filter=U"]),
-    );
+    const conflicted = yield* names(operation, worktree, [
+      "diff",
+      "--name-only",
+      "-z",
+      "--diff-filter=U",
+    ]);
     if (conflicted.length === 0) return [];
     // git grep exits 1 when no file matches.
     const found = yield* run(operation, worktree, [
       "grep",
       "-l",
+      "-z",
       "-E",
       "-e",
       "^(<<<<<<<|>>>>>>>)( |$)",
@@ -798,7 +837,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       ...conflicted,
     ]);
     return yield* Match.value(found.exitCode).pipe(
-      Match.when(0, () => Effect.succeed(lines(found.stdout))),
+      Match.when(0, () => Effect.succeed(nulSeparated(found.stdout))),
       Match.when(1, () => Effect.succeed([])),
       Match.orElse((exitCode) => fail(operation, reasons.GitFailed.make({ exitCode }))),
     );
@@ -837,18 +876,80 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         : fail(operation, reasons.WorktreeMissing.make({})),
     );
 
+  /** Whether the card's worktree has no uncommitted change and no merge waiting for its commit. */
+  const allCommitted = (worktree: GitWorktree) =>
+    Effect.map(
+      Effect.all([isClean("sync", worktree.path), merging("sync", worktree.path)], {
+        concurrency: 2,
+      }),
+      ([clean, inMerge]) => clean && !inMerge,
+    );
+
+  /** Undoes uncommitted changes and deletes untracked files; ignored files stay. */
+  const discardChanges = (operation: Operation, folder: string) =>
+    Effect.andThen(
+      expect(operation, folder, ["reset", "--hard", "--quiet"]).pipe(Effect.uninterruptible),
+      expect(operation, folder, ["clean", "-fd", "--quiet"]),
+    );
+
+  /**
+   * Runs `change` on the card's worktree while neither the Goal branch nor the card moves, then
+   * installs the dependencies again when it brought other manifests in. The install can take
+   * minutes, so only the card's lock is held for it: the Goal's other cards go on joining.
+   */
+  const movingCard = Effect.fnUntraced(function* <A, E>(
+    card: CardRef,
+    change: (worktree: GitWorktree) => Effect.Effect<A, E>,
+  ) {
+    const head = (worktree: GitWorktree) => expect("sync", worktree.path, ["rev-parse", "HEAD"]);
+    const { worktree, before, after, changed } = yield* serially(
+      goalKey(card),
+      serially(
+        cardKey(card),
+        Effect.gen(function* () {
+          const worktree = yield* presentWorktree("sync", card);
+          const before = yield* head(worktree);
+          const changed = yield* change(worktree);
+          return { worktree, before, after: yield* head(worktree), changed };
+        }),
+      ),
+    );
+    yield* serially(
+      cardKey(card),
+      reinstallIfManifestChanged("sync", worktree.path, before, after),
+    );
+    return changed;
+  });
+
   const cleanGoalCheckout = Effect.fnUntraced(function* (folder: string) {
     if (yield* merging("checkout", folder))
       yield* run("checkout", folder, ["merge", "--abort"]).pipe(Effect.uninterruptible);
-    yield* expect("checkout", folder, ["checkout", "--", "."]);
-    yield* expect("checkout", folder, ["clean", "-fd", "--quiet"]);
+    yield* discardChanges("checkout", folder);
   });
 
-  const checkoutNeedsInstall = Effect.fnUntraced(function* (
-    folder: string,
-    previous: Option.Option<string>,
-    head: string,
-  ) {
+  /**
+   * The file, in the Goal checkout's private git folder, that names the commit its dependencies
+   * are installed for. There is none after an install that failed or was cut off.
+   */
+  const installedCommitFile = (folder: string) =>
+    expect("checkout", folder, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "kanban-installed-commit",
+    ]);
+
+  /** Installs the Goal checkout's dependencies and records that they are those of `head`. */
+  const installInGoalCheckout = Effect.fnUntraced(function* (folder: string, head: string) {
+    const installedCommit = yield* installedCommitFile(folder);
+    yield* fs.remove(installedCommit, { force: true }).pipe(Effect.mapError(onDisk("checkout")));
+    yield* Effect.when(
+      fs.writeFileString(installedCommit, head).pipe(Effect.mapError(onDisk("checkout"))),
+      installDependencies(folder),
+    );
+  });
+
+  const checkoutNeedsInstall = Effect.fnUntraced(function* (folder: string, head: string) {
     const presentInstallers = yield* Effect.filter(installers, (install) =>
       fs.exists(path.join(folder, install.lockfile)).pipe(Effect.orElseSucceed(() => false)),
     );
@@ -857,13 +958,18 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       .exists(path.join(folder, "node_modules"))
       .pipe(Effect.orElseSucceed(() => false));
     if (!hasNodeModules) return true;
-    return yield* Option.match(previous, {
+    const installed = yield* fs
+      .readFileString(yield* installedCommitFile(folder))
+      .pipe(Effect.option);
+    return yield* Option.match(installed, {
       onNone: () => Effect.succeed(true),
-      onSome: (prev) =>
-        prev === head
+      onSome: (commit) =>
+        commit === head
           ? Effect.succeed(false)
-          : Effect.map(expect("checkout", folder, ["diff", "--name-only", prev, head]), (out) =>
-              lines(out).some(touchesDependencyManifest),
+          : names("checkout", folder, ["diff", "--name-only", "-z", commit, head]).pipe(
+              Effect.map((files) => files.some(touchesDependencyManifest)),
+              // A commit git no longer has says nothing about what is installed.
+              Effect.orElseSucceed(() => true),
             ),
     });
   });
@@ -877,7 +983,6 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     );
     const exists = yield* fs.exists(folder).pipe(Effect.mapError(onDisk("checkout")));
     if (isRegistered && exists) {
-      const previous = yield* revision("checkout", folder, "HEAD");
       if (yield* merging("checkout", folder))
         yield* run("checkout", folder, ["merge", "--abort"]).pipe(Effect.uninterruptible);
       yield* expect("checkout", folder, ["checkout", "--detach", "--force", "--quiet", head]).pipe(
@@ -887,7 +992,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         Effect.uninterruptible,
       );
       yield* expect("checkout", folder, ["clean", "-fd", "--quiet"]);
-      if (yield* checkoutNeedsInstall(folder, previous, head)) yield* installDependencies(folder);
+      yield* Effect.when(installInGoalCheckout(folder, head), checkoutNeedsInstall(folder, head));
       yield* copyIncluded("checkout", repository, folder);
     } else {
       yield* exists
@@ -899,7 +1004,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       yield* expect("checkout", repository, ["worktree", "add", "--detach", folder, head]).pipe(
         Effect.uninterruptible,
       );
-      yield* installDependencies(folder);
+      yield* installInGoalCheckout(folder, head);
       yield* copyIncluded("checkout", repository, folder);
     }
     yield* Ref.update(checkouts, HashSet.add(goalKey(goal)));
@@ -1099,241 +1204,150 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
      * The Goal branch comes in with a merge commit. A conflicted merge stays in the worktree for
      * the card to resolve; one that failed otherwise is aborted.
      */
-    syncWithGoal: Effect.fn("CardWorktrees.syncWithGoal")(function* (card: CardRef) {
-      return yield* serially(
-        goalKey(card),
-        serially(
-          cardKey(card),
-          Effect.gen(function* (): Effect.fn.Return<
-            GoalSync,
-            CardWorktreeFailed | CardIntegrationConflict
-          > {
-            const worktree = yield* presentWorktree("sync", card);
-            yield* requireClean("sync", worktree.path);
-            const head = yield* goalHead("sync", worktree.repository, card.goalInstanceId);
-            const existingBase = yield* revision(
+    syncWithGoal: Effect.fn("CardWorktrees.syncWithGoal")((card: CardRef) =>
+      movingCard(card, (worktree) =>
+        requireClean("sync", worktree.path).pipe(
+          Effect.andThen(mergeGoal(worktree, card)),
+          // Once resolved, the merge holds the Goal branch, and the next one starts from there.
+          Effect.tapErrorTag("CardIntegrationConflict", () =>
+            deleteRefIfPresent(
               "sync",
               worktree.repository,
               baseRefName(card.goalInstanceId, card.cardId),
-            );
-            if (Option.isSome(existingBase))
-              return yield* transplantOntoGoal(worktree, card, existingBase.value, head, "leave");
-            if (
-              yield* answers("sync", worktree.path, ["merge-base", "--is-ancestor", head, "HEAD"])
-            )
-              return GoalSync.UpToDate();
-            const before = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
-            const merged = yield* run("sync", worktree.path, [
-              "merge",
-              "--no-ff",
-              "--no-edit",
-              "--no-verify",
-              "-m",
-              `Merge ${goalBranchName(card.goalInstanceId)} into card ${card.cardId}`,
-              head,
-            ]).pipe(Effect.uninterruptible);
-            if (merged.exitCode === 0) {
-              const after = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
-              yield* reinstallIfManifestChanged("sync", worktree.path, before, after);
-              return GoalSync.Merged({ head: after });
-            }
-            const files = lines(
-              yield* expect("sync", worktree.path, ["diff", "--name-only", "--diff-filter=U"]),
-            );
-            return yield* files.length === 0
-              ? Effect.andThen(
-                  expect("sync", worktree.path, ["merge", "--abort"]).pipe(Effect.uninterruptible),
-                  fail("sync", reasons.GitFailed.make({ exitCode: merged.exitCode })),
-                )
-              : Effect.fail(
-                  CardIntegrationConflict.make({
-                    goalInstanceId: card.goalInstanceId,
-                    cardId: card.cardId,
-                    files,
-                  }),
-                );
-          }),
+            ),
+          ),
         ),
-      );
-    }),
+      ),
+    ),
 
     /**
      * Merges the Goal branch into a clean worktree not already in a merge. A conflict is aborted
      * so the card starts cleanly and syncWithGoal reports the conflict after it finishes.
      */
-    catchUpWithGoal: Effect.fn("CardWorktrees.catchUpWithGoal")(function* (card: CardRef) {
-      return yield* serially(
-        goalKey(card),
-        serially(
-          cardKey(card),
-          Effect.gen(function* (): Effect.fn.Return<GoalSync, CardWorktreeFailed> {
-            const worktree = yield* presentWorktree("sync", card);
-            const [clean, inMerge] = yield* Effect.all(
-              [isClean("sync", worktree.path), merging("sync", worktree.path)],
-              { concurrency: 2 },
-            );
-            if (!clean || inMerge) return GoalSync.UpToDate();
-            const head = yield* goalHead("sync", worktree.repository, card.goalInstanceId);
-            const existingBase = yield* revision(
-              "sync",
-              worktree.repository,
-              baseRefName(card.goalInstanceId, card.cardId),
-            );
-            if (Option.isSome(existingBase))
-              return yield* transplantOntoGoal(
-                worktree,
-                card,
-                existingBase.value,
-                head,
-                "abort",
-              ).pipe(
+    catchUpWithGoal: Effect.fn("CardWorktrees.catchUpWithGoal")((card: CardRef) =>
+      movingCard(card, (worktree) =>
+        Effect.flatMap(allCommitted(worktree), (committed) =>
+          committed
+            ? mergeGoal(worktree, card).pipe(
                 Effect.catchTag("CardIntegrationConflict", () =>
-                  Effect.succeed(GoalSync.UpToDate()),
+                  expect("sync", worktree.path, ["merge", "--abort"]).pipe(
+                    Effect.uninterruptible,
+                    Effect.as(GoalSync.UpToDate()),
+                  ),
                 ),
-              );
-            if (
-              yield* answers("sync", worktree.path, ["merge-base", "--is-ancestor", head, "HEAD"])
-            )
-              return GoalSync.UpToDate();
-            const before = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
-            const merged = yield* run("sync", worktree.path, [
-              "merge",
-              "--no-ff",
-              "--no-edit",
-              "--no-verify",
-              "-m",
-              `Merge ${goalBranchName(card.goalInstanceId)} into card ${card.cardId}`,
-              head,
-            ]).pipe(Effect.uninterruptible);
-            if (merged.exitCode === 0) {
-              const after = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
-              yield* reinstallIfManifestChanged("sync", worktree.path, before, after);
-              return GoalSync.Merged({ head: after });
-            }
-            yield* expect("sync", worktree.path, ["merge", "--abort"]).pipe(Effect.uninterruptible);
-            return GoalSync.UpToDate();
-          }),
+              )
+            : Effect.succeed(GoalSync.UpToDate()),
         ),
+      ),
+    ),
+
+    /**
+     * The card's tree against what it started on: the seeded predecessors' work, or the Goal branch
+     * commit it last held. Its commits say nothing, because a Goal branch that moved on since the
+     * card branch was made is not the card's work.
+     */
+    hasOwnWork: Effect.fn("CardWorktrees.hasOwnWork")(function* (card: CardRef) {
+      return yield* serially(
+        cardKey(card),
+        Effect.gen(function* () {
+          const worktree = yield* presentWorktree("sync", card);
+          if (!(yield* allCommitted(worktree))) return true;
+          const seeded = yield* revision(
+            "sync",
+            worktree.repository,
+            baseRefName(card.goalInstanceId, card.cardId),
+          );
+          // An app stopped between recording a seed and checking it out left HEAD where it was.
+          const startedOn = yield* Effect.findFirst(Option.toArray(seeded), (base) =>
+            answers("sync", worktree.path, ["merge-base", "--is-ancestor", base, "HEAD"]),
+          );
+          const start = yield* Option.match(startedOn, {
+            onNone: () =>
+              Effect.flatMap(goalHead("sync", worktree.repository, card.goalInstanceId), (head) =>
+                expect("sync", worktree.path, ["merge-base", head, "HEAD"]),
+              ),
+            onSome: Effect.succeed,
+          });
+          const [startTree, tree] = yield* Effect.all(
+            [
+              expect("sync", worktree.path, ["rev-parse", `${start}^{tree}`]),
+              expect("sync", worktree.path, ["rev-parse", "HEAD^{tree}"]),
+            ],
+            { concurrency: 2 },
+          );
+          return startTree !== tree;
+        }),
       );
     }),
 
     /**
-     * Merges committed predecessor branches in verify into a clean fresh card worktree, recording
-     * the seeded commit under `refs/kanban/base/...` so later Goal syncs transplant only the card's
-     * own edits. Returns false without leaving a base ref if any predecessor branch is missing or
-     * conflicts.
+     * The predecessors' work is merged without touching the worktree, which moves only once all of
+     * it merged. The seeded commit is kept under `refs/kanban/base/...` before the worktree moves,
+     * so a later merge of the Goal branch knows it.
      */
-    seedVerifyDependencies: Effect.fn("CardWorktrees.seedVerifyDependencies")(function* (
-      card: CardRef,
-      verifyDeps: readonly string[],
-    ) {
-      if (verifyDeps.length === 0) return true;
-      return yield* serially(
-        goalKey(card),
-        serially(
-          cardKey(card),
-          Effect.gen(function* (): Effect.fn.Return<boolean, CardWorktreeFailed> {
-            const worktree = yield* presentWorktree("sync", card);
-            const [clean, inMerge] = yield* Effect.all(
-              [isClean("sync", worktree.path), merging("sync", worktree.path)],
-              { concurrency: 2 },
-            );
-            if (!clean || inMerge) return true;
-            const head = yield* goalHead("sync", worktree.repository, card.goalInstanceId);
-            const baseRef = baseRefName(card.goalInstanceId, card.cardId);
-            const [existingBase, currentHead, currentTree] = yield* Effect.all(
-              [
-                revision("sync", worktree.repository, baseRef),
-                expect("sync", worktree.path, ["rev-parse", "HEAD"]),
-                expect("sync", worktree.path, ["rev-parse", "HEAD^{tree}"]),
-              ],
-              { concurrency: 3 },
-            );
-            const hasOwnWork = yield* Option.match(existingBase, {
-              onNone: () => Effect.succeed(currentHead !== head),
-              onSome: (base) =>
-                Effect.map(
-                  expect("sync", worktree.repository, ["rev-parse", `${base}^{tree}`]),
-                  (baseTree) => currentTree !== baseTree,
-                ),
-            });
-            if (hasOwnWork) return true;
-            const depCommits = yield* Effect.forEach(
-              verifyDeps,
-              (depId) =>
+    seedVerifyDependencies: Effect.fn("CardWorktrees.seedVerifyDependencies")(
+      (card: CardRef, dependencies: readonly string[]) =>
+        movingCard(card, (worktree) =>
+          Effect.gen(function* (): Effect.fn.Return<DependencySeed, CardWorktreeFailed> {
+            yield* requireClean("sync", worktree.path);
+            const found = (yield* Effect.forEach(
+              dependencies,
+              (cardId) =>
                 Effect.map(
                   revision(
                     "sync",
                     worktree.repository,
-                    `refs/heads/${cardBranchName(card.goalInstanceId, depId)}`,
+                    `refs/heads/${cardBranchName(card.goalInstanceId, cardId)}`,
                   ),
-                  (commit) => ({ depId, commit }),
+                  Option.map((commit) => ({ cardId, commit })),
                 ),
               { concurrency: 1 },
-            );
-            if (depCommits.some(({ commit }) => Option.isNone(commit))) return false;
-            yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", head]).pipe(
-              Effect.uninterruptible,
-            );
-            const allMerged = yield* Effect.reduce(
-              depCommits,
-              () => true,
-              (ok, { depId, commit }) =>
-                !ok || Option.isNone(commit)
-                  ? Effect.succeed(false)
-                  : run("sync", worktree.path, [
-                      "merge",
-                      "--no-ff",
-                      "--no-edit",
-                      "--no-verify",
-                      "-m",
-                      `Seed verify dependency ${depId} into card ${card.cardId}`,
-                      commit.value,
-                    ]).pipe(
-                      Effect.uninterruptible,
-                      Effect.flatMap((merged) =>
-                        merged.exitCode === 0
-                          ? Effect.succeed(true)
-                          : run("sync", worktree.path, ["merge", "--abort"]).pipe(
-                              Effect.uninterruptible,
-                              Effect.as(false),
-                            ),
-                      ),
-                    ),
-            );
-            if (!allMerged) {
-              yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", head]).pipe(
-                Effect.uninterruptible,
-              );
-              yield* deleteRefIfPresent("sync", worktree.repository, baseRef);
-              yield* reinstallIfManifestChanged("sync", worktree.path, currentHead, head);
-              return false;
-            }
-            const seededHead = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
-            yield* seededHead === head
-              ? deleteRefIfPresent("sync", worktree.repository, baseRef)
-              : expect("sync", worktree.repository, ["update-ref", baseRef, seededHead]).pipe(
+            )).flatMap(Option.toArray);
+            if (found.length < dependencies.length) return DependencySeed.Missing();
+            const head = yield* goalHead("sync", worktree.repository, card.goalInstanceId);
+            return yield* Effect.reduce(
+              found,
+              () => head,
+              (onto, { cardId, commit }) =>
+                mergedCommit(
+                  worktree.repository,
+                  onto,
+                  commit,
+                  `Seed verify dependency ${cardId} into card ${card.cardId}`,
+                ),
+            ).pipe(
+              Effect.flatMap((seeded) =>
+                expect("sync", worktree.repository, [
+                  "update-ref",
+                  baseRefName(card.goalInstanceId, card.cardId),
+                  seeded,
+                ]).pipe(
+                  Effect.andThen(
+                    expect("sync", worktree.path, ["reset", "--hard", "--quiet", seeded]),
+                  ),
                   Effect.uninterruptible,
-                );
-            yield* reinstallIfManifestChanged("sync", worktree.path, currentHead, seededHead);
-            return true;
+                ),
+              ),
+              Effect.as(DependencySeed.Seeded()),
+              Effect.catchTag("Conflicted", Effect.succeed),
+            );
           }),
         ),
-      );
-    }),
+    ),
 
     /**
      * Removes tracked edits and untracked non-ignored files left behind by a verifier run, while
-     * keeping ignored folders such as `node_modules`.
+     * keeping ignored folders such as `node_modules`. A leased worktree is left alone: an attempt
+     * that started while the verifier still ran has its work in it.
      */
     cleanAfterVerify: Effect.fn("CardWorktrees.cleanAfterVerify")(function* (card: CardRef) {
       yield* serially(
         cardKey(card),
         Effect.gen(function* () {
+          if (HashSet.has(yield* Ref.get(leases), cardKey(card))) return;
           const worktree = yield* presentWorktree("sync", card);
           if (yield* merging("sync", worktree.path)) return;
-          yield* expect("sync", worktree.path, ["checkout", "--", "."]);
-          yield* expect("sync", worktree.path, ["clean", "-fd"]);
+          yield* discardChanges("sync", worktree.path);
         }),
       );
     }),
@@ -1520,11 +1534,12 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             "merge-tree",
             "--write-tree",
             "--name-only",
+            "-z",
             "--no-messages",
             head,
             targetHead,
           ]);
-          const [tree = "", ...conflicted] = lines(merged.stdout);
+          const [tree = "", ...conflicted] = nulSeparated(merged.stdout);
           yield* Match.value(merged.exitCode).pipe(
             Match.when(0, () => Effect.void),
             Match.when(1, () =>
@@ -1558,9 +1573,13 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             commit,
             head,
           ]).pipe(Effect.uninterruptible);
-          const files = lines(
-            yield* expect("goal_merge", repository, ["diff", "--name-only", head, commit]),
-          );
+          const files = yield* names("goal_merge", repository, [
+            "diff",
+            "--name-only",
+            "-z",
+            head,
+            commit,
+          ]);
           return TargetSync.Merged({ from: head, head: commit, files });
         }),
       );
@@ -1760,7 +1779,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             Effect.mapError(onDisk("remove_goal_folder")),
           );
           if (entries === null) return true;
-          // Card worktrees still in it are settled one by one; the folder waits for them.
+          // Card worktrees still in it are cleaned up one by one; the folder waits for them.
           if (entries.length > 0) return false;
           yield* fs
             .remove(folder, { recursive: true })

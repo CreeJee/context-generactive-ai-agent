@@ -182,6 +182,27 @@ layer(NodeServices.layer, { excludeTestServices: true })((it) => {
       }),
     );
 
+    it.effect("waits for what a background job prints after the shell ended", () =>
+      Effect.gen(function* () {
+        const result = yield* runCommand({
+          ...options(yield* workdir()),
+          command: "(sleep 0.6; echo built) & echo started",
+        });
+        expect(result).toMatchObject({ status: "succeeded", stdout: "started\nbuilt\n" });
+      }),
+    );
+
+    it.effect("does not wait for a background job that prints elsewhere", () =>
+      Effect.gen(function* () {
+        const result = yield* runCommand({
+          ...options(yield* workdir()),
+          command: "sleep 30 > sleep.log 2>&1 & echo started",
+        });
+        expect(result).toMatchObject({ status: "succeeded", stdout: "started\n" });
+        expect(result.durationMs).toBeLessThan(4_000);
+      }),
+    );
+
     it.effect("stops the whole process group on timeout", () =>
       Effect.gen(function* () {
         const timedOut = yield* runCommand({

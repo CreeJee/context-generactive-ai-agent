@@ -1,5 +1,5 @@
 import { Array as Arr, Effect, FileSystem, HashSet, Iterable, Option, Path } from "effect";
-import { runProcess } from "../runtime/run-process.ts";
+import { nulSeparated, runProcess } from "../runtime/run-process.ts";
 import { overlappingBoundaries } from "./scheduler.ts";
 import { goalBranchName } from "./worktree.ts";
 
@@ -12,6 +12,8 @@ import { goalBranchName } from "./worktree.ts";
 const maxVerifierDiffChars = 24_000;
 const diffMaxBuffer = 8 * 1024 * 1024;
 const maxPathspecEntries = 128;
+/** A card that generates files can change thousands: the rest are counted instead of named. */
+const maxListedFiles = 200;
 const truncationNotice = "\n... (diff truncated; read remaining files directly)";
 const tooLargeNotice = "(Diff too large to inline; read the changed files directly.)";
 
@@ -35,16 +37,13 @@ interface ChangedEntry {
   readonly tracked: boolean;
 }
 
-const nonEmptyLines = (text: string) => text.split("\n").filter((line) => line !== "");
-
+/** `git diff --name-status -z --no-renames`: a status, then its file, each ended by a NUL. */
 const parseNameStatus = (stdout: string): ReadonlyArray<ChangedEntry> =>
-  nonEmptyLines(stdout).flatMap((line) => {
-    const tab = line.indexOf("\t");
-    if (tab <= 0) return [];
-    const status = line.slice(0, tab);
-    const filePath = line.slice(tab + 1);
-    return filePath === "" ? [] : [{ status, path: filePath, tracked: true }];
-  });
+  Arr.fromIterable(Iterable.chunksOf(nulSeparated(stdout), 2)).flatMap(([status, filePath]) =>
+    status === undefined || filePath === undefined
+      ? []
+      : [{ status, path: filePath, tracked: true }],
+  );
 
 const truncateDiff = (text: string, limit: number): string => {
   if (text.length <= limit) return text;
@@ -92,12 +91,21 @@ const untrackedPatches = Effect.fnUntraced(function* (
 });
 
 const listed = (title: string, items: ReadonlyArray<string>) =>
-  items.length === 0 ? [] : [`${title}:`, ...items.map((item) => `- ${item}`)];
+  items.length === 0
+    ? []
+    : [
+        `${title}:`,
+        ...items.slice(0, maxListedFiles).map((item) => `- ${item}`),
+        ...(items.length > maxListedFiles
+          ? [`- ... and ${items.length - maxListedFiles} more`]
+          : []),
+      ];
 
 /**
  * The card worktree's changed files, boundary comparison, and bounded unified diff against the
- * Goal branch (`refs/heads/ctx/goal/<goalInstanceId>`). Returns `""` when the Goal branch ref does
- * not exist (sequential mode or non-git folders).
+ * Goal branch commit it holds (`refs/heads/ctx/goal/<goalInstanceId>`): what other cards put on the
+ * branch since is not this card's change. Returns `""` when the Goal branch ref does not exist
+ * (sequential mode or non-git folders).
  */
 export const cardChangesTextAt = Effect.fn("CardChanges.textAt")(function* (
   root: string,
@@ -122,18 +130,19 @@ export const cardChangesTextAt = Effect.fn("CardChanges.textAt")(function* (
   const trackedStdout = yield* git([
     "diff",
     "--name-status",
+    "-z",
     "--no-renames",
     "--relative",
+    "--merge-base",
     base,
   ]).pipe(Effect.map(({ stdout }) => stdout));
   const tracked = parseNameStatus(trackedStdout);
   const trackedPaths = HashSet.fromIterable(Iterable.map(tracked, (entry) => entry.path));
-  const untrackedStdout = yield* git(["ls-files", "--others", "--exclude-standard"]).pipe(
+  const untrackedStdout = yield* git(["ls-files", "-z", "--others", "--exclude-standard"]).pipe(
     Effect.map(({ stdout }) => stdout),
   );
-  const untracked: ReadonlyArray<ChangedEntry> = nonEmptyLines(untrackedStdout).flatMap(
-    (filePath) =>
-      HashSet.has(trackedPaths, filePath) ? [] : [{ status: "A", path: filePath, tracked: false }],
+  const untracked: ReadonlyArray<ChangedEntry> = nulSeparated(untrackedStdout).flatMap((filePath) =>
+    HashSet.has(trackedPaths, filePath) ? [] : [{ status: "A", path: filePath, tracked: false }],
   );
   const entries = [...tracked, ...untracked];
   if (entries.length === 0)
@@ -166,6 +175,7 @@ export const cardChangesTextAt = Effect.fn("CardChanges.textAt")(function* (
             "--no-color",
             "--unified=3",
             "--relative",
+            "--merge-base",
             base,
             ...(trackedDiffPaths.length <= maxPathspecEntries ? ["--", ...trackedDiffPaths] : []),
           ],

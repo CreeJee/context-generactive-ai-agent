@@ -73,7 +73,7 @@ export type {
 
 /**
  * What the orchestrator model does on a kanban board (docs/kanban-orchestration.md "수정 권한",
- * "식별자와 Goal 변경"): split, merge, cancel and move cards, settle users' change requests to
+ * "식별자와 Goal 변경"): split, merge, cancel and move cards, resolve users' change requests to
  * executing cards, and apply its classification of cards against a changed Goal. Every change is
  * saved with the `Orchestrator` author of the calling run. The deterministic loop picks the board
  * up from there.
@@ -119,7 +119,7 @@ export class KanbanActionRefused extends Schema.TaggedError<
   ]),
 }) {}
 
-/** How the orchestrator settles a user's change to an executing card. */
+/** How the orchestrator resolves a user's change to an executing card. */
 export const ChangeDecision = Schema.TaggedUnion({
   /** Apply it now; a running attempt stops and the card continues with the change at once. */
   Apply: {},
@@ -572,7 +572,7 @@ const make = Effect.gen(function* () {
       const card = yield* cardOf(sessionId, cardId);
       yield* ops.cancelCard(sessionId, cardId, author);
       yield* closeDecisions(goal, [cardId], "card_stopped");
-      // A running attempt ends as Stopped and the loop then settles the worktree.
+      // A running attempt ends as Stopped and the loop then cleans up the worktree.
       yield* running(card)
         ? orchestrator.stopAttempt(goal.goalInstanceId, cardId)
         : retire(goal, [cardId]);
@@ -808,7 +808,7 @@ const make = Effect.gen(function* () {
       });
     }),
 
-    /** Settles a user's pending change to an executing card and records the decision. */
+    /** Resolves a user's pending change to an executing card and records the decision. */
     resolveChangeRequest: Effect.fn("KanbanBoardActions.resolveChangeRequest")(function* (
       sessionId: string,
       requestId: number,

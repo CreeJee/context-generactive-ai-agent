@@ -33,9 +33,10 @@ import { GoalQuestions } from "../questions/questions.ts";
 import { CardApprovalChange, type BoardEditRefused } from "../workflow/board-edit.ts";
 import { BoardAuthor, cardWaitsForNobody, type CardStatus } from "../workflow/card.ts";
 import {
-  dependenciesCommitted,
   dependenciesDone,
+  startsEarly,
   verifyDependencies,
+  waitsInVerify,
 } from "../workflow/plan-schedule.ts";
 import {
   Workflows,
@@ -318,7 +319,7 @@ const make = (options: KanbanOrchestratorOptions) =>
     const pokes = yield* PubSub.unbounded<string>();
     const attention = yield* PubSub.unbounded<KanbanAttention>();
     // Looks at boards and requeues take turns, so neither acts on a dead letter the other is
-    // settling. Neither waits on an agent or verifier inside it.
+    // handling. Neither waits on an agent or verifier inside it.
     const looking = yield* Semaphore.make(1);
     // The scheduler wakes boards whose share of the slots, dependencies or merges changed.
     yield* scheduler.wakeups.pipe(
@@ -454,13 +455,9 @@ const make = (options: KanbanOrchestratorOptions) =>
         notBefore: null,
         reason: null,
       }));
+      // The notes travel in the payload and leave the ladder only once an agent run that is told
+      // them registers (`CardAttempts.registerRun`): an attempt that ends before keeps them.
       yield* start(payload);
-      // The notes travel in the payload and leave the ladder only once the attempt started, so an
-      // owner dying in between offers them again on restart. Notes added meanwhile stay.
-      yield* attempts.updateLadder(goal.goalInstanceId, card.id, (current) => ({
-        ...current,
-        notes: current.notes.slice(payload.notes.length),
-      }));
     });
 
     /**
@@ -742,10 +739,12 @@ const make = (options: KanbanOrchestratorOptions) =>
       cardId: string,
       report: string,
     ) {
+      const reportedBy = yield* latestAttempt(goal, cardId);
       /**
-       * The card while it is still in verify and no changed Goal holds integration. A changed Goal
-       * pauses integration at this boundary; the card is verified again after the cards are
-       * classified against it.
+       * The card while it is still in verify with the work of the attempt that reported, and no
+       * changed Goal holds integration. A changed Goal pauses integration at this boundary; the
+       * card is verified again after the cards are classified against it. A card that ran again
+       * meanwhile has other work, and the loop's next look verifies that.
        */
       const verifying = Effect.gen(function* () {
         const steps = (yield* workflows.get(goal.sessionId)).plan?.steps ?? [];
@@ -753,11 +752,14 @@ const make = (options: KanbanOrchestratorOptions) =>
         const held = Option.exists(yield* attempts.goal(goal.goalInstanceId), (current) =>
           holdsCard(current.hold, cardId),
         );
-        return card?.status === "verify" && !held && dependenciesDone(steps)(card)
+        return card?.status === "verify" &&
+          !held &&
+          dependenciesDone(steps)(card) &&
+          (yield* latestAttempt(goal, cardId)) === reportedBy
           ? card
           : undefined;
       });
-      /** Moves an integrated card to done, settles its worktree and clears its failure streak. */
+      /** Moves an integrated card to done, cleans up its worktree and clears its failure streak. */
       const completeIntegration = Effect.fnUntraced(function* (
         commit: string | null,
         evidence: readonly string[],
@@ -985,6 +987,18 @@ const make = (options: KanbanOrchestratorOptions) =>
             ),
             true,
           ),
+        // The card goes back to waiting, and starts again once its dependencies are done.
+        DependenciesUnmet: () =>
+          Effect.as(
+            move(
+              goal,
+              attempt.cardId,
+              "in_progress",
+              "ready",
+              `card ${attempt.cardId} waits for its dependencies; their work in verify is not there to start on`,
+            ),
+            true,
+          ),
         // Work done against an earlier Goal waits until the cards are classified against it.
         Completed: ({ report }) =>
           holdsCard(goal.hold, attempt.cardId)
@@ -1191,18 +1205,34 @@ const make = (options: KanbanOrchestratorOptions) =>
       return { ...goal, hold };
     });
 
+    /**
+     * Whether a waiting card starts before its dependencies are done. One whose latest attempt
+     * found their work not there to start on waits until they are done.
+     */
+    const startingEarly = Effect.fnUntraced(function* (
+      goal: KanbanGoal,
+      steps: readonly PlanStep[],
+    ) {
+      const early = startsEarly(steps);
+      const unmet = yield* attempts.dependenciesUnmet(goal.goalInstanceId);
+      return (step: PlanStep) =>
+        goal.mode === "worktree" && early(step) && !HashSet.has(unmet, step.id);
+    });
+
     /** The board's cards that may start now, in the order they start. */
     const assignable = Effect.fnUntraced(function* (
       goal: KanbanGoal,
       steps: readonly PlanStep[],
       ladderOf: (cardId: string) => CardLadder,
+      early: (step: PlanStep) => boolean,
     ) {
       const busy = HashSet.fromIterable(
         Iterable.map(yield* attempts.pending(goal.goalInstanceId), (attempt) => attempt.cardId),
       );
       const now = yield* Clock.currentTimeMillis;
+      const waiting = waitsInVerify(steps);
       const working = steps.filter(
-        (step) => HashSet.has(busy, step.id) || step.status === "verify",
+        (step) => HashSet.has(busy, step.id) || (step.status === "verify" && !waiting(step)),
       );
       // A card a person or a restart left in_progress without an attempt continues first. A card a
       // Goal change holds waits until it is classified.
@@ -1213,15 +1243,10 @@ const make = (options: KanbanOrchestratorOptions) =>
           !holdsCard(goal.hold, step.id) &&
           !reconciling(ladderOf(step.id)),
       );
-      const canStart = dependenciesCommitted(steps);
-      const verifyDepsOf = verifyDependencies(steps);
+      const dependenciesInVerify = verifyDependencies(steps);
       const ready = steps.filter(
         (step) =>
-          (step.status === "ready" ||
-            (goal.mode === "worktree" &&
-              step.status === "backlog" &&
-              cardWaitsForNobody(step) &&
-              canStart(step))) &&
+          (step.status === "ready" || early(step)) &&
           !holdsCard(goal.hold, step.id) &&
           !reconciling(ladderOf(step.id)) &&
           !HashSet.has(busy, step.id) &&
@@ -1232,15 +1257,15 @@ const make = (options: KanbanOrchestratorOptions) =>
         [...orphans, ...ready],
         (): Chunk.Chunk<PlanStep> => Chunk.empty(),
         (planned, step) => {
-          const ancestorVerify = HashSet.fromIterable(verifyDepsOf(step));
-          // Expected files that overlap a working card wait for it, except a predecessor in verify
-          // whose committed tree this card builds directly on top of.
+          const buildsOn = HashSet.fromIterable(dependenciesInVerify(step));
+          // Expected files that overlap a working card wait for it, except a dependency in verify
+          // whose committed work this card builds on.
           const blockedByOverlap = [working, planned].some((cards) =>
             Iterable.some(
               cards,
               (other) =>
                 other.id !== step.id &&
-                !(other.status === "verify" && HashSet.has(ancestorVerify, other.id)) &&
+                !HashSet.has(buildsOn, other.id) &&
                 boundariesOverlap(step, other),
             ),
           );
@@ -1274,7 +1299,7 @@ const make = (options: KanbanOrchestratorOptions) =>
     });
 
     /**
-     * Settles the cards the planner added that wait for approval, as the project's permission mode
+     * Decides the cards the planner added that wait for approval, as the project's permission mode
      * says when the look happens: full approves them, ask leaves them to the user, auto has its
      * reviewer judge the ones not reviewed yet and leaves the rest to the user with the reason.
      * The cards wait in backlog meanwhile; the cards already approved keep running.
@@ -1292,7 +1317,7 @@ const make = (options: KanbanOrchestratorOptions) =>
       ).pipe(Effect.option);
       if (Option.isNone(found)) return;
       const project = projectUnder(...found.value);
-      // A card cancelled or approved since the read refuses the batch; the next look settles the rest.
+      // A card cancelled or approved since the read refuses the batch; the next look decides the rest.
       const applyApproval = (change: CardApprovalChange) =>
         workflows
           .resolveCardApproval(
@@ -1319,7 +1344,7 @@ const make = (options: KanbanOrchestratorOptions) =>
                   }),
                 ),
                 Effect.andThen(PubSub.publish(pokes, goal.goalInstanceId)),
-                // Unsettled cards are reviewed again at the next look.
+                // Undecided cards are reviewed again at the next look.
                 Effect.catchCause((cause) =>
                   Effect.logWarning("Card approval review was not recorded", cause),
                 ),
@@ -1453,9 +1478,10 @@ const make = (options: KanbanOrchestratorOptions) =>
       // A Goal waiting for another Goal's merge takes no slots; its cards stay where they are.
       const waitingOn = yield* scheduler.waitingOn(goalInstanceId);
       yield* scheduler.reviewNotices(goalInstanceId);
+      const early = yield* startingEarly(goal, steps);
       const planned =
         executing && !paused && waitingOn.length === 0
-          ? yield* assignable(goal, steps, ladderOf)
+          ? yield* assignable(goal, steps, ladderOf, early)
           : [];
       // Every look reports the cards it could start; the scheduler picks the project's next ones.
       const granted = yield* scheduler.grant(goal, planned);
@@ -1473,11 +1499,11 @@ const make = (options: KanbanOrchestratorOptions) =>
 
       // The Goal is reached: the merge queue takes it into its target branch.
       const schedule = yield* schedules.get(goalInstanceId);
-      const settled = executing && goal.hold === null && reached;
-      if (settled) yield* merges.offer(goal);
+      const readyToMerge = executing && goal.hold === null && reached;
+      if (readyToMerge) yield* merges.offer(goal);
       // Its work delivered, or run in the project itself, the Goal and its Plan complete.
       const goalCompleted =
-        settled &&
+        readyToMerge &&
         (goal.mode === "sequential" ||
           Option.exists(schedule, (found) => mergeDelivers(found.merge)));
       yield* Effect.when(
@@ -1612,16 +1638,13 @@ const make = (options: KanbanOrchestratorOptions) =>
       );
       // A card that waits only for a free slot, a working card or its retry delay starts without
       // anyone waking the board, so the board keeps looking for it.
-      const canStart = dependenciesCommitted(steps);
       const startable =
         executing &&
         !paused &&
         waitingOn.length === 0 &&
         steps.some(
           (step) =>
-            (step.status === "ready" ||
-              step.status === "in_progress" ||
-              (goal.mode === "worktree" && step.status === "backlog" && canStart(step))) &&
+            (step.status === "ready" || step.status === "in_progress" || early(step)) &&
             cardWaitsForNobody(step) &&
             !holdsCard(goal.hold, step.id),
         );

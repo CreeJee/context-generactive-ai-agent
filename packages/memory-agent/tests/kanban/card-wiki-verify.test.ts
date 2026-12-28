@@ -102,7 +102,7 @@ testAgent({ testProvider: {} })("card verifier wiki", (it) => {
     }),
   );
 
-  it.effect("the verifier reads the glossary of the conversation's Goal", () =>
+  it.effect("the verifier reads the vocabulary of the conversation's Goal", () =>
     Effect.gen(function* () {
       const { env, project, session } = yield* setup("g1");
       const verify = (goalInstanceId: string) =>
@@ -170,6 +170,101 @@ testAgent({ testProvider: {} })("card verifier wiki", (it) => {
       expect(prompt).toContain("-export const a = 1;");
       expect(prompt).toContain("+export const a = 2;");
       expect(prompt).toContain("+export const orderTotal = 1;");
+    }),
+  );
+
+  it.effect("names Korean files as they are, and checks their exports", () =>
+    Effect.gen(function* () {
+      const { env, fs, project, session } = yield* setup("g1");
+      const path = yield* Path.Path;
+      const root = project.root;
+      yield* fs.writeFileString(path.join(root, "결정.md"), "처음\n");
+      yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
+      yield* git(root, "add", "-A");
+      yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i");
+      yield* fs.writeFileString(path.join(root, "결정.md"), "바꿈\n");
+      yield* fs.writeFileString(path.join(root, "새 문서.md"), "본문\n");
+      const verify = (yield* CardVerifier).verify({
+        sessionId: session,
+        projectId: project.id,
+        goalInstanceId: "g1",
+        card: { ...card, boundaries: ["결정.md"] },
+        worktree: { toolRoot: root, deniedRoots: [] },
+        report: "Done.",
+      });
+      yield* verify;
+      const prompt = userMessageOfVerifier(env.provider!.invocations, session);
+      expect(prompt).toContain("- M 결정.md\n- A 새 문서.md");
+      expect(prompt).toContain("Changed files outside Expected files:\n- 새 문서.md");
+      expect(prompt).toContain("+바꿈");
+      expect(prompt).toContain("+본문");
+
+      yield* fs.writeFileString(path.join(root, "주문.ts"), "export const purchaseTotal = 1;\n");
+      const verdict = yield* verify;
+      expect(verdict).toMatchObject({
+        failure: { _tag: "Rejected", note: expect.stringContaining("주문.ts: purchaseTotal") },
+      });
+    }),
+  );
+
+  it.effect("counts the changed files past the first 200 instead of naming them", () =>
+    Effect.gen(function* () {
+      const { env, fs, project, session } = yield* setup("g1");
+      const path = yield* Path.Path;
+      const root = project.root;
+      yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
+      yield* git(root, "add", "-A");
+      yield* git(
+        root,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "i",
+      );
+      yield* Effect.forEach(
+        Array.from({ length: 230 }, (_, i) => `made-${String(i).padStart(3, "0")}.txt`),
+        (file) => fs.writeFileString(path.join(root, file), ""),
+        { discard: true, concurrency: 16 },
+      );
+      yield* (yield* CardVerifier).verify({
+        sessionId: session,
+        projectId: project.id,
+        goalInstanceId: "g1",
+        card,
+        worktree: { toolRoot: root, deniedRoots: [] },
+        report: "Done.",
+      });
+      const prompt = userMessageOfVerifier(env.provider!.invocations, session);
+      expect(prompt).toContain("- A made-199.txt\n- ... and 30 more");
+      expect(prompt).not.toContain("- A made-200.txt");
+    }),
+  );
+
+  it.effect("tells the verifier nothing about changes for a card already on the Goal branch", () =>
+    Effect.gen(function* () {
+      const { env, fs, project, session } = yield* setup("g1");
+      const root = project.root;
+      yield* fs.writeFileString(`${root}/base.ts`, "export const a = 1;\n");
+      yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
+      yield* git(root, "add", "-A");
+      yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i");
+      yield* (yield* CardVerifier).verify({
+        sessionId: session,
+        projectId: project.id,
+        goalInstanceId: "g1",
+        card,
+        worktree: { toolRoot: root, deniedRoots: [] },
+        report: "The Goal branch took in main.",
+        onGoalBranch: true,
+      });
+      const prompt = userMessageOfVerifier(env.provider!.invocations, session);
+      expect(prompt).toContain("The Goal branch took in main.");
+      expect(prompt).not.toContain("Changes against Goal branch");
     }),
   );
 

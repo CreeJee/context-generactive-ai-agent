@@ -7914,6 +7914,7 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 
 - 계기: 사용자: Goal 실행 중 임베딩 모델이 반복 실행되어 RAM·CPU를 과도하게 사용한다.
 - 원인: 보드 자식(카드 에이전트, 검증자, 충돌 해결자)의 모든 step `assistant` 노드가 일반 대화와 같이 `nodes`에 기록되어 벡터 임베딩 대상에 들어갔고, 계획자 자동 run 뒤(`indexAfterRun`)·임포터 주기 실행(`settleWritten`)·카드 시작마다 도는 `SkillSearch.prepare`/`find_skill`이 Goal 빌드·테스트와 동시에 ONNX 모델을 계속 돌렸다.
+- 수정(2026-12-28): 신호를 "보드가 켜져 있음"에서 "보드가 띄운 run이 지금 돌고 있음"으로 바꿨다(`BoardActivity.hasActiveRun`, `memory/board-activity.ts`). 보드는 사용자의 판단을 기다리며 며칠씩 켜져 있을 수 있고, 그동안 모든 대화의 색인과 해석이 멈춘 채 이어지지 않았다. 이제 도는 run이 없어지면 미룬 일을 30초 안에 스스로 이어 간다(`BoardActivity.afterRuns`).
 - 결정: 보드 자식(`kanban:*`)이 기록하는 `assistant` 노드에 `detail.boardRun: true`를 남기고 `embeddedKindFilter`·`nodes_embeddable` 인덱스에서 제외한다(기존 DB는 마이그레이션으로 표식 보정). 노드 자체와 lexical 색인은 그대로 유지해 근거 조회·단어 검색에는 남는다.
 - 결정: 활성 Goal 보드(`kanban_goals.status = 'active'`, `phase = 'running'`, `plan.status = 'executing'`, `goal.status != 'paused'`)가 도는 동안에는 `indexAfterRun`·`Importer` `settleWritten`·`SkillSearch`의 벡터 임베딩(및 후속 해석)을 멈추고 모델 없는 lexical 색인·BM25 단어 검색만 수행한다. Goal이 일시정지되거나 끝나면 다시 벡터 색인이 이어진다.
 
@@ -7921,12 +7922,14 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 
 `runCommand`는 정상 종료(`exitStatus`) 뒤에도 stdout/stderr pipe가 모두 닫힐 때까지 끝없이 기다렸다. 빌드 서버처럼 분리된 자손 프로세스가 상속한 pipe를 붙잡고 있으면, 이미 0으로 끝난 명령도 `timed_out`으로 바뀐다.
 
-- 이제 정상 종료 뒤에도 중지 경로와 같게 `drained`를 최대 100ms(`closeGraceMs`)만 기다리고 종료 코드로 판정한다.
+- 정상 종료 뒤에도 pipe를 끝없이 기다리지 않고 종료 코드로 판정한다. 명령의 프로세스 그룹이 비었는데도 pipe가 열려 있으면 분리된 자손이 잡은 것이므로 100ms(`closeGraceMs`) 뒤 그만 기다린다.
+- 수정(2026-12-28): 처음에는 그룹을 보지 않고 100ms만 기다렸다. 그러면 `build & echo started`처럼 `wait` 없이 띄운 작업이나 `> >(tee log)`가 셸보다 늦게 끝날 때 그 작업을 죽이고 출력 없이 `succeeded`로 답했다. 릴리즈 전에 고쳤다. Windows는 그룹을 볼 수 없어 전처럼 pipe가 닫힐 때까지 기다린다.
 
 ## 카드 검증과 재시도는 Goal 브랜치와 먼저 맞춘다 (2026-12-26)
 
 12-07 이후 기록을 다시 보니, `verifyAndIntegrate`가 `verifier.verify`를 끝까지 돌린 뒤에야 `squashIntoGoal`에서 `GoalAdvanced`를 발견해 `syncWithGoal` 뒤 처음부터 다시 검증했다. 이 때문에 중복 검증 49회(2.69시간, 카드 검증 14.1시간의 19%)가 버려졌고, 그중 27회(1.45시간)는 검증이 시작되기 전에 이미 다른 카드가 통합돼 있었다. `behavioral-spec-runner`(`cb49c717`)의 5회 연속 반려도 원인이 같았다. 원인 커밋(`2089a49f`)의 타입 오류를 고친 형제 카드(`decision-matchers`, `c9c4dba9`)는 첫 반려보다 40초 앞서 Goal 브랜치에 들어갔지만, 재시도와 검증 모두 통과 전에는 `syncWithGoal`을 부르지 않아 4·5번째까지 낡은 트리에서 반려됐다.
 
+- 수정(2026-12-28): `cleanAfterVerify`는 새 시도가 lease한 worktree를 건드리지 않는다. 검증 중에 사용자가 카드를 다시 열면, 늦게 끝난 옛 검증의 정리가 새 시도의 커밋 안 된 작업을 지웠다. 병합 뒤의 `installDependencies`는 카드 잠금만 쥐고 돈다. Goal 잠금까지 쥐면 설치하는 몇 분 동안 다른 카드가 통합하지 못한다.
 - `verifyAndIntegrate`는 `verifier.verify` 전에 `syncWithGoal`을 먼저 실행한다. 충돌은 검증을 돌리기 전에 바로 `resolveConflict`로 보내고, 검증 도중에 Goal 브랜치가 움직여 `squashIntoGoal`이 `GoalAdvanced`를 돌려줄 때만 다음 라운드에서 다시 맞추고 검증한다.
 - 이어 가는 카드 시도(`deliver`)는 `workspace.lease` 직후 `catchUpWithGoal`로 깨끗하고 병합 중이 아닌 worktree에 Goal 브랜치를 먼저 합친다. 충돌하면 병합을 취소해 worktree를 그대로 두고, 충돌 처리 경로는 `verifyAndIntegrate`의 `resolveConflict` 하나로 둔다.
 - 병합 부작용 보완: `syncWithGoal`/`catchUpWithGoal` 병합 전후 커밋 사이에 의존성 매니페스트·lockfile(`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package-lock.json`)이 바뀌면 `installDependencies`를 다시 실행한다.
@@ -7952,6 +7955,7 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 
 최근 6개 Goal에서 `checkOutcomes`가 `{ concurrency: 1 }`로 돌며 Outcome 하나마다 `.goal` worktree를 새로 만들고 `pnpm install`을 돌린 뒤 삭제해, Outcome 70회·Goal 13회(총 83회)의 설치·삭제가 반복됐고 마지막 카드 통합 후 꼬리 시간만 2.48시간에 달했다.
 
+- 수정(2026-12-28): 릴리즈 전 검토에서 재사용이 드러낸 두 문제를 고쳤다. (1) 설치가 한 번 실패하면 `node_modules`가 일부 남아 다음 검사가 설치를 건너뛰었다. 이제 설치에 성공한 commit을 그 checkout의 git 폴더(`kanban-installed-commit`)에 적고, 적힌 commit이 없거나 그 뒤로 매니페스트·lockfile이 바뀌었으면 다시 설치한다. (2) 병렬 검증자가 checkout 하나를 함께 쓰므로, 하나가 파일을 고치면 옆의 판정까지 `ChangedWork`가 됐다. 이제 그런 outcome만 새로 정리한 checkout에서 하나씩 한 번 더 판정한다. 남은 한계: 옆 검증자가 고친 파일 때문에 `Rejected`로 판정한 outcome은 구별할 수 없어 다시 돌리지 않는다.
 - `goalCheckoutAt`은 `.goal` worktree가 이미 등록되어 있고 폴더도 남아 있으면 삭제하지 않고 재사용한다. acquire 시점에 진행 중 merge를 취소하고 `head`로 강제 checkout·reset·clean(`-fd`)한 뒤, `node_modules`가 없거나 의존성 매니페스트·lockfile이 바뀌었을 때만 `installDependencies`를 다시 돌린다.
 - scope가 닫힐 때는 폴더를 버리지 않고 미추적·수정 파일과 진행 중 merge만 정리한다. 개별 읽기 전용 `OutcomeVerifier`는 정리하지 않고, `checkOutcomes` 한 묶음이 하나의 `goalCheckout` scope를 공유해 최대 4개(`outcomeCheckConcurrency`)까지 병렬 실행한다(`sequential` 모드는 프로젝트 자체라 계속 1개씩).
 - Goal이 완료될 때 오케스트레이터가 `removeGoalFolder`로 `.goal`을 치우고, janitor도 `plan.status === "completed"`이며 대기 시도가 없는 Goal 폴더를 orphan으로 정리한다.
@@ -7960,6 +7964,10 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 
 최근 6개 Goal에서 보드 활성 시간의 41.8%(6.34시간)가 코딩 0장인 `ONLY_card_verify` 상태였다. 의존 간선마다 선행 카드의 코딩(중앙값 1.53분) 뒤에 검증(2.62분)까지 모두 끝나 `done`이 되어야 후속 카드가 시작했기 때문이다.
 
+- 수정(2026-12-28): 릴리즈 전 검토에서 고쳤다. 아래 세 번째 항목의 `commit-tree` + `cherry-pick`은 더 쓰지 않는다.
+  - 이식은 worktree를 Goal HEAD로 되돌린 뒤 변경을 다시 얹었기 때문에, 그 사이에 앱이 멈추면 카드 작업이 HEAD에서 사라졌다. 이제 Goal 브랜치를 기준 commit 위에 놓은 merge commit을 만들어 카드에 merge한다. git이 기준 commit을 공통 조상으로 보아 카드 자신의 변경만 남고, HEAD는 줄곧 카드 작업을 담는다.
+  - 카드 큐는 worktree를 lease한 뒤 보드를 다시 읽는다. 설치에 몇 분이 걸리는 동안 선행 카드가 끝나거나 되돌아갈 수 있기 때문이다. 선행 작업을 놓을 수 없으면 에이전트를 돌리지 않고 `DependenciesUnmet`으로 끝내며, 그 카드는 선행 카드가 모두 `done`이 될 때까지 다시 먼저 시작하지 않는다. 전에는 같은 충돌로 쉬지 않고 다시 시작했다.
+  - `verify`에서 선행 카드를 기다리는 카드(`waitsInVerify`)는 파일 겹침으로 다른 카드를 막지 않는다. 전에는 되돌아간 선행 카드가 자기를 기다리는 카드에 막혀 보드가 멈췄다.
 - worktree 모드에서는 모든 이행적 선행 카드가 `done` 또는 `verify`에 있으면 `backlog` 카드를 먼저 `in_progress`로 시작한다(`dependenciesCommitted`). `assignable`의 경계 겹침 검사에서 이 카드가 위에 쌓는 `verify` 선행 카드는 막지 않는다.
 - `deliver`는 `seedVerifyDependencies`로 `verify` 선행 브랜치를 위상 순서대로 합치고 기준 트리를 `refs/kanban/base/<goal>/<card>`에 기록한다. 선행 브랜치가 없거나 충돌하면 기준 ref 없이 실패 사다리 증가 없이 `backlog`로 되돌린다.
 - 이후 `syncWithGoal`/`catchUpWithGoal`은 기준 ref가 있으면 전체 머지 대신 기준 커밋 대비 이 카드 자신의 변경(`commit-tree` + `cherry-pick --no-commit`)만 최신 Goal HEAD 위로 이식한다. 그래서 선행 카드가 검증에서 반려되어 고친 뒤 통합되어도 버려진 파일이 살아나지 않는다. 시드·이식·롤백 모두 의존성 매니페스트·lockfile이 바뀌면 `installDependencies`를 다시 돌린다.
@@ -7977,6 +7985,7 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 
 `CardVerifier`가 카드 에이전트보다 많은 step을 쓰며 초반에 `git status`·`git log`·`git diff`로 변경 범위를 다시 찾았다. 프로젝트별 도구(`ratchet` 등)는 대상 저장소마다 있거나 없을 수 있으므로 엔진에 하드코딩하지 않는다.
 
+- 수정(2026-12-28): 파일 이름은 `-z`로 읽는다. `-z`가 없으면 git이 한글 이름을 따옴표와 숫자로 바꿔 `boundaries` 검사와 어휘 검사가 그 파일을 놓쳤다. 비교 기준은 카드가 이미 가진 Goal commit(`--merge-base`)이고, 목록마다 이름은 200개까지만 적는다. Goal 브랜치에 이미 들어간 카드를 다시 검증할 때(`onGoalBranch`)는 차이가 없어 "바뀐 파일 없음"으로 읽히므로 싣지 않는다.
 - `card-changes.ts`는 범용 `git` 명령과 카드 계약(`boundaries`)만 사용해 `refs/heads/ctx/goal/<goalInstanceId>` 대비 변경 파일 목록(`--name-status`), `boundaries` 밖 변경 파일, 주요 lockfile 본문을 뺀 크기 제한(24,000자) unified diff를 `CardVerifier` 메시지에 넣는다.
 - Goal 브랜치가 없는 순차 모드나 비-git 폴더에서는 빈 문자열로 생략하고, 실패해도 로그만 남기고 검증은 그대로 진행한다.
 - `forbiddenExports`가 먼저 통과한 경우에만 계산해 금지 동의어 조기 거절에는 불필요한 `git diff`를 돌리지 않는다.

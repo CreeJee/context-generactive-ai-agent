@@ -39,7 +39,7 @@ import { homeDirectory } from "../runtime/host-system.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { AppEvents } from "../events/app-events.ts";
 import { Indexer } from "../memory/embedding/indexer.ts";
-import { hasRunningGoalBoard } from "../memory/goal-activity.ts";
+import { BoardActivity } from "../memory/board-activity.ts";
 import { Projects } from "../projects/projects.ts";
 import { runtimeWorker, runtimeWorkerOptions } from "../runtime/resources.ts";
 import { ImportSourceName } from "./items.ts";
@@ -358,18 +358,13 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
     const runOnce = Effect.flatMap(begin, Deferred.await);
 
     /**
-     * Indexes and embeds what a migration added, taking as long as it takes. The indexer gives up
-     * its permit between batches, so a conversation held meanwhile is still indexed first: its
-     * nodes are the newest by time, and that is the order pending nodes come out in.
+     * Indexes what a migration added, taking as long as it takes. The indexer gives up its permit
+     * between batches, so a conversation held meanwhile is still indexed first: its nodes are the
+     * newest by time, and that is the order pending nodes come out in.
      */
-    const backfill = Effect.all([indexer.lexicalAll(), indexer.indexAll()], {
-      discard: true,
-      concurrency: 1,
-    }).pipe(
+    const backfill = <E extends { readonly _tag: string }>(drain: Effect.Effect<number, E>) =>
       // Pending nodes stay pending; the next pass or start indexes them.
-      ignoreLogged("import_backfill_failed"),
-      oneDrainAtATime.withPermits(1),
-    );
+      drain.pipe(ignoreLogged("import_backfill_failed"), oneDrainAtATime.withPermits(1));
 
     const interpreting = yield* FiberHandle.make();
     /**
@@ -390,16 +385,18 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
       ),
       { onlyIfMissing: true },
     );
+    const afterBoardRuns = yield* (yield* BoardActivity).afterRuns;
     /**
-     * What follows a pass that wrote nodes. Lexical indexing runs immediately; vector embedding and
-     * interpretation wait while a Goal board executes so ONNX work does not contend with cards.
+     * What follows a pass that wrote nodes. The words are searchable at once; embedding waits for
+     * board runs. Interpretation searches the nodes, so it comes last.
      */
-    const indexWritten = Effect.flatMap(hasRunningGoalBoard(sql), (boardRunning) =>
-      boardRunning
-        ? indexer
-            .lexicalAll()
-            .pipe(ignoreLogged("import_backfill_failed"), oneDrainAtATime.withPermits(1))
-        : Effect.andThen(backfill, interpretInBackground),
+    const indexWritten = Effect.andThen(
+      backfill(indexer.lexicalAll()),
+      backfill(indexer.indexAll()).pipe(
+        Effect.andThen(interpretInBackground),
+        Effect.asVoid,
+        afterBoardRuns,
+      ),
     );
 
     /** Starts a pass (or joins the running one) and returns at once; its backlog follows it. */
@@ -530,5 +527,5 @@ export class Importer extends Context.Service<Importer, Effect.Success<ReturnTyp
       Effect.flatMap(home === undefined ? homeDirectory : Effect.succeed(home), (home) =>
         make(watching, home, interpret),
       ),
-    );
+    ).pipe(Layer.provide(BoardActivity.layer));
 }

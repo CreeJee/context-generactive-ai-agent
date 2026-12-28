@@ -12,7 +12,6 @@ import { optionalProperty } from "../optional-property.ts";
 import {
   BoardAuthor,
   cardContractKeys,
-  cardWaitsForNobody,
   type CardApproval,
   type CardApprovalReview,
   type CardStatus,
@@ -28,8 +27,8 @@ import {
   type PlanStep,
 } from "./contracts.ts";
 import {
-  dependenciesCommitted,
   notStartedStatus,
+  startsEarly,
   validatePlanDependencies,
   type PlanDependenciesRejected,
 } from "./plan-schedule.ts";
@@ -307,12 +306,8 @@ export const planCardTransition = Effect.fnUntraced(function* (
   if (card.status !== transition.from)
     return yield* BoardEditRefused.make({ reason: "card_status_changed" });
   const allowed: readonly CardStatus[] = cardTransitions[transition.from];
-  const speculativeStart =
-    transition.from === "backlog" &&
-    transition.to === "in_progress" &&
-    cardWaitsForNobody(card) &&
-    dependenciesCommitted(plan.steps)(card);
-  if (!allowed.includes(transition.to) && !speculativeStart)
+  const earlyStart = transition.to === "in_progress" && startsEarly(plan.steps)(card);
+  if (!allowed.includes(transition.to) && !earlyStart)
     return yield* BoardEditRefused.make({ reason: "card_transition_invalid" });
   const steps = restatusAll(
     plan.steps.map((step) => (step.id === card.id ? { ...step, status: transition.to } : step)),
@@ -354,7 +349,7 @@ export const planCardHold = Effect.fnUntraced(function* (
   };
 });
 
-/** Settles cards waiting for approval: approved, or the reviewer's verdict that leaves them to the user. */
+/** Decides cards waiting for approval: approved, or the reviewer's verdict that leaves them to the user. */
 export type CardApprovalChange = Data.TaggedEnum<{
   Approve: {};
   Review: { readonly review: CardApprovalReview };
@@ -378,7 +373,7 @@ export const planCardApproval = Effect.fnUntraced(function* (
     return yield* BoardEditRefused.make({ reason: "card_missing" });
   if (cards.some((card) => card.approval === undefined))
     return yield* BoardEditRefused.make({ reason: "card_not_pending" });
-  const settled = (card: PlanStep): PlanStep =>
+  const withDecision = (card: PlanStep): PlanStep =>
     CardApprovalChange.$match(change, {
       Approve: () => Struct.omit(card, ["approval"]),
       Review: ({ review }) =>
@@ -389,7 +384,7 @@ export const planCardApproval = Effect.fnUntraced(function* (
     plan: {
       ...plan,
       steps: restatusAll(
-        plan.steps.map((step) => (HashSet.has(ids, step.id) ? settled(step) : step)),
+        plan.steps.map((step) => (HashSet.has(ids, step.id) ? withDecision(step) : step)),
       ),
     },
     detail: CardApprovalChange.$match(change, {

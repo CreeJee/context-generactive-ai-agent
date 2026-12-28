@@ -125,14 +125,14 @@ export type CardFailure = typeof CardFailure.Type;
 /**
  * What the card's next attempt reads about a failure it can act on: the verifier's own words, when
  * it wrote why it did not pass the work (the board shows them as the verifier's opinion), the files
- * a verifier changed and left in the card's folder, or the conflict markers its last run left.
+ * a verifier changed, or the conflict markers its last run left.
  */
 export const failureNote = (failure: CardFailure): ReadonlyArray<string> =>
   CardFailure.guards.Verification(failure) && VerdictFailure.guards.Rejected(failure.verdict)
     ? [`The verifier did not pass your last work: ${failure.verdict.note}`]
     : CardFailure.guards.Verification(failure) && VerdictFailure.guards.ChangedWork(failure.verdict)
       ? [
-          `A verifier changed files of your work instead of only judging it, so its verdict did not count: ${failure.verdict.files.join(", ")}. Its changes are still in your folder, uncommitted. Check each one, keep what the card needs and undo the rest.`,
+          `A verifier changed files of your work instead of only judging it, so its verdict did not count: ${failure.verdict.files.join(", ")}. Check that each of these files still holds your work, and undo anything the verifier left in it.`,
         ]
       : CardFailure.guards.Worktree(failure) && failure.reason === "ConflictUnresolved"
         ? [

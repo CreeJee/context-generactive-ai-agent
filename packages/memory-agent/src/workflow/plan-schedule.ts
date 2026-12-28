@@ -184,6 +184,26 @@ export const dependenciesCommitted = (steps: readonly PlanStep[]) => {
     );
 };
 
+/**
+ * Whether a waiting card may start before its dependencies are done, on the work those in verify
+ * committed. Only a worktree board can: there each card's work has a branch of its own.
+ */
+export const startsEarly = (steps: readonly PlanStep[]) => {
+  const committed = dependenciesCommitted(steps);
+  return (step: PlanStep) =>
+    step.status === "backlog" && cardWaitsForNobody(step) && committed(step);
+};
+
+/**
+ * Whether a card waits in verify for its dependencies: it started on their committed work and joins
+ * the Goal branch after them. Such a card holds no other card back over files they share, because
+ * that card may be a dependency sent back for rework, or one the dependency waits for.
+ */
+export const waitsInVerify = (steps: readonly PlanStep[]) => {
+  const done = dependenciesDone(steps);
+  return (step: PlanStep) => step.status === "verify" && !done(step);
+};
+
 /** Reachable known dependencies currently in verify, prerequisites before dependents. */
 export const verifyDependencies = (steps: readonly PlanStep[]) => {
   const status = statusMap(steps);

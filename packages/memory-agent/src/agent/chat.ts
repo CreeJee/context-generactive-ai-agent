@@ -74,7 +74,7 @@ import { ProviderRegistry } from "../providers/registry.ts";
 import { ProviderToolRuntime } from "../providers/tool-policy.ts";
 import { everyCallMcpTools, McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
 import { Indexer } from "../memory/embedding/indexer.ts";
-import { hasRunningGoalBoard } from "../memory/goal-activity.ts";
+import { BoardActivity } from "../memory/board-activity.ts";
 import { Interpreter } from "../memory/interpret.ts";
 import { Nodes } from "../memory/nodes.ts";
 import { Recorder } from "../memory/record.ts";
@@ -632,7 +632,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const sessionDispatches = yield* SessionDispatches;
   const orchestratorNotifications = yield* OrchestratorNotifications;
   const projectCommands = yield* ProjectCommands;
-  const projectTerms = yield* ProjectVocabularyTerms;
+  const vocabularyTerms = yield* ProjectVocabularyTerms;
   const projectVocabulary = yield* ProjectVocabulary;
   const contextEngines = yield* ContextEngines;
   const workflows = yield* Workflows;
@@ -659,15 +659,15 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const boardActions = yield* KanbanBoardActions;
   const outcomeLedger = yield* OutcomeLedger;
   const developerDecisions = yield* DeveloperDecisions;
-  /** Settles a queued new Goal; once it applies, the replaced Goal's waits for people close. */
+  /** Resolves a queued new Goal; once it applies, the replaced Goal's waits for people close. */
   const resolveNewGoal = (sessionId: string, runId: string) =>
     workflows
       .resolveNewGoalRequest(sessionId, runId)
       .pipe(
-        Effect.tap((settled) =>
+        Effect.tap((resolution) =>
           Effect.when(
             developerDecisions.closeSuperseded(sessionId),
-            Effect.succeed(NewGoalResolution.$is("applied")(settled)),
+            Effect.succeed(NewGoalResolution.$is("applied")(resolution)),
           ),
         ),
       );
@@ -1177,8 +1177,8 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   });
 
   /**
-   * Settles the queue when a run's stream ends; it never fails the stream (decided 2026-10-18).
-   * When the settlement fails, every waiting message is held for the user to confirm, since nothing
+   * Moves the queue on when a run's stream ends; it never fails the stream (decided 2026-10-18).
+   * When that fails, every waiting message is held for the user to confirm, since nothing
    * may be sent on its own after a run whose end is unknown. When even that fails, the failure goes
    * to the defect report. The page always hears about the queue and the run state.
    */
@@ -1188,12 +1188,12 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   ) {
     yield* advanceQueueAfterRun(sessionId, runId).pipe(
       Effect.catch((error) =>
-        logFailure("Queue settlement failed")(error).pipe(
+        logFailure("Queue not advanced after the run")(error).pipe(
           Effect.andThen(queue.holdWaiting(sessionId)),
         ),
       ),
       Effect.catch((error) =>
-        logDefect("Queue hold after a failed settlement failed", { sessionId })(Cause.fail(error)),
+        logDefect("Queue neither advanced nor held", { sessionId })(Cause.fail(error)),
       ),
       Effect.andThen(
         retryLater(sessionId, runId).pipe(
@@ -1258,16 +1258,16 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   ) {
     // How the run ended.
     const terminalOutcome = yield* Ref.make<"pending" | "completed" | "failed">("pending");
-    const settled = yield* Ref.make(false);
+    const finalized = yield* Ref.make(false);
     const hook: RunHook = {
-      // Waiting for the user is a finish; settlement leaves it.
+      // Waiting for the user is a finish; `finalize` leaves it.
       ended: (_scope, end) => Ref.set(terminalOutcome, finishedRun(end) ? "completed" : "failed"),
     };
-    // Hooks only capture the candidate terminal outcome. Settlement runs after the run's whole
+    // Hooks only capture the candidate terminal outcome. `finalize` runs after the run's whole
     // stream has stopped, hooks included, so a later audited finalizer can still downgrade an
     // earlier finish to failure before the durable decision is published.
     const finalize = Effect.gen(function* () {
-      if (yield* Ref.getAndSet(settled, true)) return;
+      if (yield* Ref.getAndSet(finalized, true)) return;
       const outcome = yield* Ref.get(terminalOutcome);
       const persistedStatus = Option.getOrUndefined(
         yield* persistedRunStatus({ runId, sessionId }),
@@ -1310,19 +1310,18 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       Effect.catch(logFailure("Background indexing stopped")),
       Effect.catchDefect((defect) => logDefect("Background indexing stopped")(Cause.die(defect))),
     );
+  const afterBoardRuns = yield* (yield* BoardActivity).afterRuns;
   // The lexical index first: it needs no model, so the run's words are searchable soonest.
-  // Vector embedding and interpretation wait while a Goal board executes so ONNX work does not
-  // contend with card builds and tests.
+  // Interpretation searches by meaning, so it uses the embedding model as vector indexing does.
   const indexAfterRun = quietlyIndexing(indexer.lexicalUpTo(afterRunBudget)).pipe(
     Effect.andThen(
-      Effect.flatMap(hasRunningGoalBoard(sql), (boardRunning) =>
-        boardRunning
-          ? Effect.void
-          : quietlyIndexing(indexer.indexUpTo(afterRunBudget)).pipe(
-              Effect.andThen(
-                interpreter.automatic ? quietlyIndexing(interpreter.runPending) : Effect.void,
-              ),
-            ),
+      afterBoardRuns(
+        quietlyIndexing(indexer.indexUpTo(afterRunBudget)).pipe(
+          Effect.andThen(
+            interpreter.automatic ? quietlyIndexing(interpreter.runPending) : Effect.void,
+          ),
+          Effect.asVoid,
+        ),
       ),
     ),
   );
@@ -1684,7 +1683,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       // A note for the project's later runs; a listed command still runs through run_command.
       projectCommands.toolFor(projectId),
       // What a word means in this project, for its later runs and its cards.
-      projectTerms.toolFor(projectId),
+      vocabularyTerms.toolFor(projectId),
     ]);
     const sharedTools =
       reportSource !== null
@@ -2314,12 +2313,12 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         );
         const finalizeWorkflow = workflowLifecycle.finalize.pipe(
           Effect.uninterruptible,
-          // The stream already ended; a settlement that failed leaves the execution fenced.
+          // The stream already ended; a failure here leaves the execution fenced.
           Effect.catch((error) =>
-            Effect.logError("Durable Goal execution settlement failed", failureAnnotations(error)),
+            Effect.logError("Durable Goal execution not finalized", failureAnnotations(error)),
           ),
           Effect.catchDefect((defect) =>
-            logDefect("Durable Goal execution settlement failed")(Cause.die(defect)),
+            logDefect("Durable Goal execution not finalized")(Cause.die(defect)),
           ),
         );
         // The page sends only the new turn, so earlier images are found in the stored messages.
@@ -3357,7 +3356,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const agent = yield* Effect.flatMap(subagents.find(sessionId, subagentId), (found) =>
           Effect.fromOption(found, () => ({ error: "subagent_not_found" }) as const),
         );
-        // The row is read first: a child whose run ended keeps its inbox open only until it settles.
+        // The row is read first: a child whose run ended keeps its inbox open only until its attempt ends.
         const queued =
           agent.status === "running"
             ? yield* subagents.message(subagentId, text)
@@ -3777,14 +3776,14 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ),
     { discard: true, concurrency: 1 },
   );
-  // A Goal run the previous process was still running never reached `settle`, and startup has
+  // A Goal run the previous process was still running never reached `finalize`, and startup has
   // marked it failed. Close its durable execution and let the Plan continue; calls it left without
   // a result reach the next run as a notice. The run is not replayed. An execution that cannot be
   // closed stays fenced, as before.
   yield* Effect.forEach(
     yield* goalExecutions.unfinished.pipe(
       Effect.catch((error) =>
-        Effect.as(logFailure("Unsettled Goal executions unavailable")(error), []),
+        Effect.as(logFailure("Unfinished Goal executions unavailable")(error), []),
       ),
     ),
     (payload) =>
@@ -3969,6 +3968,7 @@ export class AgentChat extends Context.Service<AgentChat, Effect.Success<typeof 
   static readonly layer = Layer.effect(AgentChat, make).pipe(
     Layer.provideMerge(RunCancellations.layer),
     Layer.provide(LastRequests.layer),
+    Layer.provide(BoardActivity.layer),
     Layer.provide(NodeCrypto.layer),
   );
 }

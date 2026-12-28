@@ -1,6 +1,7 @@
 import {
   Cause,
   Context,
+  Data,
   Effect,
   Exit,
   Fiber,
@@ -17,10 +18,13 @@ import { Activity, DurableQueue, Workflow } from "effect/workflow";
 import { kanbanConcurrencyLimit } from "../config/contracts.ts";
 import type { GlobalConfigFailed } from "../config/global-config.ts";
 import { KanbanSettings } from "../config/kanban-settings.ts";
-import { BoardAuthor } from "../workflow/card.ts";
-import { verifyDependencies } from "../workflow/plan-schedule.ts";
+import {
+  dependenciesCommitted,
+  dependenciesDone,
+  verifyDependencies,
+} from "../workflow/plan-schedule.ts";
+import type { PlanStep } from "../workflow/contracts.ts";
 import { Workflows } from "../workflow/workflow.ts";
-import { boardRunId } from "./board-run.ts";
 import { CardAgent, type CardAgentOutcome } from "./card-agent.ts";
 import {
   CardAttemptOutcome,
@@ -28,8 +32,16 @@ import {
   KanbanStorageFailed,
   KanbanStorageReason,
   type CardAttemptKey,
+  type KanbanGoal,
 } from "./card-attempts.ts";
-import { cardWorkspace, CardWorktrees } from "./worktree.ts";
+import {
+  cardWorkspace,
+  CardWorktrees,
+  DependencySeed,
+  type CardRef,
+  type CardWorkspace,
+  type CardWorktree,
+} from "./worktree.ts";
 import { CardFailure, worktreeFailure } from "./failures.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 import { CardWorkspaceJanitor } from "./workspace-janitor.ts";
@@ -168,34 +180,85 @@ export class CardRuns extends Context.Service<
 const failedWith = (failure: CardFailure): CardAttemptOutcome =>
   CardAttemptOutcome.cases.Failed.make({ failure });
 
+/** The board as a delivery finds it: its card may run, or the attempt ends before its agent. */
+type DeliveryStart = Data.TaggedEnum<{
+  CardMayRun: {
+    readonly goal: KanbanGoal;
+    readonly card: PlanStep;
+    readonly steps: readonly PlanStep[];
+  };
+  Ended: { readonly outcome: CardAttemptOutcome };
+}>;
+const DeliveryStart = Data.taggedEnum<DeliveryStart>();
+
+/** Whether the board as it is now still wants this attempt's agent to run. */
+const readDeliveryStart = Effect.fnUntraced(function* (payload: CardRunPayload) {
+  const attempts = yield* CardAttempts;
+  const workflows = yield* Workflows;
+  // A new Goal instance took over the session: an earlier instance's card never runs.
+  if ((yield* workflows.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId)
+    return DeliveryStart.Ended({ outcome: CardAttemptOutcome.cases.Superseded.make({}) });
+  const goal = yield* attempts.goal(payload.goalInstanceId);
+  const state = yield* workflows.get(payload.sessionId);
+  const steps = state.plan?.steps ?? [];
+  const card = steps.find((step) => step.id === payload.cardId);
+  // A paused Goal starts no card's agent; its card is assigned again once the Goal resumes.
+  return Option.isNone(goal) ||
+    !goal.value.active ||
+    card?.status !== "in_progress" ||
+    state.goal?.status === "paused"
+    ? DeliveryStart.Ended({
+        outcome: CardAttemptOutcome.cases.Stopped.make({ cardStatus: card?.status ?? null }),
+      })
+    : DeliveryStart.CardMayRun({ goal: goal.value, card, steps });
+});
+
+/**
+ * Puts the work the card builds on into its leased worktree: the Goal branch once its dependencies
+ * are done, else the Goal branch with the committed work of those in verify. A card with work of
+ * its own whose dependencies are not done goes on as it is, since the Goal branch does not hold
+ * their work yet. `Missing` when a dependency's work is not there to start on.
+ */
+const bringDependencies = Effect.fnUntraced(function* (
+  workspace: CardWorkspace,
+  cardRef: CardRef,
+  { card, steps }: { readonly card: PlanStep; readonly steps: readonly PlanStep[] },
+  continuation: boolean,
+) {
+  if (dependenciesDone(steps)(card)) {
+    const caughtUp = workspace.catchUpWithGoal(cardRef);
+    // A card that ran before holds its dependencies' work already; a new one may not.
+    yield* continuation
+      ? caughtUp.pipe(Effect.catch(logFailure("Card worktree did not catch up with Goal")))
+      : caughtUp;
+    return DependencySeed.Seeded();
+  }
+  if (yield* workspace.hasOwnWork(cardRef)) return DependencySeed.Seeded();
+  return dependenciesCommitted(steps)(card)
+    ? yield* workspace.seedVerifyDependencies(cardRef, verifyDependencies(steps)(card))
+    : DependencySeed.Missing();
+});
+
 /**
  * Runs one delivery after the checks that keep it from replaying or running a stale card. A
  * delivery again after one that was cut off before it left a run of its agent does not run the
  * agent: the card climbs its ladder (`CardAttempts.startDelivery`).
  */
 const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
+  const start = yield* readDeliveryStart(payload);
+  return yield* DeliveryStart.$match(start, {
+    Ended: ({ outcome }) => Effect.succeed(outcome),
+    CardMayRun: ({ goal }) => deliverCard(payload, goal),
+  });
+});
+
+const deliverCard = Effect.fnUntraced(function* (payload: CardRunPayload, goal: KanbanGoal) {
   const attempts = yield* CardAttempts;
-  const workflows = yield* Workflows;
   const worktrees = yield* CardWorktrees;
   const agent = yield* CardAgent;
   const runs = yield* CardRuns;
   const janitor = yield* CardWorkspaceJanitor;
   const key = payload satisfies CardAttemptKey;
-
-  // A new Goal instance took over the session: an earlier instance's card never runs.
-  if ((yield* workflows.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId)
-    return CardAttemptOutcome.cases.Superseded.make({});
-  const goal = yield* attempts.goal(payload.goalInstanceId);
-  const state = yield* workflows.get(payload.sessionId);
-  const card = state.plan?.steps.find((step) => step.id === payload.cardId);
-  // A paused Goal starts no card's agent; its card is assigned again once the Goal resumes.
-  if (
-    Option.isNone(goal) ||
-    !goal.value.active ||
-    card?.status !== "in_progress" ||
-    state.goal?.status === "paused"
-  )
-    return CardAttemptOutcome.cases.Stopped.make({ cardStatus: card?.status ?? null });
   const delivery = yield* attempts.startDelivery(key);
   const continuation = yield* attempts.hasRuns(payload.goalInstanceId, payload.cardId);
   const { generation } = yield* attempts.ladder(payload.goalInstanceId, payload.cardId);
@@ -208,48 +271,38 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
     }),
   );
   const cardRef = {
-    projectRoot: goal.value.projectRoot,
+    projectRoot: goal.projectRoot,
     goalInstanceId: payload.goalInstanceId,
     cardId: payload.cardId,
   };
-  const workspace = cardWorkspace(worktrees, goal.value.mode);
-  const verifyDeps =
-    goal.value.mode === "worktree" ? verifyDependencies(state.plan?.steps ?? [])(card) : [];
+  const workspace = cardWorkspace(worktrees, goal.mode);
 
-  const run = Effect.scoped(
+  /**
+   * The board as it is once the worktree is leased, with the dependencies' work brought in. The
+   * lease can take minutes to install: meanwhile the card may have been stopped, or a dependency
+   * finished or gone back to work. A dependency that joined the Goal branch after the board was
+   * read has no card branch any more, so a missing one has the board read again.
+   */
+  const readied = Effect.gen(function* () {
+    const start = yield* readDeliveryStart(payload);
+    return yield* DeliveryStart.$match(start, {
+      Ended: (ended) => Effect.succeed({ start: ended, seed: DependencySeed.Seeded() }),
+      CardMayRun: (found) =>
+        Effect.map(bringDependencies(workspace, cardRef, found, continuation), (seed) => ({
+          start: found,
+          seed,
+        })),
+    });
+  }).pipe(Effect.repeat({ until: ({ seed }) => !DependencySeed.$is("Missing")(seed), times: 2 }));
+
+  const runAgent = (card: PlanStep, worktree: CardWorktree) =>
     Effect.gen(function* () {
-      const worktree = yield* workspace.lease(cardRef);
-      if (verifyDeps.length > 0) {
-        const seeded = yield* workspace.seedVerifyDependencies(cardRef, verifyDeps);
-        if (!seeded) {
-          yield* workflows
-            .transitionCard(
-              payload.sessionId,
-              {
-                cardId: card.id,
-                from: "in_progress",
-                to: "ready",
-                detail: `card ${card.id} waits for conflicting verify dependencies`,
-              },
-              BoardAuthor.cases.Orchestrator.make({ runId: boardRunId(payload.goalInstanceId) }),
-            )
-            .pipe(Effect.catchTag("BoardEditRefused", () => Effect.void));
-          return CardAttemptOutcome.cases.Stopped.make({ cardStatus: "backlog" });
-        }
-      } else {
-        yield* Effect.when(
-          workspace
-            .catchUpWithGoal(cardRef)
-            .pipe(Effect.catch(logFailure("Card worktree did not catch up with Goal"))),
-          Effect.succeed(continuation),
-        );
-      }
       const fiber = yield* FiberMap.run(
         runs.running,
         `${payload.goalInstanceId}:${payload.cardId}`,
         agent.run({
           sessionId: payload.sessionId,
-          projectId: goal.value.projectId,
+          projectId: goal.projectId,
           goalInstanceId: payload.goalInstanceId,
           card,
           attemptNo: payload.attemptNo,
@@ -258,7 +311,7 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
           previousRun,
           notes: payload.notes,
           generation,
-          register: (run) => attempts.registerRun(key, generation, run),
+          register: (run) => attempts.registerRun(key, generation, run, payload.notes),
         }),
       );
       // The agent lives in the service's FiberMap; this delivery ending early stops it too.
@@ -292,6 +345,19 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
                 }),
             ),
         }),
+      });
+    });
+
+  const run = Effect.scoped(
+    Effect.gen(function* () {
+      const worktree = yield* workspace.lease(cardRef);
+      const { start, seed } = yield* readied;
+      return yield* DeliveryStart.$match(start, {
+        Ended: ({ outcome }) => Effect.succeed(outcome),
+        CardMayRun: ({ card }) =>
+          DependencySeed.$is("Seeded")(seed)
+            ? runAgent(card, worktree)
+            : Effect.succeed(CardAttemptOutcome.cases.DependenciesUnmet.make({})),
       });
     }),
   );

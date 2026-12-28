@@ -24,8 +24,10 @@ const headBytes = 2 * 1024;
 const tailBytes = 14 * 1024;
 /** Grace period between SIGTERM and SIGKILL when stopping a command. */
 const killGraceMs = 3_000;
-/** Final wait for the output pipes after the process group stopped, before detached pipes are abandoned. */
+/** Final wait for the output pipes after the process group ended, before detached pipes are abandoned. */
 const closeGraceMs = 100;
+/** How often an exited shell's process group is looked at while something keeps the output open. */
+const groupPollMs = 100;
 /**
  * When a running command's output is told, if there is more of it: four times a second for the first
  * minute, as t3code shows it live, then once a second, since each telling is written to the run's log.
@@ -201,6 +203,22 @@ export class CommandStartFailed extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("CommandStartFailed", { reason: SpawnFailed, cause: Schema.Defect() }) {}
 
+/**
+ * Ends once nothing the command started is left in its process group: a background job (`build &`)
+ * outlives the shell in it, while a build server that detached has a group of its own. Windows has
+ * no such groups to look at, so there it never ends.
+ */
+const processGroupEnded = (pid: number) =>
+  process.platform === "win32"
+    ? Effect.never
+    : Effect.try({ try: () => process.kill(-pid, 0), catch: () => "gone" as const }).pipe(
+        Effect.orElseSucceed(() => false),
+        Effect.repeat({
+          while: (running) => running,
+          schedule: Schedule.spaced(Duration.millis(groupPollMs)),
+        }),
+      );
+
 /** How a running command ended: the process exited and its pipes closed, or it was stopped. */
 type CommandOutcome = Data.TaggedEnum<{
   Finished: { readonly status: ChildProcessSpawner.ExitStatus };
@@ -308,9 +326,13 @@ export const runCommand = (options: CommandOptions) =>
       );
 
       const outcome = yield* Effect.raceAll([
-        // Done once the process exited; a detached descendant that kept the pipes gets `closeGraceMs`.
+        // Done once the process exited and every pipe it shared closed. Background jobs of the shell
+        // print until they end; a detached descendant that kept the pipes gets `closeGraceMs`.
         Effect.tap(handle.exitStatus, () =>
-          drained.pipe(Effect.timeoutOption(Duration.millis(closeGraceMs))),
+          Effect.raceFirst(
+            drained,
+            Effect.andThen(processGroupEnded(handle.pid), Effect.sleep(closeGraceMs)),
+          ),
         ).pipe(Effect.map((status) => CommandOutcome.Finished({ status }))),
         Effect.sleep(Duration.seconds(options.timeoutSeconds)).pipe(
           Effect.as(CommandOutcome.Stopped({ reason: "timed_out" })),

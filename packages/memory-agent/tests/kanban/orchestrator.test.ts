@@ -1121,7 +1121,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "settles users' change requests to a running card: rejected, applied, reassigned",
+    "resolves users' change requests to a running card: rejected, applied, reassigned",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -1794,7 +1794,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "transplants a speculative dependent onto its predecessor's fixed Goal commit without resurrecting dropped files",
+    "transplants a dependent that started early onto its predecessor's fixed Goal commit without resurrecting dropped files",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
