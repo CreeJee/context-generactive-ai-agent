@@ -306,7 +306,6 @@ testAgent({
       expect(yield* status).toEqual({
         usedTokens: null,
         cachedTokens: null,
-        cacheRatio: null,
         compactionStage: null,
         windowTokens: 200_000,
         windowKnown: false,
@@ -320,14 +319,12 @@ testAgent({
       expect(yield* status).toMatchObject({
         usedTokens: 120,
         cachedTokens: 30,
-        cacheRatio: 0.25,
         compactionStage: "none",
       });
       yield* events("run-2");
       expect(yield* status).toMatchObject({
         usedTokens: 120,
         cachedTokens: 0,
-        cacheRatio: 0,
         compactionStage: "none",
       });
     }),

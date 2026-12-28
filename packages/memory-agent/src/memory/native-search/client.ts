@@ -149,7 +149,7 @@ export interface OwnerTransport {
   readonly terminate: Effect.Effect<void>;
 }
 
-export type OwnerWorker = { readonly setup: WorkerSetup; readonly workerFile: string | URL };
+export type OwnerWorker = { readonly setup: WorkerSetup; readonly workerFile: string };
 export type OwnerConnect = (
   worker: OwnerWorker,
 ) => Effect.Effect<OwnerTransport, NativeOwnerFailed, Scope.Scope>;
@@ -225,7 +225,7 @@ const fatal = (error: NativeOwnerFailed) =>
  */
 export const makeNativeOwner = Effect.fn("NativeOwner.make")(function* (
   setup: OwnerSetup,
-  workerFile: string | URL,
+  workerFile: string,
   connect: OwnerConnect = rpcTransport,
 ) {
   const validated = yield* Schema.decodeEffect(OwnerSetup)(setup).pipe(
@@ -643,7 +643,7 @@ export class NativeOwner extends Context.Service<
   NativeOwner,
   Effect.Success<ReturnType<typeof makeNativeOwner>>
 >()("memory-agent/memory/native-search/client/NativeOwner") {
-  static layer(setup: OwnerSetup, workerFile: string | URL) {
+  static layer(setup: OwnerSetup, workerFile: string) {
     return Layer.effect(NativeOwner, makeNativeOwner(setup, workerFile)).pipe(
       Layer.provide(NodeCrypto.layer),
     );

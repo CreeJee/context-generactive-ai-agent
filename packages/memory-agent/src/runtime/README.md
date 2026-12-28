@@ -29,7 +29,7 @@
 - `runProcess` / `CommandOptions` — 프로세스 실행 함수와 그 옵션
 - `nulSeparated` — `git … -z`처럼 NUL로 끝나는 목록을 나눈다. git은 `-z`가 없으면 한글 파일 이름을 따옴표와 숫자로 바꿔 쓴다
 - `nodePlatformLayer` / `nodePlatform` / `NodePlatform` / `initializeNodeSqlite(addonPath)` — Node 플랫폼 Layer와 node sqlite addon 초기화. 그래프 시그니처만 확인함
-- `sha256` (synchronous-crypto) / `posix`·`win32`·`path` (synchronous-path) — 동기 sha256, 동기 path 모듈. 그래프 시그니처만 확인함
+- `sha256`·`sha256OfBytes` (synchronous-crypto) / `posix`·`win32`·`path` (synchronous-path) — 글과 바이트의 동기 sha256, 동기 path 모듈
 - 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다. `runFailureText`와 `externalAgentFailureText`는 앱 화면이 문자열로 쓰므로 모듈을 읽을 때 푼 표임
 - 하위 디렉터리 없음
 

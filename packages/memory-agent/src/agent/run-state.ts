@@ -41,7 +41,8 @@ export type CancelResult = typeof CancelResult.Type;
 /**
  * Answer to `/compact`: how many earlier tool outputs the model is no longer sent in full, how
  * many more user statements now go, with what answered them, as their summary, and the
- * conversation's estimated tokens before and after. `summaryFailed` when they could not be summarized; the tool output is cleared anyway.
+ * conversation's estimated tokens before and after. `summaryFailed` when they could not be
+ * summarized; the tool output is cleared anyway.
  */
 export const CompactResult = Schema.Struct({
   cleared: Schema.Finite,
@@ -73,8 +74,6 @@ export const ContextView = Schema.Struct({
   usedTokens: Schema.NullOr(Schema.Finite),
   /** Prompt tokens served from the provider cache. Null when the provider did not report it. */
   cachedTokens: Schema.NullOr(Schema.Finite),
-  /** `cachedTokens / usedTokens`. Null when either value was unavailable or input was empty. */
-  cacheRatio: Schema.NullOr(Schema.Finite),
   /** The strongest compaction operation applied to the latest model request. */
   compactionStage: Schema.NullOr(CompactionStage),
   /** Model-advertised input window, or a fallback used only for compaction. */
@@ -103,11 +102,6 @@ export const SessionRunState = Schema.Struct({
       ),
     }),
   ),
-  /**
-   * The last run was cut off by this server start, and the server goes on with the conversation's
-   * request in a new run by itself.
-   */
-  continuing: Schema.optionalKey(Schema.Boolean),
   context: ContextView,
   /** Durable Goal/Plan phase and artifacts for this conversation. */
   workflow: WorkflowState,

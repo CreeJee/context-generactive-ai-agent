@@ -1769,6 +1769,28 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("/compact says when the earlier conversation could not be summarized", () =>
+    Effect.gen(function* () {
+      const unsummarized =
+        (fetcher: typeof fetch): typeof fetch =>
+        (input, init) =>
+          new Request(input, init).url.endsWith("/compact")
+            ? Promise.resolve(
+                Response.json({
+                  cleared: 1,
+                  summarizedStatements: 0,
+                  summaryFailed: true,
+                  tokensBefore: 900,
+                  tokensAfter: 700,
+                }),
+              )
+            : fetcher(input, init);
+      const { newSession, prompt, text } = yield* editor("allow", false, unsummarized);
+      yield* prompt(yield* newSession, "/compact");
+      expect(text()).toContain("앞선 대화를 요약하지 못해 도구 출력만 줄였습니다: 900 → 700 토큰.");
+    }),
+  );
+
   it.effect("/image asks the editor before the paid run and replies with the stored image", () =>
     Effect.gen(function* () {
       const posted: string[] = [];

@@ -105,6 +105,9 @@ export type CompactionMessage =
       readonly toolCalls?: Array<ConversationToolCall>;
     };
 
+/** A message as a request sends it: the conversation's own, or one sent in place of others. */
+type RequestMessage = StoredMessage | CompactionMessage;
+
 export const CompactionReason = Schema.TaggedUnion({
   MetadataFailed: {},
   RetrievalFailed: {},
@@ -361,7 +364,7 @@ export interface CompactionSources {
    */
   readonly toolResultIds: (
     toolCallIds: readonly string[],
-  ) => Effect.Effect<HashMap.HashMap<string, string>, NodeStoreFailed | { readonly _tag: string }>;
+  ) => Effect.Effect<HashMap.HashMap<string, string>, NodeStoreFailed>;
   /** The recorded text of each of these nodes that exists. */
   readonly nodeTexts: (
     ids: readonly string[],
@@ -726,10 +729,7 @@ const clearable = (
   );
 
 /** `message` given way as `clearing` says. */
-const cleared = <M extends ConversationMessage | CompactionMessage>(
-  message: M,
-  clearing: Clearing,
-): M => ({
+const cleared = <M extends ConversationMessage>(message: M, clearing: Clearing): M => ({
   ...message,
   ...Clearing.$match(clearing, {
     Output: ({ pointer }) => ({ content: pointer }),
@@ -1717,7 +1717,7 @@ const keptOfRefused = 0.75;
 export interface SentRequest {
   /** The stored conversation, or the one a model handoff put in its place. */
   readonly from: ReadonlyArray<StoredMessage>;
-  readonly messages: ReadonlyArray<StoredMessage | CompactionMessage>;
+  readonly messages: ReadonlyArray<RequestMessage>;
   readonly stage: CompactionStage;
   /** How far `/compact` had compacted the conversation. */
   readonly manual: ManualCompaction;
@@ -1857,11 +1857,11 @@ const withRunStartLeads = (
       runStart: EffectArray.findLastIndex(added, startsRun),
     }),
     {
-      onNone: () => Effect.succeed<ReadonlyArray<StoredMessage | CompactionMessage>>(added),
+      onNone: () => Effect.succeed<ReadonlyArray<RequestMessage>>(added),
       onSome: ({ retrieve, runStart }) =>
         Effect.map(
           retrieve([...previous.messages, ...added]),
-          (appendix): ReadonlyArray<StoredMessage | CompactionMessage> =>
+          (appendix): ReadonlyArray<RequestMessage> =>
             appendix === null || previous.messages.some((message) => sameMessage(appendix, message))
               ? added
               : [...added.slice(0, runStart), appendix, ...added.slice(runStart)],
@@ -1878,9 +1878,9 @@ const withRunStartLeads = (
  */
 const withMemo = (
   sources: CompactionSources,
-  sent: ReadonlyArray<StoredMessage | CompactionMessage>,
-  added: ReadonlyArray<StoredMessage | CompactionMessage>,
-): Effect.Effect<ReadonlyArray<StoredMessage | CompactionMessage>, CompactionFailed> => {
+  sent: ReadonlyArray<RequestMessage>,
+  added: ReadonlyArray<RequestMessage>,
+): Effect.Effect<ReadonlyArray<RequestMessage>, CompactionFailed> => {
   const messages = [...sent, ...added];
   return Option.match(Option.fromNullishOr(sources.memoNote), {
     onNone: () => Effect.succeed(messages),
@@ -1936,7 +1936,7 @@ const appendedTo = Effect.fnUntraced(function* (
 
 /** What one model request sends, what it was made from, and the request to append to next. */
 export interface NextRequest {
-  readonly messages: ReadonlyArray<StoredMessage | CompactionMessage>;
+  readonly messages: ReadonlyArray<RequestMessage>;
   readonly stage: CompactionStage;
   readonly basis: RequestBasis;
   readonly sent: SentRequest;

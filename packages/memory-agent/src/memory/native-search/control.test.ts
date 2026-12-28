@@ -1,4 +1,4 @@
-import { gatedTransport } from "../../../tests/support/native-owner.ts";
+import { gatedTransport, workerFile } from "../../../tests/support/native-owner.ts";
 import { withTestPlatform } from "../../../tests/support/platform.ts";
 import { Deferred, Effect, Fiber, FileSystem } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -82,7 +82,7 @@ it("closes native controls on rejected input, queued/active interruption, worker
               bits: 4,
               cacheDirectory: directory,
             },
-            new URL("./worker.ts", import.meta.url),
+            workerFile,
             // Gate transport, not native CPU. Lifetime/cleanup assertion only.
             gatedTransport((command, transport) =>
               OwnerCommand.guards["vector-search-controlled"](command) &&

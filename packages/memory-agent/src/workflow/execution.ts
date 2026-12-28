@@ -284,18 +284,6 @@ const make = Effect.gen(function* () {
         ),
     ),
 
-    block: Effect.fn("WorkflowExecution.block")(
-      (sessionId: string, runId: string, blocker: WorkflowBlocker) =>
-        writing(
-          Effect.gen(function* () {
-            const current = yield* read(sessionId);
-            if (!isRunning(current) || current.runId !== runId)
-              return { error: "execution_not_running" as const };
-            return yield* save(sessionId, cases.blocked.make({ runId, ...blocker }));
-          }),
-        ),
-    ),
-
     /**
      * A Plan the user just approved whose board did not take it: the session shows why until the
      * user acts, whatever ran before. `runId` is the session's last run.

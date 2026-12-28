@@ -167,16 +167,19 @@ const arm = Effect.fn("eval.arm")(function* (variant: "baseline-guidance" | "opt
     ProviderRegistry,
     Effect.gen(function* () {
       const upstream = yield* ProviderRegistry;
-      const { subscriptionDependencies: _nativeDependencies, ...fallback } = upstream;
       const config = yield* GlobalConfig;
       const openai = yield* createSubscriptionProvider({
         protocol: providerProtocols.openai,
         config,
         client: { ...client, startLogin: client.startLogin() },
       });
-      const openaiRuntime = createSubscriptionRuntime("openai", client, openai.contextWindow);
+      const openaiRuntime = createSubscriptionRuntime({
+        provider: "openai",
+        client: Effect.succeed(client),
+        catalogWindow: openai.contextWindow,
+      });
       return {
-        ...fallback,
+        ...upstream,
         get: (provider: ProviderId) =>
           provider === "openai" ? Effect.succeed(openai) : upstream.get(provider),
         configurationOf: (chosen: CatalogTarget) =>

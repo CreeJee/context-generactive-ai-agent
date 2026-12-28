@@ -124,9 +124,8 @@ export const OwnerReply = Schema.TaggedUnion({
     ids,
     scores: Schema.Array(Schema.Finite),
     size: Schema.Int,
-    /** Monotonic worker window around the synchronous native call, no user data. */
+    /** The worker thread's CPU time in the synchronous native call. */
     workerCpuUs: Schema.optional(Schema.Finite),
-    nativeWindow: Schema.optional(Schema.Struct({ startNs: Schema.String, endNs: Schema.String })),
   },
   "controlled-result": {
     ...correlation,

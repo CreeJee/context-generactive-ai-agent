@@ -56,15 +56,7 @@ import { StorageRoot } from "../config/storage-root.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import type { GeneratedImageAsset } from "../providers/image-generation.ts";
 import { compatibleToolCalling } from "../providers/openai-compatible-config.ts";
-import {
-  AuthConnectionState,
-  ProviderConnection,
-  providerConnection,
-  ProviderId,
-  type ModelSelection,
-} from "../providers/contracts.ts";
-import { createSubscriptionRuntimeImplementation } from "../providers/subscription-runtime.ts";
-import { ProviderRegistry } from "../providers/registry.ts";
+import { AuthConnectionState, ProviderId, type ModelSelection } from "../providers/contracts.ts";
 import { everyCallMcpTools, McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
 import { Indexer } from "../memory/embedding/indexer.ts";
 import { BoardActivity } from "../memory/board-activity.ts";
@@ -459,26 +451,10 @@ const cancelledByUser = (controller: AbortController) =>
     ),
   );
 
-/** Native implementation seam; central services are acquired anew for each construction. */
-const makeAgentChatImplementation = Effect.fnUntraced(function* () {
+/** The chat endpoint behind `POST /api/chat`: memory, tools and the model together. */
+const make = Effect.gen(function* () {
   const active = yield* ActiveProvider;
-  const registry = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
-  // Retain native code only, never a first-run account, capability or runtime.
-  const nativeImplementations = {
-    openai: createSubscriptionRuntimeImplementation("openai"),
-    anthropic: createSubscriptionRuntimeImplementation("anthropic"),
-  };
   const workflowRuleContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
-  const runtimeForAdapter = (selection: ModelSelection) =>
-    ProviderConnection.match(providerConnection(selection.provider), {
-      "compatible-endpoint": () => active.runtime(selection),
-      subscription: ({ accountProvider }) =>
-        isTruthy(registry?.subscriptionDependencies)
-          ? Effect.map(registry.subscriptionDependencies(accountProvider), (dependencies) =>
-              nativeImplementations[accountProvider].bind(dependencies),
-            )
-          : active.runtime(selection),
-    });
   const usageLedger = yield* ApiUsage;
   const events = yield* AppEvents;
   const config = yield* GlobalConfig;
@@ -1906,8 +1882,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           return ChatStart.Following({ log, after: "-1" });
         }
         if (!isTruthy(selection)) return refused({ error: "model_selection_required" });
-        // Every Goal runs on today's code, whichever code ran it before.
-        const runtime = yield* runtimeForAdapter(selection);
+        const runtime = yield* active.runtime(selection);
         // The model the conversation's last main answer came from, which a handoff starts from.
         const previousModel = Option.getOrUndefined(
           yield* previousMainModel(sessionId).pipe(
@@ -2606,7 +2581,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const state: SessionRunState = {
           running: isTruthy(live) ? { runId: live.runId } : null,
           lastRun: last && { runId: last.runId, status: last.status, error: last.error ?? null },
-          continuing: yield* continuesFrom(sessionId, last),
           context: contextView({
             usedTokens: usage?.inputTokens ?? null,
             windowTokens: window.tokens,
@@ -3459,9 +3433,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   );
   return api;
 });
-
-/** The chat endpoint behind `POST /api/chat`: memory, tools and the ChatGPT model together. */
-const make = makeAgentChatImplementation();
 
 export class AgentChat extends Context.Service<AgentChat, Effect.Success<typeof make>>()(
   "memory-agent/agent/chat/AgentChat",

@@ -2137,10 +2137,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       chat: () =>
         change(SessionChange.cases.Move.make({ move: "chat" }), msg`Chat 모드로 돌아왔습니다.`),
       compact: () =>
-        Effect.map(api.compact(sessionId), ({ tokensBefore, tokensAfter }) =>
+        Effect.map(api.compact(sessionId), ({ tokensBefore, tokensAfter, summaryFailed }) =>
           said(
             i18n._(
-              msg`모델이 읽는 대화를 줄였습니다: ${{ tokensBefore }} → ${{ tokensAfter }} 토큰.`,
+              summaryFailed
+                ? msg`앞선 대화를 요약하지 못해 도구 출력만 줄였습니다: ${{ tokensBefore }} → ${{ tokensAfter }} 토큰.`
+                : msg`모델이 읽는 대화를 줄였습니다: ${{ tokensBefore }} → ${{ tokensAfter }} 토큰.`,
             ),
           ),
         ),

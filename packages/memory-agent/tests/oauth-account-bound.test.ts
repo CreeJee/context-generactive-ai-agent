@@ -355,7 +355,7 @@ describe("account-bound subscription provider", () => {
               });
             }),
         });
-        const runtime = createSubscriptionRuntime("openai", bound.forRun);
+        const runtime = createSubscriptionRuntime({ provider: "openai", client: bound.forRun });
         const selection = {
           provider: "openai",
           model: "gpt-test",

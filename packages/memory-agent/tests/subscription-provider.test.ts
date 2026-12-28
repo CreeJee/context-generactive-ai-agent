@@ -314,7 +314,11 @@ describe("subscription provider product services", () => {
           config: settingsStore(),
           client: fake.client,
         });
-        const runtime = createSubscriptionRuntime("openai", fake.client, provider.contextWindow);
+        const runtime = createSubscriptionRuntime({
+          provider: "openai",
+          client: Effect.succeed(fake.client),
+          catalogWindow: provider.contextWindow,
+        });
         expect(runtime.contextWindowKnown?.("gpt-6-sol")).toBe(false);
         expect(runtime.contextWindow("gpt-6-sol")).toBe(258_400);
         yield* provider.models.list;

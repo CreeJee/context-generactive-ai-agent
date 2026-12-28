@@ -1,10 +1,15 @@
 import { ph } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { Effect, Fiber } from "effect";
-import type { ReportBundle, ReportDeliveryStatus } from "memory-agent/definitions";
+import type { ReportBundle } from "memory-agent/definitions";
 import { useEffect, useRef, useState } from "react";
 import { readDeliveryStatus, sendReport, setDefectReports } from "./report-client";
-import { DeliveryOutcome, deliveryFailure, deliveryOutcomeText } from "./report-delivery-model";
+import {
+  DeliveryOutcome,
+  deliveryFailure,
+  deliveryOutcomeText,
+  WebhookSettings,
+} from "./report-delivery-model";
 
 /**
  * Explicit, reviewed send to the developer's webhook: the draft as the message, the evidence bundle
@@ -17,7 +22,7 @@ export function ReportDelivery({
   text: string;
   evidence: ReportBundle | null;
 }) {
-  const [config, setConfig] = useState<ReportDeliveryStatus | "unavailable" | null>(null);
+  const [webhook, setWebhook] = useState<WebhookSettings>(WebhookSettings.loading());
   const [outcome, setOutcome] = useState<DeliveryOutcome>(DeliveryOutcome.idle());
   const [defectReportsSaving, setDefectReportsSaving] = useState(false);
   const [defectReportsFailed, setDefectReportsFailed] = useState(false);
@@ -36,7 +41,10 @@ export function ReportDelivery({
     if (active.settings !== null) Effect.runFork(Fiber.interrupt(active.settings));
     active.settings = Effect.runFork(
       readDeliveryStatus.pipe(
-        Effect.match({ onSuccess: setConfig, onFailure: () => setConfig("unavailable") }),
+        Effect.match({
+          onSuccess: (status) => setWebhook(WebhookSettings.loaded({ status })),
+          onFailure: () => setWebhook(WebhookSettings.unavailable()),
+        }),
       ),
     );
     return () => {
@@ -68,26 +76,30 @@ export function ReportDelivery({
     run(
       "settings",
       setDefectReports(enabled).pipe(
-        Effect.match({ onSuccess: setConfig, onFailure: () => setDefectReportsFailed(true) }),
+        Effect.match({
+          onSuccess: (status) => setWebhook(WebhookSettings.loaded({ status })),
+          onFailure: () => setDefectReportsFailed(true),
+        }),
         Effect.ensuring(Effect.sync(() => setDefectReportsSaving(false))),
       ),
     );
   };
 
   const message = deliveryOutcomeText(outcome);
+  const config = WebhookSettings.$is("loaded")(webhook) ? webhook.status : null;
   return (
     <div className="space-y-2 text-sm">
-      {config === null && (
+      {WebhookSettings.$is("loading")(webhook) && (
         <p className="text-muted-foreground">
           <Trans>웹훅 설정을 확인하는 중입니다.</Trans>
         </p>
       )}
-      {config === "unavailable" && (
+      {WebhookSettings.$is("unavailable")(webhook) && (
         <p>
           <Trans>웹훅 설정을 확인하지 못했습니다. 복사·저장으로 직접 게시해 주십시오.</Trans>
         </p>
       )}
-      {config !== null && config !== "unavailable" && !config.configured && (
+      {config !== null && !config.configured && (
         <p>
           <Trans>
             이 서버에는 개발자 Discord 웹훅이 설정되지 않았습니다. 복사·저장으로 직접 게시해
@@ -95,7 +107,7 @@ export function ReportDelivery({
           </Trans>
         </p>
       )}
-      {config !== null && config !== "unavailable" && config.configured && (
+      {config !== null && config.configured && (
         <div className="space-y-2">
           <p className="text-muted-foreground">
             {evidence !== null ? (

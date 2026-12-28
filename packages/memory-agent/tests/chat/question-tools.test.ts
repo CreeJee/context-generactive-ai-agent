@@ -15,7 +15,6 @@ import {
   readGoalQuestions,
   recordAssumption,
   recordCardAssumption,
-  type MarkReconciled,
 } from "../../src/workflow/question-tools.ts";
 
 const migrated = Effect.acquireRelease(
@@ -41,7 +40,7 @@ const seed = sqlExec(
 const tools = (finished = false) =>
   questionToolHandlers({
     session: Effect.succeed({ projectId: "project", goalInstanceId: "g1", finished }),
-    markReconciled: Option.none<MarkReconciled<never>>(),
+    markReconciled: Option.none(),
   });
 
 const question = (over: Record<string, string> = {}) => ({

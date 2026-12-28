@@ -45,57 +45,6 @@ export const ProjectBoard = Schema.Struct({
 export type ProjectBoard = typeof ProjectBoard.Type;
 
 /**
- * Completion evidence a chat run once recorded by mapping outcomes to cards' acceptance criteria.
- * Nothing writes it since the board alone judges outcomes; stored Goals still carry it, so it decodes.
- */
-export const CriterionMapping = Schema.Struct({
-  outcomeIndex: Schema.Int,
-  outcomeText: Schema.String,
-  stepId: Schema.String,
-  acceptanceIndex: Schema.Int,
-  acceptanceText: Schema.String,
-  runId: Schema.String,
-  evidenceNodeIds: Schema.Array(Schema.String),
-});
-const RunProvenance = Schema.Struct({
-  runId: Schema.String,
-  workflowRevisionId: Schema.Int,
-  dispatchGeneration: Schema.NullOr(Schema.String),
-  // Additive for 0.0.13 snapshots; source-bound runs always populate it.
-  durableExecutionId: Schema.optionalKey(Schema.String),
-});
-export const CompletionSnapshot = Schema.Struct({
-  sessionId: Schema.String,
-  projectId: Schema.String,
-  goalInstanceId: Schema.String,
-  goalVersion: Schema.Int,
-  planVersion: Schema.Int,
-  recorderRunId: Schema.String,
-  recorderRevisionId: Schema.Int,
-  sourceGeneration: Schema.NullOr(Schema.String),
-  manifestHash: Schema.NullOr(Schema.String),
-  nativeRegistration: Schema.NullOr(
-    Schema.Struct({
-      artifactHash: Schema.String,
-      sourceHash: Schema.String,
-      contractVersion: Schema.String,
-    }),
-  ),
-  mappings: Schema.Array(CriterionMapping),
-  runs: Schema.Array(RunProvenance),
-});
-export type CompletionSnapshot = typeof CompletionSnapshot.Type;
-export type CriterionMapping = typeof CriterionMapping.Type;
-
-/** A chat run's completion proposal, kept like `CriterionMapping` only so stored Goals decode. */
-export const CompletionRequest = Schema.Struct({
-  recorderRunId: Schema.String,
-  goalVersion: Schema.Int,
-  planVersion: Schema.Int,
-  mappings: Schema.Array(CriterionMapping),
-});
-
-/**
  * Where the session's workflow is: plain chat, planning a Goal and its Plan, running the Plan on
  * its board, or completed (decisions.md "outcome 장부와 이어 쓰는 Plan, Plan 모드는 카드를 사용자가
  * 승인하는 Goal이다").
@@ -202,8 +151,6 @@ const StoredOutcomes = Schema.Array(Schema.Union([Schema.String, GoalOutcome])).
 );
 
 const goalFields = {
-  completion: Schema.optionalKey(CompletionSnapshot),
-  completionRequest: Schema.optionalKey(CompletionRequest),
   version: Schema.Int,
   statement: Schema.String,
   outcomes: StoredOutcomes,

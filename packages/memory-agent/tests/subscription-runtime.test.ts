@@ -1,4 +1,8 @@
-import type { AgentModelRuntime, ModelSelection } from "../src/providers/contracts.ts";
+import {
+  ModelUnavailable,
+  type AgentModelRuntime,
+  type ModelSelection,
+} from "../src/providers/contracts.ts";
 import { Clock, Context, Effect, Exit, FileSystem, Layer, Scope } from "effect";
 import { SqlClient } from "effect/sql";
 import { it } from "@effect/vitest";
@@ -9,8 +13,7 @@ import { Database } from "../src/db/database.ts";
 import { OAuthProfiles } from "../src/oauth/accounts.ts";
 import { OAuthKeychain } from "../src/oauth/validation-harness.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
-import { AccountSubscriptionProviderRegistry } from "../src/providers/subscriptions.ts";
-import { createSubscriptionRuntimeImplementation } from "../src/providers/subscription-runtime.ts";
+import { SubscriptionProviderRegistry } from "../src/providers/subscriptions.ts";
 import { withOAuthTestPlatform, withTestPlatform } from "./support/platform.ts";
 
 const selection = { provider: "openai", model: "gpt-5", reasoningEffort: "low" } as const;
@@ -97,7 +100,7 @@ const accountRegistry = Effect.gen(function* () {
           VALUES (${accounts.first}, 'openai', 'first', 1, 0),
             (${accounts.second}, 'openai', 'second', 0, 1)`;
   const services = yield* Layer.build(
-    AccountSubscriptionProviderRegistry.pipe(
+    SubscriptionProviderRegistry.pipe(
       Layer.provideMerge(OAuthProfiles.layer),
       Layer.provide(Layer.succeedContext(database)),
       Layer.provide(GlobalConfig.layer.pipe(Layer.provide(StorageRoot.layer(storage)))),
@@ -112,47 +115,46 @@ const accountRegistry = Effect.gen(function* () {
   };
 });
 
-it.live(
-  "native registry exports fresh account dependencies without selecting until a run's model is made",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { registry, profiles, requests, opened } = yield* accountRegistry;
-        const dependencies = yield* registry.subscriptionDependencies!("openai");
-        expect(opened).toEqual([]);
-        const provider = yield* registry.get("openai");
-        const implementation = createSubscriptionRuntimeImplementation("openai");
-        yield* provider.models.list;
-        const oldRuntime = implementation.bind(dependencies);
-        expect(oldRuntime.contextWindow("gpt-5")).toBe(111);
-        const first = yield* pinned(oldRuntime, "run-0");
-        yield* profiles.select("openai", accounts.second);
-        expect(oldRuntime.contextWindowKnown?.("gpt-5")).toBe(false);
-        yield* provider.models.list;
-        const fresh = implementation.bind(yield* registry.subscriptionDependencies!("openai"));
-        expect(fresh.contextWindow("gpt-5")).toBe(222);
-        const second = yield* pinned(fresh, "run-1");
-        const legacy = yield* pinned(yield* registry.runtime(selection), "run-2");
-        requests.length = 0;
-        yield* Effect.forEach(
-          [first, second, legacy],
-          ({ model }) =>
-            Effect.map(model.generateText({ prompt: "hello" }), (reply) =>
-              expect(reply.text).toBe("reply"),
-            ),
-          { discard: true, concurrency: 1 },
-        );
-        expect(requests).toEqual(["Bearer first", "Bearer second", "Bearer second"]);
-        expect(yield* profiles.inUse("openai", accounts.first)).toBe(true);
-        expect(yield* profiles.inUse("openai", accounts.second)).toBe(true);
-        yield* first.release;
-        yield* second.release;
-        expect(yield* profiles.inUse("openai", accounts.first)).toBe(false);
-        expect(yield* profiles.inUse("openai", accounts.second)).toBe(true);
-        yield* legacy.release;
-        expect(yield* profiles.inUse("openai", accounts.second)).toBe(false);
-      }),
-    ).pipe(withOAuthTestPlatform),
+it.live("a run keeps the account it started on, and a switch reaches only the runs after it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { registry, profiles, requests, opened } = yield* accountRegistry;
+      const runtime = yield* registry.runtime(selection);
+      const anthropic = { ...selection, provider: "anthropic" } as const;
+      expect(yield* Effect.flip(pinned(runtime, "refused", anthropic))).toEqual(
+        ModelUnavailable.make(anthropic),
+      );
+      expect(opened).toEqual([]);
+      const provider = yield* registry.get("openai");
+      yield* provider.models.list;
+      expect(runtime.contextWindow("gpt-5")).toBe(111);
+      const first = yield* pinned(runtime, "run-0");
+      yield* profiles.select("openai", accounts.second);
+      expect(runtime.contextWindowKnown?.("gpt-5")).toBe(false);
+      yield* provider.models.list;
+      expect(runtime.contextWindow("gpt-5")).toBe(222);
+      const second = yield* pinned(runtime, "run-1");
+      const third = yield* pinned(runtime, "run-2");
+      requests.length = 0;
+      yield* Effect.forEach(
+        [first, second, third],
+        ({ model }) =>
+          Effect.map(model.generateText({ prompt: "hello" }), (reply) =>
+            expect(reply.text).toBe("reply"),
+          ),
+        { discard: true, concurrency: 1 },
+      );
+      expect(requests).toEqual(["Bearer first", "Bearer second", "Bearer second"]);
+      expect(yield* profiles.inUse("openai", accounts.first)).toBe(true);
+      expect(yield* profiles.inUse("openai", accounts.second)).toBe(true);
+      yield* first.release;
+      yield* second.release;
+      expect(yield* profiles.inUse("openai", accounts.first)).toBe(false);
+      expect(yield* profiles.inUse("openai", accounts.second)).toBe(true);
+      yield* third.release;
+      expect(yield* profiles.inUse("openai", accounts.second)).toBe(false);
+    }),
+  ).pipe(withOAuthTestPlatform),
 );
 
 it.live(

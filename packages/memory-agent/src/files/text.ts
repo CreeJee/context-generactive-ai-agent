@@ -1,5 +1,5 @@
 import * as Num from "effect/Number";
-import { sha256 } from "../runtime/synchronous-crypto.ts";
+import { sha256OfBytes } from "../runtime/synchronous-crypto.ts";
 import { Hex } from "effect/encoding";
 import { Context, FileSystem } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
@@ -238,7 +238,7 @@ export const readTextFileEffect = Effect.fn("readTextFile")(function* (options: 
 }) {
   const { bytes, mode } = yield* readFileBytesEffect(options);
   const text = yield* decodeTextEffect({ bytes, path: options.path });
-  return { text, sha256: sha256(bytes), bytes: bytes.length, mode };
+  return { text, sha256: sha256OfBytes(bytes), bytes: bytes.length, mode };
 });
 
 /** Creates a new file, failing if anything already exists at that name. Parents are created. */
@@ -264,7 +264,7 @@ export const createTextFileEffect = Effect.fn("createTextFile")(function* (optio
       yield* fileIo(path, "sync", handle.sync);
     }),
   );
-  return { sha256: sha256(bytes), bytes: bytes.length };
+  return { sha256: sha256OfBytes(bytes), bytes: bytes.length };
 });
 
 /**
@@ -312,7 +312,7 @@ export const replaceTextFileEffect = Effect.fn("replaceTextFile")(function* (opt
         Effect.andThen(fileIo(path, "remove", fileSystem.remove(temporary, { force: true }))),
       ),
   );
-  return { sha256: sha256(bytes), bytes: bytes.length };
+  return { sha256: sha256OfBytes(bytes), bytes: bytes.length };
 });
 
 /** Removes a file only when it still has the content the caller read. */

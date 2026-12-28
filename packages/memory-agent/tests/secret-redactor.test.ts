@@ -119,7 +119,7 @@ describe("SecretRedactor", () => {
         const result = yield* Effect.flatMap(
           SecretRedactor,
           (redactor) =>
-            redactor.redactResult({
+            redactor.redactJson({
               command: "env",
               exitCode: 0,
               truncated: false,

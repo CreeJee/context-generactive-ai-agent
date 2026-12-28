@@ -1,5 +1,5 @@
 import { withTestPlatform } from "../../../tests/support/platform.ts";
-import { gatedTransport } from "../../../tests/support/native-owner.ts";
+import { gatedTransport, workerFile } from "../../../tests/support/native-owner.ts";
 import { Deferred, Effect, Fiber, FileSystem, Path } from "effect";
 import { expect, it } from "vite-plus/test";
 import { makeNativeOwner, OwnerInspection } from "./client.ts";
@@ -32,7 +32,7 @@ it("refuses an unmigrated DB before cache writes or native reader initialization
           cacheDirectory,
           databasePath,
         },
-        new URL("./worker.ts", import.meta.url),
+        workerFile,
       ),
     );
     expect(failed.reason).toBe("native-incompatible");
@@ -69,7 +69,7 @@ it(
           lexicalDirectory: paths.join(directory, "lexical"),
           databasePath,
         },
-        new URL("./worker.ts", import.meta.url),
+        workerFile,
       );
       yield* owner.execute(
         OwnerCommand.cases["lexical-reset"].make({
@@ -333,7 +333,7 @@ it("reads beside a write the owner is still doing, from the index the owner wrot
         cacheDirectory: paths.join(directory, "vector"),
         databasePath,
       },
-      new URL("./worker.ts", import.meta.url),
+      workerFile,
       // The owner's save holds its worker until released; the readers pass straight on.
       gatedTransport((command, transport) =>
         OwnerCommand.guards.save(command)

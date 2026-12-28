@@ -12,7 +12,7 @@ import {
   Option,
   Schema,
 } from "effect";
-import { JsonValue, type JsonValue as Json } from "../json.ts";
+import type { JsonValue as Json } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { fallbackLogged } from "../runtime/logged-failures.ts";
 import type { ShownFailure } from "../runtime/shown-failure.ts";
@@ -204,8 +204,6 @@ const isNumber = Schema.is(Schema.Finite);
 const isBoolean = Schema.is(Schema.Boolean);
 const isJsonArray = (value: Json): value is readonly Json[] => Array.isArray(value);
 
-const decodeJson = Schema.decodeUnknownOption(JsonValue);
-
 const make = Effect.sync(() => {
   // secretlint profiles every lint by default: each check leaves about 60 entries in the global
   // performance buffer and in the profiler's own arrays, never cleared. Over a sweep or an import
@@ -230,6 +228,7 @@ const make = Effect.sync(() => {
       hidden: view.hidden.length,
     }));
 
+  /** `value` with the secrets in its strings hidden, keeping its structure. */
   const redactJson = (value: Json): Effect.Effect<Json, SecretRedactionFailed> =>
     Match.value(value).pipe(
       Match.when(isString, (text) => Effect.map(redactText(text), (redaction) => redaction.text)),
@@ -248,16 +247,6 @@ const make = Effect.sync(() => {
         ),
       ),
     );
-
-  /**
-   * A tool's result with its secrets hidden, keeping its structure. A result that is not plain
-   * JSON (nothing this app's tools return) is passed through.
-   */
-  const redactResult = <A>(result: A) =>
-    Option.match(decodeJson(result), {
-      onNone: () => Effect.succeed<A | Json>(result),
-      onSome: (json) => Effect.map(redactJson(json), (redacted): A | Json => redacted),
-    });
 
   /**
    * An outside program's own failure text as a person or the model may read it: secrets hidden,
@@ -315,7 +304,7 @@ const make = Effect.sync(() => {
   return {
     redactText,
     redactView,
-    redactResult,
+    redactJson,
     shownDetail,
     hideDetail,
 

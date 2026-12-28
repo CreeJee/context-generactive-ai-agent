@@ -54,7 +54,7 @@ const CustomCallPayload = Schema.Struct({
 const OutputPayload = Schema.Struct({
   type: Schema.Literals(["function_call_output", "custom_tool_call_output"]),
   call_id: Schema.String,
-  output: Schema.Union([Schema.String, Schema.Unknown]),
+  output: Schema.Unknown,
 });
 const Payload = Schema.Union([
   MessagePayload,

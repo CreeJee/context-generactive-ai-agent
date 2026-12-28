@@ -266,22 +266,6 @@ const make = Effect.gen(function* () {
       WHERE session_id = ${sessionId} AND state = 'waiting'
       ORDER BY created_at, id`,
   });
-  /**
-   * The rows of a conversation that wait, oldest first, but a board's call only when it is of
-   * `goalInstanceId`, the Goal the conversation runs.
-   */
-  const waitingForGoal = SqlSchema.findAll({
-    Request: Schema.Struct({
-      sessionId: Schema.String,
-      goalInstanceId: Schema.NullOr(Schema.String),
-    }),
-    Result: NotificationRow,
-    execute: ({ sessionId, goalInstanceId }) => sql`
-      SELECT * FROM orchestrator_notifications
-      WHERE session_id = ${sessionId} AND state = 'waiting'
-        AND (sender <> 'board' OR json_extract(payload, '$.goalInstanceId') = ${goalInstanceId})
-      ORDER BY created_at, id`,
-  });
   /** The board's calls of one Goal that wait in a conversation, oldest first. */
   const waitingBoardCalls = SqlSchema.findAll({
     Request: Schema.Struct({ sessionId: Schema.String, goalInstanceId: Schema.String }),
@@ -389,15 +373,6 @@ const make = Effect.gen(function* () {
     /** The rows of a conversation that still wait, oldest first: those the model has not answered. */
     pending: (sessionId: string) =>
       Effect.map(waiting(sessionId), (rows) => rows.map(toEntry)).pipe(stored),
-
-    /**
-     * As `pending`, leaving out a board's call of a Goal other than `goalInstanceId`, or every
-     * board's call when the conversation runs no Goal.
-     */
-    pendingForGoal: (sessionId: string, goalInstanceId: string | null) =>
-      Effect.map(waitingForGoal({ sessionId, goalInstanceId }), (rows) => rows.map(toEntry)).pipe(
-        stored,
-      ),
 
     /**
      * The board's calls of the Goal `goalInstanceId` that wait in a conversation, oldest first.

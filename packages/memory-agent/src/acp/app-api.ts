@@ -208,7 +208,11 @@ const QueueSummary = Schema.Struct({
     }),
   ),
 });
-const CompactSummary = Schema.Struct({ tokensBefore: Schema.Finite, tokensAfter: Schema.Finite });
+const CompactSummary = Schema.Struct({
+  tokensBefore: Schema.Finite,
+  tokensAfter: Schema.Finite,
+  summaryFailed: Schema.Boolean,
+});
 /**
  * The conversation's Plan as a board: its cards in Plan order, each with its column, its contract
  * and whether a hold or a pending approval keeps it from running. Null `plan` before the Goal has

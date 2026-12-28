@@ -28,12 +28,6 @@ export interface Migration {
   readonly interpret: boolean;
 }
 
-export interface MigrationCount {
-  readonly written: number;
-  /** Items whose line had already become a node; rereading a transcript is meant to be free. */
-  readonly repeated: number;
-}
-
 /** A migrated conversation could not be written; nothing of that piece was kept. */
 export class BulkWriteFailed extends Schema.TaggedError<
   BulkWriteFailed,
@@ -114,9 +108,10 @@ const make = Effect.gen(function* () {
     });
 
   /**
-   * Writes one conversation as nodes, keeping the times the other tool recorded. This is the bulk
-   * path on purpose: `Nodes.append` stamps the present and opens a transaction per node, which is
-   * right for a live run and wrong for a transcript of thousands of lines.
+   * Writes one conversation as nodes, keeping the times the other tool recorded, and gives how many
+   * it wrote. This is the bulk path on purpose: `Nodes.append` stamps the present and opens a
+   * transaction per node, which is right for a live run and wrong for a transcript of thousands of
+   * lines.
    */
   const write = (migration: Migration) =>
     Effect.gen(function* () {
@@ -130,7 +125,7 @@ const make = Effect.gen(function* () {
         assistant: yield* idOf(answerInOpenExchange(sessionId)),
       });
       const written = yield* Ref.make(0);
-      // Lines this batch writes join the set too, so a line repeated within the batch counts once.
+      // Lines this batch writes join the set too, so a line repeated within the batch is written once.
       const imported = yield* Ref.make(
         HashSet.fromIterable(
           Iterable.map(
@@ -213,23 +208,20 @@ const make = Effect.gen(function* () {
         return id;
       });
 
-      /** Writes an item unless its line already became a node; those only count as repeated. */
+      /** Writes an item unless its line already became a node, so rereading a transcript is free. */
       const once = <E, R>(externalId: string, writeItem: Effect.Effect<void, E, R>) =>
         Effect.flatMap(Ref.get(imported), (known) =>
           HashSet.has(known, externalId)
-            ? Effect.succeed(true)
-            : writeItem.pipe(
-                Effect.andThen(Ref.update(imported, HashSet.add(externalId))),
-                Effect.as(false),
-              ),
+            ? Effect.void
+            : Effect.andThen(writeItem, Ref.update(imported, HashSet.add(externalId))),
         );
 
-      const repeats = yield* Effect.forEach(
+      yield* Effect.forEach(
         migration.items,
         (item) =>
           Match.valueTags(item, {
-            session: () => Effect.succeed(false),
-            ignored: () => Effect.succeed(false),
+            session: () => Effect.void,
+            ignored: () => Effect.void,
             message: (item) =>
               once(
                 item.externalId,
@@ -282,12 +274,9 @@ const make = Effect.gen(function* () {
                 }),
               ),
           }),
-        { concurrency: 1 },
+        { discard: true, concurrency: 1 },
       );
-      return {
-        written: yield* Ref.get(written),
-        repeated: EffectArray.countBy(repeats, (repeat) => repeat),
-      } satisfies MigrationCount;
+      return yield* Ref.get(written);
     }).pipe(
       sql.withTransaction,
       Effect.mapError((cause) => BulkWriteFailed.make({ cause })),

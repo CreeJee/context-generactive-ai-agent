@@ -6,10 +6,10 @@
 
 ## Interface
 
-- `SecretRedactor` — `Context.Service`(`memory-agent/secrets/redactor/SecretRedactor`). `SecretRedactor.layer`(`Layer.effect`)로 제공한다. 멤버는 `redactText`, `redactView`, `redactResult`, `shownDetail`, `hideDetail`, `withHiddenResults`이다.
+- `SecretRedactor` — `Context.Service`(`memory-agent/secrets/redactor/SecretRedactor`). `SecretRedactor.layer`(`Layer.effect`)로 제공한다. 멤버는 `redactText`, `redactView`, `redactJson`, `shownDetail`, `hideDetail`, `withHiddenResults`이다.
 - `SecretRedactor.redactText` — 텍스트의 비밀을 가리고 `Redaction { text, hidden }`을 돌려준다. 실패하면 `SecretRedactionFailed`를 낸다.
 - `SecretRedactor.redactView` — `RedactedView`를 돌려준다. 여기에는 가려진 텍스트와 각 placeholder가 대신하는 원래 값(`HiddenSpan[]`)이 함께 담긴다.
-- `SecretRedactor.redactResult` — JSON 구조는 유지하고 문자열 안의 비밀만 가린다. JSON이 아닌 값은 그대로 통과시킨다.
+- `SecretRedactor.redactJson` — JSON 구조는 유지하고 문자열 안의 비밀만 가린다.
 - `SecretRedactor.shownDetail` / `hideDetail` — 외부 프로그램 실패 텍스트의 비밀을 가리고 1000자에서 자른다. 가리기에 실패하면 `null`(표시 안 함)을 돌려준다.
 - `SecretRedactor.withHiddenResults` — `RunTool[]`의 `prepare`를 감싸 결과와 `ToolFailed.detail`의 비밀을 가린다. 가리기에 실패하면 `redaction_failed` `ToolFailed`로 대체한다.
 - `SecretRedactionFailed` — `Schema.TaggedError`. 탐지기(secretlint) 실패를 나타낸다.

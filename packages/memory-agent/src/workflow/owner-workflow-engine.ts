@@ -23,7 +23,9 @@ import {
 import { Workflow } from "effect/workflow";
 import type { Activity, DurableDeferred } from "effect/workflow";
 import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
-import { WorkflowStartup } from "./workflow-startup.ts";
+import { WorkflowExecution } from "./execution.ts";
+import { Workflows } from "./workflow.ts";
+import { checkWorkflowsAtStart } from "./workflow-startup.ts";
 import {
   OwnerWorkflowAdmission,
   OwnerWorkflowStorage,
@@ -214,7 +216,7 @@ const defect = <A, E>(operation: string, evaluate: () => Effect.Effect<A, E>): E
 
 const makeEngine = Effect.gen(function* () {
   // Registering a workflow resumes its waiting executions, so the startup check runs first.
-  yield* WorkflowStartup;
+  yield* checkWorkflowsAtStart;
   const ownerScope = yield* Effect.scope;
   const storage = yield* OwnerWorkflowStorage;
   const workflows = yield* Ref.make(HashMap.empty<string, RegisteredWorkflow>());
@@ -668,5 +670,5 @@ const admissionServiceLayer = Layer.effect(
  */
 export const ownerWorkflowEngineLayer = Layer.merge(engineLayer, admissionServiceLayer).pipe(
   Layer.provideMerge(ownerWorkflowStorageLayer),
-  Layer.provide(WorkflowStartup.layer),
+  Layer.provide([Workflows.layer, WorkflowExecution.layer]),
 );

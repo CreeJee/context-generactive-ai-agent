@@ -6,11 +6,12 @@
 import * as NodeWorkerRunner from "@effect/platform-node/NodeWorkerRunner";
 import { Effect, Layer, Match, Option, Schema } from "effect";
 import { RpcServer } from "effect/rpc";
+import { JsonValue } from "../json.ts";
 import { runNativeEffect } from "../runtime/native-effect.ts";
 import { RedactionFailed, type RedactKind, RedactRpcs } from "./redact-protocol.ts";
 import { SecretRedactor } from "./redactor.ts";
 
-const JsonText = Schema.fromJsonString(Schema.Unknown);
+const JsonText = Schema.fromJsonString(JsonValue);
 const decodeJsonText = Schema.decodeUnknownOption(JsonText);
 const encodeJsonText = Schema.encodeEffect(JsonText);
 
@@ -24,7 +25,7 @@ const handlers = RedactRpcs.toLayer(
         // Not JSON after all: treat it as text rather than leave it unswept.
         onNone: () => redactor.redactText(text),
         onSome: (value) =>
-          redactor.redactResult(value).pipe(
+          redactor.redactJson(value).pipe(
             Effect.flatMap(encodeJsonText),
             Effect.map((out) => ({ text: out, hidden: out === text ? 0 : 1 })),
           ),

@@ -37,11 +37,9 @@ import {
   questionToolSession,
   readGoalQuestions,
   type EditGoalQuestionsInput,
-  type MarkReconciled,
 } from "./question-tools.ts";
 import { GoalQuestions } from "../questions/questions.ts";
 import { KanbanBoardActions } from "../kanban/board-actions.ts";
-import type { QuestionAnswerRefused } from "../questions/contracts.ts";
 import { SecureRandom } from "effect/crypto";
 import {
   PlanDependencyIssue,
@@ -144,12 +142,6 @@ const savedPlan = ({ phase, plan }: WorkflowState) => ({
           })),
         },
 });
-
-/** What the board's mark_reconciled fails with besides a refusal, which answers an error code. */
-type MarkReconciledError = Exclude<
-  Effect.Error<ReturnType<KanbanBoardActions["Service"]["markReconciled"]>>,
-  QuestionAnswerRefused
->;
 
 /** The workflow tools each phase offers, in the order the model sees them. */
 const phaseTools = {
@@ -336,23 +328,18 @@ const make = Effect.gen(function* () {
 
   /** The domain question tools' calls in `sessionId`; each reads the session's Goal anew. */
   const questionCalls = (sessionId: string, runId: string) => {
-    const handlers = (call: ToolCall) => {
-      const markReconciled: Option.Option<MarkReconciled<MarkReconciledError>> = Option.map(
-        boardActions,
-        (actions) => (input) =>
-          actions
-            .markReconciled(
+    const handlers = (call: ToolCall) =>
+      questionToolHandlers({
+        session: questionToolSession(sessionId),
+        markReconciled: Option.map(
+          boardActions,
+          (actions) => (input) =>
+            actions.markReconciled(
               { sessionId, ...input },
               BoardAuthor.cases.Orchestrator.make({ runId, toolCallId: call.toolCallId }),
-            )
-            .pipe(
-              Effect.catchTag("QuestionAnswerRefused", ({ reason }) =>
-                Effect.succeed({ error: reason }),
-              ),
             ),
-      );
-      return questionToolHandlers({ session: questionToolSession(sessionId), markReconciled });
-    };
+        ),
+      });
     return {
       readGoalQuestions: (_input: typeof readGoalQuestions.parameters.Type, call: ToolCall) =>
         handlers(call).readGoalQuestions().pipe(Effect.provideContext(questionRuntime)),

@@ -102,7 +102,7 @@ import { ProjectVocabularyTerms } from "./projects/vocabulary-terms.ts";
 import { Projects } from "./projects/projects.ts";
 import { ActiveProvider } from "./providers/active-provider.ts";
 import { ProviderRegistry } from "./providers/registry.ts";
-import { AccountSubscriptionProviderRegistry } from "./providers/subscriptions.ts";
+import { SubscriptionProviderRegistry } from "./providers/subscriptions.ts";
 import { SubscriptionAccountClients } from "./oauth/account-bound.ts";
 import { OAuthProfiles } from "./oauth/accounts.ts";
 import { OAuthAccountLogins } from "./oauth/account-login.ts";
@@ -160,6 +160,7 @@ export interface MemoryAgentLayerOptions {
     never,
     | GlobalConfig
     | OAuthKeychain
+    | OAuthProfiles
     | SecureRandom.SecureRandom
     | Digest.Digest
     | ChildProcessSpawner.ChildProcessSpawner
@@ -260,7 +261,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
               : subscriptions.runtime(selection),
         };
       }),
-    ).pipe(Layer.provide(AccountSubscriptionProviderRegistry), Layer.provide(compatibleSettings));
+    ).pipe(Layer.provide(SubscriptionProviderRegistry), Layer.provide(compatibleSettings));
   // One store per owner: the cleanup schedule shares it with the card queue.
   const persistedQueueStore = persistedQueueStoreLayer();
   const kanban = Layer.mergeAll(

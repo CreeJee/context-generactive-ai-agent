@@ -151,7 +151,6 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
               (message) => message.role === "user" && messageText(message).includes(cutCallNotice),
             ),
           ).toBe(true);
-          expect(yield* agent.status(sessionId)).toMatchObject({ continuing: false });
           expect(yield* continuations(interrupted)).toHaveLength(1);
         }),
     );
@@ -206,8 +205,8 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
         yield* sqlRun("UPDATE chat_runs SET status = 'aborted' WHERE thread_id = ?", cancelled);
         yield* env.reopen;
         const agent = yield* current(AgentChat);
-        expect(yield* agent.status(earlier)).toMatchObject({ continuing: false });
-        expect(yield* agent.status(cancelled)).toMatchObject({ continuing: false });
+        expect(yield* agent.status(earlier)).toMatchObject({ lastRun: { status: "failed" } });
+        expect(yield* agent.status(cancelled)).toMatchObject({ lastRun: { status: "aborted" } });
         yield* Effect.sleep("300 millis");
         expect(yield* runs(earlier)).toBe(1);
         expect(yield* runs(cancelled)).toBe(1);
@@ -233,7 +232,6 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
           "the continuation that got somewhere",
         );
         expect(yield* (yield* current(AgentChat)).status(stuck)).toMatchObject({
-          continuing: false,
           lastRun: { status: "failed", error: { code: "server_restarted" } },
         });
         yield* Effect.sleep("300 millis");
@@ -400,7 +398,6 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
         );
         yield* env.reopen;
         expect(yield* (yield* current(AgentChat)).status(sessionId)).toMatchObject({
-          continuing: false,
           lastRun: { status: "failed", error: { code: "server_restarted" } },
         });
         yield* Effect.sleep("300 millis");

@@ -2,7 +2,7 @@ import { i18n, type MessageDescriptor } from "@lingui/core";
 import { msg, t } from "@lingui/core/macro";
 import { Data, Match, Option, Record, Schema } from "effect";
 import { deliveryFailureStatus } from "memory-agent/app-api";
-import type { ReportDeliveryFailure } from "memory-agent/definitions";
+import type { ReportDeliveryFailure, ReportDeliveryStatus } from "memory-agent/definitions";
 import { koreanLocalTime } from "../shared/local-time";
 import type { ReportRequestFailed } from "./report-client";
 
@@ -16,6 +16,14 @@ export type DeliveryOutcome = Data.TaggedEnum<{
   failed: { readonly reason: ReportDeliveryFailure | "request_failed" };
 }>;
 export const DeliveryOutcome = Data.taggedEnum<DeliveryOutcome>();
+
+/** What the page knows of the server's webhook settings. */
+export type WebhookSettings = Data.TaggedEnum<{
+  loading: {};
+  unavailable: {};
+  loaded: { readonly status: ReportDeliveryStatus };
+}>;
+export const WebhookSettings = Data.taggedEnum<WebhookSettings>();
 
 export function deliveryFailure(
   error: ReportRequestFailed | Schema.SchemaError,

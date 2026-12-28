@@ -49,19 +49,24 @@ const callsOf = (body: string) =>
       ];
 
 /** Makes each conversation's calls that its request does not show yet, then answers. */
-const anthropic = createSubscriptionRuntime("anthropic", {
-  stream: (body) => {
-    if (!isWork(body)) return Stream.make(NormalizedStreamEvent.text({ text: "title" }));
-    MutableRef.update(bodies, Arr.append(body));
-    return Option.match(
-      Arr.findFirst(callsOf(body), ([id]) => !body.includes(`"${id}"`)),
-      {
-        onNone: () => Stream.make(NormalizedStreamEvent.text({ text: "done" })),
-        onSome: ([id, name, args]) =>
-          Stream.make(NormalizedStreamEvent["tool-call"]({ index: 0, id, name, arguments: args })),
-      },
-    );
-  },
+const anthropic = createSubscriptionRuntime({
+  provider: "anthropic",
+  client: Effect.succeed({
+    stream: (body) => {
+      if (!isWork(body)) return Stream.make(NormalizedStreamEvent.text({ text: "title" }));
+      MutableRef.update(bodies, Arr.append(body));
+      return Option.match(
+        Arr.findFirst(callsOf(body), ([id]) => !body.includes(`"${id}"`)),
+        {
+          onNone: () => Stream.make(NormalizedStreamEvent.text({ text: "done" })),
+          onSome: ([id, name, args]) =>
+            Stream.make(
+              NormalizedStreamEvent["tool-call"]({ index: 0, id, name, arguments: args }),
+            ),
+        },
+      );
+    },
+  }),
 });
 
 /** The conversation's requests, without the cache markers that move to each one's end. */

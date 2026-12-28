@@ -453,7 +453,7 @@ const make = (home: string) =>
           ),
           Stream.runFold(
             () => 0,
-            (total, write) => total + write.written,
+            (total, nodes) => total + nodes,
           ),
         );
         // A conversation is named by what the person opened it with.

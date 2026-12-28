@@ -306,18 +306,22 @@ const make = Effect.gen(function* () {
     // The same draft with other evidence is another report.
     const hash = yield* reportHash(`${report.text}\u0000${report.evidence ?? ""}`);
     // Claim the text atomically so two tabs or double clicks cannot post it twice.
-    const claimed = yield* Ref.modify(
+    const blocking = yield* Ref.modify(
       attempts,
-      (current): [Attempt | "claimed", HashMap.HashMap<string, Attempt>] => {
-        const previous = HashMap.get(current, hash);
+      (current): [Option.Option<Attempt>, HashMap.HashMap<string, Attempt>] => {
         // A send still running is never joined by another; a finished one only when asked.
-        return Option.isSome(previous) && (Attempt.$is("sending")(previous.value) || !resend)
-          ? [previous.value, current]
-          : ["claimed", HashMap.set(current, hash, Attempt.sending())];
+        const earlier = Option.filter(
+          HashMap.get(current, hash),
+          (attempt) => Attempt.$is("sending")(attempt) || !resend,
+        );
+        return [
+          earlier,
+          Option.isSome(earlier) ? current : HashMap.set(current, hash, Attempt.sending()),
+        ];
       },
     );
-    if (claimed !== "claimed")
-      return yield* Attempt.$match(claimed, {
+    if (Option.isSome(blocking))
+      return yield* Attempt.$match(blocking.value, {
         sending: () => Effect.fail(ReportDeliveryError.make({ reason: "in_progress" })),
         delivered: ({ at }): Effect.Effect<ReportDeliveryResult> =>
           Effect.succeed(ReportDeliveryResult.cases.duplicate.make({ deliveredAt: at })),

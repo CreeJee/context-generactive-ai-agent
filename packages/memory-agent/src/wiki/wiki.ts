@@ -50,7 +50,6 @@ const OverlayRow = Schema.Struct({
   goal_instance_id: Schema.String,
   origin: OverlayOrigin,
   status: OverlayStatus,
-  base_revision_at_open: Schema.Int,
 });
 
 /** A Goal's Overlay as the service reports it. */
@@ -59,7 +58,6 @@ export interface Overlay {
   readonly goalInstanceId: string;
   readonly origin: OverlayOrigin;
   readonly status: OverlayStatus;
-  readonly baseRevisionAtOpen: number;
 }
 
 const toOverlay = (row: typeof OverlayRow.Type): Overlay => ({
@@ -67,7 +65,6 @@ const toOverlay = (row: typeof OverlayRow.Type): Overlay => ({
   goalInstanceId: row.goal_instance_id,
   origin: row.origin,
   status: row.status,
-  baseRevisionAtOpen: row.base_revision_at_open,
 });
 
 /** The single row of an aggregate query, its JSON in `value`. */
@@ -165,7 +162,7 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
     Result: OverlayRow,
     execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT project_id, goal_instance_id, origin, status, base_revision_at_open FROM wiki_overlays
+      SELECT project_id, goal_instance_id, origin, status FROM wiki_overlays
       WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`,
   });
 
@@ -173,7 +170,7 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
     Result: OverlayRow,
     execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT project_id, goal_instance_id, origin, status, base_revision_at_open FROM wiki_overlays
+      SELECT project_id, goal_instance_id, origin, status FROM wiki_overlays
       WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
         AND status IN ('draft', 'approved')`,
   });
@@ -186,7 +183,7 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: OverlayRow,
     execute: (goalInstanceId) => sql`
-      SELECT project_id, goal_instance_id, origin, status, base_revision_at_open FROM wiki_overlays
+      SELECT project_id, goal_instance_id, origin, status FROM wiki_overlays
       WHERE goal_instance_id = ${goalInstanceId} ORDER BY id LIMIT 1`,
   });
 
@@ -231,13 +228,7 @@ const make = Effect.gen(function* () {
         INSERT INTO wiki_overlays
           (project_id, goal_instance_id, origin, status, base_revision_at_open, opened_at)
         VALUES (${projectId}, ${goalInstanceId}, ${origin}, 'draft', ${baseRevision}, ${openedAt})`;
-      return {
-        projectId,
-        goalInstanceId,
-        origin,
-        status: "draft",
-        baseRevisionAtOpen: baseRevision,
-      } satisfies Overlay;
+      return { projectId, goalInstanceId, origin, status: "draft" } satisfies Overlay;
     }, sql.withTransaction);
 
   /** The Goal's Overlay, opened as a draft at the current base_revision when it has none. */
@@ -1119,7 +1110,7 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ projectId: Schema.String, proposalId: Schema.String }),
     Result: OverlayRow,
     execute: ({ projectId, proposalId }) => sql`
-      SELECT project_id, goal_instance_id, origin, status, base_revision_at_open FROM wiki_overlays
+      SELECT project_id, goal_instance_id, origin, status FROM wiki_overlays
       WHERE project_id = ${projectId} AND goal_instance_id = ${proposalId}
         AND origin = 'wiki_proposal' AND status IN ('draft', 'approved')`,
   });

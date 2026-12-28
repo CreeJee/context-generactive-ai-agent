@@ -18,9 +18,9 @@
 - `AgentRole` — Goal 역할 `planner`·`executor`·`verifier` 리터럴 Schema(`contracts.ts`)
 - `ModelRole` — 사용자가 모델을 따로 고를 수 있는 역할: `AgentRole`과 `find_skill`의 `skillRouter` 리터럴 Schema(`contracts.ts`)
 - `ProviderRegistry` / `ProviderRegistryApi` / `providerRegistryFrom` — 공급자 configuration 조회(`get(provider)`), 선택이 보는 configuration(`configurationOf(target)`)과 runtime(`runtime(selection)`) 조회 레지스트리 서비스(registry.ts). 호환 선택은 그 선택이 적은 계정의 모델 목록과 runtime을 받는다
-- `SubscriptionProviderRegistry` / `AccountSubscriptionProviderRegistry` — 구독 공급자 레지스트리 구성(subscriptions.ts; 이름만 확인)
+- `SubscriptionProviderRegistry` — 두 구독 공급자의 로그인, 모델 목록, runtime을 저장된 계정 위에 구성하는 레이어(subscriptions.ts)
 - `createSubscriptionProvider` / `parseSubscriptionCatalog` / `ProductOAuthClient` — 구독 OAuth 공급자 configuration 생성과 구독 카탈로그 페이지 파싱(subscription-provider.ts; 시그니처만 확인)
-- `createSubscriptionRuntime` / `createSubscriptionRuntimeImplementation` — 구독 계정 공급자용 `AgentModelRuntime` 생성(subscription-runtime.ts; 시그니처만 확인)
+- `createSubscriptionRuntime` — 구독 공급자 하나의 `AgentModelRuntime`을 만든다(subscription-runtime.ts). 계정 클라이언트는 run의 모델을 만들 때 한 번 잡고, 선택이 계정을 적었으면 `accountClient`로 그 계정을 잡는다
 - `OpenAICompatibleSettings` / `makeOpenAICompatibleSettings` / `OpenAICompatibleFailed` — OpenAI 호환 엔드포인트 계정·키·모델 설정 서비스(openai-compatible.ts; 시그니처만 확인)
 - `CompatibleAccount` / `CompatibleAccounts` / `OpenAICompatibleConfiguration` / `CompatibleReasoning` / `compatibleAccountsOf` / `compatibleEndpointModel` / `compatibleToolCalling`(선택이 적은 계정·모델 기준) / `OPENAI_COMPATIBLE_DEFAULT_CONTEXT_WINDOW` — 호환 엔드포인트 설정 스키마와 헬퍼(openai-compatible-config.ts; 이름·시그니처만 확인)
 - `readCompatibleReasoning` / `CompatibleModelPage` — 호환 서버 `/models` 페이지에서 모델의 reasoning 레벨을 읽는 dual 함수

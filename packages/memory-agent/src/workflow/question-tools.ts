@@ -1,7 +1,8 @@
 import { Effect, Match, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { QuestionAnswerRefused, DomainQuestionInput } from "../questions/contracts.ts";
+import type { KanbanBoardActions, MarkReconciledInput } from "../kanban/board-actions.ts";
+import { DomainQuestionInput } from "../questions/contracts.ts";
 import { GoalQuestions } from "../questions/questions.ts";
 import { Workflows } from "./workflow.ts";
 
@@ -96,18 +97,10 @@ export const recordAssumption = {
   parameters: RecordAssumptionInput,
 } as const;
 
-/**
- * Ends the planner's QuestionReconciling holds, as the kanban board does for mark_reconciled; a
- * refusal answers its QuestionAnswerRefused reason as the error code.
- */
-export type MarkReconciled<E> = (input: {
-  readonly questionIds?: ReadonlyArray<string> | undefined;
-  readonly reconciledCardIds: ReadonlyArray<string>;
-}) => Effect.Effect<
-  | { readonly reconciledQuestionIds: ReadonlyArray<string> }
-  | { readonly error: QuestionAnswerRefused["reason"] },
-  E
->;
+/** Ends the planner's QuestionReconciling holds, as the calling session's kanban board does. */
+type MarkReconciled = (
+  input: Omit<MarkReconciledInput, "sessionId">,
+) => ReturnType<KanbanBoardActions["Service"]["markReconciled"]>;
 
 const newAssumptionId = Effect.map(
   Effect.flatMap(SecureRandom.SecureRandom, (random) => random.uuidV7()),
@@ -135,12 +128,12 @@ export const recordCardAssumption = (
   });
 
 /** The planner tools' handlers over the calling session. */
-export const questionToolHandlers = <E, R, ME>({
+export const questionToolHandlers = <E, R>({
   session,
   markReconciled,
 }: {
   readonly session: Effect.Effect<QuestionToolSession, E, R>;
-  readonly markReconciled: Option.Option<MarkReconciled<ME>>;
+  readonly markReconciled: Option.Option<MarkReconciled>;
 }) => {
   const read = () =>
     Effect.gen(function* () {
@@ -201,7 +194,12 @@ export const questionToolHandlers = <E, R, ME>({
           mark_reconciled: ({ questionIds, reconciledCardIds }) =>
             Option.match(markReconciled, {
               onNone: () => Effect.succeed({ error: "board_unavailable" as const }),
-              onSome: (mark) => mark({ questionIds, reconciledCardIds }),
+              onSome: (mark) =>
+                mark({ questionIds, reconciledCardIds }).pipe(
+                  Effect.catchTag("QuestionAnswerRefused", ({ reason }) =>
+                    Effect.succeed({ error: reason }),
+                  ),
+                ),
             }),
           record_assumption: ({ summary, rationale, cardId }) =>
             Effect.gen(function* () {
