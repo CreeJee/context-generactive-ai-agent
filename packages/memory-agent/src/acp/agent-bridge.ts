@@ -80,6 +80,7 @@ import {
   type AppApi,
   type RunSummary,
   type SessionModel,
+  type SessionSummary,
   type WorkflowChange,
   type ProjectSummary,
 } from "./app-api.ts";
@@ -2267,6 +2268,39 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
     });
 
   /**
+   * Opens a conversation the app just made for the editor, new or forked, and answers the request
+   * that asked for it. The MCP servers the editor passes belong to this conversation alone, beside
+   * the app's own MCP settings.
+   */
+  const openCreatedSession = Effect.fnUntraced(function* ({
+    created,
+    project,
+    root,
+    listing,
+    client,
+    mcpServers,
+    meta,
+  }: {
+    readonly created: SessionSummary;
+    readonly project: ProjectSummary;
+    readonly root: string;
+    readonly listing: Parameters<typeof openingOptions>[0];
+    readonly client: AgentContext;
+    readonly mcpServers: ReadonlyArray<McpServer>;
+    readonly meta: NewSessionRequest["_meta"];
+  }) {
+    yield* attachServers(created.id, mcpServers);
+    yield* turnOffSkills(created.id, meta);
+    yield* open(created.id, project, client, root);
+    yield* announceCommands(client, created.id);
+    return {
+      sessionId: created.id,
+      modes: sessionModes(created, project),
+      ...(yield* openingOptions(listing, client, created.id, created.model)),
+    };
+  });
+
+  /**
    * The message with the skills it names read first, as the page's `/skill` asks: t3code's
    * composer writes a picked skill as `$<name>`. Only the conversation's own skills count. When
    * the app cannot list them, the message goes as written.
@@ -2547,17 +2581,15 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             ...sessionSettings(ctx.params),
             ...optionalProperty("worktreePath", root === project.root ? undefined : root),
           });
-          // The MCP servers the editor passes belong to this conversation alone, beside the
-          // app's own MCP settings.
-          yield* attachServers(created.id, ctx.params.mcpServers);
-          yield* turnOffSkills(created.id, ctx.params._meta);
-          yield* open(created.id, project, ctx.client, root);
-          yield* announceCommands(ctx.client, created.id);
-          return {
-            sessionId: created.id,
-            modes: sessionModes(created, project),
-            ...(yield* openingOptions(listing, ctx.client, created.id, created.model)),
-          };
+          return yield* openCreatedSession({
+            created,
+            project,
+            root,
+            listing,
+            client: ctx.client,
+            mcpServers: ctx.params.mcpServers,
+            meta: ctx.params._meta,
+          });
         }).pipe(Effect.catch(editorError)),
       ),
     )
@@ -2619,7 +2651,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           const root = yield* folderRoot(ctx.params.cwd);
           const listing = yield* Effect.forkDetach(modelCatalog);
           const project = yield* projectFor(root);
-          const forked = yield* api.forkSession(ctx.params.sessionId, {
+          const created = yield* api.forkSession(ctx.params.sessionId, {
             throughMessageId: Option.getOrUndefined(
               Option.map(
                 decodeForkPoint(ctx.params._meta),
@@ -2629,15 +2661,15 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             // The project's own folder too: the app stores that as none.
             worktreePath: root,
           });
-          yield* attachServers(forked.id, ctx.params.mcpServers ?? []);
-          yield* turnOffSkills(forked.id, ctx.params._meta);
-          yield* open(forked.id, project, ctx.client, root);
-          yield* announceCommands(ctx.client, forked.id);
-          return {
-            sessionId: forked.id,
-            modes: sessionModes(forked, project),
-            ...(yield* openingOptions(listing, ctx.client, forked.id, forked.model)),
-          };
+          return yield* openCreatedSession({
+            created,
+            project,
+            root,
+            listing,
+            client: ctx.client,
+            mcpServers: ctx.params.mcpServers ?? [],
+            meta: ctx.params._meta,
+          });
         }).pipe(Effect.catch(editorError)),
       ),
     )

@@ -87,7 +87,7 @@ const runCard = Effect.fnUntraced(function* (
     card: planStep(id),
     attemptNo: 1,
     worktree: { toolRoot: target.root, deniedRoots: [] },
-    continuation: false,
+
     previousRun: Option.none(),
     notes: [],
     generation: 1,

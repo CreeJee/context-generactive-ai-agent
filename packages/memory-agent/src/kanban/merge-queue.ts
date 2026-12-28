@@ -128,14 +128,14 @@ interface Changes {
   readonly modified: ReadonlyArray<object>;
   readonly removed: ReadonlyArray<object>;
 }
-const changed = (changes: Changes) =>
+const changeCount = (changes: Changes) =>
   changes.added.length + changes.modified.length + changes.removed.length;
 
 /** The counts of the 배포 전 브리핑 a PreReleaseReview request shows. */
 const briefingCounts = ({ wikiDiff, questions, assumptions }: PreReleaseBriefingView) => ({
-  domainChanges: changed(wikiDiff.domainPages) + changed(wikiDiff.domainRules),
-  adrChanges: changed(wikiDiff.adrs) + wikiDiff.adrs.superseded.length,
-  vocabularyChanges: changed(wikiDiff.vocabularyTerms),
+  domainChanges: changeCount(wikiDiff.domainPages) + changeCount(wikiDiff.domainRules),
+  adrChanges: changeCount(wikiDiff.adrs) + wikiDiff.adrs.superseded.length,
+  vocabularyChanges: changeCount(wikiDiff.vocabularyTerms),
   unansweredDefaults: questions.implementedDefaults.length,
   assumptions: assumptions.length,
 });
@@ -1108,18 +1108,18 @@ const make = Effect.gen(function* () {
     goalCheckFailure,
 
     /**
-     * Asks again for the Goal's checks that ended without a verdict and that `which` picks: its
-     * outcome checks, which the next look starts, and the Goal-level check at the Goal branch's
+     * Asks again for the Goal's checks that ended without a verdict and that `shouldRerun` picks:
+     * its outcome checks, which the next look starts, and the Goal-level check at the Goal branch's
      * head now, which its merge runs again. How many it asked again for, and how many it left.
      */
     rerunUnjudgedChecks: Effect.fn("GoalMerges.rerunUnjudgedChecks")(function* (
       goal: KanbanGoal,
-      which: (failure: VerdictFailure) => boolean,
+      shouldRerun: (failure: VerdictFailure) => boolean,
     ) {
       const outcomes = yield* forgetUnjudgedChecks({
         unjudged,
         goalInstanceId: goal.goalInstanceId,
-        which,
+        shouldRerun,
       });
       const schedule = yield* schedules.get(goal.goalInstanceId);
       // A rejected Goal check waits for cards that fix it; one without a verdict can run again.
@@ -1137,7 +1137,7 @@ const make = Effect.gen(function* () {
         ? yield* Effect.orDie(relockOverlay(goal))
         : { draft: false, refusal: Option.some("") };
       const specAgain = Option.isNone(relocked.refusal) && (relocked.draft || specRejected(state));
-      const goalAsked = Option.exists(unjudgedGoal, which) || specAgain;
+      const goalAsked = Option.exists(unjudgedGoal, shouldRerun) || specAgain;
       if (goalAsked || outcomes.rechecked > 0) {
         if (goalAsked) yield* setMerge(goal, null);
         yield* scheduler.poke(goal.goalInstanceId);

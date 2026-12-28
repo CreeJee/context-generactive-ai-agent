@@ -617,17 +617,6 @@ const make = Effect.gen(function* () {
         }),
       ),
 
-    /** Whether the card ran before, so a new attempt continues instead of starting over. */
-    hasRuns: (goalInstanceId: string, cardId: string) =>
-      sql`SELECT COUNT(*) AS value FROM kanban_card_runs
-          WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}`.pipe(
-        rows(NumberRow),
-        Effect.mapBoth({
-          onSuccess: (found) => (found[0]?.value ?? 0) > 0,
-          onFailure: failed("run"),
-        }),
-      ),
-
     /**
      * The agent run the card's latest delivery in `generation` started, or else its latest
      * delivery's, with the attempt it belongs to and the generation it ran in (null for a run

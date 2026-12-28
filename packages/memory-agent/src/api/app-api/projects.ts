@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { AgentScope, ExternalAgentsOverview } from "../../external-agents/contracts.ts";
-import { ProtectedBranches } from "../../kanban/contracts.ts";
+import { GoalScheduleRefusalReason, ProtectedBranches } from "../../kanban/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
 import { NodeKind } from "../../memory/contracts.ts";
 import { ListedProject, Project, ProjectPermissionMode } from "../../projects/contracts.ts";
@@ -407,12 +407,7 @@ const UnknownSession = appRefusal(404, ["session_not_found"]);
 const InvalidKanbanSettings = appRefusal(400, ["invalid_kanban_settings"]);
 
 /** The Goal order refused the move; the code is the reason. */
-const GoalScheduleRefused = appRefusal(409, [
-  "goal_missing",
-  "self_dependency",
-  "other_project",
-  "dependency_cycle",
-]);
+const GoalScheduleRefused = appRefusal(409, GoalScheduleRefusalReason.literals);
 
 /** Storage failed; the cause stays on the server. */
 const KanbanStorageFailed = appRefusal(500, [

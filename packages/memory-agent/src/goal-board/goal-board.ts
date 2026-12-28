@@ -26,6 +26,7 @@ import {
 import type { GoalMergeState, KanbanCardView, KanbanMode } from "../kanban/contracts.ts";
 import type { CardHoldReason, VerdictFailure } from "../kanban/failures.ts";
 import { DecisionKind } from "../kanban/developer-decision-schema.ts";
+import { eachAction } from "../each-action.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { SessionChange } from "../api/app-api/sessions.ts";
 import { loopStopped } from "../runtime/loop-health.ts";
@@ -160,7 +161,6 @@ export interface GoalBoard {
     readonly status: PlanStatus;
     readonly summary: string;
   } | null;
-  readonly kanbanActive: boolean;
   /** How the running board stands; null while it does not run as kanban. */
   readonly running: RunningBoard | null;
   readonly cards: ReadonlyArray<ShownCard>;
@@ -222,22 +222,10 @@ const DeveloperDecisionNote = Schema.String.annotate({
  * key is `action`, not `_tag`, as the model writes it.
  */
 export const BoardChange = Schema.Union([
-  Schema.Struct({
-    action: Schema.Literals(["hold", "release", "requeue", "approve", "cancel"]),
-    card: CardName,
-  }).pipe(
-    Schema.decodeTo(
-      Schema.toType(
-        Schema.Union([
-          Schema.Struct({ action: Schema.Literal("hold"), card: CardName }),
-          Schema.Struct({ action: Schema.Literal("release"), card: CardName }),
-          Schema.Struct({ action: Schema.Literal("requeue"), card: CardName }),
-          Schema.Struct({ action: Schema.Literal("approve"), card: CardName }),
-          Schema.Struct({ action: Schema.Literal("cancel"), card: CardName }),
-        ]),
-      ),
-    ),
-  ),
+  eachAction({
+    actions: ["hold", "release", "requeue", "approve", "cancel"],
+    fields: { card: CardName },
+  }),
   Schema.Struct({
     action: Schema.Literal("move"),
     card: CardName,
@@ -271,44 +259,11 @@ export const BoardChange = Schema.Union([
     card: CardName,
     to: GoalName,
   }),
-  Schema.Struct({
-    action: Schema.Literals([
-      "close",
-      "start",
-      "restart",
-      "recheck",
-      "retarget",
-      "pause",
-      "resume",
-    ]),
-  }).pipe(
-    Schema.decodeTo(
-      Schema.toType(
-        Schema.Union([
-          Schema.Struct({ action: Schema.Literal("close") }),
-          Schema.Struct({ action: Schema.Literal("start") }),
-          Schema.Struct({ action: Schema.Literal("restart") }),
-          Schema.Struct({ action: Schema.Literal("recheck") }),
-          Schema.Struct({ action: Schema.Literal("retarget") }),
-          Schema.Struct({ action: Schema.Literal("pause") }),
-          Schema.Struct({ action: Schema.Literal("resume") }),
-        ]),
-      ),
-    ),
-  ),
-  Schema.Struct({
-    action: Schema.Literals(["wait", "unwait"]),
-    goal: GoalName,
-  }).pipe(
-    Schema.decodeTo(
-      Schema.toType(
-        Schema.Union([
-          Schema.Struct({ action: Schema.Literal("wait"), goal: GoalName }),
-          Schema.Struct({ action: Schema.Literal("unwait"), goal: GoalName }),
-        ]),
-      ),
-    ),
-  ),
+  eachAction({
+    actions: ["close", "start", "restart", "recheck", "retarget", "pause", "resume"],
+    fields: {},
+  }),
+  eachAction({ actions: ["wait", "unwait"], fields: { goal: GoalName } }),
   Schema.Struct({
     action: Schema.Literal("order"),
     before: Schema.NullOr(GoalName),
@@ -445,7 +400,6 @@ const shownBoard = (
   decisions: ReadonlyArray<DeveloperDecisionRequest>,
 ): GoalBoard => ({
   plan: view.plan,
-  kanbanActive: kanban.active,
   running: kanban.active ? runningBoard(kanban) : null,
   cards: view.cards.map(({ card }, index) => ({
     ...loopFacts(kanban.active ? kanban.cards.find(({ cardId }) => cardId === card.id) : undefined),
@@ -544,7 +498,7 @@ const refusedByApp = (
     : Effect.fail(failed);
 
 /** What one change sent: the card it named, whether it waits as a request, the other Goal. */
-interface Sent {
+interface BoardChangeResult {
   readonly card: Option.Option<ShownCard>;
   readonly requested: boolean;
   readonly other: Option.Option<NamedGoal>;
@@ -617,7 +571,11 @@ export const goalBoard = (api: GoalBoardApi) => {
       const sent = (
         card: Option.Option<ShownCard>,
         answer: { readonly _tag: "Applied" | "Requested" },
-      ): Sent => ({ card, requested: answer._tag === "Requested", other: Option.none() });
+      ): BoardChangeResult => ({
+        card,
+        requested: answer._tag === "Requested",
+        other: Option.none(),
+      });
       /** Sends what a person means by dragging the card; the app decides where it lands. */
       const intent = (name: string, make: (cardId: string) => BoardIntent) =>
         Effect.flatMap(named(name), (card) =>
@@ -631,7 +589,12 @@ export const goalBoard = (api: GoalBoardApi) => {
       const command = <A, E>(
         effect: Effect.Effect<A, E>,
         other: Option.Option<NamedGoal> = Option.none(),
-      ) => Effect.as(effect, { card: Option.none(), requested: false, other } satisfies Sent);
+      ) =>
+        Effect.as(effect, {
+          card: Option.none(),
+          requested: false,
+          other,
+        } satisfies BoardChangeResult);
       /** The Goals this Goal waits for, changed one Goal at a time as the page's switches do. */
       const waiting = (
         name: string,
@@ -676,7 +639,7 @@ export const goalBoard = (api: GoalBoardApi) => {
                 card: Option.some(shown),
                 requested: false,
                 other: Option.none(),
-              } satisfies Sent;
+              } satisfies BoardChangeResult;
             }),
           approve: ({ card }) =>
             intent(card, (cardId) => BoardIntent.cases.Approve.make({ cardId })),

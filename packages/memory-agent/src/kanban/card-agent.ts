@@ -24,16 +24,11 @@ export interface CardAgentRun {
    */
   readonly worktree: CardWorktree;
   /**
-   * The card ran before: the agent continues from the same worktree instead of starting over, and
-   * from the same conversation while the generation is the same. Files written earlier are already
-   * there and are not written again blindly.
-   */
-  readonly continuation: boolean;
-  /**
    * The agent run the card's latest delivery in this delivery's generation started, or else its
    * latest delivery's: a card a person reopened for an earlier agent goes back to that agent's
-   * conversation. `redelivered`: it was this attempt's own
-   * earlier delivery, which a restart cut off. `sameGeneration`: it ran in this delivery's agent
+   * conversation. None when the card never ran; otherwise the agent goes on in the same worktree,
+   * where the files written earlier already are. `redelivered`: it was this attempt's own earlier
+   * delivery, which a restart cut off. `sameGeneration`: it ran in this delivery's agent
    * conversation; a new generation starts a new conversation, which does not go on with it.
    */
   readonly previousRun: Option.Option<{

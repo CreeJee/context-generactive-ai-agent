@@ -197,22 +197,6 @@ export const CardWorktreeFailedReason = Schema.TaggedUnion({
 });
 export type CardWorktreeFailedReason = typeof CardWorktreeFailedReason.Type;
 
-/** The reason's tag, as failure codes and the board name it. */
-export const cardWorktreeFailedReasonName = CardWorktreeFailedReason.match({
-  SequentialRequired: () => "SequentialRequired" as const,
-  InvalidId: () => "InvalidId" as const,
-  UnsafeWorktreeBase: () => "UnsafeWorktreeBase" as const,
-  GoalBranchMissing: () => "GoalBranchMissing" as const,
-  WorktreeOccupied: () => "WorktreeOccupied" as const,
-  WorktreeMissing: () => "WorktreeMissing" as const,
-  WorktreeDirty: () => "WorktreeDirty" as const,
-  InUse: () => "InUse" as const,
-  GoalAdvanced: () => "GoalAdvanced" as const,
-  ConflictUnresolved: () => "ConflictUnresolved" as const,
-  TargetMissing: () => "TargetMissing" as const,
-  GitFailed: () => "GitFailed" as const,
-});
-
 export class CardWorktreeFailed extends Schema.TaggedError<
   CardWorktreeFailed,
   { readonly brand: unique symbol }

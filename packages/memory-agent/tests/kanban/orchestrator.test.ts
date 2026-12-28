@@ -693,7 +693,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const continued = yield* Deferred.make<boolean>();
         const second = yield* openOwner(
           fixture,
-          (agent) => Effect.as(Deferred.succeed(continued, agent.continuation), finished),
+          (agent) =>
+            Effect.as(Deferred.succeed(continued, Option.isSome(agent.previousRun)), finished),
           yield* Effect.scope,
         );
         yield* second(waitForCards(board.sessionId, allDone));
@@ -803,7 +804,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const continued = yield* Deferred.make<boolean>();
         const second = yield* openOwner(
           fixture,
-          (agent) => Effect.as(Deferred.succeed(continued, agent.continuation), finished),
+          (agent) =>
+            Effect.as(Deferred.succeed(continued, Option.isSome(agent.previousRun)), finished),
           yield* Effect.scope,
         );
         yield* second(
@@ -1185,7 +1187,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(second).toMatchObject({
               attemptNo: 2,
               generation: 1,
-              continuation: false,
+              previousRun: Option.none(),
               card: { title: "Applied title" },
             });
             expect(second.notes).toEqual(['The user changed this card (title: "Applied title").']);

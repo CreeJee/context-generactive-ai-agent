@@ -480,6 +480,21 @@ export const BoardEditResultCases = Schema.Union([BoardEditApplied, BoardEditReq
 /** Answer to a board change: the saved state, or the request stored for an executing card. */
 export type BoardEditResultCases = typeof BoardEditResultCases.Type;
 
+/** Why a board change is refused: the Plan or the card moved on. */
+export const BoardEditRefusalReason = Schema.Literals([
+  "plan_missing",
+  "plan_closed",
+  "plan_version_conflict",
+  "card_missing",
+  "card_finished",
+  "card_status_changed",
+  "card_transition_invalid",
+  "card_not_waiting",
+  "card_held",
+  "card_not_held",
+  "card_not_pending",
+]);
+
 const blockerFields = {
   detail: Schema.NonEmptyString,
   evidence: Schema.Array(Schema.NonEmptyString).pipe(Schema.check(Schema.isMinLength(1))),

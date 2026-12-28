@@ -9,6 +9,7 @@ import {
   type NotificationEntry,
   type NotificationStoreFailed,
 } from "./orchestrator-notifications.ts";
+import { sessionProjectFinder } from "./session-project.ts";
 
 /**
  * Persistent messages one conversation leaves another conversation of the same project
@@ -128,12 +129,8 @@ const toDispatch = (entry: ConversationEntry): SessionDispatch => ({
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const notifications = yield* OrchestratorNotifications;
-  /** One conversation of a project. A run's subagent threads are not `sessions` rows. */
-  const targetOf = SqlSchema.findOneOption({
-    Request: Schema.String,
-    Result: Schema.Struct({ project_id: Schema.String }),
-    execute: (toSessionId) => sql`SELECT project_id FROM sessions WHERE id = ${toSessionId}`,
-  });
+  /** The project of a conversation. A run's subagent threads are not `sessions` rows. */
+  const projectOf = sessionProjectFinder(sql);
   /**
    * The paths of the messages other conversations left a conversation since its user last spoke
    * there, delivered or not. One that wakes nothing counts too: the conversation's next run reads
@@ -167,11 +164,11 @@ const make = Effect.gen(function* () {
    */
   const rejectionOf = (fromSessionId: string, projectId: string, toSessionId: string) =>
     Effect.map(
-      stored(targetOf(toSessionId)),
-      (target): Option.Option<NotifyTargetRejectedReason> => {
+      stored(projectOf(toSessionId)),
+      (targetProjectId): Option.Option<NotifyTargetRejectedReason> => {
         if (toSessionId === fromSessionId) return Option.some("self_target");
-        if (Option.isNone(target)) return Option.some("unknown_target");
-        return target.value.project_id === projectId ? Option.none() : Option.some("other_project");
+        if (Option.isNone(targetProjectId)) return Option.some("unknown_target");
+        return targetProjectId.value === projectId ? Option.none() : Option.some("other_project");
       },
     );
 

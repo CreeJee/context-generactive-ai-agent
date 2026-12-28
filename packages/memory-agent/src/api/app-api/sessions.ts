@@ -6,8 +6,11 @@ import {
   CardFolderView,
   DecisionAnswer,
   DeveloperDecisionRequest,
+  GoalScheduleRefusalReason,
+  KanbanActionRefusalReason,
   KanbanBoardView,
   KanbanStarted,
+  KanbanStartRefusalReason,
 } from "../../kanban/contracts.ts";
 import { EditorMcpServer, EditorMcpServerView } from "../../mcp/contracts.ts";
 import { PermissionMode } from "../../projects/contracts.ts";
@@ -28,10 +31,12 @@ import {
 import {
   BoardEdit,
   BoardEditApplied,
+  BoardEditRefusalReason,
   BoardEditRequested,
   BoardIntent,
   BoardView,
   WorkflowAction,
+  WorkflowActionReason,
   WorkflowMove,
   WorkflowState,
 } from "../../workflow/contracts.ts";
@@ -257,20 +262,7 @@ const DecisionRefusals = [
   ]),
 ] as const;
 
-/** A board change refused because the Plan or the card moved on; the code is the reason. */
-const BoardEditRefused = appRefusal(409, [
-  "plan_missing",
-  "plan_closed",
-  "plan_version_conflict",
-  "card_missing",
-  "card_finished",
-  "card_status_changed",
-  "card_transition_invalid",
-  "card_not_waiting",
-  "card_held",
-  "card_not_held",
-  "card_not_pending",
-]);
+const BoardEditRefused = appRefusal(409, BoardEditRefusalReason.literals);
 
 /** The change would break the Plan's dependencies; `issues` says how. */
 const PlanDependenciesRejected = refusalWith({ issues: Schema.NonEmptyArray(PlanDependencyIssue) })(
@@ -284,49 +276,9 @@ const PlanOutcomesRejected = refusalWith({ unknown: Schema.NonEmptyArray(Unknown
   ["plan_outcomes_rejected"],
 );
 
-/**
- * A kanban action the board's state does not fit, the reason as the code. `request_missing` is
- * also a decision's 404; only the orchestrator's tools raise it here, so it never reaches the page.
- */
-const KanbanActionRefused = appRefusal(409, [
-  "not_kanban",
-  "card_missing",
-  "card_running",
-  "request_missing",
-  "request_resolved",
-  "reassign_needs_edit",
-  "no_goal_change",
-  "card_not_blocked",
-  "card_not_running",
-  "reorder_across_columns",
-  "card_waiting",
-  "card_has_dependents",
-  "transfer_target_invalid",
-  "not_worktree",
-  "merge_started",
-  "detached_head",
-  "goal_has_work",
-  "cards_started",
-  "nothing_to_recheck",
-  "needs_user",
-  "split_too_deep",
-]);
-
-/** The Goal cannot start as a board: no Goal, no executing Plan, or no usable worktree. */
-const KanbanStartRefused = appRefusal(409, [
-  "goal_missing",
-  "plan_not_executing",
-  "worktree_unavailable",
-  "spec_not_approved",
-]);
-
-/** The Goal's dependencies were refused; the code is the reason. */
-const GoalScheduleRefused = appRefusal(409, [
-  "goal_missing",
-  "self_dependency",
-  "other_project",
-  "dependency_cycle",
-]);
+const KanbanActionRefused = appRefusal(409, KanbanActionRefusalReason.literals);
+const KanbanStartRefused = appRefusal(409, KanbanStartRefusalReason.literals);
+const GoalScheduleRefused = appRefusal(409, GoalScheduleRefusalReason.literals);
 
 /** A branch name the scheduler refuses. */
 const InvalidKanbanSettings = appRefusal(400, ["invalid_kanban_settings"]);
@@ -354,20 +306,8 @@ const RunInProgress = appRefusal(409, ["run_in_progress"]);
 /** Nothing in the session is running to cancel. */
 const NoRunningRun = appRefusal(409, ["no_running_run"]);
 
-/**
- * The workflow cannot move or pause that way now; the code is the reason. A `run_in_progress`
- * reason is answered as `RunInProgress`.
- */
-const WorkflowChangeRefused = appRefusal(409, [
-  "goal_missing",
-  "goal_not_active",
-  "goal_not_paused",
-  "goal_terminal",
-  "plan_not_ready",
-  "plan_outdated",
-  "spec_empty",
-  "spec_impure",
-]);
+/** The workflow cannot move or pause that way now; the code is the reason. */
+const WorkflowChangeRefused = appRefusal(409, WorkflowActionReason.literals);
 
 /** The archive, restore or delete cannot start; `blocker` says why. */
 const LifecycleBlocked = LifecycleResult.cases.blocked.pipe(HttpApiSchema.status(409));
@@ -484,7 +424,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
         LifecycleResult.cases.waiting_for_stop.pipe(HttpApiSchema.status(202)),
         LifecycleResult.cases.blocked.pipe(HttpApiSchema.status(202)),
       ],
-      error: [UnknownSession, RunInProgress, WorkflowChangeRefused, LifecycleBlocked],
+      error: [UnknownSession, WorkflowChangeRefused, LifecycleBlocked],
     }),
     /** The project's conversations, newest first; `archived=1` lists only the archived ones. */
     HttpApiEndpoint.get("list", "/api/sessions", {

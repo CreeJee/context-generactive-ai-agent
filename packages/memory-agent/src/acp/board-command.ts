@@ -121,7 +121,7 @@ const misused = (word: BoardWord) =>
     notice: Option.some(i18n._(msg`이렇게 씁니다: ${{ usage: i18n._(usageTexts[word]) }}`)),
   });
 
-const changed = (change: BoardChange) => BoardCommand.Change({ change });
+const changeCommand = (change: BoardChange) => BoardCommand.Change({ change });
 
 /** A word that names one card and nothing else. */
 const oneCard =
@@ -129,7 +129,7 @@ const oneCard =
   ({ words }: BoardLine): BoardCommand =>
     Option.match(Option.fromUndefinedOr(words[0]), {
       onNone: () => misused(action),
-      onSome: (card) => changed({ action, card }),
+      onSome: (card) => changeCommand({ action, card }),
     });
 
 /** A word that names another conversation's Goal and nothing else. */
@@ -138,11 +138,11 @@ const oneGoal =
   ({ words }: BoardLine): BoardCommand =>
     Option.match(Option.fromUndefinedOr(words[0]), {
       onNone: () => misused(action),
-      onSome: (goal) => changed({ action, goal }),
+      onSome: (goal) => changeCommand({ action, goal }),
     });
 
 /** The lines of a list as written: one item a line, a leading bullet dropped, blank lines left out. */
-const listed = (body: string) =>
+const listItems = (body: string) =>
   Arr.filterMap(body.split("\n"), (line) => {
     const item = line.trim().replace(/^[-*•]\s*/u, "");
     return item.length > 0 ? Result.succeed(item) : Result.failVoid;
@@ -155,7 +155,7 @@ const readers = {
     const title = rest.trim();
     return title.length === 0
       ? misused("add")
-      : changed({ action: "add", title, description: body.trim() });
+      : changeCommand({ action: "add", title, description: body.trim() });
   },
   edit: ({ words, rest, body }) =>
     Option.match(Option.fromUndefinedOr(words[0]), {
@@ -165,7 +165,7 @@ const readers = {
         const description = body.trim();
         return title.length === 0 && description.length === 0
           ? misused("edit")
-          : changed({
+          : changeCommand({
               action: "edit",
               card,
               ...optionalProperty("title", title.length === 0 ? undefined : title),
@@ -179,17 +179,20 @@ const readers = {
   criteria: ({ words, body }) =>
     Option.match(Option.fromUndefinedOr(words[0]), {
       onNone: () => misused("criteria"),
-      onSome: (card) => changed({ action: "edit", card, acceptanceCriteria: listed(body) }),
+      onSome: (card) =>
+        changeCommand({ action: "edit", card, acceptanceCriteria: listItems(body) }),
     }),
   depends: ({ words }) => {
     const [card, ...dependsOn] = words;
-    return card === undefined ? misused("depends") : changed({ action: "edit", card, dependsOn });
+    return card === undefined
+      ? misused("depends")
+      : changeCommand({ action: "edit", card, dependsOn });
   },
   move: ({ words }) => {
     const [card, to] = words;
     return card === undefined || to === undefined
       ? misused("move")
-      : changed({ action: "move", card, to });
+      : changeCommand({ action: "move", card, to });
   },
   hold: oneCard("hold"),
   release: oneCard("release"),
@@ -200,7 +203,7 @@ const readers = {
     const [card, to] = words;
     return card === undefined || to === undefined
       ? misused("transfer")
-      : changed({ action: "transfer", card, to });
+      : changeCommand({ action: "transfer", card, to });
   },
   answer: ({ words }) => {
     const [decision, choice] = words;
@@ -208,17 +211,17 @@ const readers = {
       ? misused("answer")
       : BoardCommand.Answer({ reply: { decision, choice } });
   },
-  close: () => changed({ action: "close" }),
-  start: () => changed({ action: "start" }),
-  restart: () => changed({ action: "restart" }),
-  recheck: () => changed({ action: "recheck" }),
-  retarget: () => changed({ action: "retarget" }),
+  close: () => changeCommand({ action: "close" }),
+  start: () => changeCommand({ action: "start" }),
+  restart: () => changeCommand({ action: "restart" }),
+  recheck: () => changeCommand({ action: "recheck" }),
+  retarget: () => changeCommand({ action: "retarget" }),
   wait: oneGoal("wait"),
   unwait: oneGoal("unwait"),
   order: ({ words }) =>
     Option.match(Option.fromUndefinedOr(words[0]), {
       onNone: () => misused("order"),
-      onSome: (goal) => changed({ action: "order", before: goal === "last" ? null : goal }),
+      onSome: (goal) => changeCommand({ action: "order", before: goal === "last" ? null : goal }),
     }),
 } as const satisfies Record<BoardWord, (line: BoardLine) => BoardCommand>;
 
@@ -476,7 +479,7 @@ const boardText = (board: GoalBoard) => {
   const state = [
     `Plan v${plan.version}`,
     i18n._(planStatusTexts[plan.status]),
-    ...(board.kanbanActive
+    ...(board.running !== null
       ? [i18n._(msg({ message: "칸반 실행 중", comment: "The board's loop runs the cards" }))]
       : []),
   ].join(" · ");

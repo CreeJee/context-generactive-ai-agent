@@ -18,6 +18,7 @@ import {
 } from "./card.ts";
 import {
   BoardEdit,
+  BoardEditRefusalReason,
   CardList,
   CardPatch,
   UserChange,
@@ -53,19 +54,7 @@ export class BoardEditRefused extends Schema.TaggedError<
   BoardEditRefused,
   { readonly brand: unique symbol }
 >()("BoardEditRefused", {
-  reason: Schema.Literals([
-    "plan_missing",
-    "plan_closed",
-    "plan_version_conflict",
-    "card_missing",
-    "card_finished",
-    "card_status_changed",
-    "card_transition_invalid",
-    "card_not_waiting",
-    "card_held",
-    "card_not_held",
-    "card_not_pending",
-  ]),
+  reason: BoardEditRefusalReason,
 }) {}
 
 /**

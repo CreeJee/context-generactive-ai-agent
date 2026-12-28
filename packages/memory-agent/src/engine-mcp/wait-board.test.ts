@@ -28,7 +28,6 @@ const quiet: WaitSnapshot = {
   goal: { status: "active" },
   stageOnly: false,
   plan: { version: 1, status: "executing" },
-  kanbanActive: true,
   running,
   cards: [card],
   decisions: [],
@@ -64,7 +63,6 @@ describe("wakeReason", () => {
       ...quiet,
       stageOnly: true,
       plan: { version: 1, status: "ready" },
-      kanbanActive: false,
     };
     expect(wakeReason({ ...staged, running: null })).toBe("staged");
     expect(wakeReason(staged)).toBeNull();

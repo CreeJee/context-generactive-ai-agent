@@ -227,3 +227,56 @@ export type KanbanBoardView = typeof KanbanBoardView.Type;
 /** A Goal that started running as a kanban board, and how its cards run. */
 export const KanbanStarted = Schema.Struct({ goalInstanceId: Schema.String, mode: KanbanMode });
 export type KanbanStarted = typeof KanbanStarted.Type;
+
+/** Why a Goal cannot start as a board: no Goal, no executing Plan, or no usable worktree. */
+export const KanbanStartRefusalReason = Schema.Literals([
+  "goal_missing",
+  "plan_not_executing",
+  "worktree_unavailable",
+  "spec_not_approved",
+]);
+
+/** Why the board's state does not fit a kanban action. */
+export const KanbanActionRefusalReason = Schema.Literals([
+  "not_kanban",
+  "card_missing",
+  "card_running",
+  /** Also a decision's 404; only the orchestrator's tools raise it here, so no page gets it. */
+  "request_missing",
+  "request_resolved",
+  "reassign_needs_edit",
+  "no_goal_change",
+  "card_not_blocked",
+  "card_not_running",
+  "reorder_across_columns",
+  /** A card waiting for a person's decision stays until it is answered or cancelled. */
+  "card_waiting",
+  /** Other cards of the Plan depend on it; they would be left waiting for nothing. */
+  "card_has_dependents",
+  /** The transfer target is this Plan, another project's conversation, or has no Plan. */
+  "transfer_target_invalid",
+  /** The board runs its cards one at a time in the project; there is no Goal branch to move. */
+  "not_worktree",
+  /** The Goal's merge into its target has begun; it stays on the branch it is merging into. */
+  "merge_started",
+  /** The project has no branch checked out to target. */
+  "detached_head",
+  /** The Goal branch has commits that neither branch holds; moving it would drop them. */
+  "goal_has_work",
+  /** Card branches of the Goal exist, cancelled cards' included; they started from the old head. */
+  "cards_started",
+  /** No check of the board ended without a verdict. */
+  "nothing_to_recheck",
+  /** Every check without a verdict needs a person first: a verifier model, account limit or login. */
+  "needs_user",
+  /** The card is a part of a part of a split; splitting it again would go past depth 2. */
+  "split_too_deep",
+]);
+
+/** Why a Goal's dependencies or its place in the project's Goal order are refused. */
+export const GoalScheduleRefusalReason = Schema.Literals([
+  "goal_missing",
+  "self_dependency",
+  "other_project",
+  "dependency_cycle",
+]);

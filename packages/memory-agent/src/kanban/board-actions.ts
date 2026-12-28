@@ -46,7 +46,7 @@ import {
   WorktreeDisposition,
 } from "./worktree.ts";
 import { Sessions } from "../sessions/sessions.ts";
-import { GoalMergeState, GoalSchedules } from "./goal-schedules.ts";
+import { GoalMergeState, GoalSchedules, mergeHandedOff } from "./goal-schedules.ts";
 import { GoalQuestions } from "../questions/questions.ts";
 import {
   QuestionAnswerRefused,
@@ -56,11 +56,12 @@ import {
 import { suggestedGoalOf } from "../questions/markdown.ts";
 import { ProjectScheduler } from "./scheduler.ts";
 import { BoardHealth } from "./board-health.ts";
-import type {
-  CardFolderView,
-  KanbanBoardView,
-  KanbanCardView,
-  KanbanScheduleView,
+import {
+  type CardFolderView,
+  KanbanActionRefusalReason,
+  type KanbanBoardView,
+  type KanbanCardView,
+  type KanbanScheduleView,
 } from "./contracts.ts";
 
 export type {
@@ -83,40 +84,7 @@ export class KanbanActionRefused extends Schema.TaggedError<
   KanbanActionRefused,
   { readonly brand: unique symbol }
 >()("KanbanActionRefused", {
-  reason: Schema.Literals([
-    "not_kanban",
-    "card_missing",
-    "card_running",
-    "request_missing",
-    "request_resolved",
-    "reassign_needs_edit",
-    "no_goal_change",
-    "card_not_blocked",
-    "card_not_running",
-    "reorder_across_columns",
-    /** A card waiting for a person's decision stays until it is answered or cancelled. */
-    "card_waiting",
-    /** Other cards of the Plan depend on it; they would be left waiting for nothing. */
-    "card_has_dependents",
-    /** The transfer target is this Plan, another project's conversation, or has no Plan. */
-    "transfer_target_invalid",
-    /** The board runs its cards one at a time in the project; there is no Goal branch to move. */
-    "not_worktree",
-    /** The Goal's merge into its target has begun; it stays on the branch it is merging into. */
-    "merge_started",
-    /** The project has no branch checked out to target. */
-    "detached_head",
-    /** The Goal branch has commits that neither branch holds; moving it would drop them. */
-    "goal_has_work",
-    /** Card branches of the Goal exist, cancelled cards' included; they started from the old head. */
-    "cards_started",
-    /** No check of the board ended without a verdict. */
-    "nothing_to_recheck",
-    /** Every check without a verdict needs a person first: a verifier model, account limit or login. */
-    "needs_user",
-    /** The card is a part of a part of a split; splitting it again would go past depth 2. */
-    "split_too_deep",
-  ]),
+  reason: KanbanActionRefusalReason,
 }) {}
 
 /** How the orchestrator resolves a user's change to an executing card. */
@@ -165,23 +133,6 @@ const describePatch = (patch: CardPatch) =>
   Object.entries(patch)
     .map(([field, value]) => `${field}: ${JSON.stringify(value)}`)
     .join("; ");
-
-/** A merge that took the Goal's work out of its hands (병합 후); everything else is before it. */
-const postMergeState = GoalMergeState.match({
-  Merged: () => true,
-  ManualMerge: () => true,
-  PullRequestPending: () => true,
-  PullRequestCreated: () => true,
-  PullRequestUncertain: () => true,
-  PullRequestFailed: () => true,
-  Stopped: () => false,
-  ResolvingConflict: () => false,
-  Verifying: () => false,
-  VerifyFailed: () => false,
-  WaitingWorktree: () => false,
-  TargetMoving: () => false,
-  AwaitingDecision: () => false,
-});
 
 /** The answer to a domain question: the conversation whose Goal asked, and the choice. */
 export interface QuestionAnswerInput {
@@ -1109,7 +1060,9 @@ const make = Effect.gen(function* () {
      * checks, outcome checks and the Goal-level check, except those only a person can unblock
      * (`verdictNeedsUser`): checking them again as they are would fail the same way.
      */
-    recheck: Effect.fn("KanbanBoardActions.recheck")(function* (sessionId: string) {
+    rerunUnjudgedChecks: Effect.fn("KanbanBoardActions.rerunUnjudgedChecks")(function* (
+      sessionId: string,
+    ) {
       yield* board(sessionId);
       const { rechecked, left } = yield* orchestrator.rerunUnjudgedChecks(
         sessionId,
@@ -1167,7 +1120,7 @@ const make = Effect.gen(function* () {
         Option.map(yield* schedules.get(goalInstanceId), (found) => found.merge),
       );
       const postMerge =
-        (merge !== null && postMergeState(merge)) ||
+        mergeHandedOff(merge) ||
         state.goal?.status === "completed" ||
         state.plan?.status === "completed" ||
         state.plan?.status === "closed";

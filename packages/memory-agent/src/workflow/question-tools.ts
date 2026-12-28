@@ -1,9 +1,10 @@
 import { Effect, Match, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
-import { SqlClient, SqlSchema } from "effect/sql";
+import { SqlClient } from "effect/sql";
 import type { KanbanBoardActions, MarkReconciledInput } from "../kanban/board-actions.ts";
 import { DomainQuestionInput } from "../questions/contracts.ts";
 import { GoalQuestions } from "../questions/questions.ts";
+import { sessionProjectFinder } from "../sessions/session-project.ts";
 import { Workflows } from "./workflow.ts";
 
 /**
@@ -20,22 +21,16 @@ export interface QuestionToolSession {
   readonly finished: boolean;
 }
 
-const ProjectRow = Schema.Struct({ project_id: Schema.String });
-
 /** Reads `sessionId`'s project, Goal and whether that Goal is finished. */
 export const questionToolSession = Effect.fn("QuestionTools.session")(function* (
   sessionId: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const workflows = yield* Workflows;
-  const project = yield* SqlSchema.findOne({
-    Request: Schema.String,
-    Result: ProjectRow,
-    execute: (id) => sql`SELECT project_id FROM sessions WHERE id = ${id}`,
-  })(sessionId);
+  const projectId = yield* Effect.flatMap(sessionProjectFinder(sql)(sessionId), Effect.fromOption);
   const state = yield* workflows.get(sessionId);
   return {
-    projectId: project.project_id,
+    projectId,
     goalInstanceId: yield* workflows.goalInstanceId(sessionId),
     finished:
       state.goal?.status === "completed" ||

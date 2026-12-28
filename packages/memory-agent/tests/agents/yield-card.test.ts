@@ -57,7 +57,7 @@ testAgent({ testProvider: { responder } })("yield_card", (it) => {
         card: step,
         attemptNo: 1,
         worktree,
-        continuation: false,
+
         previousRun: Option.none(),
         notes: [],
         generation: 1,

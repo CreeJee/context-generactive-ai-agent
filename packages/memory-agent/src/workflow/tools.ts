@@ -14,7 +14,8 @@ import {
 } from "./workflow.ts";
 import { runTool, type RunTool, type ToolCall } from "../tools/run-tool.ts";
 import { RuleSource, type ResolvedRules } from "./rules.ts";
-import { unknownStepOutcomeText } from "./step-outcomes.ts";
+import type { PlanDependenciesRejected } from "./plan-schedule.ts";
+import { type PlanOutcomesRejected, unknownStepOutcomeText } from "./step-outcomes.ts";
 import { OutcomeStatus, outcomeStatusWord, type OutcomeStanding } from "./outcome-ledger.ts";
 import { WorkflowExecution } from "./execution.ts";
 import { BoardAuthor, stepProgressStatus } from "./card.ts";
@@ -174,6 +175,20 @@ const phaseTools = {
   chat: [],
 } as const satisfies Record<WorkflowPhase, ReadonlyArray<WorkflowTool>>;
 
+/** A Plan the save rejected, answered to the model with what to correct. */
+const rejectedPlan = {
+  PlanDependenciesRejected: ({ issues }: PlanDependenciesRejected) =>
+    Effect.succeed({
+      error: "plan_dependencies_rejected" as const,
+      issues: issues.map(dependencyIssueText),
+    }),
+  PlanOutcomesRejected: ({ unknown }: PlanOutcomesRejected) =>
+    Effect.succeed({
+      error: "plan_outcomes_rejected" as const,
+      issues: unknown.map(unknownStepOutcomeText),
+    }),
+};
+
 const make = Effect.gen(function* () {
   const events = yield* AppEvents;
   const runtime = yield* Effect.context<Workflows | WorkflowExecution>();
@@ -259,18 +274,7 @@ const make = Effect.gen(function* () {
         ).pipe(
           published,
           Effect.map(savedPlan),
-          Effect.catchTags({
-            PlanDependenciesRejected: (failure) =>
-              Effect.succeed({
-                error: "plan_dependencies_rejected" as const,
-                issues: failure.issues.map(dependencyIssueText),
-              }),
-            PlanOutcomesRejected: ({ unknown: unclassified }) =>
-              Effect.succeed({
-                error: "plan_outcomes_rejected" as const,
-                issues: unclassified.map(unknownStepOutcomeText),
-              }),
-          }),
+          Effect.catchTags(rejectedPlan),
           Effect.provideContext(runtime),
         ),
 
@@ -283,16 +287,7 @@ const make = Effect.gen(function* () {
           Effect.catchTags({
             BoardEditRefused: (failure) =>
               Effect.succeed({ error: "plan_edit_refused" as const, reason: failure.reason }),
-            PlanDependenciesRejected: (failure) =>
-              Effect.succeed({
-                error: "plan_dependencies_rejected" as const,
-                issues: failure.issues.map(dependencyIssueText),
-              }),
-            PlanOutcomesRejected: ({ unknown: unclassified }) =>
-              Effect.succeed({
-                error: "plan_outcomes_rejected" as const,
-                issues: unclassified.map(unknownStepOutcomeText),
-              }),
+            ...rejectedPlan,
           }),
           Effect.provideContext(runtime),
         ),

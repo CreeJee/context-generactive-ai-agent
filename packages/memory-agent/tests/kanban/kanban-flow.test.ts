@@ -55,10 +55,10 @@ import {
 import { GoalMergeState, GoalSchedules } from "../../src/kanban/goal-schedules.ts";
 import {
   DecisionAnswer,
-  decisionKindName,
   goalDecisionCardId,
   DeveloperDecisions,
 } from "../../src/kanban/developer-decision.ts";
+import { tagOf } from "../../src/runtime/failure-tag.ts";
 import { BoardHealth } from "../../src/kanban/board-health.ts";
 import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
@@ -839,7 +839,11 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const runs = yield* Ref.get(continued);
         expect(
           runs
-            .map((agent) => [agent.card.id, agent.continuation, agent.worktree.toolRoot])
+            .map((agent) => [
+              agent.card.id,
+              Option.isSome(agent.previousRun),
+              agent.worktree.toolRoot,
+            ])
             .toSorted(([left], [right]) => String(left).localeCompare(String(right))),
         ).toEqual([
           ["a", true, worktreeOf("a")],
@@ -989,7 +993,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             );
             expect(
               waiting.map((requests) =>
-                requests.map((request) => [request.cardId, decisionKindName(request.kind)]),
+                requests.map((request) => [request.cardId, tagOf(request.kind)]),
               ),
             ).toEqual([
               [[goalDecisionCardId, "ProtectedBranchMerge"]],
@@ -1663,7 +1667,9 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 },
               ]);
               expect(yield* Ref.get(agentRuns)).toBe(1);
-              expect(yield* Effect.flip(actions.recheck(board.sessionId))).toMatchObject({
+              expect(
+                yield* Effect.flip(actions.rerunUnjudgedChecks(board.sessionId)),
+              ).toMatchObject({
                 _tag: "KanbanActionRefused",
                 reason: "needs_user",
               });
@@ -1682,7 +1688,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
               // A failure that passes: the planner checks the card again without re-coding it.
               yield* Ref.set(cardFailure, null);
-              expect(yield* actions.recheck(board.sessionId)).toEqual({ rechecked: 1 });
+              expect(yield* actions.rerunUnjudgedChecks(board.sessionId)).toEqual({ rechecked: 1 });
               yield* waitForCards(board.sessionId, (cards) => status(cards, "a") === "done");
               expect((yield* viewOf)?.unjudgedCards).toEqual([]);
               expect(yield* Ref.get(agentRuns)).toBe(1);
@@ -1742,7 +1748,9 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               expect(yield* waitingCalls(board.sessionId)).toMatchObject([
                 { reasons: '["checks_unjudged"]' },
               ]);
-              expect(yield* Effect.flip(actions.recheck(board.sessionId))).toMatchObject({
+              expect(
+                yield* Effect.flip(actions.rerunUnjudgedChecks(board.sessionId)),
+              ).toMatchObject({
                 _tag: "KanbanActionRefused",
                 reason: "needs_user",
               });
@@ -1758,13 +1766,15 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
               // A failure that passes: the planner checks it again itself.
               yield* Ref.set(outcomeFailure, null);
-              expect(yield* actions.recheck(board.sessionId)).toEqual({ rechecked: 1 });
+              expect(yield* actions.rerunUnjudgedChecks(board.sessionId)).toEqual({ rechecked: 1 });
               const [verdict] = yield* eventually(
                 (yield* OutcomeLedger).latest(board.goalInstanceId),
                 (latest) => latest.length > 0,
               );
               expect(verdict).toMatchObject({ outcomeId: "O1", met: true });
-              expect(yield* Effect.flip(actions.recheck(board.sessionId))).toMatchObject({
+              expect(
+                yield* Effect.flip(actions.rerunUnjudgedChecks(board.sessionId)),
+              ).toMatchObject({
                 _tag: "KanbanActionRefused",
                 reason: "nothing_to_recheck",
               });
@@ -1810,7 +1820,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length > 0),
             ).toMatchObject([{ reasons: '["checks_unjudged"]' }]);
             yield* Ref.set(goalFailure, null);
-            expect(yield* actions.recheck(board.sessionId)).toEqual({ rechecked: 1 });
+            expect(yield* actions.rerunUnjudgedChecks(board.sessionId)).toEqual({ rechecked: 1 });
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
           }),
         );

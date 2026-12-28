@@ -1,6 +1,7 @@
 import { Context, Effect, HashMap, Iterable, Layer, Match, Option, Schema } from "effect";
 import type { PlatformError } from "effect/PlatformError";
 import type { SqlError } from "effect/sql";
+import { eachAction } from "../each-action.ts";
 import { AppEvents } from "../events/app-events.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { CardDraft, CardPatch, cardTransitions, BoardEditRefused } from "../workflow/board-edit.ts";
@@ -119,19 +120,7 @@ const KanbanEdit = Schema.Union([
     card: CardDraft,
     cardIds: Schema.Array(CardId).pipe(Schema.check(Schema.isMinLength(1))),
   }),
-  Schema.Struct({
-    action: Schema.Literals(["cancel", "requeue"]),
-    cardId: CardId,
-  }).pipe(
-    Schema.decodeTo(
-      Schema.toType(
-        Schema.Union([
-          Schema.Struct({ action: Schema.Literal("cancel"), cardId: CardId }),
-          Schema.Struct({ action: Schema.Literal("requeue"), cardId: CardId }),
-        ]),
-      ),
-    ),
-  ),
+  eachAction({ actions: ["cancel", "requeue"], fields: { cardId: CardId } }),
   Schema.Struct({
     action: Schema.Literal("move"),
     cardId: CardId,
@@ -143,18 +132,7 @@ const KanbanEdit = Schema.Union([
     action: Schema.Literal("apply_goal_change"),
     verdicts: Schema.Array(VerdictInput),
   }),
-  Schema.Struct({
-    action: Schema.Literals(["retarget", "recheck"]),
-  }).pipe(
-    Schema.decodeTo(
-      Schema.toType(
-        Schema.Union([
-          Schema.Struct({ action: Schema.Literal("retarget") }),
-          Schema.Struct({ action: Schema.Literal("recheck") }),
-        ]),
-      ),
-    ),
-  ),
+  eachAction({ actions: ["retarget", "recheck"], fields: {} }),
 ]);
 const EditBoardInput = Schema.Struct({ edit: KanbanEdit });
 const ReadBoardInput = Schema.Struct({});
@@ -351,7 +329,7 @@ const make = Effect.gen(function* () {
               apply_goal_change: ({ verdicts }) =>
                 actions.applyGoalChange(sessionId, verdicts.map(toVerdict), author),
               retarget: () => actions.retarget(sessionId),
-              recheck: () => actions.recheck(sessionId),
+              recheck: () => actions.rerunUnjudgedChecks(sessionId),
             }),
           ),
         ),

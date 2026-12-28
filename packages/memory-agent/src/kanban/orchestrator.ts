@@ -107,6 +107,7 @@ import { overlappingBoundaries, ProjectScheduler } from "./scheduler.ts";
 import { CardWorkspaceJanitor } from "./workspace-janitor.ts";
 import { boardRunId } from "./board-run.ts";
 import { KanbanAttentionReason } from "./attention.ts";
+import { KanbanStartRefusalReason } from "./contracts.ts";
 
 /**
  * The Goal orchestrator loop of a kanban board (docs/kanban-orchestration.md "오케스트레이터
@@ -151,12 +152,7 @@ export class KanbanStartRefused extends Schema.TaggedError<
   KanbanStartRefused,
   { readonly brand: unique symbol }
 >()("KanbanStartRefused", {
-  reason: Schema.Literals([
-    "goal_missing",
-    "plan_not_executing",
-    "worktree_unavailable",
-    "spec_not_approved",
-  ]),
+  reason: KanbanStartRefusalReason,
 }) {}
 
 /** How a repeated failure of a card is answered, by its place on the ladder. */
@@ -1879,14 +1875,15 @@ const make = (options: KanbanOrchestratorOptions) =>
       goalCheckFailure: merges.goalCheckFailure,
 
       /**
-       * Runs again the checks of the session's board that ended without a verdict and that `which`
-       * picks (card checks, outcome checks and the Goal-level check); the board looks now and
-       * starts them. How many it runs again, and how many it left. A user leaves `which` out: they
-       * may have changed what kept a check from a verdict, such as the verifier's model or account.
+       * Runs again the checks of the session's board that ended without a verdict and that
+       * `shouldRerun` picks (card checks, outcome checks and the Goal-level check); the board looks
+       * now and starts them. How many it runs again, and how many it left. A user leaves
+       * `shouldRerun` out: they may have changed what kept a check from a verdict, such as the
+       * verifier's model or account.
        */
       rerunUnjudgedChecks: Effect.fn("KanbanOrchestrator.rerunUnjudgedChecks")(function* (
         sessionId: string,
-        which: (failure: VerdictFailure) => boolean = () => true,
+        shouldRerun: (failure: VerdictFailure) => boolean = () => true,
       ) {
         const none = { rechecked: 0, left: 0 };
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
@@ -1896,9 +1893,9 @@ const make = (options: KanbanOrchestratorOptions) =>
         const cards = yield* forgetUnjudgedChecks({
           unjudged: unjudgedCards,
           goalInstanceId,
-          which,
+          shouldRerun,
         });
-        const goalChecks = yield* merges.rerunUnjudgedChecks(goal.value, which);
+        const goalChecks = yield* merges.rerunUnjudgedChecks(goal.value, shouldRerun);
         const rechecked = cards.rechecked + goalChecks.rechecked;
         if (cards.rechecked > 0) yield* events.publishSession(sessionId, "run-state");
         if (rechecked > 0) yield* PubSub.publish(pokes, goalInstanceId);

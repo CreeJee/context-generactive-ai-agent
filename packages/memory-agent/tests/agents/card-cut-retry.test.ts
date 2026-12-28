@@ -72,7 +72,6 @@ const deliveries = Effect.fnUntraced(function* (id: string) {
       card: planStep(id),
       attemptNo,
       worktree: { toolRoot: project.root, deniedRoots: [] },
-      continuation: Option.isSome(previousRun),
       previousRun,
       notes: [],
       generation,

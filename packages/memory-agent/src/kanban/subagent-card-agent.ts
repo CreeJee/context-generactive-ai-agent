@@ -563,13 +563,14 @@ const make = Effect.gen(function* () {
               return failed("failed");
             const ranId = yield* Ref.make(Option.none<string>());
             const message = [
-              ...(run.continuation
-                ? [
-                    Option.exists(run.previousRun, ({ sameGeneration }) => sameGeneration)
-                      ? "You worked on this card before. Your earlier changes are already in your folder: check what is there before you change anything, and do not redo work that is done."
-                      : "You worked on this card before, in an earlier conversation that is not shown here. Your earlier changes are already in your folder: read the files and the git history to see what is done before you change anything, and do not redo work that is done.",
-                  ]
-                : []),
+              ...Option.match(run.previousRun, {
+                onNone: () => [],
+                onSome: ({ sameGeneration }) => [
+                  sameGeneration
+                    ? "You worked on this card before. Your earlier changes are already in your folder: check what is there before you change anything, and do not redo work that is done."
+                    : "You worked on this card before, in an earlier conversation that is not shown here. Your earlier changes are already in your folder: read the files and the git history to see what is done before you change anything, and do not redo work that is done.",
+                ],
+              }),
               ...listed("Since your last run", run.notes),
               yield* cardGoal(run.sessionId),
               cardText(run.card),

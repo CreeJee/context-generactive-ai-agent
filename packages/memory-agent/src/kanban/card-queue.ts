@@ -213,12 +213,12 @@ const bringDependencies = Effect.fnUntraced(function* (
   workspace: CardWorkspace,
   cardRef: CardRef,
   { card, steps }: { readonly card: PlanStep; readonly steps: readonly PlanStep[] },
-  continuation: boolean,
+  ranBefore: boolean,
 ) {
   if (dependenciesDone(steps)(card)) {
     const caughtUp = workspace.catchUpWithGoal(cardRef);
     // A card that ran before holds its dependencies' work already; a new one may not.
-    yield* continuation
+    yield* ranBefore
       ? caughtUp.pipe(Effect.catch(logFailure("Card worktree did not catch up with Goal")))
       : caughtUp;
     return DependencySeed.Seeded();
@@ -250,7 +250,6 @@ const deliverCard = Effect.fnUntraced(function* (payload: CardRunPayload, goal: 
   const janitor = yield* CardWorkspaceJanitor;
   const key = payload satisfies CardAttemptKey;
   const delivery = yield* attempts.startDelivery(key);
-  const continuation = yield* attempts.hasRuns(payload.goalInstanceId, payload.cardId);
   const { generation } = yield* attempts.ladder(payload.goalInstanceId, payload.cardId);
   const previousRun = Option.map(
     yield* attempts.lastRun(payload.goalInstanceId, payload.cardId, generation),
@@ -278,10 +277,10 @@ const deliverCard = Effect.fnUntraced(function* (payload: CardRunPayload, goal: 
     return yield* DeliveryStart.$match(start, {
       Ended: (ended) => Effect.succeed({ start: ended, seed: DependencySeed.Seeded() }),
       CardMayRun: (found) =>
-        Effect.map(bringDependencies(workspace, cardRef, found, continuation), (seed) => ({
-          start: found,
-          seed,
-        })),
+        Effect.map(
+          bringDependencies(workspace, cardRef, found, Option.isSome(previousRun)),
+          (seed) => ({ start: found, seed }),
+        ),
     });
   }).pipe(Effect.repeat({ until: ({ seed }) => !DependencySeed.$is("Missing")(seed), times: 2 }));
 
@@ -297,7 +296,6 @@ const deliverCard = Effect.fnUntraced(function* (payload: CardRunPayload, goal: 
           card,
           attemptNo: payload.attemptNo,
           worktree,
-          continuation,
           previousRun,
           notes: payload.notes,
           generation,

@@ -1,4 +1,5 @@
 import { Effect, Match, Schema } from "effect";
+import { eachAction } from "../each-action.ts";
 import { GoalOutcome, GoalQuestion, OutcomeId, type GoalArtifact } from "./contracts.ts";
 import type { UpdateGoal } from "./workflow.ts";
 
@@ -26,20 +27,7 @@ export const GoalEdit = Schema.Union([
   Schema.Struct({ action: Schema.Literal("add_outcome"), outcome: GoalOutcome }),
   Schema.Struct({ action: Schema.Literal("edit_outcome"), outcomeId: OutcomeId, text: Text }),
   Schema.Struct({ action: Schema.Literal("remove_outcome"), outcomeId: OutcomeId }),
-  Schema.Struct({
-    action: Schema.Literals(["add_item", "remove_item"]),
-    list: GoalList,
-    text: Text,
-  }).pipe(
-    Schema.decodeTo(
-      Schema.toType(
-        Schema.Union([
-          Schema.Struct({ action: Schema.Literal("add_item"), list: GoalList, text: Text }),
-          Schema.Struct({ action: Schema.Literal("remove_item"), list: GoalList, text: Text }),
-        ]),
-      ),
-    ),
-  ),
+  eachAction({ actions: ["add_item", "remove_item"], fields: { list: GoalList, text: Text } }),
   Schema.Struct({ action: Schema.Literal("edit_item"), list: GoalList, text: Text, newText: Text }),
   Schema.Struct({ action: Schema.Literal("add_question"), question: GoalQuestion }),
   Schema.Struct({

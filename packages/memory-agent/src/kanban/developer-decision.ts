@@ -25,6 +25,7 @@ import {
   OwnerWorkflowAdmissionResult,
 } from "../workflow/owner-workflow-storage.ts";
 import { Workflows, WorkflowStorageError } from "../workflow/workflow.ts";
+import { tagOf } from "../runtime/failure-tag.ts";
 import {
   DecisionAnswer,
   DecisionCloseReason,
@@ -42,18 +43,6 @@ import {
 export { DecisionKind } from "./developer-decision-schema.ts";
 export { DecisionAnswer, DecisionCloseReason, goalDecisionCardId, type DeveloperDecisionRequest };
 
-/** The kind's tag, as the card's history and pages name it. */
-export const decisionKindName = DecisionKind.match({
-  IntegrationConflict: () => "IntegrationConflict" as const,
-  ImpactUnclear: () => "ImpactUnclear" as const,
-  RetryExhausted: () => "RetryExhausted" as const,
-  ProtectedBranchMerge: () => "ProtectedBranchMerge" as const,
-  MergeConflict: () => "MergeConflict" as const,
-  FileOverlap: () => "FileOverlap" as const,
-  SpecCheckRejected: () => "SpecCheckRejected" as const,
-  PreReleaseReview: () => "PreReleaseReview" as const,
-});
-
 /** Whether a request kind is about one card or the whole Goal. */
 const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.match({
   IntegrationConflict: () => "card" as const,
@@ -64,18 +53,6 @@ const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.ma
   MergeConflict: () => "goal" as const,
   SpecCheckRejected: () => "goal" as const,
   PreReleaseReview: () => "goal" as const,
-});
-
-/** The answer's tag; it names the request kind the answer is for. */
-const decisionAnswerName = DecisionAnswer.match({
-  IntegrationConflict: () => "IntegrationConflict" as const,
-  ImpactUnclear: () => "ImpactUnclear" as const,
-  RetryExhausted: () => "RetryExhausted" as const,
-  ProtectedBranchMerge: () => "ProtectedBranchMerge" as const,
-  MergeConflict: () => "MergeConflict" as const,
-  FileOverlap: () => "FileOverlap" as const,
-  SpecCheckRejected: () => "SpecCheckRejected" as const,
-  PreReleaseReview: () => "PreReleaseReview" as const,
 });
 
 /**
@@ -285,11 +262,11 @@ const answerFits = (kind: DecisionKind, answer: DecisionAnswer) =>
         DecisionAnswer.guards.PreReleaseReview(answer) &&
         preReleaseChoices(facts).includes(answer.choice),
     },
-    (other) => DecisionAnswer.guards[decisionKindName(other)](answer),
+    (other) => DecisionAnswer.guards[tagOf(other)](answer),
   );
 
 const sameAnswer = (left: DecisionAnswer, right: DecisionAnswer) =>
-  DecisionAnswer.guards[decisionAnswerName(left)](right) && left.choice === right.choice;
+  DecisionAnswer.guards[tagOf(left)](right) && left.choice === right.choice;
 
 const make = Effect.gen(function* () {
   const engine = yield* WorkflowEngine.WorkflowEngine;
@@ -560,7 +537,7 @@ const make = Effect.gen(function* () {
                       cardId: input.cardId,
                       from: card.status,
                       to: "developer_decision",
-                      detail: `card ${input.cardId} waits for a decision: ${decisionKindName(input.kind)}`,
+                      detail: `card ${input.cardId} waits for a decision: ${tagOf(input.kind)}`,
                     },
                     input.author,
                   ),

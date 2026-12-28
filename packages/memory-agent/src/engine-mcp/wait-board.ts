@@ -27,7 +27,6 @@ export interface WaitSnapshot {
   readonly goal: { readonly status: string } | null;
   readonly stageOnly: boolean;
   readonly plan: { readonly version: number; readonly status: string } | null;
-  readonly kanbanActive: boolean;
   readonly running: {
     readonly loopStopped: boolean;
     readonly paused: boolean;
@@ -73,21 +72,17 @@ const canRunWhenDue = (snapshot: WaitSnapshot, card: WaitSnapshot["cards"][numbe
     snapshot.cards.some((other) => other.id === id && other.status === "done"),
   );
 
-/** A running board that cannot move without a person: nothing runs or can run, a card blocked. */
-const isBlocked = (snapshot: WaitSnapshot) => {
-  const working = snapshot.cards.some(
-    ({ status }) => status === "in_progress" || status === "verify",
+/**
+ * A running board that cannot move without a person: a card is blocked, and none runs or can run
+ * now or once its timer ends.
+ */
+const isBlocked = (snapshot: WaitSnapshot) =>
+  snapshot.running !== null &&
+  snapshot.cards.some(({ status }) => status === "blocked") &&
+  !snapshot.cards.some(
+    (card) =>
+      card.status === "in_progress" || card.status === "verify" || canRunWhenDue(snapshot, card),
   );
-  const assignable = snapshot.cards.some(
-    (card) => card.notBefore === null && canRunWhenDue(snapshot, card),
-  );
-  // Only a card the loop will start once its timer ends keeps the board from being blocked.
-  const delayed = snapshot.cards.some(
-    (card) => card.notBefore !== null && canRunWhenDue(snapshot, card),
-  );
-  const blocked = snapshot.cards.some(({ status }) => status === "blocked");
-  return snapshot.kanbanActive && !working && !assignable && !delayed && blocked;
-};
 
 /** The first 깨움 사유 the snapshot holds, in priority order, or null. */
 export const wakeReason = (snapshot: WaitSnapshot): WakeReason | null => {
@@ -102,11 +97,7 @@ export const wakeReason = (snapshot: WaitSnapshot): WakeReason | null => {
     loop_stopped: running?.loopStopped ?? false,
     planner_stalled: running?.plannerStalled ?? false,
     blocked: isBlocked(snapshot),
-    staged:
-      snapshot.stageOnly &&
-      snapshot.plan?.status === "ready" &&
-      !snapshot.kanbanActive &&
-      running === null,
+    staged: snapshot.stageOnly && snapshot.plan?.status === "ready" && running === null,
     merged:
       running?.merge !== null &&
       running?.merge !== undefined &&
@@ -125,7 +116,6 @@ const boardFingerprint = (snapshot: WaitSnapshot): string =>
   JSON.stringify({
     plan: snapshot.plan === null ? null : [snapshot.plan.version, snapshot.plan.status],
     goal: snapshot.goal?.status ?? null,
-    kanbanActive: snapshot.kanbanActive,
     stageOnly: snapshot.stageOnly,
     cards: snapshot.cards.map((card) => [
       card.id,

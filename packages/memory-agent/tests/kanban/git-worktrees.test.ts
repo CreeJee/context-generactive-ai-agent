@@ -17,7 +17,6 @@ import {
   CardIntegrationConflict,
   cardToolProject,
   CardWorktreeFailedReason,
-  cardWorktreeFailedReasonName,
   CardWorktrees,
   DependencySeed,
   GoalRetarget,
@@ -28,6 +27,7 @@ import {
   WorktreeCleanup,
 } from "../../src/kanban/worktree.ts";
 import { gitCardWorktreesLayer, worktreesBesideStorage } from "../../src/kanban/git-worktrees.ts";
+import { tagOf } from "../../src/runtime/failure-tag.ts";
 
 /** Builds a layer in the test's scope and provides what it made. */
 const provideLayer =
@@ -254,7 +254,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               worktrees.squashIntoGoal(card(id), `Card ${id}`).pipe(
                 Effect.map((integration) => ({ id, integration: integrationName(integration) })),
                 Effect.catchTag("CardWorktreeFailed", (failure) =>
-                  Effect.succeed({ id, integration: cardWorktreeFailedReasonName(failure.reason) }),
+                  Effect.succeed({ id, integration: tagOf(failure.reason) }),
                 ),
               ),
             { concurrency: "unbounded" },
@@ -307,7 +307,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           // Nothing is committed while conflict markers remain; the resolved merge is committed as
           // the merge, and the card then joins the Goal.
           const unresolved = yield* Effect.flip(worktrees.commitWork(card("c"), "c resolves"));
-          expect(cardWorktreeFailedReasonName(unresolved.reason)).toBe("ConflictUnresolved");
+          expect(tagOf(unresolved.reason)).toBe("ConflictUnresolved");
           yield* fs.writeFileString(path.join(cWorktree.toolRoot, "a.txt"), "from a and c\n");
           expect(Option.isSome(yield* worktrees.commitWork(card("c"), "c resolves"))).toBe(true);
           expect(

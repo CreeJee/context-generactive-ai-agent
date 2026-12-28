@@ -2424,7 +2424,7 @@ testAgent({ testProvider: { delayedResponseGate: workingResponse.waitFor } })(
                 card: { ...step, status: "ready", evidence: [] },
                 attemptNo: 1,
                 worktree: { toolRoot: project.root, deniedRoots: [] },
-                continuation: false,
+
                 previousRun: Option.none(),
                 notes: [],
                 generation: 1,

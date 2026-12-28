@@ -99,7 +99,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("card cut calls"
         card: planStep(id),
         attemptNo,
         worktree: { toolRoot: project.root, deniedRoots: [] },
-        continuation: false,
+
         previousRun: Option.none(),
         notes: [],
         generation,

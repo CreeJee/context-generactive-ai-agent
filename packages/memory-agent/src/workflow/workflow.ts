@@ -31,6 +31,7 @@ import {
   standingOf,
   stepsOf,
 } from "./goal-transitions.ts";
+import { sessionProjectFinder } from "../sessions/session-project.ts";
 import { currentStatesSql, revisionStateSql } from "./state-rows.ts";
 import {
   BoardAuthor,
@@ -433,20 +434,16 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           ? wiki.discardOverlay(identity.value.goal_instance_id)
           : Effect.void,
       );
-    const sessionProject = SqlSchema.findOneOption({
-      Request: Schema.String,
-      Result: Schema.Struct({ project_id: Schema.String }),
-      execute: (sessionId) => sql`SELECT project_id FROM sessions WHERE id = ${sessionId}`,
-    });
+    const projectOf = sessionProjectFinder(sql);
     /**
      * Locks the Goal's spec as its Plan starts running. No Overlay, or one no longer active, leaves
      * the run as it was; an empty or impure spec refuses the run.
      */
     const approveGoalOverlay = Effect.fnUntraced(function* (sessionId: string) {
       const identity = yield* goalIdentity(sessionId);
-      const project = yield* sessionProject(sessionId);
-      if (Option.isNone(identity) || Option.isNone(project)) return;
-      yield* wiki.approveOverlay(project.value.project_id, identity.value.goal_instance_id).pipe(
+      const projectId = yield* projectOf(sessionId);
+      if (Option.isNone(identity) || Option.isNone(projectId)) return;
+      yield* wiki.approveOverlay(projectId.value, identity.value.goal_instance_id).pipe(
         Effect.asVoid,
         Effect.catchTags({
           OverlayNotFound: () => Effect.void,

@@ -7,14 +7,14 @@ import {
   Layer,
   Option,
   PubSub,
-  Schema,
   Scope,
   Stream,
   SynchronizedRef,
 } from "effect";
-import { SqlClient, SqlSchema } from "effect/sql";
+import { SqlClient } from "effect/sql";
 import { aborted } from "../runtime/aborted.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
+import { sessionProjectFinder } from "../sessions/session-project.ts";
 import type {
   AppChangedEvent,
   AppEventFrame,
@@ -155,14 +155,10 @@ export const makeAppEvents: Effect.Effect<AppEventsApi> = create(() => Effect.su
 
 const liveAppEvents = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const projectOf = SqlSchema.findOneOption({
-    Request: Schema.String,
-    Result: Schema.Struct({ project_id: Schema.String }),
-    execute: (sessionId) => sql`SELECT project_id FROM sessions WHERE id = ${sessionId}`,
-  });
+  const projectOf = sessionProjectFinder(sql);
   return yield* create((sessionId) =>
     projectOf(sessionId).pipe(
-      Effect.map((row) => Option.getOrNull(Option.map(row, ({ project_id }) => project_id))),
+      Effect.map(Option.getOrNull),
       // A missed hint only delays a page's reload; the change it announces is already stored.
       Effect.catch((error) =>
         Effect.as(logFailure("Session event was not published")(error), null),

@@ -1,10 +1,7 @@
 import { Schema } from "effect";
+import { tagOf } from "../runtime/failure-tag.ts";
 import { RunFailureCode } from "../runtime/shown-failure.ts";
-import {
-  cardWorktreeFailedReasonName,
-  type CardWorktreeFailed,
-  type CardWorktreeFailedReason,
-} from "./worktree.ts";
+import type { CardWorktreeFailed, CardWorktreeFailedReason } from "./worktree.ts";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
@@ -44,16 +41,6 @@ export const VerdictFailure = JsonTaggedUnion({
   ChangedWork: { files: Schema.Array(Schema.String) },
 });
 export type VerdictFailure = typeof VerdictFailure.Type;
-
-/** The verdict failure's tag, as failure codes name it. */
-const verdictFailureName = VerdictFailure.match({
-  Rejected: () => "Rejected" as const,
-  NoVerdict: () => "NoVerdict" as const,
-  NotFinished: () => "NotFinished" as const,
-  ModelSelectionRequired: () => "ModelSelectionRequired" as const,
-  Unavailable: () => "Unavailable" as const,
-  ChangedWork: () => "ChangedWork" as const,
-});
 
 /**
  * Whether only a person can make a verifier run again with a different result: no model is chosen,
@@ -141,7 +128,7 @@ export const failureNote = (failure: CardFailure): ReadonlyArray<string> =>
         : [];
 
 export const worktreeFailure = (failure: CardWorktreeFailed): CardFailure =>
-  CardFailure.cases.Worktree.make({ reason: cardWorktreeFailedReasonName(failure.reason) });
+  CardFailure.cases.Worktree.make({ reason: tagOf(failure.reason) });
 
 /**
  * Why a card agent stopped a card with yield_card instead of finishing it. `note` holds the
@@ -193,7 +180,7 @@ export const failureCode = CardFailure.match({
   Agent: (failure) => `agent_${failure.code}`,
   CutOff: (failure) => `cut_off_${failure.code}`,
   Worktree: (failure) => `worktree_${failure.reason}`,
-  Verification: (failure) => `verification_${verdictFailureName(failure.verdict)}`,
+  Verification: (failure) => `verification_${tagOf(failure.verdict)}`,
   GoalBranchKeptMoving: () => "goal_branch_kept_moving",
   Defect: () => "defect",
 });

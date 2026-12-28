@@ -82,7 +82,7 @@ testAgent({ testProvider: {} })("kanban card agents read project skills", (it) =
           card,
           attemptNo: 1,
           worktree: { toolRoot: project.root, deniedRoots: [] },
-          continuation: false,
+
           previousRun: Option.none(),
           notes: [],
           generation: 1,
@@ -110,7 +110,7 @@ testAgent({ testProvider: {} })("kanban card agents read project skills", (it) =
         card,
         attemptNo: 1,
         worktree: { toolRoot: project.root, deniedRoots: [] },
-        continuation: false,
+
         previousRun: Option.none(),
         notes: [],
         generation: 1,
@@ -143,7 +143,7 @@ testAgent({ testProvider: {} })("kanban card agents read project skills", (it) =
           card,
           attemptNo: 1,
           worktree,
-          continuation: false,
+
           previousRun: Option.none(),
           notes: [],
           generation: 1,
