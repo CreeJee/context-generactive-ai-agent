@@ -17,7 +17,7 @@
 - `lengthBatches(pairs)` (`pairs.ts`) — 쌍들을 한 batch로, 또는 짧은 것과 긴 것 두 batch로 나눠 돌려준다. 나눠서 덜 읽는 padding이 batch 하나를 더 돌리는 값(`batchRunTokens`, 300 token)보다 클 때만 나눈다. 쌍의 순서가 바뀌므로 점수는 쌍으로 찾는다.
 - `closestPart(question)` (`closest-part.ts`) — `(text, characters)`를 받아 글에서 질문과 가장 가까운 부분부터의 글을 준다. 공개된 규칙 둘을 쓴다. 용어는 Unicode 낱말(`Intl.Segmenter`)이고, 한중일은 Lucene의 `CJKBigramFilter`처럼 2글자씩, 나머지 낱말은 4글자씩 겹쳐 자른다(조사와 어미가 낱말을 가리지 않게, 언어를 몰라도 되게). 자리는 SQLite FTS5의 `snippet()`처럼 고른다: 서로 다른 용어가 가장 많은 창이고, 문장 첫머리와 글 첫머리에서 시작하는 창을 조금 더 친다. 겹치는 것이 없으면 글 전체다. 글의 앞 8,192자에서만 찾는다.
 - `RerankRpcs` (`Load`, `Score`) / `RerankWorkerData` / `RerankWorkerFailed` — 호스트와 `rerank-worker.ts` 사이의 RpcGroup 프로토콜, 시작 데이터, `stage: load|run|lost` 실패 타입. `Load`는 stream이다. 모델 파일을 내려받는 동안 `RerankLoadEvent.downloading{loaded, total}`을 보내고, 적재가 끝나면 `loaded`를 보내고 끝난다. 호스트는 진행을 `ModelDownloads`(`../embedding/downloads.ts`)에 `rerank` 용도로 보고한다.
-- `rerank-worker.ts` — worker thread 진입점. `runtimeWorker("rerank-worker")`로 실행되고 `RpcServer.layer(RerankRpcs, { concurrency: 1 })`을 띄운다.
+- `rerank-worker.ts` — worker thread 진입점. `runtimeWorker("rerank-worker")`로 실행되고 `RpcServer.layer(RerankRpcs, { concurrency: 1 })`을 띄운다. 모델 적재·다운로드 보고·종료처럼 `embed-worker`와 같은 일은 `../onnx-worker-thread.ts`에 있다.
 - 하위 디렉터리 없음.
 
 ## Invariants

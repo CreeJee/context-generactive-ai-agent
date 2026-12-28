@@ -1,25 +1,17 @@
-import * as NodeWorkerRunner from "@effect/platform-node/NodeWorkerRunner";
-import {
-  Array as Arr,
-  Cause,
-  Effect,
-  Exit,
-  Fiber,
-  Layer,
-  MutableRef,
-  Option,
-  PubSub,
-  Result,
-  Schema,
-  Scope,
-  Stream,
-} from "effect";
+import { Array as Arr, Cause, Effect, Layer, Option, Result, Schema, Scope, Stream } from "effect";
 import { RpcServer } from "effect/rpc";
-import { workerObservabilityLayer } from "../../runtime/worker-observability.ts";
-import { nativeFailure, nativePromise, runNativeEffect } from "../../runtime/native-effect.ts";
+import { nativePromise } from "../../runtime/native-effect.ts";
 import { ignoreLogged } from "../../runtime/logged-failures.ts";
+import {
+  loadedModel,
+  loadReports,
+  modelFiles,
+  nativeReason,
+  serveUntilClosed,
+  transformers,
+} from "../onnx-worker-thread.ts";
 import { ChunkingFailed, chunkText } from "./chunks.ts";
-import { downloadProgress, type LoadReport, plannedDownload } from "./download-progress.ts";
+import type { LoadReport } from "./download-progress.ts";
 import {
   EmbeddingRpcs,
   EmbeddingWorkerData,
@@ -28,134 +20,61 @@ import {
 } from "./embedding-rpc.ts";
 import type { EmbeddingOutput } from "./models.ts";
 import { memoryPrompts } from "../prompts.ts";
-// The embedding model in a worker thread: onnxruntime-node runs a session synchronously, so on the
-// main thread every batch would hold up the requests the server is answering meanwhile.
-import { createRequire } from "node:module";
+// The embedding model in a worker thread (`onnx-worker-thread.ts`).
 import { workerData } from "node:worker_threads";
 import type { Tensor } from "@huggingface/transformers";
 
-// The CommonJS build, resolved next to this file: in the package in a checkout, in the runtime
-// folder in the executable.
-const {
-  AutoConfig,
-  AutoModel,
-  AutoTokenizer,
-  ModelRegistry,
-  env,
-}: typeof import("@huggingface/transformers") = createRequire(import.meta.url)(
-  "@huggingface/transformers",
-);
+const { AutoConfig, AutoModel } = transformers;
 
 const failure =
   (stage: EmbeddingWorkerFailed["stage"]) =>
   <C>(cause: C) =>
-    EmbeddingWorkerFailed.make({ stage, reason: String(nativeFailure(Cause.fail(cause)).cause) });
-
-const awaitCancellable = <A, E>({
-  work,
-  onCancelledSuccess,
-}: {
-  readonly work: Effect.Effect<A, E>;
-  readonly onCancelledSuccess: (value: A) => Effect.Effect<void>;
-}) =>
-  Effect.uninterruptibleMask((restore) => {
-    const cancelled = MutableRef.make(false);
-    return work.pipe(
-      Effect.filterOrElse(
-        () => !MutableRef.get(cancelled),
-        (value) => Effect.andThen(onCancelledSuccess(value), Effect.interrupt),
-      ),
-      Effect.forkDetach,
-      Effect.flatMap((fiber) =>
-        restore(Fiber.join(fiber)).pipe(
-          Effect.onInterrupt(() => Effect.sync(() => MutableRef.set(cancelled, true))),
-        ),
-      ),
-    );
-  });
+    EmbeddingWorkerFailed.make({ stage, reason: nativeReason(cause) });
 
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
 const load = Effect.fn("EmbeddingWorker.load")(function* (
   setup: EmbeddingWorkerData,
-  progress_callback: (report: LoadReport) => void,
+  report: (each: LoadReport) => void,
   scope: Scope.Scope,
 ) {
-  const localFilesOnly = !setup.allowDownloads;
-  const markOfflineMissing = Effect.sync(() => {
-    if (localFilesOnly) progress_callback({ status: "unplanned" });
-  });
-  env.cacheDir = setup.cacheDir;
-  env.localModelPath = setup.cacheDir;
-  env.allowLocalModels = localFilesOnly;
-  env.allowRemoteModels = setup.allowDownloads;
+  const files = modelFiles({ setup, report });
   // Read before the download is sized, which asks for it; a few kilobytes, not counted. Not read,
   // it was not cached and could not be downloaded: the download could not be sized either.
   const config = yield* nativePromise(() =>
-    AutoConfig.from_pretrained(setup.modelId, { local_files_only: localFilesOnly }),
-  ).pipe(Effect.tapError(() => Effect.sync(() => progress_callback({ status: "unplanned" }))));
+    AutoConfig.from_pretrained(setup.modelId, { local_files_only: files.localFilesOnly }),
+  ).pipe(Effect.tapError(() => Effect.sync(() => report({ status: "unplanned" }))));
   // A text-only load: without these configs the model loads no vision or audio encoder.
   if (setup.textOnly) Object.assign(config, { vision_config: null, audio_config: null });
-  if (setup.allowDownloads) {
-    yield* Effect.flatMap(
-      plannedDownload({
-        registry: ModelRegistry,
-        modelId: setup.modelId,
-        files: {
-          config,
-          dtype: "fp32",
-          model_file_name: setup.modelFileName,
-          device: setup.devices[0],
-        },
-      }),
-      (plan) => Effect.sync(() => progress_callback(plan)),
-    );
-  }
-  const tokenizer = yield* nativePromise(() =>
-    AutoTokenizer.from_pretrained(setup.modelId, {
-      local_files_only: localFilesOnly,
-      progress_callback,
-    }),
-  ).pipe(Effect.tapError(() => markOfflineMissing));
-  /** The model on `device`, once it has run; one that loaded and then failed is disposed of. */
+  yield* files.reportPlan({
+    config,
+    dtype: "fp32",
+    model_file_name: setup.modelFileName,
+    device: setup.devices[0],
+  });
+  const tokenizer = yield* files.tokenizer;
+  /** The model on `device`, once it has run. */
   const onDevice = (device: EmbeddingWorkerData["devices"][number]) =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.gen(function* () {
-        const deviceScope = yield* Scope.fork(scope);
-        const active = MutableRef.make(true);
-        const attemptProgress = (report: LoadReport) => {
-          if (MutableRef.get(active)) progress_callback(report);
-        };
-        const dispose = (loaded: Awaited<ReturnType<typeof AutoModel.from_pretrained>>) =>
-          nativePromise(() => loaded.dispose()).pipe(
-            ignoreLogged("embedding_model_dispose_failed", { device }),
-          );
-        const loaded = yield* restore(
-          awaitCancellable({
-            work: nativePromise(() =>
-              AutoModel.from_pretrained(setup.modelId, {
-                config,
-                dtype: "fp32",
-                model_file_name: setup.modelFileName,
-                device,
-                local_files_only: localFilesOnly,
-                session_options: { enableCpuMemArena: false },
-                progress_callback: attemptProgress,
-              }),
-            ),
-            onCancelledSuccess: dispose,
-          }),
-        ).pipe(
-          Effect.tapError(() => markOfflineMissing),
-          Effect.onInterrupt(() => Effect.sync(() => MutableRef.set(active, false))),
-        );
-        yield* Scope.addFinalizer(deviceScope, dispose(loaded));
-        yield* nativePromise(() =>
-          loaded(tokenizer([memoryPrompts.warmUp], { padding: true, truncation: true })),
-        ).pipe(Effect.onError((cause) => Scope.close(deviceScope, Exit.failCause(cause))));
-        return { tokenizer, model: loaded, device } as const;
+    loadedModel({
+      scope,
+      files,
+      report,
+      load: (options) =>
+        AutoModel.from_pretrained(setup.modelId, {
+          ...options,
+          config,
+          model_file_name: setup.modelFileName,
+          device,
+        }),
+      warmUp: (model) =>
+        nativePromise(() =>
+          model(tokenizer([memoryPrompts.warmUp], { padding: true, truncation: true })),
+        ),
+      ignoreDisposeFailure: ignoreLogged("embedding_model_dispose_failed", { device }),
+    }).pipe(
+      Effect.mapBoth({
+        onSuccess: (model) => ({ tokenizer, model, device }) as const,
+        onFailure: (cause) => `${device}: ${nativeReason(cause)}`,
       }),
-    ).pipe(
-      Effect.mapError((cause) => `${device}: ${String(nativeFailure(Cause.fail(cause)).cause)}`),
       Effect.result,
     );
   // The devices are tried in order until one works.
@@ -221,27 +140,19 @@ const handlers = EmbeddingRpcs.toLayer(
     // The worker's scope disposes of the model when the host closes the worker, so the
     // onnxruntime session is released before the thread exits rather than left to process exit.
     const scope = yield* Scope.Scope;
-    // transformers.js reports a load's progress synchronously; each report goes on to the `Load`
-    // stream as it is.
-    const reports = yield* PubSub.unbounded<LoadReport>();
-    const progress = (report: LoadReport) => PubSub.publishUnsafe(reports, report);
+    const { report, events } = yield* loadReports;
     const model = yield* Effect.cached(
-      load(setup, progress, scope).pipe(Effect.mapError(failure("load"))),
+      load(setup, report, scope).pipe(Effect.mapError(failure("load"))),
     );
     const run = <A, E>(work: (loaded: LoadedModel) => Effect.Effect<A, E>) =>
       Effect.flatMap(model, (loaded) => work(loaded).pipe(Effect.mapError(failure("run"))));
     return EmbeddingRpcs.of({
+      // Ends when the model has loaded, with its device.
       Load: () =>
-        downloadProgress(Stream.fromPubSub(reports)).pipe(
-          Stream.map((each) => LoadEvent.cases.downloading.make(each)),
-          // Ends when the model has loaded, with its device.
-          Stream.merge(
-            Stream.fromEffect(
-              Effect.map(model, (loaded) => LoadEvent.cases.loaded.make({ device: loaded.device })),
-            ),
-            { haltStrategy: "right" },
-          ),
-        ),
+        events<LoadEvent, EmbeddingWorkerFailed>({
+          downloading: (each) => LoadEvent.cases.downloading.make(each),
+          loaded: Effect.map(model, ({ device }) => LoadEvent.cases.loaded.make({ device })),
+        }),
       CountTokens: ({ texts }) =>
         run((loaded) =>
           Effect.try({
@@ -276,17 +187,7 @@ const handlers = EmbeddingRpcs.toLayer(
   }),
 );
 
-const protocol = RpcServer.layerProtocolWorkerRunner.pipe(Layer.provide(NodeWorkerRunner.layer));
 // One request at a time: the session runs synchronously, and the host bounds requests the same way.
-const server = RpcServer.layer(EmbeddingRpcs, { concurrency: 1 }).pipe(
-  Layer.provide(handlers),
-  Layer.provide(protocol),
+await serveUntilClosed(
+  RpcServer.layer(EmbeddingRpcs, { concurrency: 1 }).pipe(Layer.provide(handlers)),
 );
-
-// The worker's failed spans go to the owner thread, which puts them in defect notices and
-// reports under the run that caused them.
-await runNativeEffect(Layer.launch(Layer.provide(server, workerObservabilityLayer)));
-// Stop this worker thread once its Effect scope and ONNX finalizers have finished, so an
-// interrupted download socket or detached transformers.js promise cannot keep the thread open
-// or start a native session after shutdown.
-process.exit(0);

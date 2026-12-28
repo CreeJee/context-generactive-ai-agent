@@ -5,8 +5,6 @@ import {
   Function as EffectFunction,
   Iterable as EffectIterable,
 } from "effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-import { Worker } from "node:worker_threads";
 import {
   Path,
   DateTime,
@@ -29,8 +27,7 @@ import { RpcClient, type RpcClientError } from "effect/rpc";
 import { type EmbeddingChoice, GpuCheck } from "../../config/contracts.ts";
 import { GlobalConfig, type Settings } from "../../config/global-config.ts";
 import { StorageRoot } from "../../config/storage-root.ts";
-import { runtimeWorker, runtimeWorkerOptions } from "../../runtime/resources.ts";
-import { onnxWorkerLayer } from "../onnx-worker.ts";
+import { onnxWorker } from "../onnx-worker.ts";
 import { type ChunkSpan, chunkPolicy } from "./chunks.ts";
 import {
   type DownloadPurpose,
@@ -204,36 +201,10 @@ export interface ModelSession {
  */
 const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
   Effect.gen(function* () {
-    const activeWorker = MutableRef.make(Option.none<Worker>());
-    const workerRefs = MutableRef.make(0);
-    const withWorkerRef = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      Effect.acquireUseRelease(
-        Effect.sync(() => {
-          MutableRef.set(workerRefs, MutableRef.get(workerRefs) + 1);
-          const current = MutableRef.get(activeWorker);
-          if (Option.isSome(current)) current.value.ref();
-        }),
-        () => effect,
-        () =>
-          Effect.sync(() => {
-            const next = Math.max(0, MutableRef.get(workerRefs) - 1);
-            MutableRef.set(workerRefs, next);
-            const current = MutableRef.get(activeWorker);
-            if (next === 0 && Option.isSome(current)) current.value.unref();
-          }),
-      );
     const lost = <C>(cause: C) =>
       EmbeddingWorkerFailed.make({ stage: "lost", reason: String(cause) });
-    const file = yield* runtimeWorker("embed-worker").pipe(Effect.mapError(lost));
-    const options = yield* runtimeWorkerOptions(data);
-    const workers = onnxWorkerLayer(() => {
-      const worker = new Worker(file, options);
-      if (MutableRef.get(workerRefs) === 0) worker.unref();
-      MutableRef.set(activeWorker, Option.some(worker));
-      return worker;
-    });
-    const protocol = yield* Layer.build(
-      RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 }).pipe(Layer.provide(workers)),
+    const { protocol, busy } = yield* onnxWorker({ name: "embed-worker", setup: data }).pipe(
+      Effect.mapError(lost),
     );
     const client = yield* RpcClient.make(EmbeddingRpcs).pipe(Effect.provide(protocol));
     const call = <A>(
@@ -246,7 +217,7 @@ const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
         Stream.filter(LoadEvent.guards.loaded),
         Stream.runHead,
         call,
-        withWorkerRef,
+        busy,
         Effect.flatMap(Effect.fromOption(() => lost("the model's load ended without a device"))),
         Effect.onExit(report.ended),
       );
@@ -255,13 +226,9 @@ const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
       countTokens: (texts) => call(client.CountTokens({ texts })),
       embed: (texts) => call(client.Embed({ texts })),
       chunk: (texts) => call(client.Chunk({ texts })),
-      busy: withWorkerRef,
+      busy,
     } satisfies ModelSession;
-  }).pipe(
-    Effect.catchTag("WorkerError", (error) =>
-      Effect.fail(EmbeddingWorkerFailed.make({ stage: "lost", reason: String(error) })),
-    ),
-  );
+  });
 
 /**
  * The model in a worker thread, started on the first request and kept. onnxruntime-node runs a

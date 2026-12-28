@@ -1,6 +1,4 @@
 import { NodePath } from "@effect/platform-node";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-import { Worker } from "node:worker_threads";
 import {
   Context,
   Data,
@@ -8,7 +6,6 @@ import {
   Effect,
   Fiber,
   Layer,
-  MutableRef,
   Option,
   Path,
   Ref,
@@ -19,8 +16,7 @@ import {
 import { RpcClient, type RpcClientError } from "effect/rpc";
 import { StorageRoot } from "../../config/storage-root.ts";
 import { logFailure } from "../../runtime/logged-failures.ts";
-import { runtimeWorker, runtimeWorkerOptions } from "../../runtime/resources.ts";
-import { onnxWorkerLayer } from "../onnx-worker.ts";
+import { onnxWorker } from "../onnx-worker.ts";
 import {
   type DownloadReport,
   ModelDownloads,
@@ -88,35 +84,9 @@ interface RerankSession {
  */
 const rpcSession = (data: RerankWorkerData, report: DownloadReport) =>
   Effect.gen(function* () {
-    const activeWorker = MutableRef.make(Option.none<Worker>());
-    const workerRefs = MutableRef.make(0);
-    const withWorkerRef = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      Effect.acquireUseRelease(
-        Effect.sync(() => {
-          MutableRef.set(workerRefs, MutableRef.get(workerRefs) + 1);
-          const current = MutableRef.get(activeWorker);
-          if (Option.isSome(current)) current.value.ref();
-        }),
-        () => effect,
-        () =>
-          Effect.sync(() => {
-            const next = Math.max(0, MutableRef.get(workerRefs) - 1);
-            MutableRef.set(workerRefs, next);
-            const current = MutableRef.get(activeWorker);
-            if (next === 0 && Option.isSome(current)) current.value.unref();
-          }),
-      );
     const lost = <C>(cause: C) => RerankWorkerFailed.make({ stage: "lost", reason: String(cause) });
-    const file = yield* runtimeWorker("rerank-worker").pipe(Effect.mapError(lost));
-    const options = yield* runtimeWorkerOptions(data);
-    const workers = onnxWorkerLayer(() => {
-      const worker = new Worker(file, options);
-      if (MutableRef.get(workerRefs) === 0) worker.unref();
-      MutableRef.set(activeWorker, Option.some(worker));
-      return worker;
-    });
-    const protocol = yield* Layer.build(
-      RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 }).pipe(Layer.provide(workers)),
+    const { protocol, busy } = yield* onnxWorker({ name: "rerank-worker", setup: data }).pipe(
+      Effect.mapError(lost),
     );
     const client = yield* RpcClient.make(RerankRpcs).pipe(Effect.provide(protocol));
     const call = <A>(
@@ -129,18 +99,14 @@ const rpcSession = (data: RerankWorkerData, report: DownloadReport) =>
           RerankLoadEvent.match({ downloading: report.progress, loaded: () => Effect.void }),
         ),
         call,
-        withWorkerRef,
+        busy,
         Effect.onExit(report.ended),
       );
     return {
       score: (query, texts) => call(client.Score({ query, texts })),
-      busy: withWorkerRef,
+      busy,
     } satisfies RerankSession;
-  }).pipe(
-    Effect.catchTag("WorkerError", (error) =>
-      Effect.fail(RerankWorkerFailed.make({ stage: "lost", reason: String(error) })),
-    ),
-  );
+  });
 
 /** Where the reranker is: loading in the background, ready, or not available until a restart. */
 type RerankState = Data.TaggedEnum<{
