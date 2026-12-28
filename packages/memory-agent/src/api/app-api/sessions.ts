@@ -160,9 +160,9 @@ export const KanbanCommand = JsonTaggedUnion({
   SetDependencies: { dependsOn: Schema.Array(Schema.String) },
   /** Targets the branch checked out in the project now, before the Goal has work of its own. */
   Retarget: {},
-  /** Checks again the card, outcome, and Goal checks whose last check ended without a verdict. */
-  RecheckChecks: {},
-  /** Legacy 0.11.4 wire alias for RecheckChecks. */
+  /** Runs again the card, outcome and Goal checks that ended without a verdict. */
+  RerunUnjudgedChecks: {},
+  /** What 0.11.4 calls `RerunUnjudgedChecks`. */
   RecheckOutcomes: {},
 });
 export type KanbanCommand = typeof KanbanCommand.Type;
@@ -177,8 +177,8 @@ export type KanbanView = typeof KanbanView.Type;
 /** The board's loop runs again. */
 export const KanbanLoopRestarted = Schema.Struct({ restarted: Schema.Literal(true) });
 
-/** The board checks its unjudged outcomes again. */
-export const KanbanOutcomesRechecked = Schema.Struct({ rechecked: Schema.Literal(true) });
+/** The board runs its unjudged checks again. */
+export const UnjudgedChecksRerun = Schema.Struct({ rechecked: Schema.Literal(true) });
 
 /** The Goals the board's Goal now waits for. */
 export const GoalDependencies = Schema.Struct({ dependsOn: Schema.Array(Schema.String) });
@@ -609,7 +609,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: [
         KanbanStarted,
         KanbanLoopRestarted,
-        KanbanOutcomesRechecked,
+        UnjudgedChecksRerun,
         GoalDependencies,
         GoalRetargeted,
         BoardEditApplied,

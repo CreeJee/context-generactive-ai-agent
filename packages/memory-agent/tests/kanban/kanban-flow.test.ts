@@ -1606,7 +1606,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
             // The user picked a verifier model and asks again.
             yield* Ref.set(chosen, true);
-            yield* orchestrator.recheckChecks(board.sessionId);
+            yield* orchestrator.rerunUnjudgedChecks(board.sessionId);
             const [verdict] = yield* eventually(
               (yield* OutcomeLedger).latest(board.goalInstanceId),
               (latest) => latest.length > 0,
@@ -1675,7 +1675,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 cardFailure,
                 VerdictFailure.cases.NotFinished.make({ code: "provider_rate_limited" }),
               );
-              yield* orchestrator.recheckChecks(board.sessionId);
+              yield* orchestrator.rerunUnjudgedChecks(board.sessionId);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
               expect((yield* viewOf)?.unjudgedCards).toMatchObject([
                 { cardId: "a", needsUser: false },
@@ -1754,7 +1754,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 outcomeFailure,
                 VerdictFailure.cases.NotFinished.make({ code: "provider_rate_limited" }),
               );
-              yield* orchestrator.recheckChecks(board.sessionId);
+              yield* orchestrator.rerunUnjudgedChecks(board.sessionId);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
               expect(yield* unjudged).toMatchObject([{ outcomeId: "O1", needsUser: false }]);
 

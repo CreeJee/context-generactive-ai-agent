@@ -91,13 +91,14 @@ import { OutcomeLedger, outcomeStandings, OutcomeStatus } from "../workflow/outc
 import {
   CardFailure,
   CardHoldReason,
+  endedWithoutVerdict,
   failureCode,
   failureNote,
   VerdictFailure,
   verdictNeedsUser,
-  verdictUnjudged,
   worktreeFailure,
 } from "./failures.ts";
+import { forgetUnjudgedChecks } from "./unjudged-checks.ts";
 import { LoopStep, loopStopped } from "../runtime/loop-health.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 import { BoardHealth, type BoardRef } from "./board-health.ts";
@@ -704,23 +705,6 @@ const make = (options: KanbanOrchestratorOptions) =>
         return [active, next] as const;
       });
 
-    const recheckCards = (goalInstanceId: string, which: (failure: VerdictFailure) => boolean) => {
-      const asked = (entry: UnjudgedCard) =>
-        entry.goalInstanceId === goalInstanceId && which(entry.failure);
-      return Ref.modify(unjudgedCards, (found) => {
-        const mine = Arr.fromIterable(HashMap.values(found)).filter(
-          (entry) => entry.goalInstanceId === goalInstanceId,
-        );
-        return [
-          {
-            rechecked: Arr.countBy(mine, asked),
-            left: Arr.countBy(mine, (entry) => !asked(entry)),
-          },
-          HashMap.filter(found, (entry) => !asked(entry)),
-        ] as const;
-      });
-    };
-
     const recordUnjudgedCard = Effect.fnUntraced(function* (goal: KanbanGoal, entry: UnjudgedCard) {
       const steps = (yield* workflows.get(goal.sessionId)).plan?.steps ?? [];
       const step = steps.find((candidate) => candidate.id === entry.cardId);
@@ -872,7 +856,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         if (stillVerifying === undefined) return VerifyRound.Done();
         return yield* Match.valueTags(verdict, {
           Failed: ({ failure }) =>
-            verdictUnjudged(failure)
+            endedWithoutVerdict(failure)
               ? holdUnjudgedCard(stillVerifying, failure)
               : finishFailure(failure),
           Passed: ({ evidence }) =>
@@ -1895,38 +1879,30 @@ const make = (options: KanbanOrchestratorOptions) =>
       goalCheckFailure: merges.goalCheckFailure,
 
       /**
-       * Asks again for the board's checks that ended without a verdict and that `which` picks
-       * (card checks, outcome checks and the Goal-level check); the board looks now and starts
-       * them. How many it asked again for, and how many it left.
+       * Runs again the checks of the session's board that ended without a verdict and that `which`
+       * picks (card checks, outcome checks and the Goal-level check); the board looks now and
+       * starts them. How many it runs again, and how many it left. A user leaves `which` out: they
+       * may have changed what kept a check from a verdict, such as the verifier's model or account.
        */
-      recheck: Effect.fn("KanbanOrchestrator.recheck")(function* (
-        goal: KanbanGoal,
-        which: (failure: VerdictFailure) => boolean,
+      rerunUnjudgedChecks: Effect.fn("KanbanOrchestrator.rerunUnjudgedChecks")(function* (
+        sessionId: string,
+        which: (failure: VerdictFailure) => boolean = () => true,
       ) {
-        const cardsAsked = yield* recheckCards(goal.goalInstanceId, which);
-        const mergesAsked = yield* merges.recheck(goal, which);
-        const asked = {
-          rechecked: cardsAsked.rechecked + mergesAsked.rechecked,
-          left: cardsAsked.left + mergesAsked.left,
-        };
-        if (cardsAsked.rechecked > 0) yield* events.publishSession(goal.sessionId, "run-state");
-        if (asked.rechecked > 0) yield* PubSub.publish(pokes, goal.goalInstanceId);
-        return asked;
-      }),
-
-      /**
-       * The user asks again for every check of the session's board that ended without a verdict,
-       * once they changed what kept it from one, such as the verifier's model or account.
-       */
-      recheckChecks: Effect.fn("KanbanOrchestrator.recheckChecks")(function* (sessionId: string) {
+        const none = { rechecked: 0, left: 0 };
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
-        if (goalInstanceId === null) return;
+        if (goalInstanceId === null) return none;
         const goal = yield* attempts.goal(goalInstanceId);
-        if (Option.isNone(goal)) return;
-        const cardsAsked = yield* recheckCards(goalInstanceId, () => true);
-        yield* merges.recheck(goal.value, () => true);
-        if (cardsAsked.rechecked > 0) yield* events.publishSession(sessionId, "run-state");
-        yield* PubSub.publish(pokes, goalInstanceId);
+        if (Option.isNone(goal)) return none;
+        const cards = yield* forgetUnjudgedChecks({
+          unjudged: unjudgedCards,
+          goalInstanceId,
+          which,
+        });
+        const goalChecks = yield* merges.rerunUnjudgedChecks(goal.value, which);
+        const rechecked = cards.rechecked + goalChecks.rechecked;
+        if (cards.rechecked > 0) yield* events.publishSession(sessionId, "run-state");
+        if (rechecked > 0) yield* PubSub.publish(pokes, goalInstanceId);
+        return { rechecked, left: cards.left + goalChecks.left };
       }),
 
       /** Why boards need the orchestrator model, as their loops find out. */

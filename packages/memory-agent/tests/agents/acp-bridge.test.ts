@@ -2095,7 +2095,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         { type: "RestartLoop" },
         { type: "Retarget" },
         { type: "Start" },
-        { type: "RecheckChecks" },
+        { type: "RerunUnjudgedChecks" },
       ]);
 
       // On a running board: a held card, another Goal to wait for, a target it cannot move.

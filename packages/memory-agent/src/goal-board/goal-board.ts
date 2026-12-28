@@ -52,7 +52,7 @@ export type GoalBoardApi = Pick<
   | "changeWorkflow"
   | "startKanban"
   | "restartKanbanLoop"
-  | "recheckChecks"
+  | "rerunUnjudgedChecks"
   | "setGoalDependencies"
   | "retargetKanban"
   | "moveGoal"
@@ -747,7 +747,7 @@ export const goalBoard = (api: GoalBoardApi) => {
                 : api.startKanban(sessionId),
             ),
           restart: () => command(api.restartKanbanLoop(sessionId)),
-          recheck: () => command(api.recheckChecks(sessionId)),
+          recheck: () => command(api.rerunUnjudgedChecks(sessionId)),
           retarget: () => command(api.retargetKanban(sessionId)),
           pause: () =>
             command(

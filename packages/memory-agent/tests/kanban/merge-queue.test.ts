@@ -45,7 +45,6 @@ import { Projects } from "../../src/projects/projects.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { VerdictFailure } from "../../src/kanban/failures.ts";
 import { followMergeInWiki, GoalMerges } from "../../src/kanban/merge-queue.ts";
-import { CardAttempts } from "../../src/kanban/card-attempts.ts";
 import { preReleaseChoices } from "../../src/kanban/contracts.ts";
 import { GoalQuestions } from "../../src/questions/questions.ts";
 import { KanbanBoardActions } from "../../src/kanban/board-actions.ts";
@@ -1174,15 +1173,13 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             });
             yield* orchestrator.poke(goal);
             yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
-            const kanbanGoal = yield* (yield* CardAttempts).goal(goal);
-            if (Option.isNone(kanbanGoal)) return;
-            // recheck locks the draft spec again and checks the same head.
-            expect(yield* orchestrator.recheck(kanbanGoal.value, () => false)).toMatchObject({
-              rechecked: 1,
-            });
+            // Running the checks again locks the draft spec again and checks the same head.
+            expect(
+              yield* orchestrator.rerunUnjudgedChecks(board.sessionId, () => false),
+            ).toMatchObject({ rechecked: 1 });
             yield* checked(3);
             // A spec check rejection under a locked spec is checked again at the same head too.
-            yield* orchestrator.recheck(kanbanGoal.value, () => false);
+            yield* orchestrator.rerunUnjudgedChecks(board.sessionId, () => false);
             yield* checked(4);
             // approve (edit_wiki_overlay) asks the merge queue to check again.
             yield* merges.reverify(goal);

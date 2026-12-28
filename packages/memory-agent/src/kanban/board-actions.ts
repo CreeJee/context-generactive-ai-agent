@@ -1110,10 +1110,13 @@ const make = Effect.gen(function* () {
      * (`verdictNeedsUser`): checking them again as they are would fail the same way.
      */
     recheck: Effect.fn("KanbanBoardActions.recheck")(function* (sessionId: string) {
-      const goal = yield* board(sessionId);
-      const asked = yield* orchestrator.recheck(goal, (failure) => !verdictNeedsUser(failure));
-      if (asked.rechecked > 0) return { rechecked: asked.rechecked };
-      return yield* refuse(asked.left > 0 ? "needs_user" : "nothing_to_recheck");
+      yield* board(sessionId);
+      const { rechecked, left } = yield* orchestrator.rerunUnjudgedChecks(
+        sessionId,
+        (failure) => !verdictNeedsUser(failure),
+      );
+      if (rechecked > 0) return { rechecked };
+      return yield* refuse(left > 0 ? "needs_user" : "nothing_to_recheck");
     }),
 
     /** Runs the board's loop again after it stopped on exhausted retries or a defect. */

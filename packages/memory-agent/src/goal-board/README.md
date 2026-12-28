@@ -6,7 +6,7 @@
 
 ## Interface
 
-- `goalBoard(api)` — `{ read(sessionId), goals(sessionId), change(sessionId, change), answer(sessionId, reply) }`. `api`는 `GoalBoardApi`(`AppApi`의 `projects`, `projectBoards`, `board`, `kanban`, `decisions`, `editBoard`, `boardIntent`, `answerDecision`, `changeWorkflow`, `startKanban`, `restartKanbanLoop`, `recheckChecks`, `setGoalDependencies`, `retargetKanban`, `moveGoal`)입니다.
+- `goalBoard(api)` — `{ read(sessionId), goals(sessionId), change(sessionId, change), answer(sessionId, reply) }`. `api`는 `GoalBoardApi`(`AppApi`의 `projects`, `projectBoards`, `board`, `kanban`, `decisions`, `editBoard`, `boardIntent`, `answerDecision`, `changeWorkflow`, `startKanban`, `restartKanbanLoop`, `rerunUnjudgedChecks`, `setGoalDependencies`, `retargetKanban`, `moveGoal`)입니다.
   - `read`는 `GET /api/sessions/:id/board`, `GET /api/sessions/:id/kanban`, `GET /api/sessions/:id/decisions`를 함께 읽어 `GoalBoard`를 돌려줍니다.
   - `goals`는 프로젝트마다 `GET /api/projects/:id/boards`를 읽어 이 대화의 열린 Plan이 있는 프로젝트를 찾고, 그 프로젝트의 열린 Plan을 Goal 순서로 `ProjectGoals`(`{ projectId, goals: ProjectGoal[] }`)에 담습니다. 어느 목록에도 없으면(끝났거나 닫힌 Plan, 보관한 대화) `plan_not_listed`입니다.
   - `change`는 바꾸기 전의 보드를 읽어 카드와 다른 Goal의 이름을 풀고, 앱에 요청을 보낸 뒤, 보드를 다시 읽어 `BoardChanged`를 돌려줍니다.

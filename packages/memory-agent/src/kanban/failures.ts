@@ -70,7 +70,7 @@ export const verdictNeedsUser = VerdictFailure.match({
 });
 
 /** Whether a verifier run ended without judging the work: it could not run or recorded no verdict. */
-export const verdictUnjudged = VerdictFailure.match({
+export const endedWithoutVerdict = VerdictFailure.match({
   Rejected: () => false,
   ChangedWork: () => false,
   NoVerdict: () => true,

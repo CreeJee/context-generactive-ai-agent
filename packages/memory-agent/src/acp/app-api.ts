@@ -1013,11 +1013,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
       ),
 
-    /** Checks again the card, outcome, and Goal checks whose last check ended without a verdict. */
-    recheckChecks: (sessionId: string) =>
+    /** Runs again the card, outcome and Goal checks that ended without a verdict. */
+    rerunUnjudgedChecks: (sessionId: string) =>
       send(
         KanbanCommand,
-        KanbanCommand.cases.RecheckChecks.make({}),
+        KanbanCommand.cases.RerunUnjudgedChecks.make({}),
         Schema.Struct({ rechecked: Schema.Literal(true) }),
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
       ),

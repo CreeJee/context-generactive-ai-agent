@@ -38,6 +38,7 @@ import {
 } from "./card-agent.ts";
 import { CardAttempts, type KanbanGoal } from "./card-attempts.ts";
 import { CardHoldReason, VerdictFailure } from "./failures.ts";
+import { forgetUnjudgedChecks } from "./unjudged-checks.ts";
 import { GoalMergeState, GoalSchedules, mergeCompleted } from "./goal-schedules.ts";
 import {
   DecisionAnswer,
@@ -1111,25 +1112,14 @@ const make = Effect.gen(function* () {
      * outcome checks, which the next look starts, and the Goal-level check at the Goal branch's
      * head now, which its merge runs again. How many it asked again for, and how many it left.
      */
-    recheck: Effect.fn("GoalMerges.recheck")(function* (
+    rerunUnjudgedChecks: Effect.fn("GoalMerges.rerunUnjudgedChecks")(function* (
       goal: KanbanGoal,
       which: (failure: VerdictFailure) => boolean,
     ) {
-      const asked = (entry: {
-        readonly goalInstanceId: string;
-        readonly failure: VerdictFailure;
-      }) => entry.goalInstanceId === goal.goalInstanceId && which(entry.failure);
-      const outcomes = yield* Ref.modify(unjudged, (found) => {
-        const mine = Arr.fromIterable(HashMap.values(found)).filter(
-          (entry) => entry.goalInstanceId === goal.goalInstanceId,
-        );
-        return [
-          {
-            rechecked: Arr.countBy(mine, asked),
-            left: Arr.countBy(mine, (entry) => !asked(entry)),
-          },
-          HashMap.filter(found, (entry) => !asked(entry)),
-        ];
+      const outcomes = yield* forgetUnjudgedChecks({
+        unjudged,
+        goalInstanceId: goal.goalInstanceId,
+        which,
       });
       const schedule = yield* schedules.get(goal.goalInstanceId);
       // A rejected Goal check waits for cards that fix it; one without a verdict can run again.
