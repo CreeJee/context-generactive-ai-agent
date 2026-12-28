@@ -81,13 +81,8 @@ const make = Effect.gen(function* () {
   const now = Clock.currentTimeMillis;
   // Reservations are checked and changed in one Ref.modify, so no two fibres claim one.
   const reservations = yield* Ref.make<Reservations>(HashMap.empty());
-  /**
-   * A message's columns, with the images it carries in order as `attachment_ids`. The table stores
-   * a delivery in the next run as `next_turn`, the name it had before it was renamed.
-   */
-  const columns = sql.literal(`q.id, q.seq, q.text, q.state, q.draft,
-    CASE q.delivered_via WHEN 'next_turn' THEN 'next_run' ELSE q.delivered_via END AS delivered_via,
-    q.run_id,
+  /** A message's columns, with the images it carries in order as `attachment_ids`. */
+  const columns = sql.literal(`q.id, q.seq, q.text, q.state, q.draft, q.delivered_via, q.run_id,
     q.failure, q.delivery, q.created_at,
     (SELECT json_group_array(a.attachment_id ORDER BY a.position)
       FROM queued_message_attachments a WHERE a.message_id = q.id) AS attachment_ids`);
@@ -199,6 +194,19 @@ const make = Effect.gen(function* () {
         ),
         Effect.andThen(sql`SELECT ${columns} FROM queued_messages q WHERE q.id = ${row.id}`),
       ),
+  });
+
+  const storeDelivery = SqlSchema.void({
+    Request: Schema.Struct({
+      id: Schema.String,
+      via: DeliveryVia,
+      runId: Schema.NullOr(Schema.String),
+      at: Schema.Finite,
+    }),
+    execute: ({ id, via, runId, at }) => sql`
+      UPDATE queued_messages SET state = 'delivered', delivered_via = ${via}, run_id = ${runId},
+        draft = NULL, updated_at = ${at}
+      WHERE id = ${id}`,
   });
 
   // A new process has no page editing and no run to deliver into: what was still on its way is
@@ -350,11 +358,7 @@ const make = Effect.gen(function* () {
 
     markDelivered: (id: string, via: DeliveryVia, runId: string | null) =>
       Effect.gen(function* () {
-        yield* sql`
-          UPDATE queued_messages SET state = 'delivered',
-            delivered_via = CASE ${via} WHEN 'next_run' THEN 'next_turn' ELSE ${via} END,
-            run_id = ${runId}, draft = NULL, updated_at = ${yield* now}
-          WHERE id = ${id}`;
+        yield* storeDelivery({ id, via, runId, at: yield* now });
         yield* Ref.update(
           reservations,
           HashMap.filter((reservation) => reservation.id !== id),

@@ -338,16 +338,7 @@ const make = Effect.gen(function* () {
     'sessionId', request.session_id,
     'goalInstanceId', request.goal_instance_id,
     'cardId', request.card_id,
-    'kind', json(CASE
-      WHEN request.kind_json ->> '$.type' = 'PreReleaseReview'
-        AND json_type(request.kind_json, '$.vocabularyChanges') IS NULL
-        AND json_type(request.kind_json, '$.glossaryChanges') IS NOT NULL
-      THEN json_remove(
-        json_set(request.kind_json, '$.vocabularyChanges', request.kind_json -> '$.glossaryChanges'),
-        '$.glossaryChanges'
-      )
-      ELSE request.kind_json
-    END),
+    'kind', json(request.kind_json),
     'factsSeq', request.facts_seq,
     'factsChanged', json(CASE WHEN request.facts_seq > 1 THEN 'true' ELSE 'false' END),
     'createdAt', request.created_at,

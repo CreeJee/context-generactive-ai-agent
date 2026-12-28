@@ -60,11 +60,14 @@ testAgent()(function (it) {
 
       yield* settings.setEnabled(true);
       expect(yield* refusal(chatGpt, {})).toMatchObject({ reason: "no_direct_route" });
-      expect(yield* refusal(claude)).toMatchObject({ reason: "consent_disabled" });
+      // What a key would not change is said first, and nothing is asked that a missing key wastes.
+      expect(yield* refusal(claude, {})).toMatchObject({ reason: "consent_disabled" });
       const endpoint = { provider: "openai-compatible", model: "local" } as const;
-      expect(yield* refusal({ ...chatGpt, conversationModel: endpoint })).toMatchObject({
+      expect(yield* refusal({ ...chatGpt, conversationModel: endpoint }, {})).toMatchObject({
         reason: "endpoint_unsupported",
       });
+      yield* settings.setClaudeConsent("ask");
+      expect(yield* refusal(claude, {})).toMatchObject({ reason: "no_direct_route" });
       expect(received).toEqual([]);
     }),
   );

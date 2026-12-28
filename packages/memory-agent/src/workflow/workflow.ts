@@ -37,6 +37,7 @@ import {
   BoardAuthor,
   CardStatus,
   cardContract,
+  releasedCardKeys,
   StepProgressStatus,
   type CardApproval,
 } from "./card.ts";
@@ -45,6 +46,7 @@ import {
   GoalArtifact,
   GoalOutcomes,
   GoalQuestion,
+  keptStepFields,
   LedgerEvent,
   PlanArtifact,
   type PlanEdit,
@@ -96,14 +98,13 @@ export {
   WorkflowState,
 } from "./contracts.ts";
 
-// Plans saved before cards hold pending/completed; 0.11.4 plans hold human_decision/humanDecision.
+// Plans saved before cards hold pending/completed.
 const PersistedPlanStep = Schema.Struct({
-  ...PlanStep.fields,
-  status: Schema.Union([CardStatus, StepProgressStatus, Schema.Literal("human_decision")]),
-  humanDecision: Schema.optionalKey(Schema.String),
-});
+  ...keptStepFields,
+  status: Schema.Union([CardStatus, StepProgressStatus]),
+}).pipe(Schema.encodeKeys(releasedCardKeys));
 
-/** Reads saved step statuses and legacy card field names as current cards. */
+/** Reads saved step statuses as card statuses. */
 const cardStatuses = (steps: ReadonlyArray<typeof PersistedPlanStep.Type>): Array<PlanStep> => {
   const done = HashSet.fromIterable(
     Iterable.map(
@@ -112,20 +113,15 @@ const cardStatuses = (steps: ReadonlyArray<typeof PersistedPlanStep.Type>): Arra
     ),
   );
   const notStarted = notStartedStatus(steps, (id) => HashSet.has(done, id));
-  return steps.map((raw): PlanStep => {
-    const { humanDecision, ...step } = raw;
-    return {
-      ...step,
-      ...optionalProperty("developerDecision", step.developerDecision ?? humanDecision),
-      status: Match.value(step.status).pipe(
-        Match.withReturnType<CardStatus>(),
-        Match.when("pending", () => notStarted(raw)),
-        Match.when("completed", () => "done"),
-        Match.when("human_decision", () => "developer_decision"),
-        Match.orElse((status) => status),
-      ),
-    };
-  });
+  return steps.map((step): PlanStep => ({
+    ...step,
+    status: Match.value(step.status).pipe(
+      Match.withReturnType<CardStatus>(),
+      Match.when("pending", () => notStarted(step)),
+      Match.when("completed", () => "done"),
+      Match.orElse((status) => status),
+    ),
+  }));
 };
 
 /** Whether a replan left a step's work the same; which outcomes it serves is not its work. */

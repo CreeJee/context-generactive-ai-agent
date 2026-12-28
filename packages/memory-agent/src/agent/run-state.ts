@@ -50,7 +50,7 @@ export const CompactResult = Schema.Struct({
   summaryFailed: Schema.Boolean,
   tokensBefore: Schema.Finite,
   tokensAfter: Schema.Finite,
-});
+}).pipe(Schema.encodeKeys({ summarizedStatements: "summarizedTurns" }));
 export type CompactResult = typeof CompactResult.Type;
 
 /** The strongest compaction operation applied to a model request. */
@@ -74,6 +74,11 @@ export const ContextView = Schema.Struct({
   usedTokens: Schema.NullOr(Schema.Finite),
   /** Prompt tokens served from the provider cache. Null when the provider did not report it. */
   cachedTokens: Schema.NullOr(Schema.Finite),
+  /**
+   * `cachedTokens / usedTokens`. Nothing reads it, but the editor bridge of 0.11.4 drops the whole
+   * event without it, and an older bridge can attach to this server.
+   */
+  cacheRatio: Schema.NullOr(Schema.Finite),
   /** The strongest compaction operation applied to the latest model request. */
   compactionStage: Schema.NullOr(CompactionStage),
   /** Model-advertised input window, or a fallback used only for compaction. */

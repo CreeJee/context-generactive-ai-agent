@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { JsonTaggedUnion } from "../json-tagged-union.ts";
+import { jsonTagged } from "../json-tagged-union.ts";
 
 /**
  * The stored shapes of developer decisions. They depend on nothing but Schema, so the database
@@ -7,51 +7,54 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  */
 
 /** What a card waits on a person for. The metadata is safe to show: no provider text or paths. */
-export const DecisionKind = JsonTaggedUnion({
+export const DecisionKind = Schema.Union([
   /** Integrating the card into the Goal branch conflicted in these files. */
-  IntegrationConflict: { files: Schema.Array(Schema.String) },
+  Schema.TaggedStruct("IntegrationConflict", {
+    files: Schema.Array(Schema.String),
+  }).pipe(jsonTagged),
   /** A Goal change whose effect on the card the orchestrator could not judge (NeedsDecision). */
-  ImpactUnclear: {
+  Schema.TaggedStruct("ImpactUnclear", {
     fromGoalVersion: Schema.Int,
     toGoalVersion: Schema.Int,
-  },
+  }).pipe(jsonTagged),
   /** Every attempt of the card failed. */
-  RetryExhausted: { attempts: Schema.Int },
+  Schema.TaggedStruct("RetryExhausted", { attempts: Schema.Int }).pipe(jsonTagged),
   /**
    * The Goal would merge into a protected branch, which is never automatic. A pull request is
    * offered only when the GitHub CLI was found when the Goal asked.
    */
-  ProtectedBranchMerge: {
+  Schema.TaggedStruct("ProtectedBranchMerge", {
     targetBranch: Schema.String,
     prAvailable: Schema.Boolean,
-  },
+  }).pipe(jsonTagged),
   /** Merging the user's branch into the Goal branch conflicted in these files. */
-  MergeConflict: {
+  Schema.TaggedStruct("MergeConflict", {
     targetBranch: Schema.String,
     files: Schema.Array(Schema.String),
-  },
+  }).pipe(jsonTagged),
   /**
    * The card's expected files overlap a card another Goal finished but has not merged yet; the
    * scheduler cannot tell which Goal should go first.
    */
-  FileOverlap: {
+  Schema.TaggedStruct("FileOverlap", {
     otherGoalInstanceId: Schema.String,
     otherCardId: Schema.String,
     files: Schema.Array(Schema.String),
-  },
+  }).pipe(jsonTagged),
   /** The Goal branch's spec check rejected it twice in a row; `rejections` counts them. */
-  SpecCheckRejected: {
+  Schema.TaggedStruct("SpecCheckRejected", {
     check: Schema.Literals(["interface", "behavioral_spec"]),
     rejections: Schema.Int,
     specSummary: Schema.String,
     extractedSignature: Schema.String,
     rejectionReason: Schema.String,
-  },
+  }).pipe(jsonTagged),
   /**
    * Checkpoint ②: the Goal passed its Goal-level check and carries a factory briefing, so it stops
-   * for a person before it merges. The counts summarize the 배포 전 브리핑.
+   * for a person before it merges. The counts summarize the 배포 전 브리핑. Releases know the count
+   * of vocabulary changes as `glossaryChanges`.
    */
-  PreReleaseReview: {
+  Schema.TaggedStruct("PreReleaseReview", {
     targetBranch: Schema.String,
     protectedBranch: Schema.Boolean,
     prAvailable: Schema.Boolean,
@@ -60,8 +63,8 @@ export const DecisionKind = JsonTaggedUnion({
     vocabularyChanges: Schema.Int,
     unansweredDefaults: Schema.Int,
     assumptions: Schema.Int,
-  },
-});
+  }).pipe(Schema.encodeKeys({ _tag: "type", vocabularyChanges: "glossaryChanges" })),
+]).pipe(Schema.toTaggedUnion("_tag"));
 export type DecisionKind = typeof DecisionKind.Type;
 
 /** The name stored with every request since before `DeveloperDecision` was the word for it. */

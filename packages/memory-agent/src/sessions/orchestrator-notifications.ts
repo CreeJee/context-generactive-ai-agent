@@ -9,7 +9,7 @@ import {
   Option,
   Schema,
 } from "effect";
-import { SqlClient, SqlSchema } from "effect/sql";
+import { SqlClient, SqlSchema, type Statement } from "effect/sql";
 import { NotificationDelivery } from "../agent/notification-delivery.ts";
 import { BoardCall } from "../kanban/attention.ts";
 import { BackgroundTaskEnd } from "../tools/background-end.ts";
@@ -133,31 +133,38 @@ export const boardCallWrites = (sql: SqlClient.SqlClient) => {
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   /**
-   * The rows of `sender` that wait in a conversation, oldest first. A conversation whose user
-   * stopped the notifications (`parent_notification_holds`) is given none: its rows keep waiting
-   * for a later run.
+   * The rows `among` a conversation's that wait, oldest first. A conversation whose user stopped
+   * the notifications (`parent_notification_holds`) is given none: its rows keep waiting for a
+   * later run.
    */
-  const waitingFrom = <Payload extends Schema.Top>(sender: "task" | "board", payload: Payload) =>
-    SqlSchema.findAll({
-      Request: Schema.String,
-      Result: Schema.Struct({
-        id: Schema.String,
-        payload: Schema.fromJsonString(payload),
-        createdAt: Schema.String,
-      }),
-      execute: (sessionId) => sql`
-        SELECT n.id, n.payload, n.created_at AS "createdAt" FROM orchestrator_notifications n
-        WHERE n.session_id = ${sessionId} AND n.sender = ${sender} AND n.state = 'waiting'
-          AND NOT EXISTS (
-            SELECT 1 FROM parent_notification_holds h WHERE h.session_id = n.session_id
-          )
-        ORDER BY n.created_at, n.id`,
+  const waitingAmong = (sessionId: string, among: Statement.Fragment) => sql`
+    SELECT n.id, n.payload, n.created_at AS "createdAt" FROM orchestrator_notifications n
+    WHERE n.session_id = ${sessionId} AND n.state = 'waiting' AND ${among}
+      AND NOT EXISTS (
+        SELECT 1 FROM parent_notification_holds h WHERE h.session_id = n.session_id
+      )
+    ORDER BY n.created_at, n.id`;
+  const waitingRow = <Payload extends Schema.Top>(payload: Payload) =>
+    Schema.Struct({
+      id: Schema.String,
+      payload: Schema.fromJsonString(payload),
+      createdAt: Schema.String,
     });
-  const waitingTaskNotifications = waitingFrom(
-    "task",
-    Schema.Union([BackgroundTaskEnd, TaskStatusChange]),
-  );
-  const waitingBoardCalls = waitingFrom("board", BoardCall);
+  const waitingTaskNotifications = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: waitingRow(Schema.Union([BackgroundTaskEnd, TaskStatusChange])),
+    execute: (sessionId) => waitingAmong(sessionId, sql`n.sender = 'task'`),
+  });
+  // Only the Goal's rows are read, so a row of another Goal that cannot be read stops nothing.
+  const waitingBoardCalls = SqlSchema.findAll({
+    Request: Schema.Struct({ sessionId: Schema.String, goalInstanceId: Schema.String }),
+    Result: waitingRow(BoardCall),
+    execute: ({ sessionId, goalInstanceId }) =>
+      waitingAmong(
+        sessionId,
+        sql`n.sender = 'board' AND json_extract(n.payload, '$.goalInstanceId') = ${goalInstanceId}`,
+      ),
+  });
   /**
    * A task's waiting row that wakes its conversation, unless the user stopped its notifications.
    * The board's call is not counted: the gate that starts its run reads it by itself
@@ -201,10 +208,7 @@ const make = Effect.gen(function* () {
   return {
     /** The board's calls of the Goal `goalInstanceId` that wait in a conversation, oldest first. */
     boardCallsFor: (sessionId: string, goalInstanceId: string) =>
-      Effect.map(
-        waitingBoardCalls(sessionId),
-        Arr.filter(({ payload }) => payload.goalInstanceId === goalInstanceId),
-      ).pipe(mapStoreFailure),
+      waitingBoardCalls({ sessionId, goalInstanceId }).pipe(mapStoreFailure),
 
     /** The conversations a board's call waits in. */
     sessionsWithBoardCalls: Effect.map(

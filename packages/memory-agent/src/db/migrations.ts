@@ -74,27 +74,6 @@ export const boardRunNodesMigration = `
   `;
 
 /**
- * Values 0.11.4 stored under `human_decision` and `humanDecision` that no reader converts: the
- * status an attempt stopped at, which its attempt, workflow result and deferred each keep, and the
- * contract field of a card change that still waits for the planner. A quoted name inside a stored
- * text is escaped, so only keys and values match.
- */
-export const developerDecisionValuesMigration = `
-  UPDATE kanban_card_attempts
-    SET outcome_json = replace(outcome_json, '"cardStatus":"human_decision"', '"cardStatus":"developer_decision"')
-    WHERE instr(outcome_json, '"cardStatus":"human_decision"') > 0;
-  UPDATE owner_workflow_executions
-    SET result_json = replace(result_json, '"cardStatus":"human_decision"', '"cardStatus":"developer_decision"')
-    WHERE instr(result_json, '"cardStatus":"human_decision"') > 0;
-  UPDATE owner_workflow_deferreds
-    SET exit_json = replace(exit_json, '"cardStatus":"human_decision"', '"cardStatus":"developer_decision"')
-    WHERE instr(exit_json, '"cardStatus":"human_decision"') > 0;
-  UPDATE board_change_requests
-    SET change_json = replace(change_json, '"humanDecision":', '"developerDecision":')
-    WHERE instr(change_json, '"humanDecision":') > 0;
-  `;
-
-/**
  * The step that splits developer decision requests, `human_decision` in the database, into what
  * they ask and the facts seen when asking. 0.0.17 kept the facts in the workflow payload, JSON that
  * SQL alone cannot move, so startup runs `migrateDeveloperDecisionRows` with this step
@@ -4070,7 +4049,6 @@ export const migrations: readonly string[] = [
   `,
   userEditOriginMigration,
   boardRunNodesMigration,
-  developerDecisionValuesMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

@@ -268,6 +268,16 @@ testAgent()(function (it) {
       expect(yield* waiting("g-1")).toEqual([]);
       expect(idsOf(yield* waiting("g-2"))).toEqual([idOf("c-4")]);
       expect(yield* stateOf(idOf("c-5"))).toBeUndefined();
+
+      // A call that cannot be read stops only its own Goal.
+      yield* sqlRun(
+        `UPDATE orchestrator_notifications SET payload = json_set(payload, '$.reasons', 'unknown')
+         WHERE id = ?`,
+        idOf("c-4"),
+      );
+      yield* call("c-6", "g-1", ["outcomes_open"]);
+      expect(idsOf(yield* waiting("g-1"))).toEqual([idOf("c-6")]);
+      yield* Effect.flip(waiting("g-2"));
     }),
   );
 

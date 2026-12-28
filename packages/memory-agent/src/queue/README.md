@@ -28,7 +28,7 @@
 - `QueueSnapshot` — `{ items, nextDelivery }` Schema다.
 - `QueueEdit` — 페이지가 요청하는 변경이다: `edit{draft}`, `save{text}`, `remove`, `confirm`. `QueueEdit`은 `Data.taggedEnum` 생성자, `QueueEditRequest`는 요청 본문이 읽는 Schema다.
 - `QueueRequest` — 페이지가 run 도중 보내는 메시지 `{ text, attachmentIds, delivery: "interrupt"|"wake" }` Schema다. 앱 API 계약이 쓰므로 `agent/chat.ts`에서 옮겼다.
-- `DeliveryVia` — `"tool_boundary" | "next_run"` Schema다. DB에는 `next_run`을 예전 이름 `next_turn`으로 저장하고, 읽고 쓰는 SQL이 바꾼다.
+- `DeliveryVia` — `"tool_boundary" | "next_run"` Schema다. DB와 API 응답에서 `next_run`은 배포된 이름 `next_turn`이고, 이 Schema가 바꾼다.
 
 ## Invariants
 

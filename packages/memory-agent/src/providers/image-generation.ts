@@ -1,4 +1,4 @@
-import { Config, Context, Effect, Layer, Match, type Redacted, Schema } from "effect";
+import { Config, Context, Effect, Layer, Match, Option, type Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Base64 } from "effect/encoding";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -94,12 +94,12 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  /** A Claude conversation's prompt goes to OpenAI only as the user's setting or approval allows. */
-  const requireClaudeConsent = Effect.fnUntraced(function* (request: ImageGenerationRequest) {
+  /** What a Claude conversation's user must still approve, as their setting and approval say. */
+  const missingClaudeApproval = Effect.fnUntraced(function* (request: ImageGenerationRequest) {
     const mode = yield* Effect.mapError(settings.claudeConsent, unreadable);
     if (mode === "disabled")
       return yield* ImageRouteUnavailable.make({ reason: "consent_disabled" });
-    if (mode === "always") return;
+    if (mode === "always") return Option.none<CrossProviderMediaRunApproval>();
     const { provider, model } = request.conversationModel;
     const approval: CrossProviderMediaRunApproval = {
       runId: request.runId ?? (yield* crypto.uuidV4()),
@@ -108,14 +108,16 @@ const make = Effect.gen(function* () {
       capability: "media.image.generate",
     };
     const given = request.crossProviderApproval;
-    if (given === undefined || !sameApproval(given, approval))
-      return yield* ImageApprovalRequired.make({ reason: "cross_provider", approval });
+    return given !== undefined && sameApproval(given, approval)
+      ? Option.none()
+      : Option.some(approval);
   });
 
-  const requireConsent = (request: ImageGenerationRequest) =>
+  /** The approval the user must still give before the conversation's prompt goes to OpenAI. */
+  const missingApproval = (request: ImageGenerationRequest) =>
     Match.value(request.conversationModel.provider).pipe(
-      Match.when("openai", () => Effect.void),
-      Match.when("anthropic", () => requireClaudeConsent(request)),
+      Match.when("openai", () => Effect.succeedNone),
+      Match.when("anthropic", () => missingClaudeApproval(request)),
       Match.when("openai-compatible", () =>
         Effect.fail(ImageRouteUnavailable.make({ reason: "endpoint_unsupported" })),
       ),
@@ -136,8 +138,9 @@ const make = Effect.gen(function* () {
 
   return {
     /**
-     * Makes and stores a paid image. Every refusal comes before the paid request, and consent is
-     * read last, so a consent the user just took back is not used.
+     * Makes and stores a paid image. Every refusal comes before the paid request. What an API key
+     * would not change is said before a missing key, and an approval is asked for only once the
+     * image could be made with it.
      */
     generate: Effect.fn("ImageGeneration.generate")(function* (request: ImageGenerationRequest) {
       if (!request.approved) return yield* ImageApprovalRequired.make({ reason: "paid_execution" });
@@ -146,8 +149,13 @@ const make = Effect.gen(function* () {
       const { imageGenerationEnabled } = yield* Effect.mapError(settings.read, unreadable);
       if (!imageGenerationEnabled)
         return yield* ImageRouteUnavailable.make({ reason: "context_denied" });
+      const missing = yield* missingApproval(request);
       const key = yield* apiKey;
-      yield* requireConsent(request);
+      if (Option.isSome(missing))
+        return yield* ImageApprovalRequired.make({
+          reason: "cross_provider",
+          approval: missing.value,
+        });
       const attachment = yield* attachments.save(yield* requestImage(key, prompt)).pipe(
         Effect.tapError(logFailure("Generated image not stored")),
         Effect.mapError((failure) =>

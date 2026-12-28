@@ -1,17 +1,39 @@
 import { Schema, Struct } from "effect";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
-/** Kanban lifecycle of a Plan step (a board card). */
-export const CardStatus = Schema.Literals([
-  "backlog",
-  "ready",
-  "in_progress",
-  "verify",
-  "developer_decision",
-  "done",
-  "blocked",
+/**
+ * Kanban lifecycle of a Plan step (a board card). `developer_decision` is stored and sent as
+ * `human_decision`, the name releases know.
+ */
+export const CardStatus = Schema.Union([
+  Schema.Literals(["backlog", "ready", "in_progress", "verify", "done", "blocked"]),
+  Schema.Literal("human_decision").transform("developer_decision"),
 ]).annotate({ identifier: "CardStatus" });
 export type CardStatus = typeof CardStatus.Type;
+
+/** How many cards stand in each column. */
+export const CardCounts = Schema.Struct({
+  backlog: Schema.Finite,
+  ready: Schema.Finite,
+  in_progress: Schema.Finite,
+  verify: Schema.Finite,
+  developer_decision: Schema.Finite,
+  done: Schema.Finite,
+  blocked: Schema.Finite,
+} satisfies Record<CardStatus, typeof Schema.Finite>).pipe(
+  Schema.encodeKeys({ developer_decision: "human_decision" }),
+);
+export type CardCounts = typeof CardCounts.Type;
+
+export const noCards: CardCounts = {
+  backlog: 0,
+  ready: 0,
+  in_progress: 0,
+  verify: 0,
+  developer_decision: 0,
+  done: 0,
+  blocked: 0,
+};
 
 /** Step statuses of Plans saved before cards, as the model reads them. */
 export const StepProgressStatus = Schema.Literals([
@@ -52,6 +74,9 @@ export const cardContractFields = {
   requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
   developerDecision: Schema.optionalKey(Schema.String),
 } as const;
+
+/** Names of a card's fields that are stored and sent as releases know them. */
+export const releasedCardKeys = { developerDecision: "humanDecision" } as const;
 
 export const cardContractKeys = [
   "boundaries",

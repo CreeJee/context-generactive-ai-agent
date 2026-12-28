@@ -1778,7 +1778,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
             ? Promise.resolve(
                 Response.json({
                   cleared: 1,
-                  summarizedStatements: 0,
+                  summarizedTurns: 0,
                   summaryFailed: true,
                   tokensBefore: 900,
                   tokensAfter: 700,
@@ -1787,7 +1787,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
             : fetcher(input, init);
       const { newSession, prompt, text } = yield* editor("allow", false, unsummarized);
       yield* prompt(yield* newSession, "/compact");
-      expect(text()).toContain("앞선 대화를 요약하지 못해 도구 출력만 줄였습니다: 900 → 700 토큰.");
+      expect(text()).toContain("앞선 대화를 모두 요약하지는 못했습니다.");
+      expect(text()).toContain("900 → 700 토큰");
     }),
   );
 
@@ -2116,7 +2117,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         { type: "RestartLoop" },
         { type: "Retarget" },
         { type: "Start" },
-        { type: "RerunUnjudgedChecks" },
+        { type: "RecheckOutcomes" },
       ]);
 
       // On a running board: a held card, another Goal to wait for, a target it cannot move.

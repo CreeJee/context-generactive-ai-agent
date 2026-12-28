@@ -124,15 +124,15 @@ export const isOverlayActive = (status: OverlayStatus): boolean =>
     Match.exhaustive,
   );
 
-/** The key spaces of wiki entries, as wiki_overlay_entries.kind stores them. */
-export const WikiEntryKind = Schema.Literals([
-  "domain_page",
-  "domain_rule",
-  "adr",
-  "vocabulary_term",
-  "knowledge_article",
+/** The key spaces of wiki entries. Tables and releases know a vocabulary term as `glossary_term`. */
+export const WikiEntryKind = Schema.Union([
+  Schema.Literals(["domain_page", "domain_rule", "adr", "knowledge_article"]),
+  Schema.Literal("glossary_term").transform("vocabulary_term"),
 ]);
 export type WikiEntryKind = typeof WikiEntryKind.Type;
+
+/** The names releases know the vocabulary by, for the JSON of what holds it. */
+export const releasedVocabularyKeys = { vocabularyTerms: "glossaryTerms" } as const;
 
 /** An effective-view value; `fromOverlay` marks one the Goal's Overlay changed. */
 const Viewed = <S extends Schema.Top>(value: S) =>
@@ -147,7 +147,7 @@ export const WikiView = Schema.Struct({
   knowledgeArticles: Schema.Array(Viewed(KnowledgeArticle)),
   adrs: Schema.Array(Viewed(Adr)),
   vocabularyTerms: Schema.Array(Viewed(VocabularyTerm)),
-});
+}).pipe(Schema.encodeKeys(releasedVocabularyKeys));
 export type WikiView = typeof WikiView.Type;
 
 /** A key one Goal's Overlay changes that another active Overlay or Base also changed. */
@@ -208,13 +208,16 @@ const Changes = <S extends Schema.Top>(value: S) =>
  * Overlay's entry, removed the Base entry it deletes. An ADR the Overlay newly marks superseded is
  * listed under `superseded`, not `modified`.
  */
-export const OverlayChanges = Schema.Struct({
+export const overlayChangesFields = {
   domainPages: Changes(DomainPageHeader),
   domainRules: Changes(DomainRule),
   knowledgeArticles: Changes(KnowledgeArticle),
   adrs: Schema.Struct({ ...Changes(Adr).fields, superseded: Schema.Array(Adr) }),
   vocabularyTerms: Changes(VocabularyTerm),
-});
+} as const;
+export const OverlayChanges = Schema.Struct(overlayChangesFields).pipe(
+  Schema.encodeKeys(releasedVocabularyKeys),
+);
 export type OverlayChanges = typeof OverlayChanges.Type;
 
 /** The keys Base holds, each kind apart; vocabulary terms lowercased. */

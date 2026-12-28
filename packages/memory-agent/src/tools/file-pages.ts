@@ -5,6 +5,7 @@ import {
   encodeSearchCursor,
   type SearchCursor,
   type SearchPage,
+  type SearchPosition,
 } from "../files/search.ts";
 import { isTruthy } from "../truthy.ts";
 
@@ -58,6 +59,11 @@ interface FileSearch {
   readonly caseSensitive: boolean;
 }
 
+const invalidCursor = () =>
+  new Cause.UnknownError(
+    new Error("invalid_cursor: pass nextCursor unchanged, with the same query and caseSensitive."),
+  );
+
 /** Where the search goes on, or none for its first page. A cursor continues only its own search. */
 export const searchPosition = ({
   cursor,
@@ -73,12 +79,26 @@ export const searchPosition = ({
       Effect.succeed(Option.fromUndefinedOr(decodeSearchCursor(given))).pipe(
         Effect.filterOrFail(
           Option.exists((at) => at.query === query && at.caseSensitive === caseSensitive),
-          () =>
-            new Cause.UnknownError(
-              new Error("invalid_cursor: pass the same query and caseSensitive as the first page."),
-            ),
+          invalidCursor,
         ),
       ),
+  });
+
+/**
+ * The place in `view` a page starts from. A place past the listing is refused: the page would find
+ * nothing there and count as complete.
+ */
+export const searchStart = ({
+  view,
+  position,
+}: {
+  readonly view: Snapshot;
+  readonly position: Option.Option<SearchPosition>;
+}): Effect.Effect<SearchPosition, Cause.UnknownError> =>
+  Option.match(position, {
+    onNone: () => Effect.succeed({ file: 0, line: 0 }),
+    onSome: ({ file, line }) =>
+      file < view.paths.length ? Effect.succeed({ file, line }) : Effect.fail(invalidCursor()),
   });
 
 /** What a search page tells the model. A listing that was cut short never counts as complete. */

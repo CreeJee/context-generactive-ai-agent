@@ -102,6 +102,7 @@ import { path } from "../runtime/synchronous-path.ts";
 import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
 import { type Adr, AdrStatus } from "../wiki/contracts.ts";
 import { type Overlay, Wiki } from "../wiki/wiki.ts";
+import { noCards } from "../workflow/card.ts";
 import { engineMcpToken, mcpTokenFile } from "./token.ts";
 import { waitForBoard } from "./wait-board.ts";
 
@@ -895,16 +896,6 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         : yield* goalBranchOf(project.root, goalInstanceId, running?.mode ?? null);
     return { goalInstanceId, goalBranch, stageOnly: state.workflow.stageOnly ?? false };
   });
-
-  const noCards = {
-    backlog: 0,
-    ready: 0,
-    in_progress: 0,
-    verify: 0,
-    developer_decision: 0,
-    done: 0,
-    blocked: 0,
-  };
 
   /** A project's open Plans, then its conversations with a draft Goal and no Plan yet. */
   const goalsOf = (project: ProjectSummary) =>
@@ -2683,11 +2674,11 @@ requeue (of a blocked card), approve, restart, retarget, wait and unwait need a 
 - IntegrationConflict (the card's work conflicts with the Goal branch): resolved (a person resolved it in the card's folder; verify again), rework, stop.
 - ImpactUnclear (a Goal change may affect the card): continue, replace, stop.
 - RetryExhausted (every attempt failed): requeue, stop.
-- ProtectedBranchMerge (the Goal would merge into a protected branch): create_pr (only when evidenceNodesById), manual_merge.
+- ProtectedBranchMerge (the Goal would merge into a protected branch): create_pr (only when available), manual_merge.
 - MergeConflict (the target branch conflicts with the Goal branch): resolved, stop.
 - FileOverlap (another Goal changed the same files and has not merged): wait, proceed.
 - SpecCheckRejected (a decision about the whole Goal: the Goal branch's spec check, the interface review or the behavioral specs, rejected it twice in a row; the decision shows the spec summary, the extracted signature and the rejection reason): redesign (rework the Goal's code to meet the spec), update_wiki (change the wiki spec, then check again). No answer skips the check.
-- PreReleaseReview (a decision about the whole Goal: it passed its checks and stops before merging so a person reviews the pre-release briefing): merge (unprotected target only), create_pr (protected target, only when evidenceNodesById), manual_merge (protected target), rework.
+- PreReleaseReview (a decision about the whole Goal: it passed its checks and stops before merging so a person reviews the pre-release briefing): merge (unprotected target only), create_pr (protected target, only when available), manual_merge (protected target), rework.
 Answer only what the user decided. Answers the decision, the card before and after, and the board, or \`{ error }\`: decision_not_found, choice_invalid (with the \`choices\` it takes), facts_changed (read the board again and ask anew), answer_conflict, request_closed, goal_superseded.`,
       },
       answerDecision,

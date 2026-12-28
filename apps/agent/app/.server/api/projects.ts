@@ -37,9 +37,9 @@ import { viewProjectMemory } from "../project-memory.ts";
 
 const projectNotFound = () => Effect.fail({ error: "project_not_found" } as const);
 const wikiProposalNotPending = () => Effect.fail({ error: "wiki_proposal_not_pending" } as const);
-const vocabularyEntryNotFound = () => Effect.fail({ error: "vocabulary_term_not_found" } as const);
-const vocabularyEntryChanged = () => Effect.fail({ error: "vocabulary_term_changed" } as const);
-const vocabularyEntryTaken = () => Effect.fail({ error: "vocabulary_term_taken" } as const);
+const vocabularyEntryNotFound = () => Effect.fail({ error: "glossary_word_not_found" } as const);
+const vocabularyEntryChanged = () => Effect.fail({ error: "glossary_word_changed" } as const);
+const vocabularyEntryTaken = () => Effect.fail({ error: "glossary_word_taken" } as const);
 const memoryNodeNotFound = () => Effect.fail({ error: "memory_node_not_found" } as const);
 
 /** The projects group of `AppApi` (`/api/projects/*`). */
@@ -304,7 +304,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               VocabularyEntryTaken: vocabularyEntryTaken,
               VocabularyEntryChanged: vocabularyEntryChanged,
               // The one refusal of the saved terms: the list is at its limit.
-              ToolFailed: () => Effect.fail({ error: "vocabulary_full" } as const),
+              ToolFailed: () => Effect.fail({ error: "glossary_full" } as const),
             },
             storageFailure,
           ),

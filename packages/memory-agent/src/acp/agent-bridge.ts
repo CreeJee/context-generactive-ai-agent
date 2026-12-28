@@ -2142,7 +2142,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           said(
             i18n._(
               summaryFailed
-                ? msg`앞선 대화를 요약하지 못해 도구 출력만 줄였습니다: ${{ tokensBefore }} → ${{ tokensAfter }} 토큰.`
+                ? msg`앞선 대화를 모두 요약하지는 못했습니다. 모델이 읽는 대화: ${{ tokensBefore }} → ${{ tokensAfter }} 토큰.`
                 : msg`모델이 읽는 대화를 줄였습니다: ${{ tokensBefore }} → ${{ tokensAfter }} 토큰.`,
             ),
           ),

@@ -14,7 +14,6 @@
 | 영역                  | 기존 표현                                     | 표준 표현                                                    |
 | --------------------- | --------------------------------------------- | ------------------------------------------------------------ |
 | 메시지 전달 방식      | `next_turn`                                   | `next_run`                                                   |
-| 채팅 API의 거절 사유  | `no_user_turn`                                | `no_user_statement`                                          |
 | 대화 압축             | `summarizedTurns`, `summarizeEarlierTurns`    | `summarizedStatements`, `summarizeEarlierConversation`       |
 | 테스트용 모델 응답    | `ScriptedTurn`, `turnGate`, `delayedTurnGate` | `ScriptedResponse`, `responseGate`, `delayedResponseGate`    |
 | 기억 검색 평가 질문지 | `eval/search-set/turns.ts`, `turns` 명령      | `eval/search-set/user-statements.ts`, `user-statements` 명령 |
@@ -67,9 +66,12 @@
 
 업스트림 T3 Code의 스레드 정리(`thread.settle`)와 JavaScript의 `Promise.allSettled`처럼 우리가 정하지 않은 이름은 그대로 둡니다. 정산을 뜻하는 업무 낱말 settlement도 이 기준과 관계없습니다.
 
-## 단계별 전환 원칙
+## 배포된 뒤에는 바꾸지 않는 이름
 
-1. **1차 (완료)**: 표준 어휘 정의(`docs/vocabulary.md`, `docs/decisions.md`, 엔진 `save_vocabulary`), 한국어 문구 린트(`lint/wording/policy.ts`) 강제, `knip:check` 도입.
-2. **2차 (완료)**: 내부 심볼·서비스 리네임(`settle*` 6개 영역 → `DomainQuestion` / `DeveloperDecision` → `Vocabulary` → 내부 `Turn` 심볼 `Statement`/`WriteSlots`).
-3. **3차 (완료)**: HTTP API(`/api/projects/vocabulary`, `/api/projects/:project/vocabulary`), `engine-mcp`(`read_vocabulary`, `save_vocabulary`, `answer_domain_question`), 플래너 도구명(`save_vocabulary`, `resolve_change_request`, `developer_decision`, `vocabulary_term`) 전환 완료. `0.11.4` SQLite DB는 물리 테이블·컬럼을 유지하고 읽기 경계에서 디코딩한다. `context-generactive-t3code` 어댑터는 새 wire 이름과 `0.11.4` fallback을 함께 지원한다.
-4. **4차 (완료)**: 앞 단계가 닿지 않은 파일(코드 실행·하위 에이전트·OAuth·색인·평가 도구·테스트·README)의 `settle*`·내부 `turn`·`glossary`를 위 두 표의 이름으로 바꿨다. 파일별 예외를 두지 않는다. 남은 옛 이름은 저장된 DB·workflow 이름, 적용된 마이그레이션, `0.11.4` fallback, 외부 프로토콜·라이브러리 이름, 날짜가 붙은 과거 기록뿐이다.
+코드는 위 이름을 쓰고, 저장하거나 다른 프로그램과 주고받는 데이터는 배포된 이름을 그대로 쓴다. 앱은 이미 떠 있는 엔진에 붙고 ACP 브리지와 엔진 서버도 따로 갱신되므로, 버전이 다른 둘이 만난다. 데이터의 이름을 바꾸면 옛 버전은 그 값을 읽지 못하거나 말없이 버린다.
+
+- HTTP 경로·필드·값·거절 사유, DB 표·열·JSON, workflow 이름이 여기에 든다. 예: `human_decision`, `glossaryTerms`, `/api/projects/glossary`, `no_user_turn`.
+- 두 이름은 Schema의 encode 쪽에서만 잇는다(`Schema.encodeKeys`, `Schema.Literal("human_decision").transform("developer_decision")`). SQL의 `CASE`나 두 이름을 모두 읽는 코드로 잇지 않는다.
+- 배포된 브리지나 앱이 필수로 읽는 필드는 값을 쓰는 곳이 없어도 계속 보낸다. 예: 문맥 사용량의 `cacheRatio`. 빠지면 옛 브리지는 그 이벤트를 통째로 버린다.
+- 새로 만드는 값은 처음부터 표준 이름을 쓴다.
+- 모델에게 보이는 도구 이름·입력·결과는 표준 이름을 쓴다. 이름과 지시문이 같은 엔진에서 함께 나가기 때문이다.

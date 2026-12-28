@@ -20,6 +20,7 @@ import {
   requireSnapshot,
   searchedPage,
   searchPosition,
+  searchStart,
 } from "./file-pages.ts";
 import { FileTools } from "./files.ts";
 import { runTool } from "./run-tool.ts";
@@ -192,7 +193,7 @@ const make = Effect.gen(function* () {
               }),
               query,
               caseSensitive,
-              start: Option.getOrElse(position, () => ({ file: 0, line: 0 })),
+              start: yield* searchStart({ view, position }),
             });
             return searchedPage({ view, page, query, caseSensitive });
           }).pipe(Effect.provideContext(platform)),

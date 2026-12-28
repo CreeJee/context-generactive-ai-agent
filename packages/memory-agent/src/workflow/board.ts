@@ -3,7 +3,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import { currentStatesSql } from "./state-rows.ts";
 import { goalOrderSql } from "../kanban/goal-order.ts";
 import { planEnded, UserChange, UserChangeRequestStatus } from "./board-edit.ts";
-import { BoardAuthor, type CardStatus } from "./card.ts";
+import { BoardAuthor, type CardCounts, noCards } from "./card.ts";
 import {
   GoalArtifact,
   type BoardCard,
@@ -13,9 +13,6 @@ import {
 } from "./contracts.ts";
 import { OutcomeLedger, outcomeStandings } from "./outcome-ledger.ts";
 import { decodeRevisionPlan, PlanStep, WorkflowStorageError } from "./workflow.ts";
-
-/** Cards in each column of a board. */
-export type BoardColumnCounts = Readonly<Record<CardStatus, number>>;
 
 export type { BoardView, ProjectBoard };
 
@@ -50,17 +47,8 @@ const ProjectBoardRow = Schema.Struct({
   rank: Schema.Int,
 });
 
-const noCards: BoardColumnCounts = {
-  backlog: 0,
-  ready: 0,
-  in_progress: 0,
-  verify: 0,
-  developer_decision: 0,
-  done: 0,
-  blocked: 0,
-};
-const countedBy = (steps: readonly PlanStep[]): BoardColumnCounts =>
-  steps.reduce<BoardColumnCounts>(
+const countedBy = (steps: readonly PlanStep[]): CardCounts =>
+  steps.reduce<CardCounts>(
     (counts, step) => ({ ...counts, [step.status]: counts[step.status] + 1 }),
     noCards,
   );

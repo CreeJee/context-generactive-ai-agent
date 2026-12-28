@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { CancelResult, CompactResult, SessionRunState } from "../../agent/run-state.ts";
 import { RelayedApprovalView } from "../../approvals/relayed-state.ts";
@@ -58,7 +58,7 @@ import {
   ProviderUnavailable,
   SelectedProviderUnavailable,
 } from "./providers.ts";
-import { JsonTaggedUnion } from "../../json-tagged-union.ts";
+import { jsonTagged, JsonTaggedUnion } from "../../json-tagged-union.ts";
 import { PreReleaseBriefingView, WikiDiff } from "../../questions/briefing.ts";
 import { QuestionAnswer, DomainQuestion } from "../../questions/contracts.ts";
 import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
@@ -154,21 +154,28 @@ export const QuestionAnswerRequest = Schema.Struct({
 });
 export type QuestionAnswerRequest = typeof QuestionAnswerRequest.Type;
 
+/** `RerunUnjudgedChecks` under the name 0.11.4 released it with. */
+const ReleasedRerunTag = Schema.Literal("RecheckOutcomes").transform("RerunUnjudgedChecks");
+
 /** The board's own commands; a `BoardIntent` is what a person meant by dragging a card. */
-export const KanbanCommand = JsonTaggedUnion({
+export const KanbanCommand = Schema.Union([
   /** Runs the executing Plan as a kanban board. */
-  Start: {},
+  Schema.TaggedStruct("Start", {}).pipe(jsonTagged),
   /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
-  RestartLoop: {},
+  Schema.TaggedStruct("RestartLoop", {}).pipe(jsonTagged),
   /** The Goals this Goal waits for; an empty list lifts the wait. */
-  SetDependencies: { dependsOn: Schema.Array(Schema.String) },
+  Schema.TaggedStruct("SetDependencies", { dependsOn: Schema.Array(Schema.String) }).pipe(
+    jsonTagged,
+  ),
   /** Targets the branch checked out in the project now, before the Goal has work of its own. */
-  Retarget: {},
+  Schema.TaggedStruct("Retarget", {}).pipe(jsonTagged),
   /** Runs again the card, outcome and Goal checks that ended without a verdict. */
-  RerunUnjudgedChecks: {},
-  /** What 0.11.4 calls `RerunUnjudgedChecks`. */
-  RecheckOutcomes: {},
-});
+  Schema.Struct({
+    _tag: ReleasedRerunTag.pipe(
+      Schema.withConstructorDefault(Effect.succeed("RerunUnjudgedChecks" as const)),
+    ),
+  }).pipe(Schema.encodeKeys({ _tag: "type" })),
+]).pipe(Schema.toTaggedUnion("_tag"));
 export type KanbanCommand = typeof KanbanCommand.Type;
 
 /** Whether the session's Goal runs as a kanban board, and what its loop knows about the cards. */

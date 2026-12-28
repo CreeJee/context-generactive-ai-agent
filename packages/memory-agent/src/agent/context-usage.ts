@@ -71,6 +71,10 @@ export const contextView = ({
 }): ContextView => ({
   usedTokens,
   cachedTokens,
+  cacheRatio:
+    usedTokens === null || usedTokens <= 0 || cachedTokens === null
+      ? null
+      : cachedTokens / usedTokens,
   compactionStage,
   windowTokens,
   windowKnown,

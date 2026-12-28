@@ -241,7 +241,10 @@ export const KanbanActionRefusalReason = Schema.Literals([
   "not_kanban",
   "card_missing",
   "card_running",
-  /** Also a decision's 404; only the orchestrator's tools raise it here, so no page gets it. */
+  /**
+   * Only the orchestrator's tools raise these two, so no page gets them. `request_missing` is also
+   * a decision's 404.
+   */
   "request_missing",
   "request_resolved",
   "reassign_needs_edit",

@@ -643,8 +643,6 @@ const route = Effect.fnUntraced(function* (
               Effect.as(actions.restartLoop(sessionId), { restarted: true } as const),
             RerunUnjudgedChecks: () =>
               Effect.as(orchestrator.rerunUnjudgedChecks(sessionId), { rechecked: true } as const),
-            RecheckOutcomes: () =>
-              Effect.as(orchestrator.rerunUnjudgedChecks(sessionId), { rechecked: true } as const),
             SetDependencies: ({ dependsOn }) =>
               actions.setDependencies(sessionId, dependsOn).pipe(
                 changed,

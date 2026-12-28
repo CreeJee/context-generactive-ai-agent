@@ -48,7 +48,7 @@ const Conflict = chatRefusal(409, [
   "owner_mismatch",
   "automatic_goal_admission_unavailable",
   "queued_message_not_next",
-  "no_user_statement",
+  "no_user_turn",
   "model_unavailable_for_account",
   "notification_followup_deferred",
   "approval_not_pending",

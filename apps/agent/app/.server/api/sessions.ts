@@ -341,8 +341,6 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
                 Effect.as(actions.restartLoop(session), { restarted: true } as const),
               RerunUnjudgedChecks: () =>
                 Effect.as(orchestrator.rerunUnjudgedChecks(session), { rechecked: true } as const),
-              RecheckOutcomes: () =>
-                Effect.as(orchestrator.rerunUnjudgedChecks(session), { rechecked: true } as const),
               SetDependencies: ({ dependsOn }) =>
                 actions.setDependencies(session, dependsOn).pipe(
                   Effect.tap(() => events.publishSession(session, "run-state")),

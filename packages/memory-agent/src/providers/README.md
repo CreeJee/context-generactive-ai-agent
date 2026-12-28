@@ -43,7 +43,7 @@
 - 역할의 모델은 `plannerModel`·`executorModel`·`verifierModel`에 따로 저장하고, 전역 선택(`provider`·`model`·`reasoningEffort`)을 바꾸지 않는다. 고른 모델이 없는 역할만 전역 선택을 따른다(decisions.md 2026-11-09). skill router 모델은 `skillRouterModel`에 저장하고, 없으면 전역 선택을 따르지 않고 꺼진다.
 - 대화의 자기 모델은 `sessions.model_selection`에 있고 전역 선택을 바꾸지 않는다. 대화를 바꾸는 쪽은 `ActiveProvider.checked(selection)`으로 그 공급자(호환이면 그 엔드포인트 계정)의 목록에 모델과 추론 단계가 있는지 먼저 확인한다. `chooseFor`가 역할 모델을 저장하기 전에 하는 확인과 같은 함수다.
 - `ActiveProvider`는 다른 공급자로 조용히 대체하지 않는다. 설정에 provider가 없으면 `provider`는 `openai`, `selected`는 null이다. `authFor`는 `ProviderUnavailable`/`ProviderOperationFailed`를 `AuthConnectionState.error`로 바꿔 보고한다.
-- `ImageGeneration.generate`의 거절은 모두 유료 요청보다 먼저다. 저장 실패만 요청 뒤에 난다. Claude 대화의 프롬프트를 OpenAI에 보낼지는 맨 마지막에 읽어서, 방금 거둔 동의를 쓰지 않는다. 저장된 동의가 없으면 `disabled`다.
+- `ImageGeneration.generate`의 거절은 모두 유료 요청보다 먼저다. 저장 실패만 요청 뒤에 난다. API key를 넣어도 풀리지 않는 거절(동의 꺼짐, 호환 엔드포인트)을 key가 없다는 거절보다 먼저 말하고, 사용자 승인은 key가 있을 때만 묻는다. 저장된 동의가 없으면 `disabled`다.
 - 실패한 이미지 생성을 스스로 다시 시도하지 않는다. 시도마다 돈이 든다.
 - 호환 엔드포인트 reasoning 레벨은 모델 목록의 명시 확장(`capabilities.reasoning`), 알려진 서버(`owned_by` = `strata`)의 고정 레벨, `supported_parameters`(빈 options) 순서로만 정한다. 파라미터 지원만으로 유효 레벨이나 wire 매핑을 정하지 않는다(`docs/decisions.md` 2026-10-25).
 - 호환 모델이 내놓는 레벨(`offeredReasoning`)은 사용자가 모델에 적은 목록(`userReasoning`), 위 규칙으로 서버가 공개한 비지 않은 목록, 표준 레벨(`none`·`low`·`medium`·`high`, `reasoningEffortsSource: "standard"`) 순서다. 시작 레벨은 사용자 목록의 `default`만 정하고, 나머지는 `default`(전송 안 함)다. 모델 목록을 다시 읽어도 사용자 목록은 그대로 둔다(`docs/decisions.md` 2026-11-18).

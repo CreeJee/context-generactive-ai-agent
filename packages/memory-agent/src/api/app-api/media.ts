@@ -14,6 +14,11 @@ export const GenerateImage = Schema.Struct({
   approved: Schema.Boolean,
   runId: Schema.optionalKey(Schema.String),
   crossProviderApproval: Schema.optionalKey(CrossProviderMediaRunApproval),
+  /**
+   * Refused when given, so no paid image is made against a cap: what an image costs is not known
+   * before it is made. 0.11.4 took the field and refused every such request too.
+   */
+  maximumEstimatedCostUsd: Schema.optionalKey(Schema.Never),
 });
 export type GenerateImage = typeof GenerateImage.Type;
 

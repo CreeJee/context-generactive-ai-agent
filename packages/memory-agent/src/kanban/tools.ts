@@ -42,6 +42,9 @@ const CardId = Schema.String.annotate({
   description: "A card id on the board.",
 });
 
+/** A card's status by its name in the code, which the board the model reads shows too. */
+const ModelCardStatus = Schema.toType(CardStatus);
+
 /*
  * The model writes plain keys (`action`, `verdict`, `decision`), not the app's `_tag`
  * (docs/decisions.md 2026-11-09); the handlers turn them into the board actions' tagged unions.
@@ -124,8 +127,8 @@ const KanbanEdit = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("move"),
     cardId: CardId,
-    from: CardStatus,
-    to: CardStatus,
+    from: ModelCardStatus,
+    to: ModelCardStatus,
   }),
   ...ResolveChangeRequestInput.members,
   Schema.Struct({
@@ -143,8 +146,8 @@ class MoveRefused extends Schema.TaggedError<MoveRefused, { readonly brand: uniq
   "MoveRefused",
   {
     reason: BoardEditRefused.fields.reason,
-    status: CardStatus,
-    allowed: Schema.Array(CardStatus),
+    status: ModelCardStatus,
+    allowed: Schema.Array(ModelCardStatus),
   },
 ) {}
 

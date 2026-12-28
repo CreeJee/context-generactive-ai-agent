@@ -82,7 +82,7 @@ import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
 import { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import { SubagentMessageSent, SubagentStatusView } from "../subagents/subagent-state.ts";
-import { CardRisk, CardStatus } from "../workflow/card.ts";
+import { CardCounts, CardRisk, CardStatus, releasedCardKeys } from "../workflow/card.ts";
 import {
   BoardEdit as BoardEditSchema,
   type BoardEdit,
@@ -236,7 +236,7 @@ const BoardSummary = Schema.Struct({
         developerDecision: Schema.optionalKey(Schema.String),
         hold: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
         approval: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
-      }),
+      }).pipe(Schema.encodeKeys(releasedCardKeys)),
     }),
   ),
 });
@@ -249,7 +249,7 @@ const ProjectBoardSummary = Schema.Struct({
   sessionId: Schema.String,
   sessionTitle: Schema.NullOr(Schema.String),
   plan: Schema.Struct({ version: Schema.Int, status: PlanStatus, summary: Schema.String }),
-  counts: Schema.Record(CardStatus, Schema.Finite),
+  counts: CardCounts,
   kanbanActive: Schema.Boolean,
   /** The conversation's place among the project's Goals, from 0: the order boards take turns in. */
   rank: Schema.Finite,

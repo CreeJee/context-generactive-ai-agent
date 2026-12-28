@@ -1023,8 +1023,8 @@ msgid "아직 시작하지 않은 카드(백로그나 준비)만 보류할 수 �
 msgstr "아직 시작하지 않은 카드(백로그나 준비)만 보류할 수 있습니다."
 
 #: src/acp/agent-bridge.ts
-msgid "앞선 대화를 요약하지 못해 도구 출력만 줄였습니다: {tokensBefore} → {tokensAfter} 토큰."
-msgstr "앞선 대화를 요약하지 못해 도구 출력만 줄였습니다: {tokensBefore} → {tokensAfter} 토큰."
+msgid "앞선 대화를 모두 요약하지는 못했습니다. 모델이 읽는 대화: {tokensBefore} → {tokensAfter} 토큰."
+msgstr "앞선 대화를 모두 요약하지는 못했습니다. 모델이 읽는 대화: {tokensBefore} → {tokensAfter} 토큰."
 
 #: src/acp/agent-bridge.ts
 msgid "앱 요청이 실패했습니다: {code}"

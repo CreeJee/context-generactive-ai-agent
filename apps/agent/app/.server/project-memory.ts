@@ -372,7 +372,7 @@ export const viewProjectMemory = Effect.fn("ProjectMemory.view")(
       kindFilter: query.kind ?? "curated",
       topic: topic === "" ? null : topic,
       challengedOnly: query.challengedOnly === "1",
-      beforeSeq: query.beforeSeq === undefined ? null : Math.trunc(query.beforeSeq),
+      beforeSeq: query.beforeSeq ?? null,
     };
     const [counts, topics] = yield* Effect.all([countsOf(projectId), topTopics(projectId)], {
       concurrency: 1,

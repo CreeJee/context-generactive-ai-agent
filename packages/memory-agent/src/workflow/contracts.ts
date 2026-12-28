@@ -1,5 +1,13 @@
 import { Effect, HashSet, Iterable, Match, Predicate, Schema, SchemaTransformation } from "effect";
-import { BoardAuthor, CardRisk, CardStatus, cardContractFields, cardHoldFields } from "./card.ts";
+import {
+  BoardAuthor,
+  CardCounts,
+  CardRisk,
+  CardStatus,
+  cardContractFields,
+  cardHoldFields,
+  releasedCardKeys,
+} from "./card.ts";
 import { jsonTagged, JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
@@ -32,7 +40,7 @@ export const ProjectBoard = Schema.Struct({
   sessionTitle: Schema.NullOr(Schema.String),
   plan: PlanSummary,
   /** Cards in each column. */
-  counts: Schema.Record(CardStatus, Schema.Finite),
+  counts: CardCounts,
   /** Whether the session's current Goal runs as an active kanban board. */
   kanbanActive: Schema.Boolean,
   /** When the Plan was last saved. */
@@ -194,7 +202,8 @@ const recordedEvidence = Schema.Array(Schema.String).pipe(
   Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
 );
 
-export const PlanStep = Schema.Struct({
+/** A step as a Plan keeps it, by the names the code uses; `PlanStep` stores and sends it. */
+export const keptStepFields = {
   ...planStepFields,
   // Steps saved before steps named their outcomes serve none.
   outcomes: Schema.Array(OutcomeId).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
@@ -204,7 +213,9 @@ export const PlanStep = Schema.Struct({
   evidence: recordedEvidence,
   /** How many splits the card came from; absent means 0. Only the owner sets it. */
   splitDepth: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 }))),
-});
+} as const;
+
+export const PlanStep = Schema.Struct(keptStepFields).pipe(Schema.encodeKeys(releasedCardKeys));
 export type PlanStep = typeof PlanStep.Type;
 
 const planFields = {
@@ -317,19 +328,23 @@ export const CardPatch = Schema.Struct({
 }).annotate({ identifier: "CardPatch" });
 export type CardPatch = typeof CardPatch.Type;
 
+/** A draft and a patch as they are stored and sent; the model writes the names above. */
+const SentCardDraft = CardDraft.pipe(Schema.encodeKeys(releasedCardKeys));
+const SentCardPatch = CardPatch.pipe(Schema.encodeKeys(releasedCardKeys));
+
 const Index = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)));
 
 /** A user's board change. `planVersion` is the Plan the user saw; a newer one refuses it. */
 export const BoardEdit = JsonTaggedUnion({
   AddCard: {
     planVersion: Schema.Int,
-    card: CardDraft,
+    card: SentCardDraft,
     index: Schema.optionalKey(Index),
   },
   EditCard: {
     planVersion: Schema.Int,
     cardId: Schema.String,
-    patch: CardPatch,
+    patch: SentCardPatch,
   },
   MoveCard: { planVersion: Schema.Int, cardId: Schema.String, index: Index },
   CancelCard: { planVersion: Schema.Int, cardId: Schema.String },
@@ -388,7 +403,7 @@ export type EditPlan = typeof EditPlan.Type;
 
 /** What a user asked of an executing card; the orchestrator resolves it. */
 export const UserChange = JsonTaggedUnion({
-  Edit: { patch: CardPatch },
+  Edit: { patch: SentCardPatch },
   Cancel: {},
 });
 export type UserChange = typeof UserChange.Type;
@@ -425,7 +440,7 @@ export const BoardIntent = JsonTaggedUnion({
   /** A card the planner added, waiting for approval, may run; refusing it is `Cancel`. */
   Approve: { cardId: Schema.String },
   /** A change to an executing card, which the orchestrator resolves. */
-  ChangeRequest: { cardId: Schema.String, patch: CardPatch },
+  ChangeRequest: { cardId: Schema.String, patch: SentCardPatch },
   Cancel: { cardId: Schema.String },
   /**
    * The card leaves this Plan for another conversation's Plan of the same project, placed before

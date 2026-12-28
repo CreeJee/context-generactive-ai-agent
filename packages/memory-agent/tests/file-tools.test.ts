@@ -100,6 +100,20 @@ const SearchPage = Schema.Struct({
   matches: Schema.Array(Schema.Struct({ path: Schema.String, line: Schema.Finite })),
   nextCursor: Schema.NullOr(Schema.String),
 });
+/** A cursor as the model could write one. */
+const SearchCursor = Schema.StringFromBase64Url.pipe(
+  Schema.decodeTo(
+    Schema.fromJsonString(
+      Schema.Struct({
+        snapshot: Schema.String,
+        query: Schema.String,
+        caseSensitive: Schema.Boolean,
+        file: Schema.Int,
+        line: Schema.Int,
+      }),
+    ),
+  ),
+);
 const WithSha = Schema.Struct({ sha256: Schema.String });
 
 describe("list_files", () => {
@@ -225,6 +239,18 @@ describe("search_files", () => {
       expect(second.matches).toHaveLength(52);
       expect(second.nextCursor).toBeNull();
       expect(yield* failureCode(searchFiles({ query: "other", cursor }))).toBe("invalid_cursor");
+      // A place outside the listing finds nothing, which must not read as a complete search.
+      const place = yield* Schema.decodeEffect(SearchCursor)(cursor);
+      yield* Effect.forEach(
+        [-1, 4],
+        (file) =>
+          Effect.gen(function* () {
+            const outside = yield* Schema.encodeEffect(SearchCursor)({ ...place, file });
+            const search = searchFiles({ query: "todo", caseSensitive: false, cursor: outside });
+            expect(yield* failureCode(search)).toBe("invalid_cursor");
+          }),
+        { discard: true, concurrency: 1 },
+      );
       // A file in place of a directory is searched alone.
       expect(yield* searchFiles({ query: "TODO", directory: "src/a.ts" })).toMatchObject({
         filesInView: 1,

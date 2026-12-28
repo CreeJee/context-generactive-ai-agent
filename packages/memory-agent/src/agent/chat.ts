@@ -1742,7 +1742,7 @@ const make = Effect.gen(function* () {
         );
         if (newGoalRun === null) yield* persistUserStatement;
         if (!isTruthy(yield* Ref.get(userNode)) && newStatement === null)
-          return refused({ error: "no_user_statement" });
+          return refused({ error: "no_user_turn" });
 
         if (external !== null) {
           const cancellation = yield* cancellations.allocate(serviceShutdown);
