@@ -12,7 +12,7 @@ import {
   DecisionScope,
   ExternalAgents,
   DeveloperDecisions,
-  ImageMediaWorkflow,
+  ImageGeneration,
   KanbanBoardActions,
   KanbanOrchestrator,
   McpServers,
@@ -53,7 +53,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     const actions = yield* KanbanBoardActions;
     const chat = yield* AgentChat;
     const active = yield* ActiveProvider;
-    const workflow = yield* ImageMediaWorkflow;
+    const images = yield* ImageGeneration;
     const attachments = yield* Attachments;
     const mcpServers = yield* McpServers;
     const forks = yield* SessionForks;
@@ -514,17 +514,11 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         ),
       generateImage: ({ params: { session }, payload }) =>
         Effect.gen(function* () {
-          const initiatorChatRouteId = yield* refusalsOnly(chat.imageOrigin(session));
-          // The paid request stops when the page goes away and the handler is interrupted.
-          const signal = yield* Effect.abortSignal;
-          const asset = yield* workflow.generate({ ...payload, initiatorChatRouteId, signal });
+          const conversationModel = yield* refusalsOnly(chat.imageConversationModel(session));
+          const asset = yield* images.generate({ ...payload, conversationModel });
           yield* chat.recordImage(session, { prompt: payload.prompt, asset });
-          return {
-            ...asset,
-            url: `/api/attachments/${encodeURIComponent(asset.attachment.id)}`,
-            file: attachments.pathOf(asset.attachment),
-          };
-        }).pipe(Effect.scoped, Effect.catchTags(imageGenerationRefusals)),
+          return { file: attachments.pathOf(asset.attachment), executorMediaModel: asset.model };
+        }).pipe(Effect.catchTags(imageGenerationRefusals)),
     });
   }),
 );

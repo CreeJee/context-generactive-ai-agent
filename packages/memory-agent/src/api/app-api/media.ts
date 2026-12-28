@@ -2,31 +2,28 @@ import { Schema } from "effect";
 import {
   CrossProviderMediaRunApproval,
   ImageApprovalReason,
-  ImageMediaAsset,
-} from "../../providers/image-media-contracts.ts";
+} from "../../providers/image-generation-contracts.ts";
 import { appRefusalFields, refusalWith } from "../refusal.ts";
 
 const appRefusal = refusalWith(appRefusalFields);
 
-/** A direct image generation for a conversation; it runs under the conversation's chat model. */
+/** An image asked for in a conversation; the conversation's model decides whose consent it needs. */
 export const GenerateImage = Schema.Struct({
   prompt: Schema.NonEmptyString,
   /** The user agreed to a paid generation. */
   approved: Schema.Boolean,
   runId: Schema.optionalKey(Schema.String),
   crossProviderApproval: Schema.optionalKey(CrossProviderMediaRunApproval),
-  maximumEstimatedCostUsd: Schema.optionalKey(Schema.Finite),
 });
 export type GenerateImage = typeof GenerateImage.Type;
 
 /**
- * The generated image, with the URL the page shows it from and the stored file's absolute path,
- * which a client on the app's machine shows it from (an editor's reply embeds the file).
+ * The generated image: the stored file's absolute path, which a client on the app's machine shows
+ * it from (an editor's reply embeds the file), and the model that made it.
  */
 export const GeneratedImage = Schema.Struct({
-  ...ImageMediaAsset.fields,
-  url: Schema.String,
   file: Schema.String,
+  executorMediaModel: Schema.String,
 });
 export type GeneratedImage = typeof GeneratedImage.Type;
 
@@ -36,7 +33,7 @@ export const ApprovalRequired = refusalWith({
   approval: Schema.optionalKey(CrossProviderMediaRunApproval),
 })(409, ["image_approval_required"]);
 
-/** No image route can run the request; `reason` says why. */
+/** The image cannot be made as things are set up; `reason` says why. */
 export const RouteUnavailable = appRefusal(422, ["image_route_unavailable"]);
 
 /** The image provider failed the run. */

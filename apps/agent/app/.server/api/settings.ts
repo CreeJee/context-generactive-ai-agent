@@ -4,11 +4,10 @@ import { SqlClient } from "effect/sql";
 import {
   ActiveProvider,
   AppEvents,
-  CrossProviderMediaConsent,
   EmbeddingSetup,
   GlobalConfig,
   GoalOrder,
-  ImageFeature,
+  ImageGenerationSettings,
   Importer,
   Interpreter,
   Kagi,
@@ -52,8 +51,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
     const events = yield* AppEvents;
     const kagi = yield* Kagi;
     const embedding = yield* EmbeddingSetup;
-    const image = yield* ImageFeature;
-    const mediaConsent = yield* CrossProviderMediaConsent;
+    const image = yield* ImageGenerationSettings;
     const importer = yield* Importer;
     const improvement = yield* ProjectImprovement;
     const interpreter = yield* Interpreter;
@@ -81,13 +79,6 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
         effective: concurrency.effective,
         projectOrder,
         roleModels,
-      };
-    });
-
-    const imageSettings = Effect.gen(function* () {
-      return {
-        ...(yield* image.status),
-        crossProviderMediaConsent: yield* mediaConsent.read,
       };
     });
 
@@ -230,20 +221,12 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
       interpretation: () => interpretationOverview,
       retryInterpretation: () =>
         Effect.andThen(Effect.orDie(interpreter.retryFailed), interpretationOverview),
-      image: () => Effect.orDie(imageSettings),
+      image: () => Effect.orDie(image.read),
       imageAction: ({ payload }) =>
         Match.valueTags(payload, {
-          image_generation: ({ enabled }) => image.setImageGenerationEnabled(enabled),
-          cross_provider_media: ({ mode }) =>
-            mediaConsent.set(
-              {
-                initiatorProvider: "anthropic",
-                executorProvider: "openai",
-                capability: "media.image.generate",
-              },
-              mode,
-            ),
-        }).pipe(Effect.andThen(imageSettings), Effect.orDie),
+          image_generation: ({ enabled }) => image.setEnabled(enabled),
+          cross_provider_media: ({ mode }) => image.setClaudeConsent(mode),
+        }).pipe(Effect.andThen(image.read), Effect.orDie),
       imports: () =>
         importer.overview.pipe(Effect.orDie, Effect.provideService(SqlClient.SqlClient, sql)),
       importAction: ({ payload }) =>

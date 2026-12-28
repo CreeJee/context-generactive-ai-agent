@@ -16,7 +16,7 @@ import {
   EmbeddingOverview,
   ModelDownload,
 } from "../../memory/embedding/contracts.ts";
-import { AgentRole, ImageFeatureStatus, ModelSelection } from "../../providers/contracts.ts";
+import { AgentRole, ModelSelection } from "../../providers/contracts.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import { JsonTaggedUnion } from "../../json-tagged-union.ts";
 
@@ -111,7 +111,7 @@ export type EmbeddingCommand = typeof EmbeddingCommand.Type;
 
 /** The image-generation preference and the user's consent to send media to another provider. */
 export const ImageSettings = Schema.Struct({
-  ...ImageFeatureStatus.fields,
+  imageGenerationEnabled: Schema.Boolean,
   crossProviderMediaConsent: CrossProviderMediaConsentSettings,
 });
 export type ImageSettings = typeof ImageSettings.Type;

@@ -1,14 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { SessionUpdate, ToolCallUpdate } from "@agentclientprotocol/sdk";
 import { Effect, Option, Ref } from "effect";
-import type { CrossProviderMediaRunApproval } from "../providers/image-media-contracts.ts";
-import { type GeneratedImageSummary, requestFailure } from "./app-api.ts";
+import type { GeneratedImage } from "../api/app-api/media.ts";
+import type { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
+import { requestFailure } from "./app-api.ts";
 import { fileImageMarkdown, runImageCommand } from "./image-command.ts";
 
-const made: GeneratedImageSummary = {
+const made: GeneratedImage = {
   file: "/data/attachments/a1.png",
   executorMediaModel: "gpt-image-1",
-  estimatedCostUsd: 0.042,
 };
 const approval: CrossProviderMediaRunApproval = {
   runId: "run-1",
@@ -31,7 +31,7 @@ const crossProvider = requestFailure({
 const imageCommand = Effect.fnUntraced(function* (
   prompt: string,
   options: {
-    readonly answers?: ReadonlyArray<Effect.Effect<GeneratedImageSummary, typeof crossProvider>>;
+    readonly answers?: ReadonlyArray<Effect.Effect<GeneratedImage, typeof crossProvider>>;
     readonly choices?: ReadonlyArray<string>;
     readonly stopped?: Effect.Effect<void>;
   } = {},
@@ -103,14 +103,10 @@ describe("runImageCommand", () => {
       });
       expect(result.ended).toEqual({
         status: "completed",
-        rawOutput: {
-          savedPath: "/data/attachments/a1.png",
-          model: "gpt-image-1",
-          estimatedCostUsd: 0.042,
-        },
+        rawOutput: { savedPath: "/data/attachments/a1.png", model: "gpt-image-1" },
       });
       expect(result.text).toBe(
-        "이미지를 만들었습니다. 모델: gpt-image-1, 예상 비용: 약 $0.04.\n\n![](</data/attachments/a1.png>)",
+        "이미지를 만들었습니다. 모델: gpt-image-1.\n\n![](</data/attachments/a1.png>)",
       );
     }),
   );
@@ -187,6 +183,7 @@ describe("runImageCommand", () => {
       });
       expect((yield* refused("context_denied")).text).toContain('"이미지 생성 사용"을 켜');
       expect((yield* refused("no_direct_route")).text).toContain("OPENAI_API_KEY");
+      expect((yield* refused("endpoint_unsupported")).text).toContain("호환 엔드포인트");
       expect((yield* refused("settings_unavailable")).text).toBe(
         "이미지를 만들 수 없습니다: settings_unavailable",
       );

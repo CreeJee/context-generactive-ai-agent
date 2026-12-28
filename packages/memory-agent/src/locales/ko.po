@@ -1318,10 +1318,6 @@ msgid "이미지를 만들 수 없습니다: {reason}"
 msgstr "이미지를 만들 수 없습니다: {reason}"
 
 #: src/acp/image-command.ts
-msgid "이미지를 만들었습니다. 모델: {model}, 예상 비용: 약 {cost}."
-msgstr "이미지를 만들었습니다. 모델: {model}, 예상 비용: 약 {cost}."
-
-#: src/acp/image-command.ts
 msgid "이미지를 만들었습니다. 모델: {model}."
 msgstr "이미지를 만들었습니다. 모델: {model}."
 
@@ -1680,3 +1676,7 @@ msgstr "항상 허용"
 #: src/permissions/reviews.ts
 msgid "호출할 때마다 확인하는 도구입니다."
 msgstr "호출할 때마다 확인하는 도구입니다."
+
+#: src/acp/image-command.ts
+msgid "호환 엔드포인트 모델을 쓰는 대화에서는 이미지를 만들 수 없습니다. ChatGPT나 Claude 모델을 쓰는 대화에서 다시 시도해 주십시오."
+msgstr "호환 엔드포인트 모델을 쓰는 대화에서는 이미지를 만들 수 없습니다. ChatGPT나 Claude 모델을 쓰는 대화에서 다시 시도해 주십시오."

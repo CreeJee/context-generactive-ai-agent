@@ -26,7 +26,6 @@ const details = {
   agent: Schema.optionalKey(Schema.String),
   provider: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(Schema.String),
-  route: Schema.optionalKey(Schema.String),
 };
 
 const chatRefusal = refusalWith(details);
@@ -51,16 +50,11 @@ const Conflict = chatRefusal(409, [
   "queued_message_not_next",
   "no_user_statement",
   "model_unavailable_for_account",
-  "image_direct_workflow_required",
   "notification_followup_deferred",
   "approval_not_pending",
 ]);
 const PreconditionFailed = chatRefusal(412, ["model_selection_required"]);
-const Unprocessable = chatRefusal(422, [
-  "images_not_supported",
-  "provider_image_generation_unavailable",
-  "image_route_unavailable",
-]);
+const Unprocessable = chatRefusal(422, ["images_not_supported"]);
 const Internal = chatRefusal(500, ["goal_workflow_admission_failed"]);
 const Unavailable = chatRefusal(503, [
   "provider_auth_unavailable",
@@ -115,10 +109,7 @@ export const RunInput = Schema.Struct({
   messages: Schema.Array(UserMessage),
   resume: Schema.optionalKey(Schema.Array(ResumeEntry)),
   forwardedProps: Schema.optionalKey(
-    Schema.Struct({
-      imageIntent: Schema.optionalKey(Schema.Literal("generate_image")),
-      editorInstructions: Schema.optionalKey(Schema.String),
-    }),
+    Schema.Struct({ editorInstructions: Schema.optionalKey(Schema.String) }),
   ),
 });
 export type RunInput = typeof RunInput.Type;

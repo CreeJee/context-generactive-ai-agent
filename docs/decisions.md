@@ -8042,3 +8042,12 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 - Work Trace를 읽는 API와 끄는 설정 `workTraceEnabled`를 지운다. 기록은 계속한다. 재시작 뒤 이어 하기, 부모 알림, 대화 보관과 삭제가 그 기록을 읽는다.
 - 읽는 곳이 없던 산출물 기록(`work_artifacts`)은 더 쓰지 않는다. 표와 이미 있는 행은 남고, 대화를 지우면 함께 지운다.
 - task 하나만 보관하거나 복원하는 저장소 경로는 남긴다. 시작할 때 끝나지 않은 작업을 저장된 intent대로 이어 하기 때문이다.
+
+## 이미지 생성은 서비스 하나로 하고, 쓰이지 않던 provider 도구를 지운다 (2026-12-28)
+
+이미지를 만드는 길은 OpenAI Images API 하나인데, 길을 고르는 카탈로그와 점수 계산, 모델별 기능 플래그, provider 네이티브 도구 18개의 표와 정책이 그 앞에 있었다. provider 도구는 켜진 적이 없는 이미지 경로만 조립했고, 그 경로를 고르는 `forwardedProps.imageIntent`를 보내는 클라이언트도 없었다. 2026-11-16의 `ImageMediaWorkflow`와 그 앞의 route catalog, provider 도구 결정을 대신한다.
+
+- `ImageGeneration` 하나가 허락과 설정을 확인하고, 만들고, 저장한다. `ImageGenerationSettings`가 켜짐과 Claude 대화의 동의를 읽고 바꾼다. 다른 모델이나 경로가 실제로 생기면 그때 고르는 단계를 둔다.
+- 서버와 ACP 브리지가 `GeneratedImage` Schema 하나를 함께 쓴다. 전에는 서버가 `executorMediaModel`을 객체로 답하고 브리지는 글로 읽어서, 0.6.0부터 `/image`가 돈을 쓴 뒤 늘 실패로 끝났다.
+- 거절은 사용자가 바꿀 수 있는 까닭을 말한다. 동의하지 않은 Claude 대화는 API 키가 아니라 동의가 없다고 답한다. 이미지를 만들기 전에 다른 provider의 로그인과 모델 목록을 읽지 않는다.
+- 저장된 설정 `modelFeatureFlags`는 읽지 않고, 설정을 다시 쓸 때 사라진다. `crossProviderMediaConsent`의 모양과 키는 앱도 읽으므로 그대로다.

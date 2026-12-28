@@ -101,23 +101,14 @@ import { ProjectVocabulary } from "./projects/project-vocabulary.ts";
 import { ProjectVocabularyTerms } from "./projects/vocabulary-terms.ts";
 import { Projects } from "./projects/projects.ts";
 import { ActiveProvider } from "./providers/active-provider.ts";
-import { CrossProviderMediaConsent } from "./providers/cross-provider-media-consent.ts";
 import { ProviderRegistry } from "./providers/registry.ts";
 import { AccountSubscriptionProviderRegistry } from "./providers/subscriptions.ts";
 import { SubscriptionAccountClients } from "./oauth/account-bound.ts";
 import { OAuthProfiles } from "./oauth/accounts.ts";
 import { OAuthAccountLogins } from "./oauth/account-login.ts";
 import { OAuthKeychain } from "./oauth/validation-harness.ts";
-import {
-  ProviderToolCapabilityRegistry,
-  providerToolDescriptors,
-} from "./providers/tool-capabilities.ts";
-import { ModelFeatureFlags } from "./providers/model-feature-flags.ts";
-import { ProviderToolPolicy, ProviderToolRuntime } from "./providers/tool-policy.ts";
-import { RouteCatalog } from "./providers/route-catalog.ts";
-import { ImageFeature } from "./providers/image-feature.ts";
-import { DirectImageExecutor, ImageMediaWorkflow } from "./providers/image-media.ts";
-import { ImageRouteFacts, ImageRouter } from "./providers/image-router.ts";
+import { ImageGenerationSettings } from "./config/image-generation-settings.ts";
+import { ImageGeneration } from "./providers/image-generation.ts";
 import { QueueDelivery } from "./queue/delivery.ts";
 import { MessageQueue } from "./queue/queue.ts";
 import { SessionDispatches } from "./sessions/dispatches.ts";
@@ -173,28 +164,6 @@ export interface MemoryAgentLayerOptions {
     | Digest.Digest
     | ChildProcessSpawner.ChildProcessSpawner
   >;
-  /** Provider Tool capability metadata override; it never executes tools or enforces policy. */
-  readonly providerToolRegistry?: Layer.Layer<ProviderToolCapabilityRegistry>;
-  /** Persisted model-dependent feature flag service override for tests. */
-  readonly modelFeatureFlags?: Layer.Layer<ModelFeatureFlags>;
-  /** Explicit provider-pair media consent override for tests. */
-  readonly crossProviderMediaConsent?: Layer.Layer<CrossProviderMediaConsent>;
-  /** Server-authoritative Provider Tool policy override for tests. */
-  readonly providerToolPolicy?: Layer.Layer<ProviderToolPolicy>;
-  /** Provider Tool lifecycle runtime override; no tools are exposed without explicit inputs. */
-  readonly providerToolRuntime?: Layer.Layer<ProviderToolRuntime>;
-  /** Chat, media and execution route catalog override for deterministic tests. */
-  readonly routeCatalog?: Layer.Layer<RouteCatalog>;
-  /** Account-specific image availability, cost and performance evidence. */
-  readonly imageRouteFacts?: Layer.Layer<ImageRouteFacts>;
-  /** Deterministic image routing override; production uses the catalog and route facts. */
-  readonly imageRouter?: Layer.Layer<ImageRouter>;
-  /** Server-authoritative image feature/settings gate override. */
-  readonly imageFeature?: Layer.Layer<ImageFeature>;
-  /** Direct image execution override. Production remains unavailable until explicitly configured. */
-  readonly directImageExecutor?: Layer.Layer<DirectImageExecutor>;
-  /** Separate durable media workflow override. */
-  readonly imageMediaWorkflow?: Layer.Layer<ImageMediaWorkflow>;
   /** Interpret statements in the background after each run and import. Default true; tests turn it off. */
   readonly interpretAutomatically?: boolean;
   /** Summarize earlier turns in the background after each run. Default true; tests turn it off. */
@@ -292,27 +261,6 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
         };
       }),
     ).pipe(Layer.provide(AccountSubscriptionProviderRegistry), Layer.provide(compatibleSettings));
-  const providerToolRegistry = options.providerToolRegistry ?? ProviderToolCapabilityRegistry.layer;
-  const modelFeatureFlags =
-    options.modelFeatureFlags ??
-    ModelFeatureFlags.layer(providerToolDescriptors.map((descriptor) => descriptor.id)).pipe(
-      Layer.provide(foundation),
-    );
-  const crossProviderMediaConsent =
-    options.crossProviderMediaConsent ??
-    CrossProviderMediaConsent.layer.pipe(Layer.provide(foundation));
-  const providerToolPolicy =
-    options.providerToolPolicy ??
-    ProviderToolPolicy.featureFlagLayer.pipe(
-      Layer.provide(modelFeatureFlags),
-      Layer.provide(providerToolRegistry),
-    );
-  const providerToolRuntime =
-    options.providerToolRuntime ??
-    ProviderToolRuntime.layer.pipe(
-      Layer.provide(providerToolPolicy),
-      Layer.provide(providerToolRegistry),
-    );
   // One store per owner: the cleanup schedule shares it with the card queue.
   const persistedQueueStore = persistedQueueStoreLayer();
   const kanban = Layer.mergeAll(
@@ -356,11 +304,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     SubscriptionQuota.layer.pipe(
       Layer.provide(SubscriptionUsage.layer.pipe(Layer.provide(SubscriptionAccountClients.layer))),
     ),
-    providerToolRegistry,
-    modelFeatureFlags,
-    crossProviderMediaConsent,
-    providerToolPolicy,
-    providerToolRuntime,
+    ImageGenerationSettings.layer,
     options.embedder ?? Embedder.local,
     options.secrets ?? SecretStore.keychain,
   );
@@ -391,39 +335,10 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
       ),
     ),
   );
-  const routeCatalog =
-    options.routeCatalog ??
-    RouteCatalog.layer.pipe(Layer.provide(providerRegistry), Layer.provide(providerToolRegistry));
-  const imageRouteFacts = options.imageRouteFacts ?? ImageRouteFacts.authenticatedRoutesLayer;
-  const imageRouter =
-    options.imageRouter ??
-    ImageRouter.consentLayer.pipe(
-      Layer.provide(routeCatalog),
-      Layer.provide(imageRouteFacts),
-      Layer.provide(crossProviderMediaConsent),
-    );
-  const imageFeature = options.imageFeature ?? ImageFeature.layer.pipe(Layer.provide(foundation));
-  const directImageExecutor =
-    options.directImageExecutor ?? DirectImageExecutor.openAIEnvironmentLayer;
-  const imageMediaWorkflow =
-    options.imageMediaWorkflow ??
-    ImageMediaWorkflow.layer.pipe(
-      Layer.provide(imageFeature),
-      Layer.provide(imageRouter),
-      Layer.provide(routeCatalog),
-      Layer.provide(directImageExecutor),
-      Layer.provide(Attachments.layer),
-      Layer.provide(crossProviderMediaConsent),
-    );
   const providers = Layer.mergeAll(
     compatibleSettings,
     ActiveProvider.layer.pipe(Layer.provideMerge(providerRegistry)),
-    routeCatalog,
-    imageRouteFacts,
-    imageRouter,
-    imageFeature,
-    directImageExecutor,
-    imageMediaWorkflow,
+    ImageGeneration.layer,
   );
   const retrieval = Layer.mergeAll(
     Indexer.layer,

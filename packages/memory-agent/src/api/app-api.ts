@@ -120,7 +120,7 @@ export {
   ReportDeliveryCommand,
 } from "./app-api/reports.ts";
 export { GeneratedImage } from "./app-api/media.ts";
-export { CrossProviderMediaRunApproval } from "../providers/image-media-contracts.ts";
+export { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
 export {
   defaultMcpClientName,
   McpToolHint,

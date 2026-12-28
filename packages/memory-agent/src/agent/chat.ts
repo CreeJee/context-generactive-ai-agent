@@ -54,12 +54,7 @@ import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { GlobalConfig } from "../config/global-config.ts";
 import { StorageRoot } from "../config/storage-root.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
-import {
-  ImageFeature,
-  decideImageContext,
-  imageProviderWorkflowPrompt,
-} from "../providers/image-feature.ts";
-import { ImageRouter } from "../providers/image-router.ts";
+import type { GeneratedImageAsset } from "../providers/image-generation.ts";
 import { compatibleToolCalling } from "../providers/openai-compatible-config.ts";
 import {
   AuthConnectionState,
@@ -70,7 +65,6 @@ import {
 } from "../providers/contracts.ts";
 import { createSubscriptionRuntimeImplementation } from "../providers/subscription-runtime.ts";
 import { ProviderRegistry } from "../providers/registry.ts";
-import { ProviderToolRuntime } from "../providers/tool-policy.ts";
 import { everyCallMcpTools, McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
 import { Indexer } from "../memory/embedding/indexer.ts";
 import { BoardActivity } from "../memory/board-activity.ts";
@@ -177,7 +171,6 @@ import { basePrompts } from "./base-prompt.ts";
 import { promptLayout } from "./prompt-layout.ts";
 import { createLiveRuns } from "./live-runs.ts";
 import { imageCallArguments, imageMessages, imageResult, imageToolName } from "./image-record.ts";
-import type { ImageMediaAsset } from "../providers/image-media-contracts.ts";
 import { RunCancellations, serviceShutdown } from "../runtime/run-cancellation.ts";
 import { shownRunErrors } from "./run-errors.ts";
 import { StartingRuns, workflowRunBindings } from "../workflow/run-bindings.ts";
@@ -417,7 +410,6 @@ interface RunSetting {
   readonly workflow: WorkflowState;
   readonly memoryScope: MemoryToolScope;
   readonly linked: Effect.Effect<ReadonlyArray<LinkedSession>>;
-  readonly injectImageProviderTool: boolean;
   /** Why an automatic run started, if it did. */
   readonly kanbanFollowup: Data.TaggedEnum.Value<InternalFollowup, "kanban"> | null;
   readonly notificationFollowup: boolean;
@@ -503,9 +495,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       }),
     ),
   );
-  const imageFeature = yield* ImageFeature;
-  const imageRouter = yield* ImageRouter;
-  const providerToolRuntime = yield* ProviderToolRuntime;
   const sessions = yield* Sessions;
   const runBindings = yield* workflowRunBindings;
   const startingRuns = yield* StartingRuns;
@@ -1427,16 +1416,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
    * its children get from it: the same tools and rules, never more.
    */
   const runTooling = Effect.fnUntraced(function* (setting: RunSetting) {
-    const {
-      project,
-      sessionId,
-      runId,
-      selection,
-      workflow,
-      memoryScope,
-      linked,
-      injectImageProviderTool,
-    } = setting;
+    const { project, sessionId, runId, selection, workflow, memoryScope, linked } = setting;
     const projectId = project.id;
     const answers = { projectId, sessionId };
     const sessionEditorInstructions = Option.getOrUndefined(
@@ -1543,7 +1523,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             `Instructions from the editor hosting this conversation (a tool it names <tool> on its server <server> is mcp_<server>__<tool> here):\n${sessionEditorInstructions}`,
           ]
         : []),
-      ...(injectImageProviderTool ? [imageProviderWorkflowPrompt] : []),
       concurrentCallsInstructions,
     ];
     const currentWorkflowPhase = Effect.map(workflows.get(sessionId), (state) => state.phase);
@@ -1947,43 +1926,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           !accountModels.value.some((model) => model.id === selection.model)
         )
           return refused({ error: "model_unavailable_for_account", provider: selection.provider });
-        const requestedImage = forwardedProps?.imageIntent === "generate_image";
-        if (requestedImage && selection.provider === "openai-compatible")
-          return refused({ error: "provider_image_generation_unavailable" });
-        const imageStatus = yield* imageFeature.status;
-        const imageRoute =
-          requestedImage && imageStatus.imageGenerationEnabled
-            ? Option.getOrNull(
-                yield* imageRouter
-                  .select({
-                    initiatorChatRouteId: `chat:${selection.provider}:${selection.model}`,
-                    intent: {
-                      operation: attached.length > 0 ? "edit" : "generate",
-                      sourceImageCount: attached.length,
-                      requiresMask: false,
-                    },
-                    policy: {},
-                  })
-                  .pipe(Effect.asSome, fallbackLogged("Image route unavailable", Option.none)),
-              )
-            : null;
-        const imageContext = decideImageContext({
-          status: imageStatus,
-          intent: requestedImage
-            ? { kind: "generate_image", source: "composer_action" }
-            : { kind: "none", source: "api" },
-          route: imageRoute,
-        });
-        const injectImageProviderTool =
-          imageContext.injectProviderTool && selection.provider === "openai";
-        if (requestedImage && imageStatus.imageGenerationEnabled && imageRoute === null)
-          return refused({ error: "image_route_unavailable" });
-        // A direct adapter is a separate media workflow and never consumes chat tool context.
-        if (imageContext.directWorkflowAllowed)
-          return refused({
-            error: "image_direct_workflow_required",
-            ...optionalProperty("route", imageRoute?.executorMediaRouteId),
-          });
 
         // Not tied to the request: a reload or a closed tab must not stop the run (R10). Only an
         // explicit cancel aborts it.
@@ -2162,33 +2104,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
 
         // Only the Effect AI loop keeps a Goal's ledger.
         const goalRun = newGoalRun !== null || isTruthy(boundRun);
-        const providerTools = injectImageProviderTool
-          ? Option.getOrElse(
-              yield* providerToolRuntime
-                .compose(
-                  {
-                    provider: selection.provider,
-                    model: selection.model,
-                    accountToolKinds: ["image_generation"],
-                    app: {
-                      enabledToolIds: ["openai:image_generation"],
-                      allowHighRisk: true,
-                    },
-                    user: {
-                      enabledToolIds: ["openai:image_generation"],
-                      allowHighRisk: true,
-                    },
-                    route: `chat:${selection.provider}:${selection.model}`,
-                  },
-                  [{ id: "openai:image_generation", config: {} }],
-                )
-                .pipe(
-                  Effect.asSome,
-                  fallbackLogged("Provider image tool unavailable", Option.none),
-                ),
-              () => [],
-            )
-          : [];
         const answers = { projectId, sessionId, runId, replyTo: Effect.asSome(userNodeId) };
         const {
           situation,
@@ -2209,7 +2124,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           workflow,
           memoryScope,
           linked,
-          injectImageProviderTool,
           kanbanFollowup,
           notificationFollowup,
           cutFollowup,
@@ -2394,7 +2308,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               subagentInstructions,
             ]),
             tools,
-            providerTools: providerTools.map(({ modelTool }) => modelTool),
             hooks,
             modelFailure: modelFailureOf(runModel.shownFailure),
             defersTools: runModel.defersTools ?? false,
@@ -2570,9 +2483,9 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
 
     /**
      * Before a paid image generation for the conversation: refuses a session that is answering,
-     * and gives the chat route the generation starts from.
+     * and gives the model the conversation runs on, which decides whose consent the image needs.
      */
-    imageOrigin: (sessionId: string) =>
+    imageConversationModel: (sessionId: string) =>
       Effect.gen(function* () {
         yield* sessions.get(sessionId);
         if (isTruthy(yield* liveRuns.get(sessionId))) return yield* runInProgress();
@@ -2582,7 +2495,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             error: "image_route_unavailable",
             reason: "no chat model selected",
           } as const);
-        return `chat:${selected.provider}:${selected.model}` as const;
+        return selected;
       }).pipe(
         Effect.catchTags({
           SessionNotFound: unknownSession,
@@ -2598,7 +2511,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
      */
     recordImage: (
       sessionId: string,
-      image: { readonly prompt: string; readonly asset: ImageMediaAsset },
+      image: { readonly prompt: string; readonly asset: GeneratedImageAsset },
     ) =>
       Effect.gen(function* () {
         const session = yield* sessions.get(sessionId);
@@ -3482,7 +3395,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       workflow: yield* workflows.get(sessionId),
       memoryScope: yield* memoryScopeFor(project.id, sessionId),
       linked: yield* linkedFor(project.id, sessionId),
-      injectImageProviderTool: false,
       kanbanFollowup: null,
       notificationFollowup: false,
       cutFollowup: null,

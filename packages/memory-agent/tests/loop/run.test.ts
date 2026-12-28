@@ -37,7 +37,6 @@ import {
 import { type CutCall, CutCallCheck, RunStore } from "../../src/loop/store.ts";
 import { shownReason } from "../../src/model/shown-failure.ts";
 import { optionalProperty } from "../../src/optional-property.ts";
-import { providerTools } from "../../src/providers/provider-tools.ts";
 import { serviceShutdown } from "../../src/runtime/run-cancellation.ts";
 import { contextLimitExceededCode } from "../../src/runtime/shown-failure.ts";
 import { scriptedModel, type ScriptedResponse } from "../../src/testing/scripted-model.ts";
@@ -47,9 +46,8 @@ import { CallPlan, runTool } from "../../src/tools/run-tool.ts";
 /**
  * The run loop's order and bookkeeping, which types cannot check: a call waiting for approval does
  * not hold the others back, the resume runs only the calls that had no answer and keeps results in
- * call order, a refused resume starts nothing, a cut run keeps what it wrote, and every step offers
- * the provider's own tools. A tool's plan can run a call without asking or have it asked about with
- * other arguments.
+ * call order, a refused resume starts nothing, and a cut run keeps what it wrote. A tool's plan can
+ * run a call without asking or have it asked about with other arguments.
  */
 
 const database = Effect.acquireRelease(
@@ -132,7 +130,6 @@ const harness = Effect.fnUntraced(function* (
           Ref.get(held).pipe(Effect.flatten, Effect.andThen(record("write")(params))),
       }),
     ],
-    providerTools: [providerTools["openai:image_generation"]({})],
     hooks: [],
     modelFailure: () => RunFailed.make({ message: "The model failed." }),
     cutCallsMessage,
@@ -226,8 +223,8 @@ describe("run loop", () => {
         ).toEqual(["w1", "r1"]);
         expect(thread.at(-1)).toMatchObject({ role: "assistant", content: "done" });
         expect((yield* invocations).map(({ toolNames }) => toolNames)).toEqual([
-          ["read_file", "write_file", "image_generation"],
-          ["read_file", "write_file", "image_generation"],
+          ["read_file", "write_file"],
+          ["read_file", "write_file"],
         ]);
         expect(yield* runs).toEqual([
           { run_id: "run-1", status: "interrupted", error: null },

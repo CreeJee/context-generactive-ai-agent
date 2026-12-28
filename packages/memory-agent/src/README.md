@@ -8,7 +8,7 @@
 
 - `i18n` (`i18n.ts`, `memory-agent/i18n`로 내보냄) — 서버가 보이는 문구를 푸는 Lingui 인스턴스. 서버 코드는 빌드 없이 돌므로 문구를 `@lingui/core/runtime-macro`의 `msg`로 쓰고 `i18n._(…)`로 푼다. 설명자가 한국어 원문을 담아 카탈로그를 싣지 않고, 보일 때 메시지를 컴파일한다. `locales/ko.po`는 `lingui extract`(설정 `../lingui.config.ts`)가 만들고 `lint/wording`이 검사한다
 - `memoryAgentLayer` — `EffectFunction.dual`이며 `(storageRoot)`, `(storageRoot, options)`, `(options)(storageRoot)` 형태를 받는다. 첫 인자가 문자열(`Schema.is(Schema.String)`)이면 data-first로 판별한다. 저장 디렉터리 하나 위에 모든 memory-agent 서비스를 조립하는 composition root다
-- `MemoryAgentLayerOptions` — `memoryAgentLayer`의 선택 옵션이다. 레이어 교체용 옵션은 `compatibleSettings`, `embedder`, `providerRegistry`, `providerToolRegistry`, `modelFeatureFlags`, `crossProviderMediaConsent`, `providerToolPolicy`, `providerToolRuntime`, `routeCatalog`, `imageRouteFacts`, `imageRouter`, `imageFeature`, `directImageExecutor`, `imageMediaWorkflow`, `secrets`다. 값 옵션은 `openDatabase`, `interpretAutomatically`, `summarizeAutomatically`, `kagiBaseUrl`, `skillsHome`, `skillsBuiltin`, `importsHome`, `importsWatching`, `sweepSecrets`, `kanbanWorktreesBase`다
+- `MemoryAgentLayerOptions` — `memoryAgentLayer`의 선택 옵션이다. 테스트가 바꿔 끼우는 레이어(키체인, 임베더, provider 등)와, 자동 해석·요약·비밀 정리를 끄거나 폴더 위치를 바꾸는 값이 있다
 - `JsonValue` — 손실 없이 JSON으로 표현되는 값 타입이자 `Schema.Codec<JsonValue>`이다(`json.ts`). `Schema.suspend` 재귀 Union으로 String, Finite, Boolean, Null, Array, Record를 받는다. `index.ts`는 이를 `JsonValue`와 타입 별칭 `Json`으로 다시 내보낸다
 - `optionalProperty` — `EffectFunction.dual(2)`이며 `(key, value)`와 `(value)(key)`를 지원한다. value가 `undefined`가 아니면 `{ [key]: value }`를, `undefined`면 `{}`를 돌려준다(`optional-property.ts`)
 - `isTruthy` — JavaScript truthiness를 그대로 쓰면서 `Exclude<NonNullable<T>, false | 0 | 0n | "">`로 좁히는 타입 가드다(`truthy.ts`)
@@ -21,12 +21,10 @@
 - `OAuthProfiles` / `OAuthProfileRejected` / `OAuthProfileStoreFailed` / `createProfileCredentialStore`, `OAuthAccountLogins` / `createOAuthAccountLoginManager` / `AccountLoginState`, `OAuthHarnessError` / `OAuthKeychain`, `SubscriptionQuota` / `SubscriptionUsage` / `SubscriptionQuotaReport` 등 — oauth 디렉터리에서 다시 내보낸다
 - `ReportDiagnoser` / `ReportDiagnosisError`, `ReportDelivery` / `ReportDeliveryError` / `maxEvidenceBytes` / `maxReportBytes`, `bundleLimits` / `collectReportBundle` / `ReportBundle`, delivery·diagnosis 계약 스키마 — report 디렉터리에서 다시 내보낸다
 - `logDefect` / `logFailure` — `runtime/logged-failures.ts`에서 다시 내보낸다
-- `StorageRoot` / `defaultStorageRoot`, `GlobalConfig` / `GlobalConfigFailed` / `Settings` / `SummaryStartPercent` / `EmbeddingChoice` / `GpuCheck` / `ModelFeatureFlagSettings` / `CrossProviderMediaConsent*Settings`, `SecretStore` / `SecretStoreFailed` / `keychainService` — config 디렉터리에서 다시 내보낸다
+- `StorageRoot` / `defaultStorageRoot`, `GlobalConfig` / `GlobalConfigFailed` / `Settings` / `SummaryStartPercent` / `EmbeddingChoice` / `GpuCheck` / `CrossProviderMediaConsentSettings`, `ImageGenerationSettings`, `SecretStore` / `SecretStoreFailed` / `keychainService` — config 디렉터리에서 다시 내보낸다
 - `Kagi` / `KagiFailed` / `KagiKeyMissing` / `kagiBaseUrl` / `maxExtractUrls`, `attachmentIdOf` / `attachmentUrl` — kagi와 attachments URL 규약에서 다시 내보낸다
-- `ProviderId` / `ModelSelection` / `ProviderModel` / `providerConnection` / `ProviderUnavailable` / `AuthConnectionState` 등 provider 계약, `ActiveProvider`, `ProviderRegistry` / `providerRegistryFrom` — providers 디렉터리에서 다시 내보낸다
-- `CrossProviderMediaConsent` / `decideCrossProviderMediaConsent` / `makeCrossProviderMediaConsent`, `ModelFeatureFlags` / `decideModelFeatureFlag` / `makeModelFeatureFlags` — 교차 provider 미디어 동의와 모델 기능 플래그를 다시 내보낸다
-- `ProviderToolCapabilityRegistry` / `providerToolDescriptors` / `filterProviderTools`, `ProviderToolPolicy` / `ProviderToolRuntime` / `makeProviderToolPolicy` / `makeProviderToolRuntime` / `classifyProviderToolRisk` / `decideProviderToolExposure`와 다수의 ProviderTool* 오류·타입 — provider 네이티브 도구의 기능, 정책, 런타임을 다시 내보낸다
-- `imageRouteContracts` / `RouteCatalog` / `makeRouteCatalog` / `ImageRouter` / `makeImageRouter` / `rankImageRoutes` / `ImageRouteFacts` 등 — 이미지 라우트 계약, 카탈로그, 라우터를 다시 내보낸다.- 하위 디렉터리:
+- `ProviderId` / `ModelSelection` / `ProviderModel` / `providerConnection` / `ProviderUnavailable` / `AuthConnectionState` 등 provider 계약, `ActiveProvider`, `ProviderRegistry` / `providerRegistryFrom`, `ImageGeneration`과 그 오류 — providers 디렉터리에서 다시 내보낸다
+- 하위 디렉터리:
   - [`acp`](./acp/README.md) — 에디터용 ACP 에이전트 브리지
   - [`agent`](./agent/README.md) — 대화 에이전트 핵심 계층(`AgentChat`)
   - [`api`](./api/README.md) — 채팅 HTTP API 계약 `ChatApi`와 구현
@@ -83,8 +81,6 @@
 - 위 계층 어디의 defect든, 설정되어 있으면 report 페이지가 쓰는 webhook으로 보고된다. `defectReportsLayer`에는 `ReportDelivery.layer()`와 `SecretRedactor.layer`를 제공한다
 - 주석 "One store per owner: the cleanup schedule shares it with the card queue."에 따라 `persistedQueueStoreLayer()`는 한 번만 만든다. `persistedQueueCleanupLayer()`와 kanban 묶음은 같은 store 인스턴스를 공유해야 한다
 - 기본 `providerRegistry`는 `AccountSubscriptionProviderRegistry` 목록 끝에 OpenAI 호환 provider를 덧붙인다. compatible provider id의 `get`은 `settings.services`(선택된 계정)를 돌려준다. 호환 선택의 `configurationOf`·`runtime`은 그 선택이 적은 계정의 것(`settings.configurationOf`·`settings.runtimeOf`)이고, `runtime` 실패는 `ProviderUnavailable.make({ provider })`로 매핑한다
-- `ModelFeatureFlags.layer`는 `providerToolDescriptors`의 id 목록으로 만든다. 기본 `ProviderToolPolicy.featureFlagLayer`와 `ProviderToolRuntime.layer`는 같은 `providerToolRegistry`와 `modelFeatureFlags`를 공유한다
-- 보안 기본값: `providerToolRegistry`는 도구를 실행하거나 정책을 강제하지 않는다. `providerToolRuntime`은 명시적 입력 없이 도구를 노출하지 않는다. `directImageExecutor`는 production에서 명시적으로 구성하기 전까지 unavailable이다
 - 옵션 기본값: `interpretAutomatically`, `summarizeAutomatically`, `sweepSecrets`는 true다. `secrets`는 OS 키체인을 쓴다. 임포트는 실제 home을 계속 따라간다. `embedder`는 로컬 임베딩 모델을 쓴다
 - `Boards.layer`에는 `GoalOrder.layer`와 `OutcomeLedger.layer`를 provide한다
 - `JsonValue` 스키마의 숫자는 `Schema.Finite`만 허용한다. 따라서 NaN과 Infinity는 거부된다

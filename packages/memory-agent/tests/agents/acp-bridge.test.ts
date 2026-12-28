@@ -15,6 +15,7 @@ import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
 import { runNativeEffect } from "../../src/runtime/native-effect.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { AppEvents } from "../../src/events/app-events.ts";
+import type { GeneratedImage } from "../../src/api/app-api/media.ts";
 import { maxPageSize } from "../../src/api/chat-api.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
@@ -1783,8 +1784,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
             return Response.json({
               file: "/data/attachments/a1.png",
               executorMediaModel: "gpt-image-1",
-              url: "/api/attachments/a1",
-            });
+            } satisfies GeneratedImage);
           });
         };
       const { newSession, prompt, text, permissions, updates } = yield* editor(

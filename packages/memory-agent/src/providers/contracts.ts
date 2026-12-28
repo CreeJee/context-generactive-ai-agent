@@ -8,47 +8,23 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
 export const ProviderId = Schema.Literals(["openai", "anthropic", "openai-compatible"]);
 export type ProviderId = typeof ProviderId.Type;
 
-/** Vendor namespaces for account protocols and native tool schemas. */
-export const ProviderVendor = Schema.Literals(["openai", "anthropic"]);
-export type ProviderVendor = typeof ProviderVendor.Type;
-
 /** Account providers supported by the subscription OAuth implementation. */
-export const SubscriptionAccountProvider = ProviderVendor;
+export const SubscriptionAccountProvider = Schema.Literals(["openai", "anthropic"]);
 export type SubscriptionAccountProvider = typeof SubscriptionAccountProvider.Type;
 
-export const NativeToolSupport = Schema.TaggedUnion({
-  "vendor-native": { vendor: ProviderVendor },
-  unsupported: {},
-});
-export type NativeToolSupport = typeof NativeToolSupport.Type;
-
 export const ProviderConnection = JsonTaggedUnion({
-  subscription: {
-    accountProvider: SubscriptionAccountProvider,
-    nativeTools: NativeToolSupport,
-  },
-  "compatible-endpoint": {
-    protocol: Schema.Literal("openai-chat-completions"),
-    nativeTools: NativeToolSupport,
-  },
+  subscription: { accountProvider: SubscriptionAccountProvider },
+  "compatible-endpoint": {},
 });
 export type ProviderConnection = typeof ProviderConnection.Type;
 
-const subscriptionConnection = (vendor: ProviderVendor): ProviderConnection =>
-  ProviderConnection.cases.subscription.make({
-    accountProvider: vendor,
-    nativeTools: NativeToolSupport.cases["vendor-native"].make({ vendor }),
-  });
 const connections = {
-  openai: subscriptionConnection("openai"),
-  anthropic: subscriptionConnection("anthropic"),
-  "openai-compatible": ProviderConnection.cases["compatible-endpoint"].make({
-    protocol: "openai-chat-completions",
-    nativeTools: NativeToolSupport.cases.unsupported.make({}),
-  }),
+  openai: ProviderConnection.cases.subscription.make({ accountProvider: "openai" }),
+  anthropic: ProviderConnection.cases.subscription.make({ accountProvider: "anthropic" }),
+  "openai-compatible": ProviderConnection.cases["compatible-endpoint"].make({}),
 } satisfies Record<ProviderId, ProviderConnection>;
 
-/** Resolve persisted IDs once; consumers dispatch on connection kind and tool support. */
+/** Resolve persisted IDs once; consumers dispatch on the connection kind. */
 export function providerConnection(provider: ProviderId): ProviderConnection {
   return connections[provider];
 }
@@ -128,10 +104,6 @@ export const ProviderModel = Schema.Struct({
   capabilities: ModelCapabilities,
 });
 export type ProviderModel = typeof ProviderModel.Type;
-
-/** The user's image-generation preference (`image-feature.ts`). */
-export const ImageFeatureStatus = Schema.Struct({ imageGenerationEnabled: Schema.Boolean });
-export type ImageFeatureStatus = typeof ImageFeatureStatus.Type;
 
 export class ProviderUnavailable extends Schema.TaggedError<
   ProviderUnavailable,

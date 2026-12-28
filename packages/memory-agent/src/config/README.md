@@ -12,7 +12,7 @@ memory-agent의 사용자 전역 설정 계층이다. `<storage>/config.json`(`G
 - `GlobalConfigFailed` / `GlobalConfigFailedReason` — operation(`read`|`write`)과 reason(`MissingFile`|`ReadFailed`|`WriteFailed`|`InvalidSettings`)을 갖는 설정 입출력 오류
 - `EmbeddingChoice` — 임베딩 실행 장치 `auto`|`cpu`|`gpu` 리터럴 스키마(`contracts.ts`)
 - `GpuCheck` — WebGPU 확인 결과 TaggedUnion(`available`{checkedAt, model?} | `unavailable`{checkedAt, reason, model?})(`contracts.ts`). `model`은 확인한 gpu 모드 파일(`<model id>/onnx/<file>.onnx`)이고, 다른 파일이나 `model` 없는 결과는 지금 파일의 확인으로 치지 않는다
-- `ModelFeatureFlagSettings` — version 1의 모델 의존 기능 플래그 정책(global/providers/capabilities/models/routes). 항목이 없으면 거부
+- `ImageGenerationSettings` — 이미지 생성을 켰는지와, Claude 대화가 이미지 프롬프트를 OpenAI에 보내도 되는지를 읽고 바꾸는 서비스
 - `CrossProviderMediaConsentMode` / `CrossProviderMediaConsentSettings` — provider 쌍별 미디어 전송 동의(`disabled`|`ask`|`always`), version 1(`contracts.ts`)
 - `ContextEngineId` / `defaultContextEngine` — 긴 대화를 줄이는 컨텍스트 엔진 이름(`summary`, `memory`)과 기본값 `summary`(`contracts.ts`)
 - `SummaryStartPercent` — 요약 시작 비율 정수 0~50 스키마(`contracts.ts`)
@@ -37,7 +37,7 @@ memory-agent의 사용자 전역 설정 계층이다. `<storage>/config.json`(`G
 - `config.json` 쓰기는 `${file}.${process.pid}.tmp`에 쓴 뒤 rename하는 원자적 방식이며 uninterruptible이고, 실패 시 임시 파일을 지운다. 디렉터리는 mode `0o700`, 파일은 `0o600`으로 만든다
 - `config.json`이 없으면 `read`는 빈 설정 `{}`를 돌려준다(`MissingFile`만 성공으로 바꾼다)
 - 하위호환: 0.0.17까지의 `gpuCheck`(`status` 필드 형식)와 provider 없이 model+reasoningEffort만 있는 설정(provider를 `openai`로 간주)은 첫 read 때 현재 형식으로 한 번 다시 쓴다
-- `ModelFeatureFlagSettings`에 항목이 없으면 접근을 거부한다. `CrossProviderMediaConsentSettings` 항목은 로그인·권한으로 자동 생성하지 않는다
+- `CrossProviderMediaConsentSettings`에 항목이 없으면 보내지 않는다. 로그인·권한으로 항목을 자동 생성하지 않는다. 키 `anthropic->openai:media.image.generate`는 t3code fork도 읽으므로 바꾸지 않는다
 - `SummaryStartPercent`는 0~50으로, 오래된 메시지를 빼는 기준보다 낮게 유지한다. 비율은 그 기준(`budgetFor(window).leaveOutAt`)에 대한 것이다
 - `kanbanConcurrency`가 없으면 `defaultKanbanConcurrency(cores)`(코어 절반, 1~4)를 쓴다. `setConcurrency`는 `KanbanConcurrency`(1~32) 디코드로 범위를 검사한 뒤 저장하고, 저장 후 다시 읽은 값을 PubSub로 알린다
 - `embeddingDevice` 변경은 앱이 다음에 시작할 때 적용된다

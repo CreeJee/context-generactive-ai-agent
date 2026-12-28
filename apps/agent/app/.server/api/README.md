@@ -47,8 +47,7 @@
 - 모든 handler가 `../agent.ts`의 `agent` 런타임 context에서 돈다.
 - OAuth 계정을 바꾼다: `OAuthProfiles.importLegacy`(OS keychain에서 import)와 `remove`/`rename`/`select`, `OAuthAccountLogins.start`/`cancel`/`receiveCallback`(로그인은 다른 탭에서 끝나고, 브라우저가 다른 기기에 있으면 붙여 넣은 주소로 끝난다). `ProviderRegistry` 공급자의 `auth.connect`/`disconnect`/`cancel`도 여기에 속한다.
 - `Effect.forkDetach`로 백그라운드 fiber를 띄운다. 계정 add는 `manager.finished`를 기다린다. auth pending은 250ms 간격으로 상태를 polling하고(`Effect.repeat`), 끝나면 `publishGlobal("auth")`를 발행한다.
-- sessions group의 `generateImage`는 `AgentChat.imageOrigin`으로 대화를 확인하고(409 `run_in_progress`), 그 대화의 모델로 만든 시작 경로로 `ImageMediaWorkflow.generate`를 부른 뒤 `AgentChat.recordImage`로 결과를 대화에 적는다. 승인이 필요하다는 거절은 대화에 아무것도 적기 전에 돌아간다.
-- sessions group의 `generateImage`가 `ImageMediaWorkflow.generate`로 유료 외부 이미지 생성을 호출한다. 요청이 끊겨 handler가 interrupt되면 `Effect.abortSignal`로 넘긴 signal이 그 호출을 멈춘다.
+- sessions group의 `generateImage`는 `AgentChat.imageConversationModel`로 대화를 확인하고(409 `run_in_progress`), 그 모델로 `ImageGeneration.generate`를 불러 유료 이미지를 만든 뒤 `AgentChat.recordImage`로 결과를 대화에 적는다. 거절은 대화에 아무것도 적기 전에 돌아간다. 요청이 끊기면 OpenAI 호출도 멈춘다.
 - 모델 선택(`configured.models.select`)을 전역 선택으로 저장하고, 공급자 모델 카탈로그를 네트워크로 조회한다.
 - `ReportDelivery.send`로 서버 설정의 Discord webhook(`DISCORD_WEBHOOK_URL`)에 보고서와 JSON evidence 첨부를 전송한다. `GlobalConfig.update({ defectReports })`로 전역 설정을 쓴다.
 - `ReportDiagnoser.diagnose`로 사용자가 선택한 모델을 호출한다. 보내는 내용은 사용자가 포함한 설명과 evidence뿐이다.

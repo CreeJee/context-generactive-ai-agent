@@ -12,8 +12,9 @@ import {
 } from "effect";
 import { i18n } from "../i18n.ts";
 import { optionalProperty } from "../optional-property.ts";
-import type { CrossProviderMediaRunApproval } from "../providers/image-media-contracts.ts";
-import type { AppApi, AppRequestFailed, GeneratedImageSummary } from "./app-api.ts";
+import type { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
+import type { GeneratedImage } from "../api/app-api/media.ts";
+import type { AppApi, AppRequestFailed } from "./app-api.ts";
 
 /**
  * The `/image` composer command: a paid image made from the rest of the line, as the app's page
@@ -40,7 +41,7 @@ export interface ImageCommandContext {
 
 /** How a request for an image ended. */
 type ImageResult = Data.TaggedEnum<{
-  Made: { readonly image: GeneratedImageSummary };
+  Made: { readonly image: GeneratedImage };
   Declined: {};
   Refused: { readonly failure: AppRequestFailed };
   Stopped: {};
@@ -97,7 +98,7 @@ const ShownRouteReason = Schema.Literals([
   "consent_disabled",
   "context_denied",
   "no_direct_route",
-  "reroute_unavailable",
+  "endpoint_unsupported",
   "no chat model selected",
 ]);
 const isShownRouteReason = Schema.is(ShownRouteReason);
@@ -107,7 +108,7 @@ const routeTexts = {
   consent_disabled: msg`Claude 대화에서는 이미지 생성이 꺼져 있습니다. 설정의 "Claude에서 이미지 생성"을 "매번 확인"이나 "항상 허용"으로 바꿔 주십시오.`,
   context_denied: msg`이미지 생성이 꺼져 있습니다. 설정에서 "이미지 생성 사용"을 켜 주십시오.`,
   no_direct_route: msg`이미지를 만들 OpenAI 경로가 없습니다. 앱에 OpenAI API 키(OPENAI_API_KEY)가 있어야 합니다.`,
-  reroute_unavailable: msg`이미지를 만들 OpenAI 경로가 없습니다. 앱에 OpenAI API 키(OPENAI_API_KEY)가 있어야 합니다.`,
+  endpoint_unsupported: msg`호환 엔드포인트 모델을 쓰는 대화에서는 이미지를 만들 수 없습니다. ChatGPT나 Claude 모델을 쓰는 대화에서 다시 시도해 주십시오.`,
   "no chat model selected": msg`이 대화가 쓸 모델이 정해지지 않아 이미지를 만들 수 없습니다.`,
 } satisfies Record<typeof ShownRouteReason.Type, MessageDescriptor>;
 
@@ -145,16 +146,10 @@ export const fileImageMarkdown = (file: string) => {
   return `![](<${escaped}>)`;
 };
 
-/** The model that made an image and what it cost, in dollars. */
-const madeWithCost = (model: string, cost: string) =>
-  i18n._(msg`이미지를 만들었습니다. 모델: ${{ model }}, 예상 비용: 약 ${{ cost }}.`);
-
-/** The reply to a made image: the model and its estimated cost, then the image. */
-const madeText = ({ file, executorMediaModel, estimatedCostUsd }: GeneratedImageSummary) =>
+/** The reply to a made image: the model, then the image. */
+const madeText = ({ file, executorMediaModel }: GeneratedImage) =>
   [
-    estimatedCostUsd === undefined
-      ? i18n._(msg`이미지를 만들었습니다. 모델: ${{ model: executorMediaModel }}.`)
-      : madeWithCost(executorMediaModel, `$${estimatedCostUsd.toFixed(2)}`),
+    i18n._(msg`이미지를 만들었습니다. 모델: ${{ model: executorMediaModel }}.`),
     fileImageMarkdown(file),
   ].join("\n\n");
 
@@ -239,11 +234,7 @@ export const runImageCommand: {
         Effect.as(
           update({
             status: "completed",
-            rawOutput: {
-              savedPath: image.file,
-              model: image.executorMediaModel,
-              ...optionalProperty("estimatedCostUsd", image.estimatedCostUsd),
-            },
+            rawOutput: { savedPath: image.file, model: image.executorMediaModel },
           }),
           madeText(image),
         ),

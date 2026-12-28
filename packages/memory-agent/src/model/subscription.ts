@@ -41,7 +41,6 @@ import type {
   ShownFailure,
   SubscriptionModelSelection,
 } from "../providers/contracts.ts";
-import { providerToolFunction } from "../providers/provider-tools.ts";
 import { DeferredTool, discoveredTools, isDiscoveryCall } from "../tools/discovery.ts";
 import { providerPrompt } from "./history.ts";
 import { optionsKey, partOptions, toolResultContent, type StoredContent } from "./prompt.ts";
@@ -787,11 +786,11 @@ const toldInWords = (
 const canonicalTools = (tools: ReadonlyArray<Tool.Any>, schemasInWords: boolean) =>
   tools
     .map((tool): ToolFunction => {
-      const offered: ToolFunction = Option.getOrElse(providerToolFunction(tool), () => ({
+      const offered: ToolFunction = {
         name: tool.name,
         ...optionalProperty("description", Tool.getDescription(tool)),
         input_schema: toolParameters(tool),
-      }));
+      };
       // Anthropic and OpenAI refuse the whole request for one tool with these at its schema's top.
       const { anyOf, oneOf, allOf, ...accepted } = offered.input_schema;
       return !Tool.isDynamic(tool) || isDiscoveryCall(tool.name)

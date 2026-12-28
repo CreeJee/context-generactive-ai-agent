@@ -1,4 +1,5 @@
 import { Effect, Function as EffectFunction, Match, Result, Schema } from "effect";
+import { GeneratedImage } from "../api/app-api/media.ts";
 import {
   ProjectKanbanCommand,
   ProjectKanbanSettings,
@@ -78,7 +79,7 @@ import {
 } from "../providers/openai-compatible-config.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
-import { CrossProviderMediaRunApproval } from "../providers/image-media-contracts.ts";
+import { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
 import { SubagentMessageSent, SubagentStatusView } from "../subagents/subagent-state.ts";
@@ -297,16 +298,6 @@ const ErrorBody = Schema.Struct({
   /** The run approval an `image_approval_required` refusal gives back to be approved. */
   approval: Schema.optional(CrossProviderMediaRunApproval),
 });
-/**
- * A generated image as the bridge shows it: the stored file the reply embeds, the model that made
- * it and what the run is thought to have cost.
- */
-const GeneratedImageSummary = Schema.Struct({
-  file: Schema.String,
-  executorMediaModel: Schema.String,
-  estimatedCostUsd: Schema.optional(Schema.Finite),
-});
-export type GeneratedImageSummary = typeof GeneratedImageSummary.Type;
 /** A model choice the bridge passes through; the app validates it against its own catalog. */
 export const ModelSelectionInput = Schema.Union([ModelSelectionSummary, Schema.Null]);
 
@@ -1120,7 +1111,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       },
     ) =>
       request(
-        GeneratedImageSummary,
+        GeneratedImage,
         `/api/sessions/${encodeURIComponent(sessionId)}/images`,
         post(
           JSON.stringify({

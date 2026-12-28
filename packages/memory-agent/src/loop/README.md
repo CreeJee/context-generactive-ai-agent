@@ -9,7 +9,7 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 ## Interface
 
 - `runChat` — `RunSpec<R>`와 `RunInput`으로 run 하나를 돌린다. 진행하면서 행을 저장하는 `Stream<AgUiEvent, never, R | RunStore | SecureRandom.SecureRandom>`를 돌려준다(본체는 `runChatBody`)
-- `RunSpec` — run 설정: `model`(LanguageModel), `source`, `system`, `tools`(`RunTool[]`), `providerTools?`, `hooks`, `modelFailure`, `cutCallsMessage`(앞선 run이 끊긴 step의 호출을 서버가 확인한 것과 함께(`CheckedCutCall[]`) 모델에게 알리는 메시지를 만든다. 앱은 `agent/orchestrator-message.ts`의 `cutCallsMessage`를 넣는다), `checkCutCall`(끝을 남기지 못한 끊긴 호출 하나를 파일을 읽기만 해서 확인해 `CutCallCheck`를 준다. 앱은 `agent/cut-call-check.ts`의 것을 넣는다)
+- `RunSpec` — run 설정: `model`(LanguageModel), `source`, `system`, `tools`(`RunTool[]`), `hooks`, `modelFailure`, `cutCallsMessage`(앞선 run이 끊긴 step의 호출을 서버가 확인한 것과 함께(`CheckedCutCall[]`) 모델에게 알리는 메시지를 만든다. 앱은 `agent/orchestrator-message.ts`의 `cutCallsMessage`를 넣는다), `checkCutCall`(끝을 남기지 못한 끊긴 호출 하나를 파일을 읽기만 해서 확인해 `CutCallCheck`를 준다. 앱은 `agent/cut-call-check.ts`의 것을 넣는다)
 - `RunInput` — run 입력: `threadId`, `runId`, 호출자가 합친 `conversation`, `resume`(`ResumeEntry[]`), 사용자 취소 시 완료되는 `cancel`
 - `RunHook` — 앱이 run에 붙이는 선택적 훅들. 나열 순서대로 실행된다: `started`, `joining`, `request`, `refuse`, `admit`(실행 허용 검사), `answered`, `usage`, `stepEnded`, `continues`, `ended`
 - `RunScope` — 훅이 받는 run 문맥(`threadId`, `runId`, 페이지로 이벤트를 보내는 `emit`, run을 붙잡지 않는 쓰기를 맡기는 `inBackground`). `inBackground`로 맡긴 쓰기는 맡긴 순서대로 하나씩 돌고, 다음 step은 기다리지 않는다. run은 끝(완료·대기·실패·취소)을 저장하기 전에 모두 기다리고, 실패한 쓰기는 다음 step이나 끝에서 run을 실패시킨다

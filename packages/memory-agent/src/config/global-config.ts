@@ -64,17 +64,6 @@ const LegacyGpuCheck = Schema.Union([
 ]);
 const legacyGpuCheck = Schema.decodeUnknownOption(LegacyGpuCheck);
 
-/** Persisted, versioned policy for model-dependent capabilities. Missing entries deny access. */
-export const ModelFeatureFlagSettings = Schema.Struct({
-  version: Schema.Literal(1),
-  global: Schema.Boolean,
-  providers: Schema.Record(Schema.String, Schema.Boolean),
-  capabilities: Schema.Record(Schema.String, Schema.Boolean),
-  models: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Boolean)),
-  routes: Schema.Record(Schema.String, Schema.Boolean),
-});
-export type ModelFeatureFlagSettings = typeof ModelFeatureFlagSettings.Type;
-
 /** User-wide settings. Secrets never go here; they belong in the OS keychain. */
 export const Settings = Schema.Struct({
   /** The single endpoint of releases before compatible accounts; read via `compatibleAccountsOf`. */
@@ -94,8 +83,6 @@ export const Settings = Schema.Struct({
   importsInterpret: Schema.optional(Schema.Boolean),
   /** User explicitly enabled image generation. Defaults off when absent. */
   imageGenerationEnabled: Schema.optional(Schema.Boolean),
-  /** Server-authoritative flags for every model-dependent capability. */
-  modelFeatureFlags: Schema.optional(ModelFeatureFlagSettings),
   /** Explicit consent for sending a media request from one provider to another. */
   crossProviderMediaConsent: Schema.optional(CrossProviderMediaConsentSettings),
   /** Takes effect when the app next starts; `auto` when unset. */
