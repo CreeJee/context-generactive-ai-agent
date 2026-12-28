@@ -5,8 +5,8 @@ import { ProviderToolId } from "./provider-tool-id.ts";
 
 /**
  * The 18 provider tools of `tool-capabilities.ts` as Effect AI provider-defined tools, named and
- * described as the TanStack factories made them (docs/effect-ai-migration.md step 2). A tool's
- * args are the provider's configuration as given, once `acceptsConfig` has checked it.
+ * described as the TanStack factories made them. A tool's args are the provider's configuration as
+ * given, once `acceptsConfig` has checked it.
  */
 
 /** A provider tool's configuration, sent to the provider as given. */

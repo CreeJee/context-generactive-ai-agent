@@ -17,10 +17,9 @@ import {
 } from "./history-pages.ts";
 
 /**
- * The chat API's `snapshot` (docs/effect-ai-migration.md step 7): a page of the thread's shown
- * messages, each run of transcript messages shown as one message the way TanStack's
- * `modelMessagesToUIMessages` showed it, with the run still going and the approvals the thread
- * waits for.
+ * The chat API's `snapshot`: a page of the thread's shown messages, each run of transcript messages
+ * shown as one message the way TanStack's `modelMessagesToUIMessages` showed it, with the run still
+ * going and the approvals the thread waits for.
  */
 
 const decodeShown = Schema.decodeEffect(Schema.fromJsonString(StoredShownMessages));

@@ -16,10 +16,9 @@ import { jsonSchemaIssues } from "../tools/input-repair.ts";
 import { InterruptAnswer, type PendingInterrupt } from "./store.ts";
 
 /**
- * The answers a resume run brings to the interrupts its thread waits on
- * (docs/effect-ai-migration.md "interrupt 재개 handshake"). They are checked before the run starts,
- * in the order and with the codes and texts TanStack used, so the page reads the same refusals. A
- * refused resume starts no run and changes nothing.
+ * The answers a resume run brings to the interrupts its thread waits on. They are checked before the
+ * run starts, in the order and with the codes and texts TanStack used, so the page reads the same
+ * refusals. A refused resume starts no run and changes nothing.
  */
 
 /** One answer as the page sent it; its status and payload are checked here. */

@@ -28,8 +28,7 @@ import type { RunTool } from "./run-tool.ts";
 
 /**
  * TanStack's checks of tool input against JSON Schema (`@tanstack/ai` input-validation), which the
- * app keeps now that the loop decodes calls itself (docs/effect-ai-migration.md step 3), with the
- * same validator. Arguments that fail the tool's schema are converted toward the JSON Schema the
+ * app keeps now that the loop decodes calls itself, with the same validator. Arguments that fail the tool's schema are converted toward the JSON Schema the
  * model was sent: `"5"` for 5, `"true"` for true, `null` for an optional field left out. They are
  * decoded again only when that makes them fit; otherwise the first failure is what the model reads.
  */

@@ -9,8 +9,8 @@ import { migrations } from "../../src/db/migrations.ts";
 import { InterruptAnswer, RunStore } from "../../src/loop/store.ts";
 
 /**
- * An interrupt batch commits whole or not at all (docs/effect-ai-migration.md "보안 체크리스트",
- * interrupt 재개 handshake): a duplicate, missing or already answered interrupt refuses the batch.
+ * An interrupt batch commits whole or not at all: a duplicate, missing or already answered interrupt
+ * refuses the batch.
  */
 
 const database = Effect.acquireRelease(

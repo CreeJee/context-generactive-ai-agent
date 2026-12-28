@@ -40,7 +40,7 @@
 
 ## Invariants
 
-- 히스토리 replay는 TanStack 1.0이 만든 요청과 같아야 한다(`transformMessagesForReplay` 다음 `sanitizeProviderRequest` 순서). 마이그레이션 전에 시작한 대화를 이어 갈 때 이전과 같은 요청을 보내야 한다(`docs/effect-ai-migration.md` step 2).
+- 히스토리 replay는 TanStack 1.0이 만든 요청과 같아야 한다(`transformMessagesForReplay` 다음 `sanitizeProviderRequest` 순서). 마이그레이션 전에 시작한 대화를 이어 갈 때 이전과 같은 요청을 보내야 한다.
 - replay 규칙은 네 가지다. 실패하거나 취소된 assistant 답변(`stopReason`이 있음)은 그 답변의 tool 결과와 함께 빠진다. 결과 없이 남은 call에는 "No result provided" tool 메시지를 채운다. `finishReason === "length"`로 잘려 파싱되지 않는 arguments는 "{}"로 바꾼다. 다른 모델의 답변은 `target`이 있을 때만 다시 쓴다.
 - 구독 provider는 `ReplayTarget`을 넘기지 않는다. 따라서 다른 모델의 답변을 자기 답변처럼 읽는다.
 - `freeId`는 attempt 0..999 안에서 아직 쓰이지 않은 id를 찾는다. 찾지 못하면 Error를 던진다. 이는 규칙 쪽 버그로 간주한다(TanStack과 같은 한계).

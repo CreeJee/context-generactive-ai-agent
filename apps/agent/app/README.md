@@ -21,10 +21,10 @@
 - `routes.ts` `default` — `RouteConfig`다. `flatRoutes({ ignoredRouteFiles })` 결과에 `prefix("api", flatRoutes({ rootDirectory: "routes/api", ignoredRouteFiles }))`를 이어 붙인다. `ignoredRouteFiles`는 `["**/README.md"]`다.
 - `isTruthy<T>(value)` — `truthy.ts`의 타입 가드다. JavaScript truthiness를 그대로 쓰면서 `Exclude<NonNullable<T>, false | 0 | 0n | "">`로 좁힌다.
 - `app.css` — Tailwind v4 진입 스타일이다. `tailwindcss`, `tw-animate-css`, `shadcn/tailwind.css`, `@fontsource-variable/inter`를 가져온다. `:root`/`.dark` 색 토큰(`--warning` 포함), `--radius` 파생 반경, `--text-2xs`/`--text-3xs`, base 레이어 규칙을 정의한다.
-- [`components`](./components/README.md) — 공유 UI 프리미티브(`~/components/ui/<name>`)를 묶는 디렉터리다.
-- [`entry`](./entry/README.md) — 프론트엔드 최상위 진입 `App`과 브라우저 백엔드 클라이언트 `api`를 둔다.
-- [`lib`](./lib/README.md) — `~/lib/*` 별칭으로 쓰는 날짜 표시·`cn` 유틸리티다.
-- [`routes`](./routes/README.md) — 페이지 라우트(`_index.tsx`, `report.tsx`)와 하위 `api/` 리소스 라우트다.
+- [`components/ui`](./components/ui/README.md) — 공유 UI 프리미티브(`~/components/ui/<name>`)다.
+- [`entry/report`](./entry/report/README.md) — 문제 제보 페이지의 네트워크 호출, 문안, 화면 조각이다.
+- `entry/shared` — 페이지 공용 모듈이다. `backend-restart.ts`(`appFetch`, `backendFetch`)와 `use-backend-restart.ts`는 backend가 바뀐 것을 알아채고, `theme-script.ts`는 렌더 전에 테마를 정하고, `local-time.ts`는 시각을 한국어로 적는다.
+- [`routes`](./routes/README.md) — 페이지 라우트(`_index.tsx`, `report.tsx`), `/mcp`, 하위 `api/` 리소스 라우트다.
 
 ## Invariants
 
@@ -39,7 +39,6 @@
 - `QueryClient`는 `useState` 초기화로 컴포넌트 수명 동안 하나만 만든다. 기본값은 창 포커스·재연결 시 자동 재요청이 없고 `staleTime`이 무한대다.
 - Provider 중첩 순서는 `QueryClientProvider` > `NuqsAdapter` > (배너, `OverlayProvider` > `Outlet`)다. `TooltipProvider`는 `Layout` body에서 감싼다.
 - 다크 모드는 조상 요소의 `.dark` 클래스로 켠다(`@custom-variant dark (&:is(.dark *))`). `.dark`는 `color-scheme: dark`를 설정해 네이티브 부품이 OS가 아니라 페이지 테마를 따른다. `themeScript`는 head에서 렌더 전에 실행되고 `<html>`은 `suppressHydrationWarning`을 갖는다.
-- Streamdown 계열 패키지(`streamdown`, `@streamdown/code`, `@streamdown/cjk`)의 dist JS는 `@source`로 Tailwind 스캔 대상에 넣어야 그 클래스가 생성된다.
 - `ErrorBoundary`는 `import.meta.env.DEV`에서만 오류 message와 stack을 노출한다.
 - 본문 줄바꿈 규칙은 `word-break: keep-all`(한국어를 단어 사이에서 줄바꿈)과 `overflow-wrap: anywhere`(끊을 곳 없는 경로·URL도 줄바꿈)다.
 

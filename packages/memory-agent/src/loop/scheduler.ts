@@ -4,9 +4,8 @@ import { readOnlyToolNames } from "../tools/effects.ts";
 import { failureResult, ToolFailed } from "../tools/failure.ts";
 
 /**
- * Runs the tool calls of one model step (docs/effect-ai-migration.md "도구 실행 방식"). The calls of a
- * step have no order between them (decisions.md "도구 호출 사이에 순서를 두지 않는다 (2026-10-27)"):
- * a read starts as soon as admission hooks allow it, and a write once the step's response finished
+ * Runs the tool calls of one model step. The calls of a step have no order between them
+ * (docs/decisions.md "도구 호출 사이에 순서를 두지 않는다 (2026-10-27)"): a read starts as soon as admission hooks allow it, and a write once the step's response finished
  * completely, without waiting for any other call. A call already running is never cut because of
  * the response; only interrupting the step (the user's cancel) stops it.
  */

@@ -66,11 +66,10 @@ import {
 } from "./store.ts";
 
 /**
- * One chat run on Effect AI (docs/effect-ai-migration.md step 4): model steps until the model stops
- * calling tools, each step's calls run by the scheduler, the user asked where a call needs it, and
- * the run's rows kept as TanStack's persistence kept them. What the app adds to a run (queued
- * messages, permission review, memory records, compaction, …) comes in as hooks, which run in the
- * order they are listed.
+ * One chat run on Effect AI: model steps until the model stops calling tools, each step's calls run
+ * by the scheduler, the user asked where a call needs it, and the run's rows kept as TanStack's
+ * persistence kept them. What the app adds to a run (queued messages, permission review, memory
+ * records, compaction, …) comes in as hooks, which run in the order they are listed.
  */
 
 type AssistantMessage = Extract<StoredMessage, { readonly role: "assistant" }>;

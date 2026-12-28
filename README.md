@@ -55,11 +55,13 @@ curl -fsSL https://raw.githubusercontent.com/CreeJee/context-generactive-ai-agen
 
 - **🖼️ 이미지와 함께 대화하기** — 사용하는 AI 모델이 이미지를 지원하면 스크린샷이나 참고 이미지를 첨부해 질문할 수 있습니다. 사용 환경이 지원하는 경우 이미지 생성도 사용할 수 있습니다.
 
-- **🖥️ 웹과 에디터에서 같은 작업 이어가기** — 브라우저에서 사용하다가 지원되는 코드 에디터로 옮겨도 같은 프로젝트, 대화, 기억을 그대로 사용합니다.
+- **🖥️ 앱과 에디터에서 같은 작업 이어가기** — Context Agent 앱에서 사용하다가 지원되는 코드 에디터로 옮겨도 같은 프로젝트, 대화, 기억을 그대로 사용합니다.
+
+이 저장소는 화면이 없는 엔진(`context-agent`)입니다. 대화, 보드, 설정 화면은 [Context Agent 앱](https://github.com/CreeJee/context-generactive-t3code)에 있습니다.
 
 설정 파일 위치: `~/.context-generactive-agent`
 
-- [apps/agent](apps/agent/README.md): 웹 앱(UI, API 라우트), 실행 방법
+- [apps/agent](apps/agent/README.md): 엔진 서버(HTTP API, MCP 창구, 문제 제보 페이지), 실행 방법
 - [packages/memory-agent](packages/memory-agent/README.md): 기억, 도구, 권한, 모델 공급자 연결
 - [docs/decisions.md](docs/decisions.md): 확정한 제품과 설계 결정
 - [docs/building.md](docs/building.md): 플랫폼별 빌드와 릴리스 가이드 (macOS와 Windows 릴리스, Linux 로컬 빌드)
@@ -70,7 +72,7 @@ curl -fsSL https://raw.githubusercontent.com/CreeJee/context-generactive-ai-agen
 
 ```mermaid
 flowchart TB
-  Web["브라우저<br/>대화 · 사이드바 · 설정"] --> Routes
+  Web["Context Agent 앱<br/>대화 · 보드 · 설정"] --> Routes
   Editor["에디터<br/>context-agent acp"] --> Routes
 
   subgraph App["context-agent 프로세스"]
@@ -79,7 +81,7 @@ flowchart TB
     subgraph Run["대화 실행"]
       Chat["AgentChat<br/>Effect AI run loop"]
       MW["middleware<br/>ChatState · 대기열 · 권한 게이트<br/>서브에이전트 · Recorder"]
-      Tools["도구<br/>기억 · 파일 · 셸 · 웹 검색 · MCP · skill · 위임"]
+      Tools["도구<br/>기억 · 파일 · 셸 · 웹 검색 · MCP · skill"]
       Chat --- MW
       Chat --- Tools
     end
@@ -134,7 +136,7 @@ flowchart TB
 sequenceDiagram
   autonumber
   actor User as 사용자
-  participant UI as 브라우저
+  participant UI as Context Agent 앱
   participant Chat as AgentChat
   participant Model as 모델 공급자 API
   participant Tools as 도구
@@ -142,7 +144,7 @@ sequenceDiagram
   participant BG as 뒤에서 도는 일
 
   User->>UI: 질문
-  UI->>Chat: POST /api/chat
+  UI->>Chat: POST /api/sessions/:session/runs
   Chat->>Mem: 사용자 노드 저장
   Chat->>Model: 요청(대화 · 도구 정의 · 지침)
   Model-->>Chat: 도구 호출 find_memory
@@ -176,7 +178,7 @@ flowchart LR
 
 데모용 프로젝트(`shop-api`)와 Claude Code 대화 두 개로 녹화했습니다.
 
-설정의 "가져오기"를 켜면 Claude Code 기록을 읽어 노드로 옮기고, 대화가 있던 폴더를 프로젝트로 등록합니다. 가져온 발언은 백그라운드에서 임베딩합니다. 실행 방식은 "기억" 탭에서 확인할 수 있으며, 자동이면 GPU(WebGPU)에서 처리하고 WebGPU를 쓸 수 없으면 CPU에서 처리합니다. 도구 호출과 결과는 임베딩하지 않고 글자 검색과 형태소 검색과 발언에서 이어진 edge로 찾습니다. 가져온 대화는 도구 호출과 결과까지 그대로 열립니다.
+Context Agent 앱 설정에서 "가져오기"를 켜면 Claude Code 기록을 읽어 노드로 옮기고, 대화가 있던 폴더를 프로젝트로 등록합니다. 가져온 발언은 백그라운드에서 임베딩합니다. 실행 방식은 "기억" 탭에서 확인할 수 있으며, 자동이면 GPU(WebGPU)에서 처리하고 WebGPU를 쓸 수 없으면 CPU에서 처리합니다. 도구 호출과 결과는 임베딩하지 않고 글자 검색과 형태소 검색과 발언에서 이어진 edge로 찾습니다. 가져온 대화는 도구 호출과 결과까지 그대로 열립니다.
 
 ![가져오기 데모](docs/media/demo-import.gif)
 
@@ -220,7 +222,7 @@ vp run smoke-package
 
 ## System Overview
 
-pnpm 워크스페이스 모노레포이고, Vite+(`vp`)로 설치·검사·테스트·빌드를 실행합니다. 실행 파일은 `apps/agent` 하나입니다. 이 앱은 API 라우트와 UI를 제공하고, 대화 실행·기억·도구·권한 같은 서버 로직은 `packages/memory-agent`에서 가져옵니다. `packages/turbovec`은 벡터 인덱스용 로컬 N-API 애드온이고, `tools`에는 개발 도구가, `lint`에는 저장소 전용 lint 플러그인이 있습니다. 제품 소개와 런타임 구조는 위 `아키텍처` 절을 참고하세요.
+pnpm 워크스페이스 모노레포이고, Vite+(`vp`)로 설치·검사·테스트·빌드를 실행합니다. 실행 파일은 `apps/agent` 하나입니다. 이 앱은 API 라우트, MCP 창구, 문제 제보 페이지를 제공하고, 대화 실행·기억·도구·권한 같은 서버 로직은 `packages/memory-agent`에서 가져옵니다. `packages/turbovec`은 벡터 인덱스와 lexical 색인용 로컬 N-API 애드온이고, `tools`에는 개발 도구가, `lint`에는 저장소 전용 lint 플러그인이 있습니다. 제품 소개와 런타임 구조는 위 `아키텍처` 절을 참고하세요.
 
 ## Local Interface & Invariants
 
@@ -231,17 +233,19 @@ pnpm 워크스페이스 모노레포이고, Vite+(`vp`)로 설치·검사·테�
 
 ## Subdirectories & System Boundaries
 
-- apps: [`./apps/README.md`](./apps/README.md) - 실행 가능한 앱 패키지. 메인 에이전트 웹 앱 `agent`(React Router SSR, API 라우트, UI, 단일 실행 파일 패키징)를 둡니다.
-- packages: [`./packages/README.md`](./packages/README.md) - 앱이 가져다 쓰는 워크스페이스 패키지. 에이전트 서버 로직 `memory-agent`, 네이티브 벡터 인덱스 바인딩 `turbovec`을 둡니다.
-- tools: [`./tools/README.md`](./tools/README.md) - 개발 도구. 세션 이동 검증 스크립트, 채팅 저장소 마이그레이션 검사 CLI, 프로파일 요약 CLI를 둡니다.
+- [`apps/agent`](./apps/agent/README.md) - 엔진 서버(API 라우트, MCP 창구, 문제 제보 페이지, 단일 실행 파일 패키징)입니다.
+- [`packages/memory-agent`](./packages/memory-agent/README.md) - 에이전트 서버 로직입니다.
+- [`packages/turbovec`](./packages/turbovec/README.md) - 벡터 인덱스와 lexical 색인용 네이티브 애드온입니다.
+- [`packages/native-io`](./packages/native-io/README.md) - 파일 읽기용 네이티브 애드온입니다.
+- `tools/` - 개발 도구. 타입 검사 실행 스크립트(`typecheck.ts`), 프로파일 요약 CLI([`profile`](./tools/profile/README.md)), 저장소 전용 knip 설정을 둡니다.
 - lint: [`./lint/README.md`](./lint/README.md) - 저장소 전용 lint 규칙. oxlint JS 플러그인 `anti-slop`과 하위 플러그인 `anti-slop-effect`를 둡니다. 가져온 코드라 lint·fmt 대상에서 빠집니다.
-- `docs/` - 설계 문서, 성능·평가 기록, 확정 결정(`docs/decisions.md`). 코드가 없어 계약 문서를 두지 않습니다.
+- `docs/` - 현재 동작을 설명하는 문서와 확정 결정(`docs/decisions.md`)만 둡니다. 일회성 계획서, 조사 보고서, 측정 원자료는 커밋하지 않고, 결론은 `docs/decisions.md`에 옮깁니다.
 - `patches/` - pnpm patch(`effect`, `@effect/platform-node`, `@effect/platform-node-shared`, `react-simplikit`). 코드가 없어 계약 문서를 두지 않습니다.
 
 ## Global Invariants
 
-- 저장소 코드는 TypeScript로 작성합니다. 예외는 `packages/turbovec`의 Rust 애드온과 `tools/navigation-verification.mjs`입니다.
-- 서버 로직은 `packages/memory-agent`에 둡니다. `apps/agent`는 라우트와 UI만 맡습니다. `memory-agent` 루트 export는 Node 전용이고, 브라우저 코드는 `memory-agent/definitions`만 가져옵니다.
+- 저장소 코드는 TypeScript로 작성합니다. 예외는 네이티브 애드온(`packages/turbovec`의 Rust, `packages/native-io`)입니다.
+- 서버 로직은 `packages/memory-agent`에 둡니다. `apps/agent`는 라우트와 문제 제보 페이지만 맡습니다. `memory-agent` 루트 export는 Node 전용이고, 브라우저 코드는 `memory-agent/definitions`만 가져옵니다.
 - 확정한 제품·설계 결정은 날짜와 함께 `docs/decisions.md`에 남깁니다. 하위호환성은 GitHub 릴리스를 기준으로 판단합니다.
 - 툴체인은 `vp`로 실행합니다. Node는 `>=26.12.1`(`.node-version`)이고 패키지 매니저는 pnpm `12.13.0`입니다.
 - `memory-agent`의 `build`·`test` task는 `dependsOn`으로 의존 패키지의 `build`를 먼저 실행합니다. 벡터 인덱스와 테스트가 `turbovec` 애드온을 불러오기 때문입니다.

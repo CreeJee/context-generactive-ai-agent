@@ -1030,8 +1030,8 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       : Effect.succeed(detail);
 
   /**
-   * A run's log, to follow after `offset` (docs/effect-ai-migration.md "SSE와 재접속"). A bound
-   * run's offsets are its committed chunks; another run's are the in-process log's.
+   * A run's log, to follow after `offset`. A bound run's offsets are its committed chunks; another
+   * run's are the in-process log's.
    */
   const followRun = (sessionId: string, runId: string, offset: string) =>
     Effect.gen(function* () {
@@ -2199,8 +2199,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           return ChatStart.Following({ log, after: "-1" });
         }
         if (!isTruthy(selection)) return refused({ error: "model_selection_required" });
-        // Every Goal runs on today's code, whichever code ran it before (docs/effect-ai-migration.md
-        // "옛 Goal 처리").
+        // Every Goal runs on today's code, whichever code ran it before.
         const runtime = yield* runtimeForAdapter(selection);
         // The model the conversation's last main answer came from, which a handoff starts from.
         const previousModel = Option.getOrUndefined(

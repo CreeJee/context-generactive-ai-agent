@@ -12,9 +12,9 @@ import type { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 
 /**
- * The app's MCP client on the SDK, in place of `@tanstack/ai-mcp` (docs/effect-ai-migration.md
- * step 3), with what that client did for a run's tools: connect, list, call, and hand the result on
- * as TanStack did. It declares no elicitation or sampling, which the app does not answer.
+ * The app's MCP client on the SDK, in place of `@tanstack/ai-mcp`, with what that client did for a
+ * run's tools: connect, list, call, and hand the result on as TanStack did. It declares no
+ * elicitation or sampling, which the app does not answer.
  */
 
 export class McpConnectFailed extends Schema.TaggedError<

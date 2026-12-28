@@ -38,7 +38,7 @@
 - 칸반 Goal 병합(`kanban/merge-queue.ts`)은 사람이 `SpecCheckRejected`에 `update_wiki`로 답하면 `reopenOverlay`로 Overlay를 draft로 열고, Goal 브랜치를 다시 검사·병합하기 전 `approveOverlay`로 다시 잠급니다(재잠금). 재잠금이 `OverlayEmpty`·`DomainLayerImpure`·`OverlayNotActive`로 거절되면 Goal은 `VerifyFailed`로 머물고 draft 스펙으로는 병합·승격하지 않습니다. 다시 잠기면 같은 head에서 인터페이스 검사·행동 스펙·Goal 검증을 처음부터 다시 돕니다(재검증).
 - 순수성 검사는 Overlay가 쓴 domain_page(title, summary)와 domain_rule(body)에만 한다. ADR(modulePaths 등)과 어휘은 검사하지 않는다.
 - Goal 하나에 Overlay는 하나다(UNIQUE(project_id, goal_instance_id)). 활성 = draft 또는 approved.
-- 자동 승격은 `MergeQueue`가 `GoalMergeState.Merged`를 기록할 때만 한다. `Stopped`, Plan close, 새 Goal 교체(`workflow.ts`)는 폐기한다. ManualMerge·PR은 자동 승격하지 않는다.
+- 자동 승격은 `kanban/merge-queue.ts`가 `GoalMergeState.Merged`를 기록할 때만 한다. `Stopped`, Plan close, 새 Goal 교체(`workflow.ts`)는 폐기한다. ManualMerge·PR은 자동 승격하지 않는다.
 - `base_revision`은 프로젝트마다 단조 증가하고 승격으로만 바뀐다. Base 행은 `changed_revision`을, 승격한 Overlay는 `promoted_revision`과 항목을 남겨 삭제를 포함한 Base 변경을 찾는다.
 - `goal_instance_id`는 외래키가 없다. `project_id`는 projects 삭제에 CASCADE된다.
 - `project_terms`와 따로 저장하고, run이 읽을 때만 `readProjectVocabulary`가 합친다. 위키 테이블은 planner-statistics drainedTables에 넣지 않는다.

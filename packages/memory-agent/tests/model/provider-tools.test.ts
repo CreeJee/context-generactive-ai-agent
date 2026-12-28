@@ -5,8 +5,8 @@ import { providerTools } from "../../src/providers/provider-tools.ts";
 import { matchGolden, subscriptionToolRequestBodies } from "../support/requests.ts";
 
 /**
- * The subscription endpoints get each provider tool as the function tool TanStack sent for it
- * (docs/effect-ai-migration.md step 2), so a conversation that offers one keeps its request.
+ * The subscription endpoints get each provider tool as the function tool TanStack sent for it, so a
+ * conversation that offers one keeps its request.
  */
 
 const webSearch = { type: "web_search" } as const;

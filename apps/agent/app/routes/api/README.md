@@ -2,7 +2,7 @@
 
 ## Overview
 
-`apps/agent`의 `/api/*` React Router 리소스 라우트다. API는 거의 모두 Effect HttpApi 계약(`memory-agent/chat-api`의 `ChatApi`, `memory-agent/app-api`의 `AppApi`)으로 선언되어 있다. 이 디렉터리에는 그 계약으로 넘기는 splat 라우트 하나와, 계약으로 옮기지 않은 첨부 라우트 둘만 남는다(`docs/httpapi-migration.md`).
+`apps/agent`의 `/api/*` React Router 리소스 라우트다. API는 거의 모두 Effect HttpApi 계약(`memory-agent/chat-api`의 `ChatApi`, `memory-agent/app-api`의 `AppApi`)으로 선언되어 있다. 이 디렉터리에는 그 계약으로 넘기는 splat 라우트 하나와, 계약으로 옮기지 않은 첨부 라우트 둘만 남는다.
 
 계약 endpoint의 경로·상태·거부 code는 `packages/memory-agent/src/api/README.md`에, handler는 `app/.server/api/README.md`에 있다.
 

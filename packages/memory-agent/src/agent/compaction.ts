@@ -67,10 +67,7 @@ export interface ConversationToolCall {
   readonly function: { readonly name: string; readonly arguments: string };
 }
 
-/**
- * What compaction reads of a message. The app's stored messages have it, and so do TanStack's
- * until step 7 of docs/effect-ai-migration.md.
- */
+/** What compaction reads of a message. The app's stored messages have it. */
 export interface ConversationMessage {
   readonly role: "user" | "assistant" | "tool";
   readonly id?: string | undefined;

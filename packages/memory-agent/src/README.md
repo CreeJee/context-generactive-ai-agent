@@ -26,8 +26,7 @@
 - `ProviderId` / `ModelSelection` / `ProviderModel` / `providerConnection` / `ProviderUnavailable` / `AuthConnectionState` 등 provider 계약, `ActiveProvider`, `ProviderRegistry` / `providerRegistryFrom` — providers 디렉터리에서 다시 내보낸다
 - `CrossProviderMediaConsent` / `decideCrossProviderMediaConsent` / `makeCrossProviderMediaConsent`, `ModelFeatureFlags` / `decideModelFeatureFlag` / `makeModelFeatureFlags` — 교차 provider 미디어 동의와 모델 기능 플래그를 다시 내보낸다
 - `ProviderToolCapabilityRegistry` / `providerToolDescriptors` / `filterProviderTools`, `ProviderToolPolicy` / `ProviderToolRuntime` / `makeProviderToolPolicy` / `makeProviderToolRuntime` / `classifyProviderToolRisk` / `decideProviderToolExposure`와 다수의 ProviderTool* 오류·타입 — provider 네이티브 도구의 기능, 정책, 런타임을 다시 내보낸다
-- `imageRouteContracts` / `RouteCatalog` / `makeRouteCatalog` / `ImageRouter` / `makeImageRouter` / `rankImageRoutes` / `ImageRouteFacts` 등 — 이미지 라우트 계약, 카탈로그, 라우터를 다시 내보낸다. `index.ts` 301줄 이후의 export는 scout가 줄 상한 때문에 읽지 않았다
-- 하위 디렉터리:
+- `imageRouteContracts` / `RouteCatalog` / `makeRouteCatalog` / `ImageRouter` / `makeImageRouter` / `rankImageRoutes` / `ImageRouteFacts` 등 — 이미지 라우트 계약, 카탈로그, 라우터를 다시 내보낸다.- 하위 디렉터리:
   - [`acp`](./acp/README.md) — 에디터용 ACP 에이전트 브리지
   - [`agent`](./agent/README.md) — 대화 에이전트 핵심 계층(`AgentChat`)
   - [`api`](./api/README.md) — 채팅 HTTP API 계약 `ChatApi`와 구현
@@ -40,10 +39,12 @@
   - [`concurrency`](./concurrency/README.md) — 키 단위 직렬화 유틸리티
   - [`config`](./config/README.md) — 전역 설정, 저장 루트, 비밀 저장소
   - [`db`](./db/README.md) — 단일 SQLite 연결과 마이그레이션
+  - [`engine-mcp`](./engine-mcp/README.md) — 외부 에이전트에 Goal·기억·위키를 여는 엔진 MCP 서버
   - [`events`](./events/README.md) — 앱 변경 이벤트 버스(SSE)
   - [`external-agents`](./external-agents/README.md) — 외부 ACP 에이전트 클라이언트
   - [`files`](./files/README.md) — 호스트 파일 접근 계층
   - [`generation`](./generation/README.md) — 에디터의 글 생성용 단발 모델 호출
+  - [`goal-board`](./goal-board/README.md) — 바깥에서 Goal 보드를 읽고 바꾸는 서비스
   - [`imports`](./imports/README.md) — 다른 에이전트 transcript 가져오기
   - [`improve`](./improve/README.md) — 프로젝트 개선 항목 스캔
   - [`kagi`](./kagi/README.md) — Kagi Search/Extract API 서비스
@@ -59,16 +60,21 @@
   - [`providers`](./providers/README.md) — 모델 공급자 계층
   - [`queue`](./queue/README.md) — 후속 메시지 큐
   - [`report`](./report/README.md) — 버그 리포트 백엔드
+  - [`resolver`](./resolver/README.md) — 카드 선언과 코드 그래프 확인
   - [`runtime`](./runtime/README.md) — 호스트·네이티브 경계와 공통 런타임
   - [`secrets`](./secrets/README.md) — 비밀 가리기와 sweep
   - [`sessions`](./sessions/README.md) — 세션 레코드
-  - [`shell`](./shell/README.md) — sh 스킬 스크립트를 호스트 명령으로 실행
+  - [`shell`](./shell/README.md) — `run_command` 스크립트를 호스트에서 실행
   - [`skills`](./skills/README.md) — 에이전트 스킬 카탈로그
   - [`subagents`](./subagents/README.md) — 하위 에이전트 위임
   - [`tools`](./tools/README.md) — 모델 내장 도구
+  - [`wiki`](./wiki/README.md) — 프로젝트 위키의 Base와 Goal Overlay
   - [`work-trace`](./work-trace/README.md) — 하위 에이전트 Work Trace 기록
   - [`workflow`](./workflow/README.md) — 세션 Goal/Plan 워크플로
-  - `testing/` — 테스트 전용 헬퍼(문서화 제외)
+  - `cli/` — 저장소의 기억을 다루는 CLI 명령
+  - `questions/` — 도메인 질문 묶음과 병합 전 브리핑
+  - `web-fetch/` — 웹 페이지 읽기
+  - `testing/` — 테스트 전용 헬퍼
 
 ## Invariants
 

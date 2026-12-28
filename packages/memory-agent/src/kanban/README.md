@@ -102,7 +102,7 @@
 - SQLite(owner 연결의 `SqlClient`)를 읽고 씁니다. 대상 테이블은 `kanban_goals`, `kanban_card_attempts`, `kanban_cards`이고 change request, run, dead letter 행도 포함합니다(`CardAttempts`). Goal 일정·순서·개발자 판단(`human_decision_facts`, `human_decision_closures`)·persisted queue 저장소도 SQL을 씁니다(서비스 doc 기준).
 - 프로세스 안의 `PubSub`로 결과가 새로 기록된 Goal instance를 알립니다(`CardAttempts`).
 - `AppEvents.publishSession(sessionId, "run-state")`로 보드 상태가 바뀐 것을 발행합니다(`BoardHealth`). 상태는 `Ref`에 둡니다.
-- git 명령을 실행하고 파일 시스템을 바꿉니다. worktree 생성·제거, 카드·Goal 브랜치, commit, squash, merge, 사용자 브랜치 전진을 다루며 위치는 home 디렉터리 기준 `defaultWorktreesBase` 아래입니다(`gitCardWorktreesLayer`).
+- git 명령을 실행하고 파일 시스템을 바꿉니다. worktree 생성·제거, 카드·Goal 브랜치, commit, squash, merge, 사용자 브랜치 전진을 다루며 위치는 저장 루트 옆의 `<storage>-worktrees` 아래입니다(`worktreesBesideStorage`).
 - `pushGoalBranch`가 `origin`으로 네트워크 push를 합니다.
 - durable workflow와 DurableQueue를 씁니다(`CardAttemptExecution`, `DeveloperDecisionExecution`, `CardQueue` worker). 완료된 queue 요소는 정리 레이어가 지웁니다.
 - 동시성을 제어합니다. `CardQueueGate`의 Semaphore로 전역 카드 동시 실행 수를 제한하고, `CardRuns`의 `FiberMap`으로 실행 중인 agent fiber를 interrupt합니다.

@@ -273,7 +273,7 @@ export default defineConfig({
         rules: { ...effectStrict.rules, ...effectAdoptedRules },
       },
       {
-        // Packages keep collections in Effect's types (docs/map-set-audit-2026-10-06.md).
+        // Packages keep collections in Effect's types.
         files: ["packages/**"],
         rules: {
           "anti-slop-effect/no-native-collections": "error",

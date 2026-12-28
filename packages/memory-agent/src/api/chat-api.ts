@@ -14,10 +14,10 @@ import { refusalStatusIn, refusalWith, SameSite } from "./refusal.ts";
 export { SameSite };
 
 /**
- * The chat API the page's Effect client calls (docs/effect-ai-migration.md step 6), declared once
- * for the server and the client. A run streams its AG-UI events over SSE. Each event's id is its
- * place in the run's log; a reconnect names the last id it read and continues after it. This
- * module imports no server code, so the browser bundle can use it.
+ * The chat API the page's Effect client calls, declared once for the server and the client. A run
+ * streams its AG-UI events over SSE. Each event's id is its place in the run's log; a reconnect
+ * names the last id it read and continues after it. This module imports no server code, so the
+ * browser bundle can use it.
  */
 
 /** Fields some refusals add to their code. */

@@ -12,8 +12,8 @@ import {
 } from "../../src/model/external.ts";
 
 /**
- * The external agent model's contract (docs/effect-ai-migration.md step 2): what a step sends the
- * agent, what it streams for the agent's updates, and which failures its `AiError` carries.
+ * The external agent model's contract: what a step sends the agent, what it streams for the agent's
+ * updates, and which failures its `AiError` carries.
  */
 
 const prompt = Prompt.make([

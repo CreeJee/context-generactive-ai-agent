@@ -8,10 +8,7 @@ const decodeGroup = Schema.decodeUnknownOption(Schema.fromJsonString(StoredShown
 
 /**
  * The messages the history page shows for a thread's history groups, one per group as the chat
- * snapshot shows it (src/chat-state/snapshot.ts); a group that does not decode shows as null.
- * tools/chat-store-check compares them before and after the row migration
- * (docs/effect-ai-migration.md step 4).
- */
+ * snapshot shows it (src/chat-state/snapshot.ts); a group that does not decode shows as null. */
 export const historyScreen = (groups: ReadonlyArray<string>): ReadonlyArray<JsonValue> =>
   groups.map((text) =>
     Option.match(decodeGroup(text), {

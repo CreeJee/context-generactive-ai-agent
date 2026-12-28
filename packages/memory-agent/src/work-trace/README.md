@@ -11,9 +11,9 @@
 - `WorkTraceStore` heartbeat 메서드 — `beat`, `keepAlive`. 서브에이전트는 도구 호출의 시작과 끝을 `beat`의 `Running X` / `Finished X`로 남긴다. 끝나지 않은 호출은 `run_tool_calls`(loop)에만 남는다
 - `WorkTraceStore` 이벤트·조회 메서드 — `appendEvent`, `events`, `snapshot`, `snapshotEffect`, `latestCursor`, `waitForChangeEffect`, `taskTree`, `taskDetail`
 - `WorkTraceStore` 부모 알림 메서드 — `notifyParent`, `holdParentNotifications`, `resumeParentNotifications`, `parentNotificationsHeld`. `notifyParent`는 task의 상태 알림을 `orchestrator_notifications`에 넣는다(보낸 쪽은 task, payload의 태그는 `TaskStatus`)
-- `WorkTraceStore` 산출물·최종 답변 메서드 — `recordArtifact`, `artifactsForTask`, `finalizeAnswerClaim`
+- `WorkTraceStore` 산출물 메서드 — `recordArtifact`, `artifactsForTask`
 - `WorkTraceStore` resume·lifecycle 메서드 — `claimResume`, `requestSessionLifecycle`, `finalizeSessionLifecycle`, `requestTaskLifecycle`, `finalizeTaskLifecycle`, `pendingSessionDeletes`, `recoverLifecycleOperations`, `archiveTask`
-- `WorkTraceRejected` — store가 거부한 쓰기 TaggedError. reason은 `handle_mismatch`, `unsafe_file_path`, `invalid_transition`, `foreign_session`, `attempt_not_found` 등이다. `message`는 모델에 보여도 안전하다
+- `WorkTraceRejected` — store가 거부한 쓰기 TaggedError. reason은 `handle_mismatch`, `unsafe_file_path`, `invalid_transition`, `attempt_not_found` 등이다. `message`는 모델에 보여도 안전하다
 - `WorkTraceReadFailed` — `latest_cursor`/`snapshot` 읽기 실패 TaggedError
 - `heartbeatIntervalMs` / `heartbeatLostMs` — live attempt는 10_000ms마다 beat한다. 60_000ms 동안 beat가 없으면 lost로 본다
 - store 입력·뷰 타입 — `AttemptHandle`, `StartAttemptInput`, `AppendEventInput`, `RecordArtifactInput`, `ResumeContext`

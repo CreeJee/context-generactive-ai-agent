@@ -18,8 +18,8 @@ import { replacedOutputs, type ToldOutputs } from "./call-output.ts";
 import { AgUiEvent } from "./chunks.ts";
 
 /**
- * A run's log (docs/effect-ai-migration.md "SSE와 재접속"): the run fills it with its events whether
- * or not a page reads them, and pages read it from the start or after the offset they last read.
+ * A run's log: the run fills it with its events whether or not a page reads them, and pages read it
+ * from the start or after the offset they last read.
  */
 
 /** One event of a run's log, with the offset a reader resumes after. */

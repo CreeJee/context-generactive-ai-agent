@@ -6,9 +6,9 @@ import { sqlAll } from "../support/sql.ts";
 import { TestEnv } from "../support/test-env.ts";
 
 /**
- * The calls of a Goal run's step run at once (docs/effect-ai-migration.md step 5). A call that
- * ends after the others does not fail the run, and a refused write leaves the other results
- * recorded for the model's next step. Which call ends last is timing, which no type checks.
+ * The calls of a Goal run's step run at once. A call that ends after the others does not fail the
+ * run, and a refused write leaves the other results recorded for the model's next step. Which call
+ * ends last is timing, which no type checks.
  */
 
 /** The call id the scripted model wrote, without the conversation it carries. */

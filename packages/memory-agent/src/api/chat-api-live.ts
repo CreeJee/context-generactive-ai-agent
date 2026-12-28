@@ -29,7 +29,7 @@ const sessionNotFound = () => refused({ error: "session_not_found" });
 const providerUnavailable = ({ provider }: { readonly provider: string }) =>
   refused({ error: "provider_unavailable", provider });
 
-/** The chat group of `ChatApi` (docs/effect-ai-migration.md step 6), on `AgentChat`. */
+/** The chat group of `ChatApi`, on `AgentChat`. */
 export const ChatApiHandlers = HttpApiBuilder.group(
   ChatApi,
   "chat",

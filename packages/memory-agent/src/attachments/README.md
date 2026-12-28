@@ -9,7 +9,7 @@
 ## Interface
 
 - `Attachments` — `Context.Service` 클래스. 대화에 올린 이미지를 다룬다. `Attachments.layer`로 제공하고 `make`로 만든다
-- `AttachmentsApi` — `Attachments` 서비스 API 타입. 확인한 멤버는 `get(id)`(없거나 id 형식이 틀리면 null), `forModel(attachment)`(모델용 `ModelImage`), `dataUrl(image)`(base64 data URL), `saveDrawing(svg)`(SVG를 그림 첨부로 저장, `previews.ts`가 사용)이다. 업로드 저장, purge 등 나머지 멤버는 scout가 읽지 않았다
+- `AttachmentsApi` — `Attachments` 서비스 API 타입. 확인한 멤버는 `get(id)`(없거나 id 형식이 틀리면 null), `forModel(attachment)`(모델용 `ModelImage`), `dataUrl(image)`(base64 data URL), `saveDrawing(svg)`(SVG를 그림 첨부로 저장, `previews.ts`가 사용)이다
 - `Attachment` — Schema.Struct `{ id(sha256 hex), mimeType, bytes, createdAt }`와 같은 이름의 타입. `AttachmentMimeType`과 함께 서버 코드를 import하지 않는 `contracts.ts`에 있고, `attachments.ts`가 다시 내보낸다
 - `AttachmentMimeType` — `image/png`·`image/jpeg`·`image/gif`·`image/webp` Schema.Literals
 - `AttachmentRejected` — TaggedError. reason은 `empty` | `too_large` | `unsupported_type`
@@ -54,8 +54,7 @@
 ## Side Effects
 
 - SQLite 읽기: `attachments`, `node_attachments`, `nodes`(session_id, kind='user') 조회
-- SQLite 쓰기: `attachments`에서 고아 행을 `DELETE ... RETURNING`으로 지운다. 업로드 저장 경로의 INSERT 여부는 scout가 확인하지 않았다
-- 파일시스템: `<StorageRoot>/attachments` 디렉터리 생성
+- SQLite 쓰기: `attachments`에서 고아 행을 `DELETE ... RETURNING`으로 지운다.- 파일시스템: `<StorageRoot>/attachments` 디렉터리 생성
 - 파일시스템: 모델용 `.model.webp` 사본과 `.model-original` marker 쓰기·삭제, 임시 파일 write/rename/remove, 원본 파일 stat/read
 - 파일시스템: 도구가 쓴 프로젝트 SVG 파일 읽기(previews)
 - 네이티브 모듈: `requireRuntime("sharp")`로 Sharp를 불러 이미지 회전·리사이즈·WebP 인코딩

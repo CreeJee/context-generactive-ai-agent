@@ -44,9 +44,9 @@ import type { SubscriptionAccountProvider } from "../../src/providers/contracts.
 import { cutFromOutside } from "../../src/runtime/shown-failure.ts";
 
 /**
- * The subscription model's stream contract (docs/effect-ai-migration.md step 2): what it emits for
- * the provider's events, which failures its `AiError` carries, and what it never logs. The request
- * bodies are compared with TanStack's in requests.test.ts.
+ * The subscription model's stream contract: what it emits for the provider's events, which failures
+ * its `AiError` carries, and what it never logs. The request bodies are compared with TanStack's in
+ * requests.test.ts.
  */
 
 const prompt = Prompt.make([

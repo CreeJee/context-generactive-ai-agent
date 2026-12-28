@@ -17,10 +17,9 @@ import type { RunTool } from "../../src/tools/run-tool.ts";
 
 /**
  * The subscription and compatible requests a continued conversation sends, as the Effect AI model
- * builds them (docs/effect-ai-migration.md step 2). Until TanStack was removed, the tests compared
- * each with the request the TanStack adapter sent for the same thread; the golden files keep what
- * those comparisons proved equal, so a changed request is one the provider sees changed, prompt
- * cache included.
+ * builds them. Until TanStack was removed, the tests compared each with the request the TanStack
+ * adapter sent for the same thread; the golden files keep what those comparisons proved equal, so a
+ * changed request is one the provider sees changed, prompt cache included.
  */
 
 /** A system prompt with a lone surrogate, which both sides remove. */

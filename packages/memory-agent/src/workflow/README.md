@@ -11,7 +11,7 @@
 - `Workflows` — 세션 범위의 버전 있는 Goal/Plan 산출물과 실행 ledger 서비스(`layer`, `layerWithOptions({ allowNewGoal })`)
 - `WorkflowState` / `GoalArtifact` / `PlanArtifact` / `PlanStep` / `WorkflowPhase` / `WorkflowMove` / `WorkflowAction` / `VerificationStatus` — 워크플로 상태 스키마(phase: chat|planning|running|completed). 예전 버전이 저장한 phase(goal·plan·shaping은 planning, execute·verify는 running)도 읽는다. `stageOnly`(기본 false)는 revision이 아니라 `session_workflows.stage_only`에 두고, planning을 떠나는 저장(Move run·chat, 중지, 완료)이 지운다. `move(sessionId, "goal", stageOnly?)`는 주어지면 저장하고 없으면 유지한다. true면 auto/full 권한 모드에서도 준비된 Plan을 자동 승인하지 않는다.
 - `RulePhase` / `rulePhases` — 규칙 파일이 쓰는 어휘(goal|plan|execute|verify)와, phase마다 대화가 읽는 규칙(`rules.ts`)
-- `UpdateGoal` / `StartNewGoal` / `UpdatePlan` / `UpdateWorkflowProgress` — 모델 도구 입력 스키마
+- `UpdateGoal` / `StartNewGoal` / `UpdatePlan` / `EditGoal` / `EditPlan` — 모델 도구 입력 스키마
 - `GoalOutcome` / `OutcomeId` — Goal outcome은 `{ id, text }`다. 뜻이 같으면 id를 유지하고 뜻이 바뀌면 새 id를 쓴다. 한 Goal 안에서 id는 한 번만 쓴다. id 없이 문자열로 저장된 옛 outcome은 순서대로 `O1`, `O2`…로 읽는다
 - `PlanOutcomesRejected` / `UnknownStepOutcome` / `validateStepOutcomes` / `unknownStepOutcomeText` — step(카드)은 `outcomes`에 자신이 위하는 현재 Goal outcome id를 적는다. `update_plan`은 모든 step을, 보드 편집은 새 카드와 patch가 적은 id를 검사하고 Goal에 없는 id면 아무것도 저장하지 않는다(`step-outcomes.ts`). Goal이 뒤에 outcome을 빼도 카드가 전에 적은 id는 남고, outcomes를 적지 않는 편집은 받는다. 어느 outcome을 위하는지는 step의 일이 아니라서 outcomes만 바뀐 step은 진행과 근거를 유지한다. outcomes 없이 저장된 옛 step은 `[]`로 읽는다
 - `OutcomeLedger` / `OutcomeVerdict` / `OutcomeStatus` / `OutcomeStanding` / `outcomeStandings` / `servingCards` — Goal outcome마다 Goal 브랜치가 그 outcome을 이뤘는지 판정한 기록(`workflow_outcome_verdicts`, 고치지 않고 더하기만 한다)과 outcome의 지금 상태(`outcome-ledger.ts`). 판정은 outcome 문장과 그 outcome을 위하는 카드들의 일(`StepWork`)을 함께 적는다. 위하는 카드는 그 outcome을 적은 카드다. 적은 카드가 없고 Plan의 카드가 모두 끝났으면 Plan 전체가 그 outcome을 위한다(`servingSteps`, 검증자는 모든 카드의 일로 판정한다). 상태는 위하는 카드가 없으면 `Unplanned`, 끝나지 않은 카드가 있으면 `InProgress`, 카드가 다 끝났는데 지금 문장·카드 일에 맞는 판정이 없으면 `AwaitingCheck`(예전 판정이 있으면 `stale`), 맞는 판정이 있으면 `Met`/`NotMet`이다. 카드가 다른 outcome도 위하게 되는 것은 일이 바뀐 것이 아니다
@@ -93,7 +93,7 @@
 - SQLite 읽기: `board.ts`가 `kanban_goals`, `sessions`를 조회
 - 타이머: `sqliteRunLog`는 열린 로그 끝에 도달한 reader가 자기 run의 `RunLogSignals` 신호를 기다리고, 신호가 없으면 1초 뒤 다시 읽는다. append와 close는 transaction이 commit된 뒤 신호를 보낸다. `appendAll`은 쌓인 이벤트를 `json_each`로 펼친 `INSERT` 한 문장으로 쓰고, 쓰지 못하면 `append`를 차례로 부른다. owner workflow engine은 `Clock`·`FiberMap`으로 durable clock을 예약하고 발화하며 실행 fiber를 관리한다. 대기 중인 호출자는 workflow 정의의 `suspendedRetrySchedule` 간격으로 실행을 다시 돈다
 - 암호화: `goalExecutionIdempotencyKey`가 `sha256`을 쓰고, `workflow.ts`는 `SecureRandom`/`NodeCrypto`로 id를 생성한다
-- 파일 시스템: `sources.ts`가 프로젝트의 `.agents/workflow-rules.json`(`projectWorkflowRulesPath`)을 워크플로 규칙 소스로 읽는다. 이 항목은 export 이름으로만 확인했고 본문은 읽지 않았다
+- 파일 시스템: `sources.ts`가 프로젝트의 `.agents/workflow-rules.json`(`projectWorkflowRulesPath`)을 워크플로 규칙 소스로 읽는다.
 
 ## Verification
 

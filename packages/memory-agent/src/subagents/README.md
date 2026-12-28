@@ -36,7 +36,7 @@
 ## Invariants
 
 - `subagent-state.ts`는 브라우저에서 import해도 안전해야 한다(파일 주석). 이 파일에 서버 전용 의존성을 넣지 않는다.
-- 하위 에이전트는 중첩되지 않는다(`Subagents` doc: "never nested", `run_subagent` 설명: "it cannot start subagents"). `childRunTools`는 `delegate_to_agent` 등 부모 전용 도구를 자식에게서 제거한다. 세션 Goal, Plan, workflow 진행, 최종 답은 부모가 맡는다.
+- 하위 에이전트는 중첩되지 않는다(`Subagents` doc: "never nested", `run_subagent` 설명: "it cannot start subagents"). `childRunTools`는 부모 전용 도구를 자식에게서 제거한다. 세션 Goal, Plan, workflow 진행, 최종 답은 부모가 맡는다.
 - 자식은 부모와 같은 model, project, tools, permissions를 쓴다. 위임으로 권한이 넓어지지 않는다. 부모 에이전트의 task 메시지는 사용자 승인이 아니므로 위험한 동작은 평소대로 approval을 거친다. 자식의 승인 대상 호출은 부모 페이지로 relay되어 묻는다. 도구의 `CallPlan`이 `WithoutApproval`로 정한 호출은 relay하지 않는다.
 - 자식 요청은 메인 대화와 같은 컨텍스트 엔진(`ContextEngines.current`)을 거친다. 예산도 같은 모델 창 예산이고, 요약을 미리 쓰는 것도 같다. 근거도 대화와 같이 자식 세션의 node다(`nodes.toolResultIds`). 뺀 도구 결과는 `read_evidence`/`read_tool_result`로 다시 읽는 pointer가 되고, 아직 node로 기록되지 않은 결과는 대화와 같이 다시 읽을 곳이 없어 빼지 않는다. 자식에게는 모델 handoff가 없다. `/compact` 기록도 쌓이지 않는다. 뺀 부분은 대화와 같이 자식 세션의 요약에 이어 쓰고, 같은 모델의 가장 싼 강도로 요청해 `summary` usage로 기록한다. 앞 요청에 새 메시지만 붙이는 것도 대화와 같지만, 자식은 `LastRequests`를 넘기지 않으므로 run 안에서만 이어 붙인다. 모델 입력만 바꾸고 저장된 자식 transcript는 바꾸지 않는다. compaction 다음에는 대화와 같이 `modelImagesHook`이 도구가 돌려준 첨부 URL 이미지를 data 이미지로 바꿔 보낸다. 카드 에이전트도 이 실행 경로를 쓰므로 MCP 이미지를 이미지로 본다.
 - 자식은 named helper와 카드 에이전트까지 모두 prompt cache를 `short`(5분)로 둔다. 자식의 step은 몇 초 간격으로 이어진다. 한 주 동안 자식의 step 사이 4,529번 중 5분을 넘은 것은 9번이었다(docs/decisions.md, 2026-12-08). Anthropic은 1시간 캐시 쓰기를 기본 입력의 2배, 5분 쓰기를 1.25배로 받으므로, 다시 읽지 않을 앞부분을 1시간으로 쓰면 그만큼 더 든다. `none`은 쓰지 않는다. 자식이 한 번의 호출로 끝날지 실행 전에 알 수 없고, 두 번째 호출부터는 캐시 읽기(0.1배)가 다시 보내기(1배)보다 싸다.

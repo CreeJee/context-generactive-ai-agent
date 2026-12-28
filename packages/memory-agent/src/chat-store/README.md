@@ -2,7 +2,7 @@
 
 ## Overview
 
-`chat-store`는 앱이 SQLite에 저장하는 채팅 행(`chat_thread_messages.message`, `chat_runs.status`/`usage`, `chat_interrupts.payload`/`response`)의 Effect `Schema` 모양과 `chat_metadata` 접근 인터페이스를 정의한다. `tanstack-migration.ts`는 Effect AI 전환(`docs/effect-ai-migration.md` 1단계)을 위한 일회성 마이그레이션이다. TanStack이 쓴 행에서 `metadata.tanstack` 등을 걷어내고 `schema.ts` 모양으로 옮긴다. 이 마이그레이션은 `packages/memory-agent/src/db/database.ts`의 `migrateInTransaction`과 `tools/chat-store-check/main.ts`에서 호출된다.
+`chat-store`는 앱이 SQLite에 저장하는 채팅 행(`chat_thread_messages.message`, `chat_runs.status`/`usage`, `chat_interrupts.payload`/`response`)의 Effect `Schema` 모양과 `chat_metadata` 접근 인터페이스를 정의한다. `tanstack-migration.ts`는 Effect AI 전환을 위한 일회성 마이그레이션이다. TanStack이 쓴 행에서 `metadata.tanstack` 등을 걷어내고 `schema.ts` 모양으로 옮긴다. 이 마이그레이션은 `packages/memory-agent/src/db/database.ts`의 `migrateInTransaction`에서 호출된다.
 
 ## Interface
 
