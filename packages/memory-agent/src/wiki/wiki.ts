@@ -992,7 +992,8 @@ const make = Effect.gen(function* () {
   /**
    * Every conflict of the project's active Overlays, one row each, under the Overlay it is of
    * (`goal_instance_id`): a key it changes that another active Overlay also changes, or that Base
-   * changed after it opened, at the latest such revision. Every Base change comes from a promoted
+   * changed after it opened, at the latest such revision. An entry an active Overlay sets as Base
+   * has it now, or deletes where Base has none, is no change. Every Base change comes from a promoted
    * Overlay, whose entries stay with its promoted_revision, so the promoted Overlays' keys are the
    * Base change history, deletions too. A vocabulary entry also holds its englishName, so it gives a
    * second key for it, `englishName:` and the lowercased englishName.
@@ -1006,8 +1007,12 @@ const make = Effect.gen(function* () {
       JOIN wiki_overlay_entries overlay_entry
         ON overlay_entry.project_id = overlay.project_id
           AND overlay_entry.goal_instance_id = overlay.goal_instance_id
+      LEFT JOIN wiki_base_entries base
+        ON base.project_id = overlay_entry.project_id AND base.kind = overlay_entry.kind
+          AND base.entry_key = overlay_entry.entry_key
       WHERE overlay.project_id = ${projectId}
-        AND overlay.status IN ('draft', 'approved', 'promoted')),
+        AND (overlay.status = 'promoted'
+          OR overlay.status IN ('draft', 'approved') AND overlay_entry.entry IS NOT base.entry)),
     changed AS (
       SELECT goal_instance_id, status, base_revision_at_open, promoted_revision, kind, key
       FROM overlay_key

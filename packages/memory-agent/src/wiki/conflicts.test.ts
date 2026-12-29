@@ -4,6 +4,7 @@ import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
 import { sqlExec } from "../../tests/support/sql.ts";
 import { Database, migrateDatabase } from "../db/database.ts";
+import type { WikiVocabularyEntry } from "./contracts.ts";
 import { Wiki } from "./wiki.ts";
 
 const migrated = Effect.acquireRelease(
@@ -84,6 +85,35 @@ describe("Wiki.detectOverlayConflicts", () => {
         },
       ]);
       expect(Option.isNone(yield* wiki.activeOverlay("project", "dropped"))).toBe(true);
+    }).pipe(withWiki),
+  );
+
+  it.effect("finds nothing for an entry the Overlay sets as Base has it", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seeded;
+      const word = (meaning: string): WikiVocabularyEntry => ({
+        koreanName: "단어",
+        englishName: "word",
+        meaning,
+        forbiddenSynonyms: [],
+        provenance: { source: "user", quote: "네" },
+      });
+      yield* wiki.overlay.putDomainPage("project", "goal", page("refund", "환불"));
+      yield* wiki.overlay.putVocabularyEntry("project", "edit", word("공백으로 나눈 글"));
+      yield* wiki.promoteOverlay("edit");
+      yield* wiki.overlay.putVocabularyEntry("project", "goal", word("공백으로 나눈 글"));
+      yield* wiki.overlay.putVocabularyEntry("project", "other", word("다른 뜻"));
+      expect(yield* wiki.detectOverlayConflicts("project", "goal")).toEqual([]);
+
+      yield* wiki.overlay.putVocabularyEntry("project", "goal", word("또 다른 뜻"));
+      expect(
+        (yield* wiki.detectOverlayConflicts("project", "goal")).map(({ _tag, key }) => [_tag, key]),
+      ).toEqual([
+        ["base_changed", "englishName:word"],
+        ["overlay_overlap", "englishName:word"],
+        ["base_changed", "단어"],
+        ["overlay_overlap", "단어"],
+      ]);
     }).pipe(withWiki),
   );
 });
