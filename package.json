@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vp run agent#package",
+    "build": "vp run -r build",
+    "package": "vp run -r package",
     "build:docker": "docker buildx build --platform linux/amd64,linux/arm64 --target artifact --output type=local,dest=apps/agent/dist/docker,platform-split=false .",
     "start": "node apps/agent/dist/context-agent.mjs",
     "start:docker": "docker build -t context-agent . && docker run --rm -it -p 127.0.0.1:5173:8080 -e CONTEXT_AGENT_SECRET_KEY -v context-agent-data:/data -v context-agent-secrets:/secrets context-agent",
@@ -15,7 +16,7 @@
     "knip:check": "node tools/knip/check.ts",
     "i18n:check": "vp run agent#i18n:check && vp run memory-agent#i18n:check && node lint/wording/check/main.ts check apps/agent/app/locales/ko.po apps/agent/server/locales/ko.po packages/memory-agent/src/locales/ko.po",
     "typecheck": "node tools/typecheck.ts",
-    "ready": "vp run typecheck && vp run i18n:check && vp check && vp run ratchet && vp run knip:check && vp run test:lint && vp run -r test && vp run memory-agent#test:engine && vp run test:browser && vp run -r build",
+    "ready": "vp run typecheck && vp run i18n:check && vp check && vp run ratchet && vp run knip:check && vp run test:lint && vp run -r test && vp run memory-agent#test:engine && vp run test:browser && vp run package",
     "dev": "vp run agent#dev",
     "dev:agent": "vp run agent#dev:agent",
     "dev:web": "vp run agent#dev:web",

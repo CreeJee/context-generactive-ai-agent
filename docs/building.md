@@ -38,7 +38,8 @@ vp run smoke-package   # 저장소 밖에서 실행해 확인
 - 결과물: `apps/agent/dist/context-agent-<플랫폼>-<아키텍처>/context-agent`(Windows는 `.exe`)와 `.sha256`.
 - `vp run package`는 필요한 네이티브 파일(turbovec, onnxruntime, keyring, sharp)이 하나라도 없으면 무엇을 해야 하는지 알리고 멈춥니다.
 - 빌드 결과는 Vite Task가 캐시합니다. 소스를 바꾸지 않았다면 turbovec은 cargo 없이 캐시에서 복원됩니다.
-- 루트의 `vp run build`는 `apps/agent`의 `vp run package`와 같습니다.
+- 루트에서 `vp run package`를 실행해도 같습니다. 루트의 `vp run build`는 실행 파일을 만들지 않고 패키지와 앱만 빌드합니다.
+- 루트의 `build`와 `package` 스크립트는 `vp run -r <같은 이름>`으로만 씁니다. 그 안에서 다른 작업을 부르면 `vp run -r build`가 같은 빌드를 두 번 동시에 돌리고, 두 빌드가 서로의 결과물을 지웁니다.
 - 개발 서버는 루트에서 `vp run dev`([apps/agent](../apps/agent/README.md)).
 
 ## 실행 파일 쓰기

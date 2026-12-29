@@ -72,7 +72,7 @@ flowchart LR
 vp install
 vp run dev      # 개발 서버
 vp run ready    # 커밋 전에 돌리는 전체 검사
-vp run build    # 이 컴퓨터용 실행 파일
+vp run package  # 이 컴퓨터용 실행 파일
 ```
 
 개발 서버는 설치한 엔진과 같은 저장 폴더를 씁니다. 실제 기억을 건드리지 않으려면 [저장 폴더를 따로 줍니다](apps/agent/README.md#개발-서버).

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Builds the executable that `pnpm build` makes for each Linux platform, and an image that runs it.
+# Builds the executable that `vp run package` makes for each Linux platform, and an image that runs it.
 # The build stage follows Vite+'s Docker guide (node_modules/vite-plus/docs/guide/docker.md) plus Rust for the turbovec and native-io addons.
 # Each platform builds natively (or emulated): the executable embeds that platform's Node and native addons,
 # so the stages must not cross-compile from $BUILDPLATFORM.
@@ -25,7 +25,7 @@ WORKDIR /app
 COPY --chown=vp:vp . .
 # prepare scripts only patch editor/lint tooling and git hooks, which the build does not use.
 RUN vp install --frozen-lockfile --ignore-scripts
-RUN vp run build && mkdir /tmp/out && cp -R apps/agent/dist/context-agent-linux-* /tmp/out/
+RUN vp run package && mkdir /tmp/out && cp -R apps/agent/dist/context-agent-linux-* /tmp/out/
 
 FROM scratch AS artifact
 COPY --from=build /tmp/out/ /
