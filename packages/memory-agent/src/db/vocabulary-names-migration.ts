@@ -50,18 +50,19 @@ const holding = ({ fields, values }: StoredNames) => [
 
 const goalNames: StoredNames = { fields: { outcomes: "expectedResults" }, values: {} };
 const authorNames: StoredNames = { fields: {}, values: { type: { Orchestrator: "Run" } } };
+const cardStatusNames = { human_decision: "developer_decision" };
 const planNames: StoredNames = {
   fields: { ...goalNames.fields, humanDecision: "developerDecision" },
-  values: { ...authorNames.values, status: { human_decision: "developer_decision" } },
+  values: { ...authorNames.values, status: cardStatusNames },
 };
 const decisionNames: StoredNames = {
   fields: { check: "verification", glossaryChanges: "vocabularyChanges" },
   values: { type: { SpecCheckRejected: "SpecVerificationRejected" } },
 };
-/** A verifier's rejection, and what holds one. */
+/** A verifier's rejection, and what holds one: a card attempt also says where it left the card. */
 const verdictNames: StoredNames = {
   fields: { specCheck: "specVerification", check: "verification" },
-  values: {},
+  values: { cardStatus: cardStatusNames },
 };
 
 /** A stored Plan with the names of now, for the older step that reads Plans with today's schema. */
@@ -137,8 +138,8 @@ const decisionIdColumns = [
 
 /**
  * Gives each decision request the id its renamed workflow gives it, so asking the same occasion
- * again finds it, and one a board still waits for resumes. No one can ask for a request without
- * these fields, so one keeps its id.
+ * again finds it, answered or not, and one a board still waits for resumes. No one can ask for a
+ * request without these fields, so one keeps its id.
  */
 const moveDecisionIds = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -174,26 +175,55 @@ const MessageRow = Schema.Struct({
   thread_id: Schema.String,
   message: Schema.String,
 });
-const appNoteInText = renameInText({ fields: { orchestrator: "appNote" }, values: {} });
+/** What the app writes around a message it sends, before this step and after it. */
+const appFrames = {
+  before: {
+    start: "<orchestrator>\nThe app's orchestrator sent this message, not the user.",
+    end: "\n</orchestrator>",
+  },
+  after: {
+    start: "<app_message>\nThe app sent this message, not the user.",
+    end: "\n</app_message>",
+  },
+};
+/** The message with the app's frame of now; what the frame holds stays as it was sent. */
+const reframed = (content: string) =>
+  content.startsWith(appFrames.before.start) && content.endsWith(appFrames.before.end)
+    ? `${appFrames.after.start}${content.slice(
+        appFrames.before.start.length,
+        -appFrames.before.end.length,
+      )}${appFrames.after.end}`
+    : content;
+const renameInMessage = rewriteFieldsInText(([key, value]) => [
+  key === "orchestrator"
+    ? ["appNote", value]
+    : key === "content" && Predicate.isString(value)
+      ? [key, reframed(value)]
+      : key === "name" && value === "save_project_terms"
+        ? [key, "save_vocabulary"]
+        : [key, value],
+]);
 const decodeMessage = Schema.decodeEffect(Schema.fromJsonString(JsonValue));
 
 /**
- * Renames the note on the messages the app itself sent. A model handoff finds the message it was
+ * Renames what the app wrote in a conversation's messages: the note and the frame of the messages
+ * it sent, and the name of the tool a call was made to. A model handoff finds the message it was
  * made after by a hash of the message, so a handoff made after one of these gets its new hash.
  */
-const renameAppNotes = Effect.gen(function* () {
+const renameInMessages = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const sent = yield* SqlSchema.findAll({
+  const holding = yield* SqlSchema.findAll({
     Request: Schema.Void,
     Result: MessageRow,
     execute: () => sql`SELECT rowid AS id, thread_id, message FROM chat_thread_messages
-      WHERE instr(message, '"orchestrator":') > 0 AND message -> '$.orchestrator' IS NOT NULL`,
+      WHERE (instr(message, '"orchestrator":') > 0 AND message -> '$.orchestrator' IS NOT NULL)
+        OR instr(message, '"name":"save_project_terms"') > 0`,
   })();
   yield* Effect.forEach(
-    sent,
+    holding,
     ({ id, thread_id: threadId, message }) =>
       Effect.gen(function* () {
-        const after = appNoteInText(message);
+        const after = renameInMessage(message);
         const old = yield* decodeMessage(message);
         const current = yield* decodeMessage(after);
         yield* sql`UPDATE chat_thread_messages SET message = ${after} WHERE rowid = ${id}`;
@@ -222,5 +252,5 @@ export const migrateVocabularyNames = Effect.fn("Database.migrateVocabularyNames
     ),
   );
   yield* moveDecisionIds;
-  yield* renameAppNotes;
+  yield* renameInMessages;
 });

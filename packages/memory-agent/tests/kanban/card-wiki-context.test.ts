@@ -126,25 +126,25 @@ const git = (cwd: string, ...args: ReadonlyArray<string>) =>
     spawner.string(ChildProcess.make("git", args, { cwd })),
   );
 
-/** A repository on Goal branch g1 whose working tree holds `files` on top of it. */
-const worktree = (files: Record<string, string>) =>
+/** A repository on Goal branch g1, with `committed` in it, whose working tree holds `files` on top. */
+const worktree = (files: Record<string, string>, committed: Record<string, string> = {}) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const root = yield* fs.makeTempDirectoryScoped();
-    yield* fs.writeFileString(path.join(root, "base.ts"), "export const purchaseOld = 1;\n");
-    yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
-    yield* git(root, "add", "-A");
-    yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
-    yield* Effect.forEach(
-      Object.entries(files),
-      ([file, text]) =>
+    const write = Effect.forEach(
+      ([file, text]: readonly [string, string]) =>
         Effect.andThen(
           fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true }),
           () => fs.writeFileString(path.join(root, file), text),
         ),
       { concurrency: 1 },
     );
+    yield* write(Object.entries({ "base.ts": "export const purchaseOld = 1;\n", ...committed }));
+    yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
+    yield* git(root, "add", "-A");
+    yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+    yield* write(Object.entries(files));
     return root;
   });
 
@@ -179,11 +179,39 @@ layer(NodeServices.layer)((it) => {
     }),
   );
 
-  it.effect("passes test files and unmapped exports", () =>
+  it.effect("asks for a name the code takes from a test, not for one another module gave", () =>
+    Effect.gen(function* () {
+      const root = yield* worktree(
+        {
+          "src/all.ts": [
+            'export { purchaseLine } from "./lines.ts";',
+            'export { purchaseLine as purchaseAlias } from "./lines.ts";',
+            "",
+          ].join("\n"),
+          "src/cart.test.ts": "export const other = 1;\n",
+          "src/cart.ts": "export const { a: purchaseFixture, ...purchaseRest } = { a: 1 };\n",
+        },
+        {
+          "src/all.ts": 'export * from "./lines.ts";\n',
+          "src/cart.test.ts": "export const purchaseFixture = 1;\n",
+          "src/lines.ts": "export const purchaseLine = 1;\n",
+        },
+      );
+      const forbidden = yield* forbiddenExportsAt(root, "g1", [entry]);
+      expect(forbidden.map(({ path, symbol }) => [path, symbol])).toEqual([
+        ["src/all.ts", "purchaseAlias"],
+        ["src/cart.ts", "purchaseFixture"],
+        ["src/cart.ts", "purchaseRest"],
+      ]);
+    }),
+  );
+
+  it.effect("passes test files, built files and unmapped exports", () =>
     Effect.gen(function* () {
       const root = yield* worktree({
         "src/other.ts": "export const shipping = 1;\n",
         "tests/x.test.ts": "export const purchaseCase = 1;\n",
+        "dist/out.ts": "export const purchaseOut = 1;\n",
       });
       expect(yield* forbiddenExportsAt(root, "g1", [entry])).toEqual([]);
     }),

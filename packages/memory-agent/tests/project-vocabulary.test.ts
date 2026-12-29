@@ -48,7 +48,7 @@ const order: VocabularyTerm = {
 
 /** The words the saved terms keep, without the wiki's. */
 const savedTermsOf = (projectId: string) =>
-  sqlAll("SELECT term FROM project_terms WHERE project_id = ?", projectId);
+  sqlAll("SELECT term FROM vocabulary_terms WHERE project_id = ?", projectId);
 
 /** What the vocabulary adds to a run's system prompts. */
 const vocabularyPromptFor = Effect.fnUntraced(function* (

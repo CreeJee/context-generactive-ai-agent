@@ -1,5 +1,5 @@
 import { Array as Arr, Effect, HashMap, HashSet, Match, Option, Order, Schema } from "effect";
-import type { Declaration, ModuleExportName, Program } from "oxc-parser";
+import type { Declaration, ModuleExportName, Program, VariableDeclarator } from "oxc-parser";
 import { CodeParserUnavailable } from "../code/written-strings.ts";
 import { goalBranchName } from "../kanban/worktree.ts";
 import { requireRuntime } from "../runtime/resources.ts";
@@ -39,6 +39,16 @@ const isCodeFile = (file: string, options: CodeGraphOptions) =>
   sourceFile.test(file) &&
   !excludedFolder.test(file) &&
   !((options.excludeTests ?? true) && testFile.test(file));
+
+const uncheckedFile = /(^|\/)(__tests__|tests|node_modules|dist)\/|\.(test|spec|e2e)\.[^/]*$/;
+
+/**
+ * Whether the names a changed file exports are compared with the vocabulary: TypeScript the project
+ * wrote for its own use, not a test or a build's output. Both sides of a change are read with this,
+ * so a name that only a test had is new when the code takes it.
+ */
+export const hasCheckedExports = (file: string) =>
+  sourceFile.test(file) && !uncheckedFile.test(file);
 
 const candidatesOf = (base: string) => {
   const stem = base.replace(/\.(m|c)?jsx?$/, "");
@@ -91,11 +101,33 @@ const exportedName = (name: ModuleExportName) =>
 
 const typeDeclarations = HashSet.make("TSTypeAliasDeclaration", "TSInterfaceDeclaration");
 
+type Binding = VariableDeclarator["id"];
+
+/** The names a declaration's left side binds: `{ a, b: [c], ...rest }` binds a, c and rest. */
+const boundNames = (binding: Binding): ReadonlyArray<string> =>
+  Match.value(binding).pipe(
+    Match.when({ type: "Identifier" }, ({ name }) => [name]),
+    Match.when({ type: "AssignmentPattern" }, ({ left }) => boundNames(left)),
+    Match.when({ type: "ObjectPattern" }, ({ properties }) =>
+      properties.flatMap((property) =>
+        boundNames(property.type === "RestElement" ? property.argument : property.value),
+      ),
+    ),
+    Match.when({ type: "ArrayPattern" }, ({ elements }) =>
+      elements.flatMap((element) =>
+        element === null
+          ? []
+          : boundNames(element.type === "RestElement" ? element.argument : element),
+      ),
+    ),
+    Match.exhaustive,
+  );
+
 const declarationSymbols = (declaration: Declaration): ReadonlyArray<ExportSymbol> => {
   const kind = HashSet.has(typeDeclarations, declaration.type) ? "type" : "value";
   const names =
     declaration.type === "VariableDeclaration"
-      ? declaration.declarations.flatMap(({ id }) => (id.type === "Identifier" ? [id.name] : []))
+      ? declaration.declarations.flatMap(({ id }) => boundNames(id))
       : declaration.id === null || declaration.id.type === "TSQualifiedName"
         ? []
         : [declaration.id.type === "Literal" ? declaration.id.value : declaration.id.name];
@@ -158,20 +190,24 @@ const foundIn = (program: Program): ReadonlyArray<Found> =>
 const lineCount = (source: string) =>
   source.length === 0 ? 0 : source.split("\n").length - (source.endsWith("\n") ? 1 : 0);
 
-/**
- * One file's module from its path and source, with its imports resolved against `resolution`.
- * A file that does not fully parse gives what the parser could read.
- */
+/** A file's program; one that does not fully parse gives what the parser could read. */
+const parsedProgram = Effect.fn("CodeGraph.parsedProgram")(function* (
+  file: string,
+  source: string,
+) {
+  const { parseSync } = yield* requireRuntime("oxc-parser").pipe(
+    Effect.mapError(() => CodeParserUnavailable.make({})),
+  );
+  return parseSync(file, source, { sourceType: "module" }).program;
+});
+
+/** One file's module from its path and source, with its imports resolved against `resolution`. */
 const codeModuleOf = Effect.fn("CodeGraph.codeModuleOf")(function* (
   file: string,
   source: string,
   resolution: ModuleResolution,
 ) {
-  const { parseSync } = yield* requireRuntime("oxc-parser").pipe(
-    Effect.mapError(() => CodeParserUnavailable.make({})),
-  );
-  const parsed = parseSync(file, source, { sourceType: "module" });
-  const found = foundIn(parsed.program);
+  const found = foundIn(yield* parsedProgram(file, source));
   const resolved = (specifiers: ReadonlyArray<string>) =>
     Arr.dedupe(
       specifiers.flatMap((specifier) =>
@@ -197,15 +233,49 @@ const git = (projectRoot: string, args: ReadonlyArray<string>) =>
     maxBuffer: 256 * 1024 * 1024,
   }).pipe(Effect.map(({ stdout }) => stdout));
 
-const noResolution: ModuleResolution = { files: HashSet.empty(), packages: HashMap.empty() };
+/**
+ * The names a file exports as another module named them: `export { a } from`, or `a` imported and
+ * exported. An `x as y` gives a new name.
+ */
+const passedOnNames = (program: Program) => {
+  const imported = HashSet.fromIterable(
+    program.body.flatMap((statement) =>
+      statement.type === "ImportDeclaration"
+        ? statement.specifiers.flatMap((specifier) =>
+            specifier.type === "ImportSpecifier" &&
+            exportedName(specifier.imported) === specifier.local.name
+              ? [specifier.local.name]
+              : [],
+          )
+        : [],
+    ),
+  );
+  return HashSet.fromIterable(
+    program.body.flatMap((statement) =>
+      statement.type === "ExportNamedDeclaration"
+        ? statement.specifiers.flatMap(({ local, exported }) => {
+            const name = exportedName(exported);
+            return exportedName(local) === name &&
+              (statement.source !== null || HashSet.has(imported, name))
+              ? [name]
+              : [];
+          })
+        : [],
+    ),
+  );
+};
 
-/** The names a file exports, from its path and source. */
+/** The names a file exports, and those of them it gives itself, from its path and source. */
 export const exportedNames = Effect.fn("CodeGraph.exportedNames")(function* (
   file: string,
   source: string,
 ) {
-  const { exports } = yield* codeModuleOf(file, source, noResolution);
-  return exports.map(({ name }) => name);
+  const program = yield* parsedProgram(file, source);
+  const exports = Arr.dedupe(
+    foundIn(program).flatMap((found) => found.exports.map(({ name }) => name)),
+  );
+  const passedOn = passedOnNames(program);
+  return { exports, given: exports.filter((name) => !HashSet.has(passedOn, name)) };
 });
 
 /**
@@ -234,11 +304,12 @@ export const exportedNamesBefore = Effect.fn("CodeGraph.exportedNamesBefore")(fu
     commit,
   ]).pipe(Effect.mapError(() => CodeGraphReadFailed.make({ step: "list" })));
   const names = yield* Effect.forEach(
-    nulSeparated(listed).filter((file) => isCodeFile(file, { excludeTests: false })),
+    nulSeparated(listed).filter(hasCheckedExports),
     (file) =>
       git(root, ["show", `${commit}:./${file}`]).pipe(
         Effect.mapError(() => CodeGraphReadFailed.make({ step: "show" })),
         Effect.flatMap((source) => exportedNames(file, source)),
+        Effect.map(({ exports }) => exports),
       ),
     { concurrency: 16 },
   );

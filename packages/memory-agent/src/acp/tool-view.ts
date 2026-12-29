@@ -152,8 +152,6 @@ const views = HashMap.fromIterable<string, ToolViewMessage>([
   ["run_command", { title: titles.run_command, kind: "execute" }],
   ["save_project_commands", { title: titles.save_project_commands, kind: "other" }],
   ["save_vocabulary", { title: titles.save_vocabulary, kind: "other" }],
-  // Calls recorded before save_vocabulary replaced save_project_terms.
-  ["save_project_terms", { title: titles.save_vocabulary, kind: "other" }],
   ["run_code", { title: titles.run_code, kind: "execute" }],
   ["write_outside_file", { title: titles.write_outside_file, kind: "edit" }],
   ["delete_outside_file", { title: titles.delete_outside_file, kind: "delete" }],
@@ -382,7 +380,6 @@ const subjectReaders = HashMap.fromIterable<
     ),
   ],
   ["save_vocabulary", vocabularySubjects],
-  ["save_project_terms", vocabularySubjects],
   [
     "update_memo",
     subjectsOf(

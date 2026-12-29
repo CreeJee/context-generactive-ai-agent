@@ -429,7 +429,7 @@ const make = Effect.gen(function* () {
           FROM (${effectiveEntries(projectId, overlay)}) WHERE kind = 'vocabulary_term'),
         saved AS (
           SELECT rowid AS saved_order, term, meaning, forbidden_synonyms
-          FROM project_terms WHERE project_id = ${projectId})
+          FROM vocabulary_terms WHERE project_id = ${projectId})
         SELECT term, codeTerm AS "codeTerm", meaning, forbiddenSynonyms AS "forbiddenSynonyms"
         FROM (
           SELECT 0 AS from_wiki, saved_order, '' AS entry_key, term, NULL AS codeTerm, meaning,

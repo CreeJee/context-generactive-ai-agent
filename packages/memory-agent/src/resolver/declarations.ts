@@ -11,7 +11,7 @@ import { CodeParserUnavailable } from "../code/written-strings.ts";
 import { requireRuntime } from "../runtime/resources.ts";
 import { nulSeparated, runProcess } from "../runtime/run-process.ts";
 import { path, posix } from "../runtime/synchronous-path.ts";
-import { exportedNames, exportedNamesBefore } from "./code-graph.ts";
+import { exportedNames, exportedNamesBefore, hasCheckedExports } from "./code-graph.ts";
 
 /** One changed file's declaration text and the names it exports. */
 export interface FileDeclaration {
@@ -19,7 +19,7 @@ export interface FileDeclaration {
   readonly path: string;
   readonly declaration: string;
   readonly exports: ReadonlyArray<string>;
-  /** The exports no changed file had before the change. */
+  /** The exports the file names itself and no changed file had before the change. */
   readonly addedExports: ReadonlyArray<string>;
 }
 
@@ -29,13 +29,13 @@ export class ChangedFilesUnreadable extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ChangedFilesUnreadable", { targetBranch: Schema.String }) {}
 
-const sourceFile = /\.tsx?$/;
-const leftOut = /(^|\/)(__tests__|tests)\/|\.(test|spec|e2e)\.[^/]*$|\.d\.tsx?$/;
+/** A `.d.ts` is declarations already, and tsc emits none for it. */
+const isDeclarationSource = (file: string) => hasCheckedExports(file) && !/\.d\.tsx?$/.test(file);
 
-/** Whether a repository-relative path is a non-test, non-declaration `.ts`/`.tsx` source file. */
-const isDeclarationSource = (file: string) => sourceFile.test(file) && !leftOut.test(file);
-
-/** Added or modified source files of `HEAD` against `refs/heads/<targetBranch>`, tests left out. */
+/**
+ * Added or modified source files of `HEAD` against `refs/heads/<targetBranch>`, tests left out. A
+ * file that moved and changed counts as added; one that only moved declares nothing new.
+ */
 export const changedSourceFiles = Effect.fn("Declarations.changedSourceFiles")(function* (
   toolRoot: string,
   targetBranch: string,
@@ -49,6 +49,7 @@ export const changedSourceFiles = Effect.fn("Declarations.changedSourceFiles")(f
       "--relative",
       "--name-only",
       "-z",
+      "--find-renames=100%",
       "--diff-filter=AM",
       `refs/heads/${targetBranch}...HEAD`,
     ],
@@ -312,12 +313,12 @@ export const extractDeclarations = Effect.fn("Declarations.extract")(function* (
           onSome: Effect.succeed,
           onNone: () => fallbackDeclaration(file, source),
         });
-        const exports = yield* exportedNames(file, source);
+        const { exports, given } = yield* exportedNames(file, source);
         return {
           path: file,
           declaration,
           exports,
-          addedExports: exports.filter((name) => !HashSet.has(before, name)),
+          addedExports: given.filter((name) => !HashSet.has(before, name)),
         } satisfies FileDeclaration;
       }),
     { concurrency: 1 },

@@ -165,7 +165,7 @@ export interface MemoryAgentLayerOptions {
   >;
   /** Interpret statements in the background after each run and import. Default true; tests turn it off. */
   readonly interpretAutomatically?: boolean;
-  /** Summarize earlier turns in the background after each run. Default true; tests turn it off. */
+  /** Summarize earlier statements in the background after each run. Default true; tests turn it off. */
   readonly summarizeAutomatically?: boolean;
   /** Defaults to the OS keychain; tests keep secrets in memory. */
   readonly secrets?: Layer.Layer<SecretStore>;

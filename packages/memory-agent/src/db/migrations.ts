@@ -1722,7 +1722,7 @@ export const vocabularyNamesMigration = `
   -- decisions.md "저장하고 주고받는 이름도 어휘를 따른다": tables, columns and stored values said
   -- outcome, human decision, glossary, turn and orchestrator for what the vocabulary calls expected
   -- result, developer decision, vocabulary, run or statement, and the app or the planner. Text
-  -- people and models wrote, and the ids of runs that ended, stay as they are.
+  -- people and models wrote stays as it is.
   ALTER TABLE human_decision_facts RENAME TO developer_decision_facts;
   ALTER TABLE workflow_outcome_verdicts RENAME TO workflow_expected_result_verdicts;
   ALTER TABLE workflow_expected_result_verdicts RENAME COLUMN outcome_id TO expected_result_id;
@@ -1738,6 +1738,7 @@ export const vocabularyNamesMigration = `
   ALTER TABLE workflow_new_goal_requests RENAME COLUMN settled_at TO resolved_at;
   ALTER TABLE session_summaries RENAME COLUMN next_turn TO next_statement;
   ALTER TABLE session_summaries RENAME COLUMN next_turn_node_id TO next_statement_node_id;
+  ALTER TABLE project_terms RENAME TO vocabulary_terms;
   DROP INDEX persisted_queue_items_settled;
   CREATE INDEX persisted_queue_items_ended
     ON persisted_queue_items (state, updated_at) WHERE state != 'pending';
@@ -1851,10 +1852,17 @@ export const vocabularyNamesMigration = `
 
   UPDATE workflow_new_goal_requests SET reason = 'run_end_uncertain'
   WHERE reason = 'run_outcome_uncertain';
-  -- The board's agents that verify one expected result, as the board names and finds them.
+  -- The board's agents that verify one expected result, as the board names and finds them. A name
+  -- the session already has gets the agent's id, which the board also reads (kanban/board-run.ts).
   UPDATE subagents SET name = 'expected-result-' || substr(name, length('outcome-') + 1)
+    || CASE WHEN EXISTS (SELECT 1 FROM subagents other
+      WHERE other.session_id = subagents.session_id
+        AND other.name = 'expected-result-' || substr(subagents.name, length('outcome-') + 1))
+      THEN '-' || id ELSE '' END
   WHERE name GLOB 'outcome-*-verify*' AND parent_run_id GLOB 'kanban:*';
-  UPDATE work_tasks SET agent_name = 'expected-result-' || substr(agent_name, length('outcome-') + 1)
+  UPDATE work_tasks SET agent_name = coalesce(
+    (SELECT name FROM subagents WHERE subagents.id = work_tasks.agent_id),
+    'expected-result-' || substr(agent_name, length('outcome-') + 1))
   WHERE agent_name GLOB 'outcome-*-verify*' AND parent_run_id GLOB 'kanban:*';
   -- What a board already told its planner, so an unchanged board stays quiet.
   UPDATE kanban_goals SET planner_situation = replace(replace(replace(replace(planner_situation,
@@ -1867,8 +1875,13 @@ export const vocabularyNamesMigration = `
   UPDATE chat_metadata
   SET value = replace(value, '"summarizedTurns":', '"summarizedStatements":')
   WHERE namespace = 'memory-agent/manual-compaction';
+  -- Every Goal execution that succeeded said it was completed, which its success already says.
+  UPDATE owner_workflow_executions SET result_json = json_remove(result_json, '$.exit.value.outcome')
+  WHERE workflow_name = 'GoalExecution' AND result_json -> '$.exit.value.outcome' IS NOT NULL;
+  UPDATE owner_workflow_deferreds SET exit_json = json_remove(exit_json, '$.value.outcome')
+  WHERE workflow_name = 'GoalExecution' AND exit_json -> '$.value.outcome' IS NOT NULL;
 
-  -- A decision a board waits for goes on waiting: its workflow, answer and activity keep their rows.
+  -- A decision request keeps its rows, so one a board waits for goes on waiting.
   UPDATE owner_workflow_executions
   SET payload_json = json_set(payload_json, '$.key', 'spec_verification_rejected:'
     || substr(payload_json ->> '$.key', length('spec_check_rejected:') + 1))

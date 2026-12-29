@@ -83,7 +83,7 @@ export type VocabularyTerm = typeof VocabularyTerm.Type;
 
 /**
  * A word of the project as a run reads it: a wiki vocabulary term, a term a conversation saved
- * (`project_terms`, which has no codeTerm), or one both keep.
+ * (`vocabulary_terms`, which has no codeTerm), or one both keep.
  */
 export const ProjectVocabularyEntry = Schema.Struct({
   term: Schema.String,

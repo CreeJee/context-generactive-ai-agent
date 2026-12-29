@@ -320,7 +320,7 @@ const make = Effect.gen(function* () {
       (error) =>
         Effect.fail(
           ToolFailed.make({
-            code: "project_terms_store_failed",
+            code: "vocabulary_store_failed",
             tag: error._tag,
             detail: "The term list could not be saved; try again or tell the user.",
           }),

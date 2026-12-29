@@ -54,8 +54,20 @@ const step = {
   acceptanceCriteria: [],
   ruleRefs: [],
 };
-const sent = { id: "m", role: "user", parts: [{ type: "text", content: "Board" }] };
-const note = { type: "BoardAttention" };
+const executionSuccess = { type: "GoalExecutionSuccess", executionId: "done", runId: "r" };
+const sent = (text: string) => ({ id: "m", role: "user", content: text });
+const sentBefore = {
+  ...sent(
+    "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nOutcomes open\n</orchestrator>",
+  ),
+  orchestrator: { type: "BoardAttention" },
+};
+const callTo = (name: string) => ({
+  id: "c",
+  role: "assistant",
+  content: "",
+  toolCalls: [{ id: "t", type: "function", function: { name, arguments: "{}" } }],
+});
 
 /** Rows as 0.11.4 stored them. Words in what people and models wrote are not names. */
 const seed = `
@@ -76,8 +88,18 @@ const seed = `
       key: "spec_check_rejected:1",
     })}', 'suspended'),
     ('unreadable', 'HumanDecisionExecution', '${json({ sessionId: "s" })}', 'interrupted');
+  INSERT INTO owner_workflow_executions
+    (execution_id, workflow_name, payload_json, status, result_json)
+  VALUES ('done', 'GoalExecution', '{}', 'completed', '${json({
+    _tag: "Complete",
+    exit: { _tag: "Success", value: { ...executionSuccess, outcome: "completed" } },
+  })}');
   INSERT INTO owner_workflow_deferreds VALUES ('waiting', 'HumanDecision/Answer',
-    'HumanDecisionExecution', '${success({ type: "SpecCheckRejected", choice: "revise" })}');
+    'HumanDecisionExecution', '${success({ type: "SpecCheckRejected", choice: "revise" })}'),
+    ('done', 'GoalExecution/Completion', 'GoalExecution', '${success({
+      ...executionSuccess,
+      outcome: "completed",
+    })}');
   INSERT INTO owner_workflow_activities VALUES ('waiting', 'HumanDecision/ApplyAnswer', 0, 'true');
   INSERT INTO human_decision_facts VALUES ('waiting', 1, '${json({
     type: "SpecCheckRejected",
@@ -92,21 +114,28 @@ const seed = `
   VALUES ('g', '/tmp/p', 'worktree', 1, 'active', 0, 0, 'outcomes_open|outcome:O1');
   INSERT INTO kanban_card_attempts (goal_instance_id, card_id, attempt_no, goal_version,
     plan_version, outcome_json, created_at, updated_at)
-  VALUES ('g', 'S1', 1, 1, 1, '${json({ type: "Superseded" })}', 0, 0);
+  VALUES ('g', 'S1', 1, 1, 1, '${json({ type: "Stopped", cardStatus: "human_decision" })}', 0, 0);
   INSERT INTO queued_messages (id, session_id, seq, text, state, delivered_via, created_at, updated_at)
   VALUES ('q', 's', 1, 'next_turn', 'delivered', 'next_turn', 0, 0);
   INSERT INTO wiki_base_entries VALUES ('p', 'glossary_term', 'glossary_term', '{}', 1);
   INSERT INTO subagents (id, session_id, name, status, parent_run_id, last_task, created_at,
     updated_at)
-  VALUES ('board', 's', 'outcome-O1-verify-1', 'completed', 'kanban:g', '', 0, 0),
-    ('user', 's', 'outcome-O2-verify-1', 'completed', 'run', '', 0, 0);
+  VALUES ('board', 's', 'outcome-O1-verify', 'completed', 'kanban:g', '', 0, 0),
+    ('board-taken', 's', 'outcome-O2-verify', 'completed', 'kanban:g', '', 0, 0),
+    ('user', 's', 'outcome-O3-verify', 'completed', 'run', '', 0, 0),
+    ('user-taking', 's', 'expected-result-O2-verify', 'completed', 'run', '', 0, 0);
+  INSERT INTO work_tasks (id, project_id, parent_run_id, parent_tool_call_id, agent_id, agent_name,
+    status, title, request, created_at, updated_at)
+  VALUES ('task', 'p', 'kanban:g', '', 'board-taken', 'outcome-O2-verify', 'completed', '', '', 0, 0);
   INSERT INTO chat_threads (thread_id, updated_at) VALUES ('s', 0);
-  INSERT INTO chat_thread_messages VALUES ('s', 0, '${json({ ...sent, orchestrator: note })}');
+  INSERT INTO chat_thread_messages VALUES
+    ('s', 0, '${json(callTo("save_project_terms"))}'),
+    ('s', 1, '${json(sentBefore).replaceAll("'", "''")}');
   INSERT INTO chat_metadata VALUES ('${modelHandoffNamespace}', 's', '${json({
     type: "handoff",
     target: "t",
-    through: 1,
-    anchor: fingerprint({ ...sent, orchestrator: note }),
+    through: 2,
+    anchor: fingerprint(sentBefore),
   })}');
 `;
 
@@ -161,12 +190,32 @@ describe("what 0.11.4 stored", () => {
               payload,
             }),
           ).toMatchObject({ executionId: requestId, status: "suspended" });
-          expect(yield* sqlAll("SELECT * FROM owner_workflow_deferreds")).toEqual([
+          expect(
+            yield* sqlAll("SELECT * FROM owner_workflow_deferreds ORDER BY deferred_name"),
+          ).toEqual([
             {
               execution_id: requestId,
               deferred_name: "DeveloperDecision/Answer",
               workflow_name: developerDecisionWorkflow,
               exit_json: success({ type: "SpecVerificationRejected", choice: "revise" }),
+            },
+            {
+              execution_id: "done",
+              deferred_name: "GoalExecution/Completion",
+              workflow_name: "GoalExecution",
+              exit_json: success(executionSuccess),
+            },
+          ]);
+          expect(
+            yield* sqlAll(
+              "SELECT result_json FROM owner_workflow_executions WHERE execution_id = 'done'",
+            ),
+          ).toEqual([
+            {
+              result_json: json({
+                _tag: "Complete",
+                exit: { _tag: "Success", value: executionSuccess },
+              }),
             },
           ]);
           expect(
@@ -197,7 +246,7 @@ describe("what 0.11.4 stored", () => {
             { planner_situation: "expected_results_open|expected_result:O1" },
           ]);
           expect(yield* sqlAll("SELECT result_json FROM kanban_card_attempts")).toEqual([
-            { result_json: json({ type: "Superseded" }) },
+            { result_json: json({ type: "Stopped", cardStatus: "developer_decision" }) },
           ]);
           expect(yield* sqlAll("SELECT text, delivered_via FROM queued_messages")).toEqual([
             { text: "next_turn", delivered_via: "next_run" },
@@ -206,12 +255,23 @@ describe("what 0.11.4 stored", () => {
             { kind: "vocabulary_term", entry_key: "glossary_term" },
           ]);
           expect(yield* sqlAll("SELECT id, name FROM subagents ORDER BY id")).toEqual([
-            { id: "board", name: "expected-result-O1-verify-1" },
-            { id: "user", name: "outcome-O2-verify-1" },
+            { id: "board", name: "expected-result-O1-verify" },
+            { id: "board-taken", name: "expected-result-O2-verify-board-taken" },
+            { id: "user", name: "outcome-O3-verify" },
+            { id: "user-taking", name: "expected-result-O2-verify" },
+          ]);
+          expect(yield* sqlAll("SELECT agent_name FROM work_tasks")).toEqual([
+            { agent_name: "expected-result-O2-verify-board-taken" },
           ]);
 
-          const message = { ...sent, appNote: note };
-          expect(yield* sqlAll("SELECT message FROM chat_thread_messages")).toEqual([
+          const message = {
+            ...sent(
+              "<app_message>\nThe app sent this message, not the user.\n\nOutcomes open\n</app_message>",
+            ),
+            appNote: { type: "BoardAttention" },
+          };
+          expect(yield* sqlAll("SELECT message FROM chat_thread_messages ORDER BY rowid")).toEqual([
+            { message: json(callTo("save_vocabulary")) },
             { message: json(message) },
           ]);
           expect(yield* sqlAll("SELECT value ->> '$.anchor' AS anchor FROM chat_metadata")).toEqual(

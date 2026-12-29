@@ -872,7 +872,7 @@ const make = Effect.gen(function* () {
       checkout,
     });
 
-  /** Records one expected result verdict, or that the expected result's check ended without one. */
+  /** Records one expected result's verdict, or that its verification ended without one. */
   const recordExpectedResultVerdict = Effect.fnUntraced(function* (
     goal: KanbanGoal,
     steps: readonly PlanStep[],

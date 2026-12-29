@@ -78,7 +78,7 @@ const make = Effect.gen(function* () {
       terms: Schema.fromJsonString(Schema.Array(Schema.String)),
     }),
     execute: ({ projectId, terms }) => sql`
-      DELETE FROM project_terms
+      DELETE FROM vocabulary_terms
       WHERE project_id = ${projectId} AND term IN (SELECT value FROM json_each(${terms}))`,
   });
   const isoNow = Effect.map(Clock.currentTimeMillis, (millis) =>
@@ -105,7 +105,7 @@ const make = Effect.gen(function* () {
       yield* Effect.forEach(
         terms,
         ({ term, meaning, forbiddenSynonyms, source, reference }) => sql`
-          INSERT INTO project_terms (project_id, term, meaning, forbidden_synonyms, source, reference, saved_at)
+          INSERT INTO vocabulary_terms (project_id, term, meaning, forbidden_synonyms, source, reference, saved_at)
           VALUES (${projectId}, ${term}, ${meaning}, ${JSON.stringify(forbiddenSynonyms)},
             ${source}, ${reference}, ${savedAt})
           ON CONFLICT(project_id, term) DO UPDATE
