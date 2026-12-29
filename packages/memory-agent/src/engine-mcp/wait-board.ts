@@ -50,7 +50,7 @@ export interface WaitSnapshot {
   }>;
   readonly decisions: ReadonlyArray<{ readonly request: string }>;
   readonly approvals: ReadonlyArray<{ readonly id: string }>;
-  /** The Goal's Overlay status (null without one) and how many page, rule and ADR entries it has. */
+  /** The Goal's Overlay status (null without one) and how many entries its spec has. */
   readonly overlay: { readonly status: string | null; readonly specEntries: number };
 }
 

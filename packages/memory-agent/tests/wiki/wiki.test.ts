@@ -182,13 +182,18 @@ describe("Wiki", () => {
     }).pipe(withWiki),
   );
 
-  it.effect("refuses an empty or vocabulary-only spec", () =>
-    Effect.gen(function* () {
-      const wiki = yield* seedBase;
-      yield* wiki.putVocabularyTerm("project", "goal", term("환불", "Refund"));
-      const empty = yield* Effect.flip(wiki.approveOverlay("project", "goal"));
-      expect(empty._tag).toBe("OverlayEmpty");
-    }).pipe(withWiki),
+  it.effect(
+    "refuses a spec that changes only the vocabulary, and takes one that only deletes",
+    () =>
+      Effect.gen(function* () {
+        const wiki = yield* seedBase;
+        yield* wiki.putVocabularyTerm("project", "goal", term("환불", "Refund"));
+        yield* wiki.deleteDomainPage("project", "goal", "never-written");
+        const empty = yield* Effect.flip(wiki.approveOverlay("project", "goal"));
+        expect(empty._tag).toBe("OverlayEmpty");
+        yield* wiki.deleteDomainPage("project", "goal", "order");
+        expect((yield* wiki.approveOverlay("project", "goal")).status).toBe("approved");
+      }).pipe(withWiki),
   );
 
   it.effect("refuses code paths in domain pages and rules but not in ADRs or the vocabulary", () =>

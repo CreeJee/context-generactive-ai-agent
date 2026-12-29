@@ -290,7 +290,7 @@ export class OverlayLocked extends Schema.TaggedError<
   goalInstanceId: Schema.String,
 }) {}
 
-/** The Goal's Overlay has no entries, so its spec cannot be approved. */
+/** The Goal's Overlay changes nothing but the vocabulary, so it has no spec to approve. */
 export class OverlayEmpty extends Schema.TaggedError<
   OverlayEmpty,
   { readonly brand: unique symbol }

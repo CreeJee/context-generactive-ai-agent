@@ -1020,7 +1020,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     return yield* answered((yield* boardSnapshot(conversation, view)).answer);
   });
 
-  /** The Goal's Overlay status, and how many page, rule and ADR entries it holds (none: null, 0). */
+  /** The Goal's Overlay status, and how many entries its spec has (without an Overlay: null, 0). */
   const overlayOf = Effect.fn("EngineMcp.overlayOf")(function* (
     projectId: string | null,
     goalInstanceId: string | null,
@@ -1028,18 +1028,9 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     if (projectId === null || goalInstanceId === null) return { status: null, specEntries: 0 };
     const wiki = yield* Wiki;
     const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
-    const sql = yield* SqlClient.SqlClient;
-    const counted = yield* SqlSchema.findOne({
-      Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
-      Result: Schema.Struct({ entries: Schema.Finite }),
-      execute: (request) => sql`
-        SELECT COUNT(*) AS entries FROM wiki_overlay_entries
-        WHERE project_id = ${request.projectId} AND goal_instance_id = ${request.goalInstanceId}
-          AND entry IS NOT NULL AND kind <> 'glossary_term'`,
-    })({ projectId, goalInstanceId });
     return {
       status: Option.getOrNull(Option.map(overlay, (found) => found.status)),
-      specEntries: counted.entries,
+      specEntries: yield* wiki.countSpecEntries(projectId, goalInstanceId),
     };
   }, Effect.orDie);
 

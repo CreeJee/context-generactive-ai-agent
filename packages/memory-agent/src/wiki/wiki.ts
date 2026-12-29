@@ -809,15 +809,30 @@ const make = Effect.gen(function* () {
       ORDER BY kind, entry_key`,
   });
 
-  /** How many pages, rules, articles and ADRs the Overlay sets: its spec, vocabulary aside. */
-  const countSpecEntries = SqlSchema.findOne({
+  const specEntryCount = SqlSchema.findOne({
     Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
     Result: Schema.Struct({ specEntries: Schema.Int }),
     execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT count(*) AS "specEntries" FROM wiki_overlay_entries
-      WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
-        AND entry IS NOT NULL AND kind <> 'glossary_term'`,
+      SELECT count(*) AS "specEntries" FROM wiki_overlay_entries overlay_entry
+      LEFT JOIN wiki_base_entries base
+        ON base.project_id = overlay_entry.project_id AND base.kind = overlay_entry.kind
+          AND base.entry_key = overlay_entry.entry_key
+      WHERE overlay_entry.project_id = ${projectId}
+        AND overlay_entry.goal_instance_id = ${goalInstanceId}
+        AND overlay_entry.kind <> 'glossary_term'
+        AND coalesce(overlay_entry.entry, base.entry) IS NOT NULL`,
   });
+
+  /**
+   * How many pages, rules, articles and ADRs the Overlay sets or deletes from Base: its spec,
+   * vocabulary aside. Deleting what Base does not have is no part of it.
+   */
+  const countSpecEntries = (projectId: string, goalInstanceId: string) =>
+    specEntryCount({ projectId, goalInstanceId }).pipe(
+      Effect.map(({ specEntries }) => specEntries),
+      // A count always gives one row.
+      Effect.catchTag("NoSuchElementError", Effect.die),
+    );
 
   /** The first domain- or knowledge-layer purity violation among the Overlay's own entries. */
   const overlayImpurity = Effect.fn("Wiki.overlayImpurity")(function* (
@@ -870,9 +885,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Locks the Goal's spec: a draft Overlay with at least one page, rule or ADR and no domain-layer
-   * purity violation becomes approved; an approved one is given as is. Fails with
-   * `OverlayNotFound` for a Goal that never wrote to the wiki.
+   * Locks the Goal's spec: a draft Overlay that sets or deletes at least one page, rule, article or
+   * ADR and has no domain-layer purity violation becomes approved; an approved one is given as is.
+   * Fails with `OverlayNotFound` for a Goal that never wrote to the wiki.
    */
   const approveOverlay = Effect.fn("Wiki.approveOverlay")(function* (
     projectId: string,
@@ -885,11 +900,8 @@ const make = Effect.gen(function* () {
       Match.when("approved", () => Effect.succeed(overlay)),
       Match.when("draft", () =>
         Effect.gen(function* () {
-          const { specEntries } = yield* countSpecEntries({ projectId, goalInstanceId }).pipe(
-            // A count always gives one row.
-            Effect.catchTag("NoSuchElementError", Effect.die),
-          );
-          if (specEntries === 0) return yield* OverlayEmpty.make({ goalInstanceId });
+          if ((yield* countSpecEntries(projectId, goalInstanceId)) === 0)
+            return yield* OverlayEmpty.make({ goalInstanceId });
           const impurity = yield* overlayImpurity(projectId, goalInstanceId);
           if (Option.isSome(impurity)) return yield* impurity.value;
           yield* sql`
@@ -1110,6 +1122,7 @@ const make = Effect.gen(function* () {
     deleteKnowledgeArticle,
     deleteAdr,
     deleteVocabularyTerm,
+    countSpecEntries,
     approveOverlay,
     reopenOverlay,
     readBaseRevision: baseRevisionOf,
