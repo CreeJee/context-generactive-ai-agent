@@ -1,7 +1,7 @@
 /**
  * The blind interface review of a Goal branch, run in the Goal's `.goal` checkout before the Goal
  * verifier: the reviewer sees only the changed files' declarations, never their code, the card's
- * words or anyone's excuses. Forbidden vocabulary exports reject with no model call; a wiki with
+ * words or anyone's excuses. An added export with a forbidden name rejects with no model call; a wiki with
  * nothing in it or a change with no exports passes with none. Otherwise one tool-less,
  * history-less model call judges the declarations against the vocabulary, the domain rules and the
  * accepted ADRs.
@@ -98,7 +98,7 @@ const interfaceReviewPrompt = (
   return [
     `# Declarations\n${signatureOf(files)}`,
     `# Vocabulary (codeTerm -> domainTerm: meaning)\n${mapping.join("\n") || "(none)"}`,
-    `# Exports with no vocabulary term\n${unmapped.map(({ path, symbol }) => `- ${path}: ${symbol}`).join("\n") || "(none)"}`,
+    `# Added exports with no vocabulary term\n${unmapped.map(({ path, symbol }) => `- ${path}: ${symbol}`).join("\n") || "(none)"}`,
     `# Domain pages and rules\n${pages.join("\n\n") || "(none)"}`,
     `# Accepted ADRs\n${adrs.join("\n\n") || "(none)"}`,
   ].join("\n\n");
@@ -115,10 +115,7 @@ export const reviewDeclarations = Effect.fn("InterfaceReviewer.reviewDeclaration
 ) {
   const exporting = input.files.filter((file) => file.exports.length > 0);
   const check = checkVocabularyExports({
-    files: exporting.map((file) => ({
-      path: file.path,
-      exports: file.exports.map((name) => ({ name, kind: "value" as const })),
-    })),
+    files: exporting.map(({ path, addedExports }) => ({ path, exports: addedExports })),
     vocabularyTerms: input.view.vocabularyTerms.map(({ value }) => value),
   });
   const wikiEmpty =

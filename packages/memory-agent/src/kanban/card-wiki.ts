@@ -1,5 +1,5 @@
-import { Array as Arr, Effect, FileSystem, HashMap, HashSet, Path } from "effect";
-import { codeModuleOf } from "../resolver/code-graph.ts";
+import { Array as Arr, Effect, FileSystem, HashSet, Path } from "effect";
+import { exportedNames, exportedNamesBefore } from "../resolver/code-graph.ts";
 import type { ForbiddenExport } from "../resolver/contracts.ts";
 import { checkVocabularyExports } from "../resolver/vocabulary-exports.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
@@ -64,11 +64,11 @@ export const questionContextText = (questions: ReadonlyArray<DomainQuestion>): s
 
 const codeFile = /\.tsx?$/;
 const testFile = /(^|\/)(__tests__|tests)\/|\.(test|spec)\.tsx?$/;
-const noResolution = { files: HashSet.empty<string>(), packages: HashMap.empty<string, string>() };
 
 /**
- * The exports of the non-test .ts/.tsx files changed at `root` against the Goal commit it holds (tracked
- * changes and new untracked files) that use a vocabulary entry's forbidden synonym. Reads only.
+ * The names the change at `root` newly exports from non-test .ts/.tsx files, against the Goal commit
+ * it holds (tracked changes and new untracked files), that use a vocabulary entry's forbidden synonym.
+ * A name the changed files already exported is not the card's to answer for. Reads only.
  */
 export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(function* (
   root: string,
@@ -96,14 +96,15 @@ export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(functio
   const candidates = Arr.dedupe([...changed, ...added]).filter(
     (file) => codeFile.test(file) && !testFile.test(file),
   );
+  const before = yield* exportedNamesBefore(root, goalBranchName(goalInstanceId));
   const files = yield* Effect.forEach(
     candidates,
     (file) =>
       Effect.gen(function* () {
         const full = path.join(root, file);
         if (!(yield* fs.exists(full))) return [];
-        const module = yield* codeModuleOf(file, yield* fs.readFileString(full), noResolution);
-        return [{ path: file, exports: module.exports }];
+        const names = yield* exportedNames(file, yield* fs.readFileString(full));
+        return [{ path: file, exports: names.filter((name) => !HashSet.has(before, name)) }];
       }),
     { concurrency: 1 },
   );

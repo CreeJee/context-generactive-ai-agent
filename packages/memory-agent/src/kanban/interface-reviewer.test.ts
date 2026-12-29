@@ -37,10 +37,11 @@ const view: WikiView = {
   ],
 };
 const emptyView: WikiView = { ...view, domainPages: [], vocabularyTerms: [] };
-const file = (exports: ReadonlyArray<string>) => ({
+const file = (exports: ReadonlyArray<string>, addedExports = exports) => ({
   path: "src/vocabulary.ts",
   declaration: `export declare const ${exports[0] ?? "x"}: () => number;`,
   exports,
+  addedExports,
 });
 
 const run = (
@@ -72,6 +73,14 @@ describe("InterfaceReviewer", () => {
     expect(failure?._tag === "Rejected" ? failure.specVerification?.verification : undefined).toBe(
       "interface",
     );
+  });
+
+  it("asks the model about a file whose forbidden name was there before the change", () => {
+    const { result, calls } = run(reply('{"passed":true,"summary":"ok","issues":[]}'), [
+      file(["loadDictionary", "loadVocabulary"], ["loadVocabulary"]),
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(result).toEqual({ _tag: "Passed" });
   });
 
   it("passes an empty wiki or a change without exports without a model call", () => {

@@ -160,10 +160,9 @@ const lineCount = (source: string) =>
 
 /**
  * One file's module from its path and source, with its imports resolved against `resolution`.
- * The card verifier parses changed files with it. A file that does not fully parse gives what the
- * parser could read.
+ * A file that does not fully parse gives what the parser could read.
  */
-export const codeModuleOf = Effect.fn("CodeGraph.codeModuleOf")(function* (
+const codeModuleOf = Effect.fn("CodeGraph.codeModuleOf")(function* (
   file: string,
   source: string,
   resolution: ModuleResolution,
@@ -197,6 +196,54 @@ const git = (projectRoot: string, args: ReadonlyArray<string>) =>
     args: ["-C", projectRoot, ...args],
     maxBuffer: 256 * 1024 * 1024,
   }).pipe(Effect.map(({ stdout }) => stdout));
+
+const noResolution: ModuleResolution = { files: HashSet.empty(), packages: HashMap.empty() };
+
+/** The names a file exports, from its path and source. */
+export const exportedNames = Effect.fn("CodeGraph.exportedNames")(function* (
+  file: string,
+  source: string,
+) {
+  const { exports } = yield* codeModuleOf(file, source, noResolution);
+  return exports.map(({ name }) => name);
+});
+
+/**
+ * What the code files changed in the checkout at `root` exported before they changed, read at the
+ * commit the checkout left `branch` at. A name in here is not the change's own, even when the
+ * change moved it to another file.
+ */
+export const exportedNamesBefore = Effect.fn("CodeGraph.exportedNamesBefore")(function* (
+  root: string,
+  branch: string,
+) {
+  const commit = yield* git(root, ["merge-base", "HEAD", `refs/heads/${branch}`]).pipe(
+    Effect.mapBoth({
+      onSuccess: (out) => out.trim(),
+      onFailure: () => CodeGraphReadFailed.make({ step: "head" }),
+    }),
+  );
+  // Every changed file the commit has: all but the added ones.
+  const listed = yield* git(root, [
+    "diff",
+    "--name-only",
+    "-z",
+    "--relative",
+    "--no-renames",
+    "--diff-filter=a",
+    commit,
+  ]).pipe(Effect.mapError(() => CodeGraphReadFailed.make({ step: "list" })));
+  const names = yield* Effect.forEach(
+    nulSeparated(listed).filter((file) => isCodeFile(file, { excludeTests: false })),
+    (file) =>
+      git(root, ["show", `${commit}:./${file}`]).pipe(
+        Effect.mapError(() => CodeGraphReadFailed.make({ step: "show" })),
+        Effect.flatMap((source) => exportedNames(file, source)),
+      ),
+    { concurrency: 16 },
+  );
+  return HashSet.fromIterable(names.flat());
+});
 
 /** The commit to read: the Goal HEAD when the Goal branch exists, else the project's HEAD. */
 const codeGraphCommit = Effect.fn("CodeGraph.commit")(function* (

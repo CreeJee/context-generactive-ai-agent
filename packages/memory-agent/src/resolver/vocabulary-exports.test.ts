@@ -18,12 +18,7 @@ describe("checkVocabularyExports", () => {
       files: [
         {
           path: "src/a.ts",
-          exports: [
-            { name: "loadTermList", kind: "value" },
-            { name: "user_dictionary_store", kind: "value" },
-            { name: "VOCABULARYEntry", kind: "type" },
-            { name: "termsListing", kind: "value" },
-          ],
+          exports: ["loadTermList", "user_dictionary_store", "VOCABULARYEntry", "termsListing"],
         },
       ],
     });

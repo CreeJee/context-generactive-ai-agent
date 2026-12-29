@@ -166,6 +166,19 @@ layer(NodeServices.layer)((it) => {
     }),
   );
 
+  it.effect("asks only for the names the card adds, also when it moves an old one", () =>
+    Effect.gen(function* () {
+      const root = yield* worktree({
+        "base.ts": "export const purchaseNew = 2;\n",
+        "src/moved.ts": "export const purchaseOld = 1;\n",
+      });
+      const forbidden = yield* forbiddenExportsAt(root, "g1", [entry]);
+      expect(forbidden.map(({ path, symbol }) => [path, symbol])).toEqual([
+        ["base.ts", "purchaseNew"],
+      ]);
+    }),
+  );
+
   it.effect("passes test files and unmapped exports", () =>
     Effect.gen(function* () {
       const root = yield* worktree({

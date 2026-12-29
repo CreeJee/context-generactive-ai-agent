@@ -74,6 +74,24 @@ layer(NodeServices.layer)("declarations", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("tells a changed file's added exports from the ones it had", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fixture;
+      yield* fs.writeFileString(
+        path.join(root, "base.ts"),
+        "export const base = 2;\nexport const added = 1;\n",
+      );
+      yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "again");
+      const results = yield* extractDeclarations(root, "main");
+      expect(results.find(({ path }) => path === "base.ts")).toMatchObject({
+        exports: ["base", "added"],
+        addedExports: ["added"],
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("falls back to oxc without leaking bodies or initializers", () =>
     Effect.gen(function* () {
       const root = yield* fixture;

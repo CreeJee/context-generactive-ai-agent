@@ -11,7 +11,7 @@ import { CodeParserUnavailable } from "../code/written-strings.ts";
 import { requireRuntime } from "../runtime/resources.ts";
 import { nulSeparated, runProcess } from "../runtime/run-process.ts";
 import { path, posix } from "../runtime/synchronous-path.ts";
-import { codeModuleOf } from "./code-graph.ts";
+import { exportedNames, exportedNamesBefore } from "./code-graph.ts";
 
 /** One changed file's declaration text and the names it exports. */
 export interface FileDeclaration {
@@ -19,6 +19,8 @@ export interface FileDeclaration {
   readonly path: string;
   readonly declaration: string;
   readonly exports: ReadonlyArray<string>;
+  /** The exports no changed file had before the change. */
+  readonly addedExports: ReadonlyArray<string>;
 }
 
 /** git could not list the files the checkout changed against the target branch. */
@@ -252,8 +254,6 @@ const fallbackDeclaration = Effect.fn("Declarations.fallback")(function* (
     .join("\n\n");
 });
 
-const noResolution = { files: HashSet.empty<string>(), packages: HashMap.empty<string, string>() };
-
 /**
  * Declarations of the source files `HEAD` of the checkout at `toolRoot` added or changed against
  * `refs/heads/<targetBranch>`: tsc's `.d.ts` where the checkout has a tsconfig and its own tsc,
@@ -302,6 +302,7 @@ export const extractDeclarations = Effect.fn("Declarations.extract")(function* (
     { concurrency: 1 },
   );
   const byFile = HashMap.fromIterable(emitted.flat());
+  const before = yield* exportedNamesBefore(toolRoot, targetBranch);
   return yield* Effect.forEach(
     files,
     (file) =>
@@ -311,11 +312,12 @@ export const extractDeclarations = Effect.fn("Declarations.extract")(function* (
           onSome: Effect.succeed,
           onNone: () => fallbackDeclaration(file, source),
         });
-        const module = yield* codeModuleOf(file, source, noResolution);
+        const exports = yield* exportedNames(file, source);
         return {
           path: file,
           declaration,
-          exports: module.exports.map(({ name }) => name),
+          exports,
+          addedExports: exports.filter((name) => !HashSet.has(before, name)),
         } satisfies FileDeclaration;
       }),
     { concurrency: 1 },

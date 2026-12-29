@@ -1,7 +1,6 @@
 import type { VocabularyTerm } from "../wiki/contracts.ts";
 import type {
   CanonicalExport,
-  ExportSymbol,
   ForbiddenExport,
   VocabularyExportCheck,
   UnmappedExport,
@@ -28,15 +27,15 @@ const containsRun = (haystack: ReadonlyArray<string>, needle: ReadonlyArray<stri
 export const checkVocabularyExports = (input: {
   readonly files: ReadonlyArray<{
     readonly path: string;
-    readonly exports: ReadonlyArray<ExportSymbol>;
+    readonly exports: ReadonlyArray<string>;
   }>;
   readonly vocabularyTerms: ReadonlyArray<VocabularyTerm>;
 }): VocabularyExportCheck => {
   const symbols = input.files.flatMap((file) =>
     file.exports.map((symbol) => ({
       path: file.path,
-      symbol: symbol.name,
-      tokens: identifierTokens(symbol.name),
+      symbol,
+      tokens: identifierTokens(symbol),
     })),
   );
   const forbidden: ReadonlyArray<ForbiddenExport> = symbols.flatMap(({ path, symbol, tokens }) =>
