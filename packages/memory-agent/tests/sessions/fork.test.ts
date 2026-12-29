@@ -9,7 +9,7 @@ import { RunStore } from "../../src/loop/store.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { forkCut, SessionForks } from "../../src/sessions/fork.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { sqlGet, sqlRun } from "../support/sql.ts";
+import { sqlGet } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 interface Conversation {
@@ -153,21 +153,6 @@ testAgent()("forking a conversation", (it) => {
         // The source still reads all of its own.
         expect(yield* userTexts(at.sessionId)).toEqual(["질문 1", "질문 2", "질문 3"]);
       }),
-  );
-
-  it.effect("lists, opens and forks a legacy agent conversation with its whole history", () =>
-    Effect.gen(function* () {
-      const { at, messages } = yield* threeExchanges;
-      yield* sqlRun("UPDATE sessions SET agent = 'codex' WHERE id = ?", at.sessionId);
-      const sessions = yield* Sessions;
-      const opened = yield* sessions.get(at.sessionId);
-      expect(opened).not.toHaveProperty("agent");
-      expect(yield* sessions.list(at.projectId)).toContainEqual(opened);
-      const forked = yield* (yield* SessionForks).fork(at.sessionId, {});
-      expect(yield* (yield* RunStore).thread(forked.id)).toEqual(messages);
-      expect(yield* userTexts(forked.id)).toEqual(["질문 1", "질문 2", "질문 3"]);
-      expect(yield* resultCalls(forked.id)).toEqual(["call-1", "call-2", "call-3"]);
-    }),
   );
 
   it.effect("a message the conversation does not have is refused", () =>

@@ -1686,6 +1686,33 @@ export const typeKeysMigration = `
   -- type instead of _tag; startup runs migrateTypeKeys with this step.
 `;
 
+export const externalAgentsDropMigration = `
+  -- The app no longer starts external ACP agents; a conversation held with one goes on with the
+  -- app's own model. That is the user's to start: what such a conversation left running, waiting
+  -- for an approval or waiting to run again ends here, so no start continues it by itself.
+  UPDATE chat_interrupts
+  SET status = 'cancelled', resolved_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+  WHERE status = 'pending' AND thread_id IN (SELECT id FROM sessions WHERE agent IS NOT NULL);
+  UPDATE chat_runs
+  SET status = 'failed', finished_at = CAST(unixepoch('subsec') * 1000 AS INTEGER),
+    error = 'The server stopped before this answer finished.', error_code = 'server_restarted'
+  WHERE status IN ('running', 'interrupted')
+    AND thread_id IN (SELECT id FROM sessions WHERE agent IS NOT NULL);
+  UPDATE owner_workflow_executions
+  SET status = 'interrupted', updated_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+  WHERE status IN ('running', 'suspended')
+    AND ((workflow_name = 'ProviderRetryWait'
+        AND payload_json ->> '$.sessionId' IN (SELECT id FROM sessions WHERE agent IS NOT NULL))
+      OR (workflow_name = 'RelayedApprovalExecution'
+        AND payload_json ->> '$.requester.type' = 'external_agent'));
+  DELETE FROM owner_workflow_clocks
+  WHERE status = 'scheduled'
+    AND execution_id IN (SELECT execution_id FROM owner_workflow_executions
+      WHERE status = 'interrupted');
+  ALTER TABLE sessions DROP COLUMN agent;
+  DROP TABLE agent_trust;
+`;
+
 /**
  * Ordered schema steps. `PRAGMA user_version` records how many have been applied.
  * Append new steps; never edit an applied one.
@@ -4049,6 +4076,7 @@ export const migrations: readonly string[] = [
   `,
   userEditOriginMigration,
   boardRunNodesMigration,
+  externalAgentsDropMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

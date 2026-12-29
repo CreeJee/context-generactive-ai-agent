@@ -19,11 +19,7 @@ import {
 } from "../workflow/owner-workflow-engine.ts";
 import { executionSubjects } from "../workflow/execution-subjects.ts";
 import { OwnerWorkflowStorage } from "../workflow/owner-workflow-storage.ts";
-import {
-  ApprovalRequester,
-  RelayedApprovalView,
-  StoredApprovalRequester,
-} from "./relayed-state.ts";
+import { ApprovalRequester, RelayedApprovalView } from "./relayed-state.ts";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 const RelayedApprovalPayload = Schema.Struct({
@@ -48,12 +44,7 @@ type RelayedApprovalOutcome = typeof RelayedApprovalOutcome.Type;
 
 const relayedApprovalWorkflow = "RelayedApprovalExecution";
 const RelayedApprovalExecution = Workflow.make(relayedApprovalWorkflow, {
-  // The workflow engine also resumes waits saved before external conversations were retired.
-  payload: Schema.Struct({
-    ...RelayedApprovalPayload.fields,
-    requester: StoredApprovalRequester,
-    askedBy: Schema.Literals(["review", "every_call", "agent"]),
-  }),
+  payload: RelayedApprovalPayload,
   success: RelayedApprovalOutcome,
   idempotencyKey: ({ sessionId, runId, approvalId }) =>
     `${sessionId}\u0000${runId}\u0000${approvalId}`,
@@ -64,7 +55,7 @@ const RelayedApprovalDecision = DurableDeferred.make("RelayedApproval/Decision",
   success: Schema.Boolean,
 });
 
-const approvalHandler = (payload: Pick<RelayedApprovalPayload, "timeoutMs">) =>
+const approvalHandler = (payload: RelayedApprovalPayload) =>
   DurableDeferred.raceAll({
     name: "RelayedApproval/DecisionOrTimeout",
     success: RelayedApprovalOutcome,

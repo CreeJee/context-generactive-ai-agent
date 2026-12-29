@@ -1,17 +1,21 @@
 import type { PermissionOption, RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import { msg } from "@lingui/core/runtime-macro";
-import { Effect, HashSet, Match, Ref, Semaphore } from "effect";
-import type { ApprovalRequester } from "../approvals/relayed-state.ts";
+import { Effect, HashSet, Match, Option, Ref, Semaphore } from "effect";
 import { i18n } from "../i18n.ts";
+import { ListedRequester } from "./app-api.ts";
 
 /** A call the editor is asked about. `reason` is why the permission review wants the user to decide. */
 export interface AskedCall {
   readonly toolCallId: string;
   readonly toolName: string;
   readonly argumentsJson: string;
-  readonly requester?: ApprovalRequester;
+  readonly requester?: ListedRequester;
   readonly reason?: string;
 }
+
+/** An external agent's call carries a title for its name, no engine tool a grant could cover. */
+const namesEngineTool = (call: AskedCall) =>
+  !Option.exists(Option.fromNullishOr(call.requester), ListedRequester.guards.external_agent);
 
 /**
  * Conversation-scoped tool permission decisions in the ACP bridge: remembers `allow_always`
@@ -62,9 +66,9 @@ const rejectOnceOption = (): PermissionOption => ({
   kind: "reject_once",
 });
 
-const permissionOptions = (): PermissionOption[] => [
+const permissionOptions = (call: AskedCall): PermissionOption[] => [
   allowOnceOption(),
-  allowForConversationOption(),
+  ...(namesEngineTool(call) ? [allowForConversationOption()] : []),
   rejectOnceOption(),
 ];
 
@@ -86,12 +90,13 @@ export const createConversationToolApprovals: Effect.Effect<ConversationToolAppr
     const allowedTools = yield* Ref.make(HashSet.empty<string>());
     const approvalPrompt = yield* Semaphore.make(1);
     return {
-      decide: ({ toolName }, promptEditor) =>
+      decide: (call, promptEditor) =>
         approvalPrompt.withPermits(1)(
           Effect.gen(function* () {
-            if (HashSet.has(yield* Ref.get(allowedTools), toolName)) return true;
-            const outcome = yield* promptEditor(permissionOptions());
-            return yield* applyPermissionOutcome(allowedTools, toolName, outcome);
+            if (namesEngineTool(call) && HashSet.has(yield* Ref.get(allowedTools), call.toolName))
+              return true;
+            const outcome = yield* promptEditor(permissionOptions(call));
+            return yield* applyPermissionOutcome(allowedTools, call.toolName, outcome);
           }),
         ),
       reset: Ref.set(allowedTools, HashSet.empty()),
