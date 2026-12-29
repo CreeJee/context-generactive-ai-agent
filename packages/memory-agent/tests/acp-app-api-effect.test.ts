@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AppRequestReason, createAppApi } from "../src/acp/app-api.ts";
 
-it.effect("keeps subagent approvals when a 0.11.4 engine also lists retired requests", () =>
+it.effect("lists what an external agent of a 0.11.4 engine asks beside a subagent's calls", () =>
   Effect.gen(function* () {
     const call = { toolName: "write_file", argumentsJson: "{}" };
     const api = createAppApi("http://localhost", () =>
@@ -18,7 +18,7 @@ it.effect("keeps subagent approvals when a 0.11.4 engine also lists retired requ
         ]),
       ),
     );
-    expect((yield* api.approvals("session")).map(({ id }) => id)).toEqual(["current"]);
+    expect((yield* api.approvals("session")).map(({ id }) => id)).toEqual(["old", "current"]);
   }),
 );
 
