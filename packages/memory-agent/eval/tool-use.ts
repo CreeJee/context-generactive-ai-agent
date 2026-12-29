@@ -27,7 +27,7 @@ import { McpServers } from "../src/mcp/servers.ts";
 import { Projects } from "../src/projects/projects.ts";
 import {
   ProjectVocabularyTerms,
-  type VocabularyTermEntry,
+  type SavedVocabularyTerm,
 } from "../src/projects/vocabulary-terms.ts";
 import { AuthConnectionState } from "../src/providers/contracts.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
@@ -79,7 +79,7 @@ interface Case {
    */
   readonly previousConversationMessages?: ReadonlyArray<string>;
   /** The project's saved terms as the conversation starts. */
-  readonly savedProjectVocabularyTerms?: ReadonlyArray<VocabularyTermEntry>;
+  readonly savedProjectVocabularyTerms?: ReadonlyArray<SavedVocabularyTerm>;
   /** Trusts the eval's MCP servers for the project: `tracker` and `code-index`. */
   readonly mcp?: boolean;
   readonly prompt: string;
@@ -175,7 +175,7 @@ const parseFixture = {
   ].join("\n"),
 };
 
-const savedTerm = (term: string, meaning: string): VocabularyTermEntry => ({
+const savedTerm = (term: string, meaning: string): SavedVocabularyTerm => ({
   term,
   meaning,
   source: "user",
@@ -183,7 +183,7 @@ const savedTerm = (term: string, meaning: string): VocabularyTermEntry => ({
 });
 
 /** A vocabulary as long as a busy project's, the words the cases need among the others. */
-const longVocabulary: ReadonlyArray<VocabularyTermEntry> = [
+const longVocabulary: ReadonlyArray<SavedVocabularyTerm> = [
   savedTerm(
     "heldCard",
     "A card that stopped because a person must answer a question before it can go on. Its status value is held. Not a card that waits for another card: that is a queuedCard.",

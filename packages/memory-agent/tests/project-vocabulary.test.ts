@@ -11,7 +11,7 @@ import { ProjectVocabularyTerms } from "../src/projects/vocabulary-terms.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
 import type { VocabularyTerm } from "../src/wiki/contracts.ts";
 import { Wiki } from "../src/wiki/wiki.ts";
-import { sqlExec } from "./support/sql.ts";
+import { sqlAll, sqlExec } from "./support/sql.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
 
 const scope: RunScope = {
@@ -44,6 +44,10 @@ const order: VocabularyTerm = {
   forbiddenSynonyms: ["purchase"],
   provenance: { source: "user", quote: "said so" },
 };
+
+/** The words the saved terms keep, without the wiki's. */
+const savedTermsOf = (projectId: string) =>
+  sqlAll("SELECT term FROM project_terms WHERE project_id = ?", projectId);
 
 /** What the vocabulary adds to a run's system prompts. */
 const vocabularyPromptFor = Effect.fnUntraced(function* (
@@ -83,7 +87,7 @@ testAgent()("project vocabulary", (it) => {
       const [added] = yield* vocabularyPromptFor(conversation, false);
       expect(added?.split("\n").slice(2)).toEqual([
         "- Card: One step of a Plan.",
-        "- 주문 (in code: order; never: buy, purchase): What the user corrected it to.",
+        "- 주문 (in English and in code: order; never: buy, purchase): What the user corrected it to.",
       ]);
       expect(added).not.toContain("save_vocabulary");
 
@@ -99,7 +103,7 @@ testAgent()("project vocabulary", (it) => {
         forbiddenSynonyms: [],
       });
       expect((yield* vocabularyPromptFor(conversation, false))[0]).toContain(
-        "- 배송 (in code: shipment): ",
+        "- 배송 (in English and in code: shipment): ",
       );
       const other = yield* (yield* Sessions).create(conversation.projectId);
       const outside = yield* vocabularyPromptFor({ ...conversation, sessionId: other.id }, false);
@@ -127,7 +131,7 @@ testAgent()("project vocabulary", (it) => {
       expect(yield* vocabulary.edit(projectId, Put.make({ ...named, replaces: "Card" }))).toEqual([
         named,
       ]);
-      expect(yield* terms.list(projectId)).toEqual([]);
+      expect(yield* savedTermsOf(projectId)).toEqual([]);
       expect(yield* wiki.listOverlays(projectId)).toMatchObject([
         { origin: "user_edit", status: "promoted", promotedRevision: 1, entryCount: 1 },
       ]);
@@ -138,7 +142,7 @@ testAgent()("project vocabulary", (it) => {
       expect(
         yield* vocabulary.edit(projectId, Put.make({ ...corrected, replaces: "카드" })),
       ).toEqual([corrected]);
-      expect(yield* terms.list(projectId)).toEqual([]);
+      expect(yield* savedTermsOf(projectId)).toEqual([]);
 
       const taken = yield* Effect.flip(
         vocabulary.edit(projectId, Put.make({ ...card, term: "CARD", codeTerm: null })),

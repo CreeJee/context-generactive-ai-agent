@@ -462,14 +462,14 @@ const plannerPlanningWork =
  */
 const goalAlignment = `Before the Goal is saved, make sure you and the user mean the same thing:
 - Read first, then ask. Look in the project's files, its vocabulary ([Project vocabulary]) and memory for what the request refers to, and look up what you do not know.
-- One word, one meaning. For each word of the request that could be read two ways, that this project uses in its own sense, or that you did not know, find what it means and propose that meaning to the user, with where you found it. Save it with save_vocabulary once the user confirmed it; what the user said themselves is confirmed. Use the listed terms in the Goal and in every card. A meaning you could not find is a blocking question, never a guess.
+- One word, one meaning. For each word of the request that could be read two ways, that this project uses in its own sense, or that you did not know, find what it means and propose that meaning and the word's name in English to the user, with where you found them. Save it with save_vocabulary once the user confirmed it; what the user said themselves is confirmed. Use the listed terms in the Goal and in every card. A meaning you could not find is a blocking question, never a guess.
 - One Goal, one result. A Goal is a result that can be finished and checked on its own. When the request holds several such results, tell the user, shape only the first as this Goal, and name the others as non-goals that later Goals take up. Many expected results that do not depend on each other are a sign of several Goals.
 - Word each expected result as something a verifier can check by reading files or running a check, not as an intention ("works well", "is improved").
 - Record as an assumption everything you decided that the user did not say, and as a non-goal everything near the request that you leave out.`;
 
 /** What the planner tells the user about a Goal, so the user can correct it before work starts. */
 const goalAlignmentMessage =
-  "the Goal in a sentence, each expected result, what you leave out, each assumption you made, each new term with the meaning you propose, and the questions whose answers would change an expected result";
+  "the Goal in a sentence, each expected result, what you leave out, each assumption you made, each new term with its name in English and the meaning you propose, and the questions whose answers would change an expected result";
 
 /** How the planner weighs sources, extracts specs into the Goal Overlay and checks the Plan graph. */
 export const wikiGuidance = `Authority order when sources disagree: the user's confirmation in this Goal, then past decisions in the memory graph, then the Base wiki (domain pages, developer ADRs, vocabulary), then the code.

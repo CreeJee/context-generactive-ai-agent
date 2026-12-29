@@ -293,7 +293,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               VocabularyEntryNotFound: vocabularyEntryNotFound,
               VocabularyEntryTaken: vocabularyEntryTaken,
               VocabularyEntryChanged: vocabularyEntryChanged,
-              // The one refusal of the saved terms: the list is at its limit.
+              // The one refusal of a change that has no error of its own: the list is at its limit.
               ToolFailed: () => Effect.fail({ error: "glossary_full" } as const),
             },
             storageFailure,

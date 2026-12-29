@@ -70,7 +70,7 @@ import { type LinkedSession, LinkedSessions, readableSessions } from "../memory/
 import { ProgressMemos } from "../memory/progress-memo.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { ProjectVocabulary } from "../projects/project-vocabulary.ts";
-import { ProjectVocabularyTerms, saveVocabularySpec } from "../projects/vocabulary-terms.ts";
+import { saveVocabularySpec } from "../projects/vocabulary-terms.ts";
 import { userAnswersEveryCall } from "../projects/contracts.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";
@@ -541,7 +541,6 @@ const make = Effect.gen(function* () {
   const delivery = yield* QueueDelivery;
   const orchestratorNotifications = yield* OrchestratorNotifications;
   const projectCommands = yield* ProjectCommands;
-  const vocabularyTerms = yield* ProjectVocabularyTerms;
   const projectVocabulary = yield* ProjectVocabulary;
   const contextEngines = yield* ContextEngines;
   const workflows = yield* Workflows;
@@ -1422,7 +1421,7 @@ const make = Effect.gen(function* () {
       // A note for the project's later runs; a listed command still runs through run_command.
       projectCommands.toolFor(projectId),
       // What a word means in this project, for its later runs and its cards.
-      vocabularyTerms.toolFor(projectId),
+      projectVocabulary.toolFor(projectId),
     ]);
     /** The standing rules of this run's agent and of its children. */
     const standingPrompts = [

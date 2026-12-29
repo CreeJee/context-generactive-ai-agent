@@ -4,7 +4,7 @@ import { KanbanTools } from "../src/kanban/tools.ts";
 import { recordCardVerdict, yieldCard } from "../src/kanban/subagent-card-agent.ts";
 import { ProgressMemos } from "../src/memory/progress-memo.ts";
 import { ProjectCommands } from "../src/projects/commands.ts";
-import { ProjectVocabularyTerms } from "../src/projects/vocabulary-terms.ts";
+import { ProjectVocabulary } from "../src/projects/project-vocabulary.ts";
 import { Subagents } from "../src/subagents/subagents.ts";
 import { ApprovedTools } from "../src/tools/approved.ts";
 import { CodeTools } from "../src/tools/code.ts";
@@ -55,7 +55,7 @@ testAgent()("builtin tool effects", (it) => {
         const kanban = (yield* KanbanTools).toolsFor(session.id, binding.runId);
         const memos = (yield* ProgressMemos).toolFor(binding);
         const commands = (yield* ProjectCommands).toolFor(project.id);
-        const terms = (yield* ProjectVocabularyTerms).toolFor(project.id);
+        const terms = (yield* ProjectVocabulary).toolFor(project.id);
         const children = yield* (yield* Subagents).toolsFor({
           project,
           sessionId: session.id,

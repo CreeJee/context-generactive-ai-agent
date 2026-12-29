@@ -87,11 +87,8 @@ import {
   ProjectPermissionMode,
 } from "../projects/contracts.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
-import {
-  ProjectVocabularyTerms,
-  SaveVocabularyInput,
-  saveVocabularySpec,
-} from "../projects/vocabulary-terms.ts";
+import { ProjectVocabulary } from "../projects/project-vocabulary.ts";
+import { SaveVocabularyInput, saveVocabularySpec } from "../projects/vocabulary-terms.ts";
 import { preReleaseBriefing } from "../questions/briefing.ts";
 import { sessionProjectFinder } from "../sessions/session-project.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
@@ -109,8 +106,8 @@ import { waitForBoard } from "./wait-board.ts";
 /** The services the memory tools read with: the search, and what reading and tracing a node use. */
 type MemoryReads = MemorySearch | Nodes | Graph | Interpretations;
 
-/** What the wiki tools read with: the wiki, and the store that names a conversation's Goal. */
-type WikiReads = Wiki | ProjectVocabularyTerms | SqlClient.SqlClient;
+/** What the wiki tools use: the wiki, the vocabulary, and the store that names a conversation's Goal. */
+type WikiUses = Wiki | ProjectVocabulary | SqlClient.SqlClient;
 
 /** What the question, briefing and Overlay tools use besides the wiki's. */
 type FactoryUses = GoalQuestions | KanbanBoardActions | KanbanOrchestrator | AppEvents;
@@ -119,7 +116,7 @@ type ToolAnswer = Effect.Effect<
   CallToolResult,
   AppRequestFailed,
   | MemoryReads
-  | WikiReads
+  | WikiUses
   | FactoryUses
   | FileSystem.FileSystem
   | ChildProcessSpawner.ChildProcessSpawner
@@ -853,7 +850,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   const token = yield* engineMcpToken(storage.path);
   const context = yield* Effect.context<
     | MemoryReads
-    | WikiReads
+    | WikiUses
     | FactoryUses
     | FileSystem.FileSystem
     | ChildProcessSpawner.ChildProcessSpawner
@@ -1320,7 +1317,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   }: typeof SaveVocabularyToolInput.Type) {
     const project = yield* projectAt(yield* api.projects, folder);
     if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
-    return yield* (yield* ProjectVocabularyTerms).save(project.value.id, terms).pipe(
+    return yield* (yield* ProjectVocabulary).save(project.value.id, terms).pipe(
       Effect.flatMap(answered),
       Effect.catchTag("ToolFailed", ({ code, detail }) => refused({ error: code, detail })),
     );

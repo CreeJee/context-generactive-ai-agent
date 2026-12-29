@@ -2,11 +2,21 @@ import { Array as Arr, Context, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
+import { optionalProperty } from "../optional-property.ts";
+import { ToolFailed } from "../tools/failure.ts";
+import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { type VocabularyTerm, ProjectVocabularyEntry } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { Workflows } from "../workflow/workflow.ts";
 import { ProjectVocabularyCommand } from "./vocabulary-command.ts";
-import { ProjectVocabularyTerms, saveVocabularySpec } from "./vocabulary-terms.ts";
+import {
+  maxVocabularyTerms,
+  ProjectVocabularyTerms,
+  type SavedVocabularyTerm,
+  type SaveVocabularyInput,
+  saveVocabularySpec,
+  type VocabularyTermEntry,
+} from "./vocabulary-terms.ts";
 
 /**
  * The one vocabulary a run of a project reads:
@@ -14,10 +24,10 @@ import { ProjectVocabularyTerms, saveVocabularySpec } from "./vocabulary-terms.t
  * only their reading is joined (`Wiki.readProjectVocabulary`).
  */
 
-/** One word of the list, with its name in code, the words it replaces and its meaning. */
+/** One word of the list, with its name in English, the words it replaces and its meaning. */
 const entryLine = ({ term, codeTerm, forbiddenSynonyms, meaning }: ProjectVocabularyEntry) => {
   const notes = [
-    ...(codeTerm === null ? [] : [`in code: ${codeTerm}`]),
+    ...(codeTerm === null ? [] : [`in English and in code: ${codeTerm}`]),
     ...(forbiddenSynonyms.length === 0 ? [] : [`never: ${forbiddenSynonyms.join(", ")}`]),
   ];
   return `- ${term}${notes.length === 0 ? "" : ` (${notes.join("; ")})`}: ${meaning}`;
@@ -39,7 +49,7 @@ const vocabularyPrompt = (
       : ["Use these words, with these meanings, in what you write and in the names you choose."]),
     ...(canSaveTerms
       ? [
-          `Get a new word confirmed: propose the word and its meaning to the user in your answer, and save it with ${saveVocabularySpec.name} only once they agree. A word or meaning the user gave you is already confirmed; save it.`,
+          `Get a new word confirmed: propose the word, its name in English and its meaning to the user in your answer, and save it with ${saveVocabularySpec.name} only once they agree. A word, name or meaning the user gave you is already confirmed; save it.`,
         ]
       : []),
     ...(entries.length === 0
@@ -81,6 +91,62 @@ const isSameName = (one: string, other: string) => one.toLowerCase() === other.t
 const sharedNames = Arr.intersectionWith(isSameName);
 const namesWithout = Arr.differenceWith(isSameName);
 
+/** The word that has one of the names already, besides the one being written over. */
+const holderOfNames = (
+  entries: ReadonlyArray<ProjectVocabularyEntry>,
+  wanted: {
+    readonly except: Option.Option<ProjectVocabularyEntry>;
+    readonly names: ReadonlyArray<string>;
+  },
+) =>
+  Arr.findFirst(
+    entries,
+    (entry) =>
+      !Option.contains(wanted.except, entry) &&
+      sharedNames(namesOf(entry), wanted.names).length > 0,
+  );
+
+/** A term to save that has a name in English. */
+type NamedTerm = VocabularyTermEntry & Required<Pick<VocabularyTermEntry, "codeTerm">>;
+const isNamed = (term: VocabularyTermEntry): term is NamedTerm => term.codeTerm !== undefined;
+
+/** The term as the wiki keeps it. Given no forbidden synonyms, it keeps those of the listed word. */
+const wikiTermOf = (
+  { term, codeTerm, meaning, forbiddenSynonyms, source, reference }: NamedTerm,
+  listed: Option.Option<ProjectVocabularyEntry>,
+): VocabularyTerm => ({
+  domainTerm: term.trim(),
+  codeTerm: codeTerm.trim(),
+  meaning: meaning.trim(),
+  forbiddenSynonyms:
+    forbiddenSynonyms ??
+    Option.match(listed, { onNone: () => [], onSome: (entry) => entry.forbiddenSynonyms }),
+  provenance: {
+    source: source === "code" ? "code_confirmed" : "user",
+    quote: reference.trim(),
+  },
+});
+
+const entryOf = ({
+  domainTerm,
+  codeTerm,
+  meaning,
+  forbiddenSynonyms,
+}: VocabularyTerm): ProjectVocabularyEntry => ({
+  term: domainTerm,
+  codeTerm,
+  meaning,
+  forbiddenSynonyms,
+});
+
+const nameTaken = (term: string) =>
+  ToolFailed.make({
+    code: "name_taken",
+    tag: "VocabularyNameTaken",
+    detail: `"${term}" would have the same name as another word. When the two are one word, keep one of them and take the other off with remove in the same call; else give each a name of its own. Nothing was changed.`,
+    refused: true,
+  });
+
 /** Whose vocabulary: a project's, with what the conversation's Goal changes in the wiki. */
 export interface VocabularyConversation {
   readonly projectId: string;
@@ -113,24 +179,131 @@ const make = Effect.gen(function* () {
   /** Changes the wiki's vocabulary as one promoted Overlay, so the wiki's history keeps the change. */
   const changeWikiVocabulary = Effect.fn("ProjectVocabulary.changeWikiVocabulary")(function* (
     projectId: string,
-    removed: Option.Option<string>,
-    written: Option.Option<VocabularyTerm>,
+    removed: ReadonlyArray<string>,
+    written: ReadonlyArray<VocabularyTerm>,
   ) {
     const editId = yield* random.uuidV4();
     yield* wiki.openUserEdit(projectId, editId);
-    yield* Effect.transposeOption(
-      Option.map(removed, (domainTerm) => wiki.deleteVocabularyTerm(projectId, editId, domainTerm)),
+    yield* Effect.forEach(
+      removed,
+      (domainTerm) => wiki.deleteVocabularyTerm(projectId, editId, domainTerm),
+      { discard: true, concurrency: 1 },
     );
-    yield* Effect.transposeOption(
-      Option.map(written, (entry) => wiki.putVocabularyTerm(projectId, editId, entry)),
-    );
+    yield* Effect.forEach(written, (entry) => wiki.putVocabularyTerm(projectId, editId, entry), {
+      discard: true,
+      concurrency: 1,
+    });
     yield* wiki.promoteOverlay(editId);
   });
 
   /**
-   * Makes the user's change to the vocabulary at once: the user writing it is its confirmation. A
-   * word is left in one store only, the wiki when it has a name in code and the saved terms when it
-   * has none, so the next edit finds what this one wrote. Gives the vocabulary as it is afterwards.
+   * Takes `replaced` out of the vocabulary and puts the written words in it. A word goes to one
+   * store only, the wiki when it has a name in English and the saved terms when it has none, so the
+   * next change finds what this one wrote. A list grown past {@link maxVocabularyTerms} is refused.
+   * Gives the vocabulary as it is afterwards.
+   */
+  const replaceWords = Effect.fn("ProjectVocabulary.replaceWords")(function* (
+    projectId: string,
+    change: {
+      readonly entries: ReadonlyArray<ProjectVocabularyEntry>;
+      readonly replaced: ReadonlyArray<ProjectVocabularyEntry>;
+      readonly saved: ReadonlyArray<SavedVocabularyTerm>;
+      readonly named: ReadonlyArray<VocabularyTerm>;
+    },
+  ) {
+    const { entries, replaced, saved, named } = change;
+    yield* terms.change(projectId, {
+      // A saved term is kept in its place on the list when its name stays.
+      remove: namesWithout(
+        replaced.flatMap(namesOf),
+        saved.map(({ term }) => term),
+      ),
+      terms: saved,
+    });
+    const leavingWiki = replaced.filter(({ codeTerm }) => codeTerm !== null);
+    if (leavingWiki.length > 0 || named.length > 0) {
+      yield* changeWikiVocabulary(
+        projectId,
+        leavingWiki.map(({ term }) => term),
+        named,
+      );
+    }
+    const now = yield* read(projectId);
+    if (now.length > maxVocabularyTerms && now.length > entries.length) {
+      return yield* ToolFailed.make({
+        code: "too_many_terms",
+        tag: "ProjectVocabularyFull",
+        detail: `The list would hold ${now.length} terms and holds at most ${maxVocabularyTerms}. In the same call, take off with remove the ones the project no longer uses. Nothing was changed.`,
+        refused: true,
+      });
+    }
+    return now;
+  });
+
+  /**
+   * What `save_vocabulary` does, as one change. A term given a codeTerm is a word of the wiki from
+   * then on. One given none is a saved term, whose meaning a listed word of the wiki takes
+   * (`Wiki.readProjectVocabulary`). A codeTerm another word has is refused: one name would then have
+   * two meanings. It answers what changed, not the list: the agent already reads the vocabulary in
+   * its prompt.
+   */
+  const save = Effect.fn("ProjectVocabulary.save")(
+    function* (
+      projectId: string,
+      { terms: written = [], remove = [] }: typeof SaveVocabularyInput.Type,
+    ) {
+      const entries = yield* read(projectId);
+      const asked = remove.map((name) => name.trim());
+      const isAsked = (entry: ProjectVocabularyEntry) =>
+        sharedNames(namesOf(entry), asked).length > 0;
+      const named = written.filter(isNamed).map((term) =>
+        wikiTermOf(
+          term,
+          Arr.findFirst(
+            entries,
+            (entry) => !isAsked(entry) && isSameName(entry.term, term.term.trim()),
+          ),
+        ),
+      );
+      const isReplaced = (entry: ProjectVocabularyEntry) =>
+        isAsked(entry) || named.some(({ domainTerm }) => isSameName(entry.term, domainTerm));
+      const namedEntries = named.map(entryOf);
+      const words = [...entries.filter((entry) => !isReplaced(entry)), ...namedEntries];
+      const taken = Arr.findFirst(namedEntries, (word) =>
+        holderOfNames(words, { except: Option.some(word), names: namesOf(word) }),
+      );
+      if (Option.isSome(taken)) return yield* nameTaken(taken.value.term);
+      const now = yield* replaceWords(projectId, {
+        entries,
+        replaced: entries.filter(isReplaced),
+        saved: written.filter((term) => !isNamed(term)),
+        named,
+      });
+      const notListed = namesWithout(asked, entries.flatMap(namesOf));
+      return {
+        savedTerms: written.map(({ term }) => term.trim()),
+        totalTerms: now.length,
+        ...optionalProperty("notListed", notListed.length === 0 ? undefined : notListed),
+      };
+    },
+    sql.withTransaction,
+    Effect.catchTags(
+      { ToolFailed: (failed) => Effect.fail(failed) },
+      // A failure of a store names no statement.
+      (error) =>
+        Effect.fail(
+          ToolFailed.make({
+            code: "project_terms_store_failed",
+            tag: error._tag,
+            detail: "The term list could not be saved; try again or tell the user.",
+          }),
+        ),
+    ),
+  );
+
+  /**
+   * Makes the user's change to the vocabulary at once: the user writing it is its confirmation.
+   * Gives the vocabulary as it is afterwards.
    */
   const edit = Effect.fn("ProjectVocabulary.edit")(function* (
     projectId: string,
@@ -147,68 +320,63 @@ const make = Effect.gen(function* () {
           () => VocabularyEntryChanged.make({ term }),
         ),
       );
-    const inWiki = (entry: ProjectVocabularyEntry) =>
-      entry.codeTerm === null ? Option.none() : Option.some(entry.term);
 
-    yield* ProjectVocabularyCommand.match(command, {
+    return yield* ProjectVocabularyCommand.match(command, {
       remove: ({ term }) =>
-        Effect.gen(function* () {
-          const entry = yield* entryNamed(term);
-          yield* terms.change(projectId, { remove: namesOf(entry) });
-          if (entry.codeTerm !== null) {
-            yield* changeWikiVocabulary(projectId, inWiki(entry), Option.none());
-          }
-        }),
+        Effect.flatMap(entryNamed(term), (entry) =>
+          replaceWords(projectId, { entries, replaced: [entry], saved: [], named: [] }),
+        ),
       put: ({ replaces, asRead: _read, ...written }) =>
         Effect.gen(function* () {
           const replaced = yield* Effect.transposeOption(
             Option.map(Option.fromUndefinedOr(replaces), entryNamed),
           );
-          const names = namesOf(written);
-          const holder = Arr.findFirst(
-            entries,
-            (entry) =>
-              !Option.contains(replaced, entry) && sharedNames(namesOf(entry), names).length > 0,
-          );
+          const holder = holderOfNames(entries, { except: replaced, names: namesOf(written) });
           if (Option.isSome(holder)) {
             return yield* VocabularyEntryTaken.make({ term: holder.value.term });
           }
           const { term, codeTerm, meaning, forbiddenSynonyms } = written;
-          const replacedNames = Option.match(replaced, { onNone: () => [], onSome: namesOf });
-          const wikiTerm = Option.flatMap(replaced, inWiki);
-          const savedTerm = { term, meaning, forbiddenSynonyms, source: "user" as const };
-          yield* terms.change(
+          const change = { entries, replaced: Option.toArray(replaced), saved: [], named: [] };
+          return yield* replaceWords(
             projectId,
             codeTerm === null
               ? {
-                  // Kept in its place on the list when its name stays.
-                  remove: namesWithout(replacedNames, names),
-                  terms: [{ ...savedTerm, reference: "The user's change in the vocabulary." }],
+                  ...change,
+                  saved: [
+                    {
+                      term,
+                      meaning,
+                      forbiddenSynonyms,
+                      source: "user",
+                      reference: "The user's change in the vocabulary.",
+                    },
+                  ],
                 }
-              : { remove: replacedNames },
-          );
-          if (codeTerm === null && Option.isNone(wikiTerm)) return;
-          yield* changeWikiVocabulary(
-            projectId,
-            wikiTerm,
-            codeTerm === null
-              ? Option.none()
-              : Option.some({
-                  domainTerm: term,
-                  codeTerm,
-                  meaning,
-                  forbiddenSynonyms,
-                  provenance: { source: "user", quote: meaning },
-                }),
+              : {
+                  ...change,
+                  named: [
+                    {
+                      domainTerm: term,
+                      codeTerm,
+                      meaning,
+                      forbiddenSynonyms,
+                      provenance: { source: "user", quote: meaning },
+                    },
+                  ],
+                },
           );
         }),
     });
-    return yield* read(projectId);
   }, sql.withTransaction);
 
   return {
     read,
     edit,
+    save,
+
+    /** The run's `save_vocabulary` tool. */
+    toolFor: (projectId: string): RunTool =>
+      runTool({ ...saveVocabularySpec, handler: (input) => save(projectId, input) }),
 
     /**
      * The vocabulary for an agent outside the engine, such as Claude Code or Codex, that has this

@@ -124,7 +124,7 @@ testAgent({ testProvider: {} })("card verifier wiki", (it) => {
       );
       yield* verify("g1");
       expect(systemOfVerifier(env.provider!.invocations, session)).toContain(
-        "- 주문 (in code: order; never: purchase): ",
+        "- 주문 (in English and in code: order; never: purchase): ",
       );
       expect(userMessageOfVerifier(env.provider!.invocations, session)).not.toContain(
         "Changed files against Goal branch:",

@@ -1,26 +1,23 @@
-import { Array as Arr, Clock, Context, DateTime, Effect, Layer, Schema } from "effect";
+import { Clock, Context, DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { optionalProperty } from "../optional-property.ts";
-import { ToolFailed } from "../tools/failure.ts";
-import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { oneLine } from "./one-line.ts";
 
 /**
  * What words mean in a project, kept as one list per project.
  * The conversation that shapes a Goal finds what each word of the request means, from the
- * user, the code, a document or the web, and saves it here. Every later run of the project, its
+ * user, the code, a document or the web, and saves it. Every later run of the project, its
  * card agents and verifiers included, starts with the list as part of the project vocabulary
  * (`project-vocabulary.ts`), so one word keeps one meaning across cards and across Goals.
  */
 
-/** How many terms one project keeps. Every run is sent them all. */
+/** How many words one project's vocabulary keeps. Every run is sent them all. */
 export const maxVocabularyTerms = 80;
 
 /** Where a term's meaning was found. A guess is not a source: it is a question for the user. */
 const TermSource = Schema.Literals(["user", "code", "document", "web"]);
-type TermSource = typeof TermSource.Type;
 
-export const VocabularyTermEntry = Schema.Struct({
+/** A term as this store keeps it: a word without a name in English. */
+const SavedVocabularyTerm = Schema.Struct({
   term: oneLine(80).annotate({
     description:
       "The word or phrase as the project writes it. Letter case does not make another term.",
@@ -43,13 +40,24 @@ export const VocabularyTermEntry = Schema.Struct({
       "What shows the meaning: the user's words quoted, a file path with the name or line, or a URL.",
   }),
 });
+export type SavedVocabularyTerm = typeof SavedVocabularyTerm.Type;
+
+const VocabularyTermEntry = Schema.Struct({
+  ...SavedVocabularyTerm.fields,
+  codeTerm: Schema.optionalKey(
+    oneLine(80).annotate({
+      description:
+        "The term's one name in English, when the project writes the term in another language: English text uses it and names in code follow it (Unpaid order, unpaidOrder). No other term may have it. A Goal's card is then refused when a name it exports holds one of the term's forbidden synonyms, so forbid only words that are wrong in every name.",
+    }),
+  ),
+});
 export type VocabularyTermEntry = typeof VocabularyTermEntry.Type;
 
 export const SaveVocabularyInput = Schema.Struct({
   terms: Schema.optionalKey(
     Schema.Array(VocabularyTermEntry).check(Schema.isMaxLength(maxVocabularyTerms)).annotate({
       description:
-        "Terms to put on the list. One that is already listed gets the meaning, source and reference given here, and keeps its forbidden synonyms when none are given.",
+        "Terms to put on the list. One that is already listed gets the meaning, source and reference given here, and keeps its codeTerm and forbidden synonyms when none are given.",
     }),
   ),
   remove: Schema.optionalKey(
@@ -61,40 +69,17 @@ export const SaveVocabularyInput = Schema.Struct({
 
 export const saveVocabularySpec = {
   name: "save_vocabulary",
-  description: `Keep what words mean in this project on the project's term list, which every later conversation, card agent and verifier of the project starts with. Save only what the user confirmed: a word or meaning they gave you, or one you proposed and they agreed to. What you found in the code, a document or an outside page is a proposal until then. A term is worth proposing when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym). When the user corrects a meaning, save the term again with the corrected one. The list holds at most ${maxVocabularyTerms} terms. Returns which terms were saved and how many the list holds.`,
+  description: `Keep what words mean in this project on the project's term list, which every later conversation, card agent and verifier of the project starts with. Save only what the user confirmed: a word, its name in English or a meaning they gave you, or one you proposed and they agreed to. What you found in the code, a document or an outside page is a proposal until then. A term is worth proposing when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym; its name in English is its codeTerm, not another term). When the user corrects a meaning, save the term again with the corrected one. The list holds at most ${maxVocabularyTerms} terms. Returns which terms were saved and how many the list holds.`,
   parameters: SaveVocabularyInput,
 } as const;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const listed = SqlSchema.findAll({
-    Request: Schema.String,
-    Result: Schema.Struct({
-      ...VocabularyTermEntry.fields,
-      forbiddenSynonyms: Schema.fromJsonString(Schema.Array(Schema.String)),
-    }),
-    execute: (projectId) => sql`
-      SELECT term, meaning, forbidden_synonyms AS "forbiddenSynonyms", source, reference
-      FROM project_terms
-      WHERE project_id = ${projectId} ORDER BY rowid`,
-  });
-  const RemovedTerms = Schema.Struct({
-    projectId: Schema.String,
-    terms: Schema.fromJsonString(Schema.Array(Schema.String)),
-  });
-  // The column's NOCASE collation decides what matches, so the asked terms that are not listed
-  // come from SQL rather than from comparing the deleted ones in app code.
-  const notListedAmong = SqlSchema.findAll({
-    Request: RemovedTerms,
-    Result: Schema.Struct({ term: Schema.String }),
-    execute: ({ projectId, terms }) => sql`
-      SELECT asked.value AS term FROM json_each(${terms}) asked
-      WHERE NOT EXISTS (SELECT 1 FROM project_terms listed
-        WHERE listed.project_id = ${projectId} AND listed.term = asked.value)
-      ORDER BY asked.key`,
-  });
   const removed = SqlSchema.void({
-    Request: RemovedTerms,
+    Request: Schema.Struct({
+      projectId: Schema.String,
+      terms: Schema.fromJsonString(Schema.Array(Schema.String)),
+    }),
     execute: ({ projectId, terms }) => sql`
       DELETE FROM project_terms
       WHERE project_id = ${projectId} AND term IN (SELECT value FROM json_each(${terms}))`,
@@ -103,106 +88,45 @@ const make = Effect.gen(function* () {
     DateTime.formatIso(DateTime.makeUnsafe(millis)),
   );
 
-  /** The project's terms, in the order they were first saved. */
-  const list = (projectId: string) =>
-    listed(projectId).pipe(
-      Effect.map((terms) =>
-        terms.map(({ forbiddenSynonyms, ...term }): VocabularyTermEntry =>
-          forbiddenSynonyms.length === 0 ? term : { ...term, forbiddenSynonyms },
-        ),
-      ),
-    );
-
-  /**
-   * Takes `remove` off the list and puts `terms` on it, as one change: a list that would hold more
-   * than {@link maxVocabularyTerms} is refused and nothing changes. Gives the list as it is afterwards,
-   * and the terms of `remove` that were not on it.
-   */
-  const change = Effect.fn("ProjectVocabularyTerms.change")(function* (
-    projectId: string,
-    { terms = [], remove = [] }: typeof SaveVocabularyInput.Type,
-  ) {
-    const savedAt = yield* isoNow;
-    const asked = { projectId, terms: Arr.dedupe(remove.map((term) => term.trim())) };
-    const notListed = (yield* notListedAmong(asked)).map((row) => row.term);
-    yield* removed(asked);
-    yield* Effect.forEach(
-      terms,
-      ({ term, meaning, forbiddenSynonyms, source, reference }) => sql`
-        INSERT INTO project_terms (project_id, term, meaning, forbidden_synonyms, source, reference, saved_at)
-        VALUES (${projectId}, ${term.trim()}, ${meaning.trim()},
-          ${JSON.stringify(forbiddenSynonyms ?? [])}, ${source}, ${reference.trim()}, ${savedAt})
-        ON CONFLICT(project_id, term) DO UPDATE
-          SET term = excluded.term, meaning = excluded.meaning,
-              forbidden_synonyms = iif(${forbiddenSynonyms === undefined ? 0 : 1},
-                excluded.forbidden_synonyms, project_terms.forbidden_synonyms),
-              source = excluded.source,
-              reference = excluded.reference, saved_at = excluded.saved_at`,
-      { discard: true, concurrency: 1 },
-    );
-    const now = yield* list(projectId);
-    yield* Effect.when(
-      Effect.fail(
-        ToolFailed.make({
-          code: "too_many_terms",
-          tag: "ProjectVocabularyTermsFull",
-          detail: `The list would hold ${now.length} terms and holds at most ${maxVocabularyTerms}. In the same call, take off with remove the ones the project no longer uses. Nothing was changed.`,
-          refused: true,
-        }),
-      ),
-      Effect.succeed(now.length > maxVocabularyTerms),
-    );
-
-    return {
-      terms: now,
-      ...optionalProperty("notListed", notListed.length === 0 ? undefined : notListed),
-    };
-  }, sql.withTransaction);
-
-  /**
-   * What `save_vocabulary` does. It answers what changed, not the list: the agent already reads
-   * the vocabulary in its prompt, and where a meaning was found is a record, not something to read
-   * back at every save. A failure of the store names no statement.
-   */
-  const save = (projectId: string, input: typeof SaveVocabularyInput.Type) =>
-    change(projectId, input).pipe(
-      Effect.map(({ terms, notListed }) => ({
-        savedTerms: (input.terms ?? []).map(({ term }) => term.trim()),
-        totalTerms: terms.length,
-        ...optionalProperty("notListed", notListed),
-      })),
-      Effect.catchTags({
-        SqlError: (error) =>
-          Effect.fail(
-            ToolFailed.make({
-              code: "project_terms_store_failed",
-              tag: error._tag,
-              detail: "The term list could not be saved; try again or tell the user.",
-            }),
-          ),
-        SchemaError: (error) =>
-          Effect.fail(
-            ToolFailed.make({
-              code: "project_terms_store_failed",
-              tag: error._tag,
-              detail: "The term list could not be read back; try again or tell the user.",
-            }),
-          ),
-      }),
-    );
-
   return {
-    list,
-    change,
-    save,
-
-    /** The run's `save_vocabulary` tool. */
-    toolFor: (projectId: string): RunTool =>
-      runTool({ ...saveVocabularySpec, handler: (input) => save(projectId, input) }),
+    /**
+     * Takes `remove` off the saved terms and puts `terms` on them, as one change. A term already
+     * there keeps its place, and its forbidden synonyms when none are given.
+     */
+    change: Effect.fn("ProjectVocabularyTerms.change")(function* (
+      projectId: string,
+      {
+        terms = [],
+        remove = [],
+      }: {
+        readonly terms?: ReadonlyArray<SavedVocabularyTerm>;
+        readonly remove?: ReadonlyArray<string>;
+      },
+    ) {
+      const savedAt = yield* isoNow;
+      yield* removed({ projectId, terms: remove });
+      yield* Effect.forEach(
+        terms,
+        ({ term, meaning, forbiddenSynonyms, source, reference }) => sql`
+          INSERT INTO project_terms (project_id, term, meaning, forbidden_synonyms, source, reference, saved_at)
+          VALUES (${projectId}, ${term.trim()}, ${meaning.trim()},
+            ${JSON.stringify(forbiddenSynonyms ?? [])}, ${source}, ${reference.trim()}, ${savedAt})
+          ON CONFLICT(project_id, term) DO UPDATE
+            SET term = excluded.term, meaning = excluded.meaning,
+                forbidden_synonyms = iif(${forbiddenSynonyms === undefined ? 0 : 1},
+                  excluded.forbidden_synonyms, project_terms.forbidden_synonyms),
+                source = excluded.source,
+                reference = excluded.reference, saved_at = excluded.saved_at`,
+        { discard: true, concurrency: 1 },
+      );
+    }, sql.withTransaction),
   };
 });
 
-/** Each project's term list. Reads and writes go through the owner's own `SqlClient`. */
+/**
+ * Each project's saved terms, the words without a name in English. `ProjectVocabulary` reads and
+ * changes them with the wiki's vocabulary as one list.
+ */
 export class ProjectVocabularyTerms extends Context.Service<
   ProjectVocabularyTerms,
   Effect.Success<typeof make>
