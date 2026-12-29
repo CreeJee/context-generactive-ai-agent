@@ -16,8 +16,7 @@ export const maxVocabularyTerms = 80;
 /** Where a term's meaning was found. A guess is not a source: it is a question for the user. */
 const TermSource = Schema.Literals(["user", "code", "document", "web"]);
 
-/** A term as this store keeps it: a word without a name in English. */
-const SavedVocabularyTerm = Schema.Struct({
+const VocabularyTermEntry = Schema.Struct({
   term: oneLine(80).annotate({
     description:
       "The word or phrase as the project writes it. Letter case does not make another term.",
@@ -39,11 +38,6 @@ const SavedVocabularyTerm = Schema.Struct({
     description:
       "What shows the meaning: the user's words quoted, a file path with the name or line, or a URL.",
   }),
-});
-export type SavedVocabularyTerm = typeof SavedVocabularyTerm.Type;
-
-const VocabularyTermEntry = Schema.Struct({
-  ...SavedVocabularyTerm.fields,
   codeTerm: Schema.optionalKey(
     oneLine(80).annotate({
       description:
@@ -52,6 +46,9 @@ const VocabularyTermEntry = Schema.Struct({
   ),
 });
 export type VocabularyTermEntry = typeof VocabularyTermEntry.Type;
+
+/** A term as this store keeps it: a word without a name in English. */
+export type SavedVocabularyTerm = Required<Omit<VocabularyTermEntry, "codeTerm">>;
 
 export const SaveVocabularyInput = Schema.Struct({
   terms: Schema.optionalKey(
@@ -91,7 +88,7 @@ const make = Effect.gen(function* () {
   return {
     /**
      * Takes `remove` off the saved terms and puts `terms` on them, as one change. A term already
-     * there keeps its place, and its forbidden synonyms when none are given.
+     * there keeps its place.
      */
     change: Effect.fn("ProjectVocabularyTerms.change")(function* (
       projectId: string,
@@ -109,13 +106,11 @@ const make = Effect.gen(function* () {
         terms,
         ({ term, meaning, forbiddenSynonyms, source, reference }) => sql`
           INSERT INTO project_terms (project_id, term, meaning, forbidden_synonyms, source, reference, saved_at)
-          VALUES (${projectId}, ${term.trim()}, ${meaning.trim()},
-            ${JSON.stringify(forbiddenSynonyms ?? [])}, ${source}, ${reference.trim()}, ${savedAt})
+          VALUES (${projectId}, ${term}, ${meaning}, ${JSON.stringify(forbiddenSynonyms)},
+            ${source}, ${reference}, ${savedAt})
           ON CONFLICT(project_id, term) DO UPDATE
             SET term = excluded.term, meaning = excluded.meaning,
-                forbidden_synonyms = iif(${forbiddenSynonyms === undefined ? 0 : 1},
-                  excluded.forbidden_synonyms, project_terms.forbidden_synonyms),
-                source = excluded.source,
+                forbidden_synonyms = excluded.forbidden_synonyms, source = excluded.source,
                 reference = excluded.reference, saved_at = excluded.saved_at`,
         { discard: true, concurrency: 1 },
       );

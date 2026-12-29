@@ -1,4 +1,4 @@
-import { Array as Arr, Context, Effect, Layer, Option, Schema } from "effect";
+import { Array as Arr, Context, Effect, Layer, Match, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
@@ -91,59 +91,79 @@ const isSameName = (one: string, other: string) => one.toLowerCase() === other.t
 const sharedNames = Arr.intersectionWith(isSameName);
 const namesWithout = Arr.differenceWith(isSameName);
 
-/** The word that has one of the names already, besides the one being written over. */
-const holderOfNames = (
-  entries: ReadonlyArray<ProjectVocabularyEntry>,
-  wanted: {
-    readonly except: Option.Option<ProjectVocabularyEntry>;
-    readonly names: ReadonlyArray<string>;
-  },
-) =>
-  Arr.findFirst(
-    entries,
-    (entry) =>
-      !Option.contains(wanted.except, entry) &&
-      sharedNames(namesOf(entry), wanted.names).length > 0,
-  );
+/** Whether the two are one word: a name of the one is a name of the other. */
+const isSameWord = (one: ProjectVocabularyEntry, other: ProjectVocabularyEntry) =>
+  sharedNames(namesOf(one), namesOf(other)).length > 0;
 
-/** A term to save that has a name in English. */
-type NamedTerm = VocabularyTermEntry & Required<Pick<VocabularyTermEntry, "codeTerm">>;
-const isNamed = (term: VocabularyTermEntry): term is NamedTerm => term.codeTerm !== undefined;
+/** A word the user confirmed, and where its meaning was found. */
+interface ConfirmedWord extends ProjectVocabularyEntry {
+  readonly source: SavedVocabularyTerm["source"];
+  readonly reference: string;
+}
 
-/** The term as the wiki keeps it. Given no forbidden synonyms, it keeps those of the listed word. */
-const wikiTermOf = (
-  { term, codeTerm, meaning, forbiddenSynonyms, source, reference }: NamedTerm,
-  listed: Option.Option<ProjectVocabularyEntry>,
-): VocabularyTerm => ({
-  domainTerm: term.trim(),
-  codeTerm: codeTerm.trim(),
+const trimmed = ({ term, codeTerm, meaning, reference, ...word }: ConfirmedWord) => ({
+  ...word,
+  term: term.trim(),
+  codeTerm: codeTerm === null ? null : codeTerm.trim(),
   meaning: meaning.trim(),
-  forbiddenSynonyms:
-    forbiddenSynonyms ??
-    Option.match(listed, { onNone: () => [], onSome: (entry) => entry.forbiddenSynonyms }),
-  provenance: {
-    source: source === "code" ? "code_confirmed" : "user",
-    quote: reference.trim(),
-  },
+  reference: reference.trim(),
 });
 
-const entryOf = ({
-  domainTerm,
+/**
+ * The word a term of `save_vocabulary` writes, and the listed one it writes over. A term given no
+ * codeTerm is the listed word that has its name in either language. What it leaves out stays as
+ * the listed word has it.
+ */
+const writtenWord = (
+  { term, codeTerm, meaning, forbiddenSynonyms, source, reference }: VocabularyTermEntry,
+  listedWords: ReadonlyArray<ProjectVocabularyEntry>,
+) => {
+  const listed = Arr.findFirst(listedWords, (entry) =>
+    (codeTerm === undefined ? namesOf(entry) : [entry.term]).some((name) =>
+      isSameName(name, term.trim()),
+    ),
+  );
+  const kept = Option.getOrElse(listed, () => ({ term, codeTerm: null, forbiddenSynonyms: [] }));
+  const word = trimmed({
+    // The word is corrected to the letter case given; its name in English is no new term for it.
+    term: isSameName(kept.term, term.trim()) ? term : kept.term,
+    codeTerm: codeTerm ?? kept.codeTerm,
+    meaning,
+    forbiddenSynonyms: forbiddenSynonyms ?? kept.forbiddenSynonyms,
+    source,
+    reference,
+  });
+  return { listed, word };
+};
+
+/**
+ * The word as the wiki keeps it. Its source is who confirmed it, so a document or a page the
+ * meaning was found in is named in the quote.
+ */
+const wikiTermOf = (
+  { term, meaning, forbiddenSynonyms, source, reference }: ConfirmedWord,
+  codeTerm: string,
+): VocabularyTerm => ({
+  domainTerm: term,
   codeTerm,
   meaning,
   forbiddenSynonyms,
-}: VocabularyTerm): ProjectVocabularyEntry => ({
-  term: domainTerm,
-  codeTerm,
-  meaning,
-  forbiddenSynonyms,
+  provenance: Match.value(source).pipe(
+    Match.when("user", () => ({ source: "user" as const, quote: reference })),
+    Match.when("code", () => ({ source: "code_confirmed" as const, quote: reference })),
+    Match.whenOr("document", "web", (found) => ({
+      source: "user" as const,
+      quote: `${found}: ${reference}`,
+    })),
+    Match.exhaustive,
+  ),
 });
 
-const nameTaken = (term: string) =>
+const nameTaken = (detail: string) =>
   ToolFailed.make({
     code: "name_taken",
     tag: "VocabularyNameTaken",
-    detail: `"${term}" would have the same name as another word. When the two are one word, keep one of them and take the other off with remove in the same call; else give each a name of its own. Nothing was changed.`,
+    detail: `${detail} Nothing was changed.`,
     refused: true,
   });
 
@@ -207,14 +227,17 @@ const make = Effect.gen(function* () {
     change: {
       readonly entries: ReadonlyArray<ProjectVocabularyEntry>;
       readonly replaced: ReadonlyArray<ProjectVocabularyEntry>;
-      readonly saved: ReadonlyArray<SavedVocabularyTerm>;
-      readonly named: ReadonlyArray<VocabularyTerm>;
+      readonly written: ReadonlyArray<ConfirmedWord>;
     },
   ) {
-    const { entries, replaced, saved, named } = change;
+    const { entries, replaced, written } = change;
+    const saved = written.filter(({ codeTerm }) => codeTerm === null);
+    const named = written.flatMap((word) =>
+      word.codeTerm === null ? [] : [wikiTermOf(word, word.codeTerm)],
+    );
     yield* terms.change(projectId, {
       // A saved term is kept in its place on the list when its name stays.
-      remove: namesWithout(
+      remove: Arr.difference(
         replaced.flatMap(namesOf),
         saved.map(({ term }) => term),
       ),
@@ -241,54 +264,58 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * What `save_vocabulary` does, as one change. A term given a codeTerm is a word of the wiki from
-   * then on. One given none is a saved term, whose meaning a listed word of the wiki takes
-   * (`Wiki.readProjectVocabulary`). A codeTerm another word has is refused: one name would then have
-   * two meanings. It answers what changed, not the list: the agent already reads the vocabulary in
-   * its prompt.
+   * What `save_vocabulary` does, as one change. A name two words would have is refused: it would
+   * then have two meanings. It answers what changed, not the list: the agent already reads the
+   * vocabulary in its prompt.
    */
   const save = Effect.fn("ProjectVocabulary.save")(
     function* (
       projectId: string,
-      { terms: written = [], remove = [] }: typeof SaveVocabularyInput.Type,
+      { terms: given = [], remove = [] }: typeof SaveVocabularyInput.Type,
     ) {
       const entries = yield* read(projectId);
       const asked = remove.map((name) => name.trim());
       const isAsked = (entry: ProjectVocabularyEntry) =>
         sharedNames(namesOf(entry), asked).length > 0;
-      const named = written.filter(isNamed).map((term) =>
-        wikiTermOf(
-          term,
-          Arr.findFirst(
-            entries,
-            (entry) => !isAsked(entry) && isSameName(entry.term, term.term.trim()),
-          ),
-        ),
-      );
+      const listedWords = entries.filter((entry) => !isAsked(entry));
+      const changes = given.map((term) => writtenWord(term, listedWords));
       const isReplaced = (entry: ProjectVocabularyEntry) =>
-        isAsked(entry) || named.some(({ domainTerm }) => isSameName(entry.term, domainTerm));
-      const namedEntries = named.map(entryOf);
-      const words = [...entries.filter((entry) => !isReplaced(entry)), ...namedEntries];
-      const taken = Arr.findFirst(namedEntries, (word) =>
-        holderOfNames(words, { except: Option.some(word), names: namesOf(word) }),
+        isAsked(entry) || changes.some(({ listed }) => Option.contains(listed, entry));
+      const written = changes.map(({ word }) => word);
+      const words = [...entries.filter((entry) => !isReplaced(entry)), ...written];
+      const taken = Arr.findFirst(
+        written,
+        (word) => Arr.countBy(words, (other) => isSameWord(other, word)) > 1,
       );
-      if (Option.isSome(taken)) return yield* nameTaken(taken.value.term);
+      if (Option.isSome(taken)) {
+        return yield* nameTaken(
+          `"${taken.value.term}" would have the same name as another word. When the two are one word, keep one of them and take the other off with remove in the same call; else give each a name of its own.`,
+        );
+      }
       const now = yield* replaceWords(projectId, {
         entries,
         replaced: entries.filter(isReplaced),
-        saved: written.filter((term) => !isNamed(term)),
-        named,
+        written,
       });
       const notListed = namesWithout(asked, entries.flatMap(namesOf));
       return {
-        savedTerms: written.map(({ term }) => term.trim()),
+        savedTerms: written.map(({ term }) => term),
         totalTerms: now.length,
         ...optionalProperty("notListed", notListed.length === 0 ? undefined : notListed),
       };
     },
     sql.withTransaction,
     Effect.catchTags(
-      { ToolFailed: (failed) => Effect.fail(failed) },
+      {
+        ToolFailed: (failed) => Effect.fail(failed),
+        // The project's own words were compared above, so a Goal that has not merged has the name.
+        VocabularyTermTaken: ({ term }) =>
+          Effect.fail(
+            nameTaken(
+              `A Goal in progress gives "${term}" to another word. Give this word another codeTerm, or save it once that Goal has merged or stopped.`,
+            ),
+          ),
+      },
       // A failure of a store names no statement.
       (error) =>
         Effect.fail(
@@ -324,49 +351,40 @@ const make = Effect.gen(function* () {
     return yield* ProjectVocabularyCommand.match(command, {
       remove: ({ term }) =>
         Effect.flatMap(entryNamed(term), (entry) =>
-          replaceWords(projectId, { entries, replaced: [entry], saved: [], named: [] }),
+          replaceWords(projectId, { entries, replaced: [entry], written: [] }),
         ),
-      put: ({ replaces, asRead: _read, ...written }) =>
+      put: ({ term, codeTerm, meaning, forbiddenSynonyms, replaces }) =>
         Effect.gen(function* () {
           const replaced = yield* Effect.transposeOption(
             Option.map(Option.fromUndefinedOr(replaces), entryNamed),
           );
-          const holder = holderOfNames(entries, { except: replaced, names: namesOf(written) });
+          const word = trimmed({
+            term,
+            codeTerm,
+            meaning,
+            forbiddenSynonyms,
+            source: "user",
+            reference: meaning,
+          });
+          const holder = Arr.findFirst(
+            entries,
+            (entry) => !Option.contains(replaced, entry) && isSameWord(entry, word),
+          );
           if (Option.isSome(holder)) {
             return yield* VocabularyEntryTaken.make({ term: holder.value.term });
           }
-          const { term, codeTerm, meaning, forbiddenSynonyms } = written;
-          const change = { entries, replaced: Option.toArray(replaced), saved: [], named: [] };
-          return yield* replaceWords(
-            projectId,
-            codeTerm === null
-              ? {
-                  ...change,
-                  saved: [
-                    {
-                      term,
-                      meaning,
-                      forbiddenSynonyms,
-                      source: "user",
-                      reference: "The user's change in the vocabulary.",
-                    },
-                  ],
-                }
-              : {
-                  ...change,
-                  named: [
-                    {
-                      domainTerm: term,
-                      codeTerm,
-                      meaning,
-                      forbiddenSynonyms,
-                      provenance: { source: "user", quote: meaning },
-                    },
-                  ],
-                },
-          );
+          return yield* replaceWords(projectId, {
+            entries,
+            replaced: Option.toArray(replaced),
+            written: [word],
+          });
         }),
-    });
+    }).pipe(
+      // A Goal in progress gives the name in English to another word.
+      Effect.catchTag("VocabularyTermTaken", (taken) =>
+        Effect.fail(VocabularyEntryTaken.make({ term: taken.term })),
+      ),
+    );
   }, sql.withTransaction);
 
   return {

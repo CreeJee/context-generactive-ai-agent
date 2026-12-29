@@ -122,6 +122,32 @@ describe("Wiki", () => {
     }).pipe(withWiki),
   );
 
+  it.effect("a Goal holds its codeTerm until it closes, and a wiki proposal holds none", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seedBase;
+      yield* wiki.openWikiProposal("project", "proposal");
+      yield* wiki.putVocabularyTerm("project", "proposal", term("반품", "Refund"));
+      yield* wiki.putDomainPage("project", "proposal", page("return", "반품"));
+      yield* wiki.putVocabularyTerm("project", "goal", term("환불", "Refund"));
+
+      yield* wiki.openUserEdit("project", "edit");
+      const refund = wiki.putVocabularyTerm("project", "edit", term("되돌림", "refund"));
+      expect((yield* Effect.flip(refund))._tag).toBe("VocabularyTermTaken");
+      // The name is another word's by the time the proposal is approved: the rest is promoted.
+      yield* wiki.promoteOverlay("goal");
+      yield* wiki.promoteOverlay("proposal");
+      const base = yield* wiki.readBase("project");
+      expect(base.vocabularyTerms.map(({ value }) => value.domainTerm)).toEqual(["주문", "환불"]);
+      expect(base.domainPages.map(({ value }) => value.slug)).toEqual(["order", "return"]);
+
+      yield* wiki.putVocabularyTerm("project", "stopped", term("배송", "Shipment"));
+      const shipment = wiki.putVocabularyTerm("project", "edit", term("발송", "Shipment"));
+      expect((yield* Effect.flip(shipment))._tag).toBe("VocabularyTermTaken");
+      yield* wiki.discardOverlay("stopped");
+      yield* shipment;
+    }).pipe(withWiki),
+  );
+
   it.effect("promotes an Overlay into Base at base_revision + 1", () =>
     Effect.gen(function* () {
       const wiki = yield* seedBase;

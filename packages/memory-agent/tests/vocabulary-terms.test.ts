@@ -1,5 +1,6 @@
 import { Array as Arr, Effect, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
+import { optionalProperty } from "../src/optional-property.ts";
 import { ProjectVocabulary } from "../src/projects/project-vocabulary.ts";
 import { maxVocabularyTerms } from "../src/projects/vocabulary-terms.ts";
 import { Projects } from "../src/projects/projects.ts";
@@ -93,13 +94,24 @@ testAgent()("save_vocabulary", (it) => {
         },
       ]);
 
-      // A meaning corrected without the name keeps the name.
+      // Corrected by either name, it stays one word with both.
       yield* vocabulary.save(id, { terms: [{ ...assumption, meaning: "A corrected meaning." }] });
+      const byEnglishName = { ...assumption, term: "agentAssumption", meaning: "Corrected again." };
+      expect(
+        yield* vocabulary.save(id, { terms: [{ ...byEnglishName, forbiddenSynonyms: ["가정"] }] }),
+      ).toEqual({ savedTerms: ["에이전트 가정"], totalTerms: 2 });
       expect(yield* vocabulary.read(id)).toEqual([
         cardEntry,
-        { ...entry, meaning: "A corrected meaning." },
+        { ...entry, meaning: "Corrected again.", forbiddenSynonyms: ["가정"] },
       ]);
-      // Either name takes the word off, with the corrected meaning.
+      // Taken off and saved again in one call, it keeps nothing it had.
+      yield* vocabulary.save(id, { terms: [assumption], remove: ["AgentAssumption"] });
+      expect(yield* vocabulary.read(id)).toEqual([
+        cardEntry,
+        { ...cardEntry, term: "에이전트 가정", meaning: assumption.meaning },
+      ]);
+      // Either name takes a word off.
+      yield* vocabulary.save(id, { terms: [named] });
       expect(yield* vocabulary.save(id, { remove: ["agentassumption"] })).toEqual({
         savedTerms: [],
         totalTerms: 1,
@@ -108,17 +120,45 @@ testAgent()("save_vocabulary", (it) => {
     }),
   );
 
-  it.effect("two words given one name in English in the same call are refused", () =>
+  it.effect("letter case beyond ASCII does not make another word", () =>
     Effect.gen(function* () {
       const { id } = yield* freshProject;
       const vocabulary = yield* ProjectVocabulary;
-      const refused = vocabulary.save(id, {
-        terms: [
-          { ...assumption, codeTerm: "assumption" },
-          { ...assumption, term: "추정", codeTerm: "Assumption" },
-        ],
+      yield* vocabulary.save(id, { terms: [{ ...card, term: "État" }] });
+      yield* vocabulary.save(id, { terms: [{ ...card, term: "état" }] });
+      expect(yield* vocabulary.read(id)).toEqual([{ ...cardEntry, term: "état" }]);
+    }),
+  );
+
+  it.effect("a document a wiki word's meaning was found in stays named", () =>
+    Effect.gen(function* () {
+      const { id } = yield* freshProject;
+      const page = { source: "document" as const, reference: "docs/vocabulary.md" };
+      yield* (yield* ProjectVocabulary).save(id, {
+        terms: [{ ...assumption, ...page, codeTerm: "AgentAssumption" }],
       });
-      expect(yield* failureCode(refused)).toBe("name_taken");
+      expect((yield* (yield* Wiki).readBase(id)).vocabularyTerms).toMatchObject([
+        { value: { provenance: { source: "user", quote: "document: docs/vocabulary.md" } } },
+      ]);
+    }),
+  );
+
+  it.effect("two words with one name between them in the same call are refused", () =>
+    Effect.gen(function* () {
+      const { id } = yield* freshProject;
+      const vocabulary = yield* ProjectVocabulary;
+      const first = { ...assumption, codeTerm: "assumption" };
+      const refused = (second: string, codeTerm?: string) =>
+        failureCode(
+          vocabulary.save(id, {
+            terms: [
+              first,
+              { ...assumption, term: second, ...optionalProperty("codeTerm", codeTerm) },
+            ],
+          }),
+        );
+      expect(yield* refused("추정", "Assumption")).toBe("name_taken");
+      expect(yield* refused("Assumption")).toBe("name_taken");
       expect(yield* vocabulary.read(id)).toEqual([]);
     }),
   );

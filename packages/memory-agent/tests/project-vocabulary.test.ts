@@ -33,6 +33,7 @@ const newConversation = Effect.gen(function* () {
 const savedTerm = (term: string, meaning: string) => ({
   term,
   meaning,
+  forbiddenSynonyms: [],
   source: "user" as const,
   reference: "the user said so",
 });

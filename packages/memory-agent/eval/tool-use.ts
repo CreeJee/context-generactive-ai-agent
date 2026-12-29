@@ -178,6 +178,7 @@ const parseFixture = {
 const savedTerm = (term: string, meaning: string): SavedVocabularyTerm => ({
   term,
   meaning,
+  forbiddenSynonyms: [],
   source: "user",
   reference: "the user said so in an earlier conversation",
 });

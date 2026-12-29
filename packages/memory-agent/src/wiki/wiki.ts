@@ -722,7 +722,9 @@ const make = Effect.gen(function* () {
 
   /**
    * Puts a vocabulary term in the Goal's Overlay, replacing the one with the same domainTerm (case
-   * aside). A codeTerm another entry of the Goal's effective view holds, case aside, is refused.
+   * aside). A codeTerm another term holds, case aside, is refused, be it in the Goal's effective
+   * view or in the active Overlay of another Goal, whose term Base gets when that Goal merges. A
+   * wiki proposal holds no name: the user has not approved it.
    */
   const putVocabularyTerm = Effect.fn("Wiki.putVocabularyTerm")(function* (
     projectId: string,
@@ -732,7 +734,15 @@ const make = Effect.gen(function* () {
     const overlay = yield* writableOverlay(projectId, goalInstanceId);
     const key = vocabularyTermKey(entry);
     const holdersOfCodeTerm = yield* sql`
-      SELECT entry_key FROM (${effectiveEntries(projectId, Option.some(overlay))})
+      SELECT entry_key FROM (
+        SELECT kind, entry_key, entry FROM (${effectiveEntries(projectId, Option.some(overlay))})
+        UNION ALL
+        SELECT changed.kind, changed.entry_key, changed.entry
+        FROM wiki_overlays other JOIN wiki_overlay_entries changed
+          ON changed.project_id = other.project_id
+            AND changed.goal_instance_id = other.goal_instance_id
+        WHERE other.project_id = ${projectId} AND other.goal_instance_id <> ${goalInstanceId}
+          AND other.origin = 'goal' AND other.status IN ('draft', 'approved'))
       WHERE kind = 'glossary_term' AND entry_key <> ${key}
         AND lower(json_extract(entry, '$.codeTerm')) = lower(${entry.codeTerm})
       LIMIT 1`;
@@ -926,26 +936,34 @@ const make = Effect.gen(function* () {
    * In one transaction, applies the Goal's active Overlay to Base, raises the project's
    * base_revision by one and marks the Overlay promoted. Gives the new base_revision. Fails with
    * `OverlayNotFound` for a Goal that never wrote to the wiki and `OverlayNotActive` for a closed
-   * Overlay.
+   * Overlay. A term whose codeTerm Base gave another term since it was written stays out of Base,
+   * and the rest is applied.
    */
   const promoteOverlay = Effect.fn("Wiki.promoteOverlay")(function* (goalInstanceId: string) {
     const { projectId } = yield* requireActiveOverlay(goalInstanceId);
     const revision = (yield* baseRevisionOf(projectId)) + 1;
+    const ownEntries = sql`
+        SELECT kind, entry_key, entry FROM wiki_overlay_entries
+        WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`;
+    const appliedEntries = sql`
+        SELECT kind, entry_key, entry FROM (${ownEntries}) own
+        WHERE kind <> 'glossary_term' OR NOT EXISTS (
+          SELECT 1 FROM wiki_base_entries held
+          WHERE held.project_id = ${projectId} AND held.kind = 'glossary_term'
+            AND lower(json_extract(held.entry, '$.codeTerm')) =
+              lower(json_extract(own.entry, '$.codeTerm'))
+            AND held.entry_key NOT IN (
+              SELECT entry_key FROM (${ownEntries}) WHERE kind = 'glossary_term'))`;
     // Every key the Overlay changes leaves Base first, so moving a codeTerm between domainTerms
     // in one Overlay never trips the code term's unique index.
     yield* sql`
         DELETE FROM wiki_base_entries
-        WHERE project_id = ${projectId} AND EXISTS (
-          SELECT 1 FROM wiki_overlay_entries changed
-          WHERE changed.project_id = wiki_base_entries.project_id
-            AND changed.goal_instance_id = ${goalInstanceId}
-            AND changed.kind = wiki_base_entries.kind
-            AND changed.entry_key = wiki_base_entries.entry_key)`;
+        WHERE project_id = ${projectId}
+          AND (kind, entry_key) IN (SELECT kind, entry_key FROM (${appliedEntries}))`;
     yield* sql`
         INSERT INTO wiki_base_entries (project_id, kind, entry_key, entry, changed_revision)
-        SELECT project_id, kind, entry_key, entry, ${revision} FROM wiki_overlay_entries
-        WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
-          AND entry IS NOT NULL`;
+        SELECT ${projectId}, kind, entry_key, entry, ${revision} FROM (${appliedEntries})
+        WHERE entry IS NOT NULL`;
     yield* sql`
         INSERT INTO wiki_base_revisions (project_id, base_revision) VALUES (${projectId}, ${revision})
         ON CONFLICT(project_id) DO UPDATE SET base_revision = excluded.base_revision`;
