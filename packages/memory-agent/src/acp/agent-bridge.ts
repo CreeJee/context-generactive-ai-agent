@@ -77,6 +77,7 @@ import {
   ModelSelectionInput,
   requestFailure,
   type AppApi,
+  ListedRequester,
   type RunSummary,
   type SessionModel,
   type SessionSummary,
@@ -1022,7 +1023,11 @@ const requesterLabel = ({ name }: { readonly name: string | null }) =>
 const approvalTitle = (call: AskedCall, view: ToolView) =>
   Option.match(Option.fromNullishOr(call.requester), {
     onNone: () => view.title,
-    onSome: (requester) => `${requesterLabel(requester)}: ${view.title}`,
+    onSome: (requester) =>
+      `${ListedRequester.match(requester, {
+        subagent: requesterLabel,
+        external_agent: ({ agent }) => agent,
+      })}: ${view.title}`,
   });
 
 /** What each agent a Goal's board starts does, as the editor's list of agents at work names it. */

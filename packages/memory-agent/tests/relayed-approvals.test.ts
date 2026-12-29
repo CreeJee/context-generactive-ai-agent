@@ -228,7 +228,7 @@ describe("durable relayed approvals", () => {
     ).pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer])),
   );
 
-  it.live("expires a retired request after restart without offering it for approval", () =>
+  it.live("recovers an overdue durable timeout and rejects the losing approval", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -244,15 +244,11 @@ describe("durable relayed approvals", () => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const closed = yield* Layer.build(Database.layer(file));
-            const sql = Context.get(closed, SqlClient.SqlClient);
-            yield* sqlRun(
-              `UPDATE owner_workflow_executions SET payload_json = json_set(payload_json,
-                '$.requester', json_object('type', 'external_agent', 'agent', 'codex'),
-                '$.askedBy', 'agent') WHERE workflow_name = 'RelayedApprovalExecution'`,
-            ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
             yield* sqlRun(
               "UPDATE owner_workflow_clocks SET due_at = 0 WHERE status = 'scheduled'",
-            ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+            ).pipe(
+              Effect.provideService(SqlClient.SqlClient, Context.get(closed, SqlClient.SqlClient)),
+            );
           }),
         );
 
