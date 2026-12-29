@@ -91,7 +91,7 @@ testAgent()("project vocabulary", (it) => {
       const [added] = yield* vocabularyPromptFor(conversation, false);
       expect(added?.split("\n").slice(2)).toEqual([
         "- Card: One step of a Plan.",
-        "- 주문 (in English and in code: order; never: buy, purchase): What the user corrected it to.",
+        "- 주문 (in English and in code: order; never: purchase, buy): What the user corrected it to.",
       ]);
       expect(added).not.toContain("save_vocabulary");
 

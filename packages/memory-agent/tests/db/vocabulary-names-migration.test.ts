@@ -74,9 +74,14 @@ const callTo = (name: string, args: string) => ({
   content: "",
   toolCalls: [{ id: "t", type: "function", function: { name, arguments: args } }],
 });
+/** A model's message that quotes an app message, with a call cut off in its arguments. */
+const quoting = (name: string) => ({
+  ...callTo(name, '{"terms": [cut'),
+  content: sentBefore.content,
+});
 const saved = { meaning: "", source: "user", reference: "term" };
 /** Arguments as the model wrote them, spaces included, and as the tool takes them now. */
-const savedBefore = `{"terms": ${json([{ term: "주문", ...saved }])}, "remove": ["term"]}`;
+const savedBefore = `{"terms" : [{"term" : "주문", ${json(saved).slice(1)}], "remove" : ["term"]}`;
 const savedAfter = json({ entries: [{ koreanName: "주문", ...saved }], remove: ["term"] });
 
 /** Rows as 0.11.4 stored them. Words in what people and models wrote are not names. */
@@ -158,7 +163,7 @@ const seed = `
   INSERT INTO chat_thread_messages VALUES
     ('s', 0, '${json(callTo("save_project_terms", savedBefore))}'),
     ('s', 1, '${json(sentBefore).replaceAll("'", "''")}'),
-    ('s', 2, '${json(callTo("save_project_terms", '{"terms": [cut'))}');
+    ('s', 2, '${json(quoting("save_project_terms")).replaceAll("'", "''")}');
   INSERT INTO chat_metadata VALUES ('${modelHandoffNamespace}', 's', '${json({
     type: "handoff",
     target: "t",
@@ -324,7 +329,7 @@ describe("what 0.11.4 stored", () => {
           expect(yield* sqlAll("SELECT message FROM chat_thread_messages ORDER BY rowid")).toEqual([
             { message: json(callTo("save_vocabulary", savedAfter)) },
             { message: json(message) },
-            { message: json(callTo("save_vocabulary", '{"terms": [cut')) },
+            { message: json(quoting("save_vocabulary")) },
           ]);
           expect(yield* sqlAll("SELECT value ->> '$.anchor' AS anchor FROM chat_metadata")).toEqual(
             [{ anchor: fingerprint(message) }],

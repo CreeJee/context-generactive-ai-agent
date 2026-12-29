@@ -211,6 +211,39 @@ describe("Wiki", () => {
     }).pipe(withWiki),
   );
 
+  it.effect(
+    "leaves out an entry whose name is taken, and one that waits for that entry's name",
+    () =>
+      Effect.gen(function* () {
+        const wiki = yield* seedBase;
+        const put = (goalInstanceId: string, koreanName: string, englishName: string) =>
+          wiki.overlay.putVocabularyEntry(
+            "project",
+            goalInstanceId,
+            vocabularyEntry(koreanName, englishName),
+          );
+        yield* wiki.openWikiProposal("project", "proposal");
+        yield* put("proposal", "가", "First");
+        yield* put("proposal", "나", "Second");
+        yield* wiki.openUserEdit("project", "edit");
+        yield* put("edit", "다", "First");
+        yield* put("edit", "가", "Second");
+        yield* wiki.promoteOverlay("edit");
+        yield* put("goal", "나", "Third");
+        yield* wiki.promoteOverlay("proposal");
+
+        const base = yield* wiki.readBase("project");
+        expect(
+          base.vocabularyEntries.map(({ value }) => [value.koreanName, value.englishName]),
+        ).toEqual([
+          ["가", "Second"],
+          ["다", "First"],
+          ["주문", "Order"],
+        ]);
+        expect(yield* wiki.detectOverlayConflicts("project", "goal")).toEqual([]);
+      }).pipe(withWiki),
+  );
+
   it.effect("approves a draft spec once, locks writes and reopens to draft", () =>
     Effect.gen(function* () {
       const wiki = yield* seedBase;

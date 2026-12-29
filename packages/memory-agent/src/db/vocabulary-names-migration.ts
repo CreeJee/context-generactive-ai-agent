@@ -41,13 +41,11 @@ const renameInText = ({ fields, values }: StoredNames) =>
     ],
   ]);
 
-/** The texts that a row holding one of these names has; the stores write JSON without spaces. */
-const holding = ({ fields, values }: StoredNames) => [
-  ...Object.keys(fields).map((field) => `"${field}":`),
-  ...Object.entries(values).flatMap(([field, renames]) =>
-    Object.keys(renames).map((value) => `"${field}":"${value}"`),
-  ),
-];
+/** The names a row to rewrite holds one of. What stands around them, a model's JSON may space. */
+const holding = ({ fields, values }: StoredNames) =>
+  [...Object.keys(fields), ...Object.values(values).flatMap(Object.keys)].map(
+    (name) => `"${name}"`,
+  );
 
 const goalNames: StoredNames = { fields: { outcomes: "expectedResults" }, values: {} };
 const authorNames: StoredNames = { fields: {}, values: { type: { Orchestrator: "Run" } } };
@@ -208,11 +206,18 @@ const reframed = (content: string) =>
         -appFrames.before.end.length,
       )}${appFrames.after.end}`
     : content;
-const renameInAppMessage = rewriteFieldsInText(([key, value]) => [
-  key === "orchestrator"
-    ? ["appNote", value]
-    : [key, key === "content" && Predicate.isString(value) ? reframed(value) : value],
-]);
+/** Only a message with the app's note is the app's; another may quote the frame. */
+const renameInAppMessage = rewriteObjectsInText((object) =>
+  Object.hasOwn(object, "orchestrator")
+    ? Object.fromEntries(
+        Object.entries(object).map(([key, value]) =>
+          key === "orchestrator"
+            ? ["appNote", value]
+            : [key, key === "content" && Predicate.isString(value) ? reframed(value) : value],
+        ),
+      )
+    : object,
+);
 
 const renameSavedEntries = renameInText(savedEntryNames);
 /**

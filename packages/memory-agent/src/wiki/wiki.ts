@@ -433,10 +433,11 @@ const make = Effect.gen(function* () {
       UNION ALL
       SELECT 1, 0, entry_key, named.korean_name, english_name,
         coalesce(same.meaning, named.meaning),
-        (SELECT json_group_array(value) FROM (
-          SELECT value FROM json_each(named.forbidden_synonyms)
-          UNION
-          SELECT value FROM json_each(coalesce(same.forbidden_synonyms, '[]')))),
+        (SELECT json_group_array(value ORDER BY from_same, key) FROM (
+          SELECT 0 AS from_same, key, value FROM json_each(named.forbidden_synonyms)
+          UNION ALL
+          SELECT 1, key, value FROM json_each(coalesce(same.forbidden_synonyms, '[]'))
+          WHERE value NOT IN (SELECT value FROM json_each(named.forbidden_synonyms)))),
         coalesce(same.provenance, named.provenance), from_overlay
       FROM named LEFT JOIN unnamed same ON same.saved_order = (
         SELECT saved_order FROM unnamed
@@ -957,42 +958,56 @@ const make = Effect.gen(function* () {
    * base_revision by one and marks the Overlay promoted. Gives the new base_revision. Fails with
    * `OverlayNotFound` for a Goal that never wrote to the wiki and `OverlayNotActive` for a closed
    * Overlay. A vocabulary entry whose englishName Base gave another entry since it was written stays
-   * out of Base, and the rest is applied. What Base has already is taken off the Overlay first: a
-   * promoted Overlay's entries are the history of what changed in Base.
+   * out of Base, and the rest is applied. A promoted Overlay's entries are the history of what
+   * changed in Base, so those, and what Base has already, are taken off the Overlay first.
    */
   const promoteOverlay = Effect.fn("Wiki.promoteOverlay")(function* (goalInstanceId: string) {
     const { projectId } = yield* requireActiveOverlay(goalInstanceId);
     const revision = (yield* baseRevisionOf(projectId)) + 1;
+    const ofOverlay = sql`project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`;
     yield* sql`
         DELETE FROM wiki_overlay_entries
-        WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
-          AND entry IS (
-            SELECT base.entry FROM wiki_base_entries base
-            WHERE base.project_id = wiki_overlay_entries.project_id
-              AND base.kind = wiki_overlay_entries.kind
-              AND base.entry_key = wiki_overlay_entries.entry_key)`;
-    const ownEntries = sql`
-        SELECT kind, entry_key, entry FROM wiki_overlay_entries
-        WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`;
-    const appliedEntries = sql`
-        SELECT kind, entry_key, entry FROM (${ownEntries}) own
-        WHERE kind <> 'vocabulary_entry' OR NOT EXISTS (
-          SELECT 1 FROM wiki_base_entries held
-          WHERE held.project_id = ${projectId} AND held.kind = 'vocabulary_entry'
-            AND lower(json_extract(held.entry, '$.englishName')) =
-              lower(json_extract(own.entry, '$.englishName'))
-            AND held.entry_key NOT IN (
-              SELECT entry_key FROM (${ownEntries}) WHERE kind = 'vocabulary_entry'))`;
+        WHERE ${ofOverlay} AND entry IS (
+          SELECT base.entry FROM wiki_base_entries base
+          WHERE base.project_id = wiki_overlay_entries.project_id
+            AND base.kind = wiki_overlay_entries.kind
+            AND base.entry_key = wiki_overlay_entries.entry_key)`;
+    // An entry the Overlay changes gives up its englishName in Base, unless it is left out itself.
+    const leftOut = yield* sql`
+        WITH RECURSIVE own AS (
+          SELECT entry_key, lower(json_extract(entry, '$.englishName')) AS english_name
+          FROM wiki_overlay_entries WHERE ${ofOverlay} AND kind = 'vocabulary_entry'),
+        held AS (
+          SELECT entry_key, lower(json_extract(entry, '$.englishName')) AS english_name
+          FROM wiki_base_entries WHERE project_id = ${projectId} AND kind = 'vocabulary_entry'),
+        left_out AS (
+          SELECT own.entry_key FROM own JOIN held USING (english_name)
+          WHERE held.entry_key NOT IN (SELECT entry_key FROM own)
+          UNION
+          SELECT own.entry_key FROM left_out
+          JOIN held ON held.entry_key = left_out.entry_key
+          JOIN own ON own.english_name = held.english_name)
+        DELETE FROM wiki_overlay_entries
+        WHERE ${ofOverlay} AND kind = 'vocabulary_entry'
+          AND entry_key IN (SELECT entry_key FROM left_out)
+        RETURNING entry_key`;
+    yield* Effect.when(
+      Effect.logWarning("Vocabulary entries left out of the wiki, their English names are taken", {
+        goalInstanceId,
+        count: leftOut.length,
+      }),
+      Effect.succeed(leftOut.length > 0),
+    );
     // Every key the Overlay changes leaves Base first, so moving an englishName between entries
     // in one Overlay never trips its unique index.
     yield* sql`
         DELETE FROM wiki_base_entries
-        WHERE project_id = ${projectId}
-          AND (kind, entry_key) IN (SELECT kind, entry_key FROM (${appliedEntries}))`;
+        WHERE project_id = ${projectId} AND (kind, entry_key) IN (
+          SELECT kind, entry_key FROM wiki_overlay_entries WHERE ${ofOverlay})`;
     yield* sql`
         INSERT INTO wiki_base_entries (project_id, kind, entry_key, entry, changed_revision)
-        SELECT ${projectId}, kind, entry_key, entry, ${revision} FROM (${appliedEntries})
-        WHERE entry IS NOT NULL`;
+        SELECT project_id, kind, entry_key, entry, ${revision} FROM wiki_overlay_entries
+        WHERE ${ofOverlay} AND entry IS NOT NULL`;
     yield* sql`
         INSERT INTO wiki_base_revisions (project_id, base_revision) VALUES (${projectId}, ${revision})
         ON CONFLICT(project_id) DO UPDATE SET base_revision = excluded.base_revision`;
