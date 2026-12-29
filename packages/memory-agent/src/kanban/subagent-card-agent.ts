@@ -34,6 +34,7 @@ import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { SkillTools, type SkillToolset } from "../tools/skills.ts";
 import type { GoalArtifact, PlanStep } from "../workflow/workflow.ts";
 import { referencedRules, type RulePhase, type WorkflowRule } from "../workflow/rules.ts";
+import { koreanNames } from "../workflow/prompts.ts";
 import { projectWorkflowRules } from "../workflow/sources.ts";
 import { cardToolNames } from "../workflow/card-capabilities.ts";
 import {
@@ -99,6 +100,7 @@ const cardInstructions = [
   "- If you cannot finish, say exactly what is missing; do not claim the card is done.",
   "- Call yield_card instead of finishing when you should not do the card yourself: MissingPrerequisite when out-of-scope prerequisite work must be done first, TooLarge when the card should be split, RuleUnclear when a rule or decision it depends on is unclear. Put what is needed in its note; your run ends after that step.",
   "- Call record_assumption for a small non-blocking assumption you proceed on (a naming, a default the card leaves open): it is lighter than yield_card RuleUnclear and does not stop the card. Use yield_card RuleUnclear only when the card cannot proceed safely without a decision.",
+  `- ${koreanNames}`,
 ].join("\n");
 
 const verifierInstructions = [
@@ -107,6 +109,7 @@ const verifierInstructions = [
   "- Check every acceptance criterion, every piece of required evidence and the evidence each listed workflow rule asks for. When a criterion depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_card_verdict exactly once with your verdict before your final message.",
+  `- ${koreanNames}`,
 ].join("\n");
 
 const goalVerifierInstructions = [
@@ -114,6 +117,7 @@ const goalVerifierInstructions = [
   "- Check that the cards together meet the Goal's expected results and constraints. Run the project's tests or builds with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_card_verdict exactly once with your verdict before your final message.",
+  `- ${koreanNames}`,
 ].join("\n");
 
 const expectedResultVerifierInstructions = [
@@ -121,6 +125,7 @@ const expectedResultVerifierInstructions = [
   "- Judge the expected result itself, not only the cards' acceptance criteria: the cards are how the expected result was meant to be reached. When the expected result depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_card_verdict exactly once before your final message: passed when the expected result is met, otherwise not passed with what is missing as the reason.",
+  `- ${koreanNames}`,
 ].join("\n");
 
 const conflictResolverInstructions = [

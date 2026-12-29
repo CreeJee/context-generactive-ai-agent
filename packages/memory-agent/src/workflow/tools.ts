@@ -29,6 +29,7 @@ import { BoardAuthor, stepProgressStatus } from "./card.ts";
 import { cardCapabilities } from "./card-capabilities.ts";
 import { EditPlan, type ExpectedResult } from "./contracts.ts";
 import { EditGoal } from "./goal-edit.ts";
+import { koreanNames } from "./prompts.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { SqlClient } from "effect/sql";
 import { ChildProcessSpawner } from "effect/process";
@@ -509,6 +510,7 @@ export const workflowInstructions: {
     const common = `Workflow phase: ${state.phase}.
 Current Goal instance ID: ${goalInstanceId ?? "(none; legacy/unbound)"}. For start_new_goal, use this exact ID as previousGoalInstanceId (null only if none). This is a snapshot; the owner checks the current ID again at request time.
 Goal and Plan are durable artifacts, not substitutes for a conversational answer.
+${koreanNames}
 Use only the workflow artifact tools available in this phase, and update an artifact when the user's decisions materially change it.
 Never claim an artifact was stored unless its update tool completed.
 When an explicit user decision changes saved Goal constraints or non-goals, persist that decision with edit_goal (or update_goal) before proceeding; do not treat an artifact you can update as an external dependency or ask the user to use an unverified Goal editor. Do not ask again for an approval already explicitly given, and never infer permission from a generic resume request. While the Plan runs, a Goal revision returns the workflow to planning unless a kanban board runs it. Synchronize the Plan with the revised Goal and wait until running it is confirmed.
