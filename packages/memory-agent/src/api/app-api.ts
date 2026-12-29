@@ -12,9 +12,8 @@ import { TraceGroup, traceRefusals } from "./app-api/trace.ts";
 import { refusalStatusIn, SameSiteRefusal } from "./refusal.ts";
 
 /**
- * The app's API besides chat (docs/httpapi-migration.md), declared once for the server and the
- * page. Each group is a module of `app-api/`. This module imports no server code, so the browser
- * bundle can use it.
+ * The app's API besides chat, declared once for the server and the page. Each group is a module of
+ * `app-api/`. This module imports no server code, so the browser bundle can use it.
  */
 export class AppApi extends HttpApi.make("app")
   .add(SettingsGroup)

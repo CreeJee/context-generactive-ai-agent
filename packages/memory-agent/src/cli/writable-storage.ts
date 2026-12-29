@@ -3,9 +3,9 @@
  *
  * Unlike `./read-only-storage.ts`, this one writes: it takes the app's own
  * `<storage>/backend.lock` first, then opens (creating it when absent) and migrates the database,
- * and brings up only what one import pass and the indexing after it need — the services listed in
- * `docs/designs/cli-import.md`. Chat, kanban, tools, providers, MCP, skills and the keychain are
- * left out: a CLI run has no use for them and would pay their background loops.
+ * and brings up only what one import pass and the indexing after it need. Chat, kanban, tools,
+ * providers, MCP, skills and the keychain are left out: a CLI run has no use for them and would pay
+ * their background loops.
  *
  * While the app owns the storage folder the layer fails with `StorageLockHeld` instead of taking
  * it: two writers must never open one folder (the read commands keep working regardless).

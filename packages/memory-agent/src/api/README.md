@@ -2,7 +2,7 @@
 
 ## Overview
 
-이 디렉터리는 채팅 HTTP API 계약 `ChatApi`와 그 구현, 그리고 채팅 밖의 앱 API 계약 `AppApi`(`docs/httpapi-migration.md`)를 담는다. 페이지의 Effect 클라이언트와 서버가 이 계약을 함께 쓴다. `AppApi`의 핸들러는 앱(`apps/agent/app/.server/api/`)에 있다. 계약은 `effect/http-api`로 한 번만 선언한다(`docs/effect-ai-migration.md` step 6). 서버 쪽 `chat-api-live.ts`는 `AgentChat` 서비스 위에 핸들러를 구현하고, run의 AG-UI 이벤트를 SSE로 스트리밍한다. 클라이언트 쪽 `chat-session.ts`·`chat-view.ts`는 서버 코드를 import하지 않는다. 이 파일들은 세션의 Atom 묶음을 id별로 노출하고, 페이지는 이 Atom을 `@effect/atom-react`로 읽는다. 묶음은 `keptAtomGroups`가 페이지 수명 동안 강하게 쥔다. `Atom.family`는 만든 값을 약하게만 쥐어서, 아무도 쥐지 않는 묶음은 GC 뒤 새 Atom(빈 화면, 처음부터 다시 읽는 `open`)으로 바뀐다.
+이 디렉터리는 채팅 HTTP API 계약 `ChatApi`와 그 구현, 그리고 채팅 밖의 앱 API 계약 `AppApi`를 담는다. 페이지의 Effect 클라이언트와 서버가 이 계약을 함께 쓴다. `AppApi`의 핸들러는 앱(`apps/agent/app/.server/api/`)에 있다. 계약은 `effect/http-api`로 한 번만 선언한다. 서버 쪽 `chat-api-live.ts`는 `AgentChat` 서비스 위에 핸들러를 구현하고, run의 AG-UI 이벤트를 SSE로 스트리밍한다. 클라이언트 쪽 `chat-session.ts`·`chat-view.ts`는 서버 코드를 import하지 않는다. 이 파일들은 세션의 Atom 묶음을 id별로 노출하고, 페이지는 이 Atom을 `@effect/atom-react`로 읽는다. 묶음은 `keptAtomGroups`가 페이지 수명 동안 강하게 쥔다. `Atom.family`는 만든 값을 약하게만 쥐어서, 아무도 쥐지 않는 묶음은 GC 뒤 새 Atom(빈 화면, 처음부터 다시 읽는 `open`)으로 바뀐다.
 
 ## Interface
 
@@ -24,8 +24,8 @@
 - `EventsGroup` — 페이지가 `EventSource`로 따르는 무효화 SSE(`events` 그룹). `all` GET /api/events, `project` GET /api/projects/:project/events, `session` GET /api/sessions/:session/events. 모두 `AppEventFrame`의 `StreamSse`이고 `NoStore`. 계약 타입 `AppChangedEvent`·`AppReadyEvent`를 다시 내보낸다
 - `GenerationGroup` — 에디터의 글 생성(커밋 글, PR, 브랜치 이름, thread 제목)이 쓰는 단발 모델 호출(`generation` 그룹, `app-api/generation.ts`). `generate` POST /api/generation(`GenerationRequest` `{ prompt, schema, model?, images? }`: `schema`는 답의 JSON Schema 객체, `model`은 `ModelSelection`이고 없으면 앱이 고른 모델, `images`는 base64 이미지 최대 4개이고 이미지를 읽지 못하는 모델에는 빼고 보낸다). 도구, 기억, 대화 저장 없이 모델에게 한 번 묻고, schema에 맞는 JSON을 그대로 답한다. 412 `model_selection_required`(모델을 주지 않았고 앱에도 없음), 503 `provider_unavailable`+`provider`, 401 `login_required`+`auth`, 502 `model_list_failed`(로그인 상태나 목록을 읽지 못함), 404 `model_unavailable`+provider·model·reasoningEffort(준 모델을 provider가 그 effort와 함께 나열하지 않음), 502 `generation_failed`(모델 호출 실패), 504 `generation_timeout`(2분), 422 `output_schema_mismatch`+`issues`(답이 JSON이 아니거나 schema에 맞지 않음; 검증기가 말하는 `위치: 까닭` 목록). SameSite와 `NoStore`. 서비스는 `generation/generate.ts`의 `StructuredGeneration`이다
 - `NoStore` — group의 모든 답(거부 포함)에 `Cache-Control: no-store`를 붙이는 HttpApiMiddleware 서비스 태그(`no-store.ts`). 서버 구현은 pre-response handler로 붙인다
-- `appRefusalStatus` — 앱 API 거부 값의 HTTP 상태. 페이지가 `ApiError.status`를 채울 때 쓴다
-- `AppRefusalCode` — 앱 API 거부가 `error`에 싣는 모든 code의 Schema(`SameSite`의 것 포함). 페이지의 `ApiErrorCode`가 이것과 페이지 자신의 code로 만들어진다
+- `appRefusalStatus` — 앱 API 거부 값의 HTTP 상태
+- `AppRefusalCode` — 앱 API 거부가 `error`에 싣는 모든 code의 Schema(`SameSite`의 것 포함)
 - `RunInput` — AG-UI `RunAgentInput` 필드 이름을 쓰는 run 요청(`runId`, `parentRunId`, 새 user `messages`, `resume`, `forwardedProps.imageIntent`)
 - `ResumeEntry` — interrupt 하나에 대한 페이지의 답(`resolved`/`cancelled`, payload, metadata)
 - `RunEvent` / `RunEventsLost` — SSE 이벤트(id=run 로그 offset, data=JSON 문자열 `AgUiEvent`)와 로그를 읽지 못했을 때의 `run_events_unavailable` 오류

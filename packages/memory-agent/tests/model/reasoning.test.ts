@@ -11,8 +11,8 @@ import type { SubscriptionModelSelection } from "../../src/providers/contracts.t
 /**
  * A response keeps the reasoning the next request needs, in the shape TanStack stored it: the
  * model's parts, made a prompt and then stored messages, hold the thinking and signatures that
- * TanStack's message for the same provider events held (docs/effect-ai-migration.md step 2). The
- * golden file keeps the messages the comparison with TanStack proved equal.
+ * TanStack's message for the same provider events held. The golden file keeps the messages the
+ * comparison with TanStack proved equal.
  */
 
 const clientOf = (events: ReadonlyArray<NormalizedStreamEvent>): StreamingOAuthClient => ({

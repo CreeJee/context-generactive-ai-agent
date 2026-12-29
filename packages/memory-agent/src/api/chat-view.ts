@@ -8,9 +8,9 @@ import {
 } from "./chat-api.ts";
 
 /**
- * What a page shows of a session, built from its snapshot and the AG-UI events of its runs
- * (docs/effect-ai-migration.md step 6). The messages keep the snapshot's shape, so a message a run
- * writes looks the same once the page reads the session again.
+ * What a page shows of a session, built from its snapshot and the AG-UI events of its runs. The
+ * messages keep the snapshot's shape, so a message a run writes looks the same once the page reads
+ * the session again.
  */
 
 /** Why the last run failed, as its `RUN_ERROR` said. */

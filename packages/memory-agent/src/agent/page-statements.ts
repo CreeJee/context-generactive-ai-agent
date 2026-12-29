@@ -9,9 +9,8 @@ import {
 import { type StoredMessage, StoredUserMessage } from "../chat-store/schema.ts";
 
 /**
- * What a chat request adds to the thread on the Effect AI loop (docs/effect-ai-migration.md step
- * 4). The thread holds the conversation, so the page sends only its new user statement: the answers and
- * tool results were written by runs and are already stored.
+ * What a chat request adds to the thread. The thread holds the conversation, so the page sends only
+ * its new user statement: the answers and tool results were written by runs and are already stored.
  */
 
 /** The user messages of a request as the thread keeps them, each with the time the server received it. */

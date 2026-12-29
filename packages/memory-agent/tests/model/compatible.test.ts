@@ -20,9 +20,9 @@ import { toPrompt } from "../../src/model/prompt.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 
 /**
- * The compatible model's contract (docs/effect-ai-migration.md step 2): what it sends and where,
- * what it emits for the endpoint's chunks, which failures its `AiError` carries, and what it never
- * logs. The request bodies are compared with TanStack's in requests.test.ts.
+ * The compatible model's contract: what it sends and where, what it emits for the endpoint's chunks,
+ * which failures its `AiError` carries, and what it never logs. The request bodies are compared with
+ * TanStack's in requests.test.ts.
  */
 
 const endpoint = {

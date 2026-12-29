@@ -1,11 +1,10 @@
 import { Schema } from "effect";
 
 /**
- * The provider models this app knows. The app owns the lists so the provider packages can go
- * (docs/effect-ai-migration.md step 2); a model a provider adds is added here. Anthropic models
- * are grouped by family, newest first, because the model picker shows them in this order. The
- * OpenAI lists keep the order @tanstack/ai-openai 1.0.0 listed them in, and new models are added
- * at the end.
+ * The provider models this app knows. The app owns the lists, so a model a provider adds is added
+ * here. Anthropic models are grouped by family, newest first, because the model picker shows them in
+ * this order. The OpenAI lists keep the order @tanstack/ai-openai 1.0.0 listed them in, and new
+ * models are added at the end.
  */
 
 export const AnthropicChatModel = Schema.Literals([

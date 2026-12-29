@@ -17,7 +17,7 @@ import { fromPrompt, toPrompt } from "./prompt.ts";
 /**
  * The history a provider request carries, built from stored messages the way TanStack 1.0 built it
  * (`transformMessagesForReplay`, then `sanitizeProviderRequest`). A conversation continued after
- * the switch must send the requests it sent before (docs/effect-ai-migration.md step 2).
+ * the switch must send the requests it sent before.
  */
 
 type AssistantMessage = Extract<StoredMessage, { readonly role: "assistant" }>;

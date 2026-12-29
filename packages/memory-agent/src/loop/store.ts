@@ -36,9 +36,9 @@ import { isEmptyUserText } from "../messages/empty-user.ts";
 import { optionalProperty } from "../optional-property.ts";
 
 /**
- * A run's chat rows on the app's SqlClient (docs/effect-ai-migration.md step 4): the thread and its
- * messages, the run record, its interrupts and the chat metadata, with the stored shapes of
- * `chat-store/schema.ts`. Each save rewrites the thread's shown messages from its first change on.
+ * A run's chat rows on the app's SqlClient: the thread and its messages, the run record, its
+ * interrupts and the chat metadata, with the stored shapes of `chat-store/schema.ts`. Each save
+ * rewrites the thread's shown messages from its first change on.
  */
 
 /** A thread's messages from their rows' JSON texts, in order. */

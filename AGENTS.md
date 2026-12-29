@@ -36,8 +36,8 @@ release. Add a tool name to select part of the graph. For example, run
 
 ## Project Structure
 
-- apps의 agent는 메인 에이전트 앱으로, 최종 로딩과 채팅 라우터 API를 담당한다.
-- packages의 memory-agent는 에이전트 로직을 담당하고, turbovec은 이전 POC의 네이티브 모듈이다.
+- apps의 agent는 엔진 실행 파일로, 로딩과 HTTP API(`/api/*`), MCP 창구(`/mcp`), 문제 제보 페이지(`/report`)를 담당한다. 대화·보드·설정 화면은 이 저장소가 아니라 Context Agent 앱에 있다.
+- packages의 memory-agent는 에이전트 로직을, turbovec은 벡터 인덱스와 lexical 색인의 네이티브 애드온을, native-io는 네이티브 파일 입출력을 담당한다.
 - tools에는 개발 도구를 둔다.
 - lint에는 이 저장소의 커스텀 린트 규칙(anti-slop Oxlint 플러그인)을 둔다. 가져온 코드라 lint·fmt 대상에서 빠진다.
 - 래포지토리에서는 typescript 를 무조건 사용해야한다.
@@ -173,7 +173,7 @@ bad: import { nanoid } from "nanoid"
 - 저장소 루트에 `.codegraph/`가 있으면 CodeGraph의 `codegraph_explore`를 사용하시오. `query`에는 질문, 심볼 이름 또는 파일 경로를 넣으시오. 예: `codegraph_explore({ query: "workspaceInstructions" })`, `codegraph_explore({ query: "packages/memory-agent/src/agent/project-instructions.ts" })`. 다른 저장소를 탐색할 때는 `projectPath`에 그 저장소의 절대 경로를 지정하시오.
 - 질의 요령:
   - 질의에는 심볼 이름이나 파일 경로를 넣으시오. `server`, `runtime`, `instructions`처럼 여러 파일에 흔한 낱말은 관계없는 파일을 끌어오므로 빼시오.
-  - 도구 이름(`run_skill`), API 경로, SQL 컬럼처럼 코드에 문자열로만 나오는 이름에서 시작할 때는 텍스트 검색으로 그 문자열을 다루는 심볼(예: `run_skill` → `runSkill`)을 먼저 찾고, 그 심볼로 그래프에 질의하시오.
+  - 도구 이름(`run_command`), API 경로, SQL 컬럼처럼 코드에 문자열로만 나오는 이름에서 시작할 때는 텍스트 검색으로 그 문자열을 다루는 심볼(예: `run_command` → `runCommand`)을 먼저 찾고, 그 심볼로 그래프에 질의하시오.
   - 결과에 찾던 심볼이 없으면 텍스트 검색으로 넘어가기 전에, 결과에 나온 이름으로 좁혀 한 번 더 질의하시오.
   - `run_code`로 호출을 묶을 때도 도구는 같은 기준으로 고르시오. 묶는다는 이유로 그래프 질의를 텍스트 검색으로 바꾸지 마시오.
 - 받은 소스·노드·엣지·시그니처를 확인하려고 같은 파일을 다시 읽거나 텍스트 검색하지 마시오. 필요한 내용이 빠졌으면 더 구체적인 심볼이나 파일 경로로 다시 질의하시오.

@@ -10,9 +10,9 @@ import {
 } from "../../src/loop/scheduler.ts";
 
 /**
- * The scheduler's rules (docs/effect-ai-migration.md "도구 실행 방식"): a read starts when it is
- * admitted, a write after a complete finish without waiting for other calls, an incomplete
- * response's writes never run, and outcomes come back in call order. Types cannot check an order.
+ * The scheduler's rules: a read starts when it is admitted, a write after a complete finish without
+ * waiting for other calls, an incomplete response's writes never run, and outcomes come back in call
+ * order. Types cannot check an order.
  */
 
 const read = (id: string): StepCall => ({ id, name: "read_file", params: {} });

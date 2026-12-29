@@ -14,7 +14,7 @@
 - `WriteSlots`(`write-slots.ts`) — worker 쪽 쓰기 차례 대기열. `writing(effect)`는 서버가 차례를 줄 때까지 기다렸다 `effect`를 돌리고, `grant`는 가장 오래 기다린 조각을 쓰게 한 뒤 다 쓸 때까지 돌아오지 않는다. `asked`는 차례를 청한 조각마다 이벤트를 하나 낸다
 - `PassEvent` — `Progress`(checked·total·written·failed)와 `Finished`(+`counts`)로 된 TaggedUnion
 - `ImportWorkerSetup` — worker 시작 인자 스키마(`storageRoot`, `home`)
-- `TranscriptPass` — worker가 돌리는 transcript 1회 pass 서비스. `TranscriptPass.layer(home)`이고 `pass.ts` 본문은 바이트 상한 때문에 읽지 않았다
+- `TranscriptPass` — worker가 돌리는 transcript 1회 pass 서비스. `TranscriptPass.layer(home)`으로 제공한다
 - `TranscriptCounts` / `Cursor` / `ImportStoreFailed` / `ImportStoreReason` — `pass.ts`의 transcript 수·cursor·저장 실패 타입(그래프 심볼 목록 기준)
 - `BulkNodes` — 옮긴 대화를 node 테이블에 바로 쓰는 서비스. `write(migration)`을 제공하고 `BulkNodes.layer`가 `NodeCrypto.layer`를 포함한다
 - `Migration` / `MigrationCount` / `BulkWriteFailed` — bulk 쓰기의 입력(source, projectId, sessionId, items, interpret), 결과(written, repeated), 실패 오류
@@ -61,8 +61,7 @@
 
 - SQLite 쓰기(`bulk.ts`): `nodes`, `edges`(`ON CONFLICT DO NOTHING`), `node_refs`, `interpret_jobs`(`pending`), `imported_nodes`에 INSERT한다. 대화 조각마다 transaction 하나를 쓴다.
 - SQLite 쓰기(`pass.ts`): 처음 읽는 transcript는 `Sessions.createImported`로 세션과 매핑(`imported_sessions`)을 한 transaction에 쓴다. 다시 읽을 때는 매핑으로 그 세션을 찾는다.
-- SQLite 읽기: `bulk.ts`는 `nodes`, `node_refs`, `imported_nodes`를 읽고, `importer.ts`는 `import_cursors`에서 소스별 집계, skipped 폴더, 실패 transcript를 `LIMIT 20`으로 읽는다. `pass.ts`의 `Cursor`·`ImportStoreFailed` 저장 동작은 읽지 않았다.
-- worker thread: `importer.ts`가 `runtimeWorker("import-worker")` 파일로 `node:worker_threads` `Worker`를 `NodeWorker.layer`로 띄우고 `ref`/`unref`를 조절한다. layer Scope가 닫히면 멈춘다.
+- SQLite 읽기: `bulk.ts`는 `nodes`, `node_refs`, `imported_nodes`를 읽고, `importer.ts`는 `import_cursors`에서 소스별 집계, skipped 폴더, 실패 transcript를 `LIMIT 20`으로 읽는다.- worker thread: `importer.ts`가 `runtimeWorker("import-worker")` 파일로 `node:worker_threads` `Worker`를 `NodeWorker.layer`로 띄우고 `ref`/`unref`를 조절한다. layer Scope가 닫히면 멈춘다.
 - child process: `Checkouts`가 `ChildProcessSpawner`로 `git rev-parse`, `git config --get remote.origin.url`, `git worktree list --porcelain`, `git cat-file -e`를 실행한다.
 - 파일 시스템: `Checkouts`가 `readDirectory`·`stat`·`exists`·canonical path를 읽는다. `sources.ts`와 `lines.ts`(읽지 않음)는 그래프 심볼 기준으로 home 아래 transcript 파일을 찾고, offset부터 읽고, zstd를 푼다.
 - 이벤트: `Importer`가 진행 상태가 바뀔 때 `AppEvents.publishGlobal("imports")`를 발행한다.

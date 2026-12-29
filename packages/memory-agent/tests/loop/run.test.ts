@@ -45,11 +45,11 @@ import { ToolFailed } from "../../src/tools/failure.ts";
 import { CallPlan, runTool } from "../../src/tools/run-tool.ts";
 
 /**
- * The run loop's order and bookkeeping (docs/effect-ai-migration.md step 4), which types cannot
- * check: a call waiting for approval does not hold the others back, the resume runs only the calls
- * that had no answer and keeps results in call order, a refused resume starts nothing, a cut run
- * keeps what it wrote, and every step offers the provider's own tools. A tool's plan can run a call
- * without asking or have it asked about with other arguments.
+ * The run loop's order and bookkeeping, which types cannot check: a call waiting for approval does
+ * not hold the others back, the resume runs only the calls that had no answer and keeps results in
+ * call order, a refused resume starts nothing, a cut run keeps what it wrote, and every step offers
+ * the provider's own tools. A tool's plan can run a call without asking or have it asked about with
+ * other arguments.
  */
 
 const database = Effect.acquireRelease(

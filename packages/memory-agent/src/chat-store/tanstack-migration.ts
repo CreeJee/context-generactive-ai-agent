@@ -22,8 +22,7 @@ import { optionalProperty } from "../optional-property.ts";
 
 /**
  * The one migration of the Effect AI switch: the chat rows TanStack wrote move to the shapes of
- * `schema.ts` (step 1 of docs/effect-ai-migration.md). Each transform is idempotent, so a row
- * already migrated passes through unchanged.
+ * `schema.ts`. Each transform is idempotent, so a row already migrated passes through unchanged.
  */
 
 type JsonObject = { readonly [key: string]: JsonValue };

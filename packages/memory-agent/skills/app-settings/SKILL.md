@@ -18,8 +18,8 @@ every project, the second to the current one:
 - App settings such as the model and web search: `<storage root>/config.json`
 
 Settings in the project can be changed with the file tools. The storage root also holds the
-account login and the memory database, so neither the file tools nor sh skill scripts open it:
-for a file there, show the user the exact change to make. Never print keys or tokens these files
+account login and the memory database, so the file tools do not open it, and a command must not
+either: for a file there, show the user the exact change to make. Never print keys or tokens these files
 hold.
 
 An agent or MCP server that is added or changed does nothing until the user trusts it in the app's

@@ -18,9 +18,8 @@ import { followRuns, type ReadRuns, type RunSight } from "./follow-runs.ts";
 import { keptAtomGroups } from "./kept-atom-groups.ts";
 
 /**
- * A page's open sessions as atoms on `ChatApi` (docs/effect-ai-migration.md step 6): what the page
- * shows of each, and the runs it starts, answers and rejoins. The page's hook reads them with
- * `@effect/atom-react`. This module imports no server code.
+ * A page's open sessions as atoms on `ChatApi`: what the page shows of each, and the runs it
+ * starts, answers and rejoins. This module imports no server code.
  */
 
 const makeClient = HttpApiClient.make(ChatApi);

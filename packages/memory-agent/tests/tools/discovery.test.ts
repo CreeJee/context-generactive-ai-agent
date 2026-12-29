@@ -8,8 +8,8 @@ import { runTool, type RunTool } from "../../src/tools/run-tool.ts";
 import { matchGolden, runToolRequestBodies } from "../support/requests.ts";
 
 /**
- * Lazy tools are offered and discovered as TanStack's lazy tool manager did
- * (docs/effect-ai-migration.md step 3), and a call by a lazy tool's name opens it without discovery.
+ * Lazy tools are offered and discovered as TanStack's lazy tool manager did, and a call by a lazy
+ * tool's name opens it without discovery.
  */
 
 const PathInput = Schema.Struct({ path: Schema.String });

@@ -323,8 +323,8 @@ const migrateInterrupts = (interrupts: JsonValue) =>
 
 /**
  * A stream chunk without what TanStack adds to it: its metadata, and that of the messages of a
- * snapshot and the interrupts of an outcome. Chunks become plain AG-UI 1.0 with the switch
- * (docs/effect-ai-migration.md), so only the rest of a chunk is compared.
+ * snapshot and the interrupts of an outcome. Chunks are plain AG-UI 1.0 since the
+ * switch to Effect AI, so only the rest of a chunk is compared.
  */
 export const withoutChunkMetadata = (chunk: JsonValue): JsonValue => {
   if (!isObject(chunk)) return chunk;

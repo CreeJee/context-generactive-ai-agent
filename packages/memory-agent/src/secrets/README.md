@@ -24,8 +24,7 @@
 - `RedactionFailed` — `Schema.TaggedError`, `reason: "redaction-failed" | "worker-lost"`. `sweep.ts`에서도 re-export한다.
 - `Redact` / `RedactRpcs` — `Rpc.make("Redact")`(payload `{ kind, texts }`, success는 텍스트 순서대로 `{ text, hidden }[]`)와 그 `RpcGroup`.
 - `redact-worker.ts` — worker thread 진입 모듈. `RpcServer.layer(RedactRpcs, { concurrency: 1 })`를 `NodeWorkerRunner`로 띄운다. `runtimeWorker("redact-worker")`로 로드한다.
-- `SecretSweep` — `Context.Service`(`memory-agent/secrets/sweep/SecretSweep`). `SecretSweep.layer(running = true)`로 제공한다. 서비스 멤버는 `make`(171-431행)가 돌려주며, scan은 300행 이후를 읽지 않았다.
-- `SweepProgress` — `{ target, done, hidden }` 인터페이스.
+- `SecretSweep` — `Context.Service`(`memory-agent/secrets/sweep/SecretSweep`). `SecretSweep.layer(running = true)`로 제공한다.- `SweepProgress` — `{ target, done, hidden }` 인터페이스.
 - `SweepStoreFailed` — `Schema.TaggedError`. sweep이 진행 상황을 읽거나 기록하지 못했음을 나타낸다.
 - `sweepVersion` — 탐지기 버전(현재 1). 올리면 모든 테이블을 처음부터 다시 sweep한다.
 

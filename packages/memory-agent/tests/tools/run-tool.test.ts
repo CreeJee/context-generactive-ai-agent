@@ -5,10 +5,7 @@ import { PathRejected } from "../../src/files/paths.ts";
 import { guardedEffect } from "../../src/tools/failure.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
 
-/**
- * A call's result and failure reach the model as they did through TanStack
- * (docs/effect-ai-migration.md step 3).
- */
+/** A call's result and failure reach the model as they did through TanStack. */
 
 const callWith = <A, E>(handler: () => Effect.Effect<A, E>) =>
   runTool({
