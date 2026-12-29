@@ -20,8 +20,8 @@ import {
 export { GoalMergeState };
 
 /**
- * What the project scheduler stores about kanban Goals (docs/kanban-orchestration.md "프로젝트
- * 스케줄러"): each Goal's target branch, the Goals it waits for, where its merge into the target
+ * What the project scheduler stores about kanban Goals:
+ * each Goal's target branch, the Goals it waits for, where its merge into the target
  * stands, and the branches a project never merges into on its own. Where a Goal stands among the
  * project's Goals is the priority tree's (`GoalOrder`); the row's old priority column is unused.
  */

@@ -285,7 +285,7 @@ const make = Effect.fn("Database.make")(function* (
           // between attempts instead (`sqlClientOver`).
           sqlite.exec("PRAGMA busy_timeout = 5000");
           // Up to 64 MiB of pages instead of 2: updating the trigram index reads and rewrites many of
-          // them, and a bulk write took a fifth less time (docs/decisions.md).
+          // them, and a bulk write took a fifth less time.
           sqlite.exec("PRAGMA cache_size = -65536");
         },
         catch: openFailed,

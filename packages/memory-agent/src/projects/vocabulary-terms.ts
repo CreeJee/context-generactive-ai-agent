@@ -6,8 +6,8 @@ import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { oneLine } from "./one-line.ts";
 
 /**
- * What words mean in a project, kept as one list per project (docs/decisions.md "Goal은 맞춘 뒤에
- * 맡긴다"). The conversation that shapes a Goal finds what each word of the request means, from the
+ * What words mean in a project, kept as one list per project.
+ * The conversation that shapes a Goal finds what each word of the request means, from the
  * user, the code, a document or the web, and saves it here. Every later run of the project, its
  * card agents and verifiers included, starts with the list as part of the project vocabulary
  * (`project-vocabulary.ts`), so one word keeps one meaning across cards and across Goals.

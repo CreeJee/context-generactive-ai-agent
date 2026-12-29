@@ -161,8 +161,7 @@ export const currentGpuCheck = (settings: Settings) =>
 /**
  * The mode each choice runs. `auto` is the gpu mode, which falls back to its own file on the CPU
  * where WebGPU fails (`modes`), so no check is needed first and the vectors never depend on the
- * machine. EmbeddingGemma 2 on WebGPU is faster and takes less memory than on the CPU
- * (docs/decisions.md, 2026-11-06).
+ * machine. EmbeddingGemma 2 on WebGPU is faster and takes less memory than on the CPU.
  */
 const modeOfChoice = {
   auto: "gpu",

@@ -46,7 +46,7 @@ import { logFailure } from "../runtime/logged-failures.ts";
 import { CardWorkspaceJanitor } from "./workspace-janitor.ts";
 
 /**
- * Kanban card assignment on DurableQueue (docs/kanban-orchestration.md "큐: DurableQueue"). One
+ * Kanban card assignment on DurableQueue. One
  * card attempt is one queue item keyed `goalInstanceId:cardId:attemptNo`; its
  * `KanbanCardAttempt` workflow only offers the item and waits for the worker's result. The
  * handler records the outcome itself, so the orchestrator reads results from the database and a
@@ -123,8 +123,8 @@ export class CardQueueGate extends Context.Service<
  * item again. A delivery after the first one was cut off goes on. A delivery again that was cut
  * off before it left a run of its agent got nowhere: the next delivery does not run the agent and
  * the card climbs its ladder with an agent failure. One that left a run goes on only while that
- * run got somewhere (`CardAgentRun.previousRun`) (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어
- * 간다", 2026-12-04). An item whose payload cannot be read is still dead-lettered.
+ * run got somewhere (`CardAgentRun.previousRun`).
+ * An item whose payload cannot be read is still dead-lettered.
  */
 export const cardQueueFactoryLayer = Layer.effect(
   PersistedQueue.PersistedQueueFactory,

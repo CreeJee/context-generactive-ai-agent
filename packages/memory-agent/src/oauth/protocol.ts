@@ -79,7 +79,7 @@ export interface ProviderProtocol {
   readonly scopes: string;
   readonly modelUrl: string;
   readonly catalogUrl: string;
-  /** The internal usage endpoint the provider's own CLI reads (docs/subscription-quota-research.md). */
+  /** The internal usage endpoint the provider's own CLI reads. */
   readonly usageUrl: string;
   readonly callbackPath: string;
   readonly callbackPort: number | null;

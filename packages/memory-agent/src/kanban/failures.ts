@@ -5,8 +5,8 @@ import type { CardWorktreeFailed, CardWorktreeFailedReason } from "./worktree.ts
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
- * Why kanban cards fail and why the loop holds them, as closed literal sets (decisions.md "칸반 실패
- * 사유는 닫힌 태그로 (2026-10-18)"). Pages pick their wording from the tags; words a model wrote are
+ * Why kanban cards fail and why the loop holds them, as closed literal sets.
+ * Pages pick their wording from the tags; words a model wrote are
  * kept apart in `note` and never branched on. Anything not named here is a `Defect`.
  */
 

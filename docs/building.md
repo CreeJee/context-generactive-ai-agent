@@ -13,21 +13,21 @@
 
 ## 준비물
 
-| 도구                  | 용도                              | 설치                                                                                                                                     |
-| --------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Git                   | 저장소                            |                                                                                                                                          |
-| Vite+ (`vp`)          | Node 26.12.1, pnpm, 빌드와 테스트 | macOS/Linux `curl -fsSL https://vite.plus \| bash`, Windows(PowerShell) `irm https://vite.plus/ps1 \| iex`                               |
-| Rust (stable, rustup) | turbovec 네이티브 애드온          | https://rustup.rs                                                                                                                        |
-| C/C++ 빌드 도구       | Rust 링커, 네이티브 빌드          | macOS `xcode-select --install`, Windows Visual Studio Build Tools의 "C++를 사용한 데스크톱 개발", Linux `build-essential`(Debian/Ubuntu) |
+| 도구                  | 용도                      | 설치                                                                                                                                     |
+| --------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Git                   | 저장소                    |                                                                                                                                          |
+| Vite+ (`vp`)          | Node, pnpm, 빌드와 테스트 | macOS/Linux `curl -fsSL https://vite.plus \| bash`, Windows(PowerShell) `irm https://vite.plus/ps1 \| iex`                               |
+| Rust (stable, rustup) | turbovec 네이티브 애드온  | https://rustup.rs                                                                                                                        |
+| C/C++ 빌드 도구       | Rust 링커, 네이티브 빌드  | macOS `xcode-select --install`, Windows Visual Studio Build Tools의 "C++를 사용한 데스크톱 개발", Linux `build-essential`(Debian/Ubuntu) |
 
-- Node는 루트 `.node-version`(26.12.1)을 Vite+가 읽어 맞춥니다. 따로 설치하지 않아도 됩니다. 실행 파일 빌드(Node SEA)에 25.7 이상이 필요합니다.
+- Node 버전은 루트의 `.node-version`이 정하고, Vite+가 읽어 맞춥니다. 따로 설치하지 않아도 됩니다. 실행 파일 빌드(Node SEA)에 25.7 이상이 필요합니다.
 - `cargo`가 PATH에 있어야 합니다(rustup은 `~/.cargo/bin`에 설치). 없으면 turbovec 빌드가 `spawnSync cargo ENOENT`로 멈춥니다.
 
 ## 빌드
 
 ```bash
-git clone git@github.com:CreeJee/topic-generactive-ai-agent.git
-cd topic-generactive-ai-agent
+git clone https://github.com/CreeJee/context-generactive-ai-agent.git
+cd context-generactive-ai-agent
 vp install
 
 cd apps/agent
@@ -38,7 +38,7 @@ vp run smoke-package   # 저장소 밖에서 실행해 확인
 - 결과물: `apps/agent/dist/context-agent-<플랫폼>-<아키텍처>/context-agent`(Windows는 `.exe`)와 `.sha256`.
 - `vp run package`는 필요한 네이티브 파일(turbovec, onnxruntime, keyring, sharp)이 하나라도 없으면 무엇을 해야 하는지 알리고 멈춥니다.
 - 빌드 결과는 Vite Task가 캐시합니다. 소스를 바꾸지 않았다면 turbovec은 cargo 없이 캐시에서 복원됩니다.
-- 모노레포 전체 빌드만 할 때는 루트에서 `pnpm build`(또는 `vp run build`).
+- 루트의 `vp run build`는 `apps/agent`의 `vp run package`와 같습니다.
 - 개발 서버는 루트에서 `vp run dev`([apps/agent](../apps/agent/README.md)).
 
 ## 실행 파일 쓰기
@@ -102,7 +102,7 @@ vp run notarize          # dist/context-agent-darwin-arm64.dmg (+ .sha256)
 
 테스트를 거치지 않고 올리려면 `.github/workflows/release-without-checks.yml`("Release binaries without checks")을 손으로 실행하고 `tag`에 발행한 릴리스의 태그(예: `0.1.0`)를 넣습니다. `gh workflow run release-without-checks.yml -f tag=0.1.0`도 같습니다. 그 태그를 checkout해 같은 두 플랫폼에서 `vp run package`만 돌리고, 위와 같은 이름의 압축을 그 릴리스에 덮어 올립니다. 태그에 릴리스가 없으면 빌드 전에 멈추고, pre-release면 prerelease 채널로 빌드합니다. 이 워크플로는 저절로 돌지 않습니다.
 
-문제 제보의 개발자 Discord 웹훅은 저장소 secret `DISCORD_WEBHOOK_URL`에서 실행 파일 빌드 단계로만 넘어가 실행 파일에 들어갑니다. secret이 없으면 웹훅 없이 빌드됩니다. 로컬 빌드도 `DISCORD_WEBHOOK_URL`을 주고 `vp run package`를 실행하면 같습니다. 실행 파일을 가진 누구나 이 주소를 꺼낼 수 있으니 [제보 문서](./reporting.md#배포본의-개발자-웹훅-2026-10-12)의 주의를 보세요.
+문제 제보의 개발자 Discord 웹훅은 저장소 secret `DISCORD_WEBHOOK_URL`에서 실행 파일 빌드 단계로만 넘어가 실행 파일에 들어갑니다. secret이 없으면 웹훅 없이 빌드됩니다. 로컬 빌드도 `DISCORD_WEBHOOK_URL`을 주고 `vp run package`를 실행하면 같습니다. 실행 파일을 가진 누구나 이 주소를 꺼낼 수 있으니 [제보 문서](./reporting.md#웹훅-주소의-노출과-교체)의 주의를 보세요.
 
 워크플로가 만든 macOS 실행 파일은 ad-hoc 서명입니다. 서명과 공증한 `.dmg`는 위 "macOS 서명과 공증"대로 로컬에서 만들어 같은 릴리스에 올립니다.
 
@@ -113,8 +113,8 @@ vp run notarize          # dist/context-agent-darwin-arm64.dmg (+ .sha256)
 Linux는 로컬 빌드만 지원하며, 명령은 위 "빌드" 절과 같습니다. 릴리스에서 제외한 이유와 실행 조건은 다음과 같습니다:
 
 - glibc: 실행 파일은 빌드한 기기의 glibc보다 오래된 시스템에서 돌지 않습니다(turbovec `.so`가 그 기기 glibc에 묶임). 여러 배포판에 나눠 줄 것이라면 오래된 배포판(예: Ubuntu 22.04, glibc 2.35)에서 빌드합니다. Alpine(musl)은 onnxruntime-node에 musl 빌드가 없어 지원하지 않습니다.
-- 키체인: 구독 계정 로그인 토큰과 Kagi 키는 OS 키체인에만 저장합니다. Linux에서는 Secret Service(D-Bus + gnome-keyring 또는 KWallet)가 필요합니다. GNOME, KDE 데스크톱에서는 되지만, SSH 서버, 헤드리스, WSL처럼 Secret Service가 없는 곳에서는 구독 계정 로그인이 실패합니다.
-  - 헤드리스에서 스모크 테스트를 돌리려면 세션 버스와 키링을 띄웁니다: `dbus-run-session -- sh -c 'echo -n "" | gnome-keyring-daemon --unlock && vp run smoke-package'`.
+- 키체인: 구독 계정 로그인 토큰과 API 키는 기본으로 OS 키체인에 저장합니다. Linux에서는 Secret Service(D-Bus + gnome-keyring 또는 KWallet)가 필요합니다. SSH 서버, 헤드리스, WSL처럼 Secret Service가 없는 곳에서는 저장이 실패하므로, `CONTEXT_AGENT_SECRET_DIRECTORY`와 `CONTEXT_AGENT_SECRET_KEY`(또는 `CONTEXT_AGENT_SECRET_KEY_FILE`)를 주어 암호화한 파일에 저장하게 합니다. 루트 `Dockerfile`이 이 방법을 씁니다.
+  - 키체인을 쓰는 헤드리스에서 스모크 테스트를 돌리려면 세션 버스와 키링을 띄웁니다: `dbus-run-session -- sh -c 'echo -n "" | gnome-keyring-daemon --unlock && vp run smoke-package'`.
 - 브라우저: `xdg-open`으로 엽니다. 없으면 터미널에 나온 주소를 직접 엽니다.
 - 원격 접속: 서버는 `127.0.0.1`에만 열립니다. SSH로 쓰려면 `ssh -L 5173:127.0.0.1:5173 <호스트>`로 포트를 넘깁니다.
 

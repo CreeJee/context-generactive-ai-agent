@@ -26,7 +26,7 @@ export const PublicationState = Data.taggedEnum<PublicationState>();
  *
  * Only updates take the gate, so they run one at a time. A read takes no permit: it checks every
  * hit against its own SQLite snapshot, so a vector added before its rows are committed is dropped
- * there, and a read never waits for an update (docs/vector-index-design.md, 6).
+ * there, and a read never waits for an update.
  */
 export const makePublication = Effect.fn("NativePublication.make")(function* (epoch: string) {
   const gate = yield* Semaphore.make(1);

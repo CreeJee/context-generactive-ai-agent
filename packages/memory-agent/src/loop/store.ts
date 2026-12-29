@@ -139,8 +139,7 @@ export const cutOutside = (run: StoredRun) =>
 
 /**
  * Whether the run got somewhere: a run that went on with a cut run did only when it saved a step.
- * A run that did not is not run again, so the retries stop where they no longer get anywhere
- * (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04).
+ * A run that did not is not run again, so the retries stop where they no longer get anywhere.
  */
 export const madeProgress = (run: StoredRun) => !run.continuesCut || run.savedSteps > 0;
 

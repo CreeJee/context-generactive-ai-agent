@@ -12,7 +12,7 @@ import { SqlClient, type SqlError } from "effect/sql";
 import { GoalScheduleStorageFailed, GoalScheduleStorageReason } from "./goal-schedules.ts";
 
 /**
- * The priority tree of the project scheduler (docs/kanban-orchestration.md "프로젝트 스케줄러"):
+ * The priority tree of the project scheduler:
  * projects in one order, and inside a project its Goals (conversations with a Plan) in one order.
  * Cards keep their Plan's order below that. A person moves a project or a Goal while boards run; a
  * project or Goal nobody placed comes after the placed ones, oldest first.

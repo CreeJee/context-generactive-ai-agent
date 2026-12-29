@@ -17,8 +17,7 @@ import { Hex } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
 
 /**
- * Skills the app keeps in its own storage, apart from any git checkout (decisions.md "에이전트가
- * 저장한 스킬은 앱 저장소에 후보로 두고, 검토를 통과한 것만 정식 스킬로 올린다 (2026-11-12)"):
+ * Skills the app keeps in its own storage, apart from any git checkout:
  *
  * - A candidate is a skill folder found in the user's checkout; no run sees it before a review
  *   promotes it. Older versions also saved a conversation's own candidates (`session_id`); that

@@ -1,6 +1,6 @@
 /**
- * What the models read of a person's message to a card's agent that had ended (decisions.md
- * "t3code 보드 패널(4단계)의 동작을 정한다" 1): the reopened card's agent gets it as a note of its
+ * What the models read of a person's message to a card's agent that had ended:
+ * the reopened card's agent gets it as a note of its
  * next attempt, and when the card cannot reopen, the Goal's planner gets it as the user's statement.
  */
 

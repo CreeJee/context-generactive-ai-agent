@@ -151,7 +151,7 @@ export interface Budget {
 
 /**
  * A conversation is compacted when it nearly fills its model's window, as t3code's other providers
- * are (docs/decisions.md, 2026-12-23).
+ * are.
  */
 export const budgetFor = (contextWindow: number): Budget => {
   const compactAt = contextWindow - compactionReserve(contextWindow);
@@ -615,7 +615,7 @@ const latestStep = (messages: ReadonlyArray<ConversationMessage>) =>
  * Where the latest {@link recentRawSteps} steps of the run in progress start, the end when it has
  * none yet. They are never left out: leaving out the run's latest steps cost the model what it had
  * just read; it read them again, which pushed them out again, and a run went on for an hour without
- * getting anywhere (decisions.md, 2026-11-04).
+ * getting anywhere.
  */
 const recentStepsStart = (messages: ReadonlyArray<ConversationMessage>) => {
   const start = runStart(messages);

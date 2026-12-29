@@ -85,7 +85,7 @@ const make = Effect.gen(function* () {
 
 /**
  * find_skill's decision router: a model the user chose picks the skills that fit among what the
- * search found (decisions.md "find_skill의 결과를 decision router 모델이 고른다 (2026-11-13)").
+ * search found.
  */
 export class SkillRouter extends Context.Service<SkillRouter, Effect.Success<typeof make>>()(
   "memory-agent/skills/skill-router/SkillRouter",

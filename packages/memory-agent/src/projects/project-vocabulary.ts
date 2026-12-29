@@ -9,7 +9,7 @@ import { ProjectVocabularyCommand } from "./vocabulary-command.ts";
 import { ProjectVocabularyTerms, saveVocabularySpec } from "./vocabulary-terms.ts";
 
 /**
- * The one vocabulary a run of a project reads (docs/decisions.md "모든 대화가 어휘 하나를 읽는다"):
+ * The one vocabulary a run of a project reads:
  * the terms its conversations saved and the wiki's vocabulary, as one list. The two are stored apart;
  * only their reading is joined (`Wiki.readProjectVocabulary`).
  */

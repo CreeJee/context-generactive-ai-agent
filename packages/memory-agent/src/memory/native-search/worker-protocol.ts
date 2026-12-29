@@ -34,8 +34,8 @@ export type OwnerSetup = typeof OwnerSetup.Type;
 
 /**
  * A worker that only reads: it searches the owner's vector and lexical indexes in place, in the
- * same process, so reads run beside the owner's writes and beside each other
- * (docs/vector-index-design.md, step 3). It takes only `memory-search` and `memory-coverage`.
+ * same process, so reads run beside the owner's writes and beside each other.
+ * It takes only `memory-search` and `memory-coverage`.
  */
 export const ReaderSetup = Schema.Struct({
   kind: Schema.Literal("reader"),

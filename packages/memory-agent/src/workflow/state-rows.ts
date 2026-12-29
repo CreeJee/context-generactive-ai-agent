@@ -1,6 +1,6 @@
 /**
- * A workflow state is stored as rows (decisions.md "Workflow ledger는 행으로, 현재 상태는 최신
- * revision을 가리킨다 (2026-11-04)"): a revision holds its phase, Goal and Plan and how many of its
+ * A workflow state is stored as rows:
+ * a revision holds its phase, Goal and Plan and how many of its
  * session's ledger events it has, and `session_workflows` names the session's latest revision.
  */
 

@@ -34,8 +34,7 @@ import {
 /**
  * The reranker the app runs: nlpai-lab/KURE-Reranker-nano, a Korean and English cross-encoder,
  * exported to ONNX because the original publishes only safetensors. Its fp16 file on WebGPU with
- * 192 tokens per pair took the search set's nDCG@10 from 0.400 to 0.581 at p50 ~1 s
- * (docs/decisions.md, 2026-11-06).
+ * 192 tokens per pair took the search set's nDCG@10 from 0.400 to 0.581 at p50 ~1 s.
  */
 export const rerankModel = {
   id: "CreeJee/KURE-Reranker-nano-ONNX",
@@ -43,8 +42,7 @@ export const rerankModel = {
   maxTokens: 192,
   // The query is read whole and the text gets what is left, from the part closest to the query.
   // Cutting a long query to make room for the text scored below not reranking at all, and reading
-  // the text's beginning scored below its closest part (docs/memory-search-measurements.md,
-  // "rerank 입력 방식" and "rerank 속도").
+  // the text's beginning scored below its closest part.
   pairCut: PairCut.cases["closest-part"].make({}),
 } as const;
 

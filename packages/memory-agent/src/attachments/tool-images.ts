@@ -36,7 +36,7 @@ const storedPart = (attachments: Pick<AttachmentsApi, "save">, part: Part) =>
     : Effect.succeed(part);
 
 /**
- * A tool's result with the images it returned stored as uploads (docs/decisions.md, 2026-12-08).
+ * A tool's result with the images it returned stored as uploads.
  * The conversation then keeps their URLs, not their data, and each request shows them to the model
  * as images (`modelImagesHook`). A result without an image is passed on as it is.
  */

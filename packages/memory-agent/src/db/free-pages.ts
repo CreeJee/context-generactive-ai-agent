@@ -4,8 +4,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 /**
  * Hands the database's free pages back to the file system a little at a time, so a deleted
  * conversation shrinks the file without a full `VACUUM` stopping the app. Only a file made with
- * incremental auto_vacuum can do this; an older one keeps its free pages for later writes
- * (docs/decisions.md "새 DB는 빈 페이지를 조금씩 돌려준다 (2026-11-04)").
+ * incremental auto_vacuum can do this; an older one keeps its free pages for later writes.
  */
 
 /** `PRAGMA auto_vacuum` of a file made with `auto_vacuum = INCREMENTAL`. */

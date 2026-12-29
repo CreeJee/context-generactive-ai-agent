@@ -39,8 +39,8 @@ import { projectSkillsDirectory } from "./skills.ts";
 
 /**
  * The review that decides whether a skill folder found in the user's checkout becomes a promoted
- * skill, which every conversation of the project gets (decisions.md "에이전트가 저장한 스킬은 앱
- * 저장소에 후보로 두고, 검토를 통과한 것만 정식 스킬로 올린다 (2026-11-12)"). When a run of a
+ * skill, which every conversation of the project gets.
+ * When a run of a
  * conversation ends, the app reads the user's `.agents/skills`: a promoted skill's missing copy is
  * written again, a copy someone changed becomes an edited candidate and stays as it is, and an
  * uncommitted skill folder of another agent becomes an outside candidate. Each candidate new or

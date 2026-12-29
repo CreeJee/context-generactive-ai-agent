@@ -3,8 +3,8 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import { JsonValue } from "../json.ts";
 
 /**
- * The step that moves the JSON the app stored from `_tag` to `type` (docs/decisions.md, "저장하고
- * 주고받는 JSON은 케이스를 `type`으로 부른다 (2026-12-10)"). Earlier releases stored the cases of
+ * The step that moves the JSON the app stored from `_tag` to `type`.
+ * Earlier releases stored the cases of
  * these unions under `_tag`; the app reads and writes them under `type` now, and leaves the tag of
  * a struct that is no union's case out. Effect's own encodings in the same JSON keep `_tag`: an
  * Exit, its Cause, a tagged error's name and the stored workflow result. The case names are listed

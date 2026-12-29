@@ -235,8 +235,8 @@ const callArguments = (part: Prompt.ToolCallPart) =>
 
 /**
  * What a part an image-blind model reads instead of an image: an earlier message's image becomes a
- * note, so a conversation can continue on the model without pretending it saw anything
- * (decisions.md 2026-11-02). A new statement's image is refused before a run starts (`AgentChat`).
+ * note, so a conversation can continue on the model without pretending it saw anything.
+ * A new statement's image is refused before a run starts (`AgentChat`).
  */
 const imagePlaceholder: ChatContentPart = { type: "text", text: "[image from an earlier message]" };
 
@@ -392,7 +392,7 @@ const chatMessages = (prompt: Prompt.Prompt, readsImages: boolean) => {
 
 /**
  * Tools go with the schema they were written with and `strict: false`. Strict mode makes optional
- * fields required and nullable, and local models then guess values (decisions.md 2026-10-25).
+ * fields required and nullable, and local models then guess values.
  */
 const chatTools = (tools: ReadonlyArray<Tool.Any>): Array<ChatTool> =>
   tools.map((tool) => ({
@@ -435,7 +435,7 @@ export const compatibleBody = Effect.fnUntraced(function* (request: CompatibleRe
 
 /**
  * The tokens one image part counts for in the local context guard, as other chat apps budget
- * images instead of counting their base64 characters (decisions.md 2026-11-02).
+ * images instead of counting their base64 characters.
  */
 const tokensPerImage = 1_000;
 
@@ -506,7 +506,7 @@ const withinContext = (
 
 /**
  * The request's shape for a template's "No user query found in messages" error: counts, roles,
- * the model and what kind of user content it sent, never the content (decisions.md 2026-10-04).
+ * the model and what kind of user content it sent, never the content.
  */
 const requestDiagnostic = (payload: CompatiblePayload) => {
   const { messages } = payload;
@@ -1077,7 +1077,7 @@ const decodeReason = Schema.decodeUnknownOption(AiError.AiErrorReason);
 
 /**
  * The error with `diagnostic` after its description when a chat template rejected the request;
- * the error keeps its reason (decisions.md 2026-10-04).
+ * the error keeps its reason.
  */
 const withDiagnostic = (error: AiError.AiError, diagnostic: string): AiError.AiError =>
   !error.message.includes(templateError)
@@ -1111,7 +1111,7 @@ const requestFailureCode = CompatibleRunRequestFailedReason.match({
 
 /**
  * A compatible model's failure as the user sees it. A chat template's refusal keeps its text and
- * the request's role counts after it (decisions.md 2026-10-04); the rest of the provider's
+ * the request's role counts after it; the rest of the provider's
  * description, with the URL in it, is left out. A request the guard refused for the context window,
  * or the network cut off, says so in its code, so the page, the editor and a subagent's report can
  * tell it from other failures.

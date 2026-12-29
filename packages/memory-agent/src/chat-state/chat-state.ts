@@ -83,7 +83,7 @@ const make = Effect.gen(function* () {
    * The conversations whose last run the restart cuts: top-level ones the app's model answers, not
    * archived, with a run no Goal bound. A subagent's thread is continued by its own recovery, and a
    * Goal's run by its execution. A run that went on with a cut run and saved no step is not
-   * continued again (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다").
+   * continued again.
    */
   const cutConversations = SqlSchema.findAll({
     Request: Schema.Void,

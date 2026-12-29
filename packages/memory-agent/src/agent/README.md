@@ -1,104 +1,48 @@
 # agent
 
-## Overview
+대화 하나를 실행하는 `AgentChat`과, 그 실행에 끼우는 기능(대화 압축, 요약, 사용량 기록, 모델 넘겨주기, 알림, 이어서 실행하기)을 둔다. 실행 자체는 [loop](../loop/README.md)가 맡는다.
 
-`packages/memory-agent/src/agent`는 memory-agent의 대화 에이전트 핵심 계층이다. `chat.ts`의 `AgentChat` 서비스는 프로바이더·도구·메모리·워크플로·칸반·큐 서비스를 묶어 세션 채팅을 실행한다. 이 서비스는 시스템 프롬프트(memory/workspace/attachment 지침)와 프롬프트 배치 규칙도 정의한다. 주변 파일은 실행 루프(`RunHook`)에 끼우는 훅이다. 이 훅들은 대화 압축(compaction, 세션 요약), 컨텍스트 사용량 기록, API 사용량 원장, 모델 handoff, steer 중단, 오류 표시 정리를 맡는다. `run-state.ts`는 세션 실행 API의 브라우저 안전 응답 타입을 앱(`apps/agent`)과 공유한다.
+## 긴 대화를 모델의 창에 맞추기
 
-## Interface
+공급자는 요청을 앞에서부터 캐시한다. 앞부분이 한 글자라도 바뀌면 그 뒤를 모두 새 값으로 다시 낸다. 압축의 규칙은 대부분 여기서 나온다.
 
-- `AgentChat` — `chat.ts`의 `Context.Service`이며 `AgentChat.layer`를 제공한다(`RunCancellations.layer` 포함). 세션 채팅 실행의 중심 서비스다.
-- `memoryInstructions` / `concurrentCallsInstructions` / `attachmentInstructions` — 메모리 사용, 동시 도구 호출, 첨부 이미지 참조에 관한 표준 시스템 프롬프트 문자열이다.
-- `basePrompts` / `builtInBasePrompt` (`base-prompt.ts`) — 에이전트가 일하는 방식을 적은 기본 지침이다. `basePrompts({projectRoot, storageRoot})`는 `<project>/.agents/system-prompt.md`, `<storage>/system-prompt.md`, 내장 지침 순서로 처음 있는 것 하나와, `<storage>/prompt-overlay.md`, `<project>/.agents/prompt-overlay.md`를 차례로 준다. 빈 파일은 없는 것으로 보고, 읽지 못한 파일은 기록하고 건너뛴다. 파일이 바꾸는 것은 이 지침뿐이다. 기억, 도구, 권한 안내는 늘 싣는다
-- `workspaceInstructions` — `EffectFunction.dual`이다. `Project`·`SettingsPlaces`·선택 `now`로 프로젝트 루트, 날짜·타임존, 셸, permissionMode별 승인 규칙, 설정 폴더 안내 프롬프트를 만드는 Effect를 돌려준다.
-- `AgentChat`의 앱 API 메서드 가운데 `queued`·`enqueue`·`editQueued`·`subagentStatuses`·`subagentTranscript`·`messageSubagent`·`approvals`·`answerApproval`·`cancel`·`compact`·`status`·`archive`·`deleteSession`·`moveWorkflow`·`controlWorkflow`는 값을 돌려주고, 페이지가 읽는 거부를 `{ error }` 값으로 실패한다. 수명주기 요청이 막히면 `LifecycleResult`의 `blocked` 값으로 실패한다. `subagentRunEvents`는 서브에이전트 run 하나의 `RunEvent` Stream(`api/run-events.ts`)을 돌려주고, `subagentTranscript`는 그 run을 `activeRun`으로 알린다.
-- `AgentChat.messageSubagent(sessionId, subagentId, text)` — 사람이 대화의 서브에이전트에게 보낸 글(`docs/decisions.md` "t3code 보드 패널(4단계)의 동작을 정한다" 1). 실행 중이면 그 자식의 대기열에 넣고(`Queued`), 끝난 카드 실행 에이전트면 `KanbanBoardActions.reopenForMessage`로 카드를 다시 연다(`CardReopened`). 카드를 다시 열 수 없으면(done, Plan에 없음, 보드가 돌지 않음) 글을 카드와 함께 대화의 대기열에 사용자 발언으로 넣고 대화를 깨운다(`SentToPlanner`). 끝난 검증·병합·채팅 에이전트는 `agent_finished`로 거절한다.
-- `SettingsPlaces` / `AgentOperationFailed` / `ChatRequest` / `ChatStart` — 설정 위치 타입, 하위 transcript·follow-up 로그 읽기 실패 오류(`load-transcript`|`drain-followup`), 채팅 요청 타입, 채팅 시작 `Data.TaggedEnum`이다.
-- `SessionRunState` / `CancelResult` / `CompactResult` / `ContextView` / `CompactionStage` / `RunStatus` — `GET /api/sessions/:session`, cancel, `/compact` 응답과 컨텍스트 뷰의 Schema다(`run-state.ts`). 앱 API 계약과 브라우저 번들이 쓴다.
-- `taskNotifications` (`task-notifications.ts`) — 부모 대화가 아직 듣지 못한 Work Trace task의 상태 알림과, 옛 버전이 저장한 백그라운드 작업의 끝을 함께 다룬다. 둘 다 orchestrator notifications(`OrchestratorNotifications`, `sender`는 task)에서 읽고, 대화가 아직 전하지 않은 것만 받는다(`untold`, 대화가 전하는 id는 `orchestrator-message.ts`의 `toldIn`이 읽는다). payload의 `_tag`가 둘을 가른다. 어떻게 알릴지는 작업을 띄울 때 정한 `delivery`(`notification-delivery.ts`: 대화 run이 띄우면 `wake`, 보드 run이 띄우면 `next_run`)를 따른다. `hookFor`는 run의 모델 호출 전마다 그것을 오케스트레이터 메시지로 대화에 넣는다. `hookFor`는 run이 끝나 대화를 저장한 뒤에 그 run이 전한 알림을 delivered로 바꾼다(`heard`: completed·interrupted면 대화가 전하는 것 모두, 실패·취소면 모델이 답한 것만).
-- `CutCallChecks` (`cut-call-check.ts`) — loop의 `RunSpec.checkCutCall`에 들어가는 끊긴 호출 확인. 어떤 호출도 다시 실행하지 않고 파일을 읽기만 한다. `CutCallChecks`는 `Context.Service`이고 `CutCallChecks.layer`가 `FileSystem`과 `StorageRoot`를 잡는다. `checkerFor({ roots })`가 그 run의 project에서 확인하는 함수를 준다. 명령(`run_command`)은 어디까지 돌았는지 남기는 기록이 없어 `NotChecked`다. `write_file`, `delete_file`, `write_outside_file`, `delete_outside_file`은 인자를 그 도구의 입력 Schema로 읽고, 경로를 그 도구처럼 `roots`에서 해석해 지금 파일의 sha256을 기대한 것(`FileUnchanged`)과 쓰려던 것(`FileHasIntended`, 지우기는 파일이 없음)에 견준다. 둘 다 아니면 `FileOther`다. `edit_file`은 `expectedSha256`과 같을 때만 `FileUnchanged`이고 그 밖은 `NotChecked`다. 숨긴 값 자리표시(`[redacted:`)가 있는 쓰기, 디코드되지 않는 인자, 도구가 거절할 경로, 텍스트로 읽을 수 없는 파일은 `NotChecked`다.
-- `TaskNotifications` / `toldIds` / `endedTasks` / `notificationLines` / `notificationsMessage` / `orchestratorMessage` / `cutCallsMessage` (`orchestrator-message.ts`) — 두 알림의 묶음, 그 묶음이 전하는 알림의 id, 끝난 백그라운드 작업·서브에이전트 수(보드의 카드 run은 세지 않음), 모델이 읽는 알림 줄, 오케스트레이터 메시지다. `cutCallsMessage`는 앞선 run이 저장하지 못하고 끊긴 단계의 도구 호출(`loop/store.ts`의 `CutCall`)을 호출마다 이름, 인자, 그리고 돌려준 결과 / 실패 / 결과 모름으로 알린다. 끝을 남기지 못한 호출은 서버가 확인한 것(`CutCallCheck`)이 있으면 그것을 적고, 없으면 읽기 도구(`readOnlyToolNames`)는 바뀐 것이 없으니 필요하면 다시 부르라고 적는다. note의 `cutCalls`가 호출 수다. loop가 `RunSpec.cutCallsMessage`로 받아 run의 첫 모델 단계 앞에 넣는다.
-- `serverRestartedCode` / `serverRestartedMessage` / `contextUsageEvent` — 실행 오류 코드·메시지 상수와 라이브 커스텀 이벤트 이름 `memory-agent.context`이다.
-- `ApiUsage` — SQLite `api_usage_responses` 원장 서비스(`ApiUsage.layer`)이다. `record(response)`는 행 id를 돌려주고 `byRootSession(rootSessionId)`는 `ApiUsageTotals`를 돌려준다.
-- `recordUsage` / `apiUsageHook` / `ApiUsageRejected` / `ApiUsageResponse` / `ApiUsageTotals` — Effect AI 응답 usage를 원장에 기록하는 dual 함수와 `RunHook.usage` 훅, 거부 오류(`attribution-missing`|`invalid-count`|`unknown-cache-mode`|`cache-exceeds-input`), 입출력 타입이다.
-- `compactEffect` / `compactedRequest` / `compactionHook` / `compactByHand` — 모델에 보낼 대화를 압축하는 본체, 요청 단위 히스토리와 적용 stage, Effect AI 루프용 compaction 훅, 수동 `/compact`이다.
-- `summarizeEarlierConversation` / `SummaryRequest` / `Summarize` / `summaryInput` / `SummaryWriter` / `summaryWriter` — 세션 요약을 최신 사용자 발언 두 개 앞까지 이어 쓰는 함수, 요약기에 넘기는 앞 요약·메시지·다시 읽을 위치, 요약기 타입, 요약기가 읽는 메시지 글, 요약을 쓰고 저장하는 쌍(`ChatMetadata.replaceSummary`)이다.
-- `nextRequestHistory` / `NextRequest` / `SentRequest` / `RequestBasis` / `RebuildReason` / `LastRequests` — 앞 요청에 새 메시지만 붙여 다음 요청을 만들거나, 붙일 수 없을 때 그 이유와 함께 `compactedRequest`로 다시 계산한다. `LastRequests`(`LastRequests.layer`)는 세션마다 마지막 요청을 provider가 캐시하는 동안 메모리에 둔다.
-- `clearedNotice` / `clearedOutput` — compaction이 비운 도구 출력 자리에 둘 글이다. 대화와 서브에이전트 모두 기억 node를 가리킨다(`read_evidence <node id>`, 미리보기 머리말은 `read_tool_result`). 아직 node로 기록되지 않은 출력은 다시 읽을 곳이 없어 비우지 않는다.
-- `ConversationMessage` / `ConversationToolCall` / `CompactionMessage` / `CompactionFailed` / `CompactionReason` — compaction이 읽는 메시지 형태, 대체 메시지, 실패 오류(operation·reason·cause)이다.
-- `budgetFor` / `Budget` / `estimateTokens` / `estimateConversation` / `messageText` / `clearedOutput` — 컨텍스트 예산(leaveOutAt = inputCeiling = window − min(33,000, window/5)), 토큰 추정, 메시지 텍스트, 비운 도구 출력 문구이다.
-- `manualCompactionNamespace` / `ManualCompaction` / `compactionStateEffect` / `CompactionState` / `CompactionSources` / `sameStatement` / `userStatements` / `answeredToolCalls` / `memoryLookups` / `replayableToolHistory` / `previewedResults` / `shorten` / `SummaryOutcome` / `Compacted` — 수동 compaction 저장 형식, 세션 compaction 상태(수동 기록과 세션 요약) 읽기, 요약-대화 정렬 보조 함수, 글 자르기이다.
-- `defaultSummaryStartPercent` / `recentRawUserStatements` / `summaryCharacters` / `summaryInputCharacters` / `userMessageCharacters` / `retrievalLeadLimit` / `retrievalTokenLimit` / `idleInputTokens` / `mcpPreviewCharacters` / `recentRawSteps` / `summaryFailureLimit` — compaction 정책 상수(50, 2, 6,000, 60,000, 3,000, 5, 600, 200,000, 20,000, 10, 3)이다(`compaction-policy.ts`).
-- `textPreview` (`text-outline.ts`) — 긴 도구 결과를 모델 없이 줄인 글이다. 앞 6,000자와 끝 1,500자를 줄 경계에서 자르고, 결과 전체의 개요를 6,000자까지 붙인다. 개요는 `id`(또는 `data-node-id`)를 가진 요소를 `name`(또는 `data-name`)과 함께, 코드의 `function` 선언을, 각각 `read_tool_result`가 읽을 offset과 깊이대로 적는다. 다 들어가지 않으면 들어가는 가장 깊은 층까지 적고 빠진 수를 알린다. 그런 요소가 없는 글은 앞과 끝만 보낸다. `previewedResults`가 기록된 MCP 결과 중 `mcpPreviewCharacters`를 넘는 것을 이것으로 보낸다.
-- `leadSource` / `leadSnippet` (`memory-leads.ts`) — 기억 단서 한 건의 출처 표기(`날짜 · 프로젝트 · 종류`)와 한 줄로 정리한 snippet이다. compaction의 retrieval appendix에 쓴다.
-- `sessionSummarizer` / `summaryInstructions` / `summaryPrompt` / `cheapSummary` / `SummaryServices` / `SummaryFailed` (`session-summary.ts`) — 세션 요약을 run 모델의 가장 싼 강도로 이어 쓰는 함수와 그 지침·입력, 단일 호출(usage 기록, 시간 제한), 실패 오류이다. 실패하면 로그를 남기고 none을 돌려준다.
-- `contextView` / `contextUsageHook` / `lastContextUsageEffect` / `ContextUsageFailed` / `ContextUsageReason` / `StoredContextUsage` / `contextUsageNamespace` / `measuredOverhead` — 요청별 컨텍스트 사용량 저장과 라이브 전송, 마지막 요청에서 provider가 추정보다 더 센 양이다.
-- `ContextEngines` / `ContextEngine` / `ContextRun` / `RunContext` (`context-engine.ts`) — 긴 대화에서 모델에 보낼 부분을 정하는 엔진과, 설정 `contextEngine`으로 고른 엔진을 주는 `Context.Service`이다. `summary`(기본값)는 뺀 부분을 세션 요약에 이어 쓴다. `memory`는 요약 모델을 부르지 않고 사용자 말, 기억 단서, 다시 읽을 위치만 남긴다. 대화와 서브에이전트(카드 에이전트 포함)는 `startRun`·`afterRun`·`compactNow`·`compactsAt`만 부르고 `compactionHook`을 직접 만들지 않는다. 엔진은 run이 시작할 때 정해져 그 run 동안 바뀌지 않는다.
-- `StatementSummaries` — run이 끝난 뒤 세션 요약을 이어 쓰는 `Context.Service`이다. `StatementSummaries.layer(automatic = true)`와 `layerNoDeps(automatic = true)`를 제공하고, 관련 `StatementSummaryFailed`가 있다. 요약은 `catchUp`·`hookFor`에 넘긴 모델(그 대화가 쓰는 모델)로 만든다.
-- `HandoffState` / `SavedHandoff` / `modelHandoffNamespace` / `fingerprint` / `legacyFingerprint` — 모델 handoff 저장 상태(`baseline`|`handoff` TaggedUnion)와 메시지 fingerprint(v2 정규화 sha256, legacy)이다.
-- `modelHandoffHistoryEffect` / `handoffHistory` / `ModelHandoffOptions` / `ModelHandoffFailed` / `ModelHandoffReason` / `handoffNotice` — 모델이 바뀔 때 이전 대화를 텍스트로 넘기는 히스토리 생성과 오류이다.
-- `sessionMessages` — 세션 노드에서 저장된 thread를 다시 만든다(사용자 발언별 텍스트+이미지, 실행 답변을 도구 결과 단위로 분할).
-- `promptLayout` — dual 함수다. standing → role → context 순서로 프롬프트 블록을 배치한다.
-- `projectInstructionsHook` — `root`를 받는다. 루트 안내와 경로 카탈로그를 대화 실행당 한 번 읽어 앞선 훅이 고른 system 프롬프트 뒤에 붙이는 `RunHook`이다.
-- `steerCuttableModel` / `SteerCut` — steer된 메시지가 현재 응답을 끊도록 `LanguageModel`을 감싼다. 연 블록을 닫고 실행을 완료한다.
-- `createLiveRuns` / `LiveRun` — `AgentChat` 서비스당 하나 있는 실행 중 run 레지스트리이다. `writing(sessionId, write)`는 run이 없는 동안 대화를 "쓰는 중"으로 쥐고 `write`를 돌린다. run이나 다른 쓰기가 쥐고 있으면 `null`을 돌려준다. 이 표시는 run이 아니라서 `get`에 보이지 않는다.
-- `imageToolName` / `imageCallArguments` / `imageResult` / `imageMessages` — 생성한 이미지를 대화에 적는 메시지 셋(사용자 프롬프트, `generate_image` 호출, 결과)과 JSON 값을 만드는 순수 함수이다(`image-record.ts`).
-- `AgentChat.imageConversationModel` / `AgentChat.recordImage` — 이미지 생성 전에 답변 중인 대화를 거절하고 그 대화가 도는 모델을 돌려주는 동작, 만든 그림을 node 셋과 메시지 셋으로 적고 그림을 결과 node에 묶는 동작이다. `recordImage`는 run이 쥔 대화면 끝나기를 기다렸다가 적고, 요청이 끊겨도 끝까지 간다. node 셋·그림 묶기·대화 저장은 한 transaction이고, 적은 메시지 셋의 id(`userMessageId`·`assistantMessageId`·`toolMessageId`)를 돌려준다. 저장 실패는 `{ error: "image_record_failed" }`로 거절한다.
-- `shownRunErrors` / `pageStatements` / `withPageStatements` — `RUN_ERROR` 메시지를 자르고 비밀을 가리는 스트림 변환, 페이지 사용자 발언을 저장 thread에 보충하는 함수이다.
-- 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다.
+- 다음 요청은 앞 요청에 새 메시지만 붙인다. 앞부분을 다시 계산하는 때는 창의 기준(`leaveOutAt`)을 넘을 때, 사용자가 `/compact`를 부를 때, 캐시가 이미 쓸모없어졌을 때뿐이다. 답이 끝난 도구 출력을 비우거나 요약을 넣는 일은 그 요청까지 미룬다.
+- 기준을 넘어 줄일 때는 기준 바로 아래에서 멈추지 않고 `tokensToKeep`까지 내린다. 바로 아래에서 멈추면 몇 step 뒤에 다시 넘어서 캐시를 또 쓴다.
+- 캐시가 사라진 큰 대화를 이어 갈 때는 첫 요청을 `idleInputTokens` 아래로 줄인다.
+- 기준은 토큰 추정이 아니라 공급자가 센 입력으로 보정한다. 추정은 시스템 프롬프트와 도구 정의를 모른다.
 
-## Invariants
+줄이는 순서는 오래된 도구 출력, 추론, 오래된 메시지다. 다음은 언제나 남긴다.
 
-- 세션의 지금 Goal이 칸반 보드로 실행 중이면 그 세션의 채팅 run은 계획자 모델(`ActiveProvider.selectedFor("planner", session.model)`)로 돈다. 계획자 모델이 비어 있으면 대화의 자기 모델(`Session.model`), 그것도 없으면 선택된 모델로 돈다. 상태 응답과 `/compact`의 context window도 같은 모델로 잰다. 보드가 없으면 대화의 자기 모델(`Session.model`)이고, 그것도 없으면 선택된 모델이다.
-- `promptLayout`는 항상 standing → role → context 순서를 지킨다. 지침은 순서가 의미에 영향을 주므로 절대 정렬하지 않는다. 호출자가 각 블록을 명시적으로 분류한다.
-- `ApiUsage.record`는 보조 응답을 포함해 실제 프로바이더 응답마다 한 번만 호출한다. rootSessionId·purpose·model이 비면 `attribution-missing`으로 거부한다.
-- API usage 카운트의 NULL은 0이 아니라 '모름'이다. `byRootSession` 합계는 한 행이라도 값이 없으면 null을 돌려준다. SUM만 쓰면 모르는 행이 빠지기 때문이다.
-- cache_mode 규칙: `openai`·`openai-compatible`은 `included`(input에 cache read 포함), `anthropic`은 `separate`이다. 그 밖의 프로바이더는 `unknown-cache-mode`로 거부한다. included에서 cache read가 input보다 크면 `cache-exceeds-input`으로 거부한다.
-- Effect AI usage를 기록할 때 Anthropic 행의 inputTokens는 total - cacheRead - cacheWrite(비캐시분)만 저장한다. 카운트를 하나도 보고하지 않은 응답은 행을 남기지 않는다.
-- `apiUsageHook`은 카운트만 기록한다. 프롬프트·메시지·도구 인자는 절대 저장하지 않는다.
-- compaction의 answered 도구 출력 비우기는 마지막 '도구 호출 없는 assistant 답변'까지만 적용한다. 진행 중인 실행의 도구 결과는 그대로 둔다.
-- `keepLatestAnswered`일 때 최신 답변의 run은 다음 실행이 답할 때까지 유지한다. 비운 결과는 메모리 노드 id를 안내한다.
-- 같은 경계 앞의 assistant 추론(`thinking`)도 함께 뺀다(기록 여부와 상관없다). 진행 중인 실행과 최신 답변의 추론은 그대로 둔다. 도구 출력과 같은 시점에 한 번만 바뀌므로 캐시가 더 깨지지 않는다.
-- `compactionHook`의 요청은 앞 요청에 새 메시지만 붙인다(`nextRequestHistory`). 새 메시지는 미리보기와 빈 사용자 글 빼기만 거친다. 다시 계산(`compactedRequest`)은 붙이면 `leaveOutAt`을 넘을 때, `/compact` 뒤, 대화가 앞 요청 때와 달라졌을 때, 앞 요청이 없거나 provider가 캐시하는 시간(`RunModel.promptCacheFor`)이 지났을 때, 도구 정의나 system prompt가 앞 요청과 다를 때(`tools-changed`, `system-changed`)만 한다. provider는 요청을 앞에서부터 캐시하므로 앞부분이 바뀌면 메시지를 어차피 모두 새로 쓴다. 답한 도구 출력 비우기와 세션 요약은 그 다시 계산하는 요청부터 보낸다. `leaveOutAt`을 넘어서 다시 계산하는 요청은 요약으로 `leaveOutAt` 아래가 되어도 `tokensToKeep`(`leaveOutAt`의 절반과 64,000 중 작은 값)까지 내린다. 바로 아래에서 멈추면 몇 step 뒤 다시 넘어 캐시를 또 쓰기 때문이다. 요청마다 `model request history` 로그에 basis와 보낸 메시지 수, 추정 토큰, stage를 남긴다. `tools-changed`면 바뀐 도구 이름(`changedTools`)도 남긴다.
-- retrieval appendix는 찾은 것만 run 동안 기억한다. 이어 붙일 때는 새 사용자 발언 바로 앞에 넣고, 앞 요청에 이미 있는 appendix는 다시 넣지 않는다.
-- 세션 요약은 세션마다 하나(`session_summaries`)이고, 덮지 않은 첫 메시지로 끝을 적는다(`SummaryEnd`: 기억이 기록한 사용자 발언 `Statement {statement, nodeId}`, 또는 step의 첫 call `Step {callId}`). `Statement` 끝은 그 node의 기록 텍스트가 해당 위치의 사용자 발언과 같을 때만 쓴다(`sameStatement`, `[redacted:` 포함 노드는 어떤 텍스트와도 일치). 끝을 대화에서 찾지 못하면 요약 없이 보낸다. 요약은 앞 요약에 새 부분을 접어 다시 쓰고, `replaceSummary`가 읽은 요약과 저장된 요약이 같을 때만 바꾼다. 그래서 run 안 요약과 run 뒤 요약이 겹쳐도 하나만 남는다. 요약이 바뀌면 그 앞부분부터 요청이 다시 쓰이므로, 다시 계산하는 요청에서만 보낸다.
-- `leaveOutAt`을 넘는 요청은 run 경계와 관계없이 한 규칙으로 `tokensToKeep`까지 줄인다. 먼저 run의 최근 10 step(`recentRawSteps`)과 마지막 step 앞의 도구 출력을 오래된 것부터 pointer로 바꾸고, 그 step의 추론(`thinking`)을 뺀다. 그래도 넘으면 가장 오래된 메시지부터 도구 결과가 아닌 자리에서 끊어 뺀다. 끊는 곳은 최근 10 step의 시작과, 출력이 아직 기록되지 않은 첫 step을 넘지 않는다. 진행 중인 run을 시작한 메시지, 최신 사용자 발언 두 개(`recentRawUserStatements`), 모델이 아직 답하지 않은 orchestrator 메시지(모델의 마지막 답 뒤에 있는 것)는 끊긴 앞에 있어도 순서대로 보낸다. 늘 보내는 메시지만 빠지는 자리에서는 끊지 않는다. 마지막으로 최근 step의 출력과 추론을 마지막 step 것만 빼고 pointer로 바꾸거나 뺀다. 아직 기록되지 않아 아무것도 뺄 수 없는 긴 run도 추론은 줄어든다.
-- 뺀 부분은 요청을 보내기 전에 세션 요약에 이어 쓴다(`compactionHook({summarize})`). 요약은 `summaryInputCharacters`씩 나눠 뺀 부분을 모두 쓴다. 요약이 실패한 부분은 표지가 대신한다. 표지에는 뺀 메시지 수와 그 도구 출력 최신 20개(`read_evidence` node id)가 있다. 요약이 연속 3번(`summaryFailureLimit`) 실패하면 그 run에서는 다시 요청하지 않고 표지만 쓴다. 요약 하나가 만들어지면 횟수를 0으로 돌린다.
-- leave-out이 앞 메시지를 빼면 그 자리 표지에 빠진 사용자 말을 node id와 함께 남긴다(`CompactionSources.userMessages`, 세션은 `Nodes.userMessages`). 요약이 덮는 말도 포함한다. 뒤의 사용자 메시지가 정정·철회한 말은 뺀다. 최신 말부터 `summaryCharacters`까지 남기고, 말 하나는 `userMessageCharacters`까지 자른다. 나머지는 개수와 find_memory 안내만 남긴다. 요약은 단서일 뿐이고 결정은 사용자 말뿐이기 때문이다.
-- leave-out 기준(`Budget.leaveOutAt`)은 t3code가 Claude 대화를 자동 compaction하는 자리와 같이 창에서 33,000을 뺀 값이다(200k → 167k, 1M → 967k). 작은 창에서는 33,000 대신 창의 1/5을 뺀다. `ContextView.leaveOutAtTokens`로 화면에 실려 컨텍스트 표시가 그 80%부터 경고하고, ACP 브리지는 `autoCompactThreshold`로 알린다. 세션 요약이 시작하는 비율(`summaryStartPercent`)은 이 기준에 대한 비율이다.
-- 진행 메모는 compaction hook이 요청에 넣는다(`CompactionSources.memoNote`, 세션은 `ProgressMemos.noteFor`). 요청이 지금 메모를 이미 보이면(`update_memo`의 답이나 앞서 넣은 메모) 넣지 않는다. 넣을 때는 새로 더한 메시지 가운데 run을 시작하는 메시지 앞에, 없으면 끝에 user 메시지로 넣는다. 그다음 요청들은 그 자리에 그대로 보내므로 앞부분이 바뀌지 않는다. 저장된 transcript에는 들어가지 않는다.
-- 되돌리기 지점 hook(`WorkCheckpoints.hookFor`)은 채팅 run의 hook 목록에서 권한 승인 훅 바로 뒤에 있는 `admit` hook이다. 작업 폴더를 바꿀 수 있는 첫 호출이 실행되기 직전에 지점을 한 번 찍고 아무것도 막지 않는다. 권한 승인 훅이 묻거나 막은 호출은 이 hook까지 오지 않는다(`checkpoints/README.md`).
-- `Budget.inputCeiling`은 `leaveOutAt`과 같은 값이다(남긴 33,000에 답할 자리가 들어 있다). `compactionHook`은 run의 step 사용량이 오면 provider가 센 입력에서 우리 메시지 추정을 뺀 값(시스템 프롬프트, 도구 정의, tokenizer 차이)을 기억한다. 다음 step부터는 `inputCeiling`에서 그 값을 뺀 자리가 `leaveOutAt`보다 작을 때 그 자리를 기준으로 leave-out한다. run의 첫 step은 대화의 마지막 요청에서 잰 값(`measuredOverhead`, 저장된 사용량의 `inputTokens − estimatedTokens`)으로 시작하므로 run이 바뀌거나 서버를 다시 켜도 이어진다. 잰 값이 없는 첫 step과 입력 수를 알리지 않는 provider는 추정만 쓴다. 서브에이전트도 같은 예산을 쓴다. 대화의 마지막 요청이 `promptCacheFor`보다 오래됐고(`promptCacheExpired`) 이어 붙일 앞 요청도 없으면, run의 첫 요청은 200,000(`idleInputTokens`) 아래에 둔다. 캐시가 사라진 큰 대화를 통째로 다시 쓰지 않기 위해서다.
-- `estimateTokens`는 ASCII 4자당 1토큰, 비ASCII 1자당 1토큰으로 센다(한국어 과소추정 방지). assistant 메시지의 추론(`thinking`)도 글로 센다. 앞 답변의 추론을 다시 읽는 provider(vLLM의 GLM)는 그것을 모두 읽기 때문이다. 이미지는 크기를 읽지 않고 하나에 4,784토큰(Anthropic 고해상도 모델의 문서 최대치)으로 센다.
-- 세션 요약을 시작하는 비율은 설정 `summaryStartPercent`이고, 없으면 `defaultSummaryStartPercent`다. run이 끝난 뒤 요약 없이 보내는 대화가 창의 그 비율을 넘으면 `StatementSummaries`가 최신 사용자 발언 두 개 앞까지 세션 요약을 이어 쓴다. 요약이 한 번 생기면 비율과 관계없이 이어 쓴다. 최근 사용자 발언 2개(`recentRawUserStatements`)는 항상 원문으로 보낸다.
-- `handoff-state.ts`는 모델 handoff 루프와 분리되어 있다. 시작 시 TanStack 행 마이그레이션이 루프를 로드하지 않고 상태·fingerprint를 읽기 위해서다. `fingerprint`는 'v2:' 접두와 객체 키 정렬로 UI hydration의 필드 순서 변화에 견딘다. `legacyFingerprint`는 이전 행 비교용으로 남긴다.
-- `HandoffState.handoff.through`는 0보다 큰 정수이다. `context`는 이전 버전 호환용 optional 필드이며 더 이상 전송하지 않는다.
-- `run-state.ts`는 브라우저 번들이 쓰므로 `effect`와 다른 계약 모듈(`sessions/contracts.ts`, `workflow/contracts.ts`) 밖의 코드를 import하지 않는다. `chat-store/schema.ts`의 `StoredRunStatus`가 이 모듈의 `RunStatus`다.
-- ContextUsage 저장 스키마는 예전 행을 위해 `cachedTokens`·`compactionStage`·`estimatedTokens`를 decoding default null로 받는다. 예전 행의 `observationId`는 읽지 않는다. 저장 형식 하위 호환을 유지해야 한다.
-- 한 응답의 도구 호출은 동시에 실행되고 순서가 보장되지 않는다(`docs/decisions.md` "도구 호출 사이에 순서를 두지 않는다"). 의존 호출은 다음 응답에서 한다.
-- `AgentOperationFailed`의 `cause`는 서버에만 남기고 클라이언트에 노출하지 않는다.
-- `shownRunErrors`는 `RUN_ERROR` 메시지를 페이지·에디터·durable 로그가 읽기 전에 자르고 비밀을 가린다.
-- `createLiveRuns` 레지스트리는 `AgentChat` 서비스당 하나다.
-- run 밖에서 대화에 메시지를 덧붙이는 코드는 `liveRuns.writing` 안에서만 쓴다. run은 step이 끝날 때마다 대화 전체를 다시 저장하므로, 그 옆에서 덧붙인 메시지는 다음 저장이 지운다. `writing`이 쥐는 동안 `claim`은 실패하고, run이 있는 동안 `writing`은 쥘 수 없다.
-- 자동 follow-up은 기다리는 이유(`AutomaticRun`: 보드 attention `board`, 대화가 띄운 작업의 끝 `notifications`, 바깥 원인으로 끊긴 대화의 이어 가기 `cut{by}`) 가운데 하나만 실행한다. 보드 attention이 먼저고 이어 가기가 그다음이다(이어 가는 run이 기다리던 작업 끝도 함께 전한다. 다른 run이 먼저 끝나면 끊긴 run이 마지막 run이 아니게 되어 이어 가지 못한다). 이어 가기는 `ChatState.restartedRuns`의 run이 아직 대화의 마지막 run이고 execution이 `idle`일 때 한 번만 시도하며, 사용자 글 없이 오케스트레이터 메시지(`cutFollowupPrompts.restart`)로 시작한다. provider 실패 같은 바깥 원인(`cutFromOutside`)으로 끝난 run은, 그 run이 끊긴 run을 이어 가던 run(`continuesCut`)이 아니거나 단계를 하나 이상 저장했으면 `advanceQueue`가 durable 대기(`ProviderRetries.wait`)를 만든다. 대기 시각이 지나고 그 run이 아직 마지막 run이면 `cut{by: "failure"}`로 다시 돌린다(`cutFollowupPrompts.failure`). 대기는 재시도 run이 끝날 때까지 남아(`ProviderRetries.spend`) 그 사이의 재시작도 재시도를 잃지 않는다. 시작이 잠시 거절되면(`provider_unavailable`, `run_in_progress`) 새 대기를 만들고, 다른 거절이면 대기를 끝내고 멈춘다. 사용자의 새 글과 멈추기는 대기를 취소한다. 대기는 재시작을 넘어 남고 다음 시작이 `pendingRuns`로 이어 기다린다. 대기의 run이 더는 마지막 run이 아니면 다음 시작이 그 대기를 끝낸다(`docs/decisions.md` "끊긴 실행은 사람에게 묻지 않고 이어 간다", 계획 058). 마지막 run이 `server_restarted`로 실패한 대화도 execution이 `idle`이면 알림으로 깨어난다(`docs/decisions.md` "끊긴 실행은 사람에게 묻지 않고 이어 간다"). 마지막 run이 실패했으면(재시작으로 끊긴 것 제외) 그 run의 재시도 대기가 기다리지도 저장될 참이지도 않을 때, 그 run이 끝난 뒤에 온 `wake` 알림과 보드 호출만 run을 연다. 사용자가 멈춘 run(`aborted`) 뒤에는 Goal을 재개한 시각이 그 run의 끝보다 뒤이고 Goal이 일시 중지가 아니면 알림과 보드 호출이 run을 연다. 멈춘 run은 이어 가지 않는다. 실패로 멈춘 Goal의 보드는 그 run이 다시 시작하지 않는다. 보드 run은 `orchestrator_notifications`에서 기다리는 보드의 호출(`sender`는 board) 가운데 지금 도는 Goal의 것이고 대화가 아직 전하지 않은 것을 읽어 시작한다. 호출을 전하는 오케스트레이터 메시지가 호출의 id를 가지고(`toldNotifications`), run이 끝나면 다른 알림처럼 전한 것으로 적힌다. 시작하지 못한 보드 run은 아무것도 바꾸지 않으므로 다음에 깨어날 때 다시 시도한다. 앱이 시작할 때 기다리는 호출이 있는 대화를 깨운다(`docs/decisions.md` "보드의 호출을 orchestrator notifications에 둔다"). 두 이유는 받는 쪽이 달라 한 run으로 합치지 않고, run이 끝나 세션이 다시 깨면 남은 쪽이 시작한다. 보드가 돌고 있어도 `delivery`가 `wake`인 끝은 대화를 깨운다(`docs/decisions.md` "작업의 끝은 띄운 쪽이 정한 방식으로 알린다"). 자동 run은 알림도 호출도 잡지 않는다. 알림은 run이 끝나 대화를 저장한 뒤에 전한 것으로 적히므로, 시작하지 못한 run(거절, 실패, 중단)은 아무것도 바꾸지 않는다(`docs/decisions.md` "하위 작업의 상태 알림을 orchestrator notifications에 둔다").
-- `start`는 호출자가 아니라 서비스 scope에서 돈다. 사용자 발언을 메모리 node로 먼저 쓰고 run을 그 뒤에 만들므로, 요청이 그 사이에 끊겨도 run 시작까지 마친다. 서비스가 닫힐 때만 중단된다.
-- workspace 지침상 앱 저장소 폴더(`places.storageRoot`)는 파일 도구와 호스트 스크립트가 열지 않는다. 자격 증명 파일과 .git 내부는 승인과 관계없이 파일 도구 접근이 금지된다.
+- 최근 사용자 발언 두 개, 실행 중인 run을 시작한 메시지, 모델이 아직 답하지 않은 알림
+- 아직 기억에 기록되지 않은 도구 출력. 다시 읽을 곳이 없기 때문이다. 비운 출력 자리에는 다시 읽을 기억의 id를 적는다.
 
-## Side Effects
+뺀 부분은 요약과 함께 사용자가 한 말을 따로 남긴다. 요약은 모델이 쓴 단서일 뿐이고, 결정의 근거는 사용자의 말이다. 요약에 실패해도 요청은 보내고, 무엇이 빠졌는지 표시한다. 저장된 대화는 압축 때문에 바뀌지 않는다.
 
-- SQLite `api_usage_responses` 테이블: `ApiUsage.record`가 INSERT ... RETURNING id를 실행하고 `byRootSession`이 집계 SELECT를 실행한다. created_at은 `Clock.currentTimeMillis`로 채운다.
-- ChatMetadata 읽기·쓰기(네임스페이스 `memory-agent/manual-compaction`, `memory-agent/context-usage`, `memory-agent/model-handoff`): compaction 상태, 컨텍스트 사용량, handoff 상태를 저장한다. 예전 cold 관측 소비 기록(`memory-agent/consumed-cold-usage`)은 더 읽지 않는다. 세션 요약은 `ChatMetadata.summary`/`replaceSummary`로 `session_summaries`에 세션당 한 행으로 둔다.
-- `contextUsageHook`은 `RunScope.emit`으로 실행 중 `memory-agent.context` 라이브 이벤트를 페이지에 보낸다.
-- compaction의 `memoryLookups`/`CompactionSources`는 메모리 노드 저장소에서 tool_result 노드 id와 노드 텍스트를 읽는다(`NodeStoreFailed`).
-- `fingerprint`/`legacyFingerprint`는 동기 sha256(`packages/memory-agent/src/runtime/synchronous-crypto.ts`)을 계산한다.
-- `workspaceInstructions`는 `process.env`로 호스트 셸을 확인하고(`hostShell`) `process.platform`, `Intl` 타임존, `DateTime.now`를 읽는다.
-- `projectInstructionsHook`은 실행마다 프로젝트 루트의 안내 파일과 경로 카탈로그를 읽는다.
-- `chat.ts`의 `AgentChat`은 import 기준으로 SqlClient(실행·워크플로 바인딩 SQL, `sqliteRunLog` durable 로그), `RunLogSignals`(로그 끝 reader 깨우기), FileSystem/Path, Queue/Fiber/Scope 기반 동시성, SecureRandom/NodeCrypto id 생성, 프로바이더 네트워크 호출(ActiveProvider·ProviderRegistry·subscription runtime), MCP 서버, AppEvents를 사용한다.
-- `StatementSummaries`와 `compactionHook`은 `summaryInstructions`로 모델에 세션 요약을 요청한다(purpose `summary`). `StatementSummaries`는 `layer(automatic = true)` 설정이 있고, 밀린 부분을 `summaryInputCharacters`씩 차례로 요약해 하나씩 저장한다. 한 부분이 실패하면 거기서 멈추고 다음 번에 다시 요약한다.
-- `compactionHook`은 compaction을 `memory-agent.compaction` CUSTOM 이벤트(`compactionEvent`, `CompactionReport`)로 알린다. 요약을 처음 요청할 때 `in_progress`, 끝나면 `completed`, 실패하거나 멈추면 `failed`다. 요약 없이 내렸거나 미리 써 둔 요약으로 내린 compaction은 `completed`만 알린다.
-- run이 도는 동안에도 요약을 미리 쓴다(`compactionHook({prepareAt})`). 보낸 요청이 `prepareAt`(`StatementSummaries.preparedPercent`, `leaveOutAt`의 `summaryStartPercent`)을 넘으면 뺄 부분을 뒤에서 요약하고, 그 뒤로는 대화가 요약 한 번에 읽을 만큼(`summaryTokenInterval`) 늘 때마다 이어 쓴다. 보내는 요청은 `leaveOutAt`을 넘을 때까지 바뀌지 않아 캐시가 유지된다. 넘으면 쓰고 있던 요약을 기다리고, 요약으로 `tokensToKeep`와 `leaveOutAt`의 중간까지 내려왔으면 그대로 보낸다. run이 끝나거나 멈추면 쓰던 요약을 멈춘다. 서브에이전트도 같다. 모델을 넘겨받은 대화는 미리 쓰지 않는다.
+엔진은 두 가지다. `summary`는 뺀 부분을 요약하고, `memory`는 모델을 부르지 않고 기억 검색에 맡긴다. 엔진은 run이 시작할 때 정해지고 그 run 동안 바뀌지 않는다. 대화와 하위 에이전트는 `ContextEngines`만 부르고 `compactionHook`을 직접 만들지 않는다.
 
-## Verification
+## 모델
 
-- Run: `vp run memory-agent#typecheck`
-- Run: `vp run memory-agent#test:unit`
-- Run: `vp run memory-agent#test:feature`
+칸반 보드가 실행 중인 대화는 Plan 작성자의 모델로 답한다. 그 모델이 비어 있거나 보드가 없으면 대화의 모델을, 그것도 없으면 앱에서 선택한 모델을 쓴다.
+
+## 사용량 기록
+
+- `api_usage_responses`에는 공급자의 응답 하나마다 한 번 적고, 숫자만 적는다. 프롬프트와 메시지와 도구 인자는 적지 않는다.
+- 비어 있는 값은 0이 아니라 모른다는 뜻이다. 하나라도 모르면 합계도 모르는 것이다.
+- Anthropic은 입력에서 캐시를 빼고 세고, OpenAI는 포함해서 센다. 저장할 때 이 차이를 적으므로 두 값을 그냥 더하지 않는다.
+
+## 사용자 없이 시작하는 run
+
+보드의 호출, 끊긴 run을 이어 가기, 작업이 끝났다는 알림이 이 순서로 run을 시작한다. 한 번에 하나만 시작한다.
+
+- 바깥 원인(서버 종료, 네트워크, 공급자 장애)으로 끊긴 run은 사람에게 묻지 않고 이어 간다. 이어 간 run이 step을 하나도 저장하지 못하고 또 끊기면 멈춘다. 기다리는 시간은 저장되어 서버를 다시 시작해도 남는다.
+- 사용자가 멈춘 run은 이어 가지 않는다. 새 메시지를 보내거나 Goal을 다시 시작해야 움직인다.
+- 시작하지 못한 run은 아무것도 바꾸지 않는다. 알림과 호출이 그대로 남아 다음에 다시 시도한다.
+
+## 그 밖
+
+- run 밖에서 대화에 메시지를 덧붙일 때는 `liveRuns.writing` 안에서 쓴다. run은 step마다 대화 전체를 저장하므로, 옆에서 덧붙인 메시지는 다음 저장에서 지워진다.
+- 사용자의 말은 run을 만들기 전에 기억에 먼저 적는다. 요청이 그 사이에 끊겨도 run이 시작될 때까지 서비스가 끝까지 처리한다.
+- 시스템 프롬프트는 고정된 지침, 역할, 상황의 순서를 지킨다. 순서가 뜻을 바꾸므로 정렬하지 않는다.
+- 끊긴 호출의 확인(`cut-call-check.ts`)은 파일을 읽기만 한다. 명령이 어디까지 실행됐는지는 알 수 없으므로 모른다고 답한다.
+- `AgentOperationFailed`의 `cause`는 서버에만 남긴다. 화면에 보이는 오류는 자르고 비밀을 가린 것이다.
+- `run-state.ts`는 브라우저 번들에 들어가므로 서버 코드를 import하지 않는다. `handoff-state.ts`는 시작할 때의 마이그레이션이 읽으므로 실행 루프를 import하지 않는다.

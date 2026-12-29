@@ -37,7 +37,7 @@ const isChatReasoningEffort = Schema.is(ChatReasoningEffort);
 
 /**
  * Servers that name themselves in `owned_by` without publishing levels, and the levels their own
- * source accepts for every model they run (decisions.md 2026-10-25). Strata: `serve/frontend.py`
+ * source accepts for every model they run. Strata: `serve/frontend.py`
  * `EFFORT` of Niko1221/Strata.
  */
 const KnownServer = Schema.Literals(["strata"]);

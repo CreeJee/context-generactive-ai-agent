@@ -1,7 +1,7 @@
 //! Admission is a measured-time policy, NOT a preemptive deadline guarantee.
 //! The pinned engine includes synchronous mask construction and cold cache warming.
 //! Index and allowlist size are not admission bounds: the engine call costs a few ms
-//! up to 800k vectors (docs/decisions.md, 2026-10-20), at 768 dimensions too (2026-11-06).
+//! up to 800k vectors, at 768 dimensions too.
 //! A later call in the same request is admitted only while the remaining budget covers the
 //! previous call.
 use napi::bindgen_prelude::*;

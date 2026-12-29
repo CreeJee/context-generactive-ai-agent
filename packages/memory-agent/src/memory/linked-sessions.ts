@@ -3,8 +3,8 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import type { RunHook } from "../loop/run.ts";
 
 /**
- * Conversations the user linked in their own messages (docs/decisions.md 2026-11-24 "사용자가 붙인
- * 대화 링크는 그 대화 하나만 연다"). The app opens a conversation at `?project=<id>&session=<id>`.
+ * Conversations the user linked in their own messages.
+ * The app opens a conversation at `?project=<id>&session=<id>`.
  * A link the user pasted is consent to read that one conversation: the linking conversation's runs
  * are told what it holds, and read_evidence and trace_evidence read its messages even when recall
  * across projects is off. find_memory does not search it. A project excluded from recall across

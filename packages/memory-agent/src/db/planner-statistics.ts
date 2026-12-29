@@ -4,7 +4,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 /**
  * Keeps the query planner's statistics (`sqlite_stat1`) current, as SQLite advises for a
  * long-lived connection: every table when the app starts, then the tables queried since every
- * hour (docs/decisions.md "쿼리 플래너 통계를 둔다 (2026-11-09)"). Without statistics the planner
+ * hour. Without statistics the planner
  * guessed: a search's lookups for each match walked every later node of the match's project by
  * `nodes_project` instead of starting from the match, 65 ms to 2 s each.
  */

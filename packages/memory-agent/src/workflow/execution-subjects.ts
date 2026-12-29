@@ -2,8 +2,8 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 
 /**
- * Whom an owner workflow execution belongs to (decisions.md "엔진 실행의 주인은 앱 표에 둔다
- * (2026-11-04)"): its session, and for a Goal execution the bound run it drives. The payload is
+ * Whom an owner workflow execution belongs to:
+ * its session, and for a Goal execution the bound run it drives. The payload is
  * the engine's; app queries find executions here. A start records its subject before the engine
  * stores the execution, or in the same transaction, so no execution is left without one.
  */

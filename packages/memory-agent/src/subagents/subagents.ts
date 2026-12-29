@@ -393,8 +393,8 @@ const childRunText = (run: ChildRun, messageId: string, delta: string): ChildRun
 
 /**
  * How an attempt of a child starts. `continuesCut`: the server opened it by itself to go on with
- * an attempt cut off from outside, and its run is marked so (decisions.md "끊긴 실행은 사람에게
- * 묻지 않고 이어 간다"). `delay`: how long it waits, queued, before its run starts.
+ * an attempt cut off from outside, and its run is marked so.
+ * `delay`: how long it waits, queued, before its run starts.
  */
 interface ChildStart {
   readonly continuesCut: boolean;
@@ -1577,7 +1577,7 @@ const make = Effect.gen(function* () {
   /**
    * Continues a chat's task the restart cut off, unless the attempt went on with a cut one and
    * its run saved no step: then the parent hears it stopped, as it does of a child that is not
-   * continued (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다"). An attempt whose run never
+   * continued. An attempt whose run never
    * started is continued.
    */
   const continueAfterRestart = (binding: SubagentBinding, attempt: RecoveredAttempt) =>

@@ -65,8 +65,8 @@ import {
 } from "./contracts.ts";
 
 /**
- * What the orchestrator model does on a kanban board (docs/kanban-orchestration.md "수정 권한",
- * "식별자와 Goal 변경"): split, merge, cancel and move cards, resolve users' change requests to
+ * What the orchestrator model does on a kanban board:
+ * split, merge, cancel and move cards, resolve users' change requests to
  * executing cards, and apply its classification of cards against a changed Goal. Every change is
  * saved with the `Orchestrator` author of the calling run. The deterministic loop picks the board
  * up from there.
@@ -525,8 +525,8 @@ const make = Effect.gen(function* () {
     moveCard,
 
     /**
-     * Reopens a card for a person's message to an agent that worked on it (decisions.md "t3code
-     * 보드 패널(4단계)의 동작을 정한다" 1): the card's next attempt goes on in that agent's
+     * Reopens a card for a person's message to an agent that worked on it:
+     * the card's next attempt goes on in that agent's
      * conversation (`generation`) and is told the message (`note`). A running attempt stops, a
      * card in verify goes back to work, a blocked or waiting card goes back to ready with a new
      * failure streak, and a card in backlog takes the message when it runs. Gives the card's status

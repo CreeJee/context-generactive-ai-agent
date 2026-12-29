@@ -103,10 +103,9 @@ export class SubscriptionQuota extends Context.Service<
   }
 >()("memory-agent/oauth/subscription-quota/SubscriptionQuota") {
   /**
-   * Anthropic reads `/api/oauth/usage` and OpenAI Codex's `/wham/usage` (both adopted 2026-10-12,
-   * see docs/subscription-quota-research.md), refreshing an expiring token first (2026-11-18);
-   * a failed lookup keeps the last observation as `stale`,
-   * and a rate-limited one is not repeated until the provider's `Retry-After` has passed.
+   * Refreshes an expiring token first, so an account nobody selected shows its usage too; a
+   * failed lookup keeps the last observation as `stale`. A rate-limited account waits out the
+   * provider's `Retry-After`, because asking earlier can lengthen the wait.
    */
   static readonly layer = Layer.effect(
     SubscriptionQuota,

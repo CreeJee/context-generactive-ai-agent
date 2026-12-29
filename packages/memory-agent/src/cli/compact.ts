@@ -1,7 +1,6 @@
 /**
  * `memory compact`: shrinks the database file with one full `VACUUM`, which also turns a file made
- * before 2026-11-04 into one that returns its free pages a little at a time (`FreePages`,
- * docs/decisions.md "DB 파일 줄이기는 앱을 닫고 CLI로 한다 (2026-11-09)").
+ * before 2026-11-04 into one that returns its free pages a little at a time (`FreePages`).
  *
  * The app never runs it: its one connection is synchronous, so a `VACUUM` stops every request for
  * as long as it takes, 41 s on a 6.3 GB copy. Here it runs with the app's `backend.lock`, and

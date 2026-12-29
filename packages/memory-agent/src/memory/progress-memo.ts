@@ -24,8 +24,8 @@ import type { NodeLink } from "./edges.ts";
 import { Nodes } from "./nodes.ts";
 
 /**
- * A session's progress memo (docs/decisions.md 2026-11-13 "진행 중인 run도 줄이고, 진행 메모는
- * 근거와 함께 남긴다"): the agent's own notes of what it found, did, tried and left open, each resting
+ * A session's progress memo:
+ * the agent's own notes of what it found, did, tried and left open, each resting
  * on memory nodes. Every entry is a `note` node that `cites` its evidence; changing or removing one
  * writes a later note that `supersedes` it, so nothing written is lost. The model reads the memo in
  * update_memo's answer; a request that no longer has that answer is given the memo as a message, so

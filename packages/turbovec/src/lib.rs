@@ -92,7 +92,7 @@ static SHARED: shared::Registry<RwLock<Vectors>> = shared::Registry::new();
 
 /// The owner worker changes the index; reader workers of the same process search it through
 /// `attach` at the same time. A change waits for the reads holding the lock, and a read waits only
-/// for a change in progress (docs/vector-index-design.md, step 3).
+/// for a change in progress.
 #[napi]
 pub struct VectorIndex {
     /// `None` after `close`: later calls fail instead of reaching the released index.

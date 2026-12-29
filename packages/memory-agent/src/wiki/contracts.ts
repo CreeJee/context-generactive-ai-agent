@@ -2,7 +2,7 @@ import { Match, Schema } from "effect";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
- * The project wiki's values (decisions.md "위키는 엔진 SQLite의 Base와 Goal Overlay에 둔다"): domain
+ * The project wiki's values: domain
  * pages and their rules, developer ADRs and the bilingual vocabulary, as Base or as a Goal's
  * effective view (Base + its active Overlay).
  */

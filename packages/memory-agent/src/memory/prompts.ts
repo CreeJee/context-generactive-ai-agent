@@ -1,6 +1,5 @@
 /**
- * Text the memory models read. They are not UI copy, so lint/wording does not read them
- * (docs/decisions.md, "앱 문구는 copy.ts 카탈로그에 두고 …").
+ * Text the memory models read. They are not UI copy, so lint/wording does not read them.
  */
 export const memoryPrompts = {
   /** The input a local embedding or rerank model runs once after loading, to warm up its kernels. */

@@ -1,7 +1,6 @@
 /**
  * How far the conversation gets, in percent of the size it is compacted at, before its earlier
- * part is summarized after a run. Below it the conversation is sent as it was said
- * (docs/decisions.md, 2026-12-23).
+ * part is summarized after a run. Below it the conversation is sent as it was said.
  */
 export const defaultSummaryStartPercent = 50;
 /** Latest user statements always sent in their original form. */
@@ -24,7 +23,7 @@ export const retrievalTokenLimit = 600;
 export const idleInputTokens = 200_000;
 /**
  * An MCP result longer than this, in characters, is sent as its start, its end and an outline,
- * with where to read or search the rest (docs/decisions.md, 2026-12-08).
+ * with where to read or search the rest.
  */
 export const mcpPreviewCharacters = 20_000;
 /** Latest steps of the run in progress always sent, never left out; their outputs may be cleared. */

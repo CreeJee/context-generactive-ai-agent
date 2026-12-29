@@ -244,7 +244,7 @@ const knownEfforts = (settings: OpenAICompatibleConfiguration) =>
 /**
  * The effort a single call uses on a model whose efforts are known: "low" as on subscription
  * models, or "none" when the conversation already runs without reasoning. A model offering
- * neither keeps the server default, as one with unknown efforts does (decisions.md 2026-10-25).
+ * neither keeps the server default, as one with unknown efforts does.
  */
 const cheapestPublished = (options: ReadonlyArray<string>, current: string) =>
   Option.liftPredicate(current === "none" ? "none" : "low", (effort) => options.includes(effort));
@@ -603,7 +603,7 @@ function makeOpenAICompatibleSettingsBody(
                         ),
                       );
                       // The list's suggestion fills models whose image input no user has set;
-                      // a user's own choice, on or off, stays (decisions.md 2026-11-02).
+                      // a user's own choice, on or off, stays.
                       const suggested = readCompatibleImageInput(page);
                       const withImages =
                         suggested === undefined
@@ -680,7 +680,7 @@ function makeOpenAICompatibleSettingsBody(
     );
   /**
    * The model as catalogs list it. It always offers its efforts after the server default; only the
-   * user's list sets the effort a conversation starts on (decisions.md 2026-11-18).
+   * user's list sets the effort a conversation starts on.
    */
   const model = (settings: OpenAICompatibleConfiguration, isDefault: boolean): ProviderModel => {
     const offered = offeredReasoning(settings, settings.model);
@@ -761,7 +761,7 @@ function makeOpenAICompatibleSettingsBody(
     ),
     /**
      * Whether the endpoint's registered model accepts image parts. Absent settings read as off, as
-     * every model written before the setting did (decisions.md 2026-11-02).
+     * every model written before the setting did.
      */
     acceptsImages: (modelId: string) =>
       load.pipe(

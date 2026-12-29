@@ -5,7 +5,7 @@ import type { WithToolScope } from "../files/paths.ts";
 import type { KanbanMode } from "./card-attempts.ts";
 
 /**
- * The contract of kanban card worktrees (docs/kanban-orchestration.md "실행", "브랜치 흐름"). A Goal
+ * The contract of kanban card worktrees. A Goal
  * gets its own line of history from the user's current HEAD; each card works in a worktree of its
  * own, finished cards join the Goal one at a time, and the Goal then merges into the user's branch.
  * The card queue, the orchestrator and the merge queue depend on this contract only; the git

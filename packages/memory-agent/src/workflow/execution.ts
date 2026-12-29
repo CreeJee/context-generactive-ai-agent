@@ -202,8 +202,8 @@ const make = Effect.gen(function* () {
      * A Goal an earlier start left retrying, seen by the next start. It went on while it got
      * somewhere: a run of the conversation, or a card agent run of its Goal instance, that started
      * at or after `retryAt` saved a step. Then it stays retrying from this start, so the start after
-     * looks only at what comes after it; otherwise it stops (decisions.md "끊긴 실행은 사람에게 묻지
-     * 않고 이어 간다"). `goalInstanceId` is the conversation's Goal instance now.
+     * looks only at what comes after it; otherwise it stops.
+     * `goalInstanceId` is the conversation's Goal instance now.
      */
     restartedAgain: Effect.fn("WorkflowExecution.restartedAgain")(function* (
       sessionId: string,

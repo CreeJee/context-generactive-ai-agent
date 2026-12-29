@@ -63,7 +63,7 @@ export const meaningfulNodeFilter = `${nonBlankTextSql("node.text")}
 /**
  * Kinds whose text is embedded: what people and the model said, and topics. Tool calls and results
  * are found by text match and reached from the statements around them; embedding them took most of
- * the indexing time and crowded statements out of the vector ranking (docs/decisions.md).
+ * the indexing time and crowded statements out of the vector ranking.
  */
 const embeddedKinds = ["user", "assistant", "topic"] as const satisfies readonly NodeKind[];
 

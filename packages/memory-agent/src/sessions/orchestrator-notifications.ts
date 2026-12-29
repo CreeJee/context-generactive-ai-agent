@@ -17,8 +17,8 @@ import { TaskStatusChange } from "../work-trace/task-status.ts";
 
 /**
  * What the app's orchestrator hands a conversation's model without the user typing it: the end of a
- * task and the board's call. One table for every sender
- * (docs/decisions.md "앱이 모델에게 전할 알림은 orchestrator notifications에 둔다"). A row waits until
+ * task and the board's call. One table for every sender.
+ * A row waits until
  * the model answers the message that tells it; the app restarts never lose one. The user's own
  * waiting messages are not here: they stay in `queued_messages`.
  */

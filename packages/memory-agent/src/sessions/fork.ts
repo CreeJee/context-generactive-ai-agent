@@ -22,8 +22,8 @@ import { Nodes } from "../memory/nodes.ts";
 import { Sessions } from "./sessions.ts";
 
 /**
- * A conversation copied from another up to a chosen message (docs/decisions.md "대화를 고른 지점에서
- * 갈라 새 대화로 잇는다"). Only the messages go over, with what compaction keeps of them; the
+ * A conversation copied from another up to a chosen message.
+ * Only the messages go over, with what compaction keeps of them; the
  * source's Goal, cards, queue and approvals stay with it. The copied messages are not recorded in
  * memory again: the fork reads them where the source recorded them (`session_forks`).
  */

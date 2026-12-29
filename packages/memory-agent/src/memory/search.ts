@@ -208,7 +208,7 @@ function reorderSeeds(
  * Ids the reranker may score from the top of each channel's list, and how many of them it does:
  * the ones the channels together rank best. Its time grows with every text it reads, and reading
  * the rest too ranked the first results little better. Taking the best of all fused ids instead of
- * the channels' tops ranked them worse (docs/memory-search-measurements.md, "rerank 속도").
+ * the channels' tops ranked them worse.
  */
 export const rerankDepth = 10;
 export const rerankedCandidates = 20;
@@ -377,7 +377,7 @@ const ChainSource = Schema.Struct({
 /**
  * How many text terms of each kind one search sends. A recall question joins recent statements (up to
  * 6000 characters) into hundreds of terms, and each one widened the text query, so long questions
- * ran out of the 2 s budget (docs/memory-search-measurements.md). Real find_memory questions have
+ * ran out of the 2 s budget. Real find_memory questions have
  * at most 8 of each. Morph terms are not capped: the lexical index splits the question itself and
  * scores them in one pass.
  */
@@ -460,8 +460,8 @@ export interface SearchTuning {
 }
 
 /**
- * The app's tuning, measured against the real-use relevance set and eval:recall
- * (docs/memory-search-measurements.md S8, 2026-10-30): a heavier vector channel revived
+ * The app's tuning, measured against the real-use relevance set and eval:recall:
+ * a heavier vector channel revived
  * related nodes the other channels pushed out of the top ranks; the appended merge of the
  * other projects' ranks passed alone but lost MRR when combined with the heavier vector
  * channel, so it stays alternating.

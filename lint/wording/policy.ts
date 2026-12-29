@@ -26,7 +26,7 @@ export const wordingExempt = [
   "**/*.spec.{ts,tsx}",
   "**/*.browser.{ts,tsx}",
   "packages/memory-agent/src/db/migrations.ts",
-  // Deterministic copy-paste text for whoever answers a domain question, not a Lingui message (decisions.md, Goal 5).
+  // Deterministic copy-paste text for whoever answers a domain question, not a Lingui message.
   "packages/memory-agent/src/questions/markdown.ts",
   "packages/memory-agent/src/questions/briefing.ts",
   "packages/memory-agent/src/memory/native-search/read-fixture.ts",
@@ -113,8 +113,8 @@ export interface PreferredSpelling {
 }
 
 /**
- * Domain terms with one spelling across the app. Add an entry only once the term is decided; the
- * decisions are recorded in docs/decisions.md.
+ * Domain terms with one spelling across the app. Add an entry only once the term is decided and
+ * its meaning is in docs/vocabulary.md.
  * A Latin spelling in `avoid` matches without case, so a case variant of `use` never goes there.
  */
 export const preferredSpellings = {

@@ -927,7 +927,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           updatedAt: now,
         };
         // A kanban board keeps executing: its orchestrator classifies each card against the new
-        // Goal instead (docs/kanban-orchestration.md "식별자와 Goal 변경").
+        // Goal instead.
         const { standing } = goalTransitions.GoalEdited(
           goalState(current),
           GoalEvent.GoalEdited({ status: input.status, kanban: yield* kanbanBoard(sessionId) }),

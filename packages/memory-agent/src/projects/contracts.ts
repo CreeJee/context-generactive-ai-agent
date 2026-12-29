@@ -12,7 +12,7 @@ import { Schema } from "effect";
  * `supervised`: as `ask`, and the user also answers every file change inside the project.
  *
  * A run works under its conversation's mode when the conversation has one, and under its
- * project's otherwise (docs/decisions.md "대화마다 권한 모드를 둔다").
+ * project's otherwise.
  */
 export const PermissionMode = Schema.Literals(["supervised", "ask", "auto", "full"]);
 export type PermissionMode = typeof PermissionMode.Type;

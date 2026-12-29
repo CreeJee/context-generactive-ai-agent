@@ -96,8 +96,7 @@ const tokenCharacters = 6;
 
 /**
  * The least tokens the closest part of a text is read in. Read in fewer, closest parts put a
- * search's candidates in a worse order than the texts' beginnings did
- * (docs/memory-search-measurements.md, "질문과 가까운 부분").
+ * search's candidates in a worse order than the texts' beginnings did.
  */
 const leastPartTokens = 64;
 
@@ -204,7 +203,7 @@ export const paddedBatch = ({
 
 /**
  * What running one more batch costs, in tokens the model could have read instead: about 40 ms on an
- * M1 Pro, where a token of a search's pairs takes 0.14 ms (docs/memory-search-measurements.md).
+ * M1 Pro, where a token of a search's pairs takes 0.14 ms.
  */
 const batchRunTokens = 300;
 

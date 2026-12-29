@@ -24,8 +24,8 @@ import { sessionSummarizer } from "./session-summary.ts";
 import { StatementSummaries } from "./statement-summaries.ts";
 
 /**
- * What decides which part of a conversation its model is sent (docs/decisions.md "컨텍스트 엔진을
- * 바꿔 끼운다"). A chat, a subagent and a card agent ask the same engine; none of them knows how it
+ * What decides which part of a conversation its model is sent.
+ * A chat, a subagent and a card agent ask the same engine; none of them knows how it
  * makes a long conversation fit. The saved conversation is never changed by one.
  */
 

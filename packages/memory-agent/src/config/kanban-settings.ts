@@ -4,7 +4,7 @@ import { availableCores } from "../runtime/host-system.ts";
 import { KanbanConcurrency } from "./contracts.ts";
 import { GlobalConfig } from "./global-config.ts";
 
-/** Half the cores, at least 1 and at most 4 (docs/kanban-orchestration.md). */
+/** Half the cores, at least 1 and at most 4. */
 export const defaultKanbanConcurrency = (cores: number) =>
   Num.clamp(Math.floor(cores / 2), { minimum: 1, maximum: 4 });
 

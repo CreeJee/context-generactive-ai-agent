@@ -1,5 +1,5 @@
 //! Which node each vector of the index belongs to, and what holds that node: its conversation, or
-//! its project when it has none (docs/vector-index-design.md, step 1). A read builds its allowlist
+//! its project when it has none. A read builds its allowlist
 //! from here instead of from SQLite, then checks only its hits against the snapshot.
 //!
 //! A conversation never changes (`nodes` triggers forbid it), and a fold moves whole conversations

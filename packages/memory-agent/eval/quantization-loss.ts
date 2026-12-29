@@ -7,7 +7,7 @@
  * Re-embeds sampled node texts with the model file that made the copy's vectors, adds those
  * vectors to a fresh 4-bit index (the same quantization the production index stores), and compares,
  * per query, the exact inner-product ranking with the 4-bit ranking over the same vectors. Numbers
- * only: the app keeps its quantization (docs/decisions.md 2026-10-18); this records what it costs,
+ * only: the app keeps its quantization; this records what it costs,
  * it does not change it. Query vectors come from the copy's relevance set when it exists, else
  * from the project's newest user texts. Nothing it reads is printed but counts and scores.
  */

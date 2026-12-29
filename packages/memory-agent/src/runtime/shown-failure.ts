@@ -87,8 +87,8 @@ const EndedRunCode = Schema.Union([RunFailureCode, Schema.Literal(serverRestarte
 const decodeEndedRunCode = Schema.decodeUnknownOption(EndedRunCode);
 
 /**
- * Whether a run's failure came from outside the run, so the server runs it again by itself
- * (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다"): the provider was not reached, cut
+ * Whether a run's failure came from outside the run, so the server runs it again by itself.
+ * The provider was not reached, cut
  * its answer off, failed or limited requests, or the server restarted. What the user or the run
  * has to change stops it.
  */

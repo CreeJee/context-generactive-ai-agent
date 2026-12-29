@@ -62,8 +62,8 @@ const TitledBoardAgent = Schema.Struct({
 type TitledBoardAgent = typeof TitledBoardAgent.Type;
 
 /**
- * Where one subagent stands, without its task or answer (decisions.md "서브에이전트의 상태를 본문
- * 없이 따로 읽는다"). Its conversation is read on its own.
+ * Where one subagent stands, without its task or answer.
+ * Its conversation is read on its own.
  */
 export const SubagentStatusView = Schema.Struct({
   id: Schema.String,

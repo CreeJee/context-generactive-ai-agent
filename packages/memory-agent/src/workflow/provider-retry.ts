@@ -23,8 +23,7 @@ import { OwnerWorkflowStorageError } from "./owner-workflow-storage.ts";
 
 /**
  * How long the server waits before it runs again a run cut from outside. The wait is not what
- * stops the retries: a run that goes on with a cut run and saves no step stops them (decisions.md
- * "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04).
+ * stops the retries: a run that goes on with a cut run and saves no step stops them.
  */
 const providerRetryLimits = {
   initialDelayMs: 2_000,

@@ -1,7 +1,6 @@
 //! The Tantivy lexical index of the memory nodes. SQLite stays the source of truth: the host
 //! journals every change of a node and applies the journal here in bounded batches, and a read
-//! checks every hit against its SQLite snapshot (docs/memory-search-measurements.md, the
-//! Tantivy bench).
+//! checks every hit against its SQLite snapshot.
 //!
 //! One index of every searchable node, with `ngram` (lowercased three-character grams with
 //! positions, as FTS5's trigram, so a term is searched as the phrase of its grams) and `lindera`
@@ -175,7 +174,8 @@ struct Morpheme {
 }
 
 /// Search terms from Lindera's ko-dic morphemes, picked by the rules the Kiwi analyzer this index
-/// replaced used (docs/decisions.md); measured, they matched Kiwi's terms or did a little better. The text is NFKC-normalized first and every term lowercased.
+/// replaced used; measured, they matched Kiwi's terms or did a little better. The text is
+/// NFKC-normalized first and every term lowercased.
 pub(crate) struct Morphology {
     segmenter: Segmenter,
     latin_or_number: Regex,

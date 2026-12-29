@@ -38,8 +38,8 @@ import {
 } from "./contracts.ts";
 
 /**
- * The project wiki over the engine SQLite tables (decisions.md "위키는 엔진 SQLite의 Base와 Goal
- * Overlay에 둔다"). Writes go to a Goal's Overlay, which the first write opens at the project's
+ * The project wiki over the engine SQLite tables.
+ * Writes go to a Goal's Overlay, which the first write opens at the project's
  * current base_revision. A read gives Base, or Base with a Goal's active Overlay applied and the
  * entries it changed marked. Promotion applies an Overlay to Base and raises base_revision by one;
  * discarding closes it and leaves Base as it was.

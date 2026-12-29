@@ -16,7 +16,7 @@ use std::{
 const MAX_BYTES: usize = 1_048_576;
 /// What the text stage leaves of the read's budget for the morph stage. Past that point the
 /// text matches are dropped (`text_unavailable`) and the read goes on, instead of the whole read
-/// failing on a slow text query (docs/decisions.md, 2026-10-30).
+/// failing on a slow text query.
 const TEXT_RESERVE: Duration = Duration::from_millis(600);
 // The lexical index holds a node as it was when its last journaled change was applied; a change
 // still pending means the index may hold text, a project or a node this snapshot no longer has.

@@ -16,7 +16,7 @@ import { runTool, type RunTool } from "../tools/run-tool.ts";
 
 /**
  * The command lines a project is run with (its tests, build, lint, type check), kept as one list
- * per project (docs/decisions.md "프로젝트가 이미 가진 명령은 목록 하나에 적는다"). A run's model
+ * per project. A run's model
  * finds them in the project's own files or by asking its task runner, saves them here, and every
  * later run of the project starts with the list. The app knows no task runner: what a line means
  * is the model's to find out, so a list entry is a note and never a permission.

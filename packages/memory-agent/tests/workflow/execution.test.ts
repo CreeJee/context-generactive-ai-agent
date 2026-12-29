@@ -19,8 +19,7 @@ import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 /**
- * An approved Plan runs on a kanban board: card agents execute it and the session's chat plans
- * (decisions.md "outcome 장부와 이어 쓰는 Plan, Plan 모드는 카드를 사용자가 승인하는 Goal이다").
+ * An approved Plan runs on a kanban board: card agents execute it and the session's chat plans.
  * The chat never executes or continues the Plan itself.
  */
 

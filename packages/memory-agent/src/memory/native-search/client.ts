@@ -82,8 +82,8 @@ const capacity = 32;
 
 /**
  * Workers that only read, beside the owner, when it has a database to read: reads run beside
- * the owner's writes and beside each other instead of in one line (docs/vector-index-design.md,
- * step 3). Each holds its own SQLite connection and searches the owner's indexes in place.
+ * the owner's writes and beside each other instead of in one line.
+ * Each holds its own SQLite connection and searches the owner's indexes in place.
  */
 const readerCount = 2;
 

@@ -412,7 +412,7 @@ const make = Effect.gen(function* () {
     });
   /**
    * A failed card run that something outside cut off after it got somewhere runs again off the
-   * ladder (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04); one that went on
+   * ladder; one that went on
    * with a cut run and saved no step, and every other failure, climbs it.
    */
   const failedRun = (stored: Option.Option<StoredRun>): CardAgentOutcome =>
@@ -471,7 +471,7 @@ const make = Effect.gen(function* () {
     );
   /**
    * Runs one verifier or resolver try, and again after a short wait while something outside cuts
-   * it off and it gets somewhere (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다"). Each try
+   * it off and it gets somewhere. Each try
    * is a run of its own: `attempt` gets whether it goes on with a cut try. The last try's result
    * is the result.
    */

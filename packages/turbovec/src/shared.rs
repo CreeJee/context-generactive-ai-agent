@@ -1,6 +1,6 @@
 //! The owner worker's indexes, found by the reader workers of the same process: a reader searches
-//! the very index the owner writes, under the owner's lock, instead of a copy that lags it
-//! (docs/vector-index-design.md, step 3). The key is the host's private owner key.
+//! the very index the owner writes, under the owner's lock, instead of a copy that lags it.
+//! The key is the host's private owner key.
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, OnceLock, Weak},

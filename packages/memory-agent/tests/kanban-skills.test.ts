@@ -117,7 +117,7 @@ testAgent({ testProvider: {} })("kanban card agents read project skills", (it) =
         register: () => Effect.void,
       });
       const child = yield* subagentSince(before);
-      // Skills are not listed any more: the model finds them with find_skill (decisions.md), so
+      // Skills are not listed any more: the model finds them with find_skill, so
       // the catalog line stays out either way.
       expect(child?.system.join("\n")).not.toContain("- review (project): Review the work.");
       expect(child?.toolNames).toContain("read_skill");

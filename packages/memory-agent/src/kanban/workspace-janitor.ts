@@ -21,7 +21,7 @@ import {
 import { logFailure } from "../runtime/logged-failures.ts";
 
 /**
- * Clean-up of card worktrees once their Goal ends (docs/kanban-orchestration.md "worktree 정리").
+ * Clean-up of card worktrees once their Goal ends.
  * A Goal folder below the worktrees base is this owner's when its Goal instance is in this
  * database: instance ids are random UUIDs, so another install's folders and a deleted
  * conversation's are never touched. Card worktrees go through {@link CardWorktrees.cleanup}, so work

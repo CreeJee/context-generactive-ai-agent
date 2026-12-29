@@ -28,7 +28,7 @@ import { DecisionScope, DeveloperDecisions } from "./developer-decision.ts";
 import { CardWorktrees, goalsInRepositoryOf } from "./worktree.ts";
 
 /**
- * The project scheduler (docs/kanban-orchestration.md "프로젝트 스케줄러"): a deterministic
+ * The project scheduler: a deterministic
  * service, not a model, that decides which cards take the card slots. It walks the priority tree
  * (`GoalOrder`: projects, then each project's Goals, then each Plan's cards) and starts the first
  * cards that can start, keeps Goals that wait for another Goal's merge off the slots, and tells

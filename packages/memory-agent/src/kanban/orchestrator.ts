@@ -110,8 +110,8 @@ import { KanbanAttentionReason } from "./attention.ts";
 import { KanbanStartRefusalReason } from "./contracts.ts";
 
 /**
- * The Goal orchestrator loop of a kanban board (docs/kanban-orchestration.md "오케스트레이터
- * 루프"). It is deterministic: it assigns Ready cards, takes up attempt outcomes, verifies and
+ * The Goal orchestrator loop of a kanban board.
+ * It is deterministic: it assigns Ready cards, takes up attempt outcomes, verifies and
  * integrates finished cards, and climbs the failure ladder. Judgements it cannot make (replanning,
  * user change requests, a changed Goal) are raised as attention for the orchestrator model, which
  * answers with the board tools in `orchestrator-tools.ts`.
@@ -495,8 +495,7 @@ const make = (options: KanbanOrchestratorOptions) =>
     /**
      * A failed attempt or verification climbs the card's ladder, and the card's next attempt starts
      * a new agent conversation. An agent something outside cut off after it got somewhere does
-     * not: the card is delivered again after a short wait and goes on in the same conversation
-     * (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04).
+     * not: the card is delivered again after a short wait and goes on in the same conversation.
      */
     const failCard = Effect.fnUntraced(function* (
       goal: KanbanGoal,
@@ -523,8 +522,7 @@ const make = (options: KanbanOrchestratorOptions) =>
       }
       // A verifier's reason goes to the card's next attempt, which otherwise would not know it.
       // That attempt starts a new conversation: in the old one, a model took its own progress memo
-      // for the task and kept checking it instead of doing the fix (decisions.md "반려되거나 실패한
-      // 카드는 새 대화에서 다시 시작한다", 2026-12-06).
+      // for the task and kept checking it instead of doing the fix.
       const ladder = yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
         ...current,
         failureStreak: current.failureStreak + 1,

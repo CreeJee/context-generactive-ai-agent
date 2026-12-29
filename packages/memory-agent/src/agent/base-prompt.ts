@@ -4,8 +4,8 @@ import { readTextFileEffect } from "../files/text.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 
 /**
- * How the agent works, in the user's words when they wrote some (docs/decisions.md "기본 지침은 짧게
- * 두고 파일로 바꾼다"). Only this part can be replaced: what the tools do, what the permission mode
+ * How the agent works, in the user's words when they wrote some.
+ * Only this part can be replaced: what the tools do, what the permission mode
  * asks and what counts as evidence or approval are the engine's own prompts and always stay.
  */
 

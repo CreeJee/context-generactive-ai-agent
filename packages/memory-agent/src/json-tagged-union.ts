@@ -2,8 +2,8 @@ import { Schema } from "effect";
 
 /**
  * What the app stores and what its HTTP API sends and receives names a case under `type`, never
- * `_tag` (docs/decisions.md, "저장하고 주고받는 JSON은 케이스를 `type`으로 부른다 (2026-12-10)"). In
- * the app the value keeps `_tag`, so constructors, `guards`, `isAnyOf` and `match` stay Effect's.
+ * `_tag`. In the app the value keeps `_tag`, so constructors, `guards`, `isAnyOf` and `match` stay
+ * Effect's.
  */
 
 type JsonTagged<Tag extends string, Fields extends Schema.Struct.Fields> = Schema.encodeKeys<

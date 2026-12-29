@@ -228,7 +228,7 @@ const make = Effect.gen(function* () {
     const upload: ModelImage = { path: fileOf(attachment), mimeType: attachment.mimeType };
     if (attachment.mimeType === "image/gif") return upload;
     // JPEG, not WebP: llama.cpp-based local servers read images with stb_image, which has no
-    // WebP decoder (decisions.md 2026-11-02).
+    // WebP decoder.
     const copy = path.join(directory, `${attachment.id}.model.jpg`);
     const noCopy = path.join(directory, `${attachment.id}.model-original`);
     return yield* Effect.gen(function* () {

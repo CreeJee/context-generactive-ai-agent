@@ -445,8 +445,7 @@ const plannerPlanningWork =
 
 /**
  * How a Goal is agreed with the user before any card is planned: one meaning per word, one result
- * per Goal, and what the planner decided on its own said out loud (decisions.md "Goal은 맞춘 뒤에
- * 맡긴다").
+ * per Goal, and what the planner decided on its own said out loud.
  */
 const goalAlignment = `Before the Goal is saved, make sure you and the user mean the same thing:
 - Read first, then ask. Look in the project's files, its vocabulary ([Project vocabulary]) and memory for what the request refers to, and look up what you do not know.

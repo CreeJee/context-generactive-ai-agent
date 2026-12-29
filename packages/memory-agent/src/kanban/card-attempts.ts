@@ -31,7 +31,7 @@ export { AssignmentHold, KanbanMode } from "./contracts.ts";
 /**
  * Durable kanban execution records on the owner connection: which Goal instances run as a board,
  * each card attempt (one DurableQueue item) and its outcome, the agent runs a delivery started, and
- * the failure ladder of each card (docs/kanban-orchestration.md "큐", "오케스트레이터 루프").
+ * the failure ladder of each card.
  */
 
 /** What a card attempt ended with. The queue handler records it; the orchestrator takes it up. */
@@ -107,8 +107,8 @@ export interface CardAttempt extends CardAttemptKey {
 }
 
 /**
- * How a card delivery that starts now follows the attempt's earlier one (decisions.md "끊긴 실행은
- * 사람에게 묻지 않고 이어 간다"). Not a count: only whether the attempt was delivered before and
+ * How a card delivery that starts now follows the attempt's earlier one.
+ * Not a count: only whether the attempt was delivered before and
  * whether that delivery left a run of its agent.
  */
 type CardDelivery = Data.TaggedEnum<{

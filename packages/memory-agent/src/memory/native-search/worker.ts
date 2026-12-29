@@ -320,7 +320,7 @@ const ownerWorker = Effect.fnUntraced(function* (
   );
   /**
    * Reads which node and conversation each of `ids` (every vector when omitted) belongs to: reads
-   * build their allowlist from that instead of from SQLite (docs/vector-index-design.md, step 1).
+   * build their allowlist from that instead of from SQLite.
    */
   const attachOwners = (ids?: readonly string[]) =>
     Effect.transposeOption(

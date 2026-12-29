@@ -83,7 +83,7 @@ const embeddingModels = {
     },
   },
   /**
-   * Chosen 2026-11 (docs/decisions.md): Apache-2.0, a 270M text model with 768 dims, 8k context and
+   * Chosen 2026-11: Apache-2.0, a 270M text model with 768 dims, 8k context and
    * 100+ languages, trained with a prompt per task (its sentence-transformers config). The ONNX
    * export also holds vision and audio encoders; only the text model is loaded. Both files stay
    * within 0.9998 (fp16) and 0.9997 (q8) cosine of fp32. Measured on Apple Silicon with 512-token

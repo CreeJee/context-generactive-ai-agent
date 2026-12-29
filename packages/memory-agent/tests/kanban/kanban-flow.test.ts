@@ -64,7 +64,7 @@ import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
 
 /**
- * Contracts that cross the kanban slices (docs/kanban-orchestration.md): a real git project, owner
+ * Contracts that cross the kanban slices: a real git project, owner
  * database, DurableQueue and workflow engine, with only the card agents and verifiers scripted.
  * Closing an owner's scope and opening another over the same files stands for a restart.
  */

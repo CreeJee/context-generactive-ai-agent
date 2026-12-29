@@ -38,7 +38,7 @@ export const CompatibleReasoningLevels = Schema.Struct({
 });
 export type CompatibleReasoningLevels = typeof CompatibleReasoningLevels.Type;
 
-/** The efforts a model offers when neither the user nor the server named any (decisions.md 2026-11-18). */
+/** The efforts a model offers when neither the user nor the server named any. */
 const standardReasoningEfforts = ["none", "low", "medium", "high"] as const;
 
 /** Where a model's offered efforts come from: the user's list, the server's, or the standard one. */

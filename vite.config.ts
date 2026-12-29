@@ -6,7 +6,7 @@ import { notWording, wordingExempt, wordingScope } from "./lint/wording/policy.t
 /**
  * Effect Language Service rules that are off by default and that these packages adopted, on top of
  * the `strict` preset (every default rule as an error). Effect errors and warnings both fail the
- * check (docs/decisions.md), so every adopted rule is an error.
+ * check, so every adopted rule is an error.
  */
 const effectAdoptedRules = {
   "effecttsgo/any-unknown-in-error-context": "error",

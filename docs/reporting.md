@@ -1,34 +1,27 @@
 # 문제 제보
 
-- 엔진 서버가 응답할 때 엔진 상태 페이지(`/`)의 링크나 `/report` 주소로 연다.
-- 증상만으로 문안을 만들고 복사할 수 있다. 주소에 `?project=&session=`이 모두 있으면 그 세션의 증거 묶음을 한 번에 모으고, 사용자는 보내기 전에 묶음 전체를 확인한다. 증거를 모으지 못해도 문안 작성·복사·저장은 계속 쓸 수 있다.
-- **AI 진단(선택)**: 사용자가 누를 때만 `POST /api/reports/diagnosis`로 사용자가 선택한 모델에 한 번 요청한다. 작성한 설명과 증거 묶음 요약만 보낸다. 결과는 `관측`(포함한 증거 ID 인용)과 `가설`(검증되지 않은 추정)로 나뉘고, 인용이 없는 관측은 서버가 가설로 옮긴다. 각 항목은 편집·삭제할 수 있고 제보문 포함 여부를 고른다. 모델 사용 불가(503)·호출 실패(502)·형식 오류(422)여도 제보문에는 실패 사실만 적고 사용자 설명·증거는 그대로 남는다.
-- **Discord 웹훅 전송(선택)**: 서버 설정 `DISCORD_WEBHOOK_URL`에 개발자 웹훅이 있으면, 검토한 최종 문안을 **누를 때만** 그 웹훅으로 보낸다. 주소는 코드에 없고 서버가 시작할 때 Effect `Config.Redacted`로 한 번 읽는다(개발 실행은 `apps/agent`의 env 파일을 React Router Vite 플러그인이 `process.env`로 올린다. 배포본은 아래 "배포본의 개발자 웹훅"대로 빌드 때 넣은 값을 쓴다). 브라우저·API 응답·제보문·오류에는 웹훅 ID 끝 4자리만 나온다. 설정이 없거나 형식이 틀리면 제보 페이지는 복사·저장만 안내한다. 실패하면 이유를 보여주고 복사·텍스트 파일 저장은 항상 남는다. 자동 오류 감지·로컬 이벤트 보존은 후속 작업이고, 웹서버 자체가 접근 불가능한 장애는 범위 밖이다.
-- 보안 경계: 현재 제품은 단일 사용자 로컬 loopback 서버이며 별도의 사용자별 계정 ACL이 없다. 보고 API는 세션과 프로젝트 ID의 실제 관계를 확인하고 건수/문자 수를 제한하며, 변경 요청은 same-origin만 받는다. 노드는 저장 시 비밀정보 탐지/마스킹을 거치지만, run 오류 문자열이나 사용자 텍스트에서 모든 민감 정보가 제거된다는 보장은 없다. 전송·복사 전에 최종 문안을 직접 확인해야 한다. 로컬 서버를 여러 사용자에게 노출하려면 먼저 인증과 세션별 권한을 추가해야 한다.
+엔진이 실행 중이면 엔진 상태 페이지(`/`)의 링크나 `/report` 주소로 제보 화면을 연다. 증상만 적어도 제보문을 만들어 복사하거나 파일로 저장할 수 있다. 주소에 `?project=&session=`이 모두 있으면 그 대화의 증거를 함께 모은다.
 
-## Discord 웹훅 제약 (D1)
+- 보내기 전에 사용자가 문안과 증거 전체를 직접 확인한다. 저장된 내용은 비밀을 가린 것이지만, 오류 문장이나 사용자가 쓴 글에서 민감한 정보가 모두 지워졌다고 보장하지는 못한다.
+- AI 진단과 웹훅 전송은 사용자가 누를 때만 한다. 둘 가운데 무엇이 실패해도 문안 작성, 복사, 저장은 계속 쓸 수 있다.
+- 서버는 한 사람이 자기 기기에서 쓰는 것을 전제로 하고 사용자별 권한이 없다. 여러 사람에게 열려면 먼저 인증과 대화별 권한을 만들어야 한다.
 
-근거: Discord 공식 API 문서 [`discord/discord-api-docs` `3714862`](https://github.com/discord/discord-api-docs/tree/37148620d2324292b76047541d5f8331f81ea77a) (2026-10-09) — [Webhook resource](https://github.com/discord/discord-api-docs/blob/37148620d2324292b76047541d5f8331f81ea77a/developers/resources/webhook.mdx), [Rate limits](https://github.com/discord/discord-api-docs/blob/37148620d2324292b76047541d5f8331f81ea77a/developers/topics/rate-limits.mdx), [Uploading files](https://github.com/discord/discord-api-docs/blob/37148620d2324292b76047541d5f8331f81ea77a/developers/reference.mdx), [Allowed mentions](https://github.com/discord/discord-api-docs/blob/37148620d2324292b76047541d5f8331f81ea77a/developers/resources/message.mdx).
+## 개발자 웹훅 설정
 
-| 항목      | 공식 문서 내용                                                                                                                                                                                                                                                                           | 앱의 처리                                                                                                                                                                                                                                                                                                                                                  |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 권한      | Execute Webhook(`POST /webhooks/{id}/{token}`)은 Authorization 헤더 없이 URL의 토큰만으로 동작한다. 같은 토큰으로 Get/Modify/Delete Webhook with Token, 보낸 메시지 조회·수정·삭제도 인증 없이 가능하다. 일반 Modify/Delete Webhook은 `MANAGE_WEBHOOKS` 권한(봇/사용자 인증)이 필요하다. | 웹훅 URL 전체를 비밀로 취급한다. 개발자의 Discord 로그인 토큰·봇 토큰은 앱에 없고 필요하지 않다. 웹훅이 할 수 있는 일은 그 채널 글쓰기와 그 웹훅 자체 관리에 한정된다.                                                                                                                                                                                     |
-| 본문      | `content` 최대 2000자, `embeds` 최대 10개. `content`·`embeds`·`file`·`poll` 중 하나는 필수. `wait=true`면 서버 저장을 확인하고 메시지를 돌려주며, `false`(기본)면 저장되지 않아도 오류가 없다.                                                                                           | 항상 `?wait=true`로 보내고 응답 메시지 ID를 받아야 `delivered`로 본다. 2000자 이하는 본문에 그대로, 넘으면 앞부분과 안내만 본문에 넣는다. 전체 문안은 항상 `context-agent-report.txt` 첨부로 보낸다.                                                                                                                                                       |
-| 첨부      | `multipart/form-data`에 `files[n]`(고유 `name`, `filename` 필수)와 `payload_json`. 파일당 기본 한도 20 MiB(Nitro·서버 부스트에 따라 더 클 수 있음).                                                                                                                                      | 파일 1개, 문안 1,000,000바이트 초과 시 `too_large`로 거부한다.                                                                                                                                                                                                                                                                                             |
-| 멘션      | 웹훅은 기본적으로 사용자 멘션을 파싱한다. 사용자 문자열에는 `allowed_mentions`를 쓰라고 권고한다.                                                                                                                                                                                        | `allowed_mentions: { parse: [] }`로 `@everyone`·역할·사용자 멘션을 모두 막는다.                                                                                                                                                                                                                                                                            |
-| 속도 제한 | 경로별 버킷(웹훅은 `webhook_id`/`token` 단위)과 전역 50 req/s(인증 헤더가 없으면 IP 기준). 초과 시 429와 `retry_after`(초)·`Retry-After`. 401·403·429가 10분에 10,000번을 넘으면 IP가 일시 차단된다(`X-RateLimit-Scope: shared` 429는 제외). 404를 준 웹훅은 다시 쓰지 말라고 명시한다.  | 429는 `retry_after`가 5초 이하일 때만 최대 2번 기다렸다 다시 보낸다. 그 밖의 429는 `rate_limited`로 사용자에게 넘긴다. 401·403·404는 `webhook_rejected`로 멈추고 재시도하지 않는다. 5xx는 `discord_unavailable`, 그 밖의 4xx는 `payload_rejected`. 자동 반복 전송은 없다.                                                                                  |
-| 회전      | 토큰 재발급 엔드포인트는 없다. 웹훅을 삭제(서버 설정 또는 `MANAGE_WEBHOOKS`)하고 새로 만들어야 하며, 삭제하면 이전 URL은 404가 된다.                                                                                                                                                     | 개발자가 웹훅을 지우고 새 주소를 서버 설정 `DISCORD_WEBHOOK_URL`에 넣은 뒤 서버를 다시 시작한다. 이전 주소는 `webhook_rejected`로 드러난다.                                                                                                                                                                                                                |
-| 로그      | 토큰이 URL 경로에 있으므로 URL을 남기면 곧 토큰 유출이다.                                                                                                                                                                                                                                | URL은 서버 안에서 `Redacted`로만 다니고 요청을 만들 때만 풀린다. 오류는 reason·HTTP 상태·`retry_after`만 갖고 URL·응답 본문을 담지 않는다. 이 요청은 HTTP 클라이언트 tracing span을 끄고(`TracerDisabledWhen`), 리다이렉트를 거부한다(`redirect: "error"`). 브라우저에는 웹훅 ID 끝 4자리만 보인다.                                                        |
-| 멱등성    | Execute Webhook에는 중복 방지 키(`nonce`)가 없다.                                                                                                                                                                                                                                        | 문안의 SHA-256으로 서버 프로세스 메모리에서 원자적으로 시도를 점유한다. 보내는 중 같은 문안은 `in_progress`, 이미 보낸 문안은 `duplicate`, 응답을 확인하지 못한 문안(연결 끊김·30초 시간 초과·응답 형식 오류·중단)은 `uncertain_duplicate`로 돌려주고, 사용자가 채널을 확인한 뒤 **그래도 다시 보내기**로만 재전송한다. 이 기록은 서버 재시작 시 사라진다. |
+제보는 환경 변수 `DISCORD_WEBHOOK_URL`에 적힌 Discord 웹훅으로 간다. 값이 없으면 복사와 저장만 안내한다.
 
-URL 형식은 `https://{discord.com|discordapp.com|ptb.discord.com|canary.discord.com}/api[/vN]/webhooks/{17~20자리 ID}/{토큰}`만 받는다. 사용자 이름·비밀번호가 붙은 URL, http, 다른 호스트는 거부한다(테스트 계층만 loopback http 허용).
+- 개발 서버는 `apps/agent`의 env 파일에서 읽는다.
+- 실행 파일은 env 파일을 읽지 않는다. `vp run package`를 실행할 때 환경에 있던 값을 실행 파일 안에 넣는다. 실행할 때 환경 변수를 주면 그 값이 이긴다.
+- GitHub 릴리스는 저장소 secret `DISCORD_WEBHOOK_URL`을 "Build the executable" 단계에만 넘긴다. secret이 없으면 웹훅이 없는 실행 파일이 만들어진다.
 
-## 배포본의 개발자 웹훅 (2026-10-12)
+웹훅이 실제로 글을 받는지는 `apps/agent`에서 `node scripts/report-webhook-receipt.ts --env-dir <env 폴더>`로 확인한다. 합성한 제보 한 건을 실제로 보낸다.
 
-- 패키징된 실행 파일은 env 파일을 읽지 않는다. 그래서 `vp run package`가 빌드 환경의 `DISCORD_WEBHOOK_URL`을 읽어 실행 파일의 SEA asset(`release/server-config.json`)으로 넣는다. 서버는 시작할 때 이 asset을 읽고, agent runtime의 `ConfigProvider`에 실행 환경 **뒤의** 대체 출처로 붙인다(`ConfigProvider.layerAdd`). 그래서 기존 `Config.Redacted("DISCORD_WEBHOOK_URL")` 조회가 그대로 이 값을 찾고, 실행할 때 환경 변수 `DISCORD_WEBHOOK_URL`이 있으면 그 값이 이긴다.
-- 빌드 환경에 값이 없으면(비었거나 미설정) 아무것도 넣지 않고, 배포본은 기존처럼 `not_configured`로 복사·저장만 안내한다. 형식이 틀린 값은 `invalid_webhook_url`이다. 빌드 로그에는 `developer webhook: embedded` / `not set`만 나오고 값은 나오지 않는다. asset을 만들 때 쓴 임시 파일은 `vp pack`이 끝나면(실패해도) 지운다.
-- 값은 서버 번들(SEA asset)에만 있고, 클라이언트 번들·브라우저 응답에는 들어가지 않는다(브라우저에는 지금처럼 웹훅 ID 끝 4자리만).
-- GitHub 릴리스: `.github/workflows/release.yml`의 **Build the executable** 단계에만 `secrets.DISCORD_WEBHOOK_URL`을 env로 넘긴다. 저장소 secret은 개발자가 직접 등록한다. secret이 없으면 웹훅 없는 배포본이 만들어진다.
-- **주의 — 추출 가능**: 실행 파일 안의 값은 암호화되지 않는다. 실행 파일을 가진 사람은 누구나 웹훅 URL을 꺼낼 수 있고, 그 URL로 개발자 채널에 글을 쓰거나(스팸) 웹훅 자체를 수정·삭제할 수 있다. 웹훅 전용 채널을 쓰고, 남용되면 위 "회전"대로 웹훅을 지우고 새로 만든 뒤 GitHub secret을 바꾸고 다시 릴리스한다. 이전 배포본의 전송은 그때부터 `webhook_rejected`가 된다.
+## 웹훅 주소의 노출과 교체
 
-웹훅이 실제로 글을 받는지는 `node scripts/report-webhook-receipt.ts --env-dir <env 폴더>`(`apps/agent`)로 확인한다. 합성 문안 한 건을 실제로 보낸다.
+실행 파일 안의 웹훅 주소는 암호화되지 않는다. 실행 파일을 가진 사람은 누구나 주소를 꺼내서 채널에 글을 쓰거나 웹훅을 지울 수 있다. 그래서 웹훅 전용 채널을 쓴다.
+
+Discord에는 웹훅의 토큰을 다시 발급하는 기능이 없다. 주소가 남용되면 웹훅을 지우고 새로 만든 뒤, GitHub secret을 바꾸고 다시 릴리스한다. 이전 실행 파일의 제보는 그때부터 거절된다.
+
+## 전송 결과
+
+Discord는 같은 요청을 두 번 보내도 막아 주지 않는다. 그래서 메시지 ID를 받은 때에만 보낸 것으로 치고, 답을 받지 못한 제보는 자동으로 다시 보내지 않는다. 사용자가 채널을 확인하고 "그래도 다시 보내기"를 눌러야 한다. 보낸 기록은 서버 메모리에만 있어서 서버를 다시 시작하면 사라진다.

@@ -54,8 +54,7 @@ export type ProjectBoard = typeof ProjectBoard.Type;
 
 /**
  * Where the session's workflow is: plain chat, planning a Goal and its Plan, running the Plan on
- * its board, or completed (decisions.md "outcome 장부와 이어 쓰는 Plan, Plan 모드는 카드를 사용자가
- * 승인하는 Goal이다").
+ * its board, or completed.
  */
 export const WorkflowPhase = Schema.Literals(["chat", "planning", "running", "completed"]);
 export type WorkflowPhase = typeof WorkflowPhase.Type;

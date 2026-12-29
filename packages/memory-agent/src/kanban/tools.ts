@@ -32,7 +32,7 @@ import type { KanbanAttentionReason } from "./attention.ts";
 import type { QuestionAnswerRefused, QuestionNotFound } from "../questions/contracts.ts";
 
 /**
- * The orchestrator model's kanban tools (docs/kanban-orchestration.md "수정 권한"). The loop runs
+ * The orchestrator model's kanban tools. The loop runs
  * the cards; the model answers what the loop cannot decide: replanning, users' change requests
  * and a changed Goal. Each change is saved with the calling run as its `Orchestrator` author.
  */
@@ -46,8 +46,8 @@ const CardId = Schema.String.annotate({
 const ModelCardStatus = Schema.toType(CardStatus);
 
 /*
- * The model writes plain keys (`action`, `verdict`, `decision`), not the app's `_tag`
- * (docs/decisions.md 2026-11-09); the handlers turn them into the board actions' tagged unions.
+ * The model writes plain keys (`action`, `verdict`, `decision`), not the app's `_tag`;
+ * the handlers turn them into the board actions' tagged unions.
  */
 
 /** The model's verdict on one card against a changed Goal. */
