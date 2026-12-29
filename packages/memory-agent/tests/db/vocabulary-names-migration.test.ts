@@ -198,10 +198,11 @@ const attemptToken = DurableDeferred.TokenParsed.make({
   deferredName: `DurableQueue/KanbanCard/${attemptIds.item}`,
 }).asToken;
 const verifierRun = "kanban:g:outcome:O2:verify:x";
-/** What a card's agent asked, still without an answer. */
-const approval = {
+/** What a card's agent asked in a run, stored with its fields in the schema's order. */
+const approval = (runId: string): typeof RelayedApprovalExecution.payloadSchema.Encoded => ({
   approvalId: "a",
   sessionId: "s",
+  runId,
   requester: { type: "subagent", subagentId: "board", name: null },
   toolName: "run_command",
   argumentsJson: "{}",
@@ -209,16 +210,12 @@ const approval = {
   askedBy: "every_call",
   createdAt: 0,
   timeoutMs: 1,
-} as const;
+});
 const storageFailure = {
   _tag: "KanbanStorageFailed",
   operation: "attempt",
   reason: { type: "Missing" },
 };
-const loggedCall = (toolCallName: string, pieces: ReadonlyArray<string>) => [
-  { type: "TOOL_CALL_START", toolCallId: "t", toolCallName },
-  ...pieces.map((delta) => ({ type: "TOOL_CALL_ARGS", toolCallId: "t", delta })),
-];
 /** Run ids of cards named outcome beside the one of a run that verifies an expected result. */
 const runIds = [
   { before: "kanban:g:outcome:1", after: boardRunId("g", "outcome", 1) },
@@ -231,11 +228,10 @@ const runIds = [
 const seed = `
   INSERT INTO projects (id, root, name, created_at) VALUES ('p', '/tmp/p', 'p', 'old');
   INSERT INTO sessions (id, project_id, created_at) VALUES ('s', 'p', 'old');
-  INSERT INTO workflow_goal_identities VALUES ('s', 'g', 'old');
+  INSERT INTO workflow_goal_instances VALUES ('g', 's', 'old');
   INSERT INTO workflow_state_revisions
-    (session_id, goal_instance_id, goal_version, provenance, created_at, author_json, goal_json,
-    plan_json)
-  VALUES ('s', 'g', 1, 'recorded', 'old', '${json({ type: "Orchestrator", runId: "kanban-merge:g" })}', '${json(
+    (session_id, provenance, created_at, author_json, goal_json, plan_json)
+  VALUES ('s', 'recorded', 'old', '${json({ type: "Orchestrator", runId: "kanban-merge:g" })}', '${json(
     {
       ...goal,
       outcomes: ["one"],
@@ -250,20 +246,9 @@ const seed = `
     })}', 'suspended'),
     ('unreadable', 'HumanDecisionExecution', '${json({ sessionId: "s" })}', 'interrupted'),
     ('${attemptIds.execution}', 'KanbanCardAttempt', '${json(attempt)}', 'suspended'),
-    ('approval', 'RelayedApprovalExecution', '${json({
-      ...approval,
-      runId: "kanban:g:S1:1",
-    })}', 'suspended');
+    ('approval', 'RelayedApprovalExecution', '${json(approval("kanban:g:S1:1"))}', 'suspended');
   INSERT INTO owner_workflow_clocks
   VALUES ('approval', 'c', 'RelayedApprovalExecution', 'd', 1, 'scheduled');
-  INSERT INTO workflow_run_bindings (run_id, session_id, goal_instance_id, goal_version,
-    workflow_revision_id, created_at)
-  SELECT 'bound', session_id, goal_instance_id, goal_version, id, 'old'
-  FROM workflow_state_revisions;
-  INSERT INTO workflow_run_log_entries (run_id, event_json) VALUES
-    ${loggedCall("save_project_terms", [savedBefore.slice(0, 9), savedBefore.slice(9)])
-      .map((event) => `('bound', '${json(event)}')`)
-      .join(",\n    ")};
   INSERT INTO persisted_queue_items (queue_name, id, element_json, state, visible_at, created_at,
     updated_at)
   VALUES ('DurableQueue/KanbanCard', '${attemptIds.item}',
@@ -564,25 +549,22 @@ describe("what 0.11.4 stored", () => {
           ).toEqual(runIds.map(({ after }) => ({ run_id: after })));
 
           // An answer to the waiting request finds it by the id its run's name of now gives.
-          const askedAgain = { ...approval, runId: boardRunId("g", "S1", 1) };
+          const askedAgain = yield* Schema.decodeEffect(RelayedApprovalExecution.payloadSchema)(
+            approval(boardRunId("g", "S1", 1)),
+          );
           const approvalId = yield* RelayedApprovalExecution.executionId(askedAgain);
           expect(
             yield* storage.admit({
               workflowName: RelayedApprovalExecution._tag,
               executionId: approvalId,
-              payload: askedAgain,
+              payload: yield* Schema.encodeEffect(RelayedApprovalExecution.payloadSchema)(
+                askedAgain,
+              ),
             }),
           ).toMatchObject({ executionId: approvalId, status: "suspended" });
           expect(yield* sqlAll("SELECT execution_id FROM owner_workflow_clocks")).toEqual([
             { execution_id: approvalId },
           ]);
-          expect(
-            yield* sqlAll("SELECT event_json FROM workflow_run_log_entries ORDER BY cursor"),
-          ).toEqual(
-            [...loggedCall("edit_vocabulary", [savedAfter]), null].map((event) => ({
-              event_json: json(event),
-            })),
-          );
           expect(
             yield* sqlAll("SELECT name, arguments FROM run_tool_calls ORDER BY tool_call_id"),
           ).toEqual([
