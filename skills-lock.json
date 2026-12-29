@@ -18,12 +18,6 @@
       "source": "lingui/skills",
       "sourceType": "github"
     },
-    "install-anti-slop": {
-      "computedHash": "",
-      "skillPath": "skills/install-anti-slop/SKILL.md",
-      "source": "dmmulroy/anti-slop",
-      "sourceType": "github"
-    },
     "lingui-best-practices": {
       "computedHash": "1d5446af6f58d6b7b6c36f604e78ec6812b020189e2adf653fef842a216a46cf",
       "skillPath": "skills/lingui-best-practices/SKILL.md",
@@ -40,12 +34,6 @@
       "computedHash": "6ee8c986dfb98778667e9f446fbb329338a634540746554ef63d7033479fd93b",
       "skillPath": "skills/list-good-prs/SKILL.md",
       "source": "kdy1/kdy1-scripts",
-      "sourceType": "github"
-    },
-    "migrate-radix-to-base": {
-      "computedHash": "",
-      "skillPath": "skills/migrate-radix-to-base/SKILL.md",
-      "source": "shadcn/ui",
       "sourceType": "github"
     },
     "repair-pr": {

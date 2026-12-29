@@ -7,7 +7,7 @@
  *   node --no-warnings eval/search-set.ts <command> <copy> …   (--help lists the commands)
  *
  * <copy> is a copy of a storage folder (agent.db, vectors/, models/), such as
- * node_modules/.vp-tmp/cga-bench made by the bench-copy-stage skill. The usual order: recorded,
+ * node_modules/.vp-tmp/cga-bench, which git ignores. The usual order: recorded,
  * rounds, pool, judge, then score; a new search system writes a run, judge grades what only it
  * returned, and score compares it with the others. `rerank` reorders other runs' top ids with a
  * local reranker model as another run. `user-statements` adds needs in the shape of a run's own lookup query,

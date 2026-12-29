@@ -4,14 +4,14 @@
 
 ## 재는 방법
 
-- 사본: 사용자가 `~/.context-generactive-agent`의 `agent.db`(`.backup`), `vectors/`, `models/`를 `/tmp/cga-bench`에 복사했다. 샌드박스가 `/tmp`에서 SQLite `-shm` 파일을 만들지 못해 `bench-copy-stage` 스킬로 git이 무시하는 `node_modules/.vp-tmp/cga-bench`에 옮겨 쓴다. 사본과 결과 파일(`*.jsonl`)은 커밋하지 않는다. 작업이 끝나면 두 사본을 지운다.
+- 사본: 사용자가 `~/.context-generactive-agent`의 `agent.db`(`.backup`), `vectors/`, `models/`를 `/tmp/cga-bench`에 복사했다. 샌드박스가 `/tmp`에서 SQLite `-shm` 파일을 만들지 못해 git이 무시하는 `node_modules/.vp-tmp/cga-bench`에 옮겨 쓴다. 사본과 결과 파일(`*.jsonl`)은 커밋하지 않는다. 작업이 끝나면 두 사본을 지운다.
 - 규모: 노드 276,162개, 벡터 63,671개(현재 embedder), 측정 프로젝트(대화 프로젝트) 노드 26,762개, 기기 M1 Pro.
-- 지연: `eval/native-read-bench.ts`(`native-read-bench` 스킬). 네이티브 read 하나를 앱과 같은 입력으로 돌린다. 2초 예산, `textK`=limit×2, `vectorK`=min(limit×4, 48). 벡터는 무작위 단위 벡터(단계 비용은 벡터 값과 무관). morph는 기본으로 꺼 두고, `--morph`를 주면 DB 옆 `models/`의 Kiwi로 질의마다 앱과 같은 형태소 검색어를 만들어 켠다(2026-11-05부터). 2026-11-06부터 text·morph는 `--lexical <폴더|auto>`의 lexical 색인으로 읽고, 주지 않으면 둘 다 끈다(`--morph`는 없앴다). `auto`는 사본 옆 `lexical/`의 앱 색인이고, 사본에서 앱 검색(search-set pool 등)을 한 번 돌리면 만들어진다.
+- 지연: `eval/native-read-bench.ts`. 네이티브 read 하나를 앱과 같은 입력으로 돌린다. 2초 예산, `textK`=limit×2, `vectorK`=min(limit×4, 48). 벡터는 무작위 단위 벡터(단계 비용은 벡터 값과 무관). morph는 기본으로 꺼 두고, `--morph`를 주면 DB 옆 `models/`의 Kiwi로 질의마다 앱과 같은 형태소 검색어를 만들어 켠다(2026-11-05부터). 2026-11-06부터 text·morph는 `--lexical <폴더|auto>`의 lexical 색인으로 읽고, 주지 않으면 둘 다 끈다(`--morph`는 없앴다). `auto`는 사본 옆 `lexical/`의 앱 색인이고, 사본에서 앱 검색(search-set pool 등)을 한 번 돌리면 만들어진다.
   - find: 기록된 `find_memory` 질의 60개(최근, 중복 제거), 물은 프로젝트 하나만, limit 12.
   - interpret: 사용자 발언 앞 500자 40개, limit 10.
   - recall: 같은 세션의 사용자 발언 세 개를 이은 6000자 이하 질의 29개, limit 16.
   - cold: 새 read 세션의 첫 read(SQLite 페이지 캐시가 빔, OS 파일 캐시는 남을 수 있음). warm: 같은 세션에서 바로 다시.
-- 정확도: `eval/relevance.ts`(`relevance-eval` 스킬). 아래 S3 절 참고.
+- 정확도: `eval/relevance.ts`. 아래 S3 절 참고.
 
 ## S2 기준선 (변경 전, 2026-10-30)
 
@@ -41,7 +41,7 @@
 
 ## S3 관련성 세트
 
-`eval/relevance.ts build`로 사본의 기록에서 만든다(`relevance-eval` 스킬). 세트 파일은 사본 폴더(`relevance.jsonl`)에만 있다.
+`eval/relevance.ts build`로 사본의 기록에서 만든다. 세트 파일은 사본 폴더(`relevance.jsonl`)에만 있다.
 
 - 규칙: 기록된 `find_memory` 호출 하나가 질의다. 그 결과에 있던 노드 중 같은 run이 다음 `find_memory` 전에 `read_evidence`나 `trace_evidence`로 연 것이 정답이다. 아무것도 열지 않은 호출은 뺀다. 같은 질의·프로젝트는 하나로 합친다.
 - recall 항목: 같은 호출 앞의 사용자 발언 세 개를 이어 6000자 이하로 자른 질의, 정답은 같다, limit 16.
@@ -58,7 +58,7 @@
 
 ### eval:recall 기준선 (합성 세트, 2026-10-30)
 
-`eval-recall-copy` 스킬(사본의 모델, `--models-root`)로 돌렸다. 앱이 쓰는 결합은 GPU면 `vector + trigram + kiwi`, CPU면 `vector(quint8) + trigram + kiwi`다. 이 실행 때 소스에는 S6의 검색어 상한이 이미 있었지만 합성 질의는 짧아(종류별 검색어 8개 이하) 영향이 없다.
+`eval/recall.ts --models-root <사본>`으로 돌렸다. 앱이 쓰는 결합은 GPU면 `vector + trigram + kiwi`, CPU면 `vector(quint8) + trigram + kiwi`다. 이 실행 때 소스에는 S6의 검색어 상한이 이미 있었지만 합성 질의는 짧아(종류별 검색어 8개 이하) 영향이 없다.
 
 | 세트           | 결합                            | top1 | top3 | top5 | MRR   |
 | -------------- | ------------------------------- | ---- | ---- | ---- | ----- |
@@ -134,7 +134,7 @@ S3 세트를 같은 방법으로 다시 채점했다(`relevance-eval score --lab
 
 ### (4) 4-bit 양자화 손실 — 수치만 기록, 변경 없음
 
-`quantization-loss` 스킬(`eval/quantization-loss.ts`): 사본의 최다 프로젝트에서 최신 노드 2,000개 원문(4,000자까지 자름)을 다시 임베드해(사본 벡터와 같은 fp32 변형) 새 4-bit 인덱스에 넣고, 같은 벡터에 대한 정확 내적 순위와 4-bit 순위를 질의 40개(S3 세트 질의를 우선 사용)에서 비교했다.
+`eval/quantization-loss.ts`: 사본의 최다 프로젝트에서 최신 노드 2,000개 원문(4,000자까지 자름)을 다시 임베드해(사본 벡터와 같은 fp32 변형) 새 4-bit 인덱스에 넣고, 같은 벡터에 대한 정확 내적 순위와 4-bit 순위를 질의 40개(S3 세트 질의를 우선 사용)에서 비교했다.
 
 - overlap@5 1.000, overlap@12 0.892, top1 동일 82.5%, 정확 1위가 4-bit 상위 12에서 빠진 경우 0(빠지지 않았을 때 평균 순위 1.18), 점수 차이 평균 2.2e-3·최대 9.2e-3.
 - 속도: 4-bit 검색 0.07ms, 정확 내적 2.93ms(2,000 벡터, 질의당).
