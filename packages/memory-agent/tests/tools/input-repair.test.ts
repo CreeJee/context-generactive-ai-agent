@@ -78,7 +78,7 @@ describe("tool input repair", () => {
     });
   });
 
-  it.effect("repairs and refuses the arguments TanStack did", () =>
+  it.effect("repairs what can be converted and refuses the rest, a field of another name too", () =>
     Effect.gen(function* () {
       const cases = [
         '{"count":5}',
@@ -93,7 +93,6 @@ describe("tool input repair", () => {
         '{"count":"five"}',
         '{"count":5.5}',
       ];
-      // What TanStack handed the tool for each.
       expect(yield* Effect.forEach(cases, effectInput, { concurrency: 1 })).toEqual([
         { count: 5 },
         { count: 5 },
@@ -102,7 +101,7 @@ describe("tool input repair", () => {
         { count: 5, label: "7" },
         { count: 5 },
         { count: 5, tags: ["1", "true"] },
-        { count: 5 },
+        refused,
         refused,
         refused,
         refused,

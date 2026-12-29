@@ -173,17 +173,13 @@ describe("Wiki narrow reads", () => {
       expect((yield* wiki.listAcceptedAdrs("project", overlay)).map(({ adrId }) => adrId)).toEqual([
         "adr-1",
       ]);
-      expect(
-        (yield* wiki.readVocabularyEntries("project", overlay, "oRdEr")).map(
-          ({ value }) => value.koreanName,
-        ),
-      ).toEqual(["주문"]);
-      expect(
-        (yield* wiki.readVocabularyEntries("project", overlay, "환")).map(
-          ({ value }) => value.englishName,
-        ),
-      ).toEqual(["Refund"]);
-      expect((yield* wiki.readVocabularyEntries("project", overlay, "")).length).toBe(2);
+      const found = (query: string) =>
+        Effect.map(wiki.findVocabularyEntries("project", overlay, query), (entries) =>
+          entries.map(({ koreanName }) => koreanName),
+        );
+      expect(yield* found("oRdEr")).toEqual(["주문"]);
+      expect(yield* found("환")).toEqual(["환불"]);
+      expect(yield* found("")).toEqual(["주문", "환불"]);
     }).pipe(withWiki),
   );
 

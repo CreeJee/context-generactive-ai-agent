@@ -71,6 +71,7 @@ import type { Graph } from "../memory/graph.ts";
 import type { Interpretations } from "../memory/interpretations.ts";
 import type { Nodes } from "../memory/nodes.ts";
 import { MemorySearch } from "../memory/search.ts";
+import { closedJsonSchema } from "../model/tool-schema.ts";
 import { SubscriptionQuotaReport } from "../oauth/contracts.ts";
 import { optionalProperty } from "../optional-property.ts";
 import {
@@ -1305,11 +1306,11 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   }: typeof ReadVocabularyInput.Type) {
     return yield* wikiRead(folder, conversation, ({ wiki, projectId, baseRevision, overlay }) =>
       Effect.map(
-        wiki.readVocabularyEntries(projectId, overlay, (query ?? "").trim()),
+        wiki.findVocabularyEntries(projectId, overlay, (query ?? "").trim()),
         (entries) => ({
           baseRevision,
           goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
-          entries: entries.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
+          entries,
         }),
       ).pipe(Effect.flatMap(answered)),
     );
@@ -2558,8 +2559,9 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
 
   /**
-   * What registers one tool. Its schema is converted once, since the SDK asks for a new server on
-   * each request.
+   * What registers one tool. Its schema is made once, since the SDK asks for a new server on each
+   * request. A field the tool does not have is refused: left out in silence, the call would do
+   * something other than what it asks.
    */
   const tool = <Input, Encoded>(
     name: string,
@@ -2576,9 +2578,13 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     },
     answer: (input: Input) => ToolAnswer,
   ) => {
-    const inputSchema: StandardSchemaWithJSON<Encoded, Input> = Schema.toStandardJSONSchemaV1(
-      Schema.toStandardSchemaV1(input),
-    );
+    const { "~standard": decoder } = Schema.toStandardSchemaV1(input, {
+      parseOptions: { onExcessProperty: "error" },
+    });
+    const jsonSchema = () => closedJsonSchema(input);
+    const inputSchema: StandardSchemaWithJSON<Encoded, Input> = {
+      "~standard": { ...decoder, jsonSchema: { input: jsonSchema, output: jsonSchema } },
+    };
     return (server: McpServer) =>
       server.registerTool(name, { ...listed, inputSchema }, (given, { mcpReq }) =>
         run(answer(given), stopsWithTheCall ? mcpReq.signal : undefined),
@@ -2726,7 +2732,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
         input: ReadVocabularyInput,
         annotations: readOnlyTool,
         description:
-          "Read the folder's project vocabulary: each entry's koreanName, the englishName code uses, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose koreanName or englishName contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
+          "Read the folder's project vocabulary: each entry's koreanName, the englishName code uses (null when it has none yet), meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose koreanName or englishName contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
       },
       readVocabulary,
     ),

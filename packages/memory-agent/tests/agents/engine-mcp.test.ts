@@ -957,6 +957,60 @@ testAgent()("engine MCP endpoint", (it) => {
         expect(prompt).toContain("save_vocabulary");
       }),
   );
+  it.effect(
+    "read_vocabulary gives every entry, and a call with a field of another name is not half done",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* freshProject();
+        const { handle, token } = yield* endpoint;
+        const client = yield* connected(handle, token);
+        const folder = project.root;
+        const word = { meaning: "m", source: "document", reference: "README.md" };
+        yield* called(client, "save_vocabulary", {
+          folder,
+          entries: [
+            { ...word, koreanName: "환불", englishName: "Refund" },
+            { ...word, koreanName: "주문" },
+          ],
+        });
+        // An entry reads the same whether it has an English name or not.
+        const entry = {
+          meaning: "m",
+          forbiddenSynonyms: [],
+          provenance: { source: "user", quote: "document: README.md" },
+          fromOverlay: false,
+        };
+        const everyEntry = [
+          { ...entry, koreanName: "주문", englishName: null },
+          { ...entry, koreanName: "환불", englishName: "Refund" },
+        ];
+        expect((yield* called(client, "read_vocabulary", { folder })).value).toMatchObject({
+          entries: everyEntry,
+        });
+        expect(
+          (yield* called(client, "read_vocabulary", { folder, query: "주" })).value,
+        ).toMatchObject({ entries: [everyEntry[0]] });
+        expect((yield* called(client, "list_wiki", { folder })).value).toMatchObject({
+          vocabularyEntryCount: 2,
+        });
+
+        const { tools } = yield* sdk(() => client.listTools());
+        expect(tools.find(({ name }) => name === "save_vocabulary")?.inputSchema).toMatchObject({
+          type: "object",
+          additionalProperties: false,
+        });
+        const refused = yield* sdk(() =>
+          client.callTool({
+            name: "save_vocabulary",
+            arguments: { folder, terms: [{ ...word, term: "주문" }], remove: ["주문"] },
+          }),
+        );
+        expect(refused.isError).toBe(true);
+        expect((yield* called(client, "read_vocabulary", { folder })).value).toMatchObject({
+          entries: everyEntry,
+        });
+      }),
+  );
   it.effect("list_wiki names the Goal Overlay's status and its conflicts under plain keys", () =>
     Effect.gen(function* () {
       const { project, sessionId } = yield* freshProject();

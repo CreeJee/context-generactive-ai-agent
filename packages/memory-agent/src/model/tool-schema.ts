@@ -3,14 +3,13 @@ import { Tool } from "effect/ai";
 import { optionalProperty } from "../optional-property.ts";
 
 /**
- * The JSON Schema a provider gets for a tool's parameters: the closed draft 2020-12 form of the
- * tool's Effect Schema without `$schema`, and an object schema always with `properties` and
- * `required`. A tool written in JSON Schema (MCP) goes as written.
+ * The JSON Schema a provider gets for a tool's parameters: its Effect Schema's `closedJsonSchema`.
+ * A tool written in JSON Schema (MCP) goes as written.
  */
 export const toolParameters = (tool: Tool.Any): JsonSchema.JsonSchema =>
   Option.liftPredicate(tool, Tool.isDynamic).pipe(
     Option.flatMapNullishOr((dynamic) => dynamic.jsonSchema),
-    Option.getOrElse(() => fromSchema(tool)),
+    Option.getOrElse(() => closedJsonSchema(tool.parametersSchema)),
   );
 
 /** Effect writes an empty `Schema.Struct({})` as "any value but null", which has no `type`. */
@@ -18,10 +17,12 @@ const isAnyNonNull = Schema.is(
   Schema.Struct({ not: Schema.Struct({ type: Schema.Literal("null") }) }),
 );
 
-const fromSchema = (tool: Tool.Any): JsonSchema.JsonSchema => {
-  const document = Schema.toJsonSchemaDocument(tool.parametersSchema, {
-    onExcessProperty: "error",
-  });
+/**
+ * A tool's input as a model reads it: draft 2020-12 without `$schema`, objects that take no field
+ * of another name, and an object schema always with `properties` and `required`.
+ */
+export const closedJsonSchema = (input: Schema.Top): JsonSchema.JsonSchema => {
+  const document = Schema.toJsonSchemaDocument(input, { onExcessProperty: "error" });
   const schema: JsonSchema.JsonSchema = {
     ...document.schema,
     ...optionalProperty(

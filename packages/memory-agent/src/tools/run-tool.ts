@@ -120,7 +120,9 @@ export const runTool = <
   readonly plan?: (params: Parameters["Type"]) => Effect.Effect<CallPlan<Parameters["Type"]>>;
   readonly handler: (params: Parameters["Type"], call: ToolCall) => Effect.Effect<A, E>;
 }): RunTool => {
-  const decode = Schema.decodeUnknownEffect(options.parameters);
+  // A field the tool does not have is refused, as its JSON Schema says: left out in silence, the
+  // call would do something other than what it asks.
+  const decode = Schema.decodeUnknownEffect(options.parameters, { onExcessProperty: "error" });
   const definition = {
     description: options.description,
     success: JsonValue,

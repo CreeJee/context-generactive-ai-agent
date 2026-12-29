@@ -116,4 +116,22 @@ describe("Wiki.detectOverlayConflicts", () => {
       ]);
     }).pipe(withWiki),
   );
+
+  it.effect("finds nothing for what another Overlay left as Base has it when it was promoted", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seeded;
+      yield* wiki.overlay.putDomainPage("project", "first", page("order", "주문"));
+      yield* wiki.promoteOverlay("first");
+      yield* wiki.overlay.putDomainPage("project", "goal", page("order", "발주"));
+      yield* wiki.overlay.putDomainPage("project", "same", page("order", "주문"));
+      yield* wiki.overlay.putDomainPage("project", "same", page("refund", "환불"));
+      yield* wiki.overlay.deleteDomainPage("project", "same", "gone");
+      yield* wiki.promoteOverlay("same");
+
+      expect(yield* wiki.detectOverlayConflicts("project", "goal")).toEqual([]);
+      expect(yield* wiki.listOverlays("project")).toContainEqual(
+        expect.objectContaining({ goalInstanceId: "same", promotedRevision: 2, entryCount: 1 }),
+      );
+    }).pipe(withWiki),
+  );
 });

@@ -37,20 +37,14 @@ testAgent()("run_command", (it) => {
     }),
   );
 
-  it.effect("a script that looks reads the project, with arguments of older calls dropped", () =>
+  it.effect("a script that looks reads the project", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const tools = (yield* ApprovedTools).toolsFor(project, "reviewed");
       yield* fs.writeFileString(path.join(project.root, "notes.txt"), "four\n");
-      expect(
-        yield* callTool(tools, "run_command", {
-          script: "wc -c notes.txt",
-          access: "read",
-          network: [],
-        }),
-      ).toMatchObject({
+      expect(yield* callTool(tools, "run_command", { script: "wc -c notes.txt" })).toMatchObject({
         command: "wc -c notes.txt",
         status: "succeeded",
         stdout: expect.stringMatching(/^\s*5 notes\.txt\n$/),

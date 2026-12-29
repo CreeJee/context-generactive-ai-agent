@@ -30,6 +30,7 @@ import {
   OverlayChanges,
   OverlayStatus,
   OverlaySummary,
+  Provenance,
   VocabularyEntry,
   WikiConflict,
   WikiEntryKind,
@@ -76,6 +77,17 @@ const ViewedRow = <S extends Schema.Top & { readonly DecodingServices: never }>(
   Schema.Array(
     Schema.Struct({ value: Schema.fromJsonString(value), fromOverlay: Schema.BooleanFromBit }),
   );
+
+/** A row of the project's vocabulary, as a run reads it and as one looking an entry up does. */
+const VocabularyEntryRow = Schema.Struct({
+  ...VocabularyEntry.fields,
+  forbiddenSynonyms: Schema.fromJsonString(VocabularyEntry.fields.forbiddenSynonyms),
+});
+const FoundVocabularyEntryRow = Schema.Struct({
+  ...VocabularyEntryRow.fields,
+  provenance: Schema.fromJsonString(Provenance),
+  fromOverlay: Schema.BooleanFromBit,
+});
 
 /** Repository path pieces and code file extensions a domain-layer text must not name. */
 const implementationDetail =
@@ -389,76 +401,78 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The vocabulary entries whose koreanName or englishName contains `query`, case aside (SQLite
-   * folds ASCII letters only), by key; an empty query keeps them all.
+   * The project's entries without an English name, in the order they were saved, and then its wiki
+   * entries by key. A word both keep, by its koreanName or its englishName, is one entry with the
+   * saved meaning, which the user can correct at any time, and the forbidden synonyms of both.
+   * Letter case makes no other word (SQLite folds ASCII letters only). An entry without an English
+   * name has the provenance `save_vocabulary` would give it in the wiki.
    */
-  const readVocabularyEntries = Effect.fn("Wiki.readVocabularyEntries")(function* (
+  const projectVocabulary = (projectId: string, overlay: Option.Option<Overlay>) => sql`
+    WITH named AS (
+      SELECT entry_key, json_extract(entry, '$.koreanName') AS korean_name,
+        json_extract(entry, '$.englishName') AS english_name,
+        json_extract(entry, '$.meaning') AS meaning,
+        json_extract(entry, '$.forbiddenSynonyms') AS forbidden_synonyms,
+        json_extract(entry, '$.provenance') AS provenance, from_overlay
+      FROM (${effectiveEntries(projectId, overlay)}) WHERE kind = 'vocabulary_entry'),
+    unnamed AS (
+      SELECT rowid AS saved_order, korean_name, meaning, forbidden_synonyms,
+        json_object(
+          'source', iif(source = 'code', 'code_confirmed', 'user'),
+          'quote', iif(source IN ('document', 'web'), source || ': ' || reference, reference)
+        ) AS provenance
+      FROM vocabulary_entries_without_english_name WHERE project_id = ${projectId})
+    SELECT korean_name AS "koreanName", english_name AS "englishName", meaning,
+      forbidden_synonyms AS "forbiddenSynonyms", provenance, from_overlay AS "fromOverlay"
+    FROM (
+      SELECT 0 AS from_wiki, saved_order, '' AS entry_key, korean_name, NULL AS english_name,
+        meaning, forbidden_synonyms, provenance, 0 AS from_overlay
+      FROM unnamed
+      WHERE NOT EXISTS (
+        SELECT 1 FROM named WHERE unnamed.korean_name IN (named.korean_name, named.english_name))
+      UNION ALL
+      SELECT 1, 0, entry_key, named.korean_name, english_name,
+        coalesce(same.meaning, named.meaning),
+        (SELECT json_group_array(value) FROM (
+          SELECT value FROM json_each(named.forbidden_synonyms)
+          UNION
+          SELECT value FROM json_each(coalesce(same.forbidden_synonyms, '[]')))),
+        coalesce(same.provenance, named.provenance), from_overlay
+      FROM named LEFT JOIN unnamed same ON same.saved_order = (
+        SELECT saved_order FROM unnamed
+        WHERE unnamed.korean_name = named.korean_name
+          OR unnamed.korean_name = named.english_name
+        ORDER BY unnamed.korean_name = named.korean_name DESC LIMIT 1))
+    ORDER BY from_wiki, saved_order, entry_key`;
+
+  /** The project's vocabulary as a run reads it. */
+  const readProjectVocabulary = Effect.fn("Wiki.readProjectVocabulary")(function* (
+    projectId: string,
+    overlay: Option.Option<Overlay>,
+  ) {
+    return yield* Effect.flatMap(
+      projectVocabulary(projectId, overlay),
+      Schema.decodeUnknownEffect(Schema.Array(VocabularyEntryRow)),
+    );
+  });
+
+  /**
+   * The project's vocabulary entries whose koreanName or englishName contains `query`, case aside
+   * (SQLite folds ASCII letters only), each with where it is from and its Overlay mark, those
+   * without an English name first; an empty query keeps them all.
+   */
+  const findVocabularyEntries = Effect.fn("Wiki.findVocabularyEntries")(function* (
     projectId: string,
     overlay: Option.Option<Overlay>,
     query: string,
   ) {
     return yield* Effect.flatMap(
       sql`
-        SELECT entry AS value, from_overlay AS "fromOverlay"
-        FROM (${effectiveEntries(projectId, overlay)})
-        WHERE kind = 'vocabulary_entry'
-          AND (instr(lower(json_extract(entry, '$.koreanName')), lower(${query})) > 0
-            OR instr(lower(json_extract(entry, '$.englishName')), lower(${query})) > 0)
-        ORDER BY entry_key`,
-      Schema.decodeUnknownEffect(ViewedRow(WikiVocabularyEntry)),
-    );
-  });
-
-  /**
-   * The project's entries without an English name, in the order they were saved, and then its wiki
-   * entries by key. A word both keep, by its koreanName or its englishName, is one entry with the
-   * saved meaning, which the user can correct at any time, and the forbidden synonyms of both.
-   * Letter case makes no other word (SQLite folds ASCII letters only).
-   */
-  const readProjectVocabulary = Effect.fn("Wiki.readProjectVocabulary")(function* (
-    projectId: string,
-    overlay: Option.Option<Overlay>,
-  ) {
-    return yield* Effect.flatMap(
-      sql`
-        WITH named AS (
-          SELECT entry_key, json_extract(entry, '$.koreanName') AS korean_name,
-            json_extract(entry, '$.englishName') AS english_name,
-            json_extract(entry, '$.meaning') AS meaning,
-            json_extract(entry, '$.forbiddenSynonyms') AS forbidden_synonyms
-          FROM (${effectiveEntries(projectId, overlay)}) WHERE kind = 'vocabulary_entry'),
-        unnamed AS (
-          SELECT rowid AS saved_order, korean_name, meaning, forbidden_synonyms
-          FROM vocabulary_entries_without_english_name WHERE project_id = ${projectId})
-        SELECT korean_name AS "koreanName", english_name AS "englishName", meaning,
-          forbidden_synonyms AS "forbiddenSynonyms"
-        FROM (
-          SELECT 0 AS from_wiki, saved_order, '' AS entry_key, korean_name, NULL AS english_name,
-            meaning, forbidden_synonyms
-          FROM unnamed
-          WHERE NOT EXISTS (
-            SELECT 1 FROM named WHERE unnamed.korean_name IN (named.korean_name, named.english_name))
-          UNION ALL
-          SELECT 1, 0, entry_key, named.korean_name, english_name,
-            coalesce(same.meaning, named.meaning),
-            (SELECT json_group_array(value) FROM (
-              SELECT value FROM json_each(named.forbidden_synonyms)
-              UNION
-              SELECT value FROM json_each(coalesce(same.forbidden_synonyms, '[]'))))
-          FROM named LEFT JOIN unnamed same ON same.saved_order = (
-            SELECT saved_order FROM unnamed
-            WHERE unnamed.korean_name = named.korean_name
-              OR unnamed.korean_name = named.english_name
-            ORDER BY unnamed.korean_name = named.korean_name DESC LIMIT 1))
-        ORDER BY from_wiki, saved_order, entry_key`,
-      Schema.decodeUnknownEffect(
-        Schema.Array(
-          Schema.Struct({
-            ...VocabularyEntry.fields,
-            forbiddenSynonyms: Schema.fromJsonString(VocabularyEntry.fields.forbiddenSynonyms),
-          }),
-        ),
-      ),
+        SELECT * FROM (${projectVocabulary(projectId, overlay)})
+        WHERE instr(lower("koreanName"), lower(${query})) > 0
+          OR instr(lower("englishName"), lower(${query})) > 0
+        ORDER BY "englishName" IS NOT NULL, lower("koreanName")`,
+      Schema.decodeUnknownEffect(Schema.Array(FoundVocabularyEntryRow)),
     );
   });
 
@@ -512,7 +526,7 @@ const make = Effect.gen(function* () {
               'status', json_extract(entry, '$.status.type')`,
           )},
           'vocabularyEntryCount', (
-            SELECT count(*) FROM (${entries}) WHERE kind = 'vocabulary_entry')
+            SELECT count(*) FROM (${projectVocabulary(projectId, overlay)}))
         ) AS value`,
       WikiIndex,
     );
@@ -943,11 +957,20 @@ const make = Effect.gen(function* () {
    * base_revision by one and marks the Overlay promoted. Gives the new base_revision. Fails with
    * `OverlayNotFound` for a Goal that never wrote to the wiki and `OverlayNotActive` for a closed
    * Overlay. A vocabulary entry whose englishName Base gave another entry since it was written stays
-   * out of Base, and the rest is applied.
+   * out of Base, and the rest is applied. What Base has already is taken off the Overlay first: a
+   * promoted Overlay's entries are the history of what changed in Base.
    */
   const promoteOverlay = Effect.fn("Wiki.promoteOverlay")(function* (goalInstanceId: string) {
     const { projectId } = yield* requireActiveOverlay(goalInstanceId);
     const revision = (yield* baseRevisionOf(projectId)) + 1;
+    yield* sql`
+        DELETE FROM wiki_overlay_entries
+        WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
+          AND entry IS (
+            SELECT base.entry FROM wiki_base_entries base
+            WHERE base.project_id = wiki_overlay_entries.project_id
+              AND base.kind = wiki_overlay_entries.kind
+              AND base.entry_key = wiki_overlay_entries.entry_key)`;
     const ownEntries = sql`
         SELECT kind, entry_key, entry FROM wiki_overlay_entries
         WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`;
@@ -1167,8 +1190,8 @@ const make = Effect.gen(function* () {
     findDomainPage,
     findKnowledgeArticle,
     findAdr,
-    readVocabularyEntries,
     readProjectVocabulary,
+    findVocabularyEntries,
     listAcceptedAdrs,
     readWikiIndex,
     listChallengedProvenance,
