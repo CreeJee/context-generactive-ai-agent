@@ -94,6 +94,9 @@ const editMemo = {
   parameters: EditMemoInput,
 } as const;
 
+/** The memo's tool, and its name up to 0.11.4: memory keeps a call as it was made. */
+const memoChangeTools = [editMemo.name, "update_memo"];
+
 const memoHeading =
   "Progress memo: your own notes for this conversation as they stand here, kept when older messages are left out. They are not the user's words. A later edit_memo answer or progress memo replaces them. Keep them current with edit_memo.";
 
@@ -280,7 +283,7 @@ const make = Effect.gen(function* () {
         substr(call.text, 1, ${quotableCharacters}) AS text, answer.to_id AS "resultId"
       FROM nodes call JOIN edges answer ON answer.from_id = call.id AND answer.kind = 'returns'
       WHERE call.session_id = ${sessionId} AND call.kind = 'tool_call'
-        AND json_extract(call.detail, '$.toolName') <> ${editMemo.name}
+        AND json_extract(call.detail, '$.toolName') NOT IN ${sql.in(memoChangeTools)}
       ORDER BY call.seq DESC`,
   });
 

@@ -140,6 +140,29 @@ testAgent()("progress memo", (it) => {
     }),
   );
 
+  it.effect("a change to the memo is no evidence, under the tool's old name either", () =>
+    Effect.gen(function* () {
+      const { answered, update } = yield* memoSession;
+      const note = '{"add":[{"kind":"done","text":"Tests pass"}]}';
+      yield* answered("call_2", "update_memo", note);
+      yield* answered("call_3", "edit_memo", note);
+      const refused = yield* Schema.decodeUnknownEffect(Refused)(
+        yield* update({
+          add: ["update_memo", "edit_memo"].map((tool) => ({
+            kind: "done",
+            text: `Cites ${tool}`,
+            evidence: [`${tool} Tests pass`],
+          })),
+        }),
+      );
+      expect(refused.error).toBe("memo_not_updated");
+      expect(refused.problems.slice(0, 2)).toEqual([
+        'Evidence "update_memo Tests pass" does not say which call of this conversation it means.',
+        'Evidence "edit_memo Tests pass" does not say which call of this conversation it means.',
+      ]);
+    }),
+  );
+
   it.effect(
     "refuses the whole change when an entry lacks evidence or cites what is not there",
     () =>

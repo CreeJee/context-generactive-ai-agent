@@ -1723,10 +1723,21 @@ const renamedVocabularyEntrySql = `CASE WHEN entry IS NOT NULL THEN json_object(
       'forbiddenSynonyms', json(entry -> '$.forbiddenSynonyms'),
       'provenance', json(entry -> '$.provenance')) END`;
 
-/** A stored run id as the board makes one now; one that a chat made stays. */
+/** What a stored run id of the board says after its Goal, with the colon before it. */
+const afterGoalSql = (runId: string) =>
+  `substr(${runId}, length('kanban:') + instr(substr(${runId}, length('kanban:') + 1), ':'))`;
+
+/**
+ * A stored run id as the board makes one now; one that a chat made stays. Only the runs that verify
+ * an expected result, `kanban:<Goal>:outcome:<id>:verify:<run>`, say outcome for it: a card's id
+ * may be or hold that word too.
+ */
 export const boardRunIdSql = (runId: string) => `CASE
-    WHEN ${runId} GLOB 'kanban:*' THEN 'board:'
-      || replace(substr(${runId}, length('kanban:') + 1), ':outcome:', ':expected-result:')
+    WHEN ${runId} GLOB 'kanban:*:*' AND ${afterGoalSql(runId)} GLOB ':outcome:?*:verify:*'
+      THEN 'board:' || substr(${runId}, length('kanban:') + 1,
+          instr(substr(${runId}, length('kanban:') + 1), ':'))
+        || 'expected-result:' || substr(${afterGoalSql(runId)}, length(':outcome:') + 1)
+    WHEN ${runId} GLOB 'kanban:*' THEN 'board:' || substr(${runId}, length('kanban:') + 1)
     WHEN ${runId} GLOB 'kanban-merge:*' THEN 'board-merge:'
       || substr(${runId}, length('kanban-merge:') + 1)
     ELSE ${runId} END`;

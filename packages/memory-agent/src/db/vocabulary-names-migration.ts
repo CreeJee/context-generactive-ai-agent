@@ -75,6 +75,12 @@ const verdictNames: StoredNames = {
   values: { cardStatus: cardStatusNames },
 };
 
+/** How a card attempt's execution ended: a verdict, or the storage failure that stopped it. */
+const attemptEndNames: StoredNames = {
+  fields: verdictNames.fields,
+  values: { ...verdictNames.values, _tag: { KanbanStorageFailed: "BoardStorageFailed" } },
+};
+
 /** A stored Plan with the names of now, for the older step that reads Plans with today's schema. */
 export const planWithCurrentNames = renameInText(planNames);
 
@@ -110,13 +116,13 @@ const namedColumns: ReadonlyArray<NamedColumn> = [
     table: "owner_workflow_executions",
     column: "result_json",
     where: cardAttempts,
-    names: verdictNames,
+    names: attemptEndNames,
   },
   {
     table: "owner_workflow_deferreds",
     column: "exit_json",
     where: cardAttempts,
-    names: verdictNames,
+    names: attemptEndNames,
   },
 ];
 
@@ -217,6 +223,75 @@ const renameRunningCalls = Effect.gen(function* () {
             }),
         sql`UPDATE run_tool_calls SET name = ${after} WHERE name = ${before}`,
       ),
+    { discard: true, concurrency: 1 },
+  );
+});
+
+const LoggedCall = Schema.Struct({
+  cursor: Schema.Int,
+  run_id: Schema.String,
+  call_id: Schema.String,
+});
+const LoggedArguments = Schema.Struct({ cursor: Schema.Int, delta: Schema.String });
+
+/**
+ * Renames the calls in the logs of runs, which a page that rejoins one reads for a few minutes
+ * after it ended. A call's arguments are logged in pieces, so its first piece gets them whole; the
+ * others hold no event, as an entry a later one replaced does.
+ */
+const renameLoggedCalls = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const callsOf = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: LoggedCall,
+    execute: (tool) => sql`SELECT cursor, run_id, event_json ->> '$.toolCallId' AS call_id
+      FROM workflow_run_log_entries
+      WHERE event_json ->> '$.type' = 'TOOL_CALL_START'
+        AND event_json ->> '$.toolCallName' = ${tool}`,
+  });
+  const argumentsOf = SqlSchema.findAll({
+    Request: LoggedCall,
+    Result: LoggedArguments,
+    execute: (call) => sql`SELECT cursor, event_json ->> '$.delta' AS delta
+      FROM workflow_run_log_entries
+      WHERE run_id = ${call.run_id} AND event_json ->> '$.type' = 'TOOL_CALL_ARGS'
+        AND event_json ->> '$.toolCallId' = ${call.call_id}
+      ORDER BY cursor`,
+  });
+  const renameArguments = (rewrite: (text: string) => string) =>
+    Effect.fnUntraced(function* (call: typeof LoggedCall.Type) {
+      const pieces = yield* argumentsOf(call);
+      const written = pieces.map(({ delta }) => delta).join("");
+      const after = rewrite(written);
+      if (after === written) return;
+      yield* Effect.forEach(
+        pieces,
+        ({ cursor }, index) =>
+          index === 0
+            ? sql`UPDATE workflow_run_log_entries
+                SET event_json = json_set(event_json, '$.delta', ${after}) WHERE cursor = ${cursor}`
+            : sql`UPDATE workflow_run_log_entries SET event_json = 'null' WHERE cursor = ${cursor}`,
+        { discard: true, concurrency: 1 },
+      );
+    });
+  yield* Effect.forEach(
+    renamedTools,
+    ({ before, after, names }) =>
+      Effect.gen(function* () {
+        const calls = yield* callsOf(before);
+        if (names !== undefined)
+          yield* Effect.forEach(calls, renameArguments(renameInText(names)), {
+            discard: true,
+            concurrency: 1,
+          });
+        yield* Effect.forEach(
+          calls,
+          ({ cursor }) => sql`UPDATE workflow_run_log_entries
+            SET event_json = json_set(event_json, '$.toolCallName', ${after})
+            WHERE cursor = ${cursor}`,
+          { discard: true, concurrency: 1 },
+        );
+      }),
     { discard: true, concurrency: 1 },
   );
 });
@@ -347,6 +422,7 @@ export const migrateVocabularyNames = Effect.fn("Database.migrateVocabularyNames
     ),
   );
   yield* renameRunningCalls;
+  yield* renameLoggedCalls;
   yield* moveRenamedWorkflows;
   yield* renameInMessages;
 });

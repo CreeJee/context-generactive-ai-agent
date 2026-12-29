@@ -3,10 +3,10 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import { Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 
 /**
- * The ids that follow the names `vocabularyNamesMigration` gave two workflows and the card queue:
- * an execution's id hashes its workflow's name, and a queue item's id its execution's id and the
- * queue's name. The workflows are written here as the step names them, apart from the code that
- * runs them, which may change after it.
+ * The ids that follow the names `vocabularyNamesMigration` gave two workflows, the card queue and
+ * the board's runs: an execution's id hashes its workflow's name and what its key holds, and a queue
+ * item's id its execution's id and the queue's name. The workflows are written here as the step names
+ * them, apart from the code that runs them, which may change after it.
  */
 
 const ExecutionRow = Schema.Struct({ execution_id: Schema.String, payload_json: Schema.String });
@@ -164,5 +164,37 @@ const moveCardAttempts = Effect.gen(function* () {
     WHERE queue_name = ${cardQueue.before}`;
 });
 
-/** Runs after the SQL of `vocabularyNamesMigration` named the workflows and the tables. */
-export const moveRenamedWorkflows = Effect.andThen(moveDecisions, moveCardAttempts);
+const RelayedApproval = Workflow.make("RelayedApprovalExecution", {
+  payload: Schema.Struct({
+    sessionId: Schema.String,
+    runId: Schema.String,
+    approvalId: Schema.String,
+  }),
+  idempotencyKey: ({ sessionId, runId, approvalId }) =>
+    [sessionId, runId, approvalId].join("\u0000"),
+});
+
+/**
+ * Gives each approval a board's agent asked for the id its run's new id gives it: an answer finds
+ * the request by it, and would otherwise start a second request and leave the first one waiting.
+ */
+const moveApprovals = Effect.gen(function* () {
+  const approvals = yield* executionsOf(
+    RelayedApproval._tag,
+    Schema.decodeOption(Schema.fromJsonString(RelayedApproval.payloadSchema)),
+  );
+  yield* Effect.forEach(
+    approvals.filter(({ payload }) => payload.runId.startsWith("board:")),
+    ({ before, payload }) =>
+      Effect.flatMap(RelayedApproval.executionId(payload), (after) =>
+        moveId({ before, after }, executionIdColumns),
+      ),
+    { discard: true, concurrency: 1 },
+  );
+});
+
+/** Runs after the SQL of `vocabularyNamesMigration` named the workflows, the tables and the runs. */
+export const moveRenamedWorkflows = Effect.all([moveDecisions, moveCardAttempts, moveApprovals], {
+  discard: true,
+  concurrency: 1,
+});

@@ -43,7 +43,7 @@ const RelayedApprovalResult = JsonTaggedUnion({
 type RelayedApprovalResult = typeof RelayedApprovalResult.Type;
 
 const relayedApprovalWorkflow = "RelayedApprovalExecution";
-const RelayedApprovalExecution = Workflow.make(relayedApprovalWorkflow, {
+export const RelayedApprovalExecution = Workflow.make(relayedApprovalWorkflow, {
   payload: RelayedApprovalPayload,
   success: RelayedApprovalResult,
   idempotencyKey: ({ sessionId, runId, approvalId }) =>
