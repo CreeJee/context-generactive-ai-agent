@@ -1,5 +1,5 @@
 import { Effect, Match, Schema } from "effect";
-import { eachAction } from "../each-action.ts";
+import { actionUnion, eachAction } from "../each-action.ts";
 import { ExpectedResult, GoalQuestion, ExpectedResultId, type GoalArtifact } from "./contracts.ts";
 import type { UpdateGoal } from "./workflow.ts";
 
@@ -19,7 +19,7 @@ const Text = Schema.String.pipe(Schema.check(Schema.isTrimmed(), Schema.isMinLen
  * (expected results, questions) or by exact text (list items), so the rest of the Goal is not
  * resent.
  */
-const GoalEdit = Schema.Union([
+const GoalEdit = actionUnion([
   Schema.Struct({ action: Schema.Literal("set_statement"), statement: Text }),
   Schema.Struct({
     action: Schema.Literal("set_status"),

@@ -24,6 +24,7 @@ import { describe, expect } from "vite-plus/test";
 import { cutCallsMessage } from "../../src/agent/app-message.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { connectionContext } from "../../src/db/database.ts";
+import { actionUnion, eachAction } from "../../src/each-action.ts";
 import { migrations } from "../../src/db/migrations.ts";
 import type { AgUiEvent } from "../../src/loop/chunks.ts";
 import type { ResumeEntry } from "../../src/loop/resume.ts";
@@ -839,6 +840,11 @@ describe("run loop", () => {
                 arguments:
                   '{"edit":{"action":"put","entries":[{"name":"Order","fromOverlay":true},{}]}}',
               },
+              {
+                id: "e2",
+                name: "edit_page",
+                arguments: '{"edit":{"action":"delete","name":"Order","force":true}}',
+              },
               { id: "l1", name: "list_pages", arguments: '{"conversation":"c"}' },
             ],
           },
@@ -849,12 +855,13 @@ describe("run loop", () => {
             name: "edit_page",
             description: "Edit.",
             parameters: Schema.Struct({
-              edit: Schema.Union([
+              edit: actionUnion([
                 Schema.Struct({
                   action: Schema.Literal("put"),
                   entries: Schema.Array(Schema.Struct({ name: Schema.String })),
                 }),
-                Schema.Struct({ action: Schema.Literal("delete"), name: Schema.String }),
+                eachAction({ actions: ["delete", "archive"], fields: { name: Schema.String } }),
+                eachAction({ actions: ["lock", "unlock"], fields: {} }),
               ]),
             }),
             handler: () => Effect.void,
@@ -875,6 +882,7 @@ describe("run loop", () => {
           expect.stringContaining(
             "edit_page: edit.entries.0.fromOverlay: Expected no excess property, edit.entries.1.name: Missing key\\nReceived",
           ),
+          expect.stringContaining("edit_page: edit.force: Expected no excess property\\nReceived"),
           expect.stringContaining("list_pages: conversation: Expected never\\nReceived"),
         ]);
       }),

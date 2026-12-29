@@ -26,7 +26,7 @@ import {
 import type { GoalMergeState, KanbanCardView, KanbanMode } from "../kanban/contracts.ts";
 import type { CardHoldReason, VerdictFailure } from "../kanban/failures.ts";
 import { DecisionKind } from "../kanban/developer-decision-schema.ts";
-import { eachAction } from "../each-action.ts";
+import { actionUnion, eachAction } from "../each-action.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { SessionChange } from "../api/app-api/sessions.ts";
 import { loopStopped } from "../runtime/loop-health.ts";
@@ -224,7 +224,7 @@ const DeveloperDecisionNote = Schema.String.annotate({
  * A board change. A person types it as a `/board` command; an agent sends it to the MCP tool. The
  * key is `action`, not `_tag`, as the model writes it.
  */
-export const BoardChange = Schema.Union([
+export const BoardChange = actionUnion([
   eachAction({
     actions: ["hold", "release", "requeue", "approve", "cancel"],
     fields: { card: CardName },

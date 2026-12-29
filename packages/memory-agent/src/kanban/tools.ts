@@ -2,7 +2,7 @@ import { Context, Effect, HashMap, Iterable, Layer, Match, Option, Schema } from
 import { Tool } from "effect/ai";
 import type { PlatformError } from "effect/PlatformError";
 import type { SqlError } from "effect/sql";
-import { eachAction } from "../each-action.ts";
+import { actionUnion, eachAction } from "../each-action.ts";
 import { AppEvents } from "../events/app-events.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { CardDraft, CardPatch, cardTransitions, BoardEditRefused } from "../workflow/board-edit.ts";
@@ -106,7 +106,7 @@ const toDecision = (request: typeof ResolveChangeRequestInput.Type): ChangeDecis
   );
 
 /** One change to the board; the tool description says what each does. */
-const KanbanEdit = Schema.Union([
+const KanbanEdit = actionUnion([
   Schema.Struct({
     action: Schema.Literal("split"),
     cardId: CardId,
