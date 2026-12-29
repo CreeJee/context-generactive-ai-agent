@@ -1,10 +1,11 @@
-import { Effect, Option, Predicate, Record, Schema } from "effect";
+import { Effect, flow, Option, Predicate, Record, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { Workflow } from "effect/workflow";
 import { fingerprint, legacyFingerprint, modelHandoffNamespace } from "../agent/handoff-state.ts";
 import { JsonValue } from "../json.ts";
 import {
   rewriteFieldsInText,
+  rewriteObjectsInText,
   rewriteStoredJson,
   type StoredColumn,
   withRevisionsOpen,
@@ -65,6 +66,13 @@ const verdictNames: StoredNames = {
   values: { cardStatus: cardStatusNames },
 };
 
+/** The tool that saves the vocabulary, and the names in its arguments. */
+const saveTool = { before: "save_project_terms", after: "save_vocabulary" };
+const savedEntryNames: StoredNames = {
+  fields: { terms: "entries", term: "koreanName" },
+  values: {},
+};
+
 /** A stored Plan with the names of now, for the older step that reads Plans with today's schema. */
 export const planWithCurrentNames = renameInText(planNames);
 
@@ -107,6 +115,12 @@ const namedColumns: ReadonlyArray<NamedColumn> = [
     column: "exit_json",
     where: cardAttempts,
     names: verdictNames,
+  },
+  {
+    table: "run_tool_calls",
+    column: "arguments",
+    where: { column: "name", value: saveTool.after },
+    names: savedEntryNames,
   },
 ];
 
@@ -194,21 +208,35 @@ const reframed = (content: string) =>
         -appFrames.before.end.length,
       )}${appFrames.after.end}`
     : content;
-const renameInMessage = rewriteFieldsInText(([key, value]) => [
+const renameInAppMessage = rewriteFieldsInText(([key, value]) => [
   key === "orchestrator"
     ? ["appNote", value]
-    : key === "content" && Predicate.isString(value)
-      ? [key, reframed(value)]
-      : key === "name" && value === "save_project_terms"
-        ? [key, "save_vocabulary"]
-        : [key, value],
+    : [key, key === "content" && Predicate.isString(value) ? reframed(value) : value],
 ]);
+
+const renameSavedEntries = renameInText(savedEntryNames);
+/**
+ * Gives the calls of the tool that saves the vocabulary its name of now, and their arguments the
+ * names it takes now: the model writes its next call as the ones it reads.
+ */
+const renameSaveCalls = rewriteObjectsInText((object) =>
+  object["name"] === saveTool.before
+    ? Record.map(object, (value, key) =>
+        key === "name"
+          ? saveTool.after
+          : key === "arguments" && Predicate.isString(value)
+            ? renameSavedEntries(value)
+            : value,
+      )
+    : object,
+);
+const renameInMessage = flow(renameInAppMessage, renameSaveCalls);
 const decodeMessage = Schema.decodeEffect(Schema.fromJsonString(JsonValue));
 
 /**
  * Renames what the app wrote in a conversation's messages: the note and the frame of the messages
- * it sent, and the name of the tool a call was made to. A model handoff finds the message it was
- * made after by a hash of the message, so a handoff made after one of these gets its new hash.
+ * it sent, and the calls of the renamed tool. A model handoff finds the message it was made after
+ * by a hash of the message, so a handoff made after one of these gets its new hash.
  */
 const renameInMessages = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -217,7 +245,7 @@ const renameInMessages = Effect.gen(function* () {
     Result: MessageRow,
     execute: () => sql`SELECT rowid AS id, thread_id, message FROM chat_thread_messages
       WHERE (instr(message, '"orchestrator":') > 0 AND message -> '$.orchestrator' IS NOT NULL)
-        OR instr(message, '"name":"save_project_terms"') > 0`,
+        OR instr(message, ${`"name":"${saveTool.before}"`}) > 0`,
   })();
   yield* Effect.forEach(
     holding,

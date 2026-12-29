@@ -58,7 +58,7 @@ const step = {
 const entryDetails = {
   meaning: "What a customer asked for.",
   forbiddenSynonyms: ["codeTerm"],
-  provenance: { source: "user", quote: "domainTerm" },
+  provenance: { source: "user" as const, quote: "domainTerm" },
 };
 const executionSuccess = { type: "GoalExecutionSuccess", executionId: "done", runId: "r" };
 const sent = (text: string) => ({ id: "m", role: "user", content: text });
@@ -68,12 +68,16 @@ const sentBefore = {
   ),
   orchestrator: { type: "BoardAttention" },
 };
-const callTo = (name: string) => ({
+const callTo = (name: string, args: string) => ({
   id: "c",
   role: "assistant",
   content: "",
-  toolCalls: [{ id: "t", type: "function", function: { name, arguments: "{}" } }],
+  toolCalls: [{ id: "t", type: "function", function: { name, arguments: args } }],
 });
+const saved = { meaning: "", source: "user", reference: "term" };
+/** Arguments as the model wrote them, spaces included, and as the tool takes them now. */
+const savedBefore = `{"terms": ${json([{ term: "주문", ...saved }])}, "remove": ["term"]}`;
+const savedAfter = json({ entries: [{ koreanName: "주문", ...saved }], remove: ["term"] });
 
 /** Rows as 0.11.4 stored them. Words in what people and models wrote are not names. */
 const seed = `
@@ -148,14 +152,13 @@ const seed = `
     status, title, request, created_at, updated_at)
   VALUES ('task', 'p', 'kanban:g', '', 'board-taken', 'outcome-O2-verify', 'completed', '', '', 0, 0);
   INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at)
-  VALUES ('s', 'cut', 'r', 'save_project_terms', '{}', 0);
-  INSERT INTO permission_reviews (session_id, tool_call_id, tool_name, input, decision, decided_by,
-    reason, created_at)
-  VALUES ('s', 'cut', 'save_project_terms', '{}', 'approved', 'user', '', 'old');
+  VALUES ('s', 'cut', 'r', 'save_project_terms', '${savedBefore}', 0),
+    ('s', 'other', 'r', 'run_command', '{"terms": []}', 0);
   INSERT INTO chat_threads (thread_id, updated_at) VALUES ('s', 0);
   INSERT INTO chat_thread_messages VALUES
-    ('s', 0, '${json(callTo("save_project_terms"))}'),
-    ('s', 1, '${json(sentBefore).replaceAll("'", "''")}');
+    ('s', 0, '${json(callTo("save_project_terms", savedBefore))}'),
+    ('s', 1, '${json(sentBefore).replaceAll("'", "''")}'),
+    ('s', 2, '${json(callTo("save_project_terms", '{"terms": [cut'))}');
   INSERT INTO chat_metadata VALUES ('${modelHandoffNamespace}', 's', '${json({
     type: "handoff",
     target: "t",
@@ -279,28 +282,23 @@ describe("what 0.11.4 stored", () => {
           expect(
             yield* sqlAll("SELECT korean_name FROM vocabulary_entries_without_english_name"),
           ).toEqual([{ korean_name: "codeTerm" }]);
-          const decodeEntry = Schema.decodeUnknownEffect(
-            Schema.fromJsonString(WikiVocabularyEntry),
-          );
-          const [adr, inBase] = yield* sqlAll(
-            "SELECT kind, entry_key, entry FROM wiki_base_entries ORDER BY kind",
-          );
-          expect(adr).toEqual({
-            kind: "adr",
-            entry_key: "codeTerm",
-            entry: json({ codeTerm: "not an entry" }),
-          });
-          expect(inBase).toMatchObject({ kind: "vocabulary_entry", entry_key: "주문" });
-          expect(yield* decodeEntry(inBase?.entry)).toEqual({
-            koreanName: "주문",
-            englishName: "Order",
-            ...entryDetails,
-          });
-          const [added, removed] = yield* sqlAll(
-            "SELECT kind, entry FROM wiki_overlay_entries ORDER BY entry_key",
-          );
-          expect(yield* decodeEntry(added?.entry)).toMatchObject({ koreanName: "발주" });
-          expect(removed).toEqual({ kind: "vocabulary_entry", entry: null });
+          // Two entries are compared as their text, so one reads as the wiki would write it.
+          const english = { englishName: "Order", ...entryDetails };
+          const entryText = Schema.encodeEffect(Schema.fromJsonString(WikiVocabularyEntry));
+          const baseEntry = yield* entryText({ koreanName: "주문", ...english });
+          const overlayEntry = yield* entryText({ koreanName: "발주", ...english });
+          expect(
+            yield* sqlAll("SELECT kind, entry_key, entry FROM wiki_base_entries ORDER BY kind"),
+          ).toEqual([
+            { kind: "adr", entry_key: "codeTerm", entry: json({ codeTerm: "not an entry" }) },
+            { kind: "vocabulary_entry", entry_key: "주문", entry: baseEntry },
+          ]);
+          expect(
+            yield* sqlAll("SELECT kind, entry FROM wiki_overlay_entries ORDER BY entry_key"),
+          ).toEqual([
+            { kind: "vocabulary_entry", entry: overlayEntry },
+            { kind: "vocabulary_entry", entry: null },
+          ]);
           expect(yield* sqlAll("SELECT id, name FROM subagents ORDER BY id")).toEqual([
             { id: "board", name: "expected-result-O1-verify" },
             { id: "board-taken", name: "expected-result-O2-verify-board-taken" },
@@ -311,10 +309,11 @@ describe("what 0.11.4 stored", () => {
             { agent_name: "expected-result-O2-verify-board-taken" },
           ]);
           expect(
-            yield* sqlAll(
-              "SELECT name FROM run_tool_calls UNION ALL SELECT tool_name FROM permission_reviews",
-            ),
-          ).toEqual([{ name: "save_vocabulary" }, { name: "save_vocabulary" }]);
+            yield* sqlAll("SELECT name, arguments FROM run_tool_calls ORDER BY tool_call_id"),
+          ).toEqual([
+            { name: "save_vocabulary", arguments: savedAfter },
+            { name: "run_command", arguments: '{"terms": []}' },
+          ]);
 
           const message = {
             ...sent(
@@ -323,8 +322,9 @@ describe("what 0.11.4 stored", () => {
             appNote: { type: "BoardAttention" },
           };
           expect(yield* sqlAll("SELECT message FROM chat_thread_messages ORDER BY rowid")).toEqual([
-            { message: json(callTo("save_vocabulary")) },
+            { message: json(callTo("save_vocabulary", savedAfter)) },
             { message: json(message) },
+            { message: json(callTo("save_vocabulary", '{"terms": [cut')) },
           ]);
           expect(yield* sqlAll("SELECT value ->> '$.anchor' AS anchor FROM chat_metadata")).toEqual(
             [{ anchor: fingerprint(message) }],

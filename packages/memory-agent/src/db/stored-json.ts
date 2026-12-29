@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate, Schema } from "effect";
+import { Effect, Option, Predicate, Record, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { JsonValue } from "../json.ts";
 
@@ -18,22 +18,26 @@ export type FieldRewrite = (field: JsonField) => ReadonlyArray<JsonField>;
 
 const decodeJson = Schema.decodeOption(Schema.fromJsonString(JsonValue));
 
-/** The JSON text with its fields rewritten, or the text as it is when it is not JSON. */
-export const rewriteFieldsInText = (rewrite: FieldRewrite) => {
+/**
+ * The JSON text with its objects rewritten, the inner ones first. A text that is not JSON, or in
+ * which nothing changes, stays as it was written, spaces included.
+ */
+export const rewriteObjectsInText = (rewrite: (object: JsonObject) => JsonObject) => {
   const walk = (value: JsonValue): JsonValue =>
-    isArray(value)
-      ? value.map(walk)
-      : isObject(value)
-        ? Object.fromEntries(
-            Object.entries(value).flatMap(([key, inner]) => rewrite([key, walk(inner)])),
-          )
-        : value;
+    isArray(value) ? value.map(walk) : isObject(value) ? rewrite(Record.map(value, walk)) : value;
   return (text: string): string =>
     Option.match(decodeJson(text), {
       onNone: () => text,
-      onSome: (json) => JSON.stringify(walk(json)),
+      onSome: (json) => {
+        const rewritten = JSON.stringify(walk(json));
+        return rewritten === JSON.stringify(json) ? text : rewritten;
+      },
     });
 };
+
+/** The JSON text with its fields rewritten, by `rewriteObjectsInText`. */
+export const rewriteFieldsInText = (rewrite: FieldRewrite) =>
+  rewriteObjectsInText((object) => Object.fromEntries(Object.entries(object).flatMap(rewrite)));
 
 /** One stored JSON column, or only its rows whose `where.column` is `where.value`. */
 export interface StoredColumn {
