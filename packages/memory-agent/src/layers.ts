@@ -25,32 +25,32 @@ import { RelayedApprovals } from "./approvals/relayed.ts";
 import { Attachments } from "./attachments/attachments.ts";
 import { DrawingPreviews } from "./attachments/previews.ts";
 import { GlobalConfig } from "./config/global-config.ts";
-import { KanbanSettings } from "./config/kanban-settings.ts";
+import { BoardSettings } from "./config/board-settings.ts";
 import {
   persistedQueueCleanupLayer,
   persistedQueueStoreLayer,
-} from "./kanban/persisted-queue-store.ts";
-import { DeveloperDecisions } from "./kanban/developer-decision.ts";
-import { gitCardWorktreesLayer, worktreesBesideStorage } from "./kanban/git-worktrees.ts";
-import { KanbanBoardActions } from "./kanban/board-actions.ts";
-import { CardAttempts } from "./kanban/card-attempts.ts";
+} from "./goal-board/persisted-queue-store.ts";
+import { DeveloperDecisions } from "./goal-board/developer-decision.ts";
+import { gitCardWorktreesLayer, worktreesBesideStorage } from "./goal-board/git-worktrees.ts";
+import { BoardActions } from "./goal-board/board-actions.ts";
+import { CardAttempts } from "./goal-board/card-attempts.ts";
 import {
   cardAttemptExecutionLayer,
   cardQueueFactoryLayer,
   CardQueueGate,
   cardQueueWorkerLayer,
   CardRuns,
-} from "./kanban/card-queue.ts";
-import { BoardLoop } from "./kanban/board-loop.ts";
-import { CardApprovalReviewer } from "./kanban/card-approval.ts";
-import { CardWorkspaceJanitor } from "./kanban/workspace-janitor.ts";
-import { subagentCardAgentsLayer } from "./kanban/subagent-card-agent.ts";
-import { GoalOrder } from "./kanban/goal-order.ts";
-import { GoalSchedules } from "./kanban/goal-schedules.ts";
-import { BoardHealth } from "./kanban/board-health.ts";
-import { GoalMerges } from "./kanban/merge-queue.ts";
-import { ProjectScheduler } from "./kanban/scheduler.ts";
-import { KanbanTools } from "./kanban/tools.ts";
+} from "./goal-board/card-queue.ts";
+import { BoardLoop } from "./goal-board/board-loop.ts";
+import { CardApprovalReviewer } from "./goal-board/card-approval.ts";
+import { CardWorkspaceJanitor } from "./goal-board/workspace-janitor.ts";
+import { subagentCardAgentsLayer } from "./goal-board/subagent-card-agent.ts";
+import { GoalOrder } from "./goal-board/goal-order.ts";
+import { GoalSchedules } from "./goal-board/goal-schedules.ts";
+import { BoardHealth } from "./goal-board/board-health.ts";
+import { GoalMerges } from "./goal-board/merge-queue.ts";
+import { ProjectScheduler } from "./goal-board/scheduler.ts";
+import { BoardTools } from "./goal-board/tools.ts";
 import { ownerWorkflowEngineLayer } from "./workflow/owner-workflow-engine.ts";
 import { SecretStore } from "./config/secrets.ts";
 import { SubscriptionQuota, SubscriptionUsage } from "./oauth/subscription-quota.ts";
@@ -124,7 +124,7 @@ import { OutsideTools } from "./tools/outside.ts";
 import { WorkTraceStore } from "./work-trace/store.ts";
 import { Workflows } from "./workflow/workflow.ts";
 import { Wiki } from "./wiki/wiki.ts";
-import { GoalQuestions } from "./questions/questions.ts";
+import { DomainQuestions } from "./questions/questions.ts";
 import { Boards } from "./workflow/board.ts";
 import { ExpectedResultLedger } from "./workflow/expected-result-ledger.ts";
 import { WorkflowExecution } from "./workflow/execution.ts";
@@ -188,8 +188,8 @@ export interface MemoryAgentLayerOptions {
    * start. Default true; tests run the sweep themselves.
    */
   readonly sweepSecrets?: boolean;
-  /** Folder holding kanban card worktrees; beside the storage root unless given. */
-  readonly kanbanWorktreesBase?: string;
+  /** Folder holding card worktrees; beside the storage root unless given. */
+  readonly cardWorktreesBase?: string;
 }
 
 /** Composition root: every memory-agent service backed by one storage directory. */
@@ -262,22 +262,22 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     ).pipe(Layer.provide(SubscriptionProviderRegistry), Layer.provide(compatibleSettings));
   // One store per owner: the cleanup schedule shares it with the card queue.
   const persistedQueueStore = persistedQueueStoreLayer();
-  const kanban = Layer.mergeAll(
+  const goalBoard = Layer.mergeAll(
     persistedQueueStore,
     persistedQueueCleanupLayer().pipe(Layer.provide(persistedQueueStore)),
-    KanbanSettings.layer(),
-    gitCardWorktreesLayer(options.kanbanWorktreesBase ?? worktreesBesideStorage(storageRoot)),
+    BoardSettings.layer(),
+    gitCardWorktreesLayer(options.cardWorktreesBase ?? worktreesBesideStorage(storageRoot)),
     DeveloperDecisions.layer,
   );
   const stores = Layer.mergeAll(
-    kanban,
+    goalBoard,
     AppEvents.layer,
     ApiUsage.layer,
     Projects.layer,
     ProjectCommands.layer,
     VocabularyEntriesWithoutEnglishName.layer,
     Wiki.layer,
-    GoalQuestions.layer,
+    DomainQuestions.layer,
     Nodes.layer,
     PermissionReviews.layer,
     Attachments.layer,
@@ -353,9 +353,9 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     StructuredGeneration.layer,
     ProjectImprovement.layer,
   ).pipe(Layer.provideMerge(providers));
-  // Kanban boards run their cards as session subagents, so they sit above the tools.
-  const kanbanRuntime = KanbanTools.layer.pipe(
-    Layer.provideMerge(KanbanBoardActions.layer),
+  // Goal boards run their cards as session subagents, so they sit above the tools.
+  const boardRuntime = BoardTools.layer.pipe(
+    Layer.provideMerge(BoardActions.layer),
     Layer.provideMerge(BoardLoop.layer()),
     Layer.provideMerge(CardApprovalReviewer.layer),
     Layer.provideMerge(GoalMerges.layer),
@@ -378,11 +378,11 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     ),
   );
   return AgentChat.layer.pipe(
-    // Above the kanban runtime, so approving a spec reaches the merge queue.
+    // Above the board runtime, so approving a spec reaches the merge queue.
     Layer.provideMerge(WorkflowTools.layer),
     // Above Interpreter, Indexer, Embedder, and Wiki for project batch jobs.
     Layer.provideMerge(ProjectKnowledgeJobs.layer),
-    Layer.provideMerge(kanbanRuntime),
+    Layer.provideMerge(boardRuntime),
     Layer.provideMerge(
       Layer.mergeAll(
         MemoryTools.layer,

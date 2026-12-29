@@ -26,7 +26,7 @@ export const BoardAgentRole = Schema.Literals([
 ]);
 export type BoardAgentRole = typeof BoardAgentRole.Type;
 
-/** A subagent the kanban board started for a Goal, rather than one a chat run delegated to. */
+/** A subagent the Goal board started for a Goal, rather than one a chat run delegated to. */
 export const BoardAgent = Schema.Struct({
   goalInstanceId: Schema.String,
   /** The card it works on or checks; null for the Goal's own agents. */

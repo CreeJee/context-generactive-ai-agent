@@ -123,7 +123,7 @@ describe("stored JSON from 0.2.0", () => {
             {
               author_json: json({ type: "User" }),
               plan_json: json({
-                steps: [{ id: "S1", hold: { by: { type: "Run", runId: "r" }, at: "old" } }],
+                cards: [{ id: "S1", hold: { by: { type: "Run", runId: "r" }, at: "old" } }],
               }),
             },
           ]);

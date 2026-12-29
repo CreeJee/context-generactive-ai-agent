@@ -115,11 +115,11 @@ const sessionIn = Effect.fnUntraced(function* (scenario: Scenario) {
   MutableHashMap.set(scripts, session, { scenario, sql: yield* SqlClient.SqlClient });
   yield* Effect.addFinalizer(() => Effect.sync(() => MutableHashMap.remove(scripts, session)));
   yield* workflows.move(session, "goal");
-  yield* workflows.updateGoal(session, goal);
+  yield* workflows.writeGoal(session, goal);
   if (scenario === "completed") {
-    yield* workflows.updatePlan(session, {
+    yield* workflows.writePlan(session, {
       summary: "original method",
-      steps: [],
+      cards: [],
       risks: [],
       openQuestions: [],
       status: "ready",

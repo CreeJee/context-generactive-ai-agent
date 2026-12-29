@@ -9,12 +9,12 @@ const view: WikiView = {
     {
       fromOverlay: false,
       value: {
-        slug: "kanban",
-        title: "Kanban",
-        summary: "칸반",
+        slug: "goal-board",
+        title: "Goal board",
+        summary: "Goal의 카드",
         rules: [
-          { slug: "kanban", ruleId: "r2", body: "two", provenance },
-          { slug: "kanban", ruleId: "r1", body: "one", provenance },
+          { slug: "goal-board", ruleId: "r2", body: "two", provenance },
+          { slug: "goal-board", ruleId: "r1", body: "one", provenance },
         ],
       },
     },
@@ -29,7 +29,7 @@ const view: WikiView = {
         summary: "배경 지식",
         body: "설명 본문",
         provenance,
-        relatedDomainSlugs: ["kanban"],
+        relatedDomainSlugs: ["goal-board"],
       },
     },
   ],
@@ -44,7 +44,7 @@ const view: WikiView = {
         decision: "d",
         rejectedAlternatives: [],
         invariants: ["i"],
-        relatedDomainSlugs: ["kanban", "goal"],
+        relatedDomainSlugs: ["goal-board", "goal"],
         modulePaths: [],
       },
     },
@@ -107,8 +107,8 @@ describe("renderWikiMarkdown", () => {
       "vocabulary.md",
       "adr/0001.md",
       "adr/0002.md",
+      "domain/goal-board.md",
       "domain/goal.md",
-      "domain/kanban.md",
       "knowledge/overview.md",
     ]);
     expect(renderWikiMarkdown(reversed)).toEqual(files);

@@ -36,16 +36,16 @@ export const builtinToolEffects = {
   resume_subagent: "effectful",
   get_subagent_reports: "read",
   // Writes the session's progress memo, a memory record.
-  update_memo: "effectful",
+  edit_memo: "effectful",
   start_new_goal: "effectful",
-  update_goal: "effectful",
+  write_goal: "effectful",
   edit_goal: "effectful",
-  update_plan: "effectful",
+  write_plan: "effectful",
   edit_plan: "effectful",
   close_plan: "effectful",
-  // Kanban board reads only SELECT; every board edit saves a change with the run as its author.
-  read_kanban_board: "read",
-  edit_kanban_board: "effectful",
+  // Goal board reads only SELECT; every board edit saves a change with the run as its author.
+  read_goal_board: "read",
+  edit_goal_board: "effectful",
   // Wiki reads only SELECT and read git; an Overlay edit saves a wiki entry for the Goal.
   read_wiki: "read",
   resolve_plan_graph: "read",
@@ -53,13 +53,13 @@ export const builtinToolEffects = {
   // A card verifier's verdict decides whether the card is integrated.
   record_card_verdict: "effectful",
   // Changes the project's command list, which later runs read.
-  save_project_commands: "effectful",
+  edit_project_commands: "effectful",
   // Changes the project's vocabulary, which later runs and cards read.
-  save_vocabulary: "effectful",
+  edit_vocabulary: "effectful",
   yield_card: "effectful",
-  read_goal_questions: "read",
-  edit_goal_questions: "effectful",
-  record_assumption: "effectful",
+  read_domain_questions: "read",
+  edit_domain_questions: "effectful",
+  record_agent_assumption: "effectful",
 } as const satisfies Record<string, "read" | "effectful">;
 
 /**
@@ -96,25 +96,25 @@ export const builtinToolWorkFolder = {
   run_subagent: "changes",
   resume_subagent: "changes",
   get_subagent_reports: "keeps",
-  update_memo: "keeps",
+  edit_memo: "keeps",
   start_new_goal: "keeps",
-  update_goal: "keeps",
+  write_goal: "keeps",
   edit_goal: "keeps",
-  update_plan: "keeps",
+  write_plan: "keeps",
   edit_plan: "keeps",
   close_plan: "keeps",
-  read_kanban_board: "keeps",
-  edit_kanban_board: "keeps",
+  read_goal_board: "keeps",
+  edit_goal_board: "keeps",
   read_wiki: "keeps",
   resolve_plan_graph: "keeps",
   edit_wiki_overlay: "keeps",
   record_card_verdict: "keeps",
-  save_project_commands: "keeps",
-  save_vocabulary: "keeps",
+  edit_project_commands: "keeps",
+  edit_vocabulary: "keeps",
   yield_card: "keeps",
-  read_goal_questions: "keeps",
-  edit_goal_questions: "keeps",
-  record_assumption: "keeps",
+  read_domain_questions: "keeps",
+  edit_domain_questions: "keeps",
+  record_agent_assumption: "keeps",
 } as const satisfies Record<
   keyof typeof builtinToolEffects,
   "changes" | "changes_when_approval_required" | "keeps"

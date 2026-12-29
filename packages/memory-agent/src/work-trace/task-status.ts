@@ -21,7 +21,7 @@ export type TaskStatusKind = typeof TaskStatusKind.Type;
  */
 export const TaskStatusChange = Schema.TaggedStruct("TaskStatus", {
   taskId: Schema.String,
-  /** The run that started the task: a chat run, or one of the kanban board's (`isBoardRun`). */
+  /** The run that started the task: a chat run, or one of the Goal board's (`isBoardRun`). */
   parentRunId: Schema.String,
   kind: TaskStatusKind,
   summary: Schema.String,

@@ -14,7 +14,7 @@ import {
   ConversationSettingsChange,
   ImageSettingsCommand,
   KagiCommand,
-  KanbanSettingsCommand,
+  BoardSettingsCommand,
   ScanCommand,
 } from "../../src/api/app-api/settings.ts";
 import { EmbeddingChoice } from "../../src/config/contracts.ts";
@@ -26,25 +26,25 @@ import {
   CardHoldReason,
   CardYieldReason,
   VerdictFailure,
-} from "../../src/kanban/failures.ts";
+} from "../../src/goal-board/failures.ts";
 import type { JsonValue } from "../../src/json.ts";
-import { CardAttempts } from "../../src/kanban/card-attempts.ts";
-import { GoalMergeState } from "../../src/kanban/contracts.ts";
-import { GoalSchedules } from "../../src/kanban/goal-schedules.ts";
+import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
+import { GoalMergeState } from "../../src/goal-board/contracts.ts";
+import { GoalSchedules } from "../../src/goal-board/goal-schedules.ts";
 import {
   DecisionKind,
   DecisionOccasion,
   DeveloperDecisions,
-} from "../../src/kanban/developer-decision.ts";
+} from "../../src/goal-board/developer-decision.ts";
 import { connectClient } from "../../src/mcp/client.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
-import { GoalQuestions } from "../../src/questions/questions.ts";
+import { DomainQuestions } from "../../src/questions/questions.ts";
 import { LoopHealth } from "../../src/runtime/loop-health.ts";
 import { QueueItemState } from "../../src/queue/queue-state.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { SubagentMessageSent } from "../../src/subagents/subagent-state.ts";
-import { card, goalInput } from "../../src/testing/kanban.ts";
+import { card, goalInput } from "../../src/testing/goal-board.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { AdrStatus } from "../../src/wiki/contracts.ts";
 import { ProjectVocabulary } from "../../src/projects/project-vocabulary.ts";
@@ -57,7 +57,7 @@ import {
   freshProject,
   freshSession,
   goalWithCards,
-  idleKanbanBoard,
+  idleBoard,
   sdk,
 } from "./agent-env.ts";
 import { appFetch } from "./app-fetch.ts";
@@ -243,12 +243,12 @@ testAgent()("engine MCP endpoint", (it) => {
         Effect.gen(function* () {
           const workflows = yield* Workflows;
           yield* workflows.move(draftId, "goal");
-          yield* workflows.updateGoal(draftId, goalInput);
+          yield* workflows.writeGoal(draftId, goalInput);
           yield* workflows.move(sessionId, "goal");
-          yield* workflows.updateGoal(sessionId, goalInput);
-          yield* workflows.updatePlan(sessionId, {
+          yield* workflows.writeGoal(sessionId, goalInput);
+          yield* workflows.writePlan(sessionId, {
             summary: "Cards",
-            steps: [card("a"), card("b")],
+            cards: [card("a"), card("b")],
             risks: [],
             openQuestions: [],
             status: "draft",
@@ -274,16 +274,16 @@ testAgent()("engine MCP endpoint", (it) => {
         "start_goal",
         "read_goal_board",
         "wait_goal_board",
-        "change_goal_board",
-        "answer_goal_decision",
+        "edit_goal_board",
+        "answer_developer_decision",
         "find_memory",
         "read_evidence",
         "trace_evidence",
         "list_wiki",
         "read_wiki_page",
         "read_vocabulary",
-        "save_vocabulary",
-        "read_question_bundle",
+        "edit_vocabulary",
+        "read_domain_questions",
         "answer_domain_question",
         "read_pre_release_briefing",
         "approve_wiki_overlay",
@@ -291,7 +291,7 @@ testAgent()("engine MCP endpoint", (it) => {
         "select_provider_account",
         "set_model_selection",
         "read_engine_settings",
-        "update_engine_settings",
+        "edit_engine_settings",
         "list_projects",
         "read_project",
         "configure_project",
@@ -304,11 +304,11 @@ testAgent()("engine MCP endpoint", (it) => {
         readOnlyHint: true,
         openWorldHint: false,
       });
-      const answerDecision = tools.find((tool) => tool.name === "answer_goal_decision");
+      const answerDecision = tools.find((tool) => tool.name === "answer_developer_decision");
       for (const word of ["PreReleaseReview", "merge", "create_pr", "manual_merge", "rework"])
         expect(answerDecision?.description).toContain(word);
       // Clients read the arguments as an object of JSON Schema; the change is one of its shapes.
-      const change = tools.find((tool) => tool.name === "change_goal_board")?.inputSchema;
+      const change = tools.find((tool) => tool.name === "edit_goal_board")?.inputSchema;
       expect(change).toMatchObject({ type: "object", required: ["conversation", "change"] });
       expect(yield* encodeJson(change)).toContain('"requeue"');
 
@@ -327,7 +327,7 @@ testAgent()("engine MCP endpoint", (it) => {
                 title: null,
                 goal: { statement: "Run cards", status: "active" },
                 plan: expect.objectContaining({ status: "draft" }),
-                kanbanActive: false,
+                boardRunning: false,
               }),
             ]),
           },
@@ -345,7 +345,7 @@ testAgent()("engine MCP endpoint", (it) => {
           goal: { statement: "Run cards", status: "active" },
           plan: null,
           order: null,
-          kanbanActive: false,
+          boardRunning: false,
           counts: {
             backlog: 0,
             ready: 0,
@@ -371,7 +371,7 @@ testAgent()("engine MCP endpoint", (it) => {
         conversation: sessionId,
         goal: { statement: "Run cards" },
         plan: { status: "draft" },
-        kanbanActive: false,
+        boardRunning: false,
         cards: [
           { number: 1, id: "a", title: "Card a", held: false, awaitingApproval: false },
           { number: 2, id: "b", title: "Card b" },
@@ -442,7 +442,7 @@ testAgent()("engine MCP endpoint", (it) => {
         );
       }
 
-      const added = yield* called(client, "change_goal_board", {
+      const added = yield* called(client, "edit_goal_board", {
         conversation: sessionId,
         change: { action: "add", title: "  Write the docs  ", description: "For the page" },
       });
@@ -452,27 +452,27 @@ testAgent()("engine MCP endpoint", (it) => {
         now: { number: 3, title: "Write the docs", description: "For the page" },
         requested: false,
       });
-      const moved = yield* called(client, "change_goal_board", {
+      const moved = yield* called(client, "edit_goal_board", {
         conversation: sessionId,
         change: { action: "move", card: "#3", to: "a" },
       });
       expect(moved.value).toMatchObject({ card: { number: 3 }, now: { number: 1 } });
 
       // Refusals are the tool's answer, with the code; nothing changed.
-      // A draft Plan's waiting card holds before the board runs as kanban.
+      // A draft Plan's waiting card holds before the board runs.
       expect(
-        (yield* called(client, "change_goal_board", {
+        (yield* called(client, "edit_goal_board", {
           conversation: sessionId,
           change: { action: "hold", card: "b" },
         })).value,
       ).toMatchObject({ now: { id: "b", held: true } });
       expect(
-        (yield* called(client, "change_goal_board", {
+        (yield* called(client, "edit_goal_board", {
           conversation: sessionId,
           change: { action: "release", card: "b" },
         })).value,
       ).toMatchObject({ now: { id: "b", held: false } });
-      const missing = yield* called(client, "change_goal_board", {
+      const missing = yield* called(client, "edit_goal_board", {
         conversation: sessionId,
         change: { action: "cancel", card: "#9" },
       });
@@ -481,7 +481,7 @@ testAgent()("engine MCP endpoint", (it) => {
         (yield* called(client, "read_goal_board", { conversation: "no-such-conversation" })).value,
       ).toEqual({ error: "session_not_found" });
 
-      const cancelled = yield* called(client, "change_goal_board", {
+      const cancelled = yield* called(client, "edit_goal_board", {
         conversation: sessionId,
         change: { action: "cancel", card: "b" },
       });
@@ -529,7 +529,7 @@ testAgent()("engine MCP endpoint", (it) => {
   );
 
   it.effect(
-    "change_goal_board edits a card, transfers one, orders the Goal and closes the Plan",
+    "edit_goal_board edits a card, transfers one, orders the Goal and closes the Plan",
     () =>
       Effect.gen(function* () {
         const { project, sessionId: otherId } = yield* freshProject();
@@ -543,7 +543,7 @@ testAgent()("engine MCP endpoint", (it) => {
         const { handle, token } = yield* endpoint;
         const client = yield* connected(handle, token);
         const change = (changed: { readonly [field: string]: JsonValue }) =>
-          called(client, "change_goal_board", { conversation: sessionId, change: changed });
+          called(client, "edit_goal_board", { conversation: sessionId, change: changed });
 
         // Only the fields given change; card names resolve to ids; null clears a contract field.
         const edited = yield* change({
@@ -626,10 +626,14 @@ testAgent()("engine MCP endpoint", (it) => {
 
         // The board's own commands: a Plan not approved yet has no board to start or to restart.
         expect((yield* change({ action: "start" })).value).toEqual({ error: "plan_not_executing" });
-        expect((yield* change({ action: "restart" })).value).toEqual({ error: "not_kanban" });
-        expect((yield* change({ action: "retarget" })).value).toEqual({ error: "not_kanban" });
+        expect((yield* change({ action: "restart" })).value).toEqual({
+          error: "board_not_running",
+        });
+        expect((yield* change({ action: "retarget" })).value).toEqual({
+          error: "board_not_running",
+        });
         expect((yield* change({ action: "wait", goal: otherId })).value).toEqual({
-          error: "not_kanban",
+          error: "board_not_running",
         });
         expect((yield* change({ action: "reverify" })).value).toMatchObject({
           changed: "reverify",
@@ -647,7 +651,7 @@ testAgent()("engine MCP endpoint", (it) => {
   );
 
   it.effect(
-    "answer_goal_decision answers a card's decision; a running board waits for a Goal",
+    "answer_developer_decision answers a card's decision; a running board waits for a Goal",
     () =>
       Effect.gen(function* () {
         const { project, sessionId: otherId } = yield* freshProject();
@@ -691,7 +695,11 @@ testAgent()("engine MCP endpoint", (it) => {
         expect(yield* encodeJson(read.value)).not.toContain("_tag");
 
         const answer = (decision: string, choice: string) =>
-          called(client, "answer_goal_decision", { conversation: sessionId, decision, choice });
+          called(client, "answer_developer_decision", {
+            conversation: sessionId,
+            decision,
+            choice,
+          });
         expect(yield* answer("a", "later")).toEqual({
           refused: true,
           value: { error: "choice_invalid", choices: ["requeue", "stop"] },
@@ -708,11 +716,11 @@ testAgent()("engine MCP endpoint", (it) => {
           board: { decisions: [] },
         });
 
-        // A board that runs as kanban: it holds a card and waits for another Goal of the project.
-        yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
-        yield* idleKanbanBoard({ goalInstanceId: otherGoal, projectRoot: project.root });
+        // A board that runs: it holds a card and waits for another Goal of the project.
+        yield* idleBoard({ goalInstanceId, projectRoot: project.root });
+        yield* idleBoard({ goalInstanceId: otherGoal, projectRoot: project.root });
         const change = (changed: { readonly [field: string]: JsonValue }) =>
-          called(client, "change_goal_board", { conversation: sessionId, change: changed });
+          called(client, "edit_goal_board", { conversation: sessionId, change: changed });
         expect((yield* change({ action: "hold", card: "b" })).value).toMatchObject({
           now: { id: "b", held: true },
         });
@@ -720,7 +728,7 @@ testAgent()("engine MCP endpoint", (it) => {
           changed: "wait",
           other: { conversation: otherId },
           board: {
-            kanbanActive: true,
+            boardRunning: true,
             running: {
               loopStopped: false,
               targetBranch: null,
@@ -767,15 +775,15 @@ testAgent()("engine MCP endpoint", (it) => {
       }),
   );
   it.effect(
-    "change_goal_board holds before kanban, starts, pauses, resumes and requeues through decisions",
+    "edit_goal_board holds before the board runs, starts, pauses, resumes and requeues through decisions",
     () =>
       Effect.gen(function* () {
         const { project, sessionId } = yield* freshProject();
         const goalInstanceId = yield* goalWithCards(sessionId);
         const workflows = yield* current(Workflows);
-        yield* workflows.updatePlan(sessionId, {
+        yield* workflows.writePlan(sessionId, {
           summary: "Cards",
-          steps: [card("a"), card("b"), card("c")],
+          cards: [card("a"), card("b"), card("c")],
           risks: [],
           openQuestions: [],
           status: "ready",
@@ -790,40 +798,40 @@ testAgent()("engine MCP endpoint", (it) => {
         const made = yield* current(
           makeEngineMcpHandler({
             ...api,
-            kanban: (id) =>
-              Effect.zipWith(Ref.get(stopped), api.kanban(id), (isStopped, summary) =>
+            runningBoard: (id) =>
+              Effect.zipWith(Ref.get(stopped), api.runningBoard(id), (isStopped, summary) =>
                 summary.active && isStopped
                   ? { ...summary, loop: LoopHealth.cases.Exhausted.make({ error: "test" }) }
                   : summary,
               ),
             changeWorkflow: (_id, change) => Effect.as(record(change), null),
-            startKanban: () =>
-              Effect.as(record("startKanban"), { goalInstanceId, mode: "sequential" as const }),
-            restartKanbanLoop: () =>
-              Effect.as(record("restartKanbanLoop"), { restarted: true as const }),
+            startBoard: () =>
+              Effect.as(record("startBoard"), { goalInstanceId, mode: "sequential" as const }),
+            restartBoardLoop: () =>
+              Effect.as(record("restartBoardLoop"), { restarted: true as const }),
           }),
         );
         const token = (yield* (yield* FileSystem.FileSystem).readFileString(made.tokenFile)).trim();
         const client = yield* connected(made.handle, token);
         const change = (changed: { readonly [field: string]: JsonValue }) =>
-          called(client, "change_goal_board", { conversation: sessionId, change: changed });
+          called(client, "edit_goal_board", { conversation: sessionId, change: changed });
         const lastCall = Effect.map(Ref.get(calls), (done) => done.at(-1));
 
-        // A ready Plan with no kanban board holds and releases its waiting cards.
+        // A ready Plan with no Goal board holds and releases its waiting cards.
         expect((yield* change({ action: "hold", card: "b" })).value).toMatchObject({
-          board: { kanbanActive: false },
+          board: { boardRunning: false },
           now: { id: "b", held: true },
         });
         expect((yield* change({ action: "release", card: "b" })).value).toMatchObject({
           now: { id: "b", held: false },
         });
 
-        // start approves a ready Plan (Move run); an executing Plan without a board starts kanban.
+        // start approves a ready Plan (Move run); an executing Plan without a board starts its board.
         yield* change({ action: "start" });
         expect(yield* lastCall).toMatchObject({ move: "run" });
         yield* workflows.move(sessionId, "run");
         yield* change({ action: "start" });
-        expect(yield* lastCall).toBe("startKanban");
+        expect(yield* lastCall).toBe("startBoard");
         yield* change({ action: "pause" });
         expect(yield* lastCall).toMatchObject({ workflowAction: "pause" });
         yield* change({ action: "resume" });
@@ -872,9 +880,9 @@ testAgent()("engine MCP endpoint", (it) => {
             })),
           ),
         );
-        yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
+        yield* idleBoard({ goalInstanceId, projectRoot: project.root });
         yield* backoff;
-        const stoppedAnswer = yield* called(client, "answer_goal_decision", {
+        const stoppedAnswer = yield* called(client, "answer_developer_decision", {
           conversation: sessionId,
           decision: "c",
           choice: "stop",
@@ -889,7 +897,7 @@ testAgent()("engine MCP endpoint", (it) => {
           card: { id: "c", status: "blocked", stop: { reason: "RetryBackoff" } },
           now: { id: "c", status: "ready" },
         });
-        expect(yield* lastCall).toBe("restartKanbanLoop");
+        expect(yield* lastCall).toBe("restartBoardLoop");
       }),
   );
 
@@ -899,7 +907,7 @@ testAgent()("engine MCP endpoint", (it) => {
       yield* current(
         Effect.gen(function* () {
           const wiki = yield* Wiki;
-          yield* wiki.overlay.putAdr(project.id, "goal-adr-seed", {
+          yield* wiki.overlay.saveAdr(project.id, "goal-adr-seed", {
             adrId: "adr-old",
             title: "Old choice",
             status: AdrStatus.cases.superseded.make({ supersededBy: "adr-new" }),
@@ -946,7 +954,7 @@ testAgent()("engine MCP endpoint", (it) => {
           },
         ];
         expect(
-          (yield* called(client, "save_vocabulary", { folder: project.root, entries })).value,
+          (yield* called(client, "edit_vocabulary", { folder: project.root, entries })).value,
         ).toEqual({ savedEntries: ["주문"], totalEntries: 1 });
         const prompt = yield* current(
           Effect.flatMap(ProjectVocabulary, (vocabulary) =>
@@ -954,7 +962,7 @@ testAgent()("engine MCP endpoint", (it) => {
           ),
         );
         expect(prompt).toContain("- 주문: What a customer asked for.");
-        expect(prompt).toContain("save_vocabulary");
+        expect(prompt).toContain("edit_vocabulary");
       }),
   );
   it.effect(
@@ -966,7 +974,7 @@ testAgent()("engine MCP endpoint", (it) => {
         const client = yield* connected(handle, token);
         const folder = project.root;
         const word = { meaning: "m", source: "document", reference: "README.md" };
-        yield* called(client, "save_vocabulary", {
+        yield* called(client, "edit_vocabulary", {
           folder,
           entries: [
             { ...word, koreanName: "환불", englishName: "Refund" },
@@ -995,13 +1003,13 @@ testAgent()("engine MCP endpoint", (it) => {
         });
 
         const { tools } = yield* sdk(() => client.listTools());
-        expect(tools.find(({ name }) => name === "save_vocabulary")?.inputSchema).toMatchObject({
+        expect(tools.find(({ name }) => name === "edit_vocabulary")?.inputSchema).toMatchObject({
           type: "object",
           additionalProperties: false,
         });
         const refused = yield* sdk(() =>
           client.callTool({
-            name: "save_vocabulary",
+            name: "edit_vocabulary",
             arguments: { folder, terms: [{ ...word, term: "주문" }], remove: ["주문"] },
           }),
         );
@@ -1025,8 +1033,8 @@ testAgent()("engine MCP endpoint", (it) => {
       yield* current(
         Effect.gen(function* () {
           const wiki = yield* Wiki;
-          yield* wiki.overlay.putVocabularyEntry(project.id, goalInstanceId, entry);
-          yield* wiki.overlay.putVocabularyEntry(project.id, "goal-other", {
+          yield* wiki.overlay.saveVocabularyEntry(project.id, goalInstanceId, entry);
+          yield* wiki.overlay.saveVocabularyEntry(project.id, "goal-other", {
             ...entry,
             englishName: "purchase",
           });
@@ -1061,7 +1069,7 @@ testAgent()("engine MCP endpoint", (it) => {
             yield* sql`INSERT INTO interpretations (node_id, kind, target_id, status, reason, model, created_at)
               VALUES ('fix-n2', 'corrects', 'src-n1', 'applied', '정책 변경', 'test', '2026-01-02T00:00:00Z')`;
             const wiki = yield* Wiki;
-            yield* wiki.overlay.putKnowledgeArticle(project.id, "goal-k1", {
+            yield* wiki.overlay.saveKnowledgeArticle(project.id, "goal-k1", {
               slug: "card-settlement",
               title: "카드 정산 배경",
               summary: "정산 주기 개요",
@@ -1100,8 +1108,8 @@ testAgent()("engine MCP endpoint", (it) => {
       ];
       yield* current(
         Effect.gen(function* () {
-          const store = yield* GoalQuestions;
-          yield* store.putQuestion(project.id, goalInstanceId, {
+          const store = yield* DomainQuestions;
+          yield* store.saveQuestion(project.id, goalInstanceId, {
             questionId: "q-notify",
             recipientRole: "운영 담당자",
             origin: "new_spec",
@@ -1113,7 +1121,7 @@ testAgent()("engine MCP endpoint", (it) => {
             affectedRuleIds: [],
             affectedCardIds: [],
           });
-          yield* (yield* Wiki).overlay.putDomainPage(project.id, goalInstanceId, {
+          yield* (yield* Wiki).overlay.saveDomainPage(project.id, goalInstanceId, {
             slug: "orders",
             title: "주문",
             summary: "주문을 받는다",
@@ -1123,7 +1131,7 @@ testAgent()("engine MCP endpoint", (it) => {
       const { handle, token } = yield* endpoint;
       const client = yield* connected(handle, token);
 
-      const bundle = yield* called(client, "read_question_bundle", { conversation: sessionId });
+      const bundle = yield* called(client, "read_domain_questions", { conversation: sessionId });
       expect(bundle.value).toMatchObject({
         questions: [
           { questionId: "q-notify", number: 1, answer: null, effectiveChoiceId: "email" },
@@ -1132,7 +1140,7 @@ testAgent()("engine MCP endpoint", (it) => {
         bundles: [{ recipientRole: "운영 담당자", questionIds: ["q-notify"] }],
       });
       expect(yield* encodeJson(bundle.value)).toContain("[운영 담당자님께 드리는 질문]");
-      const projectBundle = yield* called(client, "read_question_bundle", {
+      const projectBundle = yield* called(client, "read_domain_questions", {
         folder: project.root,
         recipientRole: "운영 담당자",
       });
@@ -1140,13 +1148,13 @@ testAgent()("engine MCP endpoint", (it) => {
         projectId: project.id,
         questions: [{ questionId: "q-notify", goalInstanceId, conversation: sessionId }],
       });
-      const filteredEmpty = yield* called(client, "read_question_bundle", {
+      const filteredEmpty = yield* called(client, "read_domain_questions", {
         folder: project.root,
         recipientRole: "없는 역할",
       });
       expect(filteredEmpty.value).toMatchObject({ questions: [] });
       expect(
-        (yield* called(client, "read_question_bundle", { conversation: "nowhere" })).value,
+        (yield* called(client, "read_domain_questions", { conversation: "nowhere" })).value,
       ).toEqual({ error: "conversation_not_found", conversation: "nowhere" });
 
       const answer = (question: string, choiceId: string) =>
@@ -1184,7 +1192,7 @@ testAgent()("engine MCP endpoint", (it) => {
       const overlay = (action: string) =>
         called(client, "approve_wiki_overlay", { conversation: sessionId, action });
       // The board's merge failed its Goal-level verification: locking the spec starts it over.
-      yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
+      yield* idleBoard({ goalInstanceId, projectRoot: project.root });
       const schedules = yield* current(GoalSchedules);
       yield* schedules.setMerge(
         goalInstanceId,
@@ -1245,9 +1253,9 @@ testAgent()("engine MCP endpoint", (it) => {
       // A running Goal is refused.
       yield* goalWithCards(sessionId);
       const workflows = yield* current(Workflows);
-      yield* workflows.updatePlan(sessionId, {
+      yield* workflows.writePlan(sessionId, {
         summary: "Cards",
-        steps: [card("a")],
+        cards: [card("a")],
         risks: [],
         openQuestions: [],
         status: "ready",
@@ -1411,7 +1419,7 @@ testAgent()("engine MCP endpoint", (it) => {
                 ? { provider, model: "claude", reasoningEffort: "high" }
                 : null,
             ),
-          kanbanSettings: Effect.map(Ref.get(roleModelsRef), (roles) => ({
+          boardSettings: Effect.map(Ref.get(roleModelsRef), (roles) => ({
             configured: null,
             effective: 2,
             projectOrder: [],
@@ -1720,7 +1728,7 @@ testAgent()("engine MCP endpoint", (it) => {
   );
 
   it.effect(
-    "read_engine_settings, update_engine_settings, list_projects and configure_project work via app API without _tag",
+    "read_engine_settings, edit_engine_settings, list_projects and configure_project work via app API without _tag",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -1747,7 +1755,7 @@ testAgent()("engine MCP endpoint", (it) => {
         });
         const scanStateRef = yield* Ref.make<JsonValue>({ type: "idle" });
         const settingsApi = {
-          kanban: () =>
+          boardSettings: () =>
             Effect.all(
               {
                 configured: Ref.get(concurrencyRef),
@@ -1810,9 +1818,9 @@ testAgent()("engine MCP endpoint", (it) => {
             const rawBody = req.method === "POST" ? yield* sdk(() => req.text()) : "{}";
             const parsed = yield* decodeJson(rawBody || "{}");
             const pathname = reqUrl.pathname;
-            if (pathname === "/api/settings/kanban") {
+            if (pathname === "/api/settings/goal-board") {
               if (req.method === "POST") {
-                const command = yield* Schema.decodeUnknownEffect(KanbanSettingsCommand)(parsed);
+                const command = yield* Schema.decodeUnknownEffect(BoardSettingsCommand)(parsed);
                 yield* Match.value(command).pipe(
                   Match.tag("SetConcurrency", ({ concurrency }) =>
                     Ref.set(concurrencyRef, concurrency),
@@ -1830,7 +1838,7 @@ testAgent()("engine MCP endpoint", (it) => {
                   Match.orElse(() => Effect.void),
                 );
               }
-              return Response.json(yield* settingsApi.kanban());
+              return Response.json(yield* settingsApi.boardSettings());
             }
             if (pathname === "/api/settings/skill-router") {
               return Response.json({ model: null });
@@ -2099,14 +2107,14 @@ testAgent()("engine MCP endpoint", (it) => {
           value: { error: "project_not_found", project: "no-such-project" },
         });
 
-        const concurrency = yield* called(client, "update_engine_settings", {
+        const concurrency = yield* called(client, "edit_engine_settings", {
           change: { setting: "concurrency", concurrency: 3 },
         });
         expect(concurrency).toEqual({
           refused: false,
           value: { setting: "concurrency", configured: 3, effective: 3 },
         });
-        const order = yield* called(client, "update_engine_settings", {
+        const order = yield* called(client, "edit_engine_settings", {
           change: { setting: "project_order", project: secondDir, before: first.id },
         });
         expect(order.refused).toBe(false);
@@ -2122,26 +2130,26 @@ testAgent()("engine MCP endpoint", (it) => {
         );
         // Other tests' projects, which the scheduler's order does not name, follow without a place.
         expect(ordered.value).not.toHaveProperty("projects.2.order");
-        const summary = yield* called(client, "update_engine_settings", {
+        const summary = yield* called(client, "edit_engine_settings", {
           change: { setting: "summary_start", summaryStartPercent: 30 },
         });
         expect(summary).toEqual({
           refused: false,
           value: { setting: "summary_start", summaryStartPercent: 30 },
         });
-        const engine = yield* called(client, "update_engine_settings", {
+        const engine = yield* called(client, "edit_engine_settings", {
           change: { setting: "context_engine", contextEngine: "memory" },
         });
         expect(engine).toEqual({
           refused: false,
           value: { setting: "context_engine", contextEngine: "memory" },
         });
-        const recall = yield* called(client, "update_engine_settings", {
+        const recall = yield* called(client, "edit_engine_settings", {
           change: { setting: "recall", crossProjectRecall: true },
         });
         expect(recall.refused).toBe(false);
         expect(recall.value).toMatchObject({ setting: "recall", crossProjectRecall: true });
-        const embedding = yield* called(client, "update_engine_settings", {
+        const embedding = yield* called(client, "edit_engine_settings", {
           change: { setting: "embedding_mode", choice: "cpu" },
         });
         expect(embedding.refused).toBe(false);
@@ -2150,7 +2158,7 @@ testAgent()("engine MCP endpoint", (it) => {
           setting: "embedding_mode",
           embedding: { choice: "cpu" },
         });
-        const image = yield* called(client, "update_engine_settings", {
+        const image = yield* called(client, "edit_engine_settings", {
           change: { setting: "cross_provider_media", mode: "always" },
         });
         expect(image.refused).toBe(false);
@@ -2162,7 +2170,7 @@ testAgent()("engine MCP endpoint", (it) => {
             },
           },
         });
-        const kagiMissing = yield* called(client, "update_engine_settings", {
+        const kagiMissing = yield* called(client, "edit_engine_settings", {
           change: { setting: "kagi", enabled: true },
         });
         expect(kagiMissing).toEqual({
@@ -2198,7 +2206,7 @@ testAgent()("engine MCP endpoint", (it) => {
           version: Effect.succeed({ release: "test" }),
           compatibleAccounts: compatibleView,
           models: () => Effect.succeed({ models: [], selected: null }),
-          kanbanSettings: Effect.succeed({
+          boardSettings: Effect.succeed({
             configured: null,
             effective: 2,
             projectOrder: [],
@@ -2279,7 +2287,7 @@ testAgent()("engine MCP endpoint", (it) => {
         });
         const updated = yield* called(client, "configure_compatible_endpoint", {
           change: {
-            action: "update_endpoint",
+            action: "edit_endpoint",
             endpoint: "local",
             baseUrl: "http://127.0.0.1:8081/v1",
           },
@@ -2309,7 +2317,7 @@ testAgent()("engine MCP endpoint", (it) => {
         });
         const savedModel = yield* called(client, "configure_compatible_endpoint", {
           change: {
-            action: "save_model",
+            action: "write_model",
             endpoint: "ep1",
             model: {
               id: "qwen3-coder",

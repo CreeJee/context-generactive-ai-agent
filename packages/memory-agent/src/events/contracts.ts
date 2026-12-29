@@ -30,7 +30,7 @@ export const GlobalEventTopic = Schema.Literals([
   "downloads",
   "interpretation",
   "projects",
-  "kanban",
+  "boardSettings",
   "skillRouter",
   "improvementModel",
   /** A provider's models, a compatible endpoint, a subscription profile or the selection changed. */

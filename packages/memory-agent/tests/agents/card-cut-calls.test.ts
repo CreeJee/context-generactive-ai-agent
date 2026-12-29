@@ -1,9 +1,9 @@
 import { Effect, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { CardAgent, CardVerifier } from "../../src/kanban/card-agent.ts";
+import { CardAgent, CardVerifier } from "../../src/goal-board/card-agent.ts";
 import { subagentThreadId } from "../../src/subagents/subagents.ts";
-import { card } from "../../src/testing/kanban.ts";
-import type { PlanStep } from "../../src/workflow/contracts.ts";
+import { card } from "../../src/testing/goal-board.ts";
+import type { Card } from "../../src/workflow/contracts.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { current, freshProject, heldDefaultResponse } from "./agent-env.ts";
@@ -11,7 +11,7 @@ import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 
 const AgentRow = Schema.Struct({ id: Schema.String });
 
-const planStep = (id: string): PlanStep => ({ ...card(id), status: "ready", evidence: [] });
+const planCard = (id: string): Card => ({ ...card(id), status: "ready", evidence: [] });
 
 /** The id of the session's agent named `name`. */
 const agentNamed = (sessionId: string, name: string) =>
@@ -65,7 +65,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("card cut calls"
         sessionId,
         projectId: project.id,
         goalInstanceId: "goal-1",
-        card: planStep(id),
+        card: planCard(id),
         worktree: { toolRoot: project.root, deniedRoots: [] },
         report: "done",
       });
@@ -96,7 +96,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("card cut calls"
         sessionId,
         projectId: project.id,
         goalInstanceId: "goal-1",
-        card: planStep(id),
+        card: planCard(id),
         attemptNo,
         worktree: { toolRoot: project.root, deniedRoots: [] },
 

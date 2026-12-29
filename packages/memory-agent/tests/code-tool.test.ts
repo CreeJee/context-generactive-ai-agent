@@ -22,7 +22,7 @@ const tools = [
   plain("write_outside_file"),
   plain("approve_me", true),
   // Steers the run itself.
-  plain("update_plan"),
+  plain("write_plan"),
   // Not an identifier as `external_<name>`.
   plain("mcp_files__read-all"),
   runTool({
@@ -73,7 +73,7 @@ const program = `
     offered: [
       typeof external_write_outside_file,
       typeof external_approve_me,
-      typeof external_update_plan,
+      typeof external_write_plan,
     ],
   };
 `;

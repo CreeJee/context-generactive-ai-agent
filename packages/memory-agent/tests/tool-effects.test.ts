@@ -1,7 +1,7 @@
 import { Effect, HashSet } from "effect";
 import { expect } from "vite-plus/test";
-import { KanbanTools } from "../src/kanban/tools.ts";
-import { recordCardVerdict, yieldCard } from "../src/kanban/subagent-card-agent.ts";
+import { BoardTools } from "../src/goal-board/tools.ts";
+import { recordCardVerdict, yieldCard } from "../src/goal-board/subagent-card-agent.ts";
 import { ProgressMemos } from "../src/memory/progress-memo.ts";
 import { ProjectCommands } from "../src/projects/commands.ts";
 import { ProjectVocabulary } from "../src/projects/project-vocabulary.ts";
@@ -20,7 +20,7 @@ import { MemoryToolScope, MemoryTools } from "../src/tools/memory.ts";
 import { OutsideTools } from "../src/tools/outside.ts";
 import { SkillTools } from "../src/tools/skills.ts";
 import { WebTools } from "../src/tools/web-fetch.ts";
-import { recordAssumption } from "../src/workflow/question-tools.ts";
+import { recordAgentAssumption } from "../src/workflow/question-tools.ts";
 import { WorkflowTools } from "../src/workflow/tools.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
 
@@ -52,10 +52,10 @@ testAgent()("builtin tool effects", (it) => {
         const workflow = (["chat", "planning", "running", "completed"] as const).flatMap((phase) =>
           workflowTools.toolsFor(session.id, phase, binding.runId),
         );
-        const kanban = (yield* KanbanTools).toolsFor(session.id, binding.runId);
+        const boardTools = (yield* BoardTools).toolsFor(session.id, binding.runId);
         const memos = (yield* ProgressMemos).toolFor(binding);
         const commands = (yield* ProjectCommands).toolFor(project.id);
-        const saveVocabulary = (yield* ProjectVocabulary).toolFor(project.id);
+        const editVocabulary = (yield* ProjectVocabulary).toolFor(project.id);
         const children = yield* (yield* Subagents).toolsFor({
           project,
           sessionId: session.id,
@@ -79,17 +79,17 @@ testAgent()("builtin tool effects", (it) => {
           ...skills.tools.map((entry) => entry.tool.name),
           ...web.map((entry) => entry.tool.name),
           ...workflow.map((entry) => entry.tool.name),
-          ...kanban.map((entry) => entry.tool.name),
+          ...boardTools.map((entry) => entry.tool.name),
           memos.tool.name,
           commands.tool.name,
-          saveVocabulary.tool.name,
+          editVocabulary.tool.name,
           ...children.tools.map((entry) => entry.tool.name),
           programs.runCode.tool.name,
           "kagi_search",
           "kagi_extract",
           recordCardVerdict.name,
           yieldCard.name,
-          recordAssumption.name,
+          recordAgentAssumption.name,
         ]);
 
         const registeredList = Array.from(registered);

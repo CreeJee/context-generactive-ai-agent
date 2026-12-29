@@ -65,7 +65,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
           services,
         );
         yield* Effect.provideContext(
-          workflows.updateGoal(context.session.id, {
+          workflows.writeGoal(context.session.id, {
             statement: "Preserve the local leased session boundary",
             expectedResults: [{ id: "O1", text: "No unauthorized page or origin creates a run" }],
             constraints: [],
@@ -126,7 +126,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
           services,
         );
         yield* Effect.provideContext(
-          workflows.updateGoal(context.session.id, {
+          workflows.writeGoal(context.session.id, {
             statement: "Reject foreign browser requests before any Goal execution",
             expectedResults: [
               { id: "O1", text: "Origin and fetch metadata remain independent of page ownership" },
@@ -194,7 +194,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         const second = yield* Effect.provideContext(sessions.create(context.project.id), services);
         for (const sessionId of [context.session.id, second.id])
           yield* Effect.provideContext(
-            workflows.updateGoal(sessionId, {
+            workflows.writeGoal(sessionId, {
               statement: "Keep local session authority distinct",
               expectedResults: [{ id: "O1", text: "No cross-session run reuse" }],
               constraints: [],

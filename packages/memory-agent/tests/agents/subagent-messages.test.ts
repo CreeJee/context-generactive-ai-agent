@@ -4,16 +4,16 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
 import { AppEvents } from "../../src/events/app-events.ts";
-import { CardAgent, CardVerifier } from "../../src/kanban/card-agent.ts";
-import { reopenedCardNote } from "../../src/kanban/card-agent-messages.ts";
-import { CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { CardAgent, CardVerifier } from "../../src/goal-board/card-agent.ts";
+import { reopenedCardNote } from "../../src/goal-board/card-agent-messages.ts";
+import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { endedBeforeReading, Subagents } from "../../src/subagents/subagents.ts";
 import type { SubagentMessageSent } from "../../src/subagents/subagent-state.ts";
 import type { ScriptedInvocation } from "../../src/testing/scripted-model.ts";
-import { card, goalInput } from "../../src/testing/kanban.ts";
-import type { PlanStep } from "../../src/workflow/contracts.ts";
+import { card, goalInput } from "../../src/testing/goal-board.ts";
+import type { Card } from "../../src/workflow/contracts.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlGet } from "../support/sql.ts";
@@ -72,7 +72,7 @@ const responder = (invocation: ScriptedInvocation) => {
   return { text: "card done" };
 };
 
-const planStep = (id: string): PlanStep => ({ ...card(id), status: "ready", evidence: [] });
+const planCard = (id: string): Card => ({ ...card(id), status: "ready", evidence: [] });
 
 /** One delivery of a card's agent in the session, as the board starts it. */
 const runCard = Effect.fnUntraced(function* (
@@ -84,7 +84,7 @@ const runCard = Effect.fnUntraced(function* (
     sessionId: target.sessionId,
     projectId: target.projectId,
     goalInstanceId,
-    card: planStep(id),
+    card: planCard(id),
     attemptNo: 1,
     worktree: { toolRoot: target.root, deniedRoots: [] },
 
@@ -222,7 +222,7 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
         sessionId,
         projectId: project.id,
         goalInstanceId: "goal-1",
-        card: planStep("checked"),
+        card: planCard("checked"),
         worktree: { toolRoot: project.root, deniedRoots: [] },
         report: "done",
       });
@@ -255,10 +255,10 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
         yield* current(selectTestModel());
         const { project, sessionId } = yield* freshProject();
         const workflows = yield* current(Workflows);
-        yield* workflows.updateGoal(sessionId, goalInput);
-        yield* workflows.updatePlan(sessionId, {
+        yield* workflows.writeGoal(sessionId, goalInput);
+        yield* workflows.writePlan(sessionId, {
           summary: "Cards",
-          steps: [card("waiting")],
+          cards: [card("waiting")],
           risks: [],
           openQuestions: [],
           status: "ready",

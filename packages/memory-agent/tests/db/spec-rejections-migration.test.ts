@@ -5,7 +5,7 @@ import { expect } from "vite-plus/test";
 import { migrateDatabase } from "../../src/db/database.ts";
 import { migrations, specRejectionsMigration } from "../../src/db/migrations.ts";
 
-it.effect("an existing kanban Goal counts 0 spec rejections and never a negative count", () =>
+it.effect("an existing Goal board counts 0 spec rejections and never a negative count", () =>
   Effect.gen(function* () {
     const db = yield* Effect.acquireRelease(
       Effect.sync(() => new DatabaseSync(":memory:")),
@@ -27,10 +27,10 @@ it.effect("an existing kanban Goal counts 0 spec rejections and never a negative
 
     yield* migrateDatabase(db);
 
-    expect(db.prepare("SELECT spec_rejections FROM kanban_goals").all()).toEqual([
+    expect(db.prepare("SELECT spec_rejections FROM goal_boards").all()).toEqual([
       { spec_rejections: 0 },
     ]);
-    expect(() => db.exec("UPDATE kanban_goals SET spec_rejections = -1")).toThrow(/CHECK/);
+    expect(() => db.exec("UPDATE goal_boards SET spec_rejections = -1")).toThrow(/CHECK/);
     expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: migrations.length });
   }),
 );

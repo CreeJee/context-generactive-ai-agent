@@ -8,12 +8,12 @@ import {
   CardVerdict,
   CardVerifier,
   GoalConflictResolver,
-} from "../../src/kanban/card-agent.ts";
-import { boardRunId } from "../../src/kanban/board-run.ts";
+} from "../../src/goal-board/card-agent.ts";
+import { boardRunId } from "../../src/goal-board/board-run.ts";
 import type { RunFailureCode } from "../../src/runtime/shown-failure.ts";
-import { CardFailure, VerdictFailure } from "../../src/kanban/failures.ts";
-import { card, goalInput } from "../../src/testing/kanban.ts";
-import type { PlanStep } from "../../src/workflow/contracts.ts";
+import { CardFailure, VerdictFailure } from "../../src/goal-board/failures.ts";
+import { card, goalInput } from "../../src/testing/goal-board.ts";
+import type { Card } from "../../src/workflow/contracts.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlAll } from "../support/sql.ts";
@@ -78,7 +78,7 @@ const responder = (invocation: ScriptedInvocation) => {
   });
 };
 
-const planStep = (id: string): PlanStep => ({ ...card(id), status: "in_progress", evidence: [] });
+const planCard = (id: string): Card => ({ ...card(id), status: "in_progress", evidence: [] });
 
 const RunRow = Schema.Struct({
   continues_cut: Schema.NullOr(Schema.Finite),
@@ -105,7 +105,7 @@ const goalSession = Effect.gen(function* () {
     Effect.gen(function* () {
       const workflows = yield* Workflows;
       yield* workflows.move(sessionId, "goal");
-      yield* workflows.updateGoal(sessionId, goalInput);
+      yield* workflows.writeGoal(sessionId, goalInput);
       const state = yield* workflows.get(sessionId);
       return {
         project,
@@ -129,7 +129,7 @@ const verification = Effect.fnUntraced(function* (id: string, goalInstanceId?: s
         sessionId: session.sessionId,
         projectId: session.project.id,
         goalInstanceId: verifiedFor,
-        card: planStep(id),
+        card: planCard(id),
         worktree: { toolRoot: session.project.root, deniedRoots: [] },
         report: "done",
       }),

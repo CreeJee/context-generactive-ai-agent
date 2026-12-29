@@ -3,18 +3,21 @@ import { it } from "@effect/vitest";
 import { Context, Effect, Exit, FileSystem, Layer, Path, Schema, Scope } from "effect";
 import { DatabaseSync } from "node:sqlite";
 import { SqlClient } from "effect/sql";
+import { Activity, DurableDeferred, WorkflowEngine } from "effect/workflow";
 import { describe, expect } from "vite-plus/test";
 import { fingerprint, modelHandoffNamespace } from "../../src/agent/handoff-state.ts";
 import { Database } from "../../src/db/database.ts";
 import { migrations, vocabularyNamesMigration } from "../../src/db/migrations.ts";
 import type { JsonValue } from "../../src/json.ts";
-import { DeveloperDecisionExecution } from "../../src/kanban/developer-decision.ts";
+import { boardRunId } from "../../src/goal-board/board-run.ts";
+import { CardAttemptExecution, cardQueueName } from "../../src/goal-board/card-queue.ts";
+import { DeveloperDecisionExecution } from "../../src/goal-board/developer-decision.ts";
 import {
   DecisionKind,
   developerDecisionWorkflow,
-} from "../../src/kanban/developer-decision-schema.ts";
+} from "../../src/goal-board/developer-decision-schema.ts";
 import { WikiVocabularyEntry } from "../../src/wiki/contracts.ts";
-import { GoalArtifact, PlanStep } from "../../src/workflow/contracts.ts";
+import { GoalArtifact, Card } from "../../src/workflow/contracts.ts";
 import {
   OwnerWorkflowStorage,
   ownerWorkflowStorageLayer,
@@ -83,6 +86,116 @@ const saved = { meaning: "", source: "user", reference: "term" };
 /** Arguments as the model wrote them, spaces included, and as the tool takes them now. */
 const savedBefore = `{"terms" : [{"term" : "주문", ${json(saved).slice(1)}], "remove" : ["term"]}`;
 const savedAfter = json({ entries: [{ koreanName: "주문", ...saved }], remove: ["term"] });
+/** The other calls whose arguments changed names, as 0.11.4 took them and as the tools do now. */
+const calls: ReadonlyArray<{
+  readonly before: readonly [tool: string, args: JsonValue];
+  readonly after: readonly [tool: string, args: JsonValue];
+}> = [
+  {
+    before: ["update_goal", { statement: "outcomes", outcomes: [{ id: "O1", text: "step" }] }],
+    after: ["write_goal", { statement: "outcomes", expectedResults: [{ id: "O1", text: "step" }] }],
+  },
+  {
+    before: [
+      "edit_goal",
+      { edits: [{ action: "edit_outcome", outcomeId: "O1", text: "outcome" }] },
+    ],
+    after: [
+      "edit_goal",
+      { edits: [{ action: "edit_expected_result", expectedResultId: "O1", text: "outcome" }] },
+    ],
+  },
+  {
+    before: ["update_plan", { steps: [{ id: "S1", outcomes: ["O1"], humanDecision: "steps" }] }],
+    after: [
+      "write_plan",
+      { cards: [{ id: "S1", expectedResults: ["O1"], developerDecision: "steps" }] },
+    ],
+  },
+  {
+    before: [
+      "edit_plan",
+      {
+        edits: [
+          { action: "add", step: { id: "S2" } },
+          { action: "patch_items", stepId: "S1", list: "outcomes", add: ["outcomes"] },
+        ],
+      },
+    ],
+    after: [
+      "edit_plan",
+      {
+        edits: [
+          { action: "add", card: { id: "S2" } },
+          { action: "patch_items", cardId: "S1", list: "expectedResults", add: ["outcomes"] },
+        ],
+      },
+    ],
+  },
+  {
+    before: [
+      "edit_kanban_board",
+      { edit: { action: "move", from: "human_decision", to: "ready" } },
+    ],
+    after: [
+      "edit_goal_board",
+      { edit: { action: "move", from: "developer_decision", to: "ready" } },
+    ],
+  },
+  {
+    before: ["edit_kanban_board", { edit: { action: "recheck" } }],
+    after: ["edit_goal_board", { edit: { action: "reverify" } }],
+  },
+  {
+    before: ["edit_goal_questions", { edit: { action: "record_assumption", summary: "" } }],
+    after: ["edit_domain_questions", { edit: { action: "record_agent_assumption", summary: "" } }],
+  },
+  {
+    before: [
+      "edit_wiki_overlay",
+      { edit: { action: "put", kind: "glossary_term", term: { domainTerm: "", codeTerm: "put" } } },
+    ],
+    after: [
+      "edit_wiki_overlay",
+      {
+        edit: {
+          action: "save",
+          kind: "vocabulary_entry",
+          entry: { koreanName: "", englishName: "put" },
+        },
+      },
+    ],
+  },
+];
+const calling = (when: "before" | "after") => ({
+  ...callTo("", ""),
+  toolCalls: calls.map(({ [when]: [name, args] }) => ({
+    id: "t",
+    type: "function",
+    function: { name, arguments: json(args) },
+  })),
+});
+
+/** A card attempt with the ids 0.11.4 gave it and its queue item. */
+const attempt = {
+  sessionId: "s",
+  goalInstanceId: "e7f9af2d-5c21-48d6-9385-e6b43d117e4e",
+  cardId: "C1-status-mapping",
+  attemptNo: 1,
+  goalVersion: 1,
+  planVersion: 1,
+  notes: [],
+};
+const attemptIds = {
+  execution: "ce7927758745bf71192e14d056012b65",
+  item: "007e87e76b7119d823fc7bf3fa1ede25",
+};
+const attemptToken = DurableDeferred.TokenParsed.make({
+  workflowName: "KanbanCardAttempt",
+  executionId: attemptIds.execution,
+  deferredName: `DurableQueue/KanbanCard/${attemptIds.item}`,
+}).asToken;
+const verifierRun = "kanban:g:outcome:O2:verify:x";
 
 /** Rows as 0.11.4 stored them. Words in what people and models wrote are not names. */
 const seed = `
@@ -91,10 +204,12 @@ const seed = `
   INSERT INTO workflow_goal_instances VALUES ('g', 's', 'old');
   INSERT INTO workflow_state_revisions
     (session_id, provenance, created_at, author_json, goal_json, plan_json)
-  VALUES ('s', 'recorded', 'old', '${json({ type: "Orchestrator", runId: "r" })}', '${json({
-    ...goal,
-    outcomes: ["one"],
-  })}', '${json({
+  VALUES ('s', 'recorded', 'old', '${json({ type: "Orchestrator", runId: "kanban-merge:g" })}', '${json(
+    {
+      ...goal,
+      outcomes: ["one"],
+    },
+  )}', '${json({
     steps: [{ ...step, outcomes: ["O1"], status: "human_decision", humanDecision: "Which?" }],
   })}');
   INSERT INTO owner_workflow_executions (execution_id, workflow_name, payload_json, status) VALUES
@@ -102,7 +217,13 @@ const seed = `
       ...request,
       key: "spec_check_rejected:1",
     })}', 'suspended'),
-    ('unreadable', 'HumanDecisionExecution', '${json({ sessionId: "s" })}', 'interrupted');
+    ('unreadable', 'HumanDecisionExecution', '${json({ sessionId: "s" })}', 'interrupted'),
+    ('${attemptIds.execution}', 'KanbanCardAttempt', '${json(attempt)}', 'suspended'),
+    ('approval', 'RelayedApprovalExecution', '${json({ runId: "kanban:g:S1:1" })}', 'completed');
+  INSERT INTO persisted_queue_items (queue_name, id, element_json, state, visible_at, created_at,
+    updated_at)
+  VALUES ('DurableQueue/KanbanCard', '${attemptIds.item}',
+    '${json({ token: attemptToken, payload: attempt })}', 'pending', 0, 0, 0);
   INSERT INTO owner_workflow_executions
     (execution_id, workflow_name, payload_json, status, result_json)
   VALUES ('done', 'GoalExecution', '{}', 'completed', '${json({
@@ -130,6 +251,9 @@ const seed = `
   INSERT INTO kanban_card_attempts (goal_instance_id, card_id, attempt_no, goal_version,
     plan_version, outcome_json, created_at, updated_at)
   VALUES ('g', 'S1', 1, 1, 1, '${json({ type: "Stopped", cardStatus: "human_decision" })}', 0, 0);
+  INSERT INTO kanban_card_attempts (goal_instance_id, card_id, attempt_no, goal_version,
+    plan_version, queue_item_id, created_at, updated_at)
+  VALUES ('${attempt.goalInstanceId}', '${attempt.cardId}', 1, 1, 1, '${attemptIds.item}', 0, 0);
   INSERT INTO queued_messages (id, session_id, seq, text, state, delivered_via, created_at, updated_at)
   VALUES ('q', 's', 1, 'next_turn', 'delivered', 'next_turn', 0, 0);
   INSERT INTO project_terms (project_id, term, meaning, source, reference, saved_at)
@@ -155,7 +279,14 @@ const seed = `
     ('user-taking', 's', 'expected-result-O2-verify', 'completed', 'run', '', 0, 0);
   INSERT INTO work_tasks (id, project_id, parent_run_id, parent_tool_call_id, agent_id, agent_name,
     status, title, request, created_at, updated_at)
-  VALUES ('task', 'p', 'kanban:g', '', 'board-taken', 'outcome-O2-verify', 'completed', '', '', 0, 0);
+  VALUES ('task', 'p', '${verifierRun}', '${verifierRun}', 'board-taken', 'outcome-O2-verify',
+    'completed', '', '', 0, 0);
+  INSERT INTO agent_invocations (id, task_id, parent_run_id, parent_tool_call_id, kind, status,
+    message, idempotency_key, created_at)
+  VALUES ('i', 'task', '${verifierRun}', '${verifierRun}', 'start', 'completed', '',
+    '${verifierRun}:${verifierRun}', 0);
+  INSERT INTO orchestrator_notifications (id, session_id, sender, delivery, payload, state, created_at)
+  VALUES ('n', 's', 'task', 'wake', '${json({ parentRunId: verifierRun })}', 'waiting', 'old');
   INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at)
   VALUES ('s', 'cut', 'r', 'save_project_terms', '${savedBefore}', 0),
     ('s', 'other', 'r', 'run_command', '{"terms": []}', 0);
@@ -163,7 +294,8 @@ const seed = `
   INSERT INTO chat_thread_messages VALUES
     ('s', 0, '${json(callTo("save_project_terms", savedBefore))}'),
     ('s', 1, '${json(sentBefore).replaceAll("'", "''")}'),
-    ('s', 2, '${json(quoting("save_project_terms")).replaceAll("'", "''")}');
+    ('s', 2, '${json(quoting("save_project_terms")).replaceAll("'", "''")}'),
+    ('s', 3, '${json(calling("before"))}');
   INSERT INTO chat_metadata VALUES ('${modelHandoffNamespace}', 's', '${json({
     type: "handoff",
     target: "t",
@@ -196,17 +328,17 @@ describe("what 0.11.4 stored", () => {
         const storage = Context.get(context, OwnerWorkflowStorage);
         yield* Effect.gen(function* () {
           const [revision] = yield* sqlAll(
-            `SELECT author_json, goal_json, plan_json -> '$.steps[0]' AS step
+            `SELECT author_json, goal_json, plan_json -> '$.cards[0]' AS card
              FROM workflow_state_revisions`,
           );
-          expect(revision?.author_json).toBe(json({ type: "Run", runId: "r" }));
+          expect(revision?.author_json).toBe(json({ type: "Run", runId: "board-merge:g" }));
           expect(
             yield* Schema.decodeUnknownEffect(Schema.fromJsonString(GoalArtifact))(
               revision?.goal_json,
             ),
           ).toMatchObject({ ...goal, expectedResults: [{ id: "O1", text: "one" }] });
           expect(
-            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanStep))(revision?.step),
+            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Card))(revision?.card),
           ).toMatchObject({
             ...step,
             expectedResults: ["O1"],
@@ -271,15 +403,50 @@ describe("what 0.11.4 stored", () => {
           expect(
             yield* sqlAll("SELECT execution_id, reason FROM developer_decision_closures"),
           ).toEqual([{ execution_id: "unreadable", reason: "planner_cancelled" }]);
-          expect(yield* sqlAll("SELECT merge_json FROM kanban_goal_schedules")).toEqual([
+          expect(yield* sqlAll("SELECT merge_json FROM goal_schedules")).toEqual([
             { merge_json: json({ type: "AwaitingDecision", requestId }) },
           ]);
 
-          expect(yield* sqlAll("SELECT planner_situation FROM kanban_goals")).toEqual([
+          // An attempt at work goes on: the board finds it, and the queue's answer reaches it.
+          const executionId = yield* CardAttemptExecution.executionId(attempt);
+          expect(
+            yield* storage.admit({
+              workflowName: CardAttemptExecution._tag,
+              executionId,
+              payload: attempt,
+            }),
+          ).toMatchObject({ executionId, status: "suspended" });
+          const queueItemId = yield* Activity.idempotencyKey(
+            `${cardQueueName}/${attempt.goalInstanceId}:${attempt.cardId}:1`,
+          ).pipe(
+            Effect.provideService(
+              WorkflowEngine.WorkflowInstance,
+              WorkflowEngine.WorkflowInstance.initial(CardAttemptExecution, executionId),
+            ),
+          );
+          const [item] = yield* sqlAll(
+            "SELECT id, queue_name, element_json ->> '$.token' AS token FROM persisted_queue_items",
+          );
+          expect(item).toMatchObject({ id: queueItemId, queue_name: cardQueueName });
+          expect(
+            yield* Schema.decodeUnknownEffect(DurableDeferred.TokenParsed.FromString)(item?.token),
+          ).toMatchObject({
+            workflowName: CardAttemptExecution._tag,
+            executionId,
+            deferredName: `${cardQueueName}/${queueItemId}`,
+          });
+
+          expect(yield* sqlAll("SELECT planner_situation FROM goal_boards")).toEqual([
             { planner_situation: "expected_results_open|expected_result:O1" },
           ]);
-          expect(yield* sqlAll("SELECT result_json FROM kanban_card_attempts")).toEqual([
-            { result_json: json({ type: "Stopped", cardStatus: "developer_decision" }) },
+          expect(
+            yield* sqlAll("SELECT result_json, queue_item_id FROM card_attempts ORDER BY card_id"),
+          ).toEqual([
+            { result_json: null, queue_item_id: queueItemId },
+            {
+              result_json: json({ type: "Stopped", cardStatus: "developer_decision" }),
+              queue_item_id: null,
+            },
           ]);
           expect(yield* sqlAll("SELECT text, delivered_via FROM queued_messages")).toEqual([
             { text: "next_turn", delivered_via: "next_run" },
@@ -313,10 +480,31 @@ describe("what 0.11.4 stored", () => {
           expect(yield* sqlAll("SELECT agent_name FROM work_tasks")).toEqual([
             { agent_name: "expected-result-O2-verify-board-taken" },
           ]);
+          const run = boardRunId("g", "expected-result", "O2", "verify", "x");
+          expect(
+            yield* sqlAll(
+              `SELECT DISTINCT agent.parent_run_id AS agent, task.parent_run_id AS task,
+                 task.parent_tool_call_id AS call, invocation.idempotency_key AS invocation,
+                 notification.payload AS notification, approval.payload_json AS approval
+               FROM work_tasks task JOIN subagents agent ON agent.id = task.agent_id
+               JOIN agent_invocations invocation ON invocation.parent_run_id = task.parent_run_id
+               JOIN app_notifications notification
+               JOIN owner_workflow_executions approval ON approval.execution_id = 'approval'`,
+            ),
+          ).toEqual([
+            {
+              agent: boardRunId("g"),
+              task: run,
+              call: run,
+              invocation: `${run}:${run}`,
+              notification: json({ parentRunId: run }),
+              approval: json({ runId: boardRunId("g", "S1", 1) }),
+            },
+          ]);
           expect(
             yield* sqlAll("SELECT name, arguments FROM run_tool_calls ORDER BY tool_call_id"),
           ).toEqual([
-            { name: "save_vocabulary", arguments: savedAfter },
+            { name: "edit_vocabulary", arguments: savedAfter },
             { name: "run_command", arguments: '{"terms": []}' },
           ]);
 
@@ -327,9 +515,10 @@ describe("what 0.11.4 stored", () => {
             appNote: { type: "BoardAttention" },
           };
           expect(yield* sqlAll("SELECT message FROM chat_thread_messages ORDER BY rowid")).toEqual([
-            { message: json(callTo("save_vocabulary", savedAfter)) },
+            { message: json(callTo("edit_vocabulary", savedAfter)) },
             { message: json(message) },
-            { message: json(quoting("save_vocabulary")) },
+            { message: json(quoting("edit_vocabulary")) },
+            { message: json(calling("after")) },
           ]);
           expect(yield* sqlAll("SELECT value ->> '$.anchor' AS anchor FROM chat_metadata")).toEqual(
             [{ anchor: fingerprint(message) }],

@@ -115,8 +115,8 @@ export const sourceLabels = {
   ),
   card_failure: i18n._(
     msg({
-      message: "칸반 카드 실패",
-      comment: "Kind of improvement item: a kanban card failed or was replanned",
+      message: "카드 실패",
+      comment: "Kind of improvement item: a card failed or was replanned",
     }),
   ),
 } satisfies Record<ImprovementItem["source"], string>;

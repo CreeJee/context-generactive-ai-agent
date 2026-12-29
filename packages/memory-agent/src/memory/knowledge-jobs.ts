@@ -1055,28 +1055,28 @@ const make = Effect.gen(function* () {
           yield* wiki.openWikiProposal(projectId, proposalId);
           yield* Effect.forEach(
             proposed.domainPages,
-            (page) => wiki.overlay.putDomainPage(projectId, proposalId, page),
+            (page) => wiki.overlay.saveDomainPage(projectId, proposalId, page),
             writeInOrder,
           );
           yield* Effect.forEach(
             proposed.domainRules,
-            (rule) => wiki.overlay.putDomainRule(projectId, proposalId, rule),
+            (rule) => wiki.overlay.saveDomainRule(projectId, proposalId, rule),
             writeInOrder,
           );
           yield* Effect.forEach(
             proposed.knowledgeArticles,
-            (article) => wiki.overlay.putKnowledgeArticle(projectId, proposalId, article),
+            (article) => wiki.overlay.saveKnowledgeArticle(projectId, proposalId, article),
             writeInOrder,
           );
           yield* Effect.forEach(
             proposed.adrs,
-            (adr) => wiki.overlay.putAdr(projectId, proposalId, adr),
+            (adr) => wiki.overlay.saveAdr(projectId, proposalId, adr),
             writeInOrder,
           );
           const vocabularyWrites = yield* Effect.forEach(
             proposed.vocabularyEntries,
             (vocabularyEntry) =>
-              wiki.overlay.putVocabularyEntry(projectId, proposalId, vocabularyEntry).pipe(
+              wiki.overlay.saveVocabularyEntry(projectId, proposalId, vocabularyEntry).pipe(
                 Effect.as(true),
                 Effect.catchTag("EnglishNameTaken", () => Effect.succeed(false)),
               ),

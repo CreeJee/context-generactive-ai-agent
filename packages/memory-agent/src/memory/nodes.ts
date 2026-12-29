@@ -45,7 +45,7 @@ export const NodeDetail = Schema.Struct({
   ),
   // Older assistant nodes keep the name of the agent that wrote them.
   externalAgent: Schema.optional(Schema.String),
-  /** assistant: written by a kanban board child (card agent, verifier, or conflict resolver). */
+  /** assistant: written by a Goal board child (card agent, verifier, or conflict resolver). */
   boardRun: Schema.optional(Schema.Boolean),
   /**
    * Migrated from another coding agent's local transcript ('claude-code', 'codex'), not said here.

@@ -175,7 +175,7 @@ describe("compact", () => {
               {
                 id: "partial",
                 type: "function",
-                function: { name: "update_plan", arguments: '{"detail":"진행 중' },
+                function: { name: "write_plan", arguments: '{"detail":"진행 중' },
               },
               validCall,
             ],
@@ -214,7 +214,7 @@ describe("compact", () => {
             {
               id: "board",
               type: "function",
-              function: { name: "read_kanban_board", arguments: "" },
+              function: { name: "read_goal_board", arguments: "" },
             },
           ],
         },

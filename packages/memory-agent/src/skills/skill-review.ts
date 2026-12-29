@@ -51,7 +51,7 @@ import { projectSkillsDirectory } from "./skills.ts";
 /** Standing instructions for the reviewer. It sees the skill's files and the other skills. */
 const skillReviewInstructions = `You review a skill found in a software project's folder, and decide whether every conversation of the project should get it.
 
-A skill is a SKILL.md, whose description tells agents when to use it, often with a script they run. It was found in the project's .agents/skills folder, uncommitted: written by the user or another coding agent, or a changed copy of a promoted skill. The app has no record of it being run; judge it by its files. A promoted skill is listed to every conversation and kanban card of the project, and the app copies it into the project's .agents/skills folder, where other coding agents find it.
+A skill is a SKILL.md, whose description tells agents when to use it, often with a script they run. It was found in the project's .agents/skills folder, uncommitted: written by the user or another coding agent, or a changed copy of a promoted skill. The app has no record of it being run; judge it by its files. A promoted skill is listed to every conversation and card of the project, and the app copies it into the project's .agents/skills folder, where other coding agents find it.
 
 Decide:
 - "promote": a reusable job the project will need again, not tied to one task; its description says plainly when to use it and what it gives back; no listed skill already does the same job, unless it is the better version of a promoted skill of the same name.

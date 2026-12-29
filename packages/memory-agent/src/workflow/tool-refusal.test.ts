@@ -89,7 +89,7 @@ describe("refuseWorkflowToolCall", () => {
 
   it.effect("lets reads through without reading the phase", () =>
     Effect.gen(function* () {
-      for (const name of ["read_file", "search_files", "find_memory", "edit_goal", "update_plan"]) {
+      for (const name of ["read_file", "search_files", "find_memory", "edit_goal", "write_plan"]) {
         expect(yield* refuseInPhase("planning", { name })).toEqual({
           refusal: Option.none(),
           reads: 0,

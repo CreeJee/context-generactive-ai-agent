@@ -3,7 +3,7 @@ import { SqlClient, type SqlError } from "effect/sql";
 
 /**
  * Evidence from real use that a project could work better: what the user had to correct, tool
- * calls that kept failing there, and kanban cards that failed or were replanned.
+ * calls that kept failing there, and cards that failed or were replanned.
  */
 export const Signal = Schema.TaggedUnion({
   correction: {
@@ -141,11 +141,11 @@ export const collectSignals = Effect.fn("Improve.collectSignals")(function* (
       rows(CardRow)(sql`SELECT s.project_id, c.goal_instance_id, c.card_id, c.failure_streak,
           c.replans, c.reason,
           strftime('%Y-%m-%dT%H:%M:%fZ', MAX(a.updated_at) / 1000.0, 'unixepoch') AS latest_at
-        FROM kanban_cards c
-        JOIN kanban_goals k ON k.goal_instance_id = c.goal_instance_id
+        FROM board_cards c
+        JOIN goal_boards k ON k.goal_instance_id = c.goal_instance_id
         JOIN workflow_goal_instances g ON g.goal_instance_id = c.goal_instance_id
         JOIN sessions s ON s.id = g.session_id
-        JOIN kanban_card_attempts a
+        JOIN card_attempts a
           ON a.goal_instance_id = c.goal_instance_id AND a.card_id = c.card_id
         WHERE (c.failure_streak > 0 OR c.replans > 0) AND s.project_id IN ${sql.in(projectIds)}
         GROUP BY c.goal_instance_id, c.card_id

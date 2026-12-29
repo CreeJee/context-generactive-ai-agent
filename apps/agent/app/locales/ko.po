@@ -153,6 +153,15 @@ msgid "Discord에 연결할 수 없습니다"
 msgstr "Discord에 연결할 수 없습니다"
 
 #: app/entry/report/report-bundle-model.ts
+msgid "Goal 보드"
+msgstr "Goal 보드"
+
+#. Panel title with the number of Goal boards
+#: app/entry/report/report-bundle.tsx
+msgid "Goal 보드 ({count})"
+msgstr "Goal 보드 ({count})"
+
+#: app/entry/report/report-bundle-model.ts
 msgid "MCP 서버"
 msgstr "MCP 서버"
 
@@ -261,8 +270,8 @@ msgid "다시 진단 받기 (편집 내용 삭제)"
 msgstr "다시 진단 받기 (편집 내용 삭제)"
 
 #: app/routes/_index.tsx
-msgid "대화, Goal 칸반 보드, 설정 UI는 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다."
-msgstr "대화, Goal 칸반 보드, 설정 UI는 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다."
+msgid "대화, Goal 보드, 설정 화면은 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다."
+msgstr "대화, Goal 보드, 설정 화면은 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다."
 
 #: app/entry/report/report-delivery-model.ts
 msgid "로컬 서버 요청이 실패했습니다"
@@ -615,19 +624,10 @@ msgstr "최근 결함"
 msgid "최종 제보 문안: 전송·복사·저장 전에 민감정보를 확인하고 편집해 주십시오."
 msgstr "최종 제보 문안: 전송·복사·저장 전에 민감정보를 확인하고 편집해 주십시오."
 
-#. Label before how many kanban cards run at once
+#. Label before how many cards run at once
 #: app/entry/report/report-bundle.tsx
-msgid "칸반 동시 실행"
-msgstr "칸반 동시 실행"
-
-#: app/entry/report/report-bundle-model.ts
-msgid "칸반 보드"
-msgstr "칸반 보드"
-
-#. Panel title with the number of kanban boards
-#: app/entry/report/report-bundle.tsx
-msgid "칸반 보드 ({count})"
-msgstr "칸반 보드 ({count})"
+msgid "카드 동시 실행"
+msgstr "카드 동시 실행"
 
 #. A run error without a code
 #: app/entry/report/report-draft-model.ts

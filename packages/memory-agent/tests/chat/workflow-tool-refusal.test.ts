@@ -48,7 +48,7 @@ const startRunningBoard = (sessionId: string) =>
   current(
     Effect.flatMap(Workflows, (workflows) =>
       Effect.gen(function* () {
-        yield* workflows.updateGoal(sessionId, {
+        yield* workflows.writeGoal(sessionId, {
           statement: "Ship the change through a card",
           expectedResults: [{ id: "O1", text: "Card completed" }],
           constraints: [],
@@ -57,12 +57,12 @@ const startRunningBoard = (sessionId: string) =>
           openQuestions: [],
           status: "active",
         });
-        yield* workflows.updatePlan(sessionId, {
+        yield* workflows.writePlan(sessionId, {
           summary: "One card",
           status: "ready",
           risks: [],
           openQuestions: [],
-          steps: [
+          cards: [
             {
               id: "p1",
               title: "Write memo",

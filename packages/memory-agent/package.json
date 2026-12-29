@@ -2,7 +2,7 @@
   "name": "memory-agent",
   "version": "0.0.0",
   "private": true,
-  "description": "The engine: agents and their runs, Goals and kanban boards, project memory and the wiki.",
+  "description": "The engine: agents and their runs, Goals and their boards, project memory and the wiki.",
   "bin": {
     "context-agent-acp": "./bin/context-agent-acp.ts",
     "context-agent-cli": "./bin/context-agent-cli.ts"

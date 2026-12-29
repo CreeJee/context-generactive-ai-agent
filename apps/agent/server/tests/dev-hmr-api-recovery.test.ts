@@ -66,7 +66,7 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
             );
             for (const session of [context.session, second])
               yield* Effect.provideContext(
-                workflows.updateGoal(session.id, {
+                workflows.writeGoal(session.id, {
                   statement: `Keep ${session.id} isolated`,
                   expectedResults: [{ id: "O1", text: "No duplicate run" }],
                   constraints: [],

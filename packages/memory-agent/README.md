@@ -1,6 +1,6 @@
 # memory-agent
 
-엔진의 로직이다. 대화와 run, Goal과 칸반 보드, 프로젝트 기억과 위키가 여기에 있다. Node에서만 돌고, `apps/agent`가 HTTP API와 실행 파일로 내놓는다. 브라우저 코드는 `memory-agent/app-api`(API 계약)만 가져다 쓴다.
+엔진의 로직이다. 대화와 run, Goal과 그 보드, 프로젝트 기억과 위키가 여기에 있다. Node에서만 돌고, `apps/agent`가 HTTP API와 실행 파일로 내놓는다. 브라우저 코드는 `memory-agent/app-api`(API 계약)만 가져다 쓴다.
 
 폴더의 규칙은 `src/<폴더>/README.md`에, 구현 하나에만 걸리는 이유는 그 코드의 주석에 있다. README가 없는 폴더는 주석이 전부다. 여러 모듈이 함께 지키는 결정은 [결정 기록](../../docs/decisions.md)에, 말의 뜻은 [어휘](../../docs/vocabulary.md)에 있다.
 

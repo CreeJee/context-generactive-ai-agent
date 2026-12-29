@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
-import { KanbanBoardActions } from "../../src/kanban/board-actions.ts";
-import { GoalOrder } from "../../src/kanban/goal-order.ts";
+import { BoardActions } from "../../src/goal-board/board-actions.ts";
+import { GoalOrder } from "../../src/goal-board/goal-order.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { Boards } from "../../src/workflow/board.ts";
 import { BoardIntent } from "../../src/workflow/board-edit.ts";
@@ -19,7 +19,7 @@ const goal = {
   status: "active" as const,
 };
 
-const step = (id: string) => ({
+const card = (id: string) => ({
   id,
   title: `Card ${id}`,
   description: id,
@@ -31,7 +31,7 @@ const step = (id: string) => ({
 
 const plan = (ids: readonly string[]) => ({
   summary: "Board",
-  steps: ids.map(step),
+  cards: ids.map(card),
   risks: [],
   openQuestions: [],
   status: "ready" as const,
@@ -47,14 +47,14 @@ testAgent()("priority tree of a project's Goals", (it) => {
       const boards = yield* Boards;
       const order = yield* GoalOrder;
       const sessions = yield* Sessions;
-      const actions = yield* KanbanBoardActions;
+      const actions = yield* BoardActions;
       const first = yield* freshSession;
       const second = yield* freshSession;
       const projectId = (yield* sessions.get(first)).projectId;
-      yield* workflows.updateGoal(first, goal);
-      yield* workflows.updatePlan(first, plan(["a", "b"]), plannerRun);
-      yield* workflows.updateGoal(second, goal);
-      yield* workflows.updatePlan(second, plan(["x"]), plannerRun);
+      yield* workflows.writeGoal(first, goal);
+      yield* workflows.writePlan(first, plan(["a", "b"]), plannerRun);
+      yield* workflows.writeGoal(second, goal);
+      yield* workflows.writePlan(second, plan(["x"]), plannerRun);
       const ranks = Effect.map(boards.list(projectId), (rows) =>
         Object.fromEntries(rows.map((row) => [row.sessionId, row.rank])),
       );
@@ -73,7 +73,7 @@ testAgent()("priority tree of a project's Goals", (it) => {
       const refused = yield* actions
         .applyIntent(first, BoardIntent.cases.Reorder.make({ cardId: "a", at: "x" }), user)
         .pipe(Effect.flip);
-      expect(refused).toMatchObject({ _tag: "KanbanActionRefused", reason: "card_missing" });
+      expect(refused).toMatchObject({ _tag: "BoardActionRefused", reason: "card_missing" });
     }),
   );
 });

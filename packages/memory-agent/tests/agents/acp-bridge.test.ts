@@ -35,13 +35,13 @@ import {
   DecisionKind,
   DecisionOccasion,
   DeveloperDecisions,
-} from "../../src/kanban/developer-decision.ts";
+} from "../../src/goal-board/developer-decision.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
-import { CardAgent } from "../../src/kanban/card-agent.ts";
-import { card, git, goalInput } from "../../src/testing/kanban.ts";
+import { CardAgent } from "../../src/goal-board/card-agent.ts";
+import { card, git, goalInput } from "../../src/testing/goal-board.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { appFetch } from "./app-fetch.ts";
-import { current, freshProject, goalWithCards, idleKanbanBoard, sdk, until } from "./agent-env.ts";
+import { current, freshProject, goalWithCards, idleBoard, sdk, until } from "./agent-env.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { isTruthy } from "../../src/truthy.ts";
 
@@ -288,10 +288,10 @@ const runningGoal = (sessionId: string) =>
     Effect.gen(function* () {
       const workflows = yield* Workflows;
       yield* workflows.move(sessionId, "goal");
-      yield* workflows.updateGoal(sessionId, goalInput);
-      yield* workflows.updatePlan(sessionId, {
+      yield* workflows.writeGoal(sessionId, goalInput);
+      yield* workflows.writePlan(sessionId, {
         summary: "Cards",
-        steps: [card("a")],
+        cards: [card("a")],
         risks: [],
         openQuestions: [],
         status: "ready",
@@ -300,7 +300,7 @@ const runningGoal = (sessionId: string) =>
     }),
   );
 
-const saveGoal = `call update_goal ${JSON.stringify({
+const saveGoal = `call write_goal ${JSON.stringify({
   statement: "Ship the login page",
   expectedResults: [{ id: "o1", text: "The login page is live" }],
   constraints: [],
@@ -318,9 +318,9 @@ const planCard = (id: string, title: string) => ({
   ruleRefs: [],
   expectedResults: ["o1"],
 });
-const savePlan = `call update_plan ${JSON.stringify({
+const savePlan = `call write_plan ${JSON.stringify({
   summary: "Two cards",
-  steps: [planCard("c1", "Build the form"), planCard("c2", "Wire the session")],
+  cards: [planCard("c1", "Build the form"), planCard("c2", "Wire the session")],
   risks: [],
   openQuestions: [],
   status: "draft",
@@ -1855,7 +1855,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const cardIds = Workflows.pipe(
         Effect.flatMap((workflows) => workflows.get(sessionId)),
         current,
-        Effect.map((state) => (state.plan?.steps ?? []).map((step) => [step.id, step.title])),
+        Effect.map((state) => (state.plan?.cards ?? []).map((card) => [card.id, card.title])),
       );
 
       expect(yield* reply("/board")).toContain("`/board hold <카드>`");
@@ -1875,7 +1875,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect((yield* cardIds).map(([id]) => id)).toEqual([added, "c1", "c2"]);
 
       // Refusals say why in plain words; nothing changes.
-      expect(yield* reply("/board requeue c2")).toContain("칸반으로 실행 중일 때만");
+      expect(yield* reply("/board requeue c2")).toContain("보드가 실행 중일 때만");
       expect(yield* reply("/board cancel #9")).toContain("`#9` 카드가 보드에 없습니다");
       expect(yield* reply("/board frobnicate")).toContain(
         "`/board frobnicate`라는 명령은 없습니다",
@@ -1916,7 +1916,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         Workflows.pipe(
           Effect.flatMap((workflows) => workflows.get(id)),
           current,
-          Effect.map((state) => state.plan?.steps ?? []),
+          Effect.map((state) => state.plan?.cards ?? []),
         );
 
       // The title on the first line, the description below; criteria one a line; what it waits for.
@@ -2089,10 +2089,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       );
 
       // Without a running board, the commands that need one say so.
-      expect(yield* reply("/board restart")).toContain("칸반으로 실행 중일 때만");
-      expect(yield* reply("/board retarget")).toContain("칸반으로 실행 중일 때만");
+      expect(yield* reply("/board restart")).toContain("보드가 실행 중일 때만");
+      expect(yield* reply("/board retarget")).toContain("보드가 실행 중일 때만");
       expect(yield* reply("/board start")).toContain("승인한 Plan이 실행 중일 때만");
-      expect(yield* reply(`/board wait ${other}`)).toContain("칸반으로 실행 중일 때만");
+      expect(yield* reply(`/board wait ${other}`)).toContain("보드가 실행 중일 때만");
       expect(yield* reply("/board reverify")).toContain("판정 없이 끝난 검증을 다시 합니다.");
 
       // The requests are the page's: one answer, for the facts the user saw, and each command.
@@ -2109,7 +2109,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       });
       expect(
         yield* Effect.forEach(
-          posted.filter(({ path }) => path === `/api/sessions/${sessionId}/kanban`),
+          posted.filter(({ path }) => path === `/api/sessions/${sessionId}/running-board`),
           ({ body }) => decodeJson(body),
           { concurrency: 1 },
         ),
@@ -2121,8 +2121,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       ]);
 
       // On a running board: a held card, another Goal to wait for, a target it cannot move.
-      yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
-      yield* idleKanbanBoard({ goalInstanceId: otherGoal, projectRoot: project.root });
+      yield* idleBoard({ goalInstanceId, projectRoot: project.root });
+      yield* idleBoard({ goalInstanceId: otherGoal, projectRoot: project.root });
       expect(yield* reply("/board hold b")).toContain("#2 「Card b」 카드를 보류했습니다.");
       expect(yield* reply(`/board wait ${other}`)).toContain(
         `이 Goal은 이제 \`${other}\` 대화의 Goal이 merge된 뒤에 카드를 시작합니다.`,
@@ -2403,17 +2403,17 @@ testAgent({ testProvider: { delayedResponseGate: workingResponse.waitFor } })(
           const { project } = yield* TestEnv;
           const workflows = yield* current(Workflows);
           yield* workflows.move(sessionId, "goal");
-          yield* workflows.updateGoal(sessionId, goalInput);
-          const step = { ...card("c1"), description: "slow work" };
-          yield* workflows.updatePlan(sessionId, {
+          yield* workflows.writeGoal(sessionId, goalInput);
+          const slowCard = { ...card("c1"), description: "slow work" };
+          yield* workflows.writePlan(sessionId, {
             summary: "Cards",
-            steps: [step],
+            cards: [slowCard],
             risks: [],
             openQuestions: [],
             status: "ready",
           });
           const goalInstanceId = (yield* workflows.goalInstanceId(sessionId))!;
-          yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
+          yield* idleBoard({ goalInstanceId, projectRoot: project.root });
           // The card's response waits, so its agent stays at work until the test lets it go.
           yield* CardAgent.pipe(
             current,
@@ -2422,7 +2422,7 @@ testAgent({ testProvider: { delayedResponseGate: workingResponse.waitFor } })(
                 sessionId,
                 projectId: project.id,
                 goalInstanceId,
-                card: { ...step, status: "ready", evidence: [] },
+                card: { ...slowCard, status: "ready", evidence: [] },
                 attemptNo: 1,
                 worktree: { toolRoot: project.root, deniedRoots: [] },
 

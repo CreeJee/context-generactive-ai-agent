@@ -5,7 +5,7 @@ import { RunStore } from "../../src/loop/store.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { messageText } from "../../src/agent/compaction.ts";
 import { AppNotifications } from "../../src/sessions/app-notifications.ts";
-import { boardRunId } from "../../src/kanban/board-run.ts";
+import { boardRunId } from "../../src/goal-board/board-run.ts";
 import { Subagents } from "../../src/subagents/subagents.ts";
 import type { ScriptedInvocation, ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { AttemptFailureReason, type TaskStatus } from "../../src/work-trace/contracts.ts";
@@ -356,14 +356,14 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
     }),
   );
 
-  it.effect("a task the conversation started wakes it while its kanban board runs", () =>
+  it.effect("a task the conversation started wakes it while its Goal board runs", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const { sessionId, responses } = yield* parentSession;
       const children = yield* current(Subagents);
       const workflows = yield* current(Workflows);
       yield* workflows.move(sessionId, "goal");
-      yield* workflows.updateGoal(sessionId, {
+      yield* workflows.writeGoal(sessionId, {
         statement: "Keep the board running",
         expectedResults: [{ id: "O1", text: "The board runs" }],
         constraints: [],
@@ -373,16 +373,16 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         status: "active",
       });
       // A board runs an approved Plan; while the Goal is still planned, tool refusal blocks subagents.
-      yield* workflows.updatePlan(sessionId, {
+      yield* workflows.writePlan(sessionId, {
         summary: "Run the board",
-        steps: [],
+        cards: [],
         risks: [],
         openQuestions: [],
         status: "ready",
       });
       expect((yield* workflows.move(sessionId, "run")).phase).toBe("running");
       yield* sqlRun(
-        `INSERT INTO kanban_goals (goal_instance_id, project_root, mode, goal_version, status,
+        `INSERT INTO goal_boards (goal_instance_id, project_root, mode, goal_version, status,
            created_at, updated_at)
          VALUES (?, ?, 'sequential', 1, 'active', 1, 1)`,
         String(yield* workflows.goalInstanceId(sessionId)),

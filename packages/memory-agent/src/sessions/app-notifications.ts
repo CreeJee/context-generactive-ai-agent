@@ -11,7 +11,7 @@ import {
 } from "effect";
 import { SqlClient, SqlSchema, type Statement } from "effect/sql";
 import { NotificationDelivery } from "../agent/notification-delivery.ts";
-import { BoardCall } from "../kanban/attention.ts";
+import { BoardCall } from "../goal-board/attention.ts";
 import { BackgroundTaskEnd } from "../tools/background-end.ts";
 import { TaskStatusChange } from "../work-trace/task-status.ts";
 
@@ -93,7 +93,7 @@ export const taskStatusWrites = (sql: SqlClient.SqlClient) => ({
 });
 
 /**
- * The writes the kanban board makes for its calls, with its own connection, so a Goal's planner
+ * The writes the Goal board makes for its calls, with its own connection, so a Goal's planner
  * state and its call are stored in one transaction. They fail as the connection fails.
  */
 export const boardCallWrites = (sql: SqlClient.SqlClient) => {

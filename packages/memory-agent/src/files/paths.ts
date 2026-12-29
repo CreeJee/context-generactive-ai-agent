@@ -16,7 +16,7 @@ const { basename, dirname, isAbsolute, join, relative, resolve, sep } = path;
  * - `git_internal`: inside `.git` (R04: direct changes are excluded)
  * - `inside_project`: an outside tool was pointed at the project; use the project tools
  * - `outside_project`: a project tool was pointed outside the project; use the outside tools
- * - `outside_tool_root`: a scoped run (a kanban card) reached a root it must not touch
+ * - `outside_tool_root`: a scoped run (a card) reached a root it must not touch
  * - `symlink` / `hard_link`: a link could redirect the operation past these checks
  * - `not_found` / `not_file` / `not_directory`: the filesystem does not match the request
  */
@@ -475,14 +475,14 @@ function resolveOutsidePathBody(
 }
 
 /**
- * Roots a run's outside tools must not reach besides the project and storage roots. A kanban card's
+ * Roots a run's outside tools must not reach besides the project and storage roots. A card's
  * tools run with the card worktree as their project root and scope off the user's checkout and
  * every other card worktree. It only adds refusals; the outside rules above still apply first.
  */
 export interface ToolScope {
   readonly deniedRoots: ReadonlyArray<string>;
   /**
-   * The user's project folder when the run's root is a worktree copy of it (a kanban card). An
+   * The user's project folder when the run's root is a worktree copy of it (a card). An
    * absolute path below it means the same place below the run's root (`path-policy.ts`).
    */
   readonly userRoot?: string | undefined;

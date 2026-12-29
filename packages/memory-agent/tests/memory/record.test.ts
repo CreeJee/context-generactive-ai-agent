@@ -449,14 +449,14 @@ testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => 
       const sql = yield* SqlClient.SqlClient;
       yield* scriptedRun({
         responses: [{ text: "intermediate card reasoning" }],
-        runId: "kanban:goal-1:card-1:1",
+        runId: "board:goal-1:card-1:1",
         conversation: [{ role: "user", content: user.text }],
         tools: [],
         hooks: [
           yield* (yield* Recorder).hookFor({
             projectId: project.id,
             sessionId: session.id,
-            runId: "kanban:goal-1:card-1:1",
+            runId: "board:goal-1:card-1:1",
             replyTo: Effect.succeedSome(user.id),
             boardRun: true,
           }),
@@ -509,7 +509,7 @@ testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => 
 
       yield* sql`INSERT INTO subagents
         (id, session_id, status, parent_run_id, last_task, created_at, updated_at)
-        VALUES ('verifier', ${session.id}, 'running', 'kanban:goal-1:card-1:verify:x', 'task', 1, 1)`;
+        VALUES ('verifier', ${session.id}, 'running', 'board:goal-1:card-1:verify:x', 'task', 1, 1)`;
       yield* skillSearch.prepare(project, session.id);
       yield* skillSearch.find(project, session.id, "test", 5);
       expect(MutableRef.get(embedCalls)).toBe(0);

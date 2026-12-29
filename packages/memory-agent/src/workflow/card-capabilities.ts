@@ -1,7 +1,7 @@
 import { HashSet } from "effect";
 
 /**
- * What a kanban card's agent and its verifiers can do. The card agent and the verifiers get the
+ * What a card's agent and its verifiers can do. The card agent and the verifiers get the
  * same tools, filtered by these names, and the planner reads the same abilities as text, so a Plan
  * only holds cards their agents can carry out and checks their verifiers can run. Both also get the
  * read-only tools of the project's MCP servers, and a verifier gets record_card_verdict on top.
@@ -19,7 +19,7 @@ export const cardToolNames = HashSet.fromIterable([
   "write_outside_file",
   "delete_outside_file",
   "run_command",
-  "save_project_commands",
+  "edit_project_commands",
   "find_skill",
   "read_skill",
   "read_evidence",
@@ -31,8 +31,8 @@ export const cardCapabilities = [
   "What card agents and verifiers can do; write only cards they can carry out and checks they can run:",
   "- A card agent works in a folder of its own. It reads, writes, edits and deletes files there and reads files elsewhere on the computer; writing outside its folder asks first.",
   "- It runs host commands with the user's own rights; nothing confines them. A script that only looks, such as read-only git, runs at once with run_command. Any other command, such as tests, builds or package installs, asks for approval as the permission mode says with run_command. Its commands may not change git state or name paths outside its folder.",
-  "- It starts with the project's command list (how the project runs its tests, build and checks) when the project has one, and adds to it with save_project_commands. A verifier gets the same tools, reads the same list and runs its lines the same way.",
-  "- It and a verifier start with the project vocabulary (what words mean in this project) when the project has one. Neither can change it: write a card's text with its words, and save a word the cards need with save_vocabulary, once the user confirmed it, before the Plan.",
+  "- It starts with the project's command list (how the project runs its tests, build and checks) when the project has one, and adds to it with edit_project_commands. A verifier gets the same tools, reads the same list and runs its lines the same way.",
+  "- It and a verifier start with the project vocabulary (what words mean in this project) when the project has one. Neither can change it: write a card's text with its words, and save a word the cards need with edit_vocabulary, once the user confirmed it, before the Plan.",
   "- It finds the project's skills with find_skill and reads them with read_skill, so a card can follow a skill the project already keeps; the catalog is read from the folder the card works in.",
   "- Of the project's MCP servers it calls only the read-only tools. It cannot change an outside service (publish, deploy, post, open pull requests, write through MCP), change git state, or ask the user.",
   "- A verifier has the card agent's tools, runs checks from the project's command list, finds and reads the same skills, and calls the same read-only MCP tools. It does not fix the work it judges: when it changes the work's files, its verdict does not pass.",

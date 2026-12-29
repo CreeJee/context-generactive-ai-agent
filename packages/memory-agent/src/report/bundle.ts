@@ -14,7 +14,7 @@ import { Hex } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { GlobalConfig } from "../config/global-config.ts";
 import { Importer } from "../imports/importer.ts";
-import { BoardHealth } from "../kanban/board-health.ts";
+import { BoardHealth } from "../goal-board/board-health.ts";
 import { McpServers, McpServerState } from "../mcp/servers.ts";
 import type { Project } from "../projects/projects.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
@@ -174,7 +174,7 @@ const guarded = <T, E extends { readonly _tag: string }, R>(
 
 /**
  * Collects the evidence bundle of one session (decided 2026-10-18): the environment, the
- * integrations and loops, recent defects, the session's kanban boards, and the latest runs with
+ * integrations and loops, recent defects, the session's Goal boards, and the latest runs with
  * their messages, tool calls, approvals and Work Trace tasks. Every text is redacted and cut to
  * `bundleLimits`; local ids become short hashes, runs and calls are numbered in order.
  */
@@ -244,7 +244,7 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
       runtime: `node ${process.versions.node}`,
       provider: selection?.provider ?? null,
       model: selection?.model ?? null,
-      kanbanConcurrency: settings?.kanbanConcurrency ?? null,
+      cardConcurrency: settings?.cardConcurrency ?? null,
     };
   });
 
@@ -284,7 +284,7 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
         Request: Schema.String,
         Result: BoardRow,
         execute: (id) =>
-          sql`SELECT k.goal_instance_id, k.status FROM kanban_goals k
+          sql`SELECT k.goal_instance_id, k.status FROM goal_boards k
             JOIN workflow_goal_instances g ON g.goal_instance_id = k.goal_instance_id
             WHERE g.session_id = ${id} ORDER BY k.created_at`,
       })(session.id);
@@ -293,7 +293,7 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
         Result: CardRow,
         execute: (id) =>
           sql`SELECT c.goal_instance_id, c.card_id, c.failure_streak, c.replans, c.reason
-            FROM kanban_cards c JOIN kanban_goals k ON k.goal_instance_id = c.goal_instance_id
+            FROM board_cards c JOIN goal_boards k ON k.goal_instance_id = c.goal_instance_id
             JOIN workflow_goal_instances g ON g.goal_instance_id = c.goal_instance_id
             WHERE g.session_id = ${id} ORDER BY c.card_id`,
       })(session.id);

@@ -405,7 +405,7 @@ const make = Effect.gen(function* () {
    * entries by key. A word both keep, by its koreanName or its englishName, is one entry with the
    * saved meaning, which the user can correct at any time, and the forbidden synonyms of both.
    * Letter case makes no other word (SQLite folds ASCII letters only). An entry without an English
-   * name has the provenance `save_vocabulary` would give it in the wiki.
+   * name has the provenance `edit_vocabulary` would give it in the wiki.
    */
   const projectVocabulary = (projectId: string, overlay: Option.Option<Overlay>) => sql`
     WITH named AS (
@@ -664,7 +664,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const putEntry = (
+  const saveEntry = (
     projectId: string,
     goalInstanceId: string,
     kind: StoredEntryKind,
@@ -680,15 +680,15 @@ const make = Effect.gen(function* () {
         SET entry = excluded.entry, saved_at = excluded.saved_at`,
     ).pipe(Effect.asVoid);
 
-  /** Puts a domain page's title and summary in the Goal's Overlay; its rules are put one by one. */
-  const putDomainPage = Effect.fn("Wiki.overlay.putDomainPage")(function* (
+  /** Saves a domain page's title and summary in the Goal's Overlay; its rules are saved one by one. */
+  const saveDomainPage = Effect.fn("Wiki.overlay.saveDomainPage")(function* (
     projectId: string,
     goalInstanceId: string,
     page: DomainPageHeader,
   ) {
     yield* writableOverlay(projectId, goalInstanceId);
     const head: DomainPageHeader = { slug: page.slug, title: page.title, summary: page.summary };
-    yield* putEntry(
+    yield* saveEntry(
       projectId,
       goalInstanceId,
       "domain_page",
@@ -697,13 +697,13 @@ const make = Effect.gen(function* () {
     );
   }, sql.withTransaction);
 
-  const putDomainRule = Effect.fn("Wiki.overlay.putDomainRule")(function* (
+  const saveDomainRule = Effect.fn("Wiki.overlay.saveDomainRule")(function* (
     projectId: string,
     goalInstanceId: string,
     rule: DomainRule,
   ) {
     yield* writableOverlay(projectId, goalInstanceId);
-    yield* putEntry(
+    yield* saveEntry(
       projectId,
       goalInstanceId,
       "domain_rule",
@@ -712,13 +712,13 @@ const make = Effect.gen(function* () {
     );
   }, sql.withTransaction);
 
-  const putKnowledgeArticle = Effect.fn("Wiki.overlay.putKnowledgeArticle")(function* (
+  const saveKnowledgeArticle = Effect.fn("Wiki.overlay.saveKnowledgeArticle")(function* (
     projectId: string,
     goalInstanceId: string,
     article: KnowledgeArticle,
   ) {
     yield* writableOverlay(projectId, goalInstanceId);
-    yield* putEntry(
+    yield* saveEntry(
       projectId,
       goalInstanceId,
       "knowledge_article",
@@ -727,13 +727,13 @@ const make = Effect.gen(function* () {
     );
   }, sql.withTransaction);
 
-  const putAdr = Effect.fn("Wiki.overlay.putAdr")(function* (
+  const saveAdr = Effect.fn("Wiki.overlay.saveAdr")(function* (
     projectId: string,
     goalInstanceId: string,
     adr: Adr,
   ) {
     yield* writableOverlay(projectId, goalInstanceId);
-    yield* putEntry(projectId, goalInstanceId, "adr", adr.adrId, yield* encodeJson(Adr)(adr));
+    yield* saveEntry(projectId, goalInstanceId, "adr", adr.adrId, yield* encodeJson(Adr)(adr));
   }, sql.withTransaction);
 
   /**
@@ -742,7 +742,7 @@ const make = Effect.gen(function* () {
    * view or in the active Overlay of another Goal, whose entry Base gets when that Goal merges. A
    * wiki proposal holds no name: the user has not approved it.
    */
-  const putVocabularyEntry = Effect.fn("Wiki.overlay.putVocabularyEntry")(function* (
+  const saveVocabularyEntry = Effect.fn("Wiki.overlay.saveVocabularyEntry")(function* (
     projectId: string,
     goalInstanceId: string,
     entry: WikiVocabularyEntry,
@@ -765,7 +765,7 @@ const make = Effect.gen(function* () {
     if (holdersOfEnglishName.length > 0) {
       return yield* EnglishNameTaken.make({ englishName: entry.englishName });
     }
-    yield* putEntry(
+    yield* saveEntry(
       projectId,
       goalInstanceId,
       "vocabulary_entry",
@@ -783,14 +783,14 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.andThen(
       writableOverlay(projectId, goalInstanceId),
-      putEntry(projectId, goalInstanceId, kind, key, null),
+      saveEntry(projectId, goalInstanceId, kind, key, null),
     ).pipe(sql.withTransaction);
 
   const deleteDomainPage = Effect.fn("Wiki.overlay.deleteDomainPage")(
     (projectId: string, goalInstanceId: string, slug: string) =>
       Effect.gen(function* () {
         const overlay = yield* writableOverlay(projectId, goalInstanceId);
-        yield* putEntry(projectId, goalInstanceId, "domain_page", slug, null);
+        yield* saveEntry(projectId, goalInstanceId, "domain_page", slug, null);
         const savedAt = yield* isoNow;
         // The page's rules go with it, so a page opened again under the slug starts empty.
         yield* sql`
@@ -1184,11 +1184,11 @@ const make = Effect.gen(function* () {
      * changes when the Overlay is promoted (`promoteOverlay`).
      */
     overlay: {
-      putDomainPage,
-      putDomainRule,
-      putKnowledgeArticle,
-      putAdr,
-      putVocabularyEntry,
+      saveDomainPage,
+      saveDomainRule,
+      saveKnowledgeArticle,
+      saveAdr,
+      saveVocabularyEntry,
       deleteDomainPage,
       deleteDomainRule,
       deleteKnowledgeArticle,

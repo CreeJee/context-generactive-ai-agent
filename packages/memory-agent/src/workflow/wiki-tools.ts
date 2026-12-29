@@ -15,7 +15,7 @@ import {
   type WikiConflict,
 } from "../wiki/contracts.ts";
 import { domainLayerImpurity, knowledgeLayerImpurity, Wiki } from "../wiki/wiki.ts";
-import { approveSpec } from "../kanban/merge-queue.ts";
+import { approveSpec } from "../goal-board/merge-queue.ts";
 import { Workflows } from "./workflow.ts";
 
 /**
@@ -30,7 +30,7 @@ export interface WikiToolSession {
   readonly projectRoot: string;
   readonly goalInstanceId: string | null;
   readonly goal: { readonly version: number; readonly status: string } | null;
-  /** The stored Plan's steps as resolver cards. */
+  /** The stored Plan's cards, as the resolver reads them. */
   readonly planCards: readonly PlanCard[];
 }
 
@@ -58,10 +58,10 @@ export const wikiToolSession = Effect.fn("WikiTools.session")(function* (session
     planCards:
       state.plan === null
         ? []
-        : state.plan.steps.map((step) => ({
-            id: step.id,
-            dependsOn: step.dependsOn,
-            boundaries: step.boundaries ?? [],
+        : state.plan.cards.map((card) => ({
+            id: card.id,
+            dependsOn: card.dependsOn,
+            boundaries: card.boundaries ?? [],
           })),
   } satisfies WikiToolSession;
 });
@@ -90,17 +90,17 @@ const PageInput = Schema.Struct({
   summary: Schema.String,
 });
 
-const put = <const K extends string, F extends Schema.Struct.Fields>(kind: K, fields: F) =>
-  Schema.Struct({ action: Schema.Literal("put"), kind: Schema.Literal(kind), ...fields });
+const save = <const K extends string, F extends Schema.Struct.Fields>(kind: K, fields: F) =>
+  Schema.Struct({ action: Schema.Literal("save"), kind: Schema.Literal(kind), ...fields });
 const remove = <const K extends string, F extends Schema.Struct.Fields>(kind: K, fields: F) =>
   Schema.Struct({ action: Schema.Literal("delete"), kind: Schema.Literal(kind), ...fields });
 
 const WikiEdit = Schema.Union([
-  put("domain_page", { page: PageInput }),
-  put("domain_rule", { rule: DomainRule }),
-  put("knowledge_article", { article: KnowledgeArticle }),
-  put("adr", { adr: AdrInput }),
-  put("vocabulary_entry", { entry: WikiVocabularyEntry }),
+  save("domain_page", { page: PageInput }),
+  save("domain_rule", { rule: DomainRule }),
+  save("knowledge_article", { article: KnowledgeArticle }),
+  save("adr", { adr: AdrInput }),
+  save("vocabulary_entry", { entry: WikiVocabularyEntry }),
   remove("domain_page", { slug: Schema.String }),
   remove("domain_rule", { slug: Schema.String, ruleId: Schema.String }),
   remove("knowledge_article", { slug: Schema.String }),
@@ -113,7 +113,7 @@ export type EditWikiOverlayInput = typeof EditWikiOverlayInput.Type;
 
 const ResolvePlanGraphInput = Schema.Struct({
   cards: Schema.optional(Schema.Array(PlanCard)).annotate({
-    description: "Candidate cards to check instead of the stored Plan's steps.",
+    description: "Candidate cards to check instead of the stored Plan's cards.",
   }),
 });
 
@@ -126,7 +126,7 @@ export const readWiki = {
 
 export const editWikiOverlay = {
   name: "edit_wiki_overlay",
-  description: `Put or delete one wiki entry in this Goal's draft Overlay, or lock it again. Send it as edit: in edit, action is put, delete or approve; kind is domain_page, domain_rule, knowledge_article, adr or vocabulary_entry. A put sends page, rule, article, adr or entry; a delete sends its key (slug, slug+ruleId, adrId or koreanName) and takes the entry out of Base when the Goal merges, even one this Overlay put. knowledge_article holds reusable, non-normative domain background knowledge only (no code paths or prescriptive rule wording). approve (no kind) locks the draft spec again after it was reopened, and the Goal branch's failed check runs again at the same head. Refusals answer an error code:
+  description: `Save or delete one wiki entry in this Goal's draft Overlay, or lock it again. Send it as edit: in edit, action is save, delete or approve; kind is domain_page, domain_rule, knowledge_article, adr or vocabulary_entry. A save sends the whole entry as page, rule, article, adr or entry; a delete sends its key (slug, slug+ruleId, adrId or koreanName) and takes the entry out of Base when the Goal merges, even one this Overlay saved. knowledge_article holds reusable, non-normative domain background knowledge only (no code paths or prescriptive rule wording). approve (no kind) locks the draft spec again after it was reopened, and the Goal branch's failed verification runs again at the same head. Refusals answer an error code:
 - spec_empty: approve found no domain page, rule, knowledge article or ADR in the Overlay.
 - overlay_locked: the spec is approved while the board runs; it reopens when the workflow returns to planning.
 - domain_impure: a domain page/rule names a repository path or code file extension, or a knowledge_article names one or contains normative prescription wording; keep each layer pure.
@@ -268,8 +268,8 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
       if (edit.action === "approve") return yield* approve({ projectId, goalInstanceId: goal });
       const { provenance, impurity, write } = Match.value(edit).pipe(
         Match.discriminatorsExhaustive("action")({
-          put: (put) =>
-            Match.value(put).pipe(
+          save: (save) =>
+            Match.value(save).pipe(
               Match.discriminatorsExhaustive("kind")({
                 domain_page: ({ page }) => ({
                   provenance: Option.none<Provenance>(),
@@ -277,12 +277,12 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
                     ["title", page.title],
                     ["summary", page.summary],
                   ]),
-                  write: wiki.overlay.putDomainPage(projectId, goal, page),
+                  write: wiki.overlay.saveDomainPage(projectId, goal, page),
                 }),
                 domain_rule: ({ rule }) => ({
                   provenance: Option.some(rule.provenance),
                   impurity: domainLayerImpurity([["body", rule.body]]),
-                  write: wiki.overlay.putDomainRule(projectId, goal, rule),
+                  write: wiki.overlay.saveDomainRule(projectId, goal, rule),
                 }),
                 knowledge_article: ({ article }) => ({
                   provenance: Option.some(article.provenance),
@@ -291,12 +291,12 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
                     ["summary", article.summary],
                     ["body", article.body],
                   ]),
-                  write: wiki.overlay.putKnowledgeArticle(projectId, goal, article),
+                  write: wiki.overlay.saveKnowledgeArticle(projectId, goal, article),
                 }),
                 adr: ({ adr }) => ({
                   provenance: Option.none<Provenance>(),
                   impurity: Option.none(),
-                  write: wiki.overlay.putAdr(projectId, goal, {
+                  write: wiki.overlay.saveAdr(projectId, goal, {
                     ...adr,
                     status: adrStatusIn(adr.status),
                   } satisfies Adr),
@@ -304,7 +304,7 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
                 vocabulary_entry: ({ entry }) => ({
                   provenance: Option.some(entry.provenance),
                   impurity: Option.none(),
-                  write: wiki.overlay.putVocabularyEntry(projectId, goal, entry),
+                  write: wiki.overlay.saveVocabularyEntry(projectId, goal, entry),
                 }),
               }),
             ),

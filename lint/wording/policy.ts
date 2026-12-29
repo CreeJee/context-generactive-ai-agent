@@ -118,8 +118,10 @@ export interface PreferredSpelling {
  * A Latin spelling in `avoid` matches without case, so a case variant of `use` never goes there.
  */
 export const preferredSpellings = {
-  // The board's top-level unit keeps its product name, as in the kanban and chat code.
+  // The board's top-level unit keeps its product name, as in the board and chat code.
   goal: { use: "Goal", avoid: ["목표"] },
+  // Where a Goal's cards show, run and change; short label "보드" stays allowed.
+  goalBoard: { use: "Goal 보드", avoid: ["칸반", "kanban"] },
   // A Goal's Plan keeps its product name too.
   plan: { use: "Plan", avoid: ["계획", "플랜"] },
   // Who writes a Plan, what a Goal and a card must reach, and how both are judged (docs/vocabulary.md).
@@ -131,7 +133,7 @@ export const preferredSpellings = {
   vocabulary: { use: "어휘", avoid: ["단어사전", "용어집", "glossary", "vocabulary"] },
   // Role-grouped, code-free product behavior questions (docs/vocabulary.md).
   domainQuestion: { use: "도메인 질문", avoid: ["이해관계자 질문", "stakeholder question"] },
-  // Kanban and runtime gates resolved by a developer; short label "판단" stays allowed.
+  // Goal board and runtime gates resolved by a developer; short label "판단" stays allowed.
   developerDecision: {
     use: "개발자 판단",
     avoid: ["인간 결정", "사람의 결정", "사람의 판단", "human decision"],

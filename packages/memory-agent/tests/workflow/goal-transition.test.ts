@@ -30,7 +30,7 @@ const goal = {
 
 const plan = {
   summary: "method",
-  steps: [],
+  cards: [],
   risks: [],
   openQuestions: [],
   status: "ready" as const,
@@ -140,8 +140,8 @@ const withHistory = Effect.fnUntraced(function* () {
   const workflows = yield* Workflows;
   const session = (yield* (yield* Sessions).create(project.id)).id;
   yield* workflows.move(session, "goal");
-  yield* workflows.updateGoal(session, goal);
-  yield* workflows.updatePlan(session, plan);
+  yield* workflows.writeGoal(session, goal);
+  yield* workflows.writePlan(session, plan);
   const historical = `${session}:historical`;
   yield* bindRun(session, historical);
   yield* startRun(session, historical, "completed");
@@ -394,7 +394,7 @@ testAgent()("explicit new Goal transition", (it) => {
       yield* sqlRun(
         `INSERT INTO work_tasks (id, project_id, origin_session_id, parent_run_id,
           parent_tool_call_id, agent_name, status, title, request, created_at, updated_at)
-          VALUES (?, ?, ?, 'kanban:card', 'call', 'card', ?, 'card', 'card', 1, 1)`,
+          VALUES (?, ?, ?, 'board:card', 'call', 'card', ?, 'card', 'card', 1, 1)`,
         task,
         project.id,
         f.session,
@@ -547,10 +547,10 @@ testAgent()("new Goal transition across reopening", (it) => {
         });
         yield* expectHistoryKept(session, before);
         expect(yield* rows("goalInstances", session)).toHaveLength(2);
-        yield* workflows.updatePlan(session, plan);
+        yield* workflows.writePlan(session, plan);
         expect(yield* identity(session)).toBe(newId);
         expect((yield* workflows.get(session)).goal?.version).toBe(1);
-        yield* workflows.updateGoal(session, {
+        yield* workflows.writeGoal(session, {
           ...goal,
           expectedResults: [{ id: "O1", text: "revised second purpose" }],
         });
@@ -620,7 +620,7 @@ testAgent()("new Goal transition across reopening", (it) => {
       const env = yield* TestEnv;
       const f = yield* env.use(withInvokingRun());
       yield* f.request();
-      yield* f.workflows.updatePlan(f.session, { ...plan, summary: "concurrent revision" });
+      yield* f.workflows.writePlan(f.session, { ...plan, summary: "concurrent revision" });
       const before = yield* rows("revisions", f.session);
       yield* setRun(f.invoking, "completed");
       expect(yield* f.resolve()).toEqual(
@@ -687,19 +687,19 @@ testAgent()("new Goal transition across reopening", (it) => {
       }),
   );
 
-  it.effect("a kanban Goal edit keeps the phase while the cards are sorted again", () =>
+  it.effect("a Goal edit keeps the phase while the cards are sorted again", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const { workflows, session, old } = yield* env.use(withHistory());
       yield* workflows.move(session, "run");
       yield* sqlRun(
-        `INSERT INTO kanban_goals (goal_instance_id, project_root, mode, goal_version, status,
+        `INSERT INTO goal_boards (goal_instance_id, project_root, mode, goal_version, status,
            created_at, updated_at)
          VALUES (?, ?, 'sequential', 1, 'active', 1, 1)`,
         old,
         env.project.root,
       );
-      const edited = yield* workflows.updateGoal(session, { ...goal, statement: "revised" });
+      const edited = yield* workflows.writeGoal(session, { ...goal, statement: "revised" });
       expect(edited.phase).toBe("running");
       expect(yield* workflows.display(session, edited)).toBe("card_reclassifying");
       // A status read while the board sorts the cards keeps the run going.
@@ -707,7 +707,7 @@ testAgent()("new Goal transition across reopening", (it) => {
       const sorted = yield* workflows.cardsReclassified(
         session,
         edited.goal?.version ?? 0,
-        BoardAuthor.cases.Run.make({ runId: "kanban-loop" }),
+        BoardAuthor.cases.Run.make({ runId: "board-loop" }),
       );
       expect(sorted.phase).toBe("running");
       expect(sorted.plan?.goalVersion).toBe(edited.goal?.version);

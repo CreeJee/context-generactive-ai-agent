@@ -3,7 +3,7 @@
  *
  * Unlike `./read-only-storage.ts`, this one writes: it takes the app's own
  * `<storage>/backend.lock` first, then opens (creating it when absent) and migrates the database,
- * and brings up only what one import pass and the indexing after it need. Chat, kanban, tools,
+ * and brings up only what one import pass and the indexing after it need. Chat, Goal boards, tools,
  * providers, MCP, skills and the keychain are left out: a CLI run has no use for them and would pay
  * their background loops.
  *

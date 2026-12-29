@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
-import { GoalScheduleRefusalReason, ProtectedBranches } from "../../kanban/contracts.ts";
+import { GoalScheduleRefusalReason, ProtectedBranches } from "../../goal-board/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
 import { NodeKind } from "../../memory/contracts.ts";
 import { ListedProject, Project, ProjectPermissionMode } from "../../projects/contracts.ts";
@@ -62,11 +62,11 @@ type McpCommand = typeof McpCommand.Type;
  * Branches the project's Goals never merge into on their own, and the project's Goals
  * (conversations with workflow state) in the order the scheduler serves them.
  */
-export const ProjectKanbanSettings = Schema.Struct({
+export const ProjectBoardSettings = Schema.Struct({
   protectedBranches: ProtectedBranches,
   goalOrder: Schema.Array(Schema.String),
 });
-export type ProjectKanbanSettings = typeof ProjectKanbanSettings.Type;
+export type ProjectBoardSettings = typeof ProjectBoardSettings.Type;
 
 /**
  * - `SetProtectedBranches`: a finished Goal whose target is one of these asks a person (pull
@@ -74,11 +74,11 @@ export type ProjectKanbanSettings = typeof ProjectKanbanSettings.Type;
  * - `MoveGoal`: the conversation's Goal goes in front of `before`, or last, and the project's
  *   boards look again.
  */
-export const ProjectKanbanCommand = JsonTaggedUnion({
+export const ProjectBoardCommand = JsonTaggedUnion({
   SetProtectedBranches: { protectedBranches: ProtectedBranches },
   MoveGoal: { sessionId: Schema.String, before: Schema.NullOr(Schema.String) },
 });
-export type ProjectKanbanCommand = typeof ProjectKanbanCommand.Type;
+export type ProjectBoardCommand = typeof ProjectBoardCommand.Type;
 
 const ProjectDomainQuestion = Schema.Struct({
   goalInstanceId: Schema.String,
@@ -98,12 +98,12 @@ const ProjectAgentAssumption = Schema.Struct({
 });
 type ProjectAgentAssumption = typeof ProjectAgentAssumption.Type;
 
-const ProjectQuestionBundle = Schema.Struct({
+const ProjectDomainQuestionBundle = Schema.Struct({
   recipientRole: Schema.String,
   questionIds: Schema.Array(Schema.String),
   copyText: Schema.String,
 });
-type ProjectQuestionBundle = typeof ProjectQuestionBundle.Type;
+type ProjectDomainQuestionBundle = typeof ProjectDomainQuestionBundle.Type;
 
 const ProjectWikiView = Schema.Struct({
   projectId: Schema.String,
@@ -119,7 +119,7 @@ const ProjectWikiView = Schema.Struct({
   challengedProvenance: Schema.Array(ChallengedProvenanceNode),
   questions: Schema.Array(ProjectDomainQuestion),
   assumptions: Schema.Array(ProjectAgentAssumption),
-  openBundles: Schema.Array(ProjectQuestionBundle),
+  openBundles: Schema.Array(ProjectDomainQuestionBundle),
   openAllCopyText: Schema.String,
   markdownFiles: Schema.Record(Schema.String, Schema.String),
 });
@@ -393,16 +393,16 @@ const ProjectRejected = appRefusal(422, ["project_rejected"]);
 const UnknownSession = appRefusal(404, ["session_not_found"]);
 
 /** A branch name the scheduler refuses. */
-const InvalidKanbanSettings = appRefusal(400, ["invalid_kanban_settings"]);
+const InvalidBoardSettings = appRefusal(400, ["invalid_board_settings"]);
 
 /** The Goal order refused the move; the code is the reason. */
 const GoalScheduleRefused = appRefusal(409, GoalScheduleRefusalReason.literals);
 
 /** Storage failed; the cause stays on the server. */
-const KanbanStorageFailed = appRefusal(500, [
+const BoardStorageFailed = appRefusal(500, [
   "storage_failed",
   "schedule_storage_failed",
-  "kanban_storage_failed",
+  "board_storage_failed",
   "workflow_storage_failed",
 ]);
 
@@ -484,22 +484,22 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       query: { folder: Schema.NonEmptyString },
       success: Schema.Struct({ prompt: Schema.String }),
     }),
-    HttpApiEndpoint.get("kanban", "/api/projects/:project/kanban", {
+    HttpApiEndpoint.get("boardSettings", "/api/projects/:project/board-settings", {
       params: project,
-      success: ProjectKanbanSettings,
-      error: [UnknownProject, KanbanStorageFailed],
+      success: ProjectBoardSettings,
+      error: [UnknownProject, BoardStorageFailed],
     }),
     /** Answers the settings as they are after the command. */
-    HttpApiEndpoint.post("kanbanAction", "/api/projects/:project/kanban", {
+    HttpApiEndpoint.post("boardSettingsAction", "/api/projects/:project/board-settings", {
       params: project,
-      payload: ProjectKanbanCommand,
-      success: ProjectKanbanSettings,
+      payload: ProjectBoardCommand,
+      success: ProjectBoardSettings,
       error: [
         UnknownProject,
         UnknownSession,
-        InvalidKanbanSettings,
+        InvalidBoardSettings,
         GoalScheduleRefused,
-        KanbanStorageFailed,
+        BoardStorageFailed,
       ],
     }),
     /**
@@ -509,7 +509,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
     HttpApiEndpoint.get("boards", "/api/projects/:project/boards", {
       params: project,
       success: Schema.Array(ProjectBoard),
-      error: [UnknownProject, KanbanStorageFailed],
+      error: [UnknownProject, BoardStorageFailed],
     }),
     /**
      * Project-level LLM Wiki view (`Base` or one Goal Overlay lens), overlay list, challenged
@@ -519,14 +519,14 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       params: project,
       query: { goalInstanceId: Schema.optional(Schema.String) },
       success: ProjectWikiView,
-      error: [UnknownProject, KanbanStorageFailed],
+      error: [UnknownProject, BoardStorageFailed],
     }),
     /** Adds, changes or removes one word of the project's vocabulary; answers it as it is then. */
     HttpApiEndpoint.post("vocabularyAction", "/api/projects/:project/vocabulary", {
       params: project,
       payload: ProjectVocabularyCommand,
       success: Schema.Array(VocabularyEntry),
-      error: [UnknownProject, VocabularyChangeRefused, KanbanStorageFailed],
+      error: [UnknownProject, VocabularyChangeRefused, BoardStorageFailed],
     }),
     /**
      * Browses or searches the project's stored memory graph (knowledge base), with correction and
@@ -546,7 +546,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
         limit: Schema.optional(Schema.FiniteFromString),
       },
       success: ProjectMemoryView,
-      error: [UnknownProject, KanbanStorageFailed],
+      error: [UnknownProject, BoardStorageFailed],
     }),
     /**
      * Exact paginated original evidence and causal correction/provenance trace for one memory node.
@@ -558,7 +558,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
         crossProject: Schema.optional(Schema.Literals(["0", "1"])),
       },
       success: ProjectMemoryNodeDetail,
-      error: [UnknownProject, UnknownMemoryNode, KanbanStorageFailed],
+      error: [UnknownProject, UnknownMemoryNode, BoardStorageFailed],
     }),
     /**
      * Per-project knowledge base batch jobs: coverage, provenance tracking, and LLM Wiki compilation.
@@ -566,7 +566,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
     HttpApiEndpoint.get("knowledgeJobs", "/api/projects/:project/knowledge-jobs", {
       params: project,
       success: ProjectKnowledgeJobsView,
-      error: [UnknownProject, KanbanStorageFailed],
+      error: [UnknownProject, BoardStorageFailed],
     }),
     /**
      * Starts or stops the project's provenance batch tracking or LLM Wiki compilation job.
@@ -575,7 +575,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       params: project,
       payload: ProjectKnowledgeJobCommand,
       success: ProjectKnowledgeJobsView,
-      error: [UnknownProject, WikiProposalNotPending, KanbanStorageFailed],
+      error: [UnknownProject, WikiProposalNotPending, BoardStorageFailed],
     }),
   )
   .middleware(SameSite) {}

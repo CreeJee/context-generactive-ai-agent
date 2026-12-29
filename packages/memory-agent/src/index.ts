@@ -19,7 +19,7 @@ export { collectReportBundle } from "./report/bundle.ts";
 // What the bundle reads. No module imports these three; the inferred type of the app's
 // `ReportsApiHandlers` names them, and TypeScript refuses one it cannot reach (TS2883).
 /** @public */
-export { BoardHealth } from "./kanban/board-health.ts";
+export { BoardHealth } from "./goal-board/board-health.ts";
 /** @public */
 export { SecretRedactor } from "./secrets/redactor.ts";
 /** @public */
@@ -63,17 +63,17 @@ export {
   DeveloperDecisionRefused,
   DeveloperDecisions,
   DecisionScope,
-} from "./kanban/developer-decision.ts";
-export { BoardLoop, KanbanStartRefused } from "./kanban/board-loop.ts";
-export { CardWorktreeFailed } from "./kanban/worktree.ts";
-export { PersistedQueueItemsFailed } from "./kanban/persisted-queue-store.ts";
-export { KanbanActionRefused, KanbanBoardActions } from "./kanban/board-actions.ts";
-export { GoalScheduleRefused, GoalSchedules } from "./kanban/goal-schedules.ts";
-export { GoalOrder } from "./kanban/goal-order.ts";
-export { ProjectScheduler } from "./kanban/scheduler.ts";
-export { KanbanSettings } from "./config/kanban-settings.ts";
+} from "./goal-board/developer-decision.ts";
+export { BoardLoop, BoardStartRefused } from "./goal-board/board-loop.ts";
+export { CardWorktreeFailed } from "./goal-board/worktree.ts";
+export { PersistedQueueItemsFailed } from "./goal-board/persisted-queue-store.ts";
+export { BoardActionRefused, BoardActions } from "./goal-board/board-actions.ts";
+export { GoalScheduleRefused, GoalSchedules } from "./goal-board/goal-schedules.ts";
+export { GoalOrder } from "./goal-board/goal-order.ts";
+export { ProjectScheduler } from "./goal-board/scheduler.ts";
+export { BoardSettings } from "./config/board-settings.ts";
 export { PlanDependenciesRejected } from "./workflow/plan-schedule.ts";
-export { PlanExpectedResultsRejected } from "./workflow/step-expected-results.ts";
+export { PlanExpectedResultsRejected } from "./workflow/card-expected-results.ts";
 export { Importer } from "./imports/importer.ts";
 export { ContextEngines } from "./agent/context-engine.ts";
 export { StatementSummaries } from "./agent/statement-summaries.ts";
@@ -91,8 +91,8 @@ export { stopAllCommands } from "./shell/run.ts";
 export { McpServers } from "./mcp/servers.ts";
 export { ProjectSkills } from "./skills/project-skills.ts";
 export { AppEvents } from "./events/app-events.ts";
-export { GoalQuestions } from "./questions/questions.ts";
-export { allCopyText, questionBundles } from "./questions/markdown.ts";
+export { DomainQuestions } from "./questions/questions.ts";
+export { allCopyText, domainQuestionBundles } from "./questions/markdown.ts";
 export { preReleaseBriefing, wikiDiff } from "./questions/briefing.ts";
 export { Wiki } from "./wiki/wiki.ts";
 export { renderWikiMarkdown } from "./wiki/markdown.ts";

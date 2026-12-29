@@ -1,0 +1,106 @@
+import { Array as Arr, Deferred, Effect, FileSystem, Path, Ref, Schedule } from "effect";
+import { expect } from "vite-plus/test";
+import { layer } from "@effect/vitest";
+import {
+  card,
+  goalInput,
+  boardFixture,
+  boardTestLayer,
+  openBoardOwner,
+} from "../../src/testing/goal-board.ts";
+import { CardAgentResult, CardVerdict } from "../../src/goal-board/card-agent.ts";
+import { VerdictFailure } from "../../src/goal-board/failures.ts";
+import { BoardLoop } from "../../src/goal-board/board-loop.ts";
+import { Projects } from "../../src/projects/projects.ts";
+import { Sessions } from "../../src/sessions/sessions.ts";
+import { ExpectedResultLedger } from "../../src/workflow/expected-result-ledger.ts";
+import { Workflows } from "../../src/workflow/workflow.ts";
+
+layer(boardTestLayer, { excludeTestServices: true })((it) => {
+  it.effect(
+    "verifies expected results again alone, each in a clean checkout, when a verifier edited the one they shared",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* boardFixture;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const edited = yield* Deferred.make<void>();
+        const checks = yield* Ref.make<ReadonlyArray<{ expectedResult: string; clean: boolean }>>(
+          [],
+        );
+        const run = yield* openBoardOwner(fixture, yield* Effect.scope, {
+          cores: 6,
+          agent: () => Effect.succeed(CardAgentResult.Finished({ report: "done" })),
+          // O1's verifier edits the checkout. The one of O2 runs beside it and ends after the edit,
+          // the one of O3 ended before.
+          verifyExpectedResult: ({ expectedResult, checkout }) =>
+            Effect.gen(function* () {
+              const file = path.join(checkout.toolRoot, "a.txt");
+              const clean = (yield* fs.readFileString(file)) === "one\n";
+              const before = yield* Ref.getAndUpdate(
+                checks,
+                Arr.append({ expectedResult: expectedResult.id, clean }),
+              );
+              const first = !before.some((check) => check.expectedResult === expectedResult.id);
+              if (first && expectedResult.id === "O1") {
+                yield* Effect.repeat(Ref.get(checks), {
+                  until: (all) => all.length === 3,
+                  schedule: Schedule.spaced("5 millis"),
+                });
+                yield* fs.writeFileString(file, "edited\n");
+                yield* Deferred.succeed(edited, undefined);
+              }
+              if (first && expectedResult.id === "O2") yield* Deferred.await(edited);
+              return first && expectedResult.id !== "O3"
+                ? CardVerdict.Failed({
+                    failure: VerdictFailure.cases.ChangedWork.make({ files: ["a.txt"] }),
+                  })
+                : CardVerdict.Passed({ evidence: [`${expectedResult.id} met`] });
+            }).pipe(Effect.orDie),
+        });
+        const latest = yield* run(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows;
+            const project = yield* (yield* Projects).add(fixture.project);
+            const session = yield* (yield* Sessions).create(project.id);
+            const expectedResults = ["O1", "O2", "O3"].map((id) => ({ id, text: `${id} holds` }));
+            yield* workflows.writeGoal(session.id, { ...goalInput, expectedResults });
+            yield* workflows.writePlan(session.id, {
+              summary: "Cards",
+              cards: [{ ...card("a"), expectedResults: expectedResults.map(({ id }) => id) }],
+              risks: [],
+              openQuestions: [],
+              status: "ready",
+            });
+            yield* workflows.move(session.id, "run");
+            yield* (yield* BoardLoop).start(session.id);
+            const goalInstanceId = yield* Effect.fromNullishOr(
+              yield* workflows.goalInstanceId(session.id),
+            );
+            return yield* (yield* ExpectedResultLedger).latest(goalInstanceId).pipe(
+              Effect.repeat({
+                until: (found) => found.length === 3,
+                schedule: Schedule.spaced("20 millis"),
+              }),
+              Effect.timeout("15 seconds"),
+            );
+          }),
+        );
+        expect(
+          latest
+            .map(({ expectedResultId, met }) => `${expectedResultId} ${met ? "met" : "not met"}`)
+            .toSorted((a, b) => a.localeCompare(b)),
+        ).toEqual(["O1 met", "O2 met", "O3 met"]);
+        const all = yield* Ref.get(checks);
+        expect(all.map((check) => check.expectedResult).toSorted()).toEqual([
+          "O1",
+          "O1",
+          "O2",
+          "O2",
+          "O3",
+        ]);
+        expect(all.every((check) => check.clean)).toBe(true);
+      }),
+    { timeout: 30_000 },
+  );
+});

@@ -189,7 +189,7 @@ const evaluateStage = Effect.fn("lab.stage")(function* (stage: Stage) {
     importsWatching: false,
     secrets: SecretStore.memory,
     skillsHome: join(base, "home"),
-    kanbanWorktreesBase: join(base, "kanban"),
+    cardWorktreesBase: join(base, "goal-board"),
   }).pipe(
     Layer.build,
     Effect.flatMap((servicesContext) =>

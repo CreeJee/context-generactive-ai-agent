@@ -1,7 +1,7 @@
 import { Array as Arr, Effect, HashMap, HashSet, Match, Option, Order, Schema } from "effect";
 import type { Declaration, ModuleExportName, Program, VariableDeclarator } from "oxc-parser";
 import { CodeParserUnavailable } from "../code/written-strings.ts";
-import { goalBranchName } from "../kanban/worktree.ts";
+import { goalBranchName } from "../goal-board/worktree.ts";
 import { requireRuntime } from "../runtime/resources.ts";
 import { nulSeparated, runProcess } from "../runtime/run-process.ts";
 import { posix } from "../runtime/synchronous-path.ts";

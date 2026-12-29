@@ -7,11 +7,11 @@ import {
   DecisionAnswer,
   DeveloperDecisionRequest,
   GoalScheduleRefusalReason,
-  KanbanActionRefusalReason,
-  KanbanBoardView,
-  KanbanStarted,
-  KanbanStartRefusalReason,
-} from "../../kanban/contracts.ts";
+  BoardActionRefusalReason,
+  RunningBoardView,
+  BoardStarted,
+  BoardStartRefusalReason,
+} from "../../goal-board/contracts.ts";
 import { EditorMcpServer, EditorMcpServerView } from "../../mcp/contracts.ts";
 import { PermissionMode } from "../../projects/contracts.ts";
 import { ModelSelection } from "../../providers/contracts.ts";
@@ -42,7 +42,7 @@ import {
 } from "../../workflow/contracts.ts";
 import { LifecycleResult } from "../../work-trace/contracts.ts";
 import { PlanDependencyIssue } from "../../workflow/plan-schedule.ts";
-import { UnknownStepExpectedResult } from "../../workflow/step-expected-results.ts";
+import { UnknownCardExpectedResult } from "../../workflow/card-expected-results.ts";
 import { ChatMessage, ChatSnapshot, PageSize, RunEvents } from "../chat-api.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import {
@@ -129,7 +129,7 @@ export const WikiCommandResult = Schema.Struct({ overlayStatus: Schema.NullOr(Ov
 export type WikiCommandResult = typeof WikiCommandResult.Type;
 
 /** One recipient role's questions as copy-paste text. */
-const QuestionBundleView = Schema.Struct({
+const DomainQuestionBundleView = Schema.Struct({
   recipientRole: Schema.String,
   questionIds: Schema.Array(Schema.String),
   copyText: Schema.String,
@@ -140,7 +140,7 @@ export const SessionQuestionsView = Schema.Struct({
   goalInstanceId: Schema.String,
   questions: Schema.Array(DomainQuestion),
   reconcilingCount: Schema.Int,
-  bundles: Schema.Array(QuestionBundleView),
+  bundles: Schema.Array(DomainQuestionBundleView),
   allCopyText: Schema.String,
 });
 export type SessionQuestionsView = typeof SessionQuestionsView.Type;
@@ -153,8 +153,8 @@ export const QuestionAnswerRequest = Schema.Struct({
 export type QuestionAnswerRequest = typeof QuestionAnswerRequest.Type;
 
 /** The board's own commands; a `BoardIntent` is what a person meant by dragging a card. */
-export const KanbanCommand = Schema.Union([
-  /** Runs the executing Plan as a kanban board. */
+export const RunningBoardCommand = Schema.Union([
+  /** Runs the executing Plan as a Goal board. */
   Schema.TaggedStruct("Start", {}).pipe(jsonTagged),
   /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
   Schema.TaggedStruct("RestartLoop", {}).pipe(jsonTagged),
@@ -167,17 +167,17 @@ export const KanbanCommand = Schema.Union([
   /** Runs again the card, expected result and Goal verifications that ended without a verdict. */
   Schema.TaggedStruct("RerunUnjudgedVerifications", {}).pipe(jsonTagged),
 ]).pipe(Schema.toTaggedUnion("_tag"));
-export type KanbanCommand = typeof KanbanCommand.Type;
+export type RunningBoardCommand = typeof RunningBoardCommand.Type;
 
-/** Whether the session's Goal runs as a kanban board, and what its loop knows about the cards. */
-const KanbanView = Schema.Union([
+/** Whether the session's Goal runs as a Goal board, and what its loop knows about the cards. */
+const RunningBoardState = Schema.Union([
   Schema.Struct({ active: Schema.Literal(false) }),
-  Schema.Struct({ active: Schema.Literal(true), ...KanbanBoardView.fields }),
+  Schema.Struct({ active: Schema.Literal(true), ...RunningBoardView.fields }),
 ]);
-type KanbanView = typeof KanbanView.Type;
+type RunningBoardState = typeof RunningBoardState.Type;
 
 /** The board's loop runs again. */
-export const KanbanLoopRestarted = Schema.Struct({ restarted: Schema.Literal(true) });
+export const BoardLoopRestarted = Schema.Struct({ restarted: Schema.Literal(true) });
 
 /** The board runs its unjudged verifications again. */
 export const UnjudgedVerificationsRerun = Schema.Struct({ rerun: Schema.Literal(true) });
@@ -264,18 +264,18 @@ const PlanDependenciesRejected = refusalWith({ issues: Schema.NonEmptyArray(Plan
 
 /** The change names Goal expected results that do not exist; `unknown` lists each card and id. */
 const PlanExpectedResultsRejected = refusalWith({
-  unknown: Schema.NonEmptyArray(UnknownStepExpectedResult),
+  unknown: Schema.NonEmptyArray(UnknownCardExpectedResult),
 })(422, ["plan_expected_results_rejected"]);
 
-const KanbanActionRefused = appRefusal(409, KanbanActionRefusalReason.literals);
-const KanbanStartRefused = appRefusal(409, KanbanStartRefusalReason.literals);
+const BoardActionRefused = appRefusal(409, BoardActionRefusalReason.literals);
+const BoardStartRefused = appRefusal(409, BoardStartRefusalReason.literals);
 const GoalScheduleRefused = appRefusal(409, GoalScheduleRefusalReason.literals);
 
 /** A branch name the scheduler refuses. */
-const InvalidKanbanSettings = appRefusal(400, ["invalid_kanban_settings"]);
+const InvalidBoardSettings = appRefusal(400, ["invalid_board_settings"]);
 
 /** The dead-lettered card was requeued or finished meanwhile, or its worktree is in use. */
-const KanbanStateChanged = appRefusal(409, ["queue_item_changed", "worktree_in_use"]);
+const BoardStateChanged = appRefusal(409, ["queue_item_changed", "worktree_in_use"]);
 
 /** An empty message, or one with an attachment the server does not have. */
 const InvalidQueuedMessage = appRefusal(400, ["empty_message", "unknown_attachment"]);
@@ -318,10 +318,10 @@ const SubagentFinished = appRefusal(409, ["agent_finished"]);
 /** The approval is unknown, another session's, timed out, or answered the other way. */
 const ApprovalNotPending = appRefusal(404, ["approval_not_pending"]);
 
-/** Reading or writing the session's decisions, board or kanban failed; the cause stays on the server. */
+/** Reading or writing the session's decisions, board or its run failed; the cause stays on the server. */
 const SessionStorageFailed = appRefusal(500, [
   "storage_failed",
-  "kanban_storage_failed",
+  "board_storage_failed",
   "workflow_storage_failed",
   "schedule_storage_failed",
   "worktree_failed",
@@ -478,14 +478,14 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
         SessionStorageFailed,
       ],
     }),
-    /** Whether the Goal runs as a kanban board, and why its cards stopped. */
-    HttpApiEndpoint.get("kanban", "/api/sessions/:session/kanban", {
+    /** Whether the Goal runs as a Goal board, and why its cards stopped. */
+    HttpApiEndpoint.get("runningBoard", "/api/sessions/:session/running-board", {
       params: session,
-      success: KanbanView,
+      success: RunningBoardState,
       error: [UnknownSession, SessionStorageFailed],
     }),
     /** Where a card's work is on disk; null when the card has no folder now. */
-    HttpApiEndpoint.get("cardFolder", "/api/sessions/:session/kanban/cards/:card/folder", {
+    HttpApiEndpoint.get("cardFolder", "/api/sessions/:session/board/cards/:card/folder", {
       params: { ...session, card: Schema.String },
       success: Schema.NullOr(CardFolderView),
       error: [UnknownSession, SessionStorageFailed],
@@ -496,12 +496,12 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
      * refuses an intent the card's state does not fit; a change request to an executing card is
      * stored (202).
      */
-    HttpApiEndpoint.post("kanbanAction", "/api/sessions/:session/kanban", {
+    HttpApiEndpoint.post("runningBoardAction", "/api/sessions/:session/running-board", {
       params: session,
-      payload: Schema.Union([KanbanCommand, BoardIntent]),
+      payload: Schema.Union([RunningBoardCommand, BoardIntent]),
       success: [
-        KanbanStarted,
-        KanbanLoopRestarted,
+        BoardStarted,
+        BoardLoopRestarted,
         UnjudgedVerificationsRerun,
         GoalDependencies,
         GoalRetargeted,
@@ -514,11 +514,11 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
         BoardEditRefused,
         PlanDependenciesRejected,
         PlanExpectedResultsRejected,
-        KanbanActionRefused,
-        KanbanStartRefused,
+        BoardActionRefused,
+        BoardStartRefused,
         GoalScheduleRefused,
-        InvalidKanbanSettings,
-        KanbanStateChanged,
+        InvalidBoardSettings,
+        BoardStateChanged,
         SessionStorageFailed,
       ],
     }),

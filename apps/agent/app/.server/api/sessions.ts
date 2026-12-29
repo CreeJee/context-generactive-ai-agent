@@ -12,7 +12,7 @@ import {
   DecisionScope,
   DeveloperDecisions,
   ImageGeneration,
-  KanbanBoardActions,
+  BoardActions,
   BoardLoop,
   McpServers,
   type ModelUnavailable,
@@ -22,14 +22,14 @@ import {
   Sessions,
   Workflows,
   Wiki,
-  GoalQuestions,
+  DomainQuestions,
   allCopyText,
   preReleaseBriefing,
-  questionBundles,
+  domainQuestionBundles,
   wikiDiff,
 } from "memory-agent";
 import { AppApi, WikiCommand } from "memory-agent/app-api";
-import { kanbanRefusal } from "../kanban-failures.ts";
+import { boardRefusal } from "../board-failures.ts";
 import { refusalsOnly } from "./agent-chat-refusals.ts";
 import { imageGenerationRefusals } from "./media.ts";
 
@@ -48,7 +48,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     const boardLoop = yield* BoardLoop;
     const boards = yield* Boards;
     const workflows = yield* Workflows;
-    const actions = yield* KanbanBoardActions;
+    const actions = yield* BoardActions;
     const chat = yield* AgentChat;
     const active = yield* ActiveProvider;
     const images = yield* ImageGeneration;
@@ -57,7 +57,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     const forks = yield* SessionForks;
     const projectSkills = yield* ProjectSkills;
     const wiki = yield* Wiki;
-    const goalQuestions = yield* GoalQuestions;
+    const domainQuestions = yield* DomainQuestions;
     /** The conversation's project and Goal; a conversation without a Goal is refused. */
     const goalOf = Effect.fnUntraced(function* (session: string) {
       const { projectId } = yield* sessions.get(session);
@@ -66,10 +66,10 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
       return { projectId, goalInstanceId };
     });
     const factoryReadRefusals = {
-      SessionNotFound: kanbanRefusal.SessionNotFound,
-      WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
-      SqlError: kanbanRefusal.SqlError,
-      SchemaError: kanbanRefusal.SchemaError,
+      SessionNotFound: boardRefusal.SessionNotFound,
+      WorkflowStorageError: boardRefusal.WorkflowStorageError,
+      SqlError: boardRefusal.SqlError,
+      SchemaError: boardRefusal.SchemaError,
     };
 
     /** Closes a stopped card's decision, or wakes the loop of a closed Plan's board. */
@@ -156,10 +156,10 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         sessions.get(session).pipe(
           Effect.andThen(decisions.pending(session)),
           Effect.catchTags({
-            SessionNotFound: kanbanRefusal.SessionNotFound,
-            KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
-            SqlError: kanbanRefusal.SqlError,
-            SchemaError: kanbanRefusal.SchemaError,
+            SessionNotFound: boardRefusal.SessionNotFound,
+            BoardStorageFailed: boardRefusal.BoardStorageFailed,
+            SqlError: boardRefusal.SqlError,
+            SchemaError: boardRefusal.SchemaError,
           }),
         ),
       answerDecision: ({ params: { session, decision }, payload }) =>
@@ -167,9 +167,9 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           // The answer moved the card; the board's loop takes it up now instead of at its next look.
           Effect.tap((answered) => boardLoop.poke(answered.goalInstanceId)),
           Effect.catchTags({
-            DeveloperDecisionRefused: kanbanRefusal.DeveloperDecisionRefused,
-            KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
-            WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
+            DeveloperDecisionRefused: boardRefusal.DeveloperDecisionRefused,
+            BoardStorageFailed: boardRefusal.BoardStorageFailed,
+            WorkflowStorageError: boardRefusal.WorkflowStorageError,
           }),
         ),
       wiki: ({ params: { session } }) =>
@@ -209,7 +209,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
       questions: ({ params: { session } }) =>
         Effect.gen(function* () {
           const { projectId, goalInstanceId } = yield* goalOf(session);
-          const questions = yield* goalQuestions.listQuestions(projectId, goalInstanceId);
+          const questions = yield* domainQuestions.listQuestions(projectId, goalInstanceId);
           return {
             goalInstanceId,
             questions,
@@ -217,7 +217,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
               questions,
               (question) => question.answer?.resolution === "reconciling",
             ),
-            bundles: questionBundles(questions),
+            bundles: domainQuestionBundles(questions),
             allCopyText: allCopyText(questions),
           };
         }).pipe(Effect.catchTags(factoryReadRefusals)),
@@ -225,12 +225,12 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         actions.answerQuestion({ ...payload, sessionId: session, questionId: question }).pipe(
           Effect.tap(() => events.publishSession(session, "run-state")),
           Effect.catchTags({
-            WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
-            SqlError: kanbanRefusal.SqlError,
+            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            SqlError: boardRefusal.SqlError,
             QuestionAnswerRefused: ({ reason }) => Effect.fail({ error: reason }),
             QuestionNotFound: () => Effect.fail({ error: "question_not_found" } as const),
-            KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
-            GoalScheduleStorageFailed: kanbanRefusal.GoalScheduleStorageFailed,
+            BoardStorageFailed: boardRefusal.BoardStorageFailed,
+            GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,
             // Holding the affected cards moves only cards the answer found running.
             BoardEditRefused: Effect.die,
           }),
@@ -241,17 +241,17 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           return yield* preReleaseBriefing(projectId, goalInstanceId);
         }).pipe(
           Effect.provideService(Wiki, wiki),
-          Effect.provideService(GoalQuestions, goalQuestions),
+          Effect.provideService(DomainQuestions, domainQuestions),
           Effect.catchTags(factoryReadRefusals),
         ),
       board: ({ params: { session } }) =>
         sessions.get(session).pipe(
           Effect.andThen(boards.view(session)),
           Effect.catchTags({
-            SessionNotFound: kanbanRefusal.SessionNotFound,
-            WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
-            SqlError: kanbanRefusal.SqlError,
-            SchemaError: kanbanRefusal.SchemaError,
+            SessionNotFound: boardRefusal.SessionNotFound,
+            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            SqlError: boardRefusal.SqlError,
+            SchemaError: boardRefusal.SchemaError,
           }),
         ),
       editBoard: ({ params: { session }, payload }) =>
@@ -266,17 +266,17 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           return result;
         }).pipe(
           Effect.catchTags({
-            SessionNotFound: kanbanRefusal.SessionNotFound,
-            BoardEditRefused: kanbanRefusal.BoardEditRefused,
-            PlanDependenciesRejected: kanbanRefusal.PlanDependenciesRejected,
-            PlanExpectedResultsRejected: kanbanRefusal.PlanExpectedResultsRejected,
-            KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
-            WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
-            SqlError: kanbanRefusal.SqlError,
-            SchemaError: kanbanRefusal.SchemaError,
+            SessionNotFound: boardRefusal.SessionNotFound,
+            BoardEditRefused: boardRefusal.BoardEditRefused,
+            PlanDependenciesRejected: boardRefusal.PlanDependenciesRejected,
+            PlanExpectedResultsRejected: boardRefusal.PlanExpectedResultsRejected,
+            BoardStorageFailed: boardRefusal.BoardStorageFailed,
+            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            SqlError: boardRefusal.SqlError,
+            SchemaError: boardRefusal.SchemaError,
           }),
         ),
-      kanban: ({ params: { session } }) =>
+      runningBoard: ({ params: { session } }) =>
         sessions.get(session).pipe(
           Effect.andThen(actions.view(session)),
           Effect.map(
@@ -286,12 +286,12 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             }),
           ),
           Effect.catchTags({
-            SessionNotFound: kanbanRefusal.SessionNotFound,
-            KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
-            WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
-            GoalScheduleStorageFailed: kanbanRefusal.GoalScheduleStorageFailed,
-            SqlError: kanbanRefusal.SqlError,
-            SchemaError: kanbanRefusal.SchemaError,
+            SessionNotFound: boardRefusal.SessionNotFound,
+            BoardStorageFailed: boardRefusal.BoardStorageFailed,
+            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,
+            SqlError: boardRefusal.SqlError,
+            SchemaError: boardRefusal.SchemaError,
           }),
         ),
       cardFolder: ({ params: { session, card } }) =>
@@ -299,14 +299,14 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.andThen(actions.cardFolder(session, card)),
           Effect.map(Option.getOrNull),
           Effect.catchTags({
-            SessionNotFound: kanbanRefusal.SessionNotFound,
-            KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
-            WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
-            SqlError: kanbanRefusal.SqlError,
-            SchemaError: kanbanRefusal.SchemaError,
+            SessionNotFound: boardRefusal.SessionNotFound,
+            BoardStorageFailed: boardRefusal.BoardStorageFailed,
+            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            SqlError: boardRefusal.SqlError,
+            SchemaError: boardRefusal.SchemaError,
           }),
         ),
-      kanbanAction: ({ params: { session }, payload }) =>
+      runningBoardAction: ({ params: { session }, payload }) =>
         sessions.get(session).pipe(
           Effect.andThen(
             Match.valueTags(payload, {
@@ -344,21 +344,21 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             }),
           ),
           Effect.catchTags({
-            ProjectNotFound: kanbanRefusal.ProjectNotFound,
-            SessionNotFound: kanbanRefusal.SessionNotFound,
-            BoardEditRefused: kanbanRefusal.BoardEditRefused,
-            PlanDependenciesRejected: kanbanRefusal.PlanDependenciesRejected,
-            PlanExpectedResultsRejected: kanbanRefusal.PlanExpectedResultsRejected,
-            KanbanActionRefused: kanbanRefusal.KanbanActionRefused,
-            KanbanStartRefused: kanbanRefusal.KanbanStartRefused,
-            GoalScheduleRefused: kanbanRefusal.GoalScheduleRefused,
-            PersistedQueueItemsFailed: kanbanRefusal.PersistedQueueItemsFailed,
-            CardWorktreeFailed: kanbanRefusal.CardWorktreeFailed,
-            KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
-            WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
-            GoalScheduleStorageFailed: kanbanRefusal.GoalScheduleStorageFailed,
-            SqlError: kanbanRefusal.SqlError,
-            SchemaError: kanbanRefusal.SchemaError,
+            ProjectNotFound: boardRefusal.ProjectNotFound,
+            SessionNotFound: boardRefusal.SessionNotFound,
+            BoardEditRefused: boardRefusal.BoardEditRefused,
+            PlanDependenciesRejected: boardRefusal.PlanDependenciesRejected,
+            PlanExpectedResultsRejected: boardRefusal.PlanExpectedResultsRejected,
+            BoardActionRefused: boardRefusal.BoardActionRefused,
+            BoardStartRefused: boardRefusal.BoardStartRefused,
+            GoalScheduleRefused: boardRefusal.GoalScheduleRefused,
+            PersistedQueueItemsFailed: boardRefusal.PersistedQueueItemsFailed,
+            CardWorktreeFailed: boardRefusal.CardWorktreeFailed,
+            BoardStorageFailed: boardRefusal.BoardStorageFailed,
+            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,
+            SqlError: boardRefusal.SqlError,
+            SchemaError: boardRefusal.SchemaError,
           }),
         ),
       queue: ({ params: { session } }) => refusalsOnly(chat.queued(session)),

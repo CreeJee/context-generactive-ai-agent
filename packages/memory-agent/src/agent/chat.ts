@@ -43,11 +43,11 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import type { SqlError } from "effect/sql";
-import { CardAttempts } from "../kanban/card-attempts.ts";
-import { DeveloperDecisions } from "../kanban/developer-decision.ts";
-import { reasonsOf, type KanbanAttentionReason } from "../kanban/attention.ts";
-import { BoardLoop } from "../kanban/board-loop.ts";
-import { KanbanTools, kanbanAttentionPrompt, kanbanInstructions } from "../kanban/tools.ts";
+import { CardAttempts } from "../goal-board/card-attempts.ts";
+import { DeveloperDecisions } from "../goal-board/developer-decision.ts";
+import { reasonsOf, type BoardAttentionReason } from "../goal-board/attention.ts";
+import { BoardLoop } from "../goal-board/board-loop.ts";
+import { BoardTools, boardAttentionPrompt, boardInstructions } from "../goal-board/tools.ts";
 import { Attachments } from "../attachments/attachments.ts";
 import { attachmentIdOf } from "../attachments/urls.ts";
 import { modelImagesHook } from "../attachments/model-images.ts";
@@ -70,7 +70,7 @@ import { type LinkedSession, LinkedSessions, readableSessions } from "../memory/
 import { ProgressMemos } from "../memory/progress-memo.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { ProjectVocabulary } from "../projects/project-vocabulary.ts";
-import { saveVocabularySpec } from "../projects/vocabulary-entries.ts";
+import { editVocabularySpec } from "../projects/vocabulary-entries.ts";
 import { userAnswersEveryCall } from "../projects/contracts.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";
@@ -105,9 +105,9 @@ import {
   type SubagentStatusView,
 } from "../subagents/subagent-state.ts";
 import { BoardAuthor } from "../workflow/card.ts";
-import { KanbanBoardActions } from "../kanban/board-actions.ts";
-import { cardAgentGeneration } from "../kanban/board-run.ts";
-import { plannerMessage, reopenedCardNote } from "../kanban/card-agent-messages.ts";
+import { BoardActions } from "../goal-board/board-actions.ts";
+import { cardAgentGeneration } from "../goal-board/board-run.ts";
+import { plannerMessage, reopenedCardNote } from "../goal-board/card-agent-messages.ts";
 import { RelayedApprovals } from "../approvals/relayed.ts";
 import { MemorySearch, type Match as MemoryMatch } from "../memory/search.ts";
 import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
@@ -286,7 +286,7 @@ const workspaceInstructionsBody = Effect.fn("workspaceInstructions")(function* (
   }
 - Use the tool made for the question first: a skill or MCP tool whose description fits, such as a code graph for what calls what, before search_files (exact text) and read_file (a known file). When it misses, ask it again with narrower terms before you switch.
 - Host commands run with the user's own rights and nothing confines them: keep what they change inside the project, and never print secrets. Use run_command to look at what no file tool shows, such as git status or a tool's version.
-- Run the project's tests, build and checks from its command list ([Project commands]). When you find one that is not listed (AGENTS.md, CI, package scripts, the task runner), add it with save_project_commands. run_code only batches calls you would make anyway.
+- Run the project's tests, build and checks from its command list ([Project commands]). When you find one that is not listed (AGENTS.md, CI, package scripts, the task runner), add it with edit_project_commands. run_code only batches calls you would make anyway.
 - Credential files and .git internals are off limits to the file tools; no approval changes that.
 - Report what you actually changed and verified. Do not claim a change or check that did not happen.
 - This app (context-agent) keeps its own settings, the account login and the memory database in ${places.storageRoot}. Neither the file tools nor host scripts open that folder: for a file there, show the user the exact change. Read the app-settings skill before changing MCP servers, skills, the system prompt or app settings.`;
@@ -352,7 +352,7 @@ const cancelWaitMs = 5_000;
 const afterRunBudget = 200;
 
 /**
- * Where the chat of a kanban board gets the board's tools: plain chat, the running board whose
+ * Where the chat of a Goal board gets the board's tools: plain chat, the running board whose
  * planner it is, and planning, where a revised Plan waits to be confirmed while its board stays
  * active. In every phase the chat keeps the project's tools: its prompt, not a smaller tool set,
  * leaves the cards' work to the board.
@@ -373,7 +373,7 @@ const retriedLater = (refusal: string) =>
 /** A board's call a run tells its model: the notification's id and the reasons it carries. */
 export interface WaitingBoardCall {
   readonly id: string;
-  readonly reasons: readonly KanbanAttentionReason[];
+  readonly reasons: readonly BoardAttentionReason[];
 }
 
 /**
@@ -559,10 +559,10 @@ const make = Effect.gen(function* () {
       Effect.catch(logFailure("Provider retry wait cancellation failed")),
     );
   const workflowTools = yield* WorkflowTools;
-  const kanbanTools = yield* KanbanTools;
-  const kanbanAttempts = yield* CardAttempts;
+  const goalBoardTools = yield* BoardTools;
+  const cardAttempts = yield* CardAttempts;
   const boardLoop = yield* BoardLoop;
-  const boardActions = yield* KanbanBoardActions;
+  const boardActions = yield* BoardActions;
   const expectedResultLedger = yield* ExpectedResultLedger;
   const developerDecisions = yield* DeveloperDecisions;
   /** Resolves a queued new Goal; once it applies, the replaced Goal's waits for people close. */
@@ -577,13 +577,13 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-  /** Whether the session's current Goal runs as a kanban board, whose loop executes the cards. */
-  const kanbanBoard = (sessionId: string) =>
+  /** Whether the session's current Goal runs as a Goal board, whose loop executes the cards. */
+  const isBoardRunning = (sessionId: string) =>
     Effect.flatMap(workflows.goalInstanceId(sessionId), (goalInstanceId) =>
       goalInstanceId === null
         ? Effect.succeed(false)
         : Effect.map(
-            kanbanAttempts.goal(goalInstanceId),
+            cardAttempts.goal(goalInstanceId),
             Option.exists((goal) => goal.active),
           ),
     );
@@ -595,21 +595,21 @@ const make = Effect.gen(function* () {
     !state.goal.openQuestions.some((question) => question.blocking) &&
     state.plan?.status === "ready" &&
     state.plan.goalVersion === state.goal.version;
-  /** An approved Plan runs on a kanban board; the chat never executes it. */
+  /** An approved Plan runs on a Goal board; the chat never executes it. */
   const executesPlan = (state: WorkflowState) =>
     state.phase === "running" && state.plan?.status === "executing";
   /**
-   * Starts the session's kanban board unless one runs: card agents execute the approved Plan and
+   * Starts the session's Goal board unless one runs: card agents execute the approved Plan and
    * the chat plans. Why it could not start, if so.
    */
   const startBoard = (sessionId: string) =>
-    Effect.flatMap(kanbanBoard(sessionId), (running) =>
+    Effect.flatMap(isBoardRunning(sessionId), (running) =>
       running
         ? Effect.succeedNone
         : boardLoop.start(sessionId).pipe(
             Effect.tap(() => events.publishSession(sessionId, "run-state")),
             Effect.as(Option.none<string>()),
-            Effect.catchTag("KanbanStartRefused", ({ reason }) => Effect.succeedSome(reason)),
+            Effect.catchTag("BoardStartRefused", ({ reason }) => Effect.succeedSome(reason)),
             Effect.catchCause((cause) =>
               Effect.as(
                 Effect.logWarning("Approved Plan did not start a board", cause),
@@ -620,7 +620,7 @@ const make = Effect.gen(function* () {
     );
   /** Pauses the Goal the conversation's board runs; one that cannot be paused stays as it is. */
   const pauseBoard = (sessionId: string) =>
-    Effect.flatMap(kanbanBoard(sessionId), (running) =>
+    Effect.flatMap(isBoardRunning(sessionId), (running) =>
       running
         ? workflows.controlGoal(sessionId, "pause").pipe(
             Effect.asVoid,
@@ -632,18 +632,18 @@ const make = Effect.gen(function* () {
   const approvalBlocker = (refused: string): WorkflowBlocker => ({
     reason: "external_dependency",
     detail: i18n._(
-      msg`승인한 Plan을 칸반 보드에서 시작하지 못했습니다. 보드 패널에서 칸반으로 전환을 다시 눌러 주십시오.`,
+      msg`승인한 Plan의 보드를 시작하지 못했습니다. 보드 패널에서 보드 시작을 다시 눌러 주십시오.`,
     ),
     evidence: [refused],
   });
   /**
-   * The model a session's chat runs on. On a kanban board the chat is the planner, so it runs on
+   * The model a session's chat runs on. On a Goal board the chat is the planner, so it runs on
    * the planner's model (falling back to the conversation's own model, then the app's selected
    * one); otherwise on the conversation's own model, or the app's selected one.
    */
   const chatRoleOf = (sessionId: string) =>
-    Effect.map(kanbanBoard(sessionId), (runsKanbanBoard) =>
-      Option.liftPredicate("planner" as const, () => runsKanbanBoard),
+    Effect.map(isBoardRunning(sessionId), (boardRunning) =>
+      Option.liftPredicate("planner" as const, () => boardRunning),
     );
   const sessionModel = (sessionId: string) =>
     Effect.all([sessions.get(sessionId), chatRoleOf(sessionId)], { concurrency: 1 }).pipe(
@@ -659,12 +659,12 @@ const make = Effect.gen(function* () {
   // Their loops started with the owner, before this.
   yield* Effect.forEach(
     yield* workTrace.pendingSessionDeletes.pipe(
-      fallbackLogged("kanban_boards_not_stopped", (): readonly string[] => []),
+      fallbackLogged("boards_not_stopped", (): readonly string[] => []),
     ),
     (sessionId) =>
       boardLoop
         .stopSession(sessionId)
-        .pipe(Effect.catch(logFailure("kanban_board_not_stopped", { sessionId }))),
+        .pipe(Effect.catch(logFailure("board_not_stopped", { sessionId }))),
     { discard: true, concurrency: 1 },
   );
   yield* workTrace.recoverLifecycleOperations();
@@ -1234,7 +1234,7 @@ const make = Effect.gen(function* () {
   ) {
     // The rules, the workspace instructions and the board's state read nothing of one
     // another; the notifications are taken below, after all of them.
-    const { resolvedRules, goalInstanceId, onKanbanBoard, workspace } = yield* Effect.all(
+    const { resolvedRules, goalInstanceId, boardRunning, workspace } = yield* Effect.all(
       {
         resolvedRules: projectWorkflowRules(project).pipe(
           Effect.provideContext(workflowRuleContext),
@@ -1244,7 +1244,7 @@ const make = Effect.gen(function* () {
           })),
         ),
         goalInstanceId: workflows.goalInstanceId(sessionId),
-        onKanbanBoard: kanbanBoard(sessionId),
+        boardRunning: isBoardRunning(sessionId),
         workspace: workspaceInstructions(project, places).pipe(
           Effect.provideContext(workflowRuleContext),
         ),
@@ -1253,10 +1253,10 @@ const make = Effect.gen(function* () {
     );
     // A board's planner reads where each expected result stands in the ledger.
     const standings =
-      onKanbanBoard && goalInstanceId !== null
+      boardRunning && goalInstanceId !== null
         ? expectedResultStandings({
             expectedResults: workflow.goal?.expectedResults ?? [],
-            steps: workflow.plan?.steps ?? [],
+            cards: workflow.plan?.cards ?? [],
             latest: yield* expectedResultLedger.latest(goalInstanceId),
           })
         : [];
@@ -1269,7 +1269,7 @@ const make = Effect.gen(function* () {
       AutomaticRun.$match({
         board: ({ calls }) => ({
           next: "board" as const,
-          prompt: kanbanAttentionPrompt(reasonsOf(calls)),
+          prompt: boardAttentionPrompt(reasonsOf(calls)),
           callIds: calls.map((call) => call.id),
         }),
         notifications: () => ({
@@ -1319,9 +1319,9 @@ const make = Effect.gen(function* () {
       ...(isTruthy(skillset.instructions) ? [skillset.instructions] : []),
       workspace,
       ...(isTruthy(workflowPrompt) ? [workflowPrompt] : []),
-      ...(onKanbanBoard ? [kanbanInstructions] : []),
+      ...(boardRunning ? [boardInstructions] : []),
     ];
-    return { prompts, automaticMessage, workspace, parentNotifications, onKanbanBoard };
+    return { prompts, automaticMessage, workspace, parentNotifications, boardRunning };
   });
   /**
    * A run's tools, its standing and context prompts and its permission approval hooks, and what
@@ -1448,7 +1448,7 @@ const make = Effect.gen(function* () {
       selection,
       tools: [
         // A new word needs the user's word for it, and a child cannot ask.
-        ...sharedTools.filter(({ tool }) => tool.name !== saveVocabularySpec.name),
+        ...sharedTools.filter(({ tool }) => tool.name !== editVocabularySpec.name),
         ...redactor.withHiddenResults(approvedTools.toolsFor(project, "reviewed")),
       ],
       systemPrompts: promptLayout(
@@ -1768,7 +1768,7 @@ const make = Effect.gen(function* () {
           (yield* attachments
             .inSession(sessionId)
             .pipe(fallbackLogged("Session images unknown", () => true)));
-        /** The run holds the session now: its Plan step starts, and the page and queue hear of it. */
+        /** The run holds the session now: its Goal run starts, and the page and queue hear of it. */
         const runStarted = Effect.gen(function* () {
           yield* Effect.when(
             execution.start(sessionId, runId, workflow, newStatement !== null),
@@ -1897,8 +1897,8 @@ const make = Effect.gen(function* () {
         // The board's tools are the parent's alone; card agents never change the board. A running
         // board's chat is its planner, and it changes the board.
         const boardTools =
-          situation.onKanbanBoard && HashSet.has(boardToolPhases, workflow.phase)
-            ? kanbanTools.toolsFor(sessionId, runId)
+          situation.boardRunning && HashSet.has(boardToolPhases, workflow.phase)
+            ? goalBoardTools.toolsFor(sessionId, runId)
             : [];
         // A program calls the run's tools as the model would. A tool that asks first runs in it only
         // with the strings its reviewed code writes (`tools/code.ts`).
@@ -2105,7 +2105,7 @@ const make = Effect.gen(function* () {
             Effect.ensuring(Scope.close(modelScope, Exit.void)),
           ),
         );
-        // A Goal run's answer is never cut: stopping it early would end the Goal step.
+        // A Goal run's answer is never cut: stopping it early would end the run.
         yield* Effect.when(
           Ref.update(steerCuts, HashMap.set(sessionId, cuttable.steer)),
           Effect.succeed(!goalRun),
@@ -2177,7 +2177,7 @@ const make = Effect.gen(function* () {
         if (!isTruthy(live)) {
           const children =
             (yield* subagents.hasRunning(sessionId)) ||
-            ((yield* kanbanBoard(sessionId)) &&
+            ((yield* isBoardRunning(sessionId)) &&
               (yield* workflows.get(sessionId)).goal?.status !== "paused");
           if (!children)
             return pendingExecution
@@ -2574,8 +2574,8 @@ const make = Effect.gen(function* () {
             (agent) => agent.cardId,
           );
         // The Plan is read only when an agent works on one of its cards.
-        const steps = yield* Effect.when(
-          Effect.map(workflows.get(sessionId), (state) => state.plan?.steps ?? []),
+        const cards = yield* Effect.when(
+          Effect.map(workflows.get(sessionId), (state) => state.plan?.cards ?? []),
           Effect.succeed(
             agents.some(({ board }) =>
               Option.isSome(Option.flatMap(Option.fromNullishOr(board), currentCard)),
@@ -2585,11 +2585,11 @@ const make = Effect.gen(function* () {
         const titled = (board: BoardAgent) => ({
           ...board,
           cardTitle: Option.getOrNull(
-            Option.all({ cardId: currentCard(board), steps }).pipe(
-              Option.flatMap(({ cardId, steps: plan }) =>
-                EffectArray.findFirst(plan, (step) => step.id === cardId),
+            Option.all({ cardId: currentCard(board), cards }).pipe(
+              Option.flatMap(({ cardId, cards: plan }) =>
+                EffectArray.findFirst(plan, (card) => card.id === cardId),
               ),
-              Option.map((step) => step.title),
+              Option.map((card) => card.title),
             ),
           ),
         });
@@ -2646,7 +2646,7 @@ const make = Effect.gen(function* () {
           });
         }
         const cardTitle =
-          (yield* workflows.get(sessionId)).plan?.steps.find((step) => step.id === cardId)?.title ??
+          (yield* workflows.get(sessionId)).plan?.cards.find((card) => card.id === cardId)?.title ??
           null;
         const message = yield* queue.add(
           sessionId,
@@ -2781,7 +2781,7 @@ const make = Effect.gen(function* () {
     const untoldBoardCalls = (since: Option.Option<string>) =>
       Effect.gen(function* () {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
-        if (goalInstanceId === null || !(yield* kanbanBoard(sessionId))) return [];
+        if (goalInstanceId === null || !(yield* isBoardRunning(sessionId))) return [];
         const waiting = yield* appNotifications.boardCallsFor(sessionId, goalInstanceId);
         if (waiting.length === 0) return [];
         // After a failed run only a call that came after it starts one; the run then tells them all.

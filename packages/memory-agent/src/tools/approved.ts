@@ -174,7 +174,7 @@ const make = Effect.gen(function* () {
           ? Effect.fail(
               scriptRefused(
                 "user_folder_path",
-                `This script names the user's project folder by its absolute path (${spellings}). This run works in a kanban card's own copy of the project, whose path cannot replace it in the script, so the script may read the user's folder instead of this copy. Run it again with paths relative to the working directory.`,
+                `This script names the user's project folder by its absolute path (${spellings}). This run works in a card's own copy of the project, whose path cannot replace it in the script, so the script may read the user's folder instead of this copy. Run it again with paths relative to the working directory.`,
               ),
             )
           : Effect.void;
@@ -192,7 +192,7 @@ const make = Effect.gen(function* () {
         const scriptNotes = [
           ...(Arr.isReadonlyArrayNonEmpty(script.mapped)
             ? [
-                `This script names the user's project folder (${spellings}). This run works in a kanban card's own copy of the project, so the script ran with that folder as ${project.root}.`,
+                `This script names the user's project folder (${spellings}). This run works in a card's own copy of the project, so the script ran with that folder as ${project.root}.`,
               ]
             : []),
           ...(Arr.isReadonlyArrayNonEmpty(script.readInUserFolder)

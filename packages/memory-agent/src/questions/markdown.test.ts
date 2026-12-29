@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { DomainQuestion } from "./contracts.ts";
-import { allCopyText, questionBundles } from "./markdown.ts";
+import { allCopyText, domainQuestionBundles } from "./markdown.ts";
 
 const question = (
   questionId: string,
@@ -35,10 +35,10 @@ const questions = [
   question("q3", 3, "운영"),
 ];
 
-describe("questionBundles", () => {
+describe("domainQuestionBundles", () => {
   it("groups by role deterministically with experience, cost and the default", () => {
-    const bundles = questionBundles(questions);
-    expect(bundles).toEqual(questionBundles(questions));
+    const bundles = domainQuestionBundles(questions);
+    expect(bundles).toEqual(domainQuestionBundles(questions));
     expect(allCopyText(questions)).toBe(allCopyText(questions));
     expect(bundles.map(({ recipientRole, questionIds }) => [recipientRole, questionIds])).toEqual([
       ["운영", ["q1", "q3"]],

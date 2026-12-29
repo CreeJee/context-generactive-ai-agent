@@ -134,7 +134,7 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
         yield* config.update(patch);
         yield* Effect.all(
           [
-            events.publishGlobal("kanban"),
+            events.publishGlobal("boardSettings"),
             events.publishGlobal("skillRouter"),
             events.publishGlobal("improvementModel"),
           ],

@@ -213,7 +213,7 @@ const program = Effect.gen(function* () {
   );
   yield* check(
     "project vocabulary answered for its folder",
-    vocabulary.prompt.includes("save_vocabulary"),
+    vocabulary.prompt.includes("edit_vocabulary"),
     `${vocabulary.prompt.length} characters`,
   );
 
@@ -223,7 +223,7 @@ const program = Effect.gen(function* () {
     meaning: "One step.",
     forbiddenSynonyms: [],
   };
-  const changed = yield* post(`/api/projects/${projectId}/vocabulary`, { type: "put", ...card });
+  const changed = yield* post(`/api/projects/${projectId}/vocabulary`, { type: "save", ...card });
   yield* check(
     "vocabulary entry added by the user",
     changed.status === 200,

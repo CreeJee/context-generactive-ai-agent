@@ -88,7 +88,7 @@ const environmentText = (bundle: ReportBundle) => {
   const { environment } = bundle;
   return [
     `release ${environment.release} · ${environment.platform} · ${environment.runtime}`,
-    `model ${environment.provider ?? "?"}/${environment.model ?? "?"} · kanban concurrency ${environment.kanbanConcurrency ?? "default"}`,
+    `model ${environment.provider ?? "?"}/${environment.model ?? "?"} · card concurrency ${environment.cardConcurrency ?? "default"}`,
     ...bundle.integrations.items.map(
       (item) =>
         `${item.kind} ${item.name} (${item.scope}): ${item.status}${item.code === null ? "" : ` ${item.code}`}`,

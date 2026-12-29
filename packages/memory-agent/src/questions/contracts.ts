@@ -2,7 +2,7 @@ import { Schema } from "effect";
 
 /**
  * A Goal's domain questions (도메인 질문) and agent assumptions (에이전트 가정), kept in
- * goal_questions and goal_assumptions apart from the Goal artifact's assumptions and openQuestions.
+ * domain_questions and agent_assumptions apart from the Goal artifact's assumptions and openQuestions.
  */
 
 const QuestionOrigin = Schema.Literals(["new_spec", "legacy_behavior_confirmation"]);

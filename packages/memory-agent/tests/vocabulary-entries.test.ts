@@ -37,7 +37,7 @@ const assumption = {
   reference: "said so",
 };
 
-testAgent()("save_vocabulary", (it) => {
+testAgent()("edit_vocabulary", (it) => {
   it.effect("a vocabulary is kept per project, and letter case does not make another entry", () =>
     Effect.gen(function* () {
       const { id } = yield* freshProject;
@@ -80,13 +80,13 @@ testAgent()("save_vocabulary", (it) => {
         ],
       });
       const named = { ...assumption, englishName: "AgentAssumption" };
-      expect(yield* failureCode(callTool(tool, "save_vocabulary", { entries: [named] }))).toBe(
+      expect(yield* failureCode(callTool(tool, "edit_vocabulary", { entries: [named] }))).toBe(
         "name_taken",
       );
       expect(yield* vocabulary.read(id)).toHaveLength(3);
 
       expect(
-        yield* callTool(tool, "save_vocabulary", { entries: [named], remove: ["AgentAssumption"] }),
+        yield* callTool(tool, "edit_vocabulary", { entries: [named], remove: ["AgentAssumption"] }),
       ).toEqual({ savedEntries: ["에이전트 가정"], totalEntries: 2 });
       const entry = {
         koreanName: "에이전트 가정",
@@ -189,9 +189,9 @@ testAgent()("save_vocabulary", (it) => {
         Arr.makeBy(count, (index) => ({ ...card, koreanName: `word ${from + index}` }));
       // The answer names what was saved, without the list or where each meaning was found.
       expect(
-        yield* callTool(tool, "save_vocabulary", { entries: numbered(2), remove: ["Plan"] }),
+        yield* callTool(tool, "edit_vocabulary", { entries: numbered(2), remove: ["Plan"] }),
       ).toEqual({ savedEntries: ["word 0", "word 1"], totalEntries: 2, notListed: ["Plan"] });
-      yield* callTool(tool, "save_vocabulary", { entries: numbered(maxVocabularyEntries) });
+      yield* callTool(tool, "edit_vocabulary", { entries: numbered(maxVocabularyEntries) });
       const [oneMore] = numbered(1, maxVocabularyEntries);
       expect(yield* failureCode(vocabulary.save(id, { entries: [oneMore] }))).toBe(
         "too_many_entries",
@@ -212,7 +212,7 @@ testAgent()("save_vocabulary", (it) => {
       const tool = [(yield* ProjectVocabulary).toolFor(project.id)];
       expect(
         yield* Effect.exit(
-          callTool(tool, "save_vocabulary", { entries: [{ ...card, source: "assumed" }] }),
+          callTool(tool, "edit_vocabulary", { entries: [{ ...card, source: "assumed" }] }),
         ),
       ).toMatchObject({ _tag: "Failure" });
     }),

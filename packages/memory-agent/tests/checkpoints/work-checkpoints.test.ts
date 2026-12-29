@@ -5,7 +5,7 @@ import { WorkCheckpoints } from "../../src/checkpoints/work-checkpoints.ts";
 import type { ToolScope } from "../../src/files/paths.ts";
 import type { RunHook, RunScope } from "../../src/loop/run.ts";
 import { nodePlatformLayer } from "../../src/runtime/node-platform.ts";
-import { git } from "../../src/testing/kanban.ts";
+import { git } from "../../src/testing/goal-board.ts";
 import { committedRepository, emptyRepository } from "./repository.ts";
 
 /** What of the user's a point must leave as it was. */

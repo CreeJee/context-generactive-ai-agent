@@ -40,7 +40,7 @@ const ProjectCommand = Schema.Struct({
 });
 type ProjectCommand = typeof ProjectCommand.Type;
 
-const SaveProjectCommandsInput = Schema.Struct({
+const EditProjectCommandsInput = Schema.Struct({
   commands: Schema.optionalKey(
     Schema.Array(ProjectCommand).check(Schema.isMaxLength(maxProjectCommands)).annotate({
       description:
@@ -55,17 +55,17 @@ const SaveProjectCommandsInput = Schema.Struct({
   ),
 });
 
-const saveProjectCommandsSpec = {
-  name: "save_project_commands",
+const editProjectCommandsSpec = {
+  name: "edit_project_commands",
   description: `Keep the command lines this project is run with (its tests, build, lint, type check, code generation) on the project's command list, which every later conversation of the project starts with. Save a command once you know it is how this project does the job: from AGENTS.md, a CI file, the package scripts, the task runner's own listing, or from having run it. Take off a listed command that failed because the project changed, and put on the one that replaced it. The list holds at most ${maxProjectCommands} commands, so keep the ones worth running again, not every variation of one. A listed command is a note, not a permission: it still runs through run_command. Returns the list as it is now.`,
-  parameters: SaveProjectCommandsInput,
+  parameters: EditProjectCommandsInput,
 } as const;
 
 /** The list as every run of the project reads it, after the system prompts before it. */
 const commandsPrompt = (commands: ReadonlyArray<ProjectCommand>) =>
   [
     "[Project commands]",
-    "Command lines this project is run with, kept from earlier conversations with save_project_commands. Run one with run_command from the project root instead of working the command out again. They are notes and do not grant permissions. One may be out of date: when it fails because the project changed, find the command that replaced it and correct the list.",
+    "Command lines this project is run with, kept from earlier conversations with edit_project_commands. Run one with run_command from the project root instead of working the command out again. They are notes and do not grant permissions. One may be out of date: when it fails because the project changed, find the command that replaced it and correct the list.",
     ...commands.map(({ command, purpose }) => `- ${JSON.stringify(command)}: ${purpose}`),
   ].join("\n");
 
@@ -103,7 +103,7 @@ const make = Effect.gen(function* () {
    */
   const change = Effect.fn("ProjectCommands.change")(function* (
     projectId: string,
-    { commands = [], remove = [] }: typeof SaveProjectCommandsInput.Type,
+    { commands = [], remove = [] }: typeof EditProjectCommandsInput.Type,
   ) {
     const savedAt = yield* isoNow;
     const asked = Arr.dedupe(remove.map((line) => line.trim()));
@@ -160,10 +160,10 @@ const make = Effect.gen(function* () {
       } satisfies RunHook;
     }),
 
-    /** The run's `save_project_commands` tool. A failure of the store names no statement. */
+    /** The run's `edit_project_commands` tool. A failure of the store names no statement. */
     toolFor: (projectId: string): RunTool =>
       runTool({
-        ...saveProjectCommandsSpec,
+        ...editProjectCommandsSpec,
         handler: (input) =>
           change(projectId, input).pipe(
             Effect.catchTags({

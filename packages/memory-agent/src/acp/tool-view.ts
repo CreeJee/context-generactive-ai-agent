@@ -50,12 +50,12 @@ const titles = {
   save_code_skill: msg({ message: "코드 스킬 저장", comment: "Tool call title in the editor" }),
   run_skill: msg({ message: "코드 스킬 실행", comment: "Tool call title in the editor" }),
   run_command: msg({ message: "명령 실행", comment: "Tool call title in the editor" }),
-  save_project_commands: msg({
-    message: "프로젝트 명령 저장",
+  edit_project_commands: msg({
+    message: "프로젝트 명령 편집",
     comment: "Tool call title in the editor",
   }),
-  save_vocabulary: msg({
-    message: "프로젝트 어휘 저장",
+  edit_vocabulary: msg({
+    message: "프로젝트 어휘 편집",
     comment: "Tool call title in the editor",
   }),
   run_code: msg({ message: "코드 실행", comment: "Tool call title in the editor" }),
@@ -83,7 +83,7 @@ const titles = {
   read_tool_result: msg({ message: "도구 결과 읽기", comment: "Tool call title in the editor" }),
   web_search: msg({ message: "웹 검색", comment: "Tool call title in the editor" }),
   web_fetch: msg({ message: "웹 페이지 읽기", comment: "Tool call title in the editor" }),
-  update_memo: msg({ message: "진행 메모 갱신", comment: "Tool call title in the editor" }),
+  edit_memo: msg({ message: "진행 메모 편집", comment: "Tool call title in the editor" }),
   get_background_result: msg({
     message: "백그라운드 작업 결과 읽기",
     comment: "Tool call title in the editor",
@@ -105,18 +105,18 @@ const titles = {
     comment: "Tool call title in the editor",
   }),
   start_new_goal: msg({ message: "새 Goal 시작", comment: "Tool call title in the editor" }),
-  update_goal: msg({ message: "Goal 저장", comment: "Tool call title in the editor" }),
+  write_goal: msg({ message: "Goal 쓰기", comment: "Tool call title in the editor" }),
   edit_goal: msg({ message: "Goal 편집", comment: "Tool call title in the editor" }),
-  update_plan: msg({ message: "Plan 저장", comment: "Tool call title in the editor" }),
+  write_plan: msg({ message: "Plan 쓰기", comment: "Tool call title in the editor" }),
   edit_plan: msg({ message: "Plan 편집", comment: "Tool call title in the editor" }),
   close_plan: msg({ message: "Plan 닫기", comment: "Tool call title in the editor" }),
-  read_kanban_board: msg({ message: "칸반 보드 읽기", comment: "Tool call title in the editor" }),
-  edit_kanban_board: msg({ message: "칸반 보드 편집", comment: "Tool call title in the editor" }),
-  read_goal_questions: msg({
+  read_goal_board: msg({ message: "Goal 보드 읽기", comment: "Tool call title in the editor" }),
+  edit_goal_board: msg({ message: "Goal 보드 편집", comment: "Tool call title in the editor" }),
+  read_domain_questions: msg({
     message: "도메인 질문 읽기",
     comment: "Tool call title in the editor",
   }),
-  edit_goal_questions: msg({
+  edit_domain_questions: msg({
     message: "도메인 질문 편집",
     comment: "Tool call title in the editor",
   }),
@@ -150,8 +150,8 @@ const views = HashMap.fromIterable<string, ToolViewMessage>([
   ["save_code_skill", { title: titles.save_code_skill, kind: "edit" }],
   ["run_skill", { title: titles.run_skill, kind: "execute" }],
   ["run_command", { title: titles.run_command, kind: "execute" }],
-  ["save_project_commands", { title: titles.save_project_commands, kind: "other" }],
-  ["save_vocabulary", { title: titles.save_vocabulary, kind: "other" }],
+  ["edit_project_commands", { title: titles.edit_project_commands, kind: "other" }],
+  ["edit_vocabulary", { title: titles.edit_vocabulary, kind: "other" }],
   ["run_code", { title: titles.run_code, kind: "execute" }],
   ["write_outside_file", { title: titles.write_outside_file, kind: "edit" }],
   ["delete_outside_file", { title: titles.delete_outside_file, kind: "delete" }],
@@ -167,22 +167,22 @@ const views = HashMap.fromIterable<string, ToolViewMessage>([
   ["read_tool_result", { title: titles.read_tool_result, kind: "read" }],
   ["web_search", { title: titles.web_search, kind: "search" }],
   ["web_fetch", { title: titles.web_fetch, kind: "fetch" }],
-  ["update_memo", { title: titles.update_memo, kind: "other" }],
+  ["edit_memo", { title: titles.edit_memo, kind: "other" }],
   ["get_background_result", { title: titles.get_background_result, kind: "other" }],
   ["cancel_background_task", { title: titles.cancel_background_task, kind: "other" }],
   ["resume_subagent", { title: titles.resume_subagent, kind: "other" }],
   ["get_subagent_reports", { title: titles.get_subagent_reports, kind: "other" }],
   ["notify_session", { title: titles.notify_session, kind: "other" }],
   ["start_new_goal", { title: titles.start_new_goal, kind: "other" }],
-  ["update_goal", { title: titles.update_goal, kind: "other" }],
+  ["write_goal", { title: titles.write_goal, kind: "other" }],
   ["edit_goal", { title: titles.edit_goal, kind: "other" }],
-  ["update_plan", { title: titles.update_plan, kind: "other" }],
+  ["write_plan", { title: titles.write_plan, kind: "other" }],
   ["edit_plan", { title: titles.edit_plan, kind: "other" }],
   ["close_plan", { title: titles.close_plan, kind: "other" }],
-  ["read_kanban_board", { title: titles.read_kanban_board, kind: "other" }],
-  ["edit_kanban_board", { title: titles.edit_kanban_board, kind: "other" }],
-  ["read_goal_questions", { title: titles.read_goal_questions, kind: "other" }],
-  ["edit_goal_questions", { title: titles.edit_goal_questions, kind: "other" }],
+  ["read_goal_board", { title: titles.read_goal_board, kind: "other" }],
+  ["edit_goal_board", { title: titles.edit_goal_board, kind: "other" }],
+  ["read_domain_questions", { title: titles.read_domain_questions, kind: "other" }],
+  ["edit_domain_questions", { title: titles.edit_domain_questions, kind: "other" }],
   ["read_wiki", { title: titles.read_wiki, kind: "other" }],
   ["edit_wiki_overlay", { title: titles.edit_wiki_overlay, kind: "other" }],
   ["resolve_plan_graph", { title: titles.resolve_plan_graph, kind: "other" }],
@@ -249,8 +249,7 @@ const EditSubject = Schema.Struct({
   kind: text,
   cardId: text,
   cardIds: texts,
-  stepId: text,
-  step: Schema.optionalKey(Schema.Struct({ title: Schema.String })),
+  card: Schema.optionalKey(Schema.Struct({ title: Schema.String })),
   expectedResultId: text,
   statement: text,
   text,
@@ -274,8 +273,7 @@ const editSubject = (edit: typeof EditSubject.Type) =>
     edit.kind,
     edit.cardId ??
       edit.cardIds?.join(" ") ??
-      edit.stepId ??
-      edit.step?.title ??
+      edit.card?.title ??
       edit.expectedResultId ??
       edit.statement ??
       edit.text ??
@@ -370,7 +368,7 @@ const subjectReaders = HashMap.fromIterable<
     ),
   ],
   [
-    "save_project_commands",
+    "edit_project_commands",
     subjectsOf(
       Schema.Struct({
         commands: Schema.optionalKey(Schema.Array(Schema.Struct({ command: Schema.String }))),
@@ -382,9 +380,9 @@ const subjectReaders = HashMap.fromIterable<
       ],
     ),
   ],
-  ["save_vocabulary", vocabularySubjects],
+  ["edit_vocabulary", vocabularySubjects],
   [
-    "update_memo",
+    "edit_memo",
     subjectsOf(
       Schema.Struct({
         add: Schema.optionalKey(Schema.Array(Schema.Struct({ text: Schema.String }))),
@@ -415,15 +413,15 @@ const subjectReaders = HashMap.fromIterable<
     ]),
   ],
   [
-    "update_goal",
+    "write_goal",
     subjectsOf(Schema.Struct({ statement: Schema.String }), ({ statement }) => [statement]),
   ],
   ["edit_goal", editsSubjects],
-  ["update_plan", editsSubjects],
+  ["write_plan", editsSubjects],
   ["edit_plan", editsSubjects],
   ["close_plan", subjectsOf(Schema.Struct({ reason: Schema.String }), ({ reason }) => [reason])],
-  ["edit_kanban_board", editSubjects],
-  ["edit_goal_questions", editSubjects],
+  ["edit_goal_board", editSubjects],
+  ["edit_domain_questions", editSubjects],
   ["edit_wiki_overlay", editSubjects],
 ]);
 

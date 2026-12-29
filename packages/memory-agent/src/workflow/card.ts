@@ -1,7 +1,7 @@
 import { Schema, Struct } from "effect";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
-/** Kanban lifecycle of a Plan step (a board card). */
+/** Where a card of a Plan stands: its column on the Goal board. */
 export const CardStatus = Schema.Literals([
   "backlog",
   "ready",
@@ -35,14 +35,14 @@ export const noCards: CardCounts = {
   blocked: 0,
 };
 
-/** Step statuses of Plans saved before cards, as the model reads them. */
-export const StepProgressStatus = Schema.Literals([
+/** How far a card is, as the model reads it. Plans saved before Goal boards hold these too. */
+export const CardProgressStatus = Schema.Literals([
   "pending",
   "in_progress",
   "completed",
   "blocked",
 ]);
-export type StepProgressStatus = typeof StepProgressStatus.Type;
+export type CardProgressStatus = typeof CardProgressStatus.Type;
 
 const progressOfCard = {
   backlog: "pending",
@@ -52,10 +52,10 @@ const progressOfCard = {
   developer_decision: "blocked",
   blocked: "blocked",
   done: "completed",
-} as const satisfies Record<CardStatus, StepProgressStatus>;
+} as const satisfies Record<CardStatus, CardProgressStatus>;
 
 /** How a card reads in the model-facing progress vocabulary, which Goal execution keeps. */
-export function stepProgressStatus(status: CardStatus): StepProgressStatus {
+export function cardProgressStatus(status: CardStatus): CardProgressStatus {
   return progressOfCard[status];
 }
 
@@ -66,7 +66,7 @@ export type CardRisk = typeof CardRisk.Type;
 
 /**
  * Optional card contract. `requiredEvidence` is the evidence the planner picks for the
- * card's risk; the step's `evidence` stays the evidence actually recorded.
+ * card's risk; the card's `evidence` stays the evidence actually recorded.
  */
 export const cardContractFields = {
   boundaries: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -82,7 +82,7 @@ export const cardContractKeys = [
   "developerDecision",
 ] as const satisfies ReadonlyArray<keyof typeof cardContractFields>;
 
-/** The contract fields a card carries, kept when the model replans the same step id. */
+/** The contract fields a card carries, kept when the model replans the same card id. */
 export const cardContract = <S extends Schema.Struct.Type<typeof cardContractFields>>(card: S) =>
   Struct.pick(card, cardContractKeys);
 
@@ -124,7 +124,7 @@ export const CardApproval = Schema.Struct({
 });
 export type CardApproval = typeof CardApproval.Type;
 
-/** The fields a card keeps when the model replans the same step id, besides its contract. */
+/** The fields a card keeps when the model replans the same card id, besides its contract. */
 export const cardHoldFields = {
   hold: Schema.optionalKey(CardHold),
   approval: Schema.optionalKey(CardApproval),

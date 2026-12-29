@@ -8,7 +8,7 @@ import type { Adr, DomainRule, WikiVocabularyEntry } from "../wiki/contracts.ts"
 import { Wiki } from "../wiki/wiki.ts";
 import { preReleaseBriefing } from "./briefing.ts";
 import type { DomainQuestionInput } from "./contracts.ts";
-import { GoalQuestions } from "./questions.ts";
+import { DomainQuestions } from "./questions.ts";
 
 const migrated = Effect.acquireRelease(
   Effect.gen(function* () {
@@ -19,7 +19,7 @@ const migrated = Effect.acquireRelease(
   (sqlite) => Effect.sync(() => sqlite.close()),
 );
 const testLayer = Layer.provideMerge(
-  Layer.mergeAll(Wiki.layer, GoalQuestions.layer),
+  Layer.mergeAll(Wiki.layer, DomainQuestions.layer),
   Database.over(migrated),
 );
 const withStores = <A, E, R>(program: Effect.Effect<A, E, R>) =>
@@ -78,27 +78,27 @@ const seed = Effect.gen(function* () {
     "INSERT INTO projects (id, root, name, created_at) VALUES ('project', '/test', 'test', 'now')",
   );
   const wiki = yield* Wiki;
-  yield* wiki.overlay.putDomainPage("project", "seed", {
+  yield* wiki.overlay.saveDomainPage("project", "seed", {
     slug: "order",
     title: "주문",
     summary: "요약",
   });
-  yield* wiki.overlay.putDomainPage("project", "seed", {
+  yield* wiki.overlay.saveDomainPage("project", "seed", {
     slug: "old",
     title: "옛것",
     summary: "요약",
   });
-  yield* wiki.overlay.putDomainRule("project", "seed", rule("r1", "하나"));
-  yield* wiki.overlay.putDomainRule("project", "seed", rule("r2", "둘"));
+  yield* wiki.overlay.saveDomainRule("project", "seed", rule("r1", "하나"));
+  yield* wiki.overlay.saveDomainRule("project", "seed", rule("r2", "둘"));
   yield* Effect.forEach(
     ["a1", "a2", "a3"],
-    (id) => wiki.overlay.putAdr("project", "seed", adr(id)),
+    (id) => wiki.overlay.saveAdr("project", "seed", adr(id)),
     {
       concurrency: 1,
     },
   );
-  yield* wiki.overlay.putVocabularyEntry("project", "seed", vocabularyEntry("주문", "Order"));
-  yield* wiki.overlay.putVocabularyEntry("project", "seed", vocabularyEntry("배송", "Shipping"));
+  yield* wiki.overlay.saveVocabularyEntry("project", "seed", vocabularyEntry("주문", "Order"));
+  yield* wiki.overlay.saveVocabularyEntry("project", "seed", vocabularyEntry("배송", "Shipping"));
   yield* wiki.promoteOverlay("seed");
   return wiki;
 });
@@ -108,44 +108,44 @@ describe("preReleaseBriefing", () => {
     withStores(
       Effect.gen(function* () {
         const wiki = yield* seed;
-        const store = yield* GoalQuestions;
-        yield* wiki.overlay.putDomainPage("project", "goal", {
+        const store = yield* DomainQuestions;
+        yield* wiki.overlay.saveDomainPage("project", "goal", {
           slug: "refund",
           title: "환불",
           summary: "s",
         });
-        yield* wiki.overlay.putDomainPage("project", "goal", {
+        yield* wiki.overlay.saveDomainPage("project", "goal", {
           slug: "order",
           title: "주문서",
           summary: "요약",
         });
         yield* wiki.overlay.deleteDomainPage("project", "goal", "old");
-        yield* wiki.overlay.putDomainRule("project", "goal", rule("r1", "하나 바뀜"));
-        yield* wiki.overlay.putDomainRule("project", "goal", rule("r3", "셋"));
+        yield* wiki.overlay.saveDomainRule("project", "goal", rule("r1", "하나 바뀜"));
+        yield* wiki.overlay.saveDomainRule("project", "goal", rule("r3", "셋"));
         yield* wiki.overlay.deleteDomainRule("project", "goal", "order", "r2");
-        yield* wiki.overlay.putAdr("project", "goal", adr("a4"));
-        yield* wiki.overlay.putAdr("project", "goal", adr("a1", { decision: "d2" }));
-        yield* wiki.overlay.putAdr(
+        yield* wiki.overlay.saveAdr("project", "goal", adr("a4"));
+        yield* wiki.overlay.saveAdr("project", "goal", adr("a1", { decision: "d2" }));
+        yield* wiki.overlay.saveAdr(
           "project",
           "goal",
           adr("a2", { status: { _tag: "superseded", supersededBy: "a4" } }),
         );
         yield* wiki.overlay.deleteAdr("project", "goal", "a3");
-        yield* wiki.overlay.putVocabularyEntry(
+        yield* wiki.overlay.saveVocabularyEntry(
           "project",
           "goal",
           vocabularyEntry("환불", "Refund"),
         );
-        yield* wiki.overlay.putVocabularyEntry(
+        yield* wiki.overlay.saveVocabularyEntry(
           "project",
           "goal",
           vocabularyEntry("주문", "Order", "새 뜻"),
         );
         yield* wiki.overlay.deleteVocabularyEntry("project", "goal", "배송");
 
-        yield* store.putQuestion("project", "goal", question("open"));
-        yield* store.putQuestion("project", "goal", question("late"));
-        yield* store.putQuestion("project", "goal", question("busy"));
+        yield* store.saveQuestion("project", "goal", question("open"));
+        yield* store.saveQuestion("project", "goal", question("late"));
+        yield* store.saveQuestion("project", "goal", question("busy"));
         yield* store.saveAnswer("project", "goal", "late", {
           choiceId: "later",
           resolution: "unapplied_post_merge",
@@ -157,7 +157,7 @@ describe("preReleaseBriefing", () => {
           resolution: "reconciling",
           answeredAt: "t",
         });
-        yield* store.recordAssumption("project", "goal", {
+        yield* store.recordAgentAssumption("project", "goal", {
           assumptionId: "as1",
           summary: "요약",
           rationale: "이유",

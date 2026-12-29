@@ -2,11 +2,11 @@ import { Effect, Fiber, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { WorkflowExecution } from "../../src/workflow/execution.ts";
-import { card, executingSession } from "../../src/testing/kanban.ts";
+import { card, executingSession } from "../../src/testing/goal-board.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -76,7 +76,7 @@ const steppedRun = (runId: string, threadId: string, startedAt: number) =>
 const steppedCardRun = Effect.fnUntraced(function* (goalInstanceId: string, startedAt: number) {
   const runId = `${goalInstanceId}:card-run`;
   yield* sqlRun(
-    `INSERT INTO kanban_card_runs (run_id, goal_instance_id, card_id, attempt_no, created_at)
+    `INSERT INTO card_runs (run_id, goal_instance_id, card_id, attempt_no, created_at)
      VALUES (?, ?, 'c1', 1, ?)`,
     runId,
     goalInstanceId,
@@ -374,7 +374,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
         const sessionId = yield* cutConversation("running");
         const workflows = yield* current(Workflows);
         yield* workflows.move(sessionId, "goal");
-        yield* workflows.updateGoal(sessionId, {
+        yield* workflows.writeGoal(sessionId, {
           statement: "Keep the notes",
           expectedResults: [{ id: "O1", text: "The notes are kept" }],
           constraints: [],

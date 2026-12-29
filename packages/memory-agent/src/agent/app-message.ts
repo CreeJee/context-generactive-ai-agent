@@ -7,7 +7,7 @@ import {
   Option,
 } from "effect";
 import type { AppMessageNote, StoredMessage, StoredUserMessage } from "../chat-store/schema.ts";
-import { isBoardRun } from "../kanban/board-run.ts";
+import { isBoardRun } from "../goal-board/board-run.ts";
 import {
   type CheckedCutCall,
   type CutCall,
@@ -44,7 +44,7 @@ export const hasTaskNotifications = ({ tasks, background }: TaskNotifications) =
 const endKinds = HashSet.fromIterable(["completed", "failed", "stopped", "interrupted"]);
 
 /**
- * How many background tasks and subagents ended. The kanban board's card agents and verifiers are
+ * How many background tasks and subagents ended. The Goal board's card agents and verifiers are
  * not counted: the board reports its cards, and one card's attempts and checks would read as that
  * many subagents.
  */
@@ -68,8 +68,8 @@ export const notificationLines = ({ tasks, background }: TaskNotifications) => [
 ];
 
 /**
- * The message the app sends to start an automatic run: a task's end, the Plan's next step or the
- * kanban board. The thread keeps it and the page shows it as the app's. The model reads it as a
+ * The message the app sends to start an automatic run: a task's end, the Goal's next run or the
+ * Goal board. The thread keeps it and the page shows it as the app's. The model reads it as a
  * user message, so the conversation never ends on the last answer, which Anthropic refuses as a
  * prefill. It is never a user node, so it authorizes nothing the user must.
  */

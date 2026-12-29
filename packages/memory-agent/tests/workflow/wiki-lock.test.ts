@@ -17,7 +17,7 @@ const goal = {
 
 const plan = {
   summary: "Run one card",
-  steps: [
+  cards: [
     {
       id: "card",
       title: "Card",
@@ -38,8 +38,8 @@ const planned = Effect.gen(function* () {
   const id = yield* freshSession;
   const workflows = yield* Workflows;
   yield* workflows.move(id, "goal");
-  yield* workflows.updateGoal(id, goal);
-  yield* workflows.updatePlan(id, plan);
+  yield* workflows.writeGoal(id, goal);
+  yield* workflows.writePlan(id, plan);
   const row = yield* sqlGet(
     "SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?",
     id,
@@ -70,7 +70,7 @@ testAgent()("Workflows spec lock", (it) => {
     Effect.gen(function* () {
       const { id, project, goalId } = yield* planned;
       yield* withWiki(
-        Effect.flatMap(Wiki, (wiki) => wiki.overlay.putDomainPage(project, goalId, page)),
+        Effect.flatMap(Wiki, (wiki) => wiki.overlay.saveDomainPage(project, goalId, page)),
       );
       const workflows = yield* Workflows;
       expect((yield* workflows.move(id, "run")).phase).toBe("running");
@@ -85,7 +85,7 @@ testAgent()("Workflows spec lock", (it) => {
       const { id, project, goalId } = yield* planned;
       yield* withWiki(
         Effect.flatMap(Wiki, (wiki) =>
-          wiki.overlay.putVocabularyEntry(project, goalId, vocabularyEntry),
+          wiki.overlay.saveVocabularyEntry(project, goalId, vocabularyEntry),
         ),
       );
       const workflows = yield* Workflows;
@@ -101,7 +101,7 @@ testAgent()("Workflows spec lock", (it) => {
       const { id, project, goalId } = yield* planned;
       yield* withWiki(
         Effect.flatMap(Wiki, (wiki) =>
-          wiki.overlay.putDomainRule(project, goalId, {
+          wiki.overlay.saveDomainRule(project, goalId, {
             slug: "refund",
             ruleId: "r1",
             body: "환불은 src/refund.ts 가 처리한다",

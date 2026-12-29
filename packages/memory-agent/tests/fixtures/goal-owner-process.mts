@@ -126,7 +126,7 @@ await Effect.runPromise(
         );
         yield* fs.writeFileString(path.join(base, "session"), sessionId);
         yield* Effect.provideContext(
-          workflows.updateGoal(sessionId, {
+          workflows.writeGoal(sessionId, {
             statement: "Preserve OS owner evidence",
             expectedResults: [{ id: "O1", text: "Never replay interrupted model work" }],
             constraints: [],

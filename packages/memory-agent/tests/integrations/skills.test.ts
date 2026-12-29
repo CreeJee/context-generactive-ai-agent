@@ -307,7 +307,7 @@ testAgent({ testProvider: {} })("skills in a run", (it) => {
           Match.when("goal", () =>
             Effect.gen(function* () {
               const workflows = yield* Workflows;
-              yield* workflows.updateGoal(session, {
+              yield* workflows.writeGoal(session, {
                 statement: "Greet the user using the available skill",
                 expectedResults: [{ id: "O1", text: "Say hello in Korean" }],
                 constraints: [],

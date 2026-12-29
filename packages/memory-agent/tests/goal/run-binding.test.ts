@@ -23,7 +23,7 @@ const goal = {
 const withGoal = Effect.gen(function* () {
   yield* selectTestModel();
   const session = yield* freshSession;
-  yield* (yield* Workflows).updateGoal(session, goal);
+  yield* (yield* Workflows).writeGoal(session, goal);
   return session;
 });
 
@@ -98,7 +98,7 @@ const refusedRequest = Effect.fnUntraced(function* (refusal: Refusal, session: s
     ),
     Match.when("changed-goal", () =>
       Effect.gen(function* () {
-        yield* (yield* Workflows).updateGoal(session, {
+        yield* (yield* Workflows).writeGoal(session, {
           ...goal,
           expectedResults: [{ id: "O1", text: "New criterion" }],
         });

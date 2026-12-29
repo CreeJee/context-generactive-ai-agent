@@ -6,7 +6,7 @@ import { WorkCheckpoints } from "../../src/checkpoints/work-checkpoints.ts";
 import { listCheckpoints, restoreCheckpoint } from "../../src/cli/checkpoints.ts";
 import { Checkouts } from "../../src/imports/checkouts.ts";
 import { readOnlyMemoryLayer } from "../../src/cli/read-only-storage.ts";
-import { git } from "../../src/testing/kanban.ts";
+import { git } from "../../src/testing/goal-board.ts";
 import type { ScriptedResponder } from "../../src/testing/scripted-model.ts";
 import { openPage } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";

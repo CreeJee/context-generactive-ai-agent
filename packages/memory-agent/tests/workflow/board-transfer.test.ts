@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
-import { KanbanBoardActions } from "../../src/kanban/board-actions.ts";
+import { BoardActions } from "../../src/goal-board/board-actions.ts";
 import { BoardIntent } from "../../src/workflow/board-edit.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
@@ -16,7 +16,7 @@ const goal = {
   status: "active" as const,
 };
 
-const step = (id: string, dependsOn: readonly string[] = [], risk?: "low" | "medium" | "high") => {
+const card = (id: string, dependsOn: readonly string[] = [], risk?: "low" | "medium" | "high") => {
   const card = {
     id,
     title: `Card ${id}`,
@@ -29,9 +29,9 @@ const step = (id: string, dependsOn: readonly string[] = [], risk?: "low" | "med
   return risk === undefined ? card : { ...card, risk };
 };
 
-const plan = (ids: ReadonlyArray<ReturnType<typeof step>>) => ({
+const plan = (ids: ReadonlyArray<ReturnType<typeof card>>) => ({
   summary: "Board",
-  steps: ids,
+  cards: ids,
   risks: [],
   openQuestions: [],
   status: "ready" as const,
@@ -44,19 +44,19 @@ testAgent()("card transfer between boards", (it) => {
   it.effect("moves a card to another conversation's Plan without its dependencies", () =>
     Effect.gen(function* () {
       const workflows = yield* Workflows;
-      const actions = yield* KanbanBoardActions;
+      const actions = yield* BoardActions;
       const from = yield* freshSession;
       const to = yield* freshSession;
-      yield* workflows.updateGoal(from, goal);
-      yield* workflows.updatePlan(from, plan([step("a"), step("b", ["a"], "high")]), plannerRun);
-      yield* workflows.updateGoal(to, goal);
-      yield* workflows.updatePlan(to, plan([step("x"), step("y")]), plannerRun);
+      yield* workflows.writeGoal(from, goal);
+      yield* workflows.writePlan(from, plan([card("a"), card("b", ["a"], "high")]), plannerRun);
+      yield* workflows.writeGoal(to, goal);
+      yield* workflows.writePlan(to, plan([card("x"), card("y")]), plannerRun);
 
       const refused = (intent: BoardIntent) =>
         actions.applyIntent(from, intent, user).pipe(
           Effect.as(null),
           Effect.catchTags({
-            KanbanActionRefused: (error) => Effect.succeed(error.reason),
+            BoardActionRefused: (error) => Effect.succeed(error.reason),
             BoardEditRefused: (error) => Effect.succeed(error.reason),
           }),
         );
@@ -75,9 +75,9 @@ testAgent()("card transfer between boards", (it) => {
         BoardIntent.cases.Transfer.make({ cardId: "b", toSessionId: to, at: "y" }),
         user,
       );
-      const left = (yield* workflows.get(from)).plan?.steps ?? [];
+      const left = (yield* workflows.get(from)).plan?.cards ?? [];
       expect(left.map((card) => card.id)).toEqual(["a"]);
-      const arrived = (yield* workflows.get(to)).plan?.steps ?? [];
+      const arrived = (yield* workflows.get(to)).plan?.cards ?? [];
       expect(arrived.map((card) => card.title)).toEqual(["Card x", "Card b", "Card y"]);
       const moved = arrived[1];
       // The card gets the target Plan's own id, keeps its contract and starts unblocked.

@@ -25,7 +25,7 @@ export const PlanStatus = Schema.Literals([
 ]);
 export type PlanStatus = typeof PlanStatus.Type;
 
-/** A Plan without its steps, as boards show it. */
+/** A Plan without its cards, as boards show it. */
 const PlanSummary = Schema.Struct({
   version: Schema.Int,
   status: PlanStatus,
@@ -40,8 +40,8 @@ export const ProjectBoard = Schema.Struct({
   plan: PlanSummary,
   /** Cards in each column. */
   counts: CardCounts,
-  /** Whether the session's current Goal runs as an active kanban board. */
-  kanbanActive: Schema.Boolean,
+  /** Whether the session's current Goal runs as an active Goal board. */
+  boardRunning: Schema.Boolean,
   /** When the Plan was last saved. */
   updatedAt: Schema.String,
   /** The conversation's place among the project's Goals in the priority tree, from 0. */
@@ -68,7 +68,7 @@ const LegacyWorkflowPhase = Schema.Literals(["goal", "plan", "shaping", "execute
 export const WorkflowAction = Schema.Literals(["pause", "resume", "stop"]);
 export type WorkflowAction = typeof WorkflowAction.Type;
 
-export const GoalQuestion = Schema.Struct({
+export const OpenQuestion = Schema.Struct({
   id: Schema.String,
   question: Schema.String,
   blocking: Schema.Boolean,
@@ -171,7 +171,7 @@ const goalFields = {
   constraints: Schema.Array(Schema.String),
   nonGoals: Schema.Array(Schema.String),
   assumptions: Schema.Array(Schema.String),
-  openQuestions: Schema.Array(GoalQuestion),
+  openQuestions: Schema.Array(OpenQuestion),
   evidence: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
   verification: Verification.pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed(verificationDefault)),
@@ -185,8 +185,8 @@ export const GoalArtifact = Schema.Struct({
 });
 export type GoalArtifact = typeof GoalArtifact.Type;
 
-/** A step's work: what a replan must leave alone for the step to keep its progress. */
-const stepWorkFields = {
+/** A card's work: what a replan must leave alone for the card to keep its progress. */
+const cardWorkFields = {
   id: Schema.String,
   title: Schema.String,
   description: Schema.String,
@@ -194,13 +194,13 @@ const stepWorkFields = {
   acceptanceCriteria: Schema.Array(Schema.String),
   ruleRefs: Schema.Array(Schema.String),
 } as const;
-export const StepWork = Schema.Struct(stepWorkFields);
-export type StepWork = typeof StepWork.Type;
+export const CardWork = Schema.Struct(cardWorkFields);
+export type CardWork = typeof CardWork.Type;
 
-export const planStepFields = {
-  ...stepWorkFields,
+export const cardFields = {
+  ...cardWorkFields,
   expectedResults: Schema.Array(ExpectedResultId).annotate({
-    description: "Ids of the current Goal expected results this step serves.",
+    description: "Ids of the current Goal expected results this card serves.",
   }),
 } as const;
 
@@ -208,10 +208,10 @@ const recordedEvidence = Schema.Array(Schema.String).pipe(
   Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
 );
 
-/** A step as a Plan keeps it. */
-export const keptStepFields = {
-  ...planStepFields,
-  // Steps saved before steps named their expected results serve none.
+/** A card as a Plan keeps it. */
+export const keptCardFields = {
+  ...cardFields,
+  // Cards saved before cards named their expected results serve none.
   expectedResults: Schema.Array(ExpectedResultId).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
   ),
@@ -223,14 +223,14 @@ export const keptStepFields = {
   splitDepth: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 }))),
 } as const;
 
-export const PlanStep = Schema.Struct(keptStepFields);
-export type PlanStep = typeof PlanStep.Type;
+export const Card = Schema.Struct(keptCardFields);
+export type Card = typeof Card.Type;
 
 const planFields = {
   version: Schema.Int,
   goalVersion: Schema.Int,
   summary: Schema.String,
-  steps: Schema.Array(PlanStep),
+  cards: Schema.Array(Card),
   risks: Schema.Array(Schema.String),
   openQuestions: Schema.Array(Schema.String),
   evidence: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
@@ -357,12 +357,12 @@ export const BoardEdit = JsonTaggedUnion({
 });
 export type BoardEdit = typeof BoardEdit.Type;
 
-const StepPosition = Index.annotate({
-  identifier: "StepPosition",
-  description: "0-based position in the Plan's step list.",
+const CardPosition = Index.annotate({
+  identifier: "CardPosition",
+  description: "0-based position in the Plan's card list.",
 });
 
-/** List fields of a step/card that patch_items can append to or remove from. */
+/** List fields of a card that patch_items can append to or remove from. */
 export const CardList = Schema.Literals([
   "dependsOn",
   "acceptanceCriteria",
@@ -373,24 +373,24 @@ export const CardList = Schema.Literals([
 ]).annotate({ identifier: "CardList" });
 export type CardList = typeof CardList.Type;
 
-/** One change the model makes to the current Plan's steps; `action` picks it. */
+/** One change the model makes to the current Plan's cards; `action` picks it. */
 export const PlanEdit = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("add"),
-    // The model names the id so dependencies and later edits can refer to the new step.
-    step: Schema.Struct(planStepFields),
-    index: Schema.optionalKey(StepPosition),
+    // The model names the id so dependencies and later edits can refer to the new card.
+    card: Schema.Struct(cardFields),
+    index: Schema.optionalKey(CardPosition),
   }),
-  Schema.Struct({ action: Schema.Literal("edit"), stepId: Schema.String, patch: CardPatch }),
+  Schema.Struct({ action: Schema.Literal("edit"), cardId: Schema.String, patch: CardPatch }),
   Schema.Struct({
     action: Schema.Literal("patch_items"),
-    stepId: Schema.String,
+    cardId: Schema.String,
     list: CardList,
     add: Schema.optionalKey(Schema.Array(CardText)),
     remove: Schema.optionalKey(Schema.Array(CardText)),
   }),
-  Schema.Struct({ action: Schema.Literal("move"), stepId: Schema.String, index: StepPosition }),
-  Schema.Struct({ action: Schema.Literal("remove"), stepId: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("move"), cardId: Schema.String, index: CardPosition }),
+  Schema.Struct({ action: Schema.Literal("remove"), cardId: Schema.String }),
 ]);
 export type PlanEdit = typeof PlanEdit.Type;
 
@@ -456,7 +456,7 @@ export type BoardIntent = typeof BoardIntent.Type;
 
 /** A card with the author of the latest revision that changed it, when one is recorded. */
 export const BoardCard = Schema.Struct({
-  card: PlanStep,
+  card: Card,
   lastChange: Schema.NullOr(
     Schema.Struct({ author: Schema.NullOr(BoardAuthor), at: Schema.String }),
   ),

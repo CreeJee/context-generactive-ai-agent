@@ -1,7 +1,7 @@
 import { Effect, Match, Schema } from "effect";
 import { actionUnion, eachAction } from "../each-action.ts";
-import { ExpectedResult, GoalQuestion, ExpectedResultId, type GoalArtifact } from "./contracts.ts";
-import type { UpdateGoal } from "./workflow.ts";
+import { ExpectedResult, OpenQuestion, ExpectedResultId, type GoalArtifact } from "./contracts.ts";
+import type { WriteGoal } from "./workflow.ts";
 
 /** The Goal's plain text lists an edit can change item by item. */
 const GoalList = Schema.Literals(["constraints", "nonGoals", "assumptions"]).annotate({
@@ -37,7 +37,7 @@ const GoalEdit = actionUnion([
   }),
   eachAction({ actions: ["add_item", "remove_item"], fields: { list: GoalList, text: Text } }),
   Schema.Struct({ action: Schema.Literal("edit_item"), list: GoalList, text: Text, newText: Text }),
-  Schema.Struct({ action: Schema.Literal("add_question"), question: GoalQuestion }),
+  Schema.Struct({ action: Schema.Literal("add_question"), question: OpenQuestion }),
   Schema.Struct({
     action: Schema.Literal("edit_question"),
     questionId: Schema.String,
@@ -80,11 +80,11 @@ export class GoalEditRefused extends Schema.TaggedError<
 export const applyGoalEdits = Effect.fnUntraced(function* (
   goal: GoalArtifact | null,
   input: EditGoal,
-): Effect.fn.Return<UpdateGoal, GoalEditRefused> {
+): Effect.fn.Return<WriteGoal, GoalEditRefused> {
   if (goal === null) return yield* GoalEditRefused.make({ reason: "goal_missing", edit: null });
   if (goal.version !== input.goalVersion)
     return yield* GoalEditRefused.make({ reason: "goal_version_conflict", edit: null });
-  const start: UpdateGoal = {
+  const start: WriteGoal = {
     statement: goal.statement,
     expectedResults: goal.expectedResults,
     constraints: goal.constraints,
@@ -101,10 +101,10 @@ export const applyGoalEdits = Effect.fnUntraced(function* (
 });
 
 const applyGoalEdit = (
-  draft: UpdateGoal,
+  draft: WriteGoal,
   edit: GoalEdit,
   index: number,
-): Effect.Effect<UpdateGoal, GoalEditRefused> => {
+): Effect.Effect<WriteGoal, GoalEditRefused> => {
   const refuse = (reason: GoalEditRefused["reason"]) =>
     Effect.fail(GoalEditRefused.make({ reason, edit: index }));
   const hasExpectedResult = (id: string) =>

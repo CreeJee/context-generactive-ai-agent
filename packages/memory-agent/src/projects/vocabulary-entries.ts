@@ -50,7 +50,7 @@ export type VocabularyEntryInput = typeof VocabularyEntryInput.Type;
 /** An entry as this store keeps it. One with an English name is the wiki's. */
 export type VocabularyEntryWithoutEnglishName = Required<Omit<VocabularyEntryInput, "englishName">>;
 
-export const SaveVocabularyInput = Schema.Struct({
+export const EditVocabularyInput = Schema.Struct({
   entries: Schema.optionalKey(
     Schema.Array(VocabularyEntryInput).check(Schema.isMaxLength(maxVocabularyEntries)).annotate({
       description:
@@ -65,10 +65,10 @@ export const SaveVocabularyInput = Schema.Struct({
   ),
 });
 
-export const saveVocabularySpec = {
-  name: "save_vocabulary",
+export const editVocabularySpec = {
+  name: "edit_vocabulary",
   description: `Keep what words mean in this project in the project's vocabulary, which every later conversation, card agent and verifier of the project starts with. Save only what the user confirmed: a word, its name in English or a meaning they gave you, or one you proposed and they agreed to. What you found in the code, a document or an outside page is a proposal until then. An entry is worth proposing when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym; its name in English is its englishName, not another entry). When the user corrects a meaning, save the entry again with the corrected one. The vocabulary holds at most ${maxVocabularyEntries} entries. Returns which entries were saved and how many the vocabulary holds.`,
-  parameters: SaveVocabularyInput,
+  parameters: EditVocabularyInput,
 } as const;
 
 const make = Effect.gen(function* () {

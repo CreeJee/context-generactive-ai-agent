@@ -43,7 +43,7 @@ export const improvePrompts = {
         tool_failure:
           "같은 원인으로 도구 호출이 반복해서 실패했다. 실패 원인을 코드·스크립트·설정에서 없애고, 에이전트 지침 파일에 올바른 사용법을 추가한다.",
         card_failure:
-          "칸반 카드가 반복해서 실패하거나 다시 계획됐다. 실패 원인을 코드에서 고치고, 같은 작업을 할 때 지킬 점을 에이전트 지침 파일에 추가한다.",
+          "카드가 반복해서 실패하거나 다시 계획됐다. 실패 원인을 코드에서 고치고, 같은 작업을 할 때 지킬 점을 에이전트 지침 파일에 추가한다.",
       } satisfies Record<ReportedItem["source"], string>,
       failure: {
         model_failed: "모델이 답하지 않았다",

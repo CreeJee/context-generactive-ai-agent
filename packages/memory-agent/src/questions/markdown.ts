@@ -6,7 +6,7 @@ import type { DomainQuestion } from "./contracts.ts";
  * wording is fixed and deterministic, not a lingui message: the same questions give the same text.
  */
 
-export interface QuestionBundle {
+export interface DomainQuestionBundle {
   readonly recipientRole: string;
   readonly questionIds: ReadonlyArray<string>;
   readonly copyText: string;
@@ -39,9 +39,9 @@ const bundleText = (recipientRole: string, questions: ReadonlyArray<DomainQuesti
   [`[${recipientRole}님께 드리는 질문]`, ...questions.map(questionText)].join("\n\n");
 
 /** One bundle per recipient role, in the order each role first appears. */
-export const questionBundles = (
+export const domainQuestionBundles = (
   questions: ReadonlyArray<DomainQuestion>,
-): ReadonlyArray<QuestionBundle> => {
+): ReadonlyArray<DomainQuestionBundle> => {
   const roles = Arr.dedupe(questions.map(({ recipientRole }) => recipientRole));
   return roles.map((recipientRole) => {
     const mine = questions.filter((question) => question.recipientRole === recipientRole);
@@ -55,7 +55,7 @@ export const questionBundles = (
 
 /** Every bundle's text, separated by a rule. */
 export const allCopyText = (questions: ReadonlyArray<DomainQuestion>): string =>
-  questionBundles(questions)
+  domainQuestionBundles(questions)
     .map(({ copyText }) => copyText)
     .join("\n\n---\n\n");
 

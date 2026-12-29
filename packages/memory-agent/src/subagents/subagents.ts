@@ -6,7 +6,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { isTruthy } from "../truthy.ts";
 import { aborted } from "../runtime/aborted.ts";
 import { abortedByShutdown, serviceShutdown } from "../runtime/run-cancellation.ts";
-import { boardAgentOf, isBoardRun } from "../kanban/board-run.ts";
+import { boardAgentOf, isBoardRun } from "../goal-board/board-run.ts";
 import { projectInstructionsHook } from "../agent/project-instructions.ts";
 import { serverRestartedCode } from "../agent/run-state.ts";
 import {
@@ -128,7 +128,7 @@ function childInstructionsBody(name: string | null, instructions: string | null)
     "- Complete only your assigned task. The parent owns the session Goal, Plan, overall progress, integration and final verification. Report local blockers and remaining work in your answer; do not change the session workflow or delegate to another agent.",
     "- Every step sends the whole conversation to the model again. When you already know several things to read (files, searches, MCP reads), call those tools together in one step rather than one per step.",
     "- Older completed tool outputs may be replaced by a reference. Use read_tool_result with its ID to read a page of it again when needed.",
-    "- Keep your progress memo with update_memo as you work: it stays in view when older messages are left out, and it goes back with your answer.",
+    "- Keep your progress memo with edit_memo as you work: it stays in view when older messages are left out, and it goes back with your answer.",
     ...(isTruthy(instructions)
       ? [`Additional instructions from the parent agent:\n${instructions}`]
       : []),
@@ -628,7 +628,7 @@ const make = Effect.gen(function* () {
     /** Done once the attempt ended and its result was recorded. */
     readonly ended: Effect.Effect<void>;
     /**
-     * The kanban board started it (a card agent, a verifier or a resolver); the board stops it,
+     * The Goal board started it (a card agent, a verifier or a resolver); the board stops it,
      * not the chat's stop.
      */
     readonly boardOwned: boolean;
@@ -1756,7 +1756,7 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Runs one attempt of a named child that no parent chat run started, such as a kanban card's
+     * Runs one attempt of a named child that no parent chat run started, such as a card's
      * agent, and waits for its result. `register` sees the attempt before the child can call a
      * tool; when it fails the child never starts. Interrupting the effect stops the child and
      * waits until its result is recorded.

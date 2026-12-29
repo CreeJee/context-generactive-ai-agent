@@ -28,7 +28,7 @@ import { Nodes } from "./nodes.ts";
  * the agent's own notes of what it found, did, tried and left open, each resting
  * on memory nodes. Every entry is a `note` node that `cites` its evidence; changing or removing one
  * writes a later note that `supersedes` it, so nothing written is lost. The model reads the memo in
- * update_memo's answer; a request that no longer has that answer is given the memo as a message, so
+ * edit_memo's answer; a request that no longer has that answer is given the memo as a message, so
  * it outlasts what compaction leaves out.
  */
 
@@ -70,7 +70,7 @@ const entryFields = {
   ),
 };
 
-const UpdateMemoInput = Schema.Struct({
+const EditMemoInput = Schema.Struct({
   add: Schema.optionalKey(Schema.Array(Schema.Struct(entryFields))),
   replace: Schema.optionalKey(
     Schema.Array(
@@ -88,14 +88,14 @@ const UpdateMemoInput = Schema.Struct({
 });
 type WrittenEntry = Schema.Struct.Type<typeof entryFields>;
 
-const updateMemo = {
-  name: "update_memo",
+const editMemo = {
+  name: "edit_memo",
   description: `Keep this conversation's progress memo: what you found, did and tried, each with the evidence it rests on, and what is still open. The memo stays in view when older messages are left out, so keep it current and short (at most ${summaryCharacters} characters). Entries are your notes, not the user's words.`,
-  parameters: UpdateMemoInput,
+  parameters: EditMemoInput,
 } as const;
 
 const memoHeading =
-  "Progress memo: your own notes for this conversation as they stand here, kept when older messages are left out. They are not the user's words. A later update_memo answer or progress memo replaces them. Keep them current with update_memo.";
+  "Progress memo: your own notes for this conversation as they stand here, kept when older messages are left out. They are not the user's words. A later edit_memo answer or progress memo replaces them. Keep them current with edit_memo.";
 
 /** The memo as a message of a request. */
 export const memoText = (entries: ReadonlyArray<MemoEntry>) =>
@@ -133,7 +133,7 @@ export const memoView = (entries: ReadonlyArray<MemoEntry>) =>
 const sameView = Schema.toEquivalence(MemoView);
 const decodeUpdated = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ memo: MemoView })));
 
-/** Whether the memo `messages` showed last, as a message or update_memo's answer, is `entries`. */
+/** Whether the memo `messages` showed last, as a message or edit_memo's answer, is `entries`. */
 const showsMemo = (
   messages: ReadonlyArray<ConversationMessage>,
   entries: ReadonlyArray<MemoEntry>,
@@ -141,7 +141,7 @@ const showsMemo = (
   const updates = HashSet.fromIterable(
     Iterable.flatMap(messages, ({ toolCalls = [] }) =>
       Iterable.filterMap(toolCalls, (call) =>
-        call.function.name === updateMemo.name ? Result.succeed(call.id) : Result.failVoid,
+        call.function.name === editMemo.name ? Result.succeed(call.id) : Result.failVoid,
       ),
     ),
   );
@@ -280,7 +280,7 @@ const make = Effect.gen(function* () {
         substr(call.text, 1, ${quotableCharacters}) AS text, answer.to_id AS "resultId"
       FROM nodes call JOIN edges answer ON answer.from_id = call.id AND answer.kind = 'returns'
       WHERE call.session_id = ${sessionId} AND call.kind = 'tool_call'
-        AND json_extract(call.detail, '$.toolName') <> ${updateMemo.name}
+        AND json_extract(call.detail, '$.toolName') <> ${editMemo.name}
       ORDER BY call.seq DESC`,
   });
 
@@ -348,7 +348,7 @@ const make = Effect.gen(function* () {
     );
 
   /** Applies a memo change, all of it or, when any part is refused, none of it. */
-  const write = (binding: MemoBinding, input: typeof UpdateMemoInput.Type) =>
+  const write = (binding: MemoBinding, input: typeof EditMemoInput.Type) =>
     Effect.gen(function* () {
       const before = yield* current(binding.sessionId);
       const known = HashSet.fromIterable(Iterable.map(before, (entry) => entry.id));
@@ -421,9 +421,9 @@ const make = Effect.gen(function* () {
   return {
     current,
 
-    /** update_memo for a run of the session. */
+    /** edit_memo for a run of the session. */
     toolFor: (binding: MemoBinding) =>
-      runTool({ ...updateMemo, handler: (input) => write(binding, input) }),
+      runTool({ ...editMemo, handler: (input) => write(binding, input) }),
 
     /** The session's memo as a message, unless it has none or `sent` shows it as it stands. */
     noteFor:

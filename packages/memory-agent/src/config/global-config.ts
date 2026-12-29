@@ -22,7 +22,7 @@ import {
   CrossProviderMediaConsentSettings,
   EmbeddingChoice,
   GpuCheck,
-  KanbanConcurrency,
+  CardConcurrency,
   ContextEngineId,
   SummaryStartPercent,
 } from "./contracts.ts";
@@ -64,6 +64,11 @@ const LegacyGpuCheck = Schema.Union([
 ]);
 const legacyGpuCheck = Schema.decodeUnknownOption(LegacyGpuCheck);
 
+/** `cardConcurrency` under the name releases up to 0.11.4 wrote. */
+const legacyCardConcurrency = Schema.decodeUnknownOption(
+  Schema.Struct({ kanbanConcurrency: Schema.Finite }),
+);
+
 /** User-wide settings. Secrets never go here; they belong in the OS keychain. */
 export const Settings = Schema.Struct({
   /** The single endpoint of releases before compatible accounts; read via `compatibleAccountsOf`. */
@@ -92,8 +97,8 @@ export const Settings = Schema.Struct({
   summaryStartPercent: Schema.optional(SummaryStartPercent),
   /** `defaultContextEngine` when unset. Read via `ContextEngines`. */
   contextEngine: Schema.optional(ContextEngineId),
-  /** Half the CPU cores (1 to 4) when unset; read via `KanbanSettings`. */
-  kanbanConcurrency: Schema.optional(KanbanConcurrency),
+  /** Half the CPU cores (1 to 4) when unset; read via `BoardSettings`. */
+  cardConcurrency: Schema.optional(CardConcurrency),
   /** The planner's model; the selected model when unset. Read via `ActiveProvider.selectedFor`. */
   plannerModel: Schema.optional(ModelSelection),
   /** The card executor's model; the selected model when unset. */
@@ -187,10 +192,15 @@ const make = Effect.gen(function* () {
       Effect.catchReason("GlobalConfigFailed", "MissingFile", () => Effect.succeed(null)),
     );
     if (json === null) return {};
-    const stored = yield* Schema.decodeEffect(storedFile)(json).pipe(
+    const inFile = yield* Schema.decodeEffect(storedFile)(json).pipe(
       Effect.mapError(invalidSettings),
     );
-    const migratedGpuCheck = legacyGpuCheck(stored.gpuCheck);
+    const renamed = legacyCardConcurrency(inFile);
+    const stored = Option.match(renamed, {
+      onNone: () => inFile,
+      onSome: ({ kanbanConcurrency }) => ({ cardConcurrency: kanbanConcurrency, ...inFile }),
+    });
+    const migratedGpuCheck = legacyGpuCheck(inFile.gpuCheck);
     const settings = yield* Option.match(migratedGpuCheck, {
       onNone: () => Effect.succeed(stored),
       onSome: (gpuCheck) =>
@@ -205,7 +215,7 @@ const make = Effect.gen(function* () {
       isTruthy(settings.reasoningEffort) &&
       settings.provider === undefined;
     // An older file is written back once, so later reads take the current form only.
-    return Option.isSome(migratedGpuCheck) || legacyProvider
+    return Option.isSome(renamed) || Option.isSome(migratedGpuCheck) || legacyProvider
       ? yield* write(legacyProvider ? { ...settings, provider: "openai" } : settings)
       : settings;
   });

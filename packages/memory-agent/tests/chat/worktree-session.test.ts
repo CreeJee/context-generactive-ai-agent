@@ -3,7 +3,7 @@ import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { projectUnder } from "../../src/index.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { git } from "../../src/testing/kanban.ts";
+import { git } from "../../src/testing/goal-board.ts";
 import type { ScriptedResponder, ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { openPage } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";

@@ -22,16 +22,28 @@
 
 뜻 하나에 한국어 이름과 영어 이름을 하나씩만 둡니다. 화면 문구, 문서, 모델에게 주는 지시문이 이 짝을 쓰고, 코드 이름은 영어 이름을 따릅니다.
 
-| 한국어    | 영어                | 코드                     | 피할 표현                                 | 뜻                                            |
-| --------- | ------------------- | ------------------------ | ----------------------------------------- | --------------------------------------------- |
-| Goal      | Goal                | `Goal`                   | `목표`                                    | 한 대화가 맡은 전체 작업입니다.               |
-| 플래너    | Planner             | `planner`                | `계획자`, `Plan 작성자`, `오케스트레이터` | Plan을 쓰고 고치는 에이전트입니다.            |
-| 기대 결과 | Expected result     | `expectedResult`         | `outcome`                                 | Goal이 끝났을 때 이루어져 있어야 할 것입니다. |
-| 완료 조건 | Acceptance criteria | `acceptanceCriteria`     | —                                         | 카드 하나가 통과하려면 맞아야 할 것입니다.    |
-| 검증      | Verification        | `verify`, `verification` | `스펙 검사`, `check`                      | 카드나 Goal이 맞게 됐는지 보는 일입니다.      |
-| 결과      | Result              | `result`                 | `outcome`                                 | 실행이나 요청이 어떻게 끝났는지입니다.        |
+| 한국어    | 영어                | 코드                     | 피할 표현                                 | 뜻                                                                                                                           |
+| --------- | ------------------- | ------------------------ | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Goal      | Goal                | `Goal`                   | `목표`                                    | 한 대화가 맡은 전체 작업입니다.                                                                                              |
+| 카드      | Card                | `Card`                   | `step`, `단계`                            | Plan을 이루는 작업 하나입니다. 에이전트 하나가 맡고, 완료 조건으로 검증받습니다.                                             |
+| Goal 보드 | Goal board          | `goalBoard`, `Board…`    | `칸반`, `kanban`                          | 한 Goal의 카드를 상태별로 보여 주고 실행하고 조작하는 곳입니다. Goal마다 하나입니다. 앞뒤로 분명하면 `보드`라고 줄여 씁니다. |
+| 플래너    | Planner             | `planner`                | `계획자`, `Plan 작성자`, `오케스트레이터` | Plan을 쓰고 고치는 에이전트입니다.                                                                                           |
+| 기대 결과 | Expected result     | `expectedResult`         | `outcome`                                 | Goal이 끝났을 때 이루어져 있어야 할 것입니다.                                                                                |
+| 완료 조건 | Acceptance criteria | `acceptanceCriteria`     | —                                         | 카드 하나가 통과하려면 맞아야 할 것입니다.                                                                                   |
+| 검증      | Verification        | `verify`, `verification` | `스펙 검사`, `check`                      | 카드나 Goal이 맞게 됐는지 보는 일입니다.                                                                                     |
+| 결과      | Result              | `result`                 | `outcome`                                 | 실행이나 요청이 어떻게 끝났는지입니다.                                                                                       |
 
-`orchestrator`도 한 이름으로 셋을 가리켰으므로 쓰지 않습니다. 보드를 정해진 규칙대로 돌리는 코드는 보드 루프(`BoardLoop`), 판단하는 에이전트는 플래너, 모델에게 알림을 보내는 쪽은 앱(`app`)입니다.
+`step`은 모델이 한 번 답하고 도구를 부르는 실행 루프의 한 차례만 가리킵니다. `orchestrator`도 한 이름으로 셋을 가리켰으므로 쓰지 않습니다. 보드를 정해진 규칙대로 돌리는 코드는 보드 루프(`BoardLoop`), 판단하는 에이전트는 플래너, 모델에게 알림을 보내는 쪽은 앱(`app`)입니다.
+
+## 도구 이름의 동사
+
+모델이 부르는 도구의 이름은 하는 일을 동사로 드러냅니다. 저장된 것을 읽고 고치는 도구는 아래 셋만 씁니다. `update`, `change`, `save`는 전체를 쓰는지 일부를 고치는지 알 수 없어서 쓰지 않습니다.
+
+| 동사    | 뜻                                                            | 예                                                |
+| ------- | ------------------------------------------------------------- | ------------------------------------------------- |
+| `read`  | 읽습니다.                                                     | `read_goal_board`, `read_domain_questions`        |
+| `write` | 전체를 새로 씁니다.                                           | `write_goal`, `write_plan`                        |
+| `edit`  | 일부를 바꿉니다. 더하기, 지우기, 상태 바꾸기도 여기에 듭니다. | `edit_goal_board`, `edit_vocabulary`, `edit_plan` |
 
 ## 2계층 위키·질문·판단·어휘
 
@@ -53,7 +65,7 @@
 
 | 표준 용어    | 코드 / 영문    | 피할 표현                                           | 뜻                                                                                                              |
 | ------------ | -------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Goal         | `Goal`         | `목표`                                              | 한 대화에 연결되어 승인된 `Plan`(격리된 Git worktree의 칸반 보드)으로 실행되는 최상위 작업 단위입니다.          |
+| Goal         | `Goal`         | `목표`                                              | 한 대화에 연결되어 승인된 `Plan`(격리된 Git worktree의 Goal 보드)으로 실행되는 최상위 작업 단위입니다.          |
 | Plan         | `Plan`         | `계획`, `플랜`                                      | `Goal`을 실행하는 카드 목록과 의존 관계 계획입니다.                                                             |
 | Wiki Base    | `Wiki Base`    | —                                                   | 프로젝트의 단일 정본 LLM 위키 원장(`baseRevision`)입니다. 승격된 `Wiki Overlay`로만 바뀝니다.                   |
 | Wiki Overlay | `Wiki Overlay` | —                                                   | `Goal` 단위로 `Wiki Base` 위에 얹는 스펙 변경층(`draft` → `approved` 잠금 → `promoted` 또는 `discarded`)입니다. |
@@ -65,9 +77,9 @@
 
 | 영역                         | 기존 표현                                                                                   | 표준 표현                                                                                       |
 | ---------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| 칸반 worktree 정리           | `CardWorkspace.settle`, `WorktreeSettlement`, `settleCard`, `settleGoal`, `settleDelivered` | `cleanup`, `WorktreeCleanup`, `cleanupCardWorktree`, `cleanupEndedGoal`, `cleanupDeliveredCard` |
+| 카드 worktree 정리           | `CardWorkspace.settle`, `WorktreeSettlement`, `settleCard`, `settleGoal`, `settleDelivered` | `cleanup`, `WorktreeCleanup`, `cleanupCardWorktree`, `cleanupEndedGoal`, `cleanupDeliveredCard` |
 | 새 Goal 전환 요청 처리       | `NewGoalSettlement`, `settleNewGoal`, `settleNewGoalRequest`                                | `NewGoalResolution`, `resolveNewGoal`                                                           |
-| 칸반 보드 변경 요청 처리     | `settleChangeRequest`, `settle_change_request`                                              | `resolveChangeRequest`, `resolve_change_request`                                                |
+| 카드 변경 요청 처리          | `settleChangeRequest`, `settle_change_request`                                              | `resolveChangeRequest`, `resolve_change_request`                                                |
 | 대화 대기열·요청 후처리      | `settleQueue`, `settleQueueAfter`, `settleRequest`, `settleAfterResponse`                   | `advanceQueue`, `advanceQueueAfterRun`, `completeRequest`, `finalizeResponse`                   |
 | OAuth / MCP 로그인 완료      | `settleLogin`                                                                               | `finishLogin`                                                                                   |
 | 카드 승인·병합 완료          | `settleCardApproval`, `mergeSettled`, `settledMerge`                                        | `resolveCardApproval`, `mergeCompleted`, `completedMerge`                                       |
@@ -87,7 +99,7 @@
 HTTP 경로·필드·값·거절 사유, DB 표·열·JSON, workflow 이름, 모델에게 보이는 도구 이름·입력·결과도 위 이름을 쓴다. 코드와 데이터의 이름이 같으므로 그 사이를 잇는 변환을 두지 않는다.
 
 - 저장된 이름을 바꿀 때는 마이그레이션으로 한 번에 옮긴다. 두 이름을 모두 읽는 코드나 SQL의 `CASE`를 두지 않는다. JSON 안의 이름은 `src/db/stored-json.ts`로 옮긴다.
-- workflow의 이름을 바꾸면 실행 id도 바뀐다. 저장된 실행의 id를 끝난 것까지 함께 옮긴다. 옮기지 않으면 기다리던 실행이 재시작한 뒤 이어지지 않고, 이미 답한 결정을 다시 묻는다.
+- workflow나 큐의 이름을 바꾸면 실행 id와 큐 항목 id도 바뀐다. 저장된 것을 끝난 것까지 함께 옮긴다. 옮기지 않으면 기다리던 실행이 재시작한 뒤 이어지지 않고, 이미 답한 결정을 다시 묻거나 일하던 카드를 처음부터 다시 돌린다.
 - 주고받는 이름을 바꾸면 Context Agent 앱의 `engineRelease.ts`와 읽는 쪽을 같은 릴리스에서 함께 올린다.
 - 사람과 모델이 쓴 글, 메모리 그래프의 노드, 옛 마이그레이션이 읽는 이름은 기록이므로 그대로 둔다.
 - 밖에서 정한 이름은 그대로 둔다. AG-UI의 `RUN_FINISHED.outcome`, ACP의 `outcome`과 `turn`이 여기에 든다. ACP의 turn 하나에는 여러 `Run`이 들어갈 수 있어서 `Run`이라고 부르면 틀린 말이 된다.

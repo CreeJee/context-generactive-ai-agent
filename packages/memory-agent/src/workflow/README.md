@@ -1,6 +1,6 @@
 # workflow
 
-대화마다 하나인 Goal과 Plan을 저장하고, 무엇이 언제 바뀔 수 있는지를 정한다. 승인된 Plan의 카드를 실제로 돌리는 것은 [kanban](../kanban/README.md)이다. 재시작을 견디는 Goal run의 기록과 다시 시도하기 전의 대기도 이 폴더가 맡는다.
+대화마다 하나인 Goal과 Plan을 저장하고, 무엇이 언제 바뀔 수 있는지를 정한다. 승인된 Plan의 카드를 실제로 돌리는 것은 [goal-board](../goal-board/README.md)다. 재시작을 견디는 Goal run의 기록과 다시 시도하기 전의 대기도 이 폴더가 맡는다.
 
 ## Goal의 상태
 

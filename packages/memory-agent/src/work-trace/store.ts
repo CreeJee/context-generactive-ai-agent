@@ -332,7 +332,7 @@ const make = Effect.gen(function* () {
     // A board run (`isBoardRun`) is the board's to run again; one without a conversation or an
     // agent cannot be continued.
     const afterRestart = sql`CASE
-        WHEN task.parent_run_id GLOB 'kanban:*' THEN 'board'
+        WHEN task.parent_run_id GLOB 'board:*' THEN 'board'
         WHEN task.origin_session_id IS NULL OR task.agent_id IS NULL THEN 'stopped'
         ELSE 'continued'
       END`;
@@ -804,9 +804,9 @@ const make = Effect.gen(function* () {
    * Goals to merge. Deleting this conversation would end that wait without the merge.
    */
   const goalDependentsOf = (sessionId: Statement.Fragment) =>
-    sql`SELECT 1 FROM kanban_goal_dependencies dependency
+    sql`SELECT 1 FROM goal_dependencies dependency
         JOIN workflow_goal_instances goal ON goal.goal_instance_id = dependency.depends_on
-        JOIN kanban_goals board ON board.goal_instance_id = dependency.goal_instance_id
+        JOIN goal_boards board ON board.goal_instance_id = dependency.goal_instance_id
         JOIN workflow_goal_instances waiting
           ON waiting.goal_instance_id = dependency.goal_instance_id
         WHERE goal.session_id = ${sessionId} AND waiting.session_id <> ${sessionId}
@@ -863,16 +863,16 @@ const make = Effect.gen(function* () {
     yield* run(
       sql`DELETE FROM workflow_goal_native_artifacts WHERE goal_instance_id IN (${goals})`,
     );
-    yield* run(sql`DELETE FROM kanban_cards WHERE goal_instance_id IN (${goals})`);
+    yield* run(sql`DELETE FROM board_cards WHERE goal_instance_id IN (${goals})`);
     yield* run(sql`DELETE FROM persisted_queue_items WHERE id IN
-      (SELECT queue_item_id FROM kanban_card_attempts WHERE goal_instance_id IN (${goals}))`);
-    yield* run(sql`DELETE FROM kanban_card_attempts WHERE goal_instance_id IN (${goals})`);
-    yield* run(sql`DELETE FROM kanban_card_runs WHERE goal_instance_id IN (${goals})`);
-    yield* run(sql`DELETE FROM kanban_decision_followups WHERE goal_instance_id IN (${goals})`);
-    yield* run(sql`DELETE FROM kanban_goal_schedules WHERE goal_instance_id IN (${goals})`);
-    yield* run(sql`DELETE FROM kanban_goal_dependencies
+      (SELECT queue_item_id FROM card_attempts WHERE goal_instance_id IN (${goals}))`);
+    yield* run(sql`DELETE FROM card_attempts WHERE goal_instance_id IN (${goals})`);
+    yield* run(sql`DELETE FROM card_runs WHERE goal_instance_id IN (${goals})`);
+    yield* run(sql`DELETE FROM developer_decision_followups WHERE goal_instance_id IN (${goals})`);
+    yield* run(sql`DELETE FROM goal_schedules WHERE goal_instance_id IN (${goals})`);
+    yield* run(sql`DELETE FROM goal_dependencies
       WHERE goal_instance_id IN (${goals}) OR depends_on IN (${goals})`);
-    yield* run(sql`DELETE FROM kanban_goal_ranks WHERE session_id = ${sessionId}`);
+    yield* run(sql`DELETE FROM goal_ranks WHERE session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM developer_decision_closures WHERE execution_id IN (${executions})`);
     yield* run(sql`DELETE FROM owner_workflow_executions WHERE execution_id IN (${executions})`);
     yield* run(sql`DELETE FROM workflow_execution_subjects WHERE session_id = ${sessionId}`);

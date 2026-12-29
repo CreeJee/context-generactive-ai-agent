@@ -10,13 +10,13 @@ import {
   migrations,
   uncertainCardDecisionsMigration,
 } from "../../src/db/migrations.ts";
-import { CardAttemptResult, KanbanStorageFailed } from "../../src/kanban/card-attempts.ts";
-import { CardFailure } from "../../src/kanban/failures.ts";
-import { DeveloperDecisionExecution } from "../../src/kanban/developer-decision.ts";
+import { CardAttemptResult, BoardStorageFailed } from "../../src/goal-board/card-attempts.ts";
+import { CardFailure } from "../../src/goal-board/failures.ts";
+import { DeveloperDecisionExecution } from "../../src/goal-board/developer-decision.ts";
 import {
   DeveloperDecisionPayload,
   developerDecisionWorkflow,
-} from "../../src/kanban/developer-decision-schema.ts";
+} from "../../src/goal-board/developer-decision-schema.ts";
 import {
   OwnerWorkflowStorage,
   ownerWorkflowStorageLayer,
@@ -48,7 +48,7 @@ const tempFile = Effect.gen(function* () {
 
 /** The attempt's result as the engine stores it: an Exit of the workflow's own codec. */
 const AttemptExit = Schema.toCodecJson(
-  Schema.Exit(CardAttemptResult, KanbanStorageFailed, Schema.Defect()),
+  Schema.Exit(CardAttemptResult, BoardStorageFailed, Schema.Defect()),
 );
 /** The execution's result: that Exit inside the storage's `Complete`. */
 const StoredResult = Schema.fromJsonString(Schema.TaggedStruct("Complete", { exit: AttemptExit }));
@@ -223,10 +223,10 @@ describe("card decisions about a run whose effects are unknown", () => {
     });
 
   const board = sqlAll(
-    `SELECT s.value ->> '$.id' AS id, s.value ->> '$.status' AS status
+    `SELECT c.value ->> '$.id' AS id, c.value ->> '$.status' AS status
      FROM session_workflows w JOIN workflow_state_revisions r ON r.id = w.revision_id,
-       json_each(r.plan_json, '$.steps') s
-     WHERE w.session_id = 's' ORDER BY s.key`,
+       json_each(r.plan_json, '$.cards') c
+     WHERE w.session_id = 's' ORDER BY c.key`,
   );
   const boardChanges = sqlAll(
     `SELECT c.revision_id, c.card_ids_json, r.goal_instance_id, r.author_json
@@ -289,7 +289,9 @@ describe("card decisions about a run whose effects are unknown", () => {
             expect(yield* requestsIn("developer_decision_facts")).toEqual(left);
             expect(yield* requestsIn("owner_workflow_deferreds")).toEqual([]);
             expect(yield* requestsIn("owner_workflow_activities")).toEqual([]);
-            expect(yield* sqlAll("SELECT request_id FROM kanban_decision_followups")).toEqual([]);
+            expect(yield* sqlAll("SELECT request_id FROM developer_decision_followups")).toEqual(
+              [],
+            );
             expect(yield* requestsIn("workflow_execution_subjects")).toEqual(["key:retry"]);
             // a waited only on the request that went; c still waits on another one.
             expect(yield* board).toEqual([
@@ -302,15 +304,13 @@ describe("card decisions about a run whose effects are unknown", () => {
               { revision_id: 2, card_ids_json: '["a"]', goal_instance_id: "g", author_json: null },
             ]);
             expect(
-              yield* sqlAll("SELECT card_id, reason FROM kanban_cards ORDER BY card_id"),
+              yield* sqlAll("SELECT card_id, reason FROM board_cards ORDER BY card_id"),
             ).toEqual([
               { card_id: "a", reason: null },
               { card_id: "b", reason: '{"type":"DeadLettered"}' },
             ]);
             expect(
-              yield* sqlAll(
-                "SELECT card_id, result_json FROM kanban_card_attempts ORDER BY card_id",
-              ),
+              yield* sqlAll("SELECT card_id, result_json FROM card_attempts ORDER BY card_id"),
             ).toEqual([
               {
                 card_id: "a",

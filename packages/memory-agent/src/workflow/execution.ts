@@ -133,7 +133,7 @@ const make = Effect.gen(function* () {
         SELECT 1 FROM chat_runs r
         WHERE r.started_at >= ${since} AND r.saved_steps > 0
           AND (r.thread_id = ${sessionId}
-            OR r.run_id IN (SELECT c.run_id FROM kanban_card_runs c
+            OR r.run_id IN (SELECT c.run_id FROM card_runs c
               WHERE c.goal_instance_id = ${goalInstanceId}))
       ) AS value`,
   });

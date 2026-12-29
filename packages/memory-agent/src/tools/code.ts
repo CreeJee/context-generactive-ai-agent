@@ -70,31 +70,31 @@ const programCallable = {
   run_subagent: false,
   resume_subagent: false,
   get_subagent_reports: false,
-  update_memo: false,
+  edit_memo: false,
   start_new_goal: false,
-  update_goal: false,
+  write_goal: false,
   edit_goal: false,
-  update_plan: false,
+  write_plan: false,
   edit_plan: false,
   close_plan: false,
-  read_kanban_board: true,
-  edit_kanban_board: false,
+  read_goal_board: true,
+  edit_goal_board: false,
   read_wiki: false,
   resolve_plan_graph: false,
   edit_wiki_overlay: false,
   record_card_verdict: false,
   run_code: false,
   // A note for later runs: what is worth keeping is the model's own call, not a program's.
-  save_project_commands: false,
+  edit_project_commands: false,
   // What a word means is agreed with the user, never decided by a program.
-  save_vocabulary: false,
+  edit_vocabulary: false,
   // Fetching a public page changes no domain state and costs nothing, so a program may loop over pages.
   web_fetch: true,
   yield_card: false,
   // Domain questions and assumptions are the planner's and card agent's own judgement.
-  read_goal_questions: false,
-  edit_goal_questions: false,
-  record_assumption: false,
+  read_domain_questions: false,
+  edit_domain_questions: false,
+  record_agent_assumption: false,
 } as const satisfies Record<keyof typeof builtinToolEffects, boolean>;
 
 const notCallable = HashSet.fromIterable(

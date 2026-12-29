@@ -6,7 +6,7 @@ import {
   AppEvents,
   Boards,
   GoalOrder,
-  GoalQuestions,
+  DomainQuestions,
   GoalSchedules,
   Graph,
   Interpretations,
@@ -22,7 +22,7 @@ import {
   ProjectSkills,
   projectAtFolder,
   projectOfFolder,
-  questionBundles,
+  domainQuestionBundles,
   readStructuredEvidence,
   renderWikiMarkdown,
   Sessions,
@@ -31,7 +31,7 @@ import {
   wikiDiff,
 } from "memory-agent";
 import { AppApi, ProjectKnowledgeJobCommand } from "memory-agent/app-api";
-import { kanbanRefusal } from "../kanban-failures.ts";
+import { boardRefusal } from "../board-failures.ts";
 import { viewProjectMemory } from "../project-memory.ts";
 
 const projectNotFound = () => Effect.fail({ error: "project_not_found" } as const);
@@ -57,7 +57,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const boards = yield* Boards;
     const wiki = yield* Wiki;
     const vocabulary = yield* ProjectVocabulary;
-    const goalQuestions = yield* GoalQuestions;
+    const domainQuestions = yield* DomainQuestions;
     const knowledgeJobs = yield* ProjectKnowledgeJobs;
     const memoryContext = yield* Effect.context<
       Graph | Interpretations | MemorySearch | Nodes | SqlClient.SqlClient
@@ -88,7 +88,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
         { concurrency: 8 },
       );
 
-    const kanbanSettings = (projectId: string) =>
+    const boardSettings = (projectId: string) =>
       Effect.all(
         {
           protectedBranches: schedules.protectedBranches(projectId),
@@ -172,17 +172,17 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           });
           return { prompt };
         }).pipe(Effect.orDie),
-      kanban: ({ params }) =>
+      boardSettings: ({ params }) =>
         projects.get(params.project).pipe(
-          Effect.andThen(kanbanSettings(params.project)),
+          Effect.andThen(boardSettings(params.project)),
           Effect.catchTags({
-            ProjectNotFound: kanbanRefusal.ProjectNotFound,
-            GoalScheduleStorageFailed: kanbanRefusal.GoalScheduleStorageFailed,
-            SqlError: kanbanRefusal.SqlError,
-            SchemaError: kanbanRefusal.SchemaError,
+            ProjectNotFound: boardRefusal.ProjectNotFound,
+            GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,
+            SqlError: boardRefusal.SqlError,
+            SchemaError: boardRefusal.SchemaError,
           }),
         ),
-      kanbanAction: ({ params, payload }) =>
+      boardSettingsAction: ({ params, payload }) =>
         projects.get(params.project).pipe(
           Effect.andThen(
             Match.valueTags(payload, {
@@ -200,25 +200,25 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                 }),
             }),
           ),
-          Effect.andThen(kanbanSettings(params.project)),
+          Effect.andThen(boardSettings(params.project)),
           Effect.catchTags({
-            ProjectNotFound: kanbanRefusal.ProjectNotFound,
-            SessionNotFound: kanbanRefusal.SessionNotFound,
-            GoalScheduleRefused: kanbanRefusal.GoalScheduleRefused,
-            GoalScheduleStorageFailed: kanbanRefusal.GoalScheduleStorageFailed,
-            KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
-            SqlError: kanbanRefusal.SqlError,
-            SchemaError: kanbanRefusal.SchemaError,
+            ProjectNotFound: boardRefusal.ProjectNotFound,
+            SessionNotFound: boardRefusal.SessionNotFound,
+            GoalScheduleRefused: boardRefusal.GoalScheduleRefused,
+            GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,
+            BoardStorageFailed: boardRefusal.BoardStorageFailed,
+            SqlError: boardRefusal.SqlError,
+            SchemaError: boardRefusal.SchemaError,
           }),
         ),
       boards: ({ params }) =>
         projects.get(params.project).pipe(
           Effect.andThen(boards.list(params.project)),
           Effect.catchTags({
-            ProjectNotFound: kanbanRefusal.ProjectNotFound,
-            WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
-            SqlError: kanbanRefusal.SqlError,
-            SchemaError: kanbanRefusal.SchemaError,
+            ProjectNotFound: boardRefusal.ProjectNotFound,
+            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            SqlError: boardRefusal.SqlError,
+            SchemaError: boardRefusal.SchemaError,
           }),
         ),
       wiki: ({ params, query }) =>
@@ -250,8 +250,8 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               const [overlays, questions, assumptions, challengedProvenance] = yield* Effect.all(
                 [
                   wiki.listOverlays(project.id),
-                  goalQuestions.listProjectQuestions(project.id),
-                  goalQuestions.listProjectAssumptions(project.id),
+                  domainQuestions.listProjectQuestions(project.id),
+                  domainQuestions.listProjectAssumptions(project.id),
                   wiki.listChallengedProvenance(project.id, selectedOverlay),
                 ],
                 { concurrency: 1 },
@@ -276,7 +276,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                 challengedProvenance,
                 questions,
                 assumptions,
-                openBundles: questionBundles(openQuestions),
+                openBundles: domainQuestionBundles(openQuestions),
                 openAllCopyText: allCopyText(openQuestions),
                 markdownFiles: renderWikiMarkdown(view),
               };

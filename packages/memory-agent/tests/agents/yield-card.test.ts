@@ -2,10 +2,10 @@ import { Effect, MutableHashMap, Option } from "effect";
 import type { ScriptedInvocation } from "memory-agent/testing";
 import { expect } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAgent, CardAgentResult, CardVerifier } from "../../src/kanban/card-agent.ts";
-import { CardYieldReason } from "../../src/kanban/failures.ts";
+import { CardAgent, CardAgentResult, CardVerifier } from "../../src/goal-board/card-agent.ts";
+import { CardYieldReason } from "../../src/goal-board/failures.ts";
 import { Subagents } from "../../src/subagents/subagents.ts";
-import { card } from "../../src/testing/kanban.ts";
+import { card } from "../../src/testing/goal-board.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { testAgent } from "../support/test-env.ts";
 import { current, freshProject, heldDefaultResponse } from "./agent-env.ts";
@@ -48,13 +48,13 @@ testAgent({ testProvider: { responder } })("yield_card", (it) => {
     Effect.gen(function* () {
       yield* current(selectTestModel());
       const { project, sessionId } = yield* freshProject();
-      const step = { ...card("y1"), status: "ready" as const, evidence: [] };
+      const planCard = { ...card("y1"), status: "ready" as const, evidence: [] };
       const worktree = { toolRoot: project.root, deniedRoots: [] };
       const result = yield* (yield* current(CardAgent)).run({
         sessionId,
         projectId: project.id,
         goalInstanceId: "goal-1",
-        card: step,
+        card: planCard,
         attemptNo: 1,
         worktree,
 
@@ -84,7 +84,7 @@ testAgent({ testProvider: { responder } })("yield_card", (it) => {
         sessionId,
         projectId: project.id,
         goalInstanceId: "goal-1",
-        card: step,
+        card: planCard,
         worktree,
         report: "done",
       });

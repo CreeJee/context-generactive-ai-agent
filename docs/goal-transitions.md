@@ -59,7 +59,7 @@
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
 - `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Closed, Running, 그대로
-- `ExpectedResultsMet`: Completed, 거절: `steps_incomplete`
+- `ExpectedResultsMet`: Completed, 거절: `cards_incomplete`
 - `CardsReclassified`: 거절: `plan_current`
 
 ## `GoalChanged`
@@ -75,7 +75,7 @@
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
 - `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Closed, GoalChanged, 그대로
-- `ExpectedResultsMet`: Completed, 거절: `steps_incomplete`
+- `ExpectedResultsMet`: Completed, 거절: `cards_incomplete`
 - `CardsReclassified`: Running, 거절: `goal_not_active`
 
 ## `Paused`

@@ -51,7 +51,7 @@ export const MessageSource = Schema.Struct({
 /** Why the app, not the user, sent a message: to start a run, or into one. */
 export const AppMessageNote = Schema.Struct({
   /**
-   * What the run goes on with: the ended tasks' results, the approved Plan, the kanban board, or
+   * What the run goes on with: the ended tasks' results, the approved Plan, the Goal board, or
    * the user's request a restart cut off (`restarted`), for a message that starts a run; its own
    * work (`run`), for task notifications that joined the run in progress.
    */

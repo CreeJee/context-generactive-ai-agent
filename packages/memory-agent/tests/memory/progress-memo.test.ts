@@ -21,7 +21,7 @@ const Updated = Schema.Struct({
 });
 const Refused = Schema.Struct({ error: Schema.String, problems: Schema.Array(Schema.String) });
 
-/** A session with recorded calls, and update_memo for a run of it. */
+/** A session with recorded calls, and edit_memo for a run of it. */
 const memoSession = Effect.gen(function* () {
   const { project } = yield* TestEnv;
   const sessionId = yield* freshSession;
@@ -50,7 +50,7 @@ const memoSession = Effect.gen(function* () {
   const read = yield* answered("call_1", "read_file", '{"path":"src/config.ts","startLine":1}');
   const memos = yield* ProgressMemos;
   const tool = memos.toolFor(at);
-  const update = (input: JsonValue) => callTool([tool], "update_memo", input);
+  const update = (input: JsonValue) => callTool([tool], "edit_memo", input);
   return { at, answered, read, memos, update };
 });
 
@@ -231,13 +231,13 @@ testAgent()("progress memo", (it) => {
       const { at, memos, update } = yield* memoSession;
       const note = memos.noteFor(at.sessionId);
       const asked: StoredMessage = { role: "user", content: "find the retry count" };
-      /** A run's update_memo call and the answer it read. */
+      /** A run's edit_memo call and the answer it read. */
       const updated = Effect.fnUntraced(function* (id: string, input: JsonValue) {
         const call: StoredMessage = {
           role: "assistant",
           content: null,
           toolCalls: [
-            { id, type: "function", function: { name: "update_memo", arguments: jsonText(input) } },
+            { id, type: "function", function: { name: "edit_memo", arguments: jsonText(input) } },
           ],
         };
         const answer: StoredMessage = {

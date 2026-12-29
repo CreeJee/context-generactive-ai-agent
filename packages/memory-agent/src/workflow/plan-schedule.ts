@@ -12,18 +12,18 @@ import {
 } from "effect";
 import {
   cardWaitsForNobody,
-  stepProgressStatus,
+  cardProgressStatus,
   type CardStatus,
-  type StepProgressStatus,
+  type CardProgressStatus,
 } from "./card.ts";
-import type { PlanStep } from "./workflow.ts";
+import type { Card } from "./workflow.ts";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
-/** A dependency defect the model can fix by revising the Plan's step ids or dependsOn. */
+/** A dependency defect the model can fix by revising the Plan's card ids or dependsOn. */
 export const PlanDependencyIssue = JsonTaggedUnion({
-  DuplicateStepId: { stepId: Schema.String },
-  UnknownDependency: { stepId: Schema.String, dependsOn: Schema.String },
-  SelfDependency: { stepId: Schema.String },
+  DuplicateCardId: { cardId: Schema.String },
+  UnknownDependency: { cardId: Schema.String, dependsOn: Schema.String },
+  SelfDependency: { cardId: Schema.String },
   DependencyCycle: { cycle: Schema.Array(Schema.String) },
 });
 export type PlanDependencyIssue = typeof PlanDependencyIssue.Type;
@@ -33,38 +33,37 @@ export class PlanDependenciesRejected extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("PlanDependenciesRejected", { issues: Schema.NonEmptyArray(PlanDependencyIssue) }) {}
 
-type DependencyStep = Pick<PlanStep, "id" | "dependsOn"> &
-  Partial<Pick<PlanStep, "hold" | "approval">>;
+type DependencyCard = Pick<Card, "id" | "dependsOn"> & Partial<Pick<Card, "hold" | "approval">>;
 
-/** Edges to other existing steps; unknown and self references carry no ordering. */
-const knownDependencies = (steps: readonly DependencyStep[]) => {
-  const ids = HashSet.fromIterable(Iterable.map(steps, (step) => step.id));
-  return (step: DependencyStep) =>
-    EffectArray.dedupe(step.dependsOn.filter((id) => id !== step.id && HashSet.has(ids, id)));
+/** Edges to other existing cards; unknown and self references carry no ordering. */
+const knownDependencies = (cards: readonly DependencyCard[]) => {
+  const ids = HashSet.fromIterable(Iterable.map(cards, (card) => card.id));
+  return (card: DependencyCard) =>
+    EffectArray.dedupe(card.dependsOn.filter((id) => id !== card.id && HashSet.has(ids, id)));
 };
 
 export function planDependencyIssues(
-  steps: readonly DependencyStep[],
+  cards: readonly DependencyCard[],
 ): ReadonlyArray<PlanDependencyIssue> {
-  const ids = HashSet.fromIterable(Iterable.map(steps, (step) => step.id));
-  // Every repeat of an id after its first step is one duplicate.
-  const duplicates = steps.flatMap((step, index): PlanDependencyIssue[] =>
-    steps.findIndex((other) => other.id === step.id) < index
-      ? [PlanDependencyIssue.cases.DuplicateStepId.make({ stepId: step.id })]
+  const ids = HashSet.fromIterable(Iterable.map(cards, (card) => card.id));
+  // Every repeat of an id after its first card is one duplicate.
+  const duplicates = cards.flatMap((card, index): PlanDependencyIssue[] =>
+    cards.findIndex((other) => other.id === card.id) < index
+      ? [PlanDependencyIssue.cases.DuplicateCardId.make({ cardId: card.id })]
       : [],
   );
-  const references = steps.flatMap((step) =>
-    EffectArray.dedupe(step.dependsOn).flatMap((dependsOn): PlanDependencyIssue[] =>
-      dependsOn === step.id
-        ? [PlanDependencyIssue.cases.SelfDependency.make({ stepId: step.id })]
+  const references = cards.flatMap((card) =>
+    EffectArray.dedupe(card.dependsOn).flatMap((dependsOn): PlanDependencyIssue[] =>
+      dependsOn === card.id
+        ? [PlanDependencyIssue.cases.SelfDependency.make({ cardId: card.id })]
         : HashSet.has(ids, dependsOn)
           ? []
-          : [PlanDependencyIssue.cases.UnknownDependency.make({ stepId: step.id, dependsOn })],
+          : [PlanDependencyIssue.cases.UnknownDependency.make({ cardId: card.id, dependsOn })],
     ),
   );
 
-  const edges = knownDependencies(steps);
-  const dependencies = HashMap.fromIterable(Iterable.map(steps, (step) => [step.id, edges(step)]));
+  const edges = knownDependencies(cards);
+  const dependencies = HashMap.fromIterable(Iterable.map(cards, (card) => [card.id, edges(card)]));
   // Depth-first search; every back edge closes one reported cycle. A Plan is small, so the
   // search recurses as deep as its longest dependency chain.
   const visit = (search: CycleSearch, id: string, path: ReadonlyArray<string>): CycleSearch => {
@@ -93,8 +92,8 @@ export function planDependencyIssues(
     return { ...searched, finished: HashSet.add(searched.finished, id) };
   };
   const unsearched: CycleSearch = { cycles: Chunk.empty(), finished: HashSet.empty() };
-  // Searches start from the steps in Plan order, so the cycles are reported in that order.
-  const starts = EffectArray.dedupe(Iterable.map(steps, (step) => step.id));
+  // Searches start from the cards in Plan order, so the cycles are reported in that order.
+  const starts = EffectArray.dedupe(Iterable.map(cards, (card) => card.id));
   const { cycles } = EffectArray.reduce(starts, unsearched, (search, id) =>
     HashSet.has(search.finished, id) ? search : visit(search, id, []),
   );
@@ -102,7 +101,7 @@ export function planDependencyIssues(
 }
 
 /**
- * The cycles found so far, and the steps whose dependencies are all searched. A Chunk adds a
+ * The cycles found so far, and the cards whose dependencies are all searched. A Chunk adds a
  * cycle without copying the ones before it.
  */
 interface CycleSearch {
@@ -112,9 +111,9 @@ interface CycleSearch {
 
 /** Plan saves reject dependency defects; persisted Plans are only read through planSchedule. */
 export const validatePlanDependencies = Effect.fnUntraced(function* (
-  steps: readonly DependencyStep[],
+  cards: readonly DependencyCard[],
 ): Effect.fn.Return<void, PlanDependenciesRejected> {
-  const issues = planDependencyIssues(steps);
+  const issues = planDependencyIssues(cards);
   if (EffectArray.isReadonlyArrayNonEmpty(issues))
     return yield* PlanDependenciesRejected.make({ issues });
 });
@@ -126,14 +125,14 @@ export const validatePlanDependencies = Effect.fnUntraced(function* (
 export const notStartedStatus: {
   (
     isDone: (id: string) => boolean,
-  ): (steps: readonly DependencyStep[]) => ReturnType<typeof notStartedStatusBody>;
+  ): (cards: readonly DependencyCard[]) => ReturnType<typeof notStartedStatusBody>;
 } & typeof notStartedStatusBody = EffectFunction.dual(2, notStartedStatusBody);
 function notStartedStatusBody(
-  steps: readonly DependencyStep[],
+  cards: readonly DependencyCard[],
   isDone: (id: string) => boolean,
-): (step: DependencyStep) => "ready" | "backlog" {
-  const edges = knownDependencies(steps);
-  return (step) => (cardWaitsForNobody(step) && edges(step).every(isDone) ? "ready" : "backlog");
+): (card: DependencyCard) => "ready" | "backlog" {
+  const edges = knownDependencies(cards);
+  return (card) => (cardWaitsForNobody(card) && edges(card).every(isDone) ? "ready" : "backlog");
 }
 
 interface AncestorSearch {
@@ -141,10 +140,10 @@ interface AncestorSearch {
   readonly order: Chunk.Chunk<string>;
 }
 
-/** Reachable known dependencies of each step in topological order (prerequisites first). */
-const ancestorIds = (steps: readonly DependencyStep[]) => {
-  const byId = HashMap.fromIterable(Iterable.map(steps, (step) => [step.id, step] as const));
-  const edges = knownDependencies(steps);
+/** Reachable known dependencies of each card in topological order (prerequisites first). */
+const ancestorIds = (cards: readonly DependencyCard[]) => {
+  const byId = HashMap.fromIterable(Iterable.map(cards, (card) => [card.id, card] as const));
+  const edges = knownDependencies(cards);
   const visit = (id: string, state: AncestorSearch): AncestorSearch => {
     if (HashSet.has(state.seen, id)) return state;
     const marked: AncestorSearch = { ...state, seen: HashSet.add(state.seen, id) };
@@ -155,31 +154,31 @@ const ancestorIds = (steps: readonly DependencyStep[]) => {
     );
     return { ...afterDeps, order: Chunk.append(afterDeps.order, id) };
   };
-  return (step: DependencyStep): ReadonlyArray<string> => {
-    const start: AncestorSearch = { seen: HashSet.make(step.id), order: Chunk.empty() };
+  return (card: DependencyCard): ReadonlyArray<string> => {
+    const start: AncestorSearch = { seen: HashSet.make(card.id), order: Chunk.empty() };
     return Chunk.toReadonlyArray(
-      EffectArray.reduce(edges(step), start, (current, dep) => visit(dep, current)).order,
+      EffectArray.reduce(edges(card), start, (current, dep) => visit(dep, current)).order,
     );
   };
 };
 
-const statusMap = (steps: readonly PlanStep[]) =>
-  HashMap.fromIterable(Iterable.map(steps, (step) => [step.id, step.status] as const));
+const statusMap = (cards: readonly Card[]) =>
+  HashMap.fromIterable(Iterable.map(cards, (card) => [card.id, card.status] as const));
 
-/** Whether every reachable known dependency of `step` is done. */
-export const dependenciesDone = (steps: readonly PlanStep[]) => {
-  const status = statusMap(steps);
-  const ancestors = ancestorIds(steps);
-  return (step: DependencyStep) =>
-    ancestors(step).every((id) => Option.contains(HashMap.get(status, id), "done"));
+/** Whether every reachable known dependency of `card` is done. */
+export const dependenciesDone = (cards: readonly Card[]) => {
+  const status = statusMap(cards);
+  const ancestors = ancestorIds(cards);
+  return (card: DependencyCard) =>
+    ancestors(card).every((id) => Option.contains(HashMap.get(status, id), "done"));
 };
 
-/** Whether every reachable known dependency of `step` is done or committed in verify. */
-export const dependenciesCommitted = (steps: readonly PlanStep[]) => {
-  const status = statusMap(steps);
-  const ancestors = ancestorIds(steps);
-  return (step: DependencyStep) =>
-    ancestors(step).every((id) =>
+/** Whether every reachable known dependency of `card` is done or committed in verify. */
+export const dependenciesCommitted = (cards: readonly Card[]) => {
+  const status = statusMap(cards);
+  const ancestors = ancestorIds(cards);
+  return (card: DependencyCard) =>
+    ancestors(card).every((id) =>
       Option.exists(HashMap.get(status, id), (s) => s === "done" || s === "verify"),
     );
 };
@@ -188,10 +187,9 @@ export const dependenciesCommitted = (steps: readonly PlanStep[]) => {
  * Whether a waiting card may start before its dependencies are done, on the work those in verify
  * committed. Only a worktree board can: there each card's work has a branch of its own.
  */
-export const startsEarly = (steps: readonly PlanStep[]) => {
-  const committed = dependenciesCommitted(steps);
-  return (step: PlanStep) =>
-    step.status === "backlog" && cardWaitsForNobody(step) && committed(step);
+export const startsEarly = (cards: readonly Card[]) => {
+  const committed = dependenciesCommitted(cards);
+  return (card: Card) => card.status === "backlog" && cardWaitsForNobody(card) && committed(card);
 };
 
 /**
@@ -199,27 +197,27 @@ export const startsEarly = (steps: readonly PlanStep[]) => {
  * the Goal branch after them. Such a card holds no other card back over files they share, because
  * that card may be a dependency sent back for rework, or one the dependency waits for.
  */
-export const waitsInVerify = (steps: readonly PlanStep[]) => {
-  const done = dependenciesDone(steps);
-  return (step: PlanStep) => step.status === "verify" && !done(step);
+export const waitsInVerify = (cards: readonly Card[]) => {
+  const done = dependenciesDone(cards);
+  return (card: Card) => card.status === "verify" && !done(card);
 };
 
 /** Reachable known dependencies currently in verify, prerequisites before dependents. */
-export const verifyDependencies = (steps: readonly PlanStep[]) => {
-  const status = statusMap(steps);
-  const ancestors = ancestorIds(steps);
-  return (step: DependencyStep): ReadonlyArray<string> =>
-    ancestors(step).filter((id) => Option.contains(HashMap.get(status, id), "verify"));
+export const verifyDependencies = (cards: readonly Card[]) => {
+  const status = statusMap(cards);
+  const ancestors = ancestorIds(cards);
+  return (card: DependencyCard): ReadonlyArray<string> =>
+    ancestors(card).filter((id) => Option.contains(HashMap.get(status, id), "verify"));
 };
 
 export interface UnmetDependency {
   readonly id: string;
   /** In the model-facing progress vocabulary, which plan texts keep. */
-  readonly status: StepProgressStatus;
+  readonly status: CardProgressStatus;
 }
 
-export interface WaitingStep {
-  readonly stepId: string;
+export interface WaitingCard {
+  readonly cardId: string;
   readonly unmet: EffectArray.NonEmptyReadonlyArray<UnmetDependency>;
 }
 
@@ -239,38 +237,38 @@ export type PlanSchedule = Data.TaggedEnum<{
   runnable: {
     readonly ready: ReadonlyArray<string>;
     readonly inProgress: ReadonlyArray<string>;
-    readonly waiting: ReadonlyArray<WaitingStep>;
+    readonly waiting: ReadonlyArray<WaitingCard>;
   };
   stalled: {
     readonly blocked: ReadonlyArray<string>;
-    readonly waiting: ReadonlyArray<WaitingStep>;
+    readonly waiting: ReadonlyArray<WaitingCard>;
   };
 }>;
 export const PlanSchedule = Data.taggedEnum<PlanSchedule>();
 
 /**
- * Ready steps have not started and every dependency is done; backlog and ready cards are both
+ * Ready cards have not started and every dependency is done; backlog and ready cards are both
  * not started, so Goal execution schedules them alike. A Plan saved before validation may
  * still name unknown or self dependencies; those are ignored, while a saved cycle never becomes
- * ready and therefore surfaces as a stall the model can repair with update_plan.
+ * ready and therefore surfaces as a stall the model can repair with write_plan.
  */
-export function planSchedule(steps: readonly PlanStep[]): PlanSchedule {
-  const status = HashMap.fromIterable(Iterable.map(steps, (step) => [step.id, step.status]));
-  const edges = knownDependencies(steps);
+export function planSchedule(cards: readonly Card[]): PlanSchedule {
+  const status = HashMap.fromIterable(Iterable.map(cards, (card) => [card.id, card.status]));
+  const edges = knownDependencies(cards);
   const inStage = (stage: (typeof scheduleStage)[CardStatus]) =>
-    steps.filter((step) => scheduleStage[step.status] === stage);
-  const inProgress = inStage("inProgress").map((step) => step.id);
-  const blocked = inStage("blocked").map((step) => step.id);
-  const notStarted = inStage("notStarted").map((step) => ({
-    stepId: step.id,
-    unmet: edges(step).flatMap((id): UnmetDependency[] => {
+    cards.filter((card) => scheduleStage[card.status] === stage);
+  const inProgress = inStage("inProgress").map((card) => card.id);
+  const blocked = inStage("blocked").map((card) => card.id);
+  const notStarted = inStage("notStarted").map((card) => ({
+    cardId: card.id,
+    unmet: edges(card).flatMap((id): UnmetDependency[] => {
       const dependency = Option.getOrElse(HashMap.get(status, id), (): CardStatus => "done");
-      return dependency === "done" ? [] : [{ id, status: stepProgressStatus(dependency) }];
+      return dependency === "done" ? [] : [{ id, status: cardProgressStatus(dependency) }];
     }),
   }));
-  const ready = notStarted.filter(({ unmet }) => unmet.length === 0).map(({ stepId }) => stepId);
-  const waiting = notStarted.flatMap(({ stepId, unmet }): WaitingStep[] =>
-    EffectArray.isReadonlyArrayNonEmpty(unmet) ? [{ stepId, unmet }] : [],
+  const ready = notStarted.filter(({ unmet }) => unmet.length === 0).map(({ cardId }) => cardId);
+  const waiting = notStarted.flatMap(({ cardId, unmet }): WaitingCard[] =>
+    EffectArray.isReadonlyArrayNonEmpty(unmet) ? [{ cardId, unmet }] : [],
   );
   return ready.length > 0 || inProgress.length > 0
     ? PlanSchedule.runnable({ ready, inProgress, waiting })
@@ -279,5 +277,5 @@ export function planSchedule(steps: readonly PlanStep[]): PlanSchedule {
       : PlanSchedule.stalled({ blocked, waiting });
 }
 
-export const unmetDependencyText = (step: WaitingStep) =>
-  `${step.stepId} waits on ${step.unmet.map((dependency) => `${dependency.id} [${dependency.status}]`).join(", ")}`;
+export const unmetDependencyText = (card: WaitingCard) =>
+  `${card.cardId} waits on ${card.unmet.map((dependency) => `${dependency.id} [${dependency.status}]`).join(", ")}`;

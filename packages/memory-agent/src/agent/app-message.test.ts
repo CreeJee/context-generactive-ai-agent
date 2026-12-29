@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { StoredMessage } from "../chat-store/schema.ts";
-import { boardRunId } from "../kanban/board-run.ts";
+import { boardRunId } from "../goal-board/board-run.ts";
 import { RunEnd } from "../loop/store.ts";
 import type { TaskStatusNotification } from "../work-trace/task-status.ts";
 import { endedTasks, heardBy, telling, toldIds, toldIn } from "./app-message.ts";

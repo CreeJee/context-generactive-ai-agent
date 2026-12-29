@@ -94,7 +94,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
         expect(parentStart?.system.join("\n")).toContain("ROOT INSTRUCTIONS FOR EVERY AGENT");
         expect(childStart?.system.join("\n")).toContain("ROOT INSTRUCTIONS FOR EVERY AGENT");
         // No nesting, and nothing the parent does not have.
-        ["run_subagent", "update_goal", "update_plan"].forEach((tool) => {
+        ["run_subagent", "write_goal", "write_plan"].forEach((tool) => {
           expect(childStart?.toolNames).not.toContain(tool);
         });
         expect(childStart?.system.some((prompt) => prompt.includes("Current workflow"))).toBe(
@@ -340,7 +340,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
         const { sessionId } = yield* parentSession("full");
         const answer = yield* delegate(
           sessionId,
-          'call run_subagent {"task":"call update_memo {\\"add\\":[{\\"kind\\":\\"open\\",\\"text\\":\\"which config wins\\"}]}"}',
+          'call run_subagent {"task":"call edit_memo {\\"add\\":[{\\"kind\\":\\"open\\",\\"text\\":\\"which config wins\\"}]}"}',
         );
         const [child] = yield* (yield* Subagents).statuses(sessionId, Option.none());
         expect(
@@ -537,7 +537,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
             );
             yield* sqlRun(
               `UPDATE work_tasks SET status = 'running', active_attempt_id = ?,
-              parent_run_id = 'kanban:goal:expected-result:O1:verify:run' WHERE id = ?`,
+              parent_run_id = 'board:goal:expected-result:O1:verify:run' WHERE id = ?`,
               ids.attempt_id,
               ids.task_id,
             );

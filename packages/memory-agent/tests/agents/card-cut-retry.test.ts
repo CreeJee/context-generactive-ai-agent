@@ -3,10 +3,10 @@ import { AiError } from "effect/ai";
 import type { ScriptedInvocation, ScriptedResponse } from "memory-agent/testing";
 import { expect } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAgent, CardAgentResult, type CardAgentRun } from "../../src/kanban/card-agent.ts";
-import { CardFailure } from "../../src/kanban/failures.ts";
-import { card } from "../../src/testing/kanban.ts";
-import type { PlanStep } from "../../src/workflow/contracts.ts";
+import { CardAgent, CardAgentResult, type CardAgentRun } from "../../src/goal-board/card-agent.ts";
+import { CardFailure } from "../../src/goal-board/failures.ts";
+import { card } from "../../src/testing/goal-board.ts";
+import type { Card } from "../../src/workflow/contracts.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -54,7 +54,7 @@ const responder = (invocation: ScriptedInvocation) => {
   });
 };
 
-const planStep = (id: string): PlanStep => ({ ...card(id), status: "in_progress", evidence: [] });
+const planCard = (id: string): Card => ({ ...card(id), status: "in_progress", evidence: [] });
 
 const RunRow = Schema.Struct({ continues_cut: Schema.Finite, saved_steps: Schema.Finite });
 
@@ -69,7 +69,7 @@ const deliveries = Effect.fnUntraced(function* (id: string) {
       sessionId,
       projectId: project.id,
       goalInstanceId: "goal-1",
-      card: planStep(id),
+      card: planCard(id),
       attemptNo,
       worktree: { toolRoot: project.root, deniedRoots: [] },
       previousRun,

@@ -51,7 +51,7 @@ const Answer = Schema.fromJsonString(Verdict);
 const sourceDescriptions: Record<ImprovementItem["source"], string> = {
   correction: "user corrections",
   tool_failure: "failed tool calls",
-  card_failure: "kanban cards that failed or were replanned",
+  card_failure: "cards that failed or were replanned",
 };
 
 const interpretationPrompt = (item: ImprovementItem) =>

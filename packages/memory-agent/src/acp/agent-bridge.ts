@@ -931,10 +931,10 @@ const planEntryStatus = (status: string): acp.PlanEntryStatus =>
 const planEntries = ({ workflow }: RunSummary): ReadonlyArray<acp.PlanEntry> =>
   workflow.phase === "chat" || workflow.plan === null
     ? []
-    : workflow.plan.steps.map((step) => ({
-        content: step.title,
+    : workflow.plan.cards.map((card) => ({
+        content: card.title,
         priority: "medium",
-        status: planEntryStatus(step.status),
+        status: planEntryStatus(card.status),
       }));
 
 /** The ids the editor keeps the conversation's two plans under; a newer one replaces the older. */
@@ -950,14 +950,14 @@ const bullets = (lines: ReadonlyArray<string>) => lines.map((line) => `- ${line}
  */
 const planDocument = ({ workflow }: RunSummary): string | null => {
   const { plan, goal } = workflow;
-  if (workflow.phase === "chat" || plan === null || plan.steps.length === 0) return null;
+  if (workflow.phase === "chat" || plan === null || plan.cards.length === 0) return null;
   if (plan.status !== "draft" && plan.status !== "ready") return null;
   const title = goal?.statement.trim() ?? "";
-  const cards = plan.steps
-    .map((step, index) =>
+  const cards = plan.cards
+    .map((card, index) =>
       [
-        `${index + 1}. **${step.title}**: ${step.description}`,
-        ...step.acceptanceCriteria.map((criterion) => `   - ${criterion}`),
+        `${index + 1}. **${card.title}**: ${card.description}`,
+        ...card.acceptanceCriteria.map((criterion) => `   - ${criterion}`),
       ].join("\n"),
     )
     .join("\n");

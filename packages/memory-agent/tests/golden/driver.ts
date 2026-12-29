@@ -231,7 +231,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
     /** Give the conversation an active Goal, so its runs are Goal runs. */
     goal: Effect.asVoid(
       Effect.flatMap(Workflows, (workflows) =>
-        workflows.updateGoal(sessionId, {
+        workflows.writeGoal(sessionId, {
           statement: "Keep the golden notes",
           expectedResults: [{ id: "O1", text: "The notes are read and written" }],
           constraints: [],

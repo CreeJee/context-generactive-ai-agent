@@ -1,8 +1,9 @@
 import { Effect, flow, Option, Predicate, Record, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { Workflow } from "effect/workflow";
 import { fingerprint, legacyFingerprint, modelHandoffNamespace } from "../agent/handoff-state.ts";
 import { JsonValue } from "../json.ts";
+import { boardRunIdSql } from "./migrations.ts";
+import { moveRenamedWorkflows } from "./renamed-workflows.ts";
 import {
   rewriteFieldsInText,
   rewriteObjectsInText,
@@ -13,8 +14,8 @@ import {
 
 /**
  * The part of the step that gives what is stored the vocabulary's names which SQL cannot do: the
- * names inside JSON, at any depth, and the execution ids that hash a workflow's name. The names are
- * listed as releases wrote them, apart from the schemas, which may change after this step.
+ * names inside JSON, at any depth, and the calls of the renamed tools. The names are listed as
+ * releases wrote them, apart from the schemas, which may change after this step.
  */
 
 type Renames = Readonly<Record<string, string>>;
@@ -50,9 +51,19 @@ const holding = ({ fields, values }: StoredNames) =>
 const goalNames: StoredNames = { fields: { outcomes: "expectedResults" }, values: {} };
 const authorNames: StoredNames = { fields: {}, values: { type: { Orchestrator: "Run" } } };
 const cardStatusNames = { human_decision: "developer_decision" };
+const cardNames: StoredNames = {
+  fields: {
+    ...goalNames.fields,
+    humanDecision: "developerDecision",
+    steps: "cards",
+    step: "card",
+    stepId: "cardId",
+  },
+  values: { status: cardStatusNames },
+};
 const planNames: StoredNames = {
-  fields: { ...goalNames.fields, humanDecision: "developerDecision" },
-  values: { ...authorNames.values, status: cardStatusNames },
+  fields: cardNames.fields,
+  values: { ...cardNames.values, ...authorNames.values },
 };
 const decisionNames: StoredNames = {
   fields: { check: "verification", glossaryChanges: "vocabularyChanges" },
@@ -64,13 +75,6 @@ const verdictNames: StoredNames = {
   values: { cardStatus: cardStatusNames },
 };
 
-/** The tool that saves the vocabulary, and the names in its arguments. */
-const saveTool = { before: "save_project_terms", after: "save_vocabulary" };
-const savedEntryNames: StoredNames = {
-  fields: { terms: "entries", term: "koreanName" },
-  values: {},
-};
-
 /** A stored Plan with the names of now, for the older step that reads Plans with today's schema. */
 export const planWithCurrentNames = renameInText(planNames);
 
@@ -79,7 +83,7 @@ interface NamedColumn extends StoredColumn {
 }
 
 const decisions = { column: "workflow_name", value: "DeveloperDecisionExecution" };
-const cardAttempts = { column: "workflow_name", value: "KanbanCardAttempt" };
+const cardAttempts = { column: "workflow_name", value: "CardAttemptExecution" };
 const namedColumns: ReadonlyArray<NamedColumn> = [
   { table: "workflow_state_revisions", column: "goal_json", names: goalNames },
   { table: "workflow_state_revisions", column: "plan_json", names: planNames },
@@ -99,9 +103,9 @@ const namedColumns: ReadonlyArray<NamedColumn> = [
     where: decisions,
     names: decisionNames,
   },
-  { table: "kanban_card_attempts", column: "result_json", names: verdictNames },
-  { table: "kanban_cards", column: "reason", names: verdictNames },
-  { table: "kanban_goal_schedules", column: "merge_json", names: verdictNames },
+  { table: "card_attempts", column: "result_json", names: verdictNames },
+  { table: "board_cards", column: "reason", names: verdictNames },
+  { table: "goal_schedules", column: "merge_json", names: verdictNames },
   {
     table: "owner_workflow_executions",
     column: "result_json",
@@ -114,70 +118,105 @@ const namedColumns: ReadonlyArray<NamedColumn> = [
     where: cardAttempts,
     names: verdictNames,
   },
+];
+
+interface RenamedTool {
+  readonly before: string;
+  readonly after: string;
+  /** The names its arguments changed too. */
+  readonly names?: StoredNames;
+}
+const renamedTools: ReadonlyArray<RenamedTool> = [
   {
-    table: "run_tool_calls",
-    column: "arguments",
-    where: { column: "name", value: saveTool.after },
-    names: savedEntryNames,
+    before: "save_project_terms",
+    after: "edit_vocabulary",
+    names: { fields: { terms: "entries", term: "koreanName" }, values: {} },
+  },
+  { before: "save_project_commands", after: "edit_project_commands" },
+  { before: "update_memo", after: "edit_memo" },
+  { before: "start_new_goal", after: "start_new_goal", names: goalNames },
+  { before: "update_goal", after: "write_goal", names: goalNames },
+  {
+    before: "edit_goal",
+    after: "edit_goal",
+    names: {
+      fields: { outcome: "expectedResult", outcomeId: "expectedResultId" },
+      values: {
+        action: {
+          add_outcome: "add_expected_result",
+          edit_outcome: "edit_expected_result",
+          remove_outcome: "remove_expected_result",
+        },
+      },
+    },
+  },
+  { before: "update_plan", after: "write_plan", names: cardNames },
+  {
+    before: "edit_plan",
+    after: "edit_plan",
+    names: {
+      fields: cardNames.fields,
+      values: { ...cardNames.values, list: goalNames.fields },
+    },
+  },
+  { before: "read_kanban_board", after: "read_goal_board" },
+  {
+    before: "edit_kanban_board",
+    after: "edit_goal_board",
+    names: {
+      fields: cardNames.fields,
+      values: {
+        action: { settle_change_request: "resolve_change_request", recheck: "reverify" },
+        from: cardStatusNames,
+        to: cardStatusNames,
+      },
+    },
+  },
+  { before: "read_goal_questions", after: "read_domain_questions" },
+  {
+    before: "edit_goal_questions",
+    after: "edit_domain_questions",
+    names: {
+      fields: {},
+      values: {
+        action: {
+          record_assumption: "record_agent_assumption",
+          delete_assumption: "delete_agent_assumption",
+        },
+      },
+    },
+  },
+  { before: "record_assumption", after: "record_agent_assumption" },
+  {
+    before: "edit_wiki_overlay",
+    after: "edit_wiki_overlay",
+    names: {
+      fields: { term: "entry", domainTerm: "koreanName", codeTerm: "englishName" },
+      values: { action: { put: "save" }, kind: { glossary_term: "vocabulary_entry" } },
+    },
   },
 ];
 
-/** The decision workflow as this step names it: its execution id hashes the name and these fields. */
-const DeveloperDecision = Workflow.make("DeveloperDecisionExecution", {
-  payload: Schema.Struct({
-    sessionId: Schema.String,
-    goalInstanceId: Schema.String,
-    cardId: Schema.String,
-    key: Schema.String,
-  }),
-  idempotencyKey: ({ sessionId, goalInstanceId, cardId, key }) =>
-    [sessionId, goalInstanceId, cardId, key].join("\u0000"),
-});
-const DecisionRow = Schema.Struct({ execution_id: Schema.String, payload_json: Schema.String });
-const decodeDecision = Schema.decodeOption(Schema.fromJsonString(DeveloperDecision.payloadSchema));
-
-/** Every column that holds a decision request's id. */
-const decisionIdColumns = [
-  { table: "owner_workflow_executions", column: "execution_id" },
-  { table: "owner_workflow_deferreds", column: "execution_id" },
-  { table: "owner_workflow_activities", column: "execution_id" },
-  { table: "owner_workflow_clocks", column: "execution_id" },
-  { table: "workflow_execution_subjects", column: "execution_id" },
-  { table: "developer_decision_facts", column: "execution_id" },
-  { table: "developer_decision_closures", column: "execution_id" },
-  { table: "kanban_decision_followups", column: "request_id" },
-] as const;
-
-/**
- * Gives each decision request the id its renamed workflow gives it, so asking the same occasion
- * again finds it, answered or not, and one a board still waits for resumes. No one can ask for a
- * request without these fields, so one keeps its id.
- */
-const moveDecisionIds = Effect.gen(function* () {
+/** Renames the calls a run keeps while it is at work, and their arguments. */
+const renameRunningCalls = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: DecisionRow,
-    execute: () => sql`SELECT execution_id, payload_json FROM owner_workflow_executions
-      WHERE workflow_name = ${decisions.value}`,
-  })();
   yield* Effect.forEach(
-    rows.flatMap(({ execution_id: before, payload_json: json }) =>
-      Option.toArray(Option.map(decodeDecision(json), (payload) => ({ before, payload }))),
-    ),
-    ({ before, payload }) =>
-      Effect.gen(function* () {
-        const after = yield* DeveloperDecision.executionId(payload);
-        yield* Effect.forEach(
-          decisionIdColumns,
-          ({ table, column }) =>
-            sql`UPDATE ${sql(table)} SET ${sql(column)} = ${after} WHERE ${sql(column)} = ${before}`,
-          { discard: true, concurrency: 1 },
-        );
-        yield* sql`UPDATE kanban_goal_schedules
-          SET merge_json = json_set(merge_json, '$.requestId', ${after})
-          WHERE merge_json ->> '$.requestId' = ${before}`;
-      }),
+    renamedTools,
+    ({ before, after, names }) =>
+      Effect.andThen(
+        names === undefined
+          ? Effect.void
+          : rewriteStoredJson({
+              stored: {
+                table: "run_tool_calls",
+                column: "arguments",
+                where: { column: "name", value: before },
+              },
+              holding: holding(names),
+              rewrite: renameInText(names),
+            }),
+        sql`UPDATE run_tool_calls SET name = ${after} WHERE name = ${before}`,
+      ),
     { discard: true, concurrency: 1 },
   );
 });
@@ -219,41 +258,57 @@ const renameInAppMessage = rewriteObjectsInText((object) =>
     : object,
 );
 
-const renameSavedEntries = renameInText(savedEntryNames);
-/**
- * Gives the calls of the tool that saves the vocabulary its name of now, and their arguments the
- * names it takes now: the model writes its next call as the ones it reads.
- */
-const renameSaveCalls = rewriteObjectsInText((object) =>
-  object["name"] === saveTool.before
-    ? Record.map(object, (value, key) =>
-        key === "name"
-          ? saveTool.after
-          : key === "arguments" && Predicate.isString(value)
-            ? renameSavedEntries(value)
-            : value,
-      )
-    : object,
+const callRewrites = Object.fromEntries(
+  renamedTools.map(({ before, after, names }) => [
+    before,
+    { after, inArguments: names === undefined ? (text: string) => text : renameInText(names) },
+  ]),
 );
-const renameInMessage = flow(renameInAppMessage, renameSaveCalls);
+/**
+ * Gives the calls of the renamed tools their names of now, and their arguments the names the tools
+ * take now: the model writes its next call as the ones it reads.
+ */
+const renameCalls = rewriteObjectsInText((object) =>
+  Option.match(
+    Option.flatMap(Option.liftPredicate(object["name"], Predicate.isString), (name) =>
+      Record.get(callRewrites, name),
+    ),
+    {
+      onNone: () => object,
+      onSome: ({ after, inArguments }) =>
+        Object.hasOwn(object, "arguments")
+          ? Record.map(object, (value, key) =>
+              key === "name"
+                ? after
+                : key === "arguments" && Predicate.isString(value)
+                  ? inArguments(value)
+                  : value,
+            )
+          : object,
+    },
+  ),
+);
+const renameInMessage = flow(renameInAppMessage, renameCalls);
 const decodeMessage = Schema.decodeEffect(Schema.fromJsonString(JsonValue));
 
 /**
  * Renames what the app wrote in a conversation's messages: the note and the frame of the messages
- * it sent, and the calls of the renamed tool. A model handoff finds the message it was made after
+ * it sent, and the calls of the renamed tools. A model handoff finds the message it was made after
  * by a hash of the message, so a handoff made after one of these gets its new hash.
  */
 const renameInMessages = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const holding = yield* SqlSchema.findAll({
+  const found = yield* SqlSchema.findAll({
     Request: Schema.Void,
     Result: MessageRow,
     execute: () => sql`SELECT rowid AS id, thread_id, message FROM chat_thread_messages
       WHERE (instr(message, '"orchestrator":') > 0 AND message -> '$.orchestrator' IS NOT NULL)
-        OR instr(message, ${`"name":"${saveTool.before}"`}) > 0`,
+        OR (instr(message, '"toolCalls":') > 0 AND ${sql.or(
+          renamedTools.map(({ before }) => sql`instr(message, ${`"name":"${before}"`}) > 0`),
+        )})`,
   })();
   yield* Effect.forEach(
-    holding,
+    found,
     ({ id, thread_id: threadId, message }) =>
       Effect.gen(function* () {
         const after = renameInMessage(message);
@@ -274,16 +329,24 @@ const renameInMessages = Effect.gen(function* () {
   );
 });
 
-/** Runs with `vocabularyNamesMigration`, after its SQL named the tables, columns and workflow. */
+/** Runs with `vocabularyNamesMigration`, after its SQL named the tables, columns and workflows. */
 export const migrateVocabularyNames = Effect.fn("Database.migrateVocabularyNames")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const authorRunId = "(author_json ->> '$.runId')";
   yield* withRevisionsOpen(
-    Effect.forEach(
-      namedColumns,
-      ({ names, ...stored }) =>
-        rewriteStoredJson({ stored, holding: holding(names), rewrite: renameInText(names) }),
-      { discard: true, concurrency: 1 },
+    Effect.andThen(
+      Effect.forEach(
+        namedColumns,
+        ({ names, ...stored }) =>
+          rewriteStoredJson({ stored, holding: holding(names), rewrite: renameInText(names) }),
+        { discard: true, concurrency: 1 },
+      ),
+      sql`UPDATE workflow_state_revisions SET author_json = json_set(author_json, '$.runId',
+          ${sql.literal(boardRunIdSql(authorRunId))})
+        WHERE ${sql.literal(authorRunId)} GLOB 'kanban*'`,
     ),
   );
-  yield* moveDecisionIds;
+  yield* renameRunningCalls;
+  yield* moveRenamedWorkflows;
   yield* renameInMessages;
 });

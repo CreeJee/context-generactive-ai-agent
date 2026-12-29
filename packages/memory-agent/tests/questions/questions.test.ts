@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { sqlExec } from "../../tests/support/sql.ts";
 import { Database, migrateDatabase } from "../../src/db/database.ts";
 import type { DomainQuestionInput } from "../../src/questions/contracts.ts";
-import { GoalQuestions } from "../../src/questions/questions.ts";
+import { DomainQuestions } from "../../src/questions/questions.ts";
 
 const migrated = Effect.acquireRelease(
   Effect.gen(function* () {
@@ -15,7 +15,7 @@ const migrated = Effect.acquireRelease(
   }),
   (sqlite) => Effect.sync(() => sqlite.close()),
 );
-const testLayer = Layer.provideMerge(GoalQuestions.layer, Database.over(migrated));
+const testLayer = Layer.provideMerge(DomainQuestions.layer, Database.over(migrated));
 
 const withQuestions = <A, E, R>(program: Effect.Effect<A, E, R>) =>
   Effect.flatMap(Layer.build(testLayer), (context) => Effect.provideContext(program, context));
@@ -24,7 +24,7 @@ const seed = Effect.gen(function* () {
   yield* sqlExec(
     "INSERT INTO projects (id, root, name, created_at) VALUES ('project', '/test', 'test', 'now')",
   );
-  return yield* GoalQuestions;
+  return yield* DomainQuestions;
 });
 
 const question = (questionId: string, over: Partial<DomainQuestionInput> = {}) =>
@@ -45,13 +45,13 @@ const question = (questionId: string, over: Partial<DomainQuestionInput> = {}) =
     ...over,
   }) satisfies DomainQuestionInput;
 
-describe("GoalQuestions", () => {
+describe("DomainQuestions", () => {
   it.effect("refuses a default that names no choice", () =>
     withQuestions(
       Effect.gen(function* () {
         const store = yield* seed;
         const error = yield* Effect.flip(
-          store.putQuestion("project", "goal", question("q", { defaultChoiceId: "none" })),
+          store.saveQuestion("project", "goal", question("q", { defaultChoiceId: "none" })),
         );
         expect(error._tag).toBe("InvalidQuestionDefault");
       }),
@@ -70,7 +70,7 @@ describe("GoalQuestions", () => {
       Effect.gen(function* () {
         const store = yield* seed;
         const error = yield* Effect.flip(
-          store.putQuestion("project", "goal", question("q", { context })),
+          store.saveQuestion("project", "goal", question("q", { context })),
         );
         expect(error).toMatchObject({
           _tag: "QuestionNotSelfContained",
@@ -85,9 +85,9 @@ describe("GoalQuestions", () => {
     withQuestions(
       Effect.gen(function* () {
         const store = yield* seed;
-        yield* store.putQuestion("project", "goal", question("b"));
-        yield* store.putQuestion("project", "goal", question("a"));
-        yield* store.putQuestion("project", "goal", question("b", { question: "바뀐 질문" }));
+        yield* store.saveQuestion("project", "goal", question("b"));
+        yield* store.saveQuestion("project", "goal", question("a"));
+        yield* store.saveQuestion("project", "goal", question("b", { question: "바뀐 질문" }));
         const listed = yield* store.listQuestions("project", "goal");
         expect(listed.map(({ questionId, number }) => [questionId, number])).toEqual([
           ["b", 1],
@@ -108,13 +108,13 @@ describe("GoalQuestions", () => {
         yield* sqlExec(
           "INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at) VALUES ('s1', 'goal-1', 'now')",
         );
-        yield* store.putQuestion(
+        yield* store.saveQuestion(
           "project",
           "goal-1",
           question("q1", { recipientRole: "PM", affectedRuleIds: ["refund/r1"] }),
         );
-        yield* store.putQuestion("project", "goal-2", question("q2", { recipientRole: "PO" }));
-        yield* store.recordAssumption("project", "goal-1", {
+        yield* store.saveQuestion("project", "goal-2", question("q2", { recipientRole: "PO" }));
+        yield* store.recordAgentAssumption("project", "goal-1", {
           assumptionId: "a1",
           summary: "기본 통화는 원화",
           rationale: "국내 결제 기준",

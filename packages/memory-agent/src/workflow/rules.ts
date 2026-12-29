@@ -78,11 +78,11 @@ const builtInRuleInputs: readonly Omit<WorkflowRule, "source">[] = [
   {
     id: "workflow.plan.actionable",
     version: 1,
-    title: "Plans have executable steps",
+    title: "Plans have executable cards",
     phases: ["plan"],
     priority: "required",
     instruction:
-      "Give steps stable ids, explicit dependencies and observable acceptance criteria. Attach the ids of applicable rules rather than copying their full text.",
+      "Give cards stable ids, explicit dependencies and observable acceptance criteria. Attach the ids of applicable rules rather than copying their full text.",
     requiredEvidence: ["A saved Plan artifact tied to the current Goal version"],
   },
   {
@@ -94,7 +94,7 @@ const builtInRuleInputs: readonly Omit<WorkflowRule, "source">[] = [
     instruction:
       "Record unresolved decisions and their dependencies, complete independent read-only investigation and planning first, then ask only about decisions that actually block further progress. Non-blocking questions alone do not prevent a ready Plan; never guess an answer needed for safe execution.",
     requiredEvidence: [
-      "Independent investigation and steps were completed before a blocker was raised",
+      "Independent investigation and cards were completed before a blocker was raised",
     ],
   },
   {
@@ -104,8 +104,8 @@ const builtInRuleInputs: readonly Omit<WorkflowRule, "source">[] = [
     phases: ["execute"],
     priority: "required",
     instruction:
-      "Execute only the approved Plan tied to the current Goal. Work one active step at a time and do not claim completion from intention.",
-    requiredEvidence: ["The active step and its verification result"],
+      "Execute only the approved Plan tied to the current Goal. Work one active card at a time and do not claim completion from intention.",
+    requiredEvidence: ["The active card and its verification result"],
   },
   {
     id: "workflow.verify.evidence",
@@ -134,7 +134,7 @@ const builtInRuleInputs: readonly Omit<WorkflowRule, "source">[] = [
     phases: ["plan", "execute", "verify"],
     priority: "recommended",
     instruction:
-      "Name the smallest checks that prove the step, then include broader regression checks appropriate to the affected area.",
+      "Name the smallest checks that prove the card, then include broader regression checks appropriate to the affected area.",
     requiredEvidence: ["Commands or observations and their actual results"],
   },
   {

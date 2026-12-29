@@ -42,7 +42,7 @@ const callsOf = (body: string) =>
         ["chat-delegate", "run_subagent", '{"agent":"cleaner","task":"clean up"}'],
         ...(body.includes(nextMessage)
           ? [
-              ["chat-memo", "update_memo", `{"add":[{"kind":"open","text":"rotate ${secret}"}]}`],
+              ["chat-memo", "edit_memo", `{"add":[{"kind":"open","text":"rotate ${secret}"}]}`],
               ["chat-delegate-again", "run_subagent", '{"agent":"cleaner","task":"and the rest"}'],
             ]
           : []),
@@ -106,7 +106,7 @@ testAgent({
             Effect.flatMap(ProgressMemos, (memos) =>
               callTool(
                 [memos.toolFor({ projectId: project.id, sessionId: threadId, runId: "earlier" })],
-                "update_memo",
+                "edit_memo",
                 { add: [{ kind: "open", text: `left by ${threadId}` }] },
               ),
             ),

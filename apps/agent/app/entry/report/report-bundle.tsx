@@ -279,8 +279,8 @@ export const ReportBundlePreview = memo(function ReportBundlePreview({
             {environment.provider ?? notSelected} / {environment.model ?? notSelected}
           </li>
           <li>
-            <Trans comment="Label before how many kanban cards run at once">칸반 동시 실행</Trans>{" "}
-            {environment.kanbanConcurrency ?? (
+            <Trans comment="Label before how many cards run at once">카드 동시 실행</Trans>{" "}
+            {environment.cardConcurrency ?? (
               <Trans comment="The setting is left at its default value">기본값</Trans>
             )}
           </li>
@@ -329,8 +329,8 @@ export const ReportBundlePreview = memo(function ReportBundlePreview({
       {bundle.boards.items.length > 0 && (
         <Fold
           title={t({
-            message: `칸반 보드 (${ph({ count: bundle.boards.items.length })})`,
-            comment: "Panel title with the number of kanban boards",
+            message: `Goal 보드 (${ph({ count: bundle.boards.items.length })})`,
+            comment: "Panel title with the number of Goal boards",
           })}
         >
           {bundle.boards.items.map((board) => (

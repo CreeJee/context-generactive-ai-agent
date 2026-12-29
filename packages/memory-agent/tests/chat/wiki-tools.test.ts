@@ -1,11 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { Context, Effect, FileSystem, Layer, Option, Path, Ref, Schema } from "effect";
-import { GoalMerges } from "../../src/kanban/merge-queue.ts";
-import { CardAttempts } from "../../src/kanban/card-attempts.ts";
-import { GoalSchedules } from "../../src/kanban/goal-schedules.ts";
-import { GoalMergeState } from "../../src/kanban/contracts.ts";
-import { VerdictFailure } from "../../src/kanban/failures.ts";
+import { GoalMerges } from "../../src/goal-board/merge-queue.ts";
+import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
+import { GoalSchedules } from "../../src/goal-board/goal-schedules.ts";
+import { GoalMergeState } from "../../src/goal-board/contracts.ts";
+import { VerdictFailure } from "../../src/goal-board/failures.ts";
 import { WorkflowTools } from "../../src/workflow/tools.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { freshSession, testAgent } from "../support/test-env.ts";
@@ -72,7 +72,7 @@ const rule = (
   nodeId?: string,
 ) => ({
   edit: {
-    action: "put" as const,
+    action: "save" as const,
     kind: "domain_rule" as const,
     rule: {
       slug: "refund",
@@ -88,7 +88,7 @@ const adrEdit = (
   status: { state: "accepted" } | { state: "superseded"; supersededBy: string },
 ) => ({
   edit: {
-    action: "put" as const,
+    action: "save" as const,
     kind: "adr" as const,
     adr: {
       adrId,
@@ -150,7 +150,7 @@ describe("wiki tools", () => {
       ).toMatchObject({ error: "domain_impure", field: "body" });
       yield* tools.editWikiOverlay({
         edit: {
-          action: "put",
+          action: "save",
           kind: "domain_page",
           page: { slug: "refund", title: "환불", summary: "주문 환불" },
         },
@@ -171,7 +171,7 @@ describe("wiki tools", () => {
       const tools = session({ version: 2, status: "active" });
       const approve = tools.editWikiOverlay({ edit: { action: "approve" } });
       const page = (summary: string) =>
-        wiki.overlay.putDomainPage("project", "g1", { slug: "refund", title: "환불", summary });
+        wiki.overlay.saveDomainPage("project", "g1", { slug: "refund", title: "환불", summary });
       yield* wiki.overlay.deleteDomainPage("project", "g1", "refund");
       expect(yield* approve).toEqual({ error: "spec_empty" });
       // The tool refuses impure text, so it is written beneath it.
@@ -190,7 +190,7 @@ describe("wiki tools", () => {
       const tools = session({ version: 2, status: "active" });
       yield* tools.editWikiOverlay({
         edit: {
-          action: "put",
+          action: "save",
           kind: "adr",
           adr: {
             adrId: "adr-1",
@@ -254,7 +254,7 @@ testAgent()("WorkflowTools wiki approval", (it) => {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.move(id, "goal");
-      yield* workflows.updateGoal(id, {
+      yield* workflows.writeGoal(id, {
         statement: "Approve the spec",
         expectedResults: [{ id: "O1", text: "Approved" }],
         constraints: [],
@@ -285,7 +285,7 @@ testAgent()("WorkflowTools wiki approval", (it) => {
       );
       yield* callTool(tools, "edit_wiki_overlay", {
         edit: {
-          action: "put",
+          action: "save",
           kind: "domain_rule",
           rule: {
             slug: "refund",
@@ -305,7 +305,7 @@ testAgent()("WorkflowTools wiki approval", (it) => {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.move(id, "goal");
-      yield* workflows.updateGoal(id, {
+      yield* workflows.writeGoal(id, {
         statement: "Approve the spec",
         expectedResults: [{ id: "O1", text: "Approved" }],
         constraints: [],
@@ -324,7 +324,7 @@ testAgent()("WorkflowTools wiki approval", (it) => {
         goalVersion: 1,
       });
       yield* sqlRun(
-        `INSERT INTO kanban_goal_schedules (goal_instance_id, created_at, updated_at)
+        `INSERT INTO goal_schedules (goal_instance_id, created_at, updated_at)
          VALUES (?, 1, 1)`,
         goalId,
       );
@@ -346,7 +346,7 @@ testAgent()("WorkflowTools wiki approval", (it) => {
       const tools = workflowTools.toolsFor(id, "planning", runId);
       yield* callTool(tools, "edit_wiki_overlay", {
         edit: {
-          action: "put",
+          action: "save",
           kind: "domain_rule",
           rule: {
             slug: "refund",

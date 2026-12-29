@@ -6,7 +6,7 @@ import { oneLine } from "./one-line.ts";
 /**
  * What the user changes in a project's vocabulary by hand.
  *
- * - `put` { koreanName, englishName, meaning, forbiddenSynonyms, replaces?, asRead? }: adds an
+ * - `save` { koreanName, englishName, meaning, forbiddenSynonyms, replaces?, asRead? }: adds an
  *   entry, or writes over the one whose koreanName is now `replaces`.
  * - `remove` { koreanName, asRead? }: takes an entry out of the vocabulary.
  *
@@ -14,7 +14,7 @@ import { oneLine } from "./one-line.ts";
  * the entry is another by now, so it never writes over what they did not see.
  */
 export const ProjectVocabularyCommand = JsonTaggedUnion({
-  put: {
+  save: {
     koreanName: oneLine(80),
     englishName: Schema.NullOr(oneLine(80)),
     meaning: oneLine(400),

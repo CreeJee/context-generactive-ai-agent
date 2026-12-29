@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { isBoardRun } from "../kanban/board-run.ts";
+import { isBoardRun } from "../goal-board/board-run.ts";
 
 /**
  * How the conversation hears that a task ended, chosen when the task starts and kept with it.
@@ -12,7 +12,7 @@ export type NotificationDelivery = typeof NotificationDelivery.Type;
 
 /**
  * The delivery a task gets from the run that starts it. A chat run's model hears of the end only in
- * a run, so it is woken. The kanban board follows its own cards and asks the model when it needs
+ * a run, so it is woken. The Goal board follows its own cards and asks the model when it needs
  * it, so a task one of its runs started does not wake the conversation.
  */
 export const deliveryFor = (parentRunId: string): NotificationDelivery =>

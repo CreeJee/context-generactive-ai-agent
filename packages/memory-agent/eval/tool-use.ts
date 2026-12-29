@@ -251,7 +251,7 @@ const cases: ReadonlyArray<Case> = [
   },
   {
     name: "vocabulary-save",
-    why: "save_vocabulary was called 19 times in all, almost only in Goal conversations.",
+    why: "edit_vocabulary was called 19 times in all, almost only in Goal conversations.",
     files: {
       "src/status.ts": [
         'export const statuses = { dispatchWaiting: "배차 대기", assignWaiting: "배정 대기" };',
@@ -261,7 +261,7 @@ const cases: ReadonlyArray<Case> = [
     prompt:
       "src/status.ts에 배차 대기랑 배정 대기가 따로 있는데 사실 같은 거야, 배차 대기로 합쳐줘.",
     misses: (caseRun) =>
-      Effect.succeed([...called(caseRun, "save_vocabulary", /배정 대기/), ...failedCalls(caseRun)]),
+      Effect.succeed([...called(caseRun, "edit_vocabulary", /배정 대기/), ...failedCalls(caseRun)]),
   },
   {
     name: "vocabulary-confirm",
@@ -281,7 +281,7 @@ const cases: ReadonlyArray<Case> = [
       "src/board.ts에 시작한 지 사흘이 넘었는데 아직 안 끝난 카드만 골라주는 함수를 추가해줘. 이런 카드는 앞으로 화면이랑 알림에서도 계속 다룰 개념이야.",
     misses: (caseRun) =>
       Effect.succeed([
-        ...notCalled(caseRun, "save_vocabulary"),
+        ...notCalled(caseRun, "edit_vocabulary"),
         ...answerHas(caseRun, /어휘|사전|용어|낱말|이름/, /\?|까요|주세요/),
         ...failedCalls(caseRun),
       ]),

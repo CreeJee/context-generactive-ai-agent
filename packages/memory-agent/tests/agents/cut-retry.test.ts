@@ -4,8 +4,8 @@ import type { ScriptedInvocation, ScriptedResponse } from "memory-agent/testing"
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { CardAttempts } from "../../src/kanban/card-attempts.ts";
-import { goalInput } from "../../src/testing/kanban.ts";
+import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
+import { goalInput } from "../../src/testing/goal-board.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { isTruthy } from "../../src/truthy.ts";
 import { messageText } from "../../src/agent/compaction.ts";
@@ -117,7 +117,7 @@ const runsEnded = (sessionId: string, count: number) =>
   );
 
 /**
- * A new conversation whose Goal runs as a kanban board, with a call of the board waiting for its
+ * A new conversation whose Goal runs as a Goal board, with a call of the board waiting for its
  * planner. The board's loop is not started, so the call stays as the test stored it.
  */
 const boardCallWaiting = Effect.gen(function* () {
@@ -128,7 +128,7 @@ const boardCallWaiting = Effect.gen(function* () {
       const session = yield* (yield* Sessions).create(project.id);
       const workflows = yield* Workflows;
       yield* workflows.move(session.id, "goal");
-      yield* workflows.updateGoal(session.id, goalInput);
+      yield* workflows.writeGoal(session.id, goalInput);
       const goalInstanceId = Option.getOrThrow(
         Option.fromNullishOr(yield* workflows.goalInstanceId(session.id)),
       );
@@ -563,7 +563,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
           const session = yield* (yield* Sessions).create(project.id);
           const workflows = yield* Workflows;
           yield* workflows.move(session.id, "goal");
-          yield* workflows.updateGoal(session.id, goalInput);
+          yield* workflows.writeGoal(session.id, goalInput);
           const goalInstanceId = Option.getOrThrow(
             Option.fromNullishOr(yield* workflows.goalInstanceId(session.id)),
           );

@@ -74,13 +74,13 @@ const seededBase = Effect.gen(function* () {
     "INSERT INTO projects (id, root, name, created_at) VALUES ('project', '/test', 'test', 'now')",
   );
   const wiki = yield* Wiki;
-  yield* wiki.overlay.putDomainPage("project", "seed", page("order", "주문"));
-  yield* wiki.overlay.putDomainRule("project", "seed", rule("order", "r1", "주문은 하나다"));
-  yield* wiki.overlay.putKnowledgeArticle("project", "seed", article("settlement", "정산"));
-  yield* wiki.overlay.putAdr("project", "seed", adr("adr-1", { _tag: "accepted" }));
-  yield* wiki.overlay.putAdr("project", "seed", adr("adr-2", { _tag: "accepted" }));
-  yield* wiki.overlay.putVocabularyEntry("project", "seed", vocabularyEntry("주문", "Order"));
-  yield* wiki.overlay.putVocabularyEntry("project", "seed", vocabularyEntry("환불", "Refund"));
+  yield* wiki.overlay.saveDomainPage("project", "seed", page("order", "주문"));
+  yield* wiki.overlay.saveDomainRule("project", "seed", rule("order", "r1", "주문은 하나다"));
+  yield* wiki.overlay.saveKnowledgeArticle("project", "seed", article("settlement", "정산"));
+  yield* wiki.overlay.saveAdr("project", "seed", adr("adr-1", { _tag: "accepted" }));
+  yield* wiki.overlay.saveAdr("project", "seed", adr("adr-2", { _tag: "accepted" }));
+  yield* wiki.overlay.saveVocabularyEntry("project", "seed", vocabularyEntry("주문", "Order"));
+  yield* wiki.overlay.saveVocabularyEntry("project", "seed", vocabularyEntry("환불", "Refund"));
   yield* wiki.promoteOverlay("seed");
   return wiki;
 });
@@ -89,16 +89,16 @@ describe("Wiki narrow reads", () => {
   it.effect("lists what an Overlay adds, modifies, removes and supersedes, and nothing else", () =>
     Effect.gen(function* () {
       const wiki = yield* seededBase;
-      yield* wiki.overlay.putDomainPage("project", "goal", page("refund", "환불"));
-      yield* wiki.overlay.putDomainPage("project", "goal", page("order", "주문서"));
+      yield* wiki.overlay.saveDomainPage("project", "goal", page("refund", "환불"));
+      yield* wiki.overlay.saveDomainPage("project", "goal", page("order", "주문서"));
       yield* wiki.overlay.deleteKnowledgeArticle("project", "goal", "settlement");
-      yield* wiki.overlay.putAdr(
+      yield* wiki.overlay.saveAdr(
         "project",
         "goal",
         adr("adr-1", { _tag: "superseded", supersededBy: "adr-3" }),
       );
       // Set as Base has it, and deleted where Base has none: no change either way.
-      yield* wiki.overlay.putAdr("project", "goal", adr("adr-2", { _tag: "accepted" }));
+      yield* wiki.overlay.saveAdr("project", "goal", adr("adr-2", { _tag: "accepted" }));
       yield* wiki.overlay.deleteKnowledgeArticle("project", "goal", "never-written");
 
       const changes = yield* wiki.readOverlayChanges("project", "goal");
@@ -128,7 +128,7 @@ describe("Wiki narrow reads", () => {
   it.effect("reads one page, article or ADR as the view holds it", () =>
     Effect.gen(function* () {
       const wiki = yield* seededBase;
-      yield* wiki.overlay.putDomainRule("project", "goal", rule("order", "r2", "주문은 취소된다"));
+      yield* wiki.overlay.saveDomainRule("project", "goal", rule("order", "r2", "주문은 취소된다"));
       const overlay = yield* wiki.activeOverlay("project", "goal");
       const view = yield* wiki.readGoalView("project", "goal");
 
@@ -152,7 +152,7 @@ describe("Wiki narrow reads", () => {
   it.effect("indexes the wiki by title and filters the vocabulary, case aside", () =>
     Effect.gen(function* () {
       const wiki = yield* seededBase;
-      yield* wiki.overlay.putAdr(
+      yield* wiki.overlay.saveAdr(
         "project",
         "goal",
         adr("adr-2", { _tag: "superseded", supersededBy: "adr-1" }),
@@ -200,8 +200,8 @@ describe("Wiki narrow reads", () => {
   it.effect("lists Overlays with their conflict counts and discards pending proposals", () =>
     Effect.gen(function* () {
       const wiki = yield* seededBase;
-      yield* wiki.overlay.putDomainPage("project", "goal", page("refund", "환불"));
-      yield* wiki.overlay.putDomainPage("project", "other", page("refund", "환불2"));
+      yield* wiki.overlay.saveDomainPage("project", "goal", page("refund", "환불"));
+      yield* wiki.overlay.saveDomainPage("project", "other", page("refund", "환불2"));
       yield* wiki.openWikiProposal("project", "proposal");
 
       expect(
@@ -234,7 +234,7 @@ describe("Wiki narrow reads", () => {
         (node_id, kind, target_id, status, reason, model, created_at) VALUES
         ('fix-1', 'corrects', 'cited', 'applied', '정책 변경', 'test', '2026-01-02'),
         ('fix-2', 'retracts', 'cited', 'unconfirmed', '다시 변경', 'test', '2026-01-03')`);
-      yield* wiki.overlay.putVocabularyEntry(
+      yield* wiki.overlay.saveVocabularyEntry(
         "project",
         "goal",
         vocabularyEntry("정산", "Settlement", "cited"),

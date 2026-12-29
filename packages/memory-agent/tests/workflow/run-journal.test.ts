@@ -20,7 +20,7 @@ const goal = {
 /** A fresh session with an active Goal. */
 const withGoal = Effect.fnUntraced(function* (expectedResults = goal.expectedResults) {
   const session = yield* freshSession;
-  yield* (yield* Workflows).updateGoal(session, { ...goal, expectedResults });
+  yield* (yield* Workflows).writeGoal(session, { ...goal, expectedResults });
   return session;
 });
 
@@ -77,7 +77,7 @@ testAgent()("workflow run bindings", (it) => {
         expect(yield* Effect.flip(owner.bind(session, `${session}:legacy`, 0))).toEqual(
           refused("legacy_unbound"),
         );
-        yield* (yield* Workflows).updateGoal(session, goal);
+        yield* (yield* Workflows).writeGoal(session, goal);
         const first = `${session}:first`;
         const second = `${session}:second`;
         const revision = yield* latestRevision(session);
@@ -92,7 +92,7 @@ testAgent()("workflow run bindings", (it) => {
           refused("run_id_conflict"),
         );
         yield* finishRun(session, first, "completed");
-        yield* (yield* Workflows).updateGoal(session, {
+        yield* (yield* Workflows).writeGoal(session, {
           ...goal,
           expectedResults: [{ id: "O1", text: "New expected result" }],
         });

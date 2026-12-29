@@ -2,7 +2,7 @@ import { Array, Effect, Option, Schema } from "effect";
 import { type OverlayChanges, overlayChangesFields, OverlayStatus } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { AgentAssumption, DomainQuestion } from "./contracts.ts";
-import { GoalQuestions } from "./questions.ts";
+import { DomainQuestions } from "./questions.ts";
 
 /**
  * Checkpoint ②'s 배포 전 브리핑: what the Goal's Overlay changes against Base, its domain
@@ -104,7 +104,7 @@ export const preReleaseBriefing = Effect.fn("preReleaseBriefing")(function* (
   goalInstanceId: string,
 ) {
   const wiki = yield* Wiki;
-  const store = yield* GoalQuestions;
+  const store = yield* DomainQuestions;
   const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
   const changes = yield* wiki.readOverlayChanges(projectId, goalInstanceId);
   const questions = yield* store.listQuestions(projectId, goalInstanceId);

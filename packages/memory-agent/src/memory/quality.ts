@@ -69,7 +69,7 @@ const embeddedKinds = ["user", "assistant", "topic"] as const satisfies readonly
 
 /**
  * Only internal column names are passed here; user input must never become SQL. Matches statements
- * not written by a kanban board child (`card`, `verifier`, or `conflict resolver`), which stay
+ * not written by a Goal board child (`card`, `verifier`, or `conflict resolver`), which stay
  * searchable by words and readable as evidence without entering vector memory.
  */
 const notBoardRunSql = (detailColumn: string) =>

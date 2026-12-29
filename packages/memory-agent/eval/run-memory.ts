@@ -1,4 +1,4 @@
-// Memory the run loop takes while many runs go at once, as a kanban board's card agents do. Each
+// Memory the run loop takes while many runs go at once, as a Goal board's card agents do. Each
 // scenario runs in a process of its own so peaks do not mix:
 //   node --expose-gc --no-warnings eval/run-memory.ts                    all scenarios
 //   node --expose-gc --no-warnings eval/run-memory.ts <runs> <messages>  one scenario

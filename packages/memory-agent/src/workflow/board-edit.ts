@@ -25,7 +25,7 @@ import {
   type BoardEditResultCases,
   type ExpectedResult,
   type PlanArtifact,
-  type PlanStep,
+  type Card,
 } from "./contracts.ts";
 import {
   notStartedStatus,
@@ -35,8 +35,8 @@ import {
 } from "./plan-schedule.ts";
 import {
   type PlanExpectedResultsRejected,
-  validateStepExpectedResults,
-} from "./step-expected-results.ts";
+  validateCardExpectedResults,
+} from "./card-expected-results.ts";
 
 export {
   BoardEdit,
@@ -83,10 +83,10 @@ export const planEnded = (plan: PlanArtifact) =>
 export const closedPlan = (plan: PlanArtifact): PlanArtifact => ({
   ...plan,
   status: "closed",
-  steps: plan.steps.map((step) =>
-    step.status === "done"
-      ? step
-      : { ...Struct.omit(step, ["hold", "approval"]), status: "blocked" },
+  cards: plan.cards.map((card) =>
+    card.status === "done"
+      ? card
+      : { ...Struct.omit(card, ["hold", "approval"]), status: "blocked" },
   ),
 });
 
@@ -101,7 +101,7 @@ const waitsForPlanner = (author: BoardAuthor, status: CardStatus) =>
 const field = <A>(current: A | undefined, next: A | null | undefined) =>
   next === undefined ? current : (next ?? undefined);
 
-const patched = (card: PlanStep, patch: CardPatch): PlanStep => {
+const patched = (card: Card, patch: CardPatch): Card => {
   const { boundaries, risk, requiredEvidence, developerDecision, ...core } = patch;
   return {
     ...Struct.omit(card, cardContractKeys),
@@ -118,16 +118,16 @@ export const patchCardList: {
   (
     list: CardList,
     change: { readonly add?: readonly string[]; readonly remove?: readonly string[] },
-  ): (card: PlanStep) => CardPatch;
+  ): (card: Card) => CardPatch;
   (
-    card: PlanStep,
+    card: Card,
     list: CardList,
     change: { readonly add?: readonly string[]; readonly remove?: readonly string[] },
   ): CardPatch;
 } = EffectFunction.dual(
   3,
   (
-    card: PlanStep,
+    card: Card,
     list: CardList,
     change: { readonly add?: readonly string[]; readonly remove?: readonly string[] },
   ): CardPatch => {
@@ -140,28 +140,28 @@ export const patchCardList: {
 );
 
 /** A card not started yet moves between backlog and ready with its dependencies. */
-const restatus = (steps: readonly PlanStep[], card: PlanStep): PlanStep =>
+const restatus = (cards: readonly Card[], card: Card): Card =>
   Match.value(card.status).pipe(
-    Match.whenOr("backlog", "ready", (): PlanStep => {
+    Match.whenOr("backlog", "ready", (): Card => {
       const done = HashSet.fromIterable(
         Iterable.map(
-          Iterable.filter(steps, (step) => step.status === "done"),
-          (step) => step.id,
+          Iterable.filter(cards, (card) => card.status === "done"),
+          (card) => card.id,
         ),
       );
-      return { ...card, status: notStartedStatus(steps, (id) => HashSet.has(done, id))(card) };
+      return { ...card, status: notStartedStatus(cards, (id) => HashSet.has(done, id))(card) };
     }),
     Match.whenOr("in_progress", "verify", "developer_decision", "done", "blocked", () => card),
     Match.exhaustive,
   );
 
-const replace = (steps: readonly PlanStep[], card: PlanStep) => {
-  const next = steps.map((step) => (step.id === card.id ? card : step));
-  return next.map((step) => (step.id === card.id ? restatus(next, step) : step));
+const replace = (cards: readonly Card[], card: Card) => {
+  const next = cards.map((other) => (other.id === card.id ? card : other));
+  return next.map((other) => (other.id === card.id ? restatus(next, other) : other));
 };
 
-const moved = (steps: readonly PlanStep[], from: number, index: number) => {
-  const next = [...steps];
+const moved = (cards: readonly Card[], from: number, index: number) => {
+  const next = [...cards];
   const [card] = next.splice(from, 1);
   next.splice(Math.min(index, next.length), 0, ...(card === undefined ? [] : [card]));
   return next;
@@ -169,7 +169,7 @@ const moved = (steps: readonly PlanStep[], from: number, index: number) => {
 
 /**
  * Plans a user's board change against the current Plan. Dependencies are checked with the same
- * rules as update_plan, and an added or edited card may name only `expectedResults` of the current
+ * rules as write_plan, and an added or edited card may name only `expectedResults` of the current
  * Goal; a refused change saves nothing.
  */
 export const planBoardEdit = Effect.fnUntraced(function* (
@@ -189,21 +189,21 @@ export const planBoardEdit = Effect.fnUntraced(function* (
   if (plan.version !== edit.planVersion)
     return yield* BoardEditRefused.make({ reason: "plan_version_conflict" });
   const applied = Effect.fnUntraced(function* (
-    steps: readonly PlanStep[],
+    cards: readonly Card[],
     detail: string,
   ): Effect.fn.Return<BoardEditPlan, PlanDependenciesRejected> {
-    yield* validatePlanDependencies(steps);
-    return BoardEditPlan.Apply({ plan: { ...plan, steps, version: plan.version + 1 }, detail });
+    yield* validatePlanDependencies(cards);
+    return BoardEditPlan.Apply({ plan: { ...plan, cards, version: plan.version + 1 }, detail });
   });
   /**
    * Expected results a patch names; a card keeps the ones it named before the Goal dropped them.
    */
-  const patchedExpectedResults = (card: PlanStep, patch: CardPatch) =>
-    validateStepExpectedResults(expectedResults, [
+  const patchedExpectedResults = (card: Card, patch: CardPatch) =>
+    validateCardExpectedResults(expectedResults, [
       { id: card.id, expectedResults: patch.expectedResults ?? [] },
     ]);
   const changeCard = Effect.fnUntraced(function* (cardId: string, change: UserChange) {
-    const card = plan.steps.find((step) => step.id === cardId);
+    const card = plan.cards.find((card) => card.id === cardId);
     if (card === undefined) return yield* BoardEditRefused.make({ reason: "card_missing" });
     if (card.status === "done") return yield* BoardEditRefused.make({ reason: "card_finished" });
     if (waitsForPlanner(author, card.status)) {
@@ -211,7 +211,7 @@ export const planBoardEdit = Effect.fnUntraced(function* (
       yield* UserChange.match(change, {
         Edit: ({ patch }) =>
           patchedExpectedResults(card, patch).pipe(
-            Effect.andThen(validatePlanDependencies(replace(plan.steps, patched(card, patch)))),
+            Effect.andThen(validatePlanDependencies(replace(plan.cards, patched(card, patch)))),
           ),
         Cancel: () => Effect.void,
       });
@@ -221,19 +221,19 @@ export const planBoardEdit = Effect.fnUntraced(function* (
       Edit: ({ patch }) =>
         patchedExpectedResults(card, patch).pipe(
           Effect.andThen(
-            applied(replace(plan.steps, patched(card, patch)), `card ${card.id} edited`),
+            applied(replace(plan.cards, patched(card, patch)), `card ${card.id} edited`),
           ),
         ),
       Cancel: () =>
         applied(
-          plan.steps.filter((step) => step.id !== card.id),
+          plan.cards.filter((other) => other.id !== card.id),
           `card ${card.id} cancelled`,
         ),
     });
   });
   return yield* BoardEdit.match(edit, {
     AddCard: Effect.fnUntraced(function* ({ card: draft, index }) {
-      const card: PlanStep = {
+      const card: Card = {
         ...draft,
         id: newCardId,
         ruleRefs: draft.ruleRefs ?? [],
@@ -242,15 +242,15 @@ export const planBoardEdit = Effect.fnUntraced(function* (
         status: "backlog",
         evidence: [],
       };
-      yield* validateStepExpectedResults(expectedResults, [card]);
-      const steps = [...plan.steps];
-      steps.splice(Math.min(index ?? steps.length, steps.length), 0, card);
-      return yield* applied(replace(steps, card), `card ${newCardId} added`);
+      yield* validateCardExpectedResults(expectedResults, [card]);
+      const cards = [...plan.cards];
+      cards.splice(Math.min(index ?? cards.length, cards.length), 0, card);
+      return yield* applied(replace(cards, card), `card ${newCardId} added`);
     }),
     MoveCard: Effect.fnUntraced(function* ({ cardId, index }) {
-      const from = plan.steps.findIndex((step) => step.id === cardId);
+      const from = plan.cards.findIndex((card) => card.id === cardId);
       if (from < 0) return yield* BoardEditRefused.make({ reason: "card_missing" });
-      return yield* applied(moved(plan.steps, from, index), `card ${cardId} moved to ${index + 1}`);
+      return yield* applied(moved(plan.cards, from, index), `card ${cardId} moved to ${index + 1}`);
     }),
     EditCard: ({ cardId, patch }) => changeCard(cardId, UserChange.cases.Edit.make({ patch })),
     CancelCard: ({ cardId }) => changeCard(cardId, UserChange.cases.Cancel.make({})),
@@ -285,7 +285,7 @@ export interface CardTransition {
 }
 
 /** Cards not started yet follow their dependencies after a move. */
-const restatusAll = (steps: readonly PlanStep[]) => steps.map((step) => restatus(steps, step));
+const restatusAll = (cards: readonly Card[]) => cards.map((card) => restatus(cards, card));
 
 /**
  * Plans a card status move against the current Plan. It keeps the Plan version: a status move is
@@ -297,19 +297,19 @@ export const planCardTransition = Effect.fnUntraced(function* (
 ): Effect.fn.Return<{ readonly plan: PlanArtifact; readonly detail: string }, BoardEditRefused> {
   if (plan === null) return yield* BoardEditRefused.make({ reason: "plan_missing" });
   if (planEnded(plan)) return yield* BoardEditRefused.make({ reason: "plan_closed" });
-  const card = plan.steps.find((step) => step.id === transition.cardId);
+  const card = plan.cards.find((card) => card.id === transition.cardId);
   if (card === undefined) return yield* BoardEditRefused.make({ reason: "card_missing" });
   if (card.status !== transition.from)
     return yield* BoardEditRefused.make({ reason: "card_status_changed" });
   const allowed: readonly CardStatus[] = cardTransitions[transition.from];
-  const earlyStart = transition.to === "in_progress" && startsEarly(plan.steps)(card);
+  const earlyStart = transition.to === "in_progress" && startsEarly(plan.cards)(card);
   if (!allowed.includes(transition.to) && !earlyStart)
     return yield* BoardEditRefused.make({ reason: "card_transition_invalid" });
-  const steps = restatusAll(
-    plan.steps.map((step) => (step.id === card.id ? { ...step, status: transition.to } : step)),
+  const cards = restatusAll(
+    plan.cards.map((other) => (other.id === card.id ? { ...other, status: transition.to } : other)),
   );
   return {
-    plan: { ...plan, steps },
+    plan: { ...plan, cards },
     detail: transition.detail ?? `card ${card.id} ${transition.from} -> ${transition.to}`,
   };
 });
@@ -326,7 +326,7 @@ export const planCardHold = Effect.fnUntraced(function* (
 ): Effect.fn.Return<{ readonly plan: PlanArtifact; readonly detail: string }, BoardEditRefused> {
   if (plan === null) return yield* BoardEditRefused.make({ reason: "plan_missing" });
   if (planEnded(plan)) return yield* BoardEditRefused.make({ reason: "plan_closed" });
-  const card = plan.steps.find((step) => step.id === change.cardId);
+  const card = plan.cards.find((card) => card.id === change.cardId);
   if (card === undefined) return yield* BoardEditRefused.make({ reason: "card_missing" });
   if (change.hold) {
     if (card.hold !== undefined) return yield* BoardEditRefused.make({ reason: "card_held" });
@@ -334,12 +334,12 @@ export const planCardHold = Effect.fnUntraced(function* (
       return yield* BoardEditRefused.make({ reason: "card_not_waiting" });
   } else if (card.hold === undefined)
     return yield* BoardEditRefused.make({ reason: "card_not_held" });
-  const released: PlanStep = Struct.omit(card, ["hold"]);
-  const next: PlanStep = change.hold ? { ...released, hold: { by: author, at } } : released;
+  const released: Card = Struct.omit(card, ["hold"]);
+  const next: Card = change.hold ? { ...released, hold: { by: author, at } } : released;
   return {
     plan: {
       ...plan,
-      steps: restatusAll(plan.steps.map((step) => (step.id === card.id ? next : step))),
+      cards: restatusAll(plan.cards.map((other) => (other.id === card.id ? next : other))),
     },
     detail: `card ${card.id} ${change.hold ? "held" : "released"}`,
   };
@@ -364,12 +364,12 @@ export const planCardApproval = Effect.fnUntraced(function* (
   if (plan === null) return yield* BoardEditRefused.make({ reason: "plan_missing" });
   if (planEnded(plan)) return yield* BoardEditRefused.make({ reason: "plan_closed" });
   const ids = HashSet.fromIterable(cardIds);
-  const cards = plan.steps.filter((step) => HashSet.has(ids, step.id));
+  const cards = plan.cards.filter((card) => HashSet.has(ids, card.id));
   if (cards.length !== HashSet.size(ids))
     return yield* BoardEditRefused.make({ reason: "card_missing" });
   if (cards.some((card) => card.approval === undefined))
     return yield* BoardEditRefused.make({ reason: "card_not_pending" });
-  const withDecision = (card: PlanStep): PlanStep =>
+  const withDecision = (card: Card): Card =>
     CardApprovalChange.$match(change, {
       Approve: () => Struct.omit(card, ["approval"]),
       Review: ({ review }) =>
@@ -379,8 +379,8 @@ export const planCardApproval = Effect.fnUntraced(function* (
   return {
     plan: {
       ...plan,
-      steps: restatusAll(
-        plan.steps.map((step) => (HashSet.has(ids, step.id) ? withDecision(step) : step)),
+      cards: restatusAll(
+        plan.cards.map((card) => (HashSet.has(ids, card.id) ? withDecision(card) : card)),
       ),
     },
     detail: CardApprovalChange.$match(change, {

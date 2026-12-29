@@ -1,9 +1,9 @@
 import { Effect, Option } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
-import { CardAgent, CardVerifier, GoalVerifier } from "../../src/kanban/card-agent.ts";
+import { CardAgent, CardVerifier, GoalVerifier } from "../../src/goal-board/card-agent.ts";
 import { Subagents } from "../../src/subagents/subagents.ts";
-import { card, goalInput } from "../../src/testing/kanban.ts";
+import { card, goalInput } from "../../src/testing/goal-board.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { testAgent } from "../support/test-env.ts";
@@ -14,13 +14,13 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("board agents", 
     Effect.gen(function* () {
       yield* current(selectTestModel());
       const { project, sessionId } = yield* freshProject();
-      const step = { ...card("c1"), status: "ready" as const, evidence: [] };
+      const planCard = { ...card("c1"), status: "ready" as const, evidence: [] };
       const worktree = { toolRoot: project.root, deniedRoots: [] };
       yield* (yield* current(CardAgent)).run({
         sessionId,
         projectId: project.id,
         goalInstanceId: "goal-1",
-        card: step,
+        card: planCard,
         attemptNo: 1,
         worktree,
 
@@ -33,7 +33,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("board agents", 
         sessionId,
         projectId: project.id,
         goalInstanceId: "goal-1",
-        card: step,
+        card: planCard,
         worktree,
         report: "done",
       });
@@ -58,10 +58,10 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("board agents", 
       yield* current(selectTestModel());
       const { project, sessionId } = yield* freshProject();
       const workflows = yield* current(Workflows);
-      yield* workflows.updateGoal(sessionId, goalInput);
-      yield* workflows.updatePlan(sessionId, {
+      yield* workflows.writeGoal(sessionId, goalInput);
+      yield* workflows.writePlan(sessionId, {
         summary: "Cards",
-        steps: [card("c1"), card("c2")],
+        cards: [card("c1"), card("c2")],
         risks: [],
         openQuestions: [],
         status: "ready",

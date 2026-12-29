@@ -11,8 +11,8 @@ import { Workflows } from "../workflow/workflow.ts";
 import { ProjectVocabularyCommand } from "./vocabulary-command.ts";
 import {
   maxVocabularyEntries,
-  type SaveVocabularyInput,
-  saveVocabularySpec,
+  type EditVocabularyInput,
+  editVocabularySpec,
   VocabularyEntriesWithoutEnglishName,
   type VocabularyEntryInput,
   type VocabularyEntryWithoutEnglishName,
@@ -46,7 +46,7 @@ const vocabularyPrompt = (entries: ReadonlyArray<VocabularyEntry>, canSaveEntrie
       : ["Use these words, with these meanings, in what you write and in the names you choose."]),
     ...(canSaveEntries
       ? [
-          `Get a new word confirmed: propose the word, its name in English and its meaning to the user in your answer, and save it with ${saveVocabularySpec.name} only once they agree. A word, name or meaning the user gave you is already confirmed; save it.`,
+          `Get a new word confirmed: propose the word, its name in English and its meaning to the user in your answer, and save it with ${editVocabularySpec.name} only once they agree. A word, name or meaning the user gave you is already confirmed; save it.`,
         ]
       : []),
     ...(entries.length === 0
@@ -112,7 +112,7 @@ const trimmed = ({
 });
 
 /**
- * The entry one of `save_vocabulary`'s writes, and the listed one it writes over. One given no
+ * The entry one of `edit_vocabulary`'s writes, and the listed one it writes over. One given no
  * englishName is the listed entry that has its name in either language. What it leaves out stays
  * as the listed entry has it.
  */
@@ -217,7 +217,7 @@ const make = Effect.gen(function* () {
     );
     yield* Effect.forEach(
       written,
-      (entry) => wiki.overlay.putVocabularyEntry(projectId, editId, entry),
+      (entry) => wiki.overlay.saveVocabularyEntry(projectId, editId, entry),
       { discard: true, concurrency: 1 },
     );
     yield* wiki.promoteOverlay(editId);
@@ -271,14 +271,14 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * What `save_vocabulary` does, as one change. A name two entries would have is refused: it would
+   * What `edit_vocabulary` does, as one change. A name two entries would have is refused: it would
    * then have two meanings. It answers what changed, not the vocabulary: the agent already reads
    * that in its prompt.
    */
   const save = Effect.fn("ProjectVocabulary.save")(
     function* (
       projectId: string,
-      { entries: given = [], remove = [] }: typeof SaveVocabularyInput.Type,
+      { entries: given = [], remove = [] }: typeof EditVocabularyInput.Type,
     ) {
       const entries = yield* read(projectId);
       const asked = remove.map((name) => name.trim());
@@ -359,7 +359,7 @@ const make = Effect.gen(function* () {
         Effect.flatMap(entryNamed(koreanName), (entry) =>
           replaceEntries(projectId, { entries, replaced: [entry], written: [] }),
         ),
-      put: ({ koreanName, englishName, meaning, forbiddenSynonyms, replaces }) =>
+      save: ({ koreanName, englishName, meaning, forbiddenSynonyms, replaces }) =>
         Effect.gen(function* () {
           const replaced = yield* Effect.transposeOption(
             Option.map(Option.fromUndefinedOr(replaces), entryNamed),
@@ -396,9 +396,9 @@ const make = Effect.gen(function* () {
     edit,
     save,
 
-    /** The run's `save_vocabulary` tool. */
+    /** The run's `edit_vocabulary` tool. */
     toolFor: (projectId: string): RunTool =>
-      runTool({ ...saveVocabularySpec, handler: (input) => save(projectId, input) }),
+      runTool({ ...editVocabularySpec, handler: (input) => save(projectId, input) }),
 
     /**
      * The vocabulary for an agent outside the engine, such as Claude Code or Codex, that has this
@@ -411,7 +411,7 @@ const make = Effect.gen(function* () {
      * The vocabulary, read once as the run starts and sent after the system prompts the hooks before
      * this one chose. An entry the run itself saves shows in the next run, so the run's prompt stays
      * the same from its first request to its last. `canSaveEntries` is whether the run has
-     * save_vocabulary; a run that cannot save gets no prompt from an empty vocabulary.
+     * edit_vocabulary; a run that cannot save gets no prompt from an empty vocabulary.
      */
     hookFor: Effect.fnUntraced(function* (
       conversation: VocabularyConversation,

@@ -2,7 +2,7 @@ import { Cause, Deferred, Effect, Fiber, MutableHashMap, Option, Schedule, Schem
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
 import type { JsonValue as Json } from "../../src/json.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { MessageQueue } from "../../src/queue/queue.ts";
@@ -12,14 +12,14 @@ import type { ScriptedResponder, ScriptedResponse } from "../../src/testing/scri
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { WorkflowExecution } from "../../src/workflow/execution.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
-import { Workflows, type UpdateGoal, type UpdatePlan } from "../../src/workflow/workflow.ts";
+import { Workflows, type WriteGoal, type WritePlan } from "../../src/workflow/workflow.ts";
 import { sendStatement } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 /**
- * An approved Plan runs on a kanban board: card agents execute it and the session's chat plans.
+ * An approved Plan runs on a Goal board: card agents execute it and the session's chat plans.
  * The chat never executes or continues the Plan itself.
  */
 
@@ -37,7 +37,7 @@ const plan = {
   status: "ready" as const,
   risks: [],
   openQuestions: [],
-  steps: [
+  cards: [
     {
       id: "p1",
       title: "Implement",
@@ -81,7 +81,7 @@ const responder: ScriptedResponder = (invocation) =>
 /** A fresh session answered by `responses`, with the Goal and Plan `saved` before any run. */
 const started = Effect.fnUntraced(function* (
   responses: readonly ScriptedResponse[],
-  saved: { readonly goal: UpdateGoal | null; readonly plan: UpdatePlan | null },
+  saved: { readonly goal: WriteGoal | null; readonly plan: WritePlan | null },
 ) {
   const env = yield* TestEnv;
   const id = (yield* env.use(
@@ -94,16 +94,16 @@ const started = Effect.fnUntraced(function* (
       yield* selectTestModel();
       const workflows = yield* Workflows;
       yield* Effect.when(
-        Effect.suspend(() => workflows.updateGoal(id, saved.goal ?? goal)),
+        Effect.suspend(() => workflows.writeGoal(id, saved.goal ?? goal)),
         Effect.succeed(saved.goal !== null),
       );
       yield* Effect.when(
-        Effect.suspend(() => workflows.updatePlan(id, saved.plan ?? plan)),
+        Effect.suspend(() => workflows.writePlan(id, saved.plan ?? plan)),
         Effect.succeed(saved.plan !== null),
       );
     }),
   );
-  const kanban = env.use(
+  const boardGoal = env.use(
     Effect.gen(function* () {
       const goalInstanceId = yield* (yield* Workflows).goalInstanceId(id);
       return goalInstanceId === null
@@ -114,7 +114,7 @@ const started = Effect.fnUntraced(function* (
   return {
     id,
     invocations: () => env.provider!.invocations.filter(({ run }) => run.threadId === id),
-    board: Effect.map(kanban, Option.isSome),
+    board: Effect.map(boardGoal, Option.isSome),
   };
 });
 
@@ -158,7 +158,7 @@ const attemptsOf = (goalInstanceId: string, cardId: string) =>
   Effect.map(
     Effect.flatMap(
       sqlGet(
-        "SELECT count(*) AS count FROM kanban_card_attempts WHERE goal_instance_id = ? AND card_id = ?",
+        "SELECT count(*) AS count FROM card_attempts WHERE goal_instance_id = ? AND card_id = ?",
         goalInstanceId,
         cardId,
       ),
@@ -173,7 +173,7 @@ const cardStatus = (sessionId: string, cardId: string) =>
     env.use(
       Effect.map(
         Effect.flatMap(Workflows, (workflows) => workflows.get(sessionId)),
-        (state) => state.plan?.steps.find((step) => step.id === cardId)?.status,
+        (state) => state.plan?.cards.find((card) => card.id === cardId)?.status,
       ),
     ),
   );
@@ -201,7 +201,7 @@ const stoppedWhileCardRuns = Effect.fnUntraced(function* (marker: string) {
   );
   const session = yield* started([], {
     goal,
-    plan: { ...plan, steps: plan.steps.map((step) => ({ ...step, title: marker })) },
+    plan: { ...plan, cards: plan.cards.map((card) => ({ ...card, title: marker })) },
   });
   yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
   yield* waitForBoard(session.board);
@@ -223,7 +223,7 @@ const stoppedWhileCardRuns = Effect.fnUntraced(function* (marker: string) {
 });
 
 testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
-  it.effect("approving the Plan runs it on a kanban board", () =>
+  it.effect("approving the Plan runs it on a Goal board", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const session = yield* planned([]);
@@ -279,8 +279,8 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         const env = yield* TestEnv;
         yield* ownerApproves;
         const session = yield* planned([
-          call("goal", "update_goal", goal),
-          call("plan", "update_plan", plan),
+          call("goal", "write_goal", goal),
+          call("plan", "write_plan", plan),
           { text: "The board will run the cards." },
         ]);
         yield* env.use(
@@ -294,7 +294,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         expect([state.phase, state.plan?.status]).toEqual(["running", "executing"]);
         // The planner keeps the project's tools; only its prompt leaves the cards to the board.
         const tools = session.invocations()[0]?.toolNames ?? [];
-        expect(tools).toEqual(expect.arrayContaining(["update_goal", "update_plan", "write_file"]));
+        expect(tools).toEqual(expect.arrayContaining(["write_goal", "write_plan", "write_file"]));
         expect(tools).not.toContain("update_workflow_progress");
       }),
   );
@@ -305,8 +305,8 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       yield* ownerApproves;
       const session = yield* started(
         [
-          call("goal", "update_goal", goal),
-          call("plan", "update_plan", plan),
+          call("goal", "write_goal", goal),
+          call("plan", "write_plan", plan),
           { text: "This is what I understood. Is it right?" },
           { text: "The board will run the cards." },
         ],
@@ -387,7 +387,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       const env = yield* TestEnv;
       yield* ownerApproves;
       const session = yield* started(
-        [call("plan", "update_plan", plan), { text: "One thing I need to know first." }],
+        [call("plan", "write_plan", plan), { text: "One thing I need to know first." }],
         {
           goal: {
             ...goal,
@@ -422,7 +422,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       yield* sendStatement(session.id, `${session.id}-run`, "How is the board going?");
       const tools = session.invocations()[0]?.toolNames ?? [];
       expect(tools).toEqual(
-        expect.arrayContaining(["read_kanban_board", "edit_kanban_board", "write_file"]),
+        expect.arrayContaining(["read_goal_board", "edit_goal_board", "write_file"]),
       );
     }),
   );
@@ -444,13 +444,13 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       yield* waitForBoard(session.board);
       // A revised Plan waits to be confirmed in planning while its board stays active.
       const state = yield* env.use(
-        Effect.flatMap(Workflows, (workflows) => workflows.updatePlan(session.id, plan)),
+        Effect.flatMap(Workflows, (workflows) => workflows.writePlan(session.id, plan)),
       );
       expect(state.phase).toBe("planning");
       expect(yield* session.board).toBe(true);
       yield* sendStatement(session.id, `${session.id}-run`, "Why does the Plan need confirming?");
       const tools = session.invocations()[0]?.toolNames ?? [];
-      expect(tools).toEqual(expect.arrayContaining(["read_kanban_board", "edit_kanban_board"]));
+      expect(tools).toEqual(expect.arrayContaining(["read_goal_board", "edit_goal_board"]));
     }),
   );
 
@@ -459,7 +459,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       const env = yield* TestEnv;
       yield* ownerApproves;
       const session = yield* planned([
-        call("plan", "update_plan", plan),
+        call("plan", "write_plan", plan),
         { text: "The board will run the cards." },
       ]);
       // The held card keeps the board from moving cards while the planner writes the Plan.
@@ -496,7 +496,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const session = yield* planned([
-        call("plan", "update_plan", plan),
+        call("plan", "write_plan", plan),
         { text: "The Plan is ready." },
       ]);
       yield* env.use(
@@ -694,7 +694,7 @@ const cardRun = Effect.fnUntraced(function* (
   savedSteps: number,
 ) {
   yield* sqlRun(
-    `INSERT INTO kanban_card_runs (run_id, goal_instance_id, card_id, attempt_no, created_at)
+    `INSERT INTO card_runs (run_id, goal_instance_id, card_id, attempt_no, created_at)
      VALUES (?, ?, 'c1', 1, ?)`,
     runId,
     goalInstanceId,

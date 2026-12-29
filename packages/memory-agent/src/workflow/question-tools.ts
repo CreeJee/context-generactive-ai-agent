@@ -2,15 +2,15 @@ import { Effect, Match, Option, Schema } from "effect";
 import { Tool } from "effect/ai";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
-import type { KanbanBoardActions, MarkReconciledInput } from "../kanban/board-actions.ts";
+import type { BoardActions, MarkReconciledInput } from "../goal-board/board-actions.ts";
 import { DomainQuestionInput } from "../questions/contracts.ts";
-import { GoalQuestions } from "../questions/questions.ts";
+import { DomainQuestions } from "../questions/questions.ts";
 import { sessionProjectFinder } from "../sessions/session-project.ts";
 import { Workflows } from "./workflow.ts";
 
 /**
- * The planner's domain question tools (read_goal_questions, edit_goal_questions) and the
- * card agent's record_assumption. Their inputs and answers are plain objects keyed by `action` and
+ * The planner's domain question tools (read_domain_questions, edit_domain_questions) and the
+ * card agent's record_agent_assumption. Their inputs and answers are plain objects keyed by `action` and
  * `error`, never `_tag`; a refusal answers an error code instead of failing the call.
  */
 
@@ -55,48 +55,48 @@ const QuestionEdit = Schema.Union([
     reconciledCardIds: Schema.Array(Schema.String),
   }),
   Schema.Struct({
-    action: Schema.Literal("record_assumption"),
+    action: Schema.Literal("record_agent_assumption"),
     ...AssumptionText,
     cardId: Schema.optional(Schema.String),
   }),
-  Schema.Struct({ action: Schema.Literal("delete_assumption"), assumptionId: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("delete_agent_assumption"), assumptionId: Schema.String }),
 ]);
 // A flat object at the top: providers refuse a union there.
-export const EditGoalQuestionsInput = Schema.Struct({ edit: QuestionEdit });
-export type EditGoalQuestionsInput = typeof EditGoalQuestionsInput.Type;
+export const EditDomainQuestionsInput = Schema.Struct({ edit: QuestionEdit });
+export type EditDomainQuestionsInput = typeof EditDomainQuestionsInput.Type;
 
-export const RecordAssumptionInput = Schema.Struct(AssumptionText);
-export type RecordAssumptionInput = typeof RecordAssumptionInput.Type;
+export const RecordAgentAssumptionInput = Schema.Struct(AssumptionText);
+export type RecordAgentAssumptionInput = typeof RecordAgentAssumptionInput.Type;
 
-export const readGoalQuestions = {
-  name: "read_goal_questions",
+export const readDomainQuestions = {
+  name: "read_domain_questions",
   description:
     "Read this Goal's domain questions (each with its number, choices, default and answer: choiceId, note and resolution confirmed_default, applied_pre_merge, reconciling or unapplied_post_merge) and the agent assumptions the planner and card agents recorded.",
   parameters: Tool.EmptyParams,
 } as const;
 
-export const editGoalQuestions = {
-  name: "edit_goal_questions",
+export const editDomainQuestions = {
+  name: "edit_domain_questions",
   description: `Change this Goal's domain questions or agent assumptions, one edit per call. Send it as edit; edit.action picks the change:
 - add: a new question (questionId not yet used); edit: replace a question with the same questionId. Write recipientRole, question, context, choices and defaultRationale for a non-developer: no code paths, wiki links or commit hashes. defaultChoiceId must name one of its choices; the work follows it until the question is answered.
 - delete: remove a question by questionId.
 - mark_reconciled: after adapting the board to domain question answers, mark those questions reconciled (questionIds; every reconciling question when omitted). The cards in reconciledCardIds lose their QuestionReconciling hold.
-- record_assumption: a small non-blocking assumption the work proceeds on (summary, rationale, optional cardId); delete_assumption removes one by assumptionId.
+- record_agent_assumption: a small non-blocking assumption the work proceeds on (summary, rationale, optional cardId); delete_agent_assumption removes one by assumptionId.
 Refusals answer an error code: choice_invalid (defaultChoiceId names no choice), QuestionNotSelfContained (field and matched text), question_exists, question_not_found, assumption_not_found, goal_finished, no_goal, board_unavailable.`,
-  parameters: EditGoalQuestionsInput,
+  parameters: EditDomainQuestionsInput,
 } as const;
 
-export const recordAssumption = {
-  name: "record_assumption",
+export const recordAgentAssumption = {
+  name: "record_agent_assumption",
   description:
     "Record a small non-blocking assumption you proceed on for this card (summary, rationale), such as a naming or default the card leaves open. It does not stop the card; the person reviewing the release reads it. Use yield_card RuleUnclear instead when the card cannot proceed safely without a decision.",
-  parameters: RecordAssumptionInput,
+  parameters: RecordAgentAssumptionInput,
 } as const;
 
-/** Ends the planner's QuestionReconciling holds, as the calling session's kanban board does. */
+/** Ends the planner's QuestionReconciling holds, as the calling session's Goal board does. */
 type MarkReconciled = (
   input: Omit<MarkReconciledInput, "sessionId">,
-) => ReturnType<KanbanBoardActions["Service"]["markReconciled"]>;
+) => ReturnType<BoardActions["Service"]["markReconciled"]>;
 
 const newAssumptionId = Effect.map(
   Effect.flatMap(SecureRandom.SecureRandom, (random) => random.uuidV7()),
@@ -105,15 +105,15 @@ const newAssumptionId = Effect.map(
 
 /** Records a card agent's assumption for the card it runs. */
 export const recordCardAssumption = (
-  input: RecordAssumptionInput & {
+  input: RecordAgentAssumptionInput & {
     readonly projectId: string;
     readonly goalInstanceId: string;
     readonly cardId: string;
   },
 ) =>
   Effect.gen(function* () {
-    const questions = yield* GoalQuestions;
-    const saved = yield* questions.recordAssumption(input.projectId, input.goalInstanceId, {
+    const questions = yield* DomainQuestions;
+    const saved = yield* questions.recordAgentAssumption(input.projectId, input.goalInstanceId, {
       assumptionId: yield* newAssumptionId,
       summary: input.summary,
       rationale: input.rationale,
@@ -133,7 +133,7 @@ export const questionToolHandlers = <E, R>({
 }) => {
   const read = () =>
     Effect.gen(function* () {
-      const questions = yield* GoalQuestions;
+      const questions = yield* DomainQuestions;
       const { projectId, goalInstanceId } = yield* session;
       if (goalInstanceId === null) return { error: "no_goal" as const };
       return {
@@ -142,17 +142,17 @@ export const questionToolHandlers = <E, R>({
       };
     });
 
-  const edit = ({ edit }: EditGoalQuestionsInput) =>
+  const edit = ({ edit }: EditDomainQuestionsInput) =>
     Effect.gen(function* () {
-      const questions = yield* GoalQuestions;
+      const questions = yield* DomainQuestions;
       const current = yield* session;
       const goal = current.goalInstanceId;
       if (goal === null) return { error: "no_goal" as const };
       if (current.finished) return { error: "goal_finished" as const };
       const { projectId } = current;
       const exists = (questionId: string) => questions.hasQuestion(projectId, goal, questionId);
-      const put = (question: DomainQuestionInput) =>
-        questions.putQuestion(projectId, goal, question).pipe(
+      const save = (question: DomainQuestionInput) =>
+        questions.saveQuestion(projectId, goal, question).pipe(
           Effect.as({ saved: true as const, questionId: question.questionId }),
           Effect.catchTags({
             InvalidQuestionDefault: ({ questionId, defaultChoiceId }) =>
@@ -172,13 +172,13 @@ export const questionToolHandlers = <E, R>({
             Effect.gen(function* () {
               if (yield* exists(question.questionId))
                 return { error: "question_exists" as const, questionId: question.questionId };
-              return yield* put(question);
+              return yield* save(question);
             }),
           edit: ({ question }) =>
             Effect.gen(function* () {
               if (!(yield* exists(question.questionId)))
                 return { error: "question_not_found" as const, questionId: question.questionId };
-              return yield* put(question);
+              return yield* save(question);
             }),
           delete: ({ questionId }) =>
             questions.deleteQuestion(projectId, goal, questionId).pipe(
@@ -197,9 +197,9 @@ export const questionToolHandlers = <E, R>({
                   ),
                 ),
             }),
-          record_assumption: ({ summary, rationale, cardId }) =>
+          record_agent_assumption: ({ summary, rationale, cardId }) =>
             Effect.gen(function* () {
-              const saved = yield* questions.recordAssumption(projectId, goal, {
+              const saved = yield* questions.recordAgentAssumption(projectId, goal, {
                 assumptionId: yield* newAssumptionId,
                 summary,
                 rationale,
@@ -208,7 +208,7 @@ export const questionToolHandlers = <E, R>({
               });
               return { recorded: true as const, assumptionId: saved.assumptionId };
             }),
-          delete_assumption: ({ assumptionId }) =>
+          delete_agent_assumption: ({ assumptionId }) =>
             questions.deleteAssumption(projectId, goal, assumptionId).pipe(
               Effect.as({ deleted: true as const, assumptionId }),
               Effect.catchTag("AssumptionNotFound", () =>
@@ -219,5 +219,5 @@ export const questionToolHandlers = <E, R>({
       );
     });
 
-  return { readGoalQuestions: read, editGoalQuestions: edit };
+  return { readDomainQuestions: read, editDomainQuestions: edit };
 };

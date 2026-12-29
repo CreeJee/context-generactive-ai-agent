@@ -1,7 +1,7 @@
 import { Array as Arr, Context, Effect, HashMap, Iterable, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { currentStatesSql } from "./state-rows.ts";
-import { goalOrderSql } from "../kanban/goal-order.ts";
+import { goalOrderSql } from "../goal-board/goal-order.ts";
 import { planEnded, UserChange, UserChangeRequestStatus } from "./board-edit.ts";
 import { BoardAuthor, type CardCounts, noCards } from "./card.ts";
 import {
@@ -12,7 +12,7 @@ import {
   type ProjectBoard,
 } from "./contracts.ts";
 import { ExpectedResultLedger, expectedResultStandings } from "./expected-result-ledger.ts";
-import { decodeRevisionPlan, PlanStep, WorkflowStorageError } from "./workflow.ts";
+import { decodeRevisionPlan, Card, WorkflowStorageError } from "./workflow.ts";
 
 export type { BoardView, ProjectBoard };
 
@@ -43,13 +43,13 @@ const ProjectBoardRow = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   plan_json: Schema.NullOr(Schema.String),
   updated_at: Schema.String,
-  kanban_active: Schema.Literals([0, 1]),
+  board_running: Schema.Literals([0, 1]),
   rank: Schema.Int,
 });
 
-const countedBy = (steps: readonly PlanStep[]): CardCounts =>
-  steps.reduce<CardCounts>(
-    (counts, step) => ({ ...counts, [step.status]: counts[step.status] + 1 }),
+const countedBy = (cards: readonly Card[]): CardCounts =>
+  cards.reduce<CardCounts>(
+    (counts, card) => ({ ...counts, [card.status]: counts[card.status] + 1 }),
     noCards,
   );
 
@@ -110,21 +110,21 @@ export class Boards extends Context.Service<
           created_at FROM board_change_requests
           WHERE session_id = ${sessionId} AND status = 'pending' ORDER BY id`,
       });
-      // A board runs when the session's current Goal has an active kanban row.
+      // A board runs when the session's current Goal has an active board row.
       const projectBoards = SqlSchema.findAll({
         Request: Schema.String,
         Result: ProjectBoardRow,
         execute: (projectId) => sql`SELECT w.session_id, session.title, r.plan_json,
           w.updated_at,
-          EXISTS(SELECT 1 FROM kanban_goals k JOIN workflow_goal_identities g
+          EXISTS(SELECT 1 FROM goal_boards k JOIN workflow_goal_identities g
             ON g.goal_instance_id = k.goal_instance_id
-            WHERE g.session_id = w.session_id AND k.status = 'active') AS kanban_active,
+            WHERE g.session_id = w.session_id AND k.status = 'active') AS board_running,
           row_number() OVER (ORDER BY ${sql.literal(goalOrderSql)}) - 1 AS rank
           FROM ${currentStates} JOIN sessions session ON session.id = w.session_id
-          LEFT JOIN kanban_goal_ranks goal_rank
+          LEFT JOIN goal_ranks goal_rank
             ON goal_rank.project_id = session.project_id AND goal_rank.session_id = session.id
           WHERE session.project_id = ${projectId} AND session.archived_at IS NULL
-          ORDER BY kanban_active DESC, w.updated_at DESC`,
+          ORDER BY board_running DESC, w.updated_at DESC`,
       });
 
       return Boards.of({
@@ -146,16 +146,16 @@ export class Boards extends Context.Service<
                             status: plan.status,
                             summary: plan.summary,
                           },
-                          counts: countedBy(plan.steps),
-                          kanbanActive: row.kanban_active === 1,
+                          counts: countedBy(plan.cards),
+                          boardRunning: row.board_running === 1,
                           updatedAt: row.updated_at,
                           rank: row.rank,
                           awaitingApproval:
-                            row.kanban_active === 1
-                              ? plan.steps.flatMap((step) =>
-                                  step.approval === undefined
+                            row.board_running === 1
+                              ? plan.cards.flatMap((card) =>
+                                  card.approval === undefined
                                     ? []
-                                    : [{ cardId: step.id, title: step.title }],
+                                    : [{ cardId: card.id, title: card.title }],
                                 )
                               : [],
                         },
@@ -199,7 +199,7 @@ export class Boards extends Context.Service<
                 plan === null
                   ? null
                   : { version: plan.version, status: plan.status, summary: plan.summary },
-              cards: (plan?.steps ?? []).map((card) => ({
+              cards: (plan?.cards ?? []).map((card) => ({
                 card,
                 lastChange: Option.getOrNull(HashMap.get(lastChange, card.id)),
               })),
@@ -213,7 +213,7 @@ export class Boards extends Context.Service<
                     (latest) =>
                       expectedResultStandings({
                         expectedResults: goal_json?.expectedResults ?? [],
-                        steps: plan?.steps ?? [],
+                        cards: plan?.cards ?? [],
                         latest,
                       }).map(({ expectedResultId, expectedResultText, status }) => ({
                         id: expectedResultId,

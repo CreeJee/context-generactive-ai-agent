@@ -29,7 +29,7 @@ import {
   reconciledPhase,
   type Standing,
   standingOf,
-  stepsOf,
+  progressOfCards,
 } from "./goal-transitions.ts";
 import { sessionProjectFinder } from "../sessions/session-project.ts";
 import { currentStatesSql, revisionStateSql } from "./state-rows.ts";
@@ -37,21 +37,21 @@ import {
   BoardAuthor,
   CardStatus,
   cardContract,
-  StepProgressStatus,
+  CardProgressStatus,
   type CardApproval,
 } from "./card.ts";
 import {
   type EditPlan,
   GoalArtifact,
   ExpectedResults,
-  GoalQuestion,
-  keptStepFields,
+  OpenQuestion,
+  keptCardFields,
   LedgerEvent,
   PlanArtifact,
   type PlanEdit,
-  PlanStep,
-  planStepFields,
-  StepWork,
+  Card,
+  cardFields,
+  CardWork,
   verificationDefault,
   WorkflowAction,
   type WorkflowDisplay,
@@ -63,7 +63,7 @@ import {
 } from "./contracts.ts";
 import type { TaskStatus } from "../work-trace/contracts.ts";
 import { notStartedStatus, validatePlanDependencies } from "./plan-schedule.ts";
-import { validateStepExpectedResults } from "./step-expected-results.ts";
+import { validateCardExpectedResults } from "./card-expected-results.ts";
 import { applyGoalEdits, type EditGoal } from "./goal-edit.ts";
 import {
   BoardEditPlan,
@@ -89,7 +89,7 @@ export {
   GoalArtifact,
   ExpectedResult,
   PlanArtifact,
-  PlanStep,
+  Card,
   VerificationStatus,
   WorkflowAction,
   WorkflowMove,
@@ -97,26 +97,26 @@ export {
   WorkflowState,
 } from "./contracts.ts";
 
-// Plans saved before cards hold pending/completed.
-const PersistedPlanStep = Schema.Struct({
-  ...keptStepFields,
-  status: Schema.Union([CardStatus, StepProgressStatus]),
+// Plans saved before Goal boards hold pending/completed.
+const PersistedCard = Schema.Struct({
+  ...keptCardFields,
+  status: Schema.Union([CardStatus, CardProgressStatus]),
 });
 
-/** Reads saved step statuses as card statuses. */
-const cardStatuses = (steps: ReadonlyArray<typeof PersistedPlanStep.Type>): Array<PlanStep> => {
+/** The saved cards, each with its column on the board. */
+const cardStatuses = (cards: ReadonlyArray<typeof PersistedCard.Type>): Array<Card> => {
   const done = HashSet.fromIterable(
     Iterable.map(
-      Iterable.filter(steps, (step) => step.status === "done" || step.status === "completed"),
-      (step) => step.id,
+      Iterable.filter(cards, (card) => card.status === "done" || card.status === "completed"),
+      (card) => card.id,
     ),
   );
-  const notStarted = notStartedStatus(steps, (id) => HashSet.has(done, id));
-  return steps.map((step): PlanStep => ({
-    ...step,
-    status: Match.value(step.status).pipe(
+  const notStarted = notStartedStatus(cards, (id) => HashSet.has(done, id));
+  return cards.map((card): Card => ({
+    ...card,
+    status: Match.value(card.status).pipe(
       Match.withReturnType<CardStatus>(),
-      Match.when("pending", () => notStarted(step)),
+      Match.when("pending", () => notStarted(card)),
       Match.when("completed", () => "done"),
       Match.orElse((status) => status),
     ),
@@ -124,18 +124,18 @@ const cardStatuses = (steps: ReadonlyArray<typeof PersistedPlanStep.Type>): Arra
 };
 
 /**
- * Whether a replan left a step's work the same; which expected results it serves is not its work.
+ * Whether a replan left a card's work the same; which expected results it serves is not its work.
  */
-const sameStep = Schema.toEquivalence(StepWork);
+const sameCardWork = Schema.toEquivalence(CardWork);
 /**
- * A step's progress through a replan. A started step whose work the replan leaves unchanged keeps
- * it; any other step starts over, and a step not started is placed again by its dependencies.
+ * A card's progress through a replan. A started card whose work the replan leaves unchanged keeps
+ * it; any other card starts over, and a card not started is placed again by its dependencies.
  */
 const replannedProgress = (
-  prior: PlanStep,
-  step: UpdatePlan["steps"][number],
-): Pick<typeof PersistedPlanStep.Type, "status" | "evidence"> =>
-  sameStep(prior, step) && prior.status !== "backlog" && prior.status !== "ready"
+  prior: Card,
+  card: WritePlan["cards"][number],
+): Pick<typeof PersistedCard.Type, "status" | "evidence"> =>
+  sameCardWork(prior, card) && prior.status !== "backlog" && prior.status !== "ready"
     ? { status: prior.status, evidence: prior.evidence }
     : { status: "pending", evidence: [] };
 
@@ -147,16 +147,16 @@ const boardEditOf = (
 ): { readonly edit: BoardEdit; readonly newCardId: string } =>
   Match.value(edit).pipe(
     Match.discriminatorsExhaustive("action")({
-      add: ({ step: { id, ...card }, index }) => ({
+      add: ({ card: { id, ...card }, index }) => ({
         edit: { _tag: "AddCard" as const, planVersion, card, ...optionalProperty("index", index) },
         newCardId: id,
       }),
-      edit: ({ stepId, patch }) => ({
-        edit: { _tag: "EditCard" as const, planVersion, cardId: stepId, patch },
+      edit: ({ cardId, patch }) => ({
+        edit: { _tag: "EditCard" as const, planVersion, cardId: cardId, patch },
         newCardId: "",
       }),
-      patch_items: ({ stepId, list, add, remove }) => {
-        const card = plan?.steps.find((step) => step.id === stepId);
+      patch_items: ({ cardId, list, add, remove }) => {
+        const card = plan?.cards.find((card) => card.id === cardId);
         const patch =
           card === undefined
             ? {}
@@ -165,38 +165,38 @@ const boardEditOf = (
                 ...optionalProperty("remove", remove),
               });
         return {
-          edit: { _tag: "EditCard" as const, planVersion, cardId: stepId, patch },
+          edit: { _tag: "EditCard" as const, planVersion, cardId: cardId, patch },
           newCardId: "",
         };
       },
-      move: ({ stepId, index }) => ({
-        edit: { _tag: "MoveCard" as const, planVersion, cardId: stepId, index },
+      move: ({ cardId, index }) => ({
+        edit: { _tag: "MoveCard" as const, planVersion, cardId: cardId, index },
         newCardId: "",
       }),
-      remove: ({ stepId }) => ({
-        edit: { _tag: "CancelCard" as const, planVersion, cardId: stepId },
+      remove: ({ cardId }) => ({
+        edit: { _tag: "CancelCard" as const, planVersion, cardId: cardId },
         newCardId: "",
       }),
     }),
   );
 
-export const UpdateGoal = Schema.Struct({
+export const WriteGoal = Schema.Struct({
   statement: Schema.String,
   expectedResults: ExpectedResults,
   constraints: Schema.Array(Schema.String),
   nonGoals: Schema.Array(Schema.String),
   assumptions: Schema.Array(Schema.String),
-  openQuestions: Schema.Array(GoalQuestion),
+  openQuestions: Schema.Array(OpenQuestion),
   status: Schema.Literals(["draft", "active"]),
 });
-export type UpdateGoal = typeof UpdateGoal.Type;
+export type WriteGoal = typeof WriteGoal.Type;
 
-/** A separate independent success criterion, never an implicit updateGoal interpretation. */
+/** A separate independent success criterion, never an implicit writeGoal interpretation. */
 export const StartNewGoal = Schema.Struct({
   action: Schema.Literal("new_independent_goal"),
   previousGoalInstanceId: Schema.NullOr(Schema.String),
   reason: Schema.String,
-  goal: UpdateGoal,
+  goal: WriteGoal,
 });
 export type StartNewGoal = typeof StartNewGoal.Type;
 
@@ -252,14 +252,14 @@ export type NewGoalResolution = Data.TaggedEnum<{
 }>;
 export const NewGoalResolution = Data.taggedEnum<NewGoalResolution>();
 
-export const UpdatePlan = Schema.Struct({
+export const WritePlan = Schema.Struct({
   summary: Schema.String,
-  steps: Schema.Array(Schema.Struct(planStepFields)),
+  cards: Schema.Array(Schema.Struct(cardFields)),
   risks: Schema.Array(Schema.String),
   openQuestions: Schema.Array(Schema.String),
   status: Schema.Literals(["draft", "ready"]),
 });
-export type UpdatePlan = typeof UpdatePlan.Type;
+export type WritePlan = typeof WritePlan.Type;
 
 const emptyState = (): WorkflowState => ({
   phase: "chat",
@@ -269,10 +269,10 @@ const emptyState = (): WorkflowState => ({
   stageOnly: false,
 });
 
-// A saved Plan's steps may still hold the statuses written before cards.
+// A saved Plan's cards may still hold the statuses written before Goal boards.
 const PersistedPlanArtifact = Schema.Struct({
   ...PlanArtifact.fields,
-  steps: Schema.Array(PersistedPlanStep),
+  cards: Schema.Array(PersistedCard),
 });
 const PersistedWorkflowState = Schema.Struct({
   phase: StoredWorkflowPhase,
@@ -282,7 +282,7 @@ const PersistedWorkflowState = Schema.Struct({
   stageOnly: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
 });
 const persistedPlan = (plan: typeof PersistedPlanArtifact.Type | null): WorkflowState["plan"] =>
-  plan === null ? null : { ...plan, steps: cardStatuses(plan.steps) };
+  plan === null ? null : { ...plan, cards: cardStatuses(plan.cards) };
 const decodeWorkflowState = (json: string) =>
   Schema.decodeEffect(Schema.fromJsonString(PersistedWorkflowState))(json).pipe(
     Effect.map((stored): WorkflowState => ({
@@ -297,14 +297,14 @@ const decodePersistedPlan = Schema.decodeEffect(Schema.fromJsonString(PersistedP
 /** The Plan a revision keeps in `plan_json`; NULL when the revision has none. */
 export const decodeRevisionPlan = (json: string | null) =>
   json === null ? Effect.succeed(null) : Effect.map(decodePersistedPlan(json), persistedPlan);
-const encodeCard = Schema.encodeEffect(Schema.fromJsonString(PlanStep));
+const encodeCard = Schema.encodeEffect(Schema.fromJsonString(Card));
 /** Each card of a revision's stored Plan in its encoded form, by id, in Plan order. */
 export const revisionCards = (json: string | null) =>
   Effect.flatMap(decodeRevisionPlan(json), (plan) =>
     Effect.map(
       Effect.forEach(
-        plan?.steps ?? [],
-        (step) => Effect.map(encodeCard(step), (encoded) => [step.id, encoded] as const),
+        plan?.cards ?? [],
+        (card) => Effect.map(encodeCard(card), (encoded) => [card.id, encoded] as const),
         { concurrency: 1 },
       ),
       // The mutable map keeps Plan order, which `boardChange` reports the cards in.
@@ -313,7 +313,7 @@ export const revisionCards = (json: string | null) =>
     ),
   );
 const encodeCardIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
-/** A card's notes for its next agent run, as `kanban_cards.notes_json` stores them. */
+/** A card's notes for its next agent run, as `board_cards.notes_json` stores them. */
 const encodeNotes = encodeCardIds;
 /**
  * The cards a revision changed from the revision before it in its session, encoded for
@@ -592,9 +592,9 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           return next === current ? current : yield* save(sessionId, next, author);
         }),
       );
-    /** Whether the session's current Goal runs as an active kanban board. */
-    const kanbanBoard = (sessionId: string) =>
-      exists(sql`SELECT 1 AS active FROM kanban_goals k JOIN workflow_goal_identities g
+    /** Whether the session's current Goal runs as an active Goal board. */
+    const isBoardRunning = (sessionId: string) =>
+      exists(sql`SELECT 1 AS active FROM goal_boards k JOIN workflow_goal_identities g
         ON g.goal_instance_id = k.goal_instance_id
         WHERE g.session_id = ${sessionId} AND k.status = 'active'`);
     /**
@@ -605,14 +605,14 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
      */
     const renewReplacedCards = (
       sessionId: string,
-      before: readonly PlanStep[],
-      after: UpdatePlan["steps"],
+      before: readonly Card[],
+      after: WritePlan["cards"],
     ) => {
-      const previous = HashMap.fromIterable(Iterable.map(before, (step) => [step.id, step]));
-      const replaced = after.flatMap((step) =>
-        Option.exists(HashMap.get(previous, step.id), (prior) => sameStep(prior, step))
+      const previous = HashMap.fromIterable(Iterable.map(before, (card) => [card.id, card]));
+      const replaced = after.flatMap((card) =>
+        Option.exists(HashMap.get(previous, card.id), (prior) => sameCardWork(prior, card))
           ? []
-          : [step.id],
+          : [card.id],
       );
       return Arr.match(replaced, {
         onEmpty: () => Effect.void,
@@ -621,7 +621,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             encodeNotes([
               "The planner rewrote this card. Changes already in your folder were made for its earlier version: keep only what this version needs.",
             ]),
-            (notes) => sql`UPDATE kanban_cards SET failure_streak = 0, replans = 0,
+            (notes) => sql`UPDATE board_cards SET failure_streak = 0, replans = 0,
                 not_before = NULL, reason = NULL, notes_json = ${notes},
                 generation = generation + 1
               WHERE goal_instance_id =
@@ -645,8 +645,8 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
     ) =>
       author === undefined || BoardAuthor.guards.User(author) || current.phase !== "running"
         ? Effect.succeedNone
-        : Effect.map(kanbanBoard(sessionId), (kanban) =>
-            kanban ? Option.some<CardApproval>({ requestedBy: author, at }) : Option.none(),
+        : Effect.map(isBoardRunning(sessionId), (boardRunning) =>
+            boardRunning ? Option.some<CardApproval>({ requestedBy: author, at }) : Option.none(),
           );
     const event = (
       state: WorkflowState,
@@ -686,14 +686,14 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
     /** The state of `current`, a conflict 0.0.17 left repaired in memory. */
     const goalState = (current: WorkflowState) => goalStateOf(standingOf(current));
     /**
-     * `current` with a conflict repaired and a stale progress position corrected; `kanban` when the
+     * `current` with a conflict repaired and a stale progress position corrected; `boardRunning` when the
      * session's Goal runs as an active board.
      */
-    const reconciledState = (current: WorkflowState, now: string, kanban: boolean) => {
+    const reconciledState = (current: WorkflowState, now: string, boardRunning: boolean) => {
       const repaired = goalState(current).standing;
       return withStanding(
         current,
-        { ...repaired, phase: reconciledPhase({ ...repaired, kanban }) },
+        { ...repaired, phase: reconciledPhase({ ...repaired, boardRunning }) },
         now,
       );
     };
@@ -701,10 +701,10 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
     const reconciled = Effect.fnUntraced(function* (
       sessionId: string,
       current: WorkflowState,
-      kanban: boolean,
+      boardRunning: boolean,
     ) {
       const now = yield* nowIso;
-      const next = reconciledState(current, now, kanban);
+      const next = reconciledState(current, now, boardRunning);
       if (unchanged(next, current)) return current;
       return yield* save(sessionId, {
         ...next,
@@ -874,7 +874,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
     const boardEdited = (current: WorkflowState, plan: PlanArtifact, closes: boolean) => {
       const transition = goalTransitions.BoardEdited(
         goalState(current),
-        GoalEvent.BoardEdited({ closes, ...stepsOf(plan.steps) }),
+        GoalEvent.BoardEdited({ closes, ...progressOfCards(plan.cards) }),
       );
       return transition._tag === "Refused"
         ? Effect.fail(BoardEditRefused.make({ reason: transition.reason }))
@@ -909,7 +909,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
     });
 
     /** The next Goal version `input` makes of the current state, with the phase it moves to. */
-    const reviseGoal = (sessionId: string, current: WorkflowState, input: UpdateGoal) =>
+    const reviseGoal = (sessionId: string, current: WorkflowState, input: WriteGoal) =>
       Effect.gen(function* () {
         const now = yield* nowIso;
         // Only the first Goal in a new session is unambiguously new. A legacy Goal
@@ -927,11 +927,14 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           version: (current.goal?.version ?? 0) + 1,
           updatedAt: now,
         };
-        // A kanban board keeps executing: its planner classifies each card against the new
+        // A Goal board keeps executing: its planner classifies each card against the new
         // Goal instead.
         const { standing } = goalTransitions.GoalEdited(
           goalState(current),
-          GoalEvent.GoalEdited({ status: input.status, kanban: yield* kanbanBoard(sessionId) }),
+          GoalEvent.GoalEdited({
+            status: input.status,
+            boardRunning: yield* isBoardRunning(sessionId),
+          }),
         );
         const revised = withStanding(
           {
@@ -991,8 +994,8 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
               ? Effect.succeed(current)
               : transacted(
                   Effect.flatMap(get(sessionId), (fresh) =>
-                    Effect.flatMap(kanbanBoard(sessionId), (kanban) =>
-                      reconciled(sessionId, fresh, kanban),
+                    Effect.flatMap(isBoardRunning(sessionId), (boardRunning) =>
+                      reconciled(sessionId, fresh, boardRunning),
                     ),
                   ),
                 ),
@@ -1000,7 +1003,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         ),
 
       /**
-       * What the page says beside `state` that the state alone does not show: a kanban Goal edit
+       * What the page says beside `state` that the state alone does not show: a Goal edit
        * keeps the phase while the planner sorts the cards again for the new Goal version.
        */
       display: (
@@ -1008,14 +1011,14 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         state: WorkflowState,
       ): Effect.Effect<WorkflowDisplay | null, WorkflowStorageError> =>
         goalStateOf(standingOf(state))._tag === "GoalChanged"
-          ? Effect.map(mapStoreFailure(kanbanBoard(sessionId)), (kanban) =>
-              kanban ? "card_reclassifying" : null,
+          ? Effect.map(mapStoreFailure(isBoardRunning(sessionId)), (boardRunning) =>
+              boardRunning ? "card_reclassifying" : null,
             )
           : Effect.succeed(null),
 
       /**
        * Repairs every session whose stored Goal and Plan no transition makes, and returns their ids.
-       * An active kanban board's loop still uses its Plan, so its session is only logged.
+       * An active Goal board's loop still uses its Plan, so its session is only logged.
        */
       checkAll: mapStoreFailure(storedStates()).pipe(
         Effect.flatMap((rows) =>
@@ -1026,10 +1029,10 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 Effect.flatMap((current) =>
                   Result.isSuccess(decodeGoalState(standingOf(current)))
                     ? Effect.succeed([])
-                    : Effect.flatMap(mapStoreFailure(kanbanBoard(sessionId)), (kanban) =>
-                        kanban
+                    : Effect.flatMap(mapStoreFailure(isBoardRunning(sessionId)), (boardRunning) =>
+                        boardRunning
                           ? Effect.as(
-                              Effect.logWarning("Kanban Goal left in a conflicting state", {
+                              Effect.logWarning("Goal left in a conflicting state", {
                                 sessionId,
                               }),
                               [],
@@ -1188,12 +1191,12 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         Effect.map((resolved) => resolved.length),
       ),
 
-      updateGoal: (sessionId: string, input: UpdateGoal) =>
+      writeGoal: (sessionId: string, input: WriteGoal) =>
         change(sessionId, (current) => reviseGoal(sessionId, current, input)),
 
       /**
        * Applies a run's small Goal edits in order to the Goal version it read and saves the result
-       * as one next version, as {@link updateGoal} would save it. A refused edit saves none of them.
+       * as one next version, as {@link writeGoal} would save it. A refused edit saves none of them.
        */
       editGoal: (sessionId: string, input: EditGoal) =>
         change(sessionId, (current) =>
@@ -1202,13 +1205,13 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           ),
         ),
 
-      updatePlan: (sessionId: string, input: UpdatePlan, author?: BoardAuthor) =>
-        validatePlanDependencies(input.steps).pipe(
+      writePlan: (sessionId: string, input: WritePlan, author?: BoardAuthor) =>
+        validatePlanDependencies(input.cards).pipe(
           Effect.andThen(() =>
             change(
               sessionId,
               (current) =>
-                validateStepExpectedResults(current.goal?.expectedResults ?? [], input.steps).pipe(
+                validateCardExpectedResults(current.goal?.expectedResults ?? [], input.cards).pipe(
                   Effect.andThen(nowIso),
                   Effect.bindTo("now"),
                   Effect.bind("approval", ({ now }) =>
@@ -1216,14 +1219,14 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                   ),
                   Effect.map(({ now, approval }) => {
                     const previous = HashMap.fromIterable(
-                      Iterable.map(current.plan?.steps ?? [], (step) => [step.id, step]),
+                      Iterable.map(current.plan?.cards ?? [], (card) => [card.id, card]),
                     );
                     const plan: PlanArtifact = {
                       ...input,
-                      steps: cardStatuses(
-                        input.steps.map((step) => {
-                          const replanned = { ...step, status: "pending" as const, evidence: [] };
-                          const prior = Option.getOrUndefined(HashMap.get(previous, step.id));
+                      cards: cardStatuses(
+                        input.cards.map((card) => {
+                          const replanned = { ...card, status: "pending" as const, evidence: [] };
+                          const prior = Option.getOrUndefined(HashMap.get(previous, card.id));
                           return prior === undefined
                             ? {
                                 ...replanned,
@@ -1233,8 +1236,8 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                                 ...cardContract(prior),
                                 ...optionalProperty("hold", prior.hold),
                                 ...optionalProperty("approval", prior.approval),
-                                ...step,
-                                ...replannedProgress(prior, step),
+                                ...card,
+                                ...replannedProgress(prior, card),
                               };
                         }),
                       ),
@@ -1246,7 +1249,10 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                     };
                     const { standing } = goalTransitions.PlanEdited(
                       goalState(current),
-                      GoalEvent.PlanEdited({ status: input.status, ...stepsOf(plan.steps) }),
+                      GoalEvent.PlanEdited({
+                        status: input.status,
+                        ...progressOfCards(plan.cards),
+                      }),
                     );
                     const kind = current.plan === null ? "plan_updated" : "plan_replanned";
                     const planned = withStanding(
@@ -1277,7 +1283,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                         };
                   }),
                   Effect.tap(() =>
-                    renewReplacedCards(sessionId, current.plan?.steps ?? [], input.steps),
+                    renewReplacedCards(sessionId, current.plan?.cards ?? [], input.cards),
                   ),
                 ),
               author,
@@ -1488,7 +1494,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         ),
 
       /**
-       * Applies a run's header and step edits in order to the Plan version it read and saves the
+       * Applies a run's header and card edits in order to the Plan version it read and saves the
        * result as one next version. A refused edit saves none of them.
        */
       editPlan: (sessionId: string, input: EditPlan, author: BoardAuthor) =>
@@ -1569,7 +1575,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                       goalState(current),
                       GoalEvent.PlanEdited({
                         status: input.status,
-                        ...stepsOf(updatedPlan.steps),
+                        ...progressOfCards(updatedPlan.cards),
                       }),
                     );
                     return withStanding(

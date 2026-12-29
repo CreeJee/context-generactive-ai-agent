@@ -19,7 +19,7 @@ const make = Effect.gen(function* () {
     Result: ActiveBoardRunRow,
     execute: () => sql`
       SELECT EXISTS (
-        SELECT 1 FROM subagents WHERE status = 'running' AND parent_run_id GLOB 'kanban:*'
+        SELECT 1 FROM subagents WHERE status = 'running' AND parent_run_id GLOB 'board:*'
       ) AS active`,
   })().pipe(
     Effect.map(({ active }) => active === 1),

@@ -1,8 +1,8 @@
 import { Effect, Function as EffectFunction, Match, Result, Schema } from "effect";
 import { GeneratedImage } from "../api/app-api/media.ts";
 import {
-  ProjectKanbanCommand,
-  ProjectKanbanSettings,
+  ProjectBoardCommand,
+  ProjectBoardSettings,
   ProjectKnowledgeJobCommand,
   ProjectKnowledgeJobsView,
   ProjectSettings,
@@ -15,8 +15,8 @@ import {
   EditorMcpServersRequest,
   GoalDependencies,
   GoalRetargeted,
-  KanbanCommand,
-  KanbanLoopRestarted,
+  RunningBoardCommand,
+  BoardLoopRestarted,
   QuestionAnswerRequest,
   SessionChange,
   SessionQuestionsView,
@@ -39,8 +39,8 @@ import {
   ImprovementStatus,
   InterpretationOverview,
   KagiCommand,
-  KanbanSettings,
-  KanbanSettingsCommand,
+  BoardSettings,
+  BoardSettingsCommand,
   RecallSettings,
   ScanCommand,
   SkillRouterSettings,
@@ -52,12 +52,12 @@ import { QueueEditRequest, type UserMessageDelivery } from "../queue/queue-state
 import {
   CardFolderView,
   DeveloperDecisionRequest,
-  KanbanCardView,
-  KanbanMode,
-  KanbanScheduleView,
-  KanbanStarted,
-} from "../kanban/contracts.ts";
-import { VerdictFailure } from "../kanban/failures.ts";
+  RunningBoardCardView,
+  BoardMode,
+  GoalScheduleView,
+  BoardStarted,
+} from "../goal-board/contracts.ts";
+import { VerdictFailure } from "../goal-board/failures.ts";
 import type { EditorMcpServer } from "../mcp/contracts.ts";
 import {
   type DownloadPurpose,
@@ -179,7 +179,7 @@ const RunSummary = Schema.Struct({
         /** `draft` and `ready` wait for approval; `executing` runs on the board. */
         status: Schema.String,
         summary: Schema.String,
-        steps: Schema.Array(
+        cards: Schema.Array(
           Schema.Struct({
             title: Schema.String,
             description: Schema.String,
@@ -253,23 +253,23 @@ const ProjectBoardSummary = Schema.Struct({
   sessionTitle: Schema.NullOr(Schema.String),
   plan: Schema.Struct({ version: Schema.Int, status: PlanStatus, summary: Schema.String }),
   counts: CardCounts,
-  kanbanActive: Schema.Boolean,
+  boardRunning: Schema.Boolean,
   /** The conversation's place among the project's Goals, from 0: the order boards take turns in. */
   rank: Schema.Finite,
   awaitingApproval: Schema.Array(Schema.Struct({ cardId: Schema.String, title: Schema.String })),
 });
 export type ProjectBoardSummary = typeof ProjectBoardSummary.Type;
 /**
- * Whether the conversation's Goal runs as a kanban board, whose loop assigns the cards, and while
+ * Whether the conversation's Goal runs as a Goal board, whose loop assigns the cards, and while
  * it does, how its loop stands, which verifications ended without a verdict and how the project
  * schedules the Goal.
  */
-const KanbanSummary = Schema.Union([
+const RunningBoardSummary = Schema.Union([
   Schema.Struct({ active: Schema.Literal(false) }),
   Schema.Struct({
     active: Schema.Literal(true),
     goalInstanceId: Schema.String,
-    mode: KanbanMode,
+    mode: BoardMode,
     loop: LoopHealth,
     plannerStalled: Schema.Boolean,
     goalPaused: Schema.Boolean,
@@ -281,11 +281,11 @@ const KanbanSummary = Schema.Union([
     unjudgedGoal: Schema.NullOr(
       Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean }),
     ),
-    schedule: Schema.NullOr(KanbanScheduleView),
-    cards: Schema.Array(KanbanCardView),
+    schedule: Schema.NullOr(GoalScheduleView),
+    cards: Schema.Array(RunningBoardCardView),
   }),
 ]);
-export type KanbanSummary = typeof KanbanSummary.Type;
+export type RunningBoardSummary = typeof RunningBoardSummary.Type;
 /** A board change saved (`Applied`), or stored as a request for an executing card (`Requested`). */
 const BoardChangeAnswer = Schema.Struct({ _tag: Schema.Literals(["Applied", "Requested"]) }).pipe(
   Schema.encodeKeys({ _tag: "type" }),
@@ -460,8 +460,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       send(ProjectSettings, settings, Project, `/api/projects/${encodeURIComponent(projectId)}`),
 
     /** A project's protected branches and Goal order. */
-    projectKanban: (projectId: string) =>
-      request(ProjectKanbanSettings, `/api/projects/${encodeURIComponent(projectId)}/kanban`),
+    projectBoardSettings: (projectId: string) =>
+      request(
+        ProjectBoardSettings,
+        `/api/projects/${encodeURIComponent(projectId)}/board-settings`,
+      ),
 
     /** A project's knowledge base batch job coverage and running states. */
     projectKnowledgeJobs: (projectId: string) =>
@@ -482,12 +485,12 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     /** Replaces the branches the project's Goals never auto-merge into. */
     setProtectedBranches: (projectId: string, protectedBranches: ReadonlyArray<string>) =>
       send(
-        ProjectKanbanCommand,
-        ProjectKanbanCommand.cases.SetProtectedBranches.make({
+        ProjectBoardCommand,
+        ProjectBoardCommand.cases.SetProtectedBranches.make({
           protectedBranches: [...protectedBranches],
         }),
-        ProjectKanbanSettings,
-        `/api/projects/${encodeURIComponent(projectId)}/kanban`,
+        ProjectBoardSettings,
+        `/api/projects/${encodeURIComponent(projectId)}/board-settings`,
       ),
 
     /**
@@ -556,13 +559,13 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
             post(JSON.stringify({ model: selection })),
           ).pipe(Effect.map(({ model }) => model)),
         ),
-        Match.whenOr("planner", "executor", "verifier", (kanbanRole) =>
+        Match.whenOr("planner", "executor", "verifier", (boardRole) =>
           send(
-            KanbanSettingsCommand,
-            KanbanSettingsCommand.cases.SetRoleModel.make({ role: kanbanRole, selection }),
-            KanbanSettings,
-            "/api/settings/kanban",
-          ).pipe(Effect.map(({ roleModels }) => roleModels[kanbanRole])),
+            BoardSettingsCommand,
+            BoardSettingsCommand.cases.SetRoleModel.make({ role: boardRole, selection }),
+            BoardSettings,
+            "/api/settings/goal-board",
+          ).pipe(Effect.map(({ roleModels }) => roleModels[boardRole])),
         ),
         Match.exhaustive,
       ),
@@ -571,12 +574,12 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     accountQuota: (provider: SubscriptionAccountProvider) =>
       request(SubscriptionQuotaReport, `/api/accounts/quota?provider=${provider}`),
 
-    /** The kanban settings, with the planner's, executor's and verifier's own models. */
-    kanbanSettings: request(KanbanSettings, "/api/settings/kanban"),
+    /** The board settings, with the planner's, executor's and verifier's own models. */
+    boardSettings: request(BoardSettings, "/api/settings/goal-board"),
 
-    /** Changes kanban concurrency, project order, or a role model. */
-    setKanbanSettings: (command: KanbanSettingsCommand) =>
-      send(KanbanSettingsCommand, command, KanbanSettings, "/api/settings/kanban"),
+    /** Changes card concurrency, project order, or a role model. */
+    setBoardSettings: (command: BoardSettingsCommand) =>
+      send(BoardSettingsCommand, command, BoardSettings, "/api/settings/goal-board"),
 
     /** How long conversations are made to fit the model. */
     conversationSettings: request(ConversationSettings, "/api/settings/conversation"),
@@ -965,9 +968,9 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     board: (sessionId: string) =>
       request(BoardSummary, `/api/sessions/${encodeURIComponent(sessionId)}/board`),
 
-    /** Whether the conversation's Goal runs as a kanban board now. */
-    kanban: (sessionId: string) =>
-      request(KanbanSummary, `/api/sessions/${encodeURIComponent(sessionId)}/kanban`),
+    /** Whether the conversation's Goal runs as a Goal board now. */
+    runningBoard: (sessionId: string) =>
+      request(RunningBoardSummary, `/api/sessions/${encodeURIComponent(sessionId)}/running-board`),
 
     /**
      * Adds, edits, moves or cancels a card as a person does on the board. A change to an executing
@@ -991,55 +994,55 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         BoardIntentSchema,
         intent,
         BoardChangeAnswer,
-        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 
-    /** Runs the executing Plan as a kanban board; refused before the Plan is approved. */
-    startKanban: (sessionId: string) =>
+    /** Runs the executing Plan as a Goal board; refused before the Plan is approved. */
+    startBoard: (sessionId: string) =>
       send(
-        KanbanCommand,
-        KanbanCommand.cases.Start.make({}),
-        KanbanStarted,
-        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        RunningBoardCommand,
+        RunningBoardCommand.cases.Start.make({}),
+        BoardStarted,
+        `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 
     /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
-    restartKanbanLoop: (sessionId: string) =>
+    restartBoardLoop: (sessionId: string) =>
       send(
-        KanbanCommand,
-        KanbanCommand.cases.RestartLoop.make({}),
-        KanbanLoopRestarted,
-        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        RunningBoardCommand,
+        RunningBoardCommand.cases.RestartLoop.make({}),
+        BoardLoopRestarted,
+        `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 
     /** Runs again the card, expected result and Goal verifications that ended without a verdict. */
     rerunUnjudgedVerifications: (sessionId: string) =>
       send(
-        KanbanCommand,
-        KanbanCommand.cases.RerunUnjudgedVerifications.make({}),
+        RunningBoardCommand,
+        RunningBoardCommand.cases.RerunUnjudgedVerifications.make({}),
         UnjudgedVerificationsRerun,
-        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 
     /** The project's Goals (by Goal instance) this Goal waits for to merge; empty lifts the wait. */
     setGoalDependencies: (sessionId: string, dependsOn: ReadonlyArray<string>) =>
       send(
-        KanbanCommand,
-        KanbanCommand.cases.SetDependencies.make({ dependsOn }),
+        RunningBoardCommand,
+        RunningBoardCommand.cases.SetDependencies.make({ dependsOn }),
         GoalDependencies,
-        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 
     /**
      * Makes the branch checked out in the project now the Goal's target; refused once the Goal has
      * work of its own.
      */
-    retargetKanban: (sessionId: string) =>
+    retargetGoal: (sessionId: string) =>
       send(
-        KanbanCommand,
-        KanbanCommand.cases.Retarget.make({}),
+        RunningBoardCommand,
+        RunningBoardCommand.cases.Retarget.make({}),
         GoalRetargeted,
-        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 
     /** The board's cards and its Goal waiting for a person's decision. */
@@ -1098,10 +1101,10 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
      */
     moveGoal: (projectId: string, sessionId: string, before: string | null) =>
       send(
-        ProjectKanbanCommand,
-        ProjectKanbanCommand.cases.MoveGoal.make({ sessionId, before }),
+        ProjectBoardCommand,
+        ProjectBoardCommand.cases.MoveGoal.make({ sessionId, before }),
         Schema.Struct({ goalOrder: Schema.Array(Schema.String) }),
-        `/api/projects/${encodeURIComponent(projectId)}/kanban`,
+        `/api/projects/${encodeURIComponent(projectId)}/board-settings`,
       ),
 
     /**
@@ -1183,7 +1186,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     cardFolder: (sessionId: string, cardId: string) =>
       request(
         Schema.NullOr(CardFolderView),
-        `/api/sessions/${encodeURIComponent(sessionId)}/kanban/cards/${encodeURIComponent(cardId)}/folder`,
+        `/api/sessions/${encodeURIComponent(sessionId)}/board/cards/${encodeURIComponent(cardId)}/folder`,
       ),
 
     /** Calls waiting for the user that could not pause the run. */

@@ -1723,16 +1723,45 @@ const renamedVocabularyEntrySql = `CASE WHEN entry IS NOT NULL THEN json_object(
       'forbiddenSynonyms', json(entry -> '$.forbiddenSynonyms'),
       'provenance', json(entry -> '$.provenance')) END`;
 
+/** A stored run id as the board makes one now; one that a chat made stays. */
+export const boardRunIdSql = (runId: string) => `CASE
+    WHEN ${runId} GLOB 'kanban:*' THEN 'board:'
+      || replace(substr(${runId}, length('kanban:') + 1), ':outcome:', ':expected-result:')
+    WHEN ${runId} GLOB 'kanban-merge:*' THEN 'board-merge:'
+      || substr(${runId}, length('kanban-merge:') + 1)
+    ELSE ${runId} END`;
+
 /**
  * The step that gives what is stored the vocabulary's names. What SQL cannot reach (names inside
- * JSON, and the execution ids that hash a workflow's name) moves in `migrateVocabularyNames`, which
- * startup runs with this step (`db/database.ts`).
+ * JSON, and the ids that hash a workflow's or a queue's name) moves in `migrateVocabularyNames`,
+ * which startup runs with this step (`db/database.ts`).
  */
 export const vocabularyNamesMigration = `
   -- decisions.md "저장하고 주고받는 이름도 어휘를 따른다": tables, columns and stored values said
-  -- outcome, human decision, glossary term, turn and orchestrator for what the vocabulary calls
-  -- expected result, developer decision, vocabulary entry, run or statement, and the app or the
-  -- planner. Text people and models wrote stays as it is.
+  -- kanban, outcome, human decision, glossary term, turn and orchestrator for what the vocabulary
+  -- calls Goal board, expected result, developer decision, vocabulary entry, run or statement, and
+  -- the app or the planner. Text people and models wrote stays as it is.
+  ALTER TABLE kanban_goals RENAME TO goal_boards;
+  ALTER TABLE kanban_cards RENAME TO board_cards;
+  ALTER TABLE kanban_project_settings RENAME TO project_board_settings;
+  ALTER TABLE kanban_project_ranks RENAME TO project_ranks;
+  ALTER TABLE kanban_goal_ranks RENAME TO goal_ranks;
+  ALTER TABLE kanban_goal_dependencies RENAME TO goal_dependencies;
+  ALTER TABLE kanban_goal_schedules RENAME TO goal_schedules;
+  ALTER TABLE kanban_card_attempts RENAME TO card_attempts;
+  ALTER TABLE card_attempts RENAME COLUMN outcome_json TO result_json;
+  DROP INDEX kanban_card_attempts_open;
+  CREATE INDEX card_attempts_open ON card_attempts(goal_instance_id, handled);
+  DROP INDEX kanban_card_attempts_queue_item;
+  CREATE UNIQUE INDEX card_attempts_queue_item ON card_attempts(queue_item_id);
+  ALTER TABLE kanban_card_runs RENAME TO card_runs;
+  DROP INDEX kanban_card_runs_card;
+  CREATE INDEX card_runs_card ON card_runs(goal_instance_id, card_id);
+  ALTER TABLE kanban_decision_followups RENAME TO developer_decision_followups;
+  DROP INDEX kanban_decision_followups_goal;
+  CREATE INDEX developer_decision_followups_goal ON developer_decision_followups(goal_instance_id);
+  ALTER TABLE goal_questions RENAME TO domain_questions;
+  ALTER TABLE goal_assumptions RENAME TO agent_assumptions;
   ALTER TABLE human_decision_facts RENAME TO developer_decision_facts;
   ALTER TABLE workflow_outcome_verdicts RENAME TO workflow_expected_result_verdicts;
   ALTER TABLE workflow_expected_result_verdicts RENAME COLUMN outcome_id TO expected_result_id;
@@ -1743,9 +1772,7 @@ export const vocabularyNamesMigration = `
   ALTER TABLE orchestrator_notifications RENAME TO app_notifications;
   DROP INDEX orchestrator_notifications_waiting;
   CREATE INDEX app_notifications_waiting ON app_notifications(session_id, state, created_at);
-  ALTER TABLE kanban_card_attempts RENAME COLUMN outcome_json TO result_json;
   ALTER TABLE run_tool_calls RENAME COLUMN outcome TO end_status;
-  UPDATE run_tool_calls SET name = 'save_vocabulary' WHERE name = 'save_project_terms';
   ALTER TABLE workflow_new_goal_requests RENAME COLUMN settled_at TO resolved_at;
   ALTER TABLE session_summaries RENAME COLUMN next_turn TO next_statement;
   ALTER TABLE session_summaries RENAME COLUMN next_turn_node_id TO next_statement_node_id;
@@ -1866,7 +1893,7 @@ export const vocabularyNamesMigration = `
   UPDATE workflow_new_goal_requests SET reason = 'run_end_uncertain'
   WHERE reason = 'run_outcome_uncertain';
   -- The board's agents that verify one expected result, as the board names and finds them. A name
-  -- the session already has gets the agent's id, which the board also reads (kanban/board-run.ts).
+  -- the session already has gets the agent's id, which the board also reads (goal-board/board-run.ts).
   UPDATE subagents SET name = 'expected-result-' || substr(name, length('outcome-') + 1)
     || CASE WHEN EXISTS (SELECT 1 FROM subagents other
       WHERE other.session_id = subagents.session_id
@@ -1877,8 +1904,29 @@ export const vocabularyNamesMigration = `
     (SELECT name FROM subagents WHERE subagents.id = work_tasks.agent_id),
     'expected-result-' || substr(agent_name, length('outcome-') + 1))
   WHERE agent_name GLOB 'outcome-*-verify*' AND parent_run_id GLOB 'kanban:*';
+  -- The runs a board started, by whose ids it finds its agents, their work and their approvals. The
+  -- authors of Plan changes also hold them, and move with the changes' other names.
+  UPDATE subagents SET parent_run_id = ${boardRunIdSql("parent_run_id")}
+  WHERE parent_run_id GLOB 'kanban:*';
+  UPDATE work_tasks SET parent_run_id = ${boardRunIdSql("parent_run_id")},
+    parent_tool_call_id = ${boardRunIdSql("parent_tool_call_id")}
+  WHERE parent_run_id GLOB 'kanban:*';
+  UPDATE agent_invocations SET parent_run_id = ${boardRunIdSql("parent_run_id")},
+    parent_tool_call_id = ${boardRunIdSql("parent_tool_call_id")},
+    idempotency_key = CASE idempotency_key WHEN parent_run_id || ':' || parent_tool_call_id
+      THEN ${boardRunIdSql("parent_run_id")} || ':' || ${boardRunIdSql("parent_tool_call_id")}
+      ELSE idempotency_key END
+  WHERE parent_run_id GLOB 'kanban:*';
+  UPDATE workflow_execution_subjects SET run_id = ${boardRunIdSql("run_id")}
+  WHERE run_id GLOB 'kanban:*';
+  UPDATE owner_workflow_executions
+  SET payload_json = json_set(payload_json, '$.runId', ${boardRunIdSql("(payload_json ->> '$.runId')")})
+  WHERE workflow_name = 'RelayedApprovalExecution' AND payload_json ->> '$.runId' GLOB 'kanban:*';
+  UPDATE app_notifications
+  SET payload = json_set(payload, '$.parentRunId', ${boardRunIdSql("(payload ->> '$.parentRunId')")})
+  WHERE payload ->> '$.parentRunId' GLOB 'kanban:*';
   -- What a board already told its planner, so an unchanged board stays quiet.
-  UPDATE kanban_goals SET planner_situation = replace(replace(replace(replace(planner_situation,
+  UPDATE goal_boards SET planner_situation = replace(replace(replace(replace(planner_situation,
     'outcomes_open', 'expected_results_open'), 'checks_unjudged', 'verifications_unjudged'),
     '|outcome:', '|expected_result:'), ',outcome:', ',expected_result:')
   WHERE planner_situation IS NOT NULL;
@@ -1909,6 +1957,10 @@ export const vocabularyNamesMigration = `
   UPDATE owner_workflow_activities
   SET activity_name = replace(activity_name, 'HumanDecision/', 'DeveloperDecision/')
   WHERE activity_name GLOB 'HumanDecision/*';
+  UPDATE owner_workflow_executions SET workflow_name = 'CardAttemptExecution'
+  WHERE workflow_name = 'KanbanCardAttempt';
+  UPDATE owner_workflow_deferreds SET workflow_name = 'CardAttemptExecution'
+  WHERE workflow_name = 'KanbanCardAttempt';
 `;
 
 /**

@@ -31,13 +31,13 @@ import {
   ImageSettingsCommand,
   ImportCommand,
   KagiCommand,
-  KanbanSettingsCommand,
+  BoardSettingsCommand,
   ScanCommand,
 } from "../api/app-api/settings.ts";
 import {
   CrossProviderMediaConsentMode,
   EmbeddingChoice,
-  KanbanConcurrency,
+  CardConcurrency,
   ContextEngineId,
   SummaryStartPercent,
 } from "../config/contracts.ts";
@@ -53,14 +53,14 @@ import {
   type GoalBoardApi,
   type ShownCard,
   type ShownDecision,
-} from "../goal-board/goal-board.ts";
-import { goalBranchOf } from "../goal-board/goal-branch.ts";
+} from "../goal-board-client/goal-board-client.ts";
+import { goalBranchOf } from "../goal-board-client/goal-branch.ts";
 import { AppEvents } from "../events/app-events.ts";
-import { GoalMergeState, ProtectedBranches } from "../kanban/contracts.ts";
-import { CardHoldReason, VerdictFailure } from "../kanban/failures.ts";
-import { KanbanBoardActions } from "../kanban/board-actions.ts";
-import { approveSpec } from "../kanban/merge-queue.ts";
-import { BoardLoop } from "../kanban/board-loop.ts";
+import { GoalMergeState, ProtectedBranches } from "../goal-board/contracts.ts";
+import { CardHoldReason, VerdictFailure } from "../goal-board/failures.ts";
+import { BoardActions } from "../goal-board/board-actions.ts";
+import { approveSpec } from "../goal-board/merge-queue.ts";
+import { BoardLoop } from "../goal-board/board-loop.ts";
 import {
   DownloadPurpose,
   EmbeddingOverview,
@@ -90,12 +90,12 @@ import {
 } from "../projects/contracts.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
 import { ProjectVocabulary } from "../projects/project-vocabulary.ts";
-import { SaveVocabularyInput, saveVocabularySpec } from "../projects/vocabulary-entries.ts";
+import { EditVocabularyInput, editVocabularySpec } from "../projects/vocabulary-entries.ts";
 import { preReleaseBriefing } from "../questions/briefing.ts";
 import { sessionProjectFinder } from "../sessions/session-project.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
-import { allCopyText, questionBundles } from "../questions/markdown.ts";
-import { GoalQuestions } from "../questions/questions.ts";
+import { allCopyText, domainQuestionBundles } from "../questions/markdown.ts";
+import { DomainQuestions } from "../questions/questions.ts";
 import { UserMessageDelivery } from "../queue/queue-state.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
@@ -112,7 +112,7 @@ type MemoryReads = MemorySearch | Nodes | Graph | Interpretations;
 type WikiUses = Wiki | ProjectVocabulary | SqlClient.SqlClient;
 
 /** What the question, briefing and Overlay tools use besides the wiki's. */
-type FactoryUses = GoalQuestions | KanbanBoardActions | BoardLoop | AppEvents;
+type FactoryUses = DomainQuestions | BoardActions | BoardLoop | AppEvents;
 
 type ToolAnswer = Effect.Effect<
   CallToolResult,
@@ -153,18 +153,18 @@ export type EngineMcpApi = GoalBoardApi &
     | "setRoleModel"
     | "setSessionModel"
     | "accountQuota"
-    | "kanbanSettings"
+    | "boardSettings"
     | "skillRouterSettings"
     | "improvementModelSettings"
     | "selectedModel"
     | "listedProjects"
     | "addProject"
     | "updateProject"
-    | "projectKanban"
+    | "projectBoardSettings"
     | "projectKnowledgeJobs"
     | "projectKnowledgeJobAction"
     | "setProtectedBranches"
-    | "setKanbanSettings"
+    | "setBoardSettings"
     | "conversationSettings"
     | "setConversationSettings"
     | "recallSettings"
@@ -252,7 +252,7 @@ const WaitBoardInput = Schema.Struct({
     }),
   ),
 });
-const ChangeBoardInput = Schema.Struct({ conversation: Conversation, change: BoardChange });
+const EditGoalBoardInput = Schema.Struct({ conversation: Conversation, change: BoardChange });
 const AnswerDecisionInput = Schema.Struct({ conversation: Conversation, ...DecisionReply.fields });
 const FindMemoryInput = Schema.Struct({
   query: Schema.String.check(Schema.isMinLength(1)).annotate({
@@ -292,9 +292,9 @@ const ReadVocabularyInput = Schema.Struct({
   ),
   conversation: WikiConversation,
 });
-const SaveVocabularyToolInput = Schema.Struct({
+const EditVocabularyToolInput = Schema.Struct({
   folder: Folder,
-  ...SaveVocabularyInput.fields,
+  ...EditVocabularyInput.fields,
 });
 const ConversationOnlyInput = Schema.Struct({ conversation: Conversation });
 const QuestionsInput = Schema.Struct({
@@ -309,7 +309,7 @@ const QuestionsInput = Schema.Struct({
 const AnswerQuestionInput = Schema.Struct({
   conversation: Conversation,
   question: Schema.String.check(Schema.isMinLength(1)).annotate({
-    description: "The question's questionId, or `#number` from read_question_bundle.",
+    description: "The question's questionId, or `#number` from read_domain_questions.",
   }),
   choiceId: Schema.String.annotate({ description: "The id of one of the question's choices." }),
   note: Schema.optionalKey(
@@ -365,10 +365,10 @@ const ReadEngineSettingsInput = Schema.Struct({
     }),
   ),
 });
-const UpdateEngineSettingsChange = Schema.Union([
+const EngineSettingsEdit = Schema.Union([
   Schema.Struct({
     setting: Schema.Literal("concurrency"),
-    concurrency: Schema.NullOr(KanbanConcurrency),
+    concurrency: Schema.NullOr(CardConcurrency),
   }),
   Schema.Struct({
     setting: Schema.Literal("project_order"),
@@ -419,7 +419,7 @@ const UpdateEngineSettingsChange = Schema.Union([
     action: Schema.Literals(["start", "stop"]),
   }),
 ]);
-const UpdateEngineSettingsInput = Schema.Struct({ change: UpdateEngineSettingsChange });
+const EditEngineSettingsInput = Schema.Struct({ change: EngineSettingsEdit });
 
 const ListProjectsInput = Schema.Struct({
   folder: Schema.optionalKey(Folder),
@@ -460,7 +460,7 @@ const CompatibleEndpointChange = Schema.Union([
     label: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
-    action: Schema.Literal("update_endpoint"),
+    action: Schema.Literal("edit_endpoint"),
     endpoint: Schema.NonEmptyString,
     baseUrl: Schema.NonEmptyString,
   }),
@@ -479,7 +479,7 @@ const CompatibleEndpointChange = Schema.Union([
     endpoint: Schema.NonEmptyString,
   }),
   Schema.Struct({
-    action: Schema.Literal("save_model"),
+    action: Schema.Literal("write_model"),
     endpoint: Schema.NonEmptyString,
     model: CompatibleModelInput,
   }),
@@ -575,14 +575,14 @@ const ManageKnowledgeJobsInput = Schema.Struct({
 });
 const encodeKnowledgeJobsView = Schema.encodeEffect(ProjectKnowledgeJobsView);
 
-const instructions = `Tools of the context-agent engine on this computer: its Goals, their kanban boards, and its stored memory.
-A Goal belongs to one engine conversation. Its Plan is a board of cards; when the Plan is approved the board runs as kanban and card agents work the cards in their own git worktrees.
-Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), wait on a board without polling with wait_goal_board (it returns when the board needs you or changes), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
+const instructions = `Tools of the context-agent engine on this computer: its Goals, their boards, and its stored memory.
+A Goal belongs to one engine conversation. Its Goal board shows the cards of its Plan; when the Plan is approved the board runs and card agents work the cards in their own git worktrees.
+Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with edit_goal_board (a card, the Plan, or the board as a whole), wait on a board without polling with wait_goal_board (it returns when the board needs you or changes), and answer a decision the board waits for with answer_developer_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
 Inspect a Goal's subagents, card worktree folder and transcript with read_goal_agents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_goal_session.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user statement it answered, with the corrections made since, with trace_evidence.
-Read the project's wiki (domain pages and rules, ADRs, vocabulary) with list_wiki, read_wiki_page and read_vocabulary; pass a conversation to see its Goal's Overlay on top of Base. Save a word the user confirmed with save_vocabulary.
-A Goal's domain questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_domain_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
-Read and update global engine settings with read_engine_settings and update_engine_settings, and manage registered projects and protected branches with list_projects, read_project and configure_project.
+Read the project's wiki (domain pages and rules, ADRs, vocabulary) with list_wiki, read_wiki_page and read_vocabulary; pass a conversation to see its Goal's Overlay on top of Base. Add, change or remove a word as the user confirmed it with edit_vocabulary.
+A Goal's domain questions read with read_domain_questions (copy-paste text per role) and take an answer with answer_domain_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
+Read and edit global engine settings with read_engine_settings and edit_engine_settings, and manage registered projects and protected branches with list_projects, read_project and configure_project.
 list_provider_accounts shows each provider's subscription accounts, compatible endpoints (with URL, key presence and registered models), quota, optional model catalogs and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; set_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, executor, verifier, skillRouter, improvement); configure_compatible_endpoint manages compatible endpoints, renames accounts/endpoints, discovers models, registers/removes models and tests models without ever taking or returning credentials.`;
 
 const jsonText = Schema.fromJsonString(Schema.Unknown);
@@ -795,7 +795,7 @@ const boardView = Effect.fnUntraced(function* (
   const cards = yield* Effect.forEach(board.cards, cardView, { concurrency: 1 });
   return {
     plan: board.plan,
-    kanbanActive: board.running !== null,
+    boardRunning: board.running !== null,
     running: board.running === null ? null : yield* runningView(board.running, options.goalBranch),
     cards: cards.map((card) =>
       options.view === "summary" ? Struct.pick(card, summaryKeys) : card,
@@ -882,11 +882,11 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   const goalIdsOf = Effect.fn("EngineMcp.goalIdsOf")(function* (
     project: ProjectSummary,
     conversation: string,
-    kanbanActive: boolean,
+    boardRunning: boolean,
     state: RunSummary,
   ) {
     const owner = yield* goalOwnerOf(conversation);
-    const running = kanbanActive ? (yield* board.read(conversation)).running : null;
+    const running = boardRunning ? (yield* board.read(conversation)).running : null;
     const goalInstanceId = running?.goalInstanceId ?? owner?.goalInstanceId ?? null;
     const goalBranch =
       goalInstanceId === null
@@ -903,13 +903,13 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         boards,
         (listed) =>
           Effect.flatMap(api.sessionState(listed.sessionId), (state) =>
-            Effect.map(goalIdsOf(project, listed.sessionId, listed.kanbanActive, state), (ids) => ({
+            Effect.map(goalIdsOf(project, listed.sessionId, listed.boardRunning, state), (ids) => ({
               conversation: listed.sessionId,
               title: listed.sessionTitle,
               goal: goalOf(state),
               plan: listed.plan,
               order: listed.rank + 1,
-              kanbanActive: listed.kanbanActive,
+              boardRunning: listed.boardRunning,
               counts: listed.counts,
               awaitingApproval: listed.awaitingApproval.map(({ cardId, title }) => ({
                 card: cardId,
@@ -941,7 +941,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
                     goal,
                     plan: null,
                     order: null,
-                    kanbanActive: false,
+                    boardRunning: false,
                     counts: noCards,
                     awaitingApproval: [],
                     ...ids,
@@ -1056,10 +1056,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     });
   });
 
-  const changeBoard = Effect.fn("EngineMcp.changeBoard")(function* ({
+  const editGoalBoard = Effect.fn("EngineMcp.editGoalBoard")(function* ({
     conversation,
     change,
-  }: typeof ChangeBoardInput.Type) {
+  }: typeof EditGoalBoardInput.Type) {
     return yield* board.change(conversation, change).pipe(
       Effect.flatMap(
         Effect.fnUntraced(function* (changed) {
@@ -1316,10 +1316,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
   });
 
-  const saveVocabulary = Effect.fn("EngineMcp.saveVocabulary")(function* ({
+  const editVocabulary = Effect.fn("EngineMcp.editVocabulary")(function* ({
     folder,
     ...changes
-  }: typeof SaveVocabularyToolInput.Type) {
+  }: typeof EditVocabularyToolInput.Type) {
     const project = yield* projectAt(yield* api.projects, folder);
     if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
     return yield* (yield* ProjectVocabulary).save(project.value.id, changes).pipe(
@@ -1415,7 +1415,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     resolution: question.answer?.resolution ?? null,
   });
 
-  const readQuestionBundle = Effect.fn("EngineMcp.readQuestionBundle")(function* ({
+  const readDomainQuestions = Effect.fn("EngineMcp.readDomainQuestions")(function* ({
     conversation,
     folder,
     recipientRole,
@@ -1426,7 +1426,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     if (conversation !== undefined) {
       return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
         Effect.gen(function* () {
-          const store = yield* GoalQuestions;
+          const store = yield* DomainQuestions;
           const questions = (yield* store.listQuestions(projectId, goalInstanceId)).filter(
             matchesRole,
           );
@@ -1437,7 +1437,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             reconciling: questions
               .filter((question) => question.answer?.resolution === "reconciling")
               .map(({ questionId }) => questionId),
-            bundles: questionBundles(questions),
+            bundles: domainQuestionBundles(questions),
             allCopyText: allCopyText(questions),
           });
         }),
@@ -1448,7 +1448,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     }
     const project = yield* projectAt(yield* api.projects, folder);
     if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
-    const store = yield* GoalQuestions;
+    const store = yield* DomainQuestions;
     const rows = (yield* Effect.orDie(store.listProjectQuestions(project.value.id))).filter(
       ({ question }) => matchesRole(question),
     );
@@ -1468,7 +1468,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           goalInstanceId,
           questionId: question.questionId,
         })),
-      bundles: questionBundles(questions),
+      bundles: domainQuestionBundles(questions),
       allCopyText: allCopyText(questions),
     });
   });
@@ -1481,7 +1481,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   }: typeof AnswerQuestionInput.Type) {
     return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
       Effect.gen(function* () {
-        const store = yield* GoalQuestions;
+        const store = yield* DomainQuestions;
         const questions = yield* store.listQuestions(projectId, goalInstanceId);
         const named = question.trim();
         const number = /^#(\d+)$/.exec(named)?.[1];
@@ -1491,7 +1491,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             : candidate.number === Number(number),
         );
         if (found === undefined) return yield* refused({ error: "question_not_found", question });
-        const actions = yield* KanbanBoardActions;
+        const actions = yield* BoardActions;
         const events = yield* AppEvents;
         return yield* actions
           .answerQuestion({
@@ -1714,16 +1714,16 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     const compatibleSection = wantsCompatible
       ? yield* readCompatibleSection(includeModels)
       : undefined;
-    const [kanban, skillRouter, improvement] = yield* Effect.all(
-      [api.kanbanSettings, api.skillRouterSettings, api.improvementModelSettings],
+    const [boardSettings, skillRouter, improvement] = yield* Effect.all(
+      [api.boardSettings, api.skillRouterSettings, api.improvementModelSettings],
       { concurrency: "unbounded" },
     );
     const summary = {
       providers: providerViews,
       roleSlots: {
-        planner: roleSlot("planner", kanban.roleModels.planner),
-        executor: roleSlot("executor", kanban.roleModels.executor),
-        verifier: roleSlot("verifier", kanban.roleModels.verifier),
+        planner: roleSlot("planner", boardSettings.roleModels.planner),
+        executor: roleSlot("executor", boardSettings.roleModels.executor),
+        verifier: roleSlot("verifier", boardSettings.roleModels.verifier),
         skillRouter: roleSlot("skillRouter", skillRouter.model),
         improvement: roleSlot("improvement", improvement.model),
       },
@@ -1811,7 +1811,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
   });
 
-  /** Lists visible projects (and optionally hidden ones) with their kanban settings. */
+  /** Lists visible projects (and optionally hidden ones) with their board settings. */
   const allListedProjects = Effect.fnUntraced(function* (includeHidden: boolean) {
     const visible = yield* api.listedProjects();
     if (!includeHidden) return visible;
@@ -1841,7 +1841,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     project: ListedProject,
     projectOrder: ReadonlyArray<string>,
   ) {
-    const kanban = yield* api.projectKanban(project.id);
+    const boardSettings = yield* api.projectBoardSettings(project.id);
     const order = projectOrder.indexOf(project.id);
     return {
       id: project.id,
@@ -1852,8 +1852,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       crossRecallExcluded: project.crossRecallExcluded,
       hiddenAt: project.hiddenAt,
       folderMissing: project.folderMissing,
-      protectedBranches: kanban.protectedBranches,
-      goalOrder: kanban.goalOrder,
+      protectedBranches: boardSettings.protectedBranches,
+      goalOrder: boardSettings.goalOrder,
     };
   });
 
@@ -1931,8 +1931,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       section === undefined || section === name;
     // Project order lives in list_projects and role slots in list_provider_accounts; this
     // answer keeps only what no other tool reads.
-    const readGoals = Effect.map(api.kanbanSettings, (kanban) => ({
-      concurrency: { configured: kanban.configured, effective: kanban.effective },
+    const readGoals = Effect.map(api.boardSettings, (boardSettings) => ({
+      concurrency: { configured: boardSettings.configured, effective: boardSettings.effective },
     }));
     const readMemory = Effect.gen(function* () {
       const [conversation, recall, embedding, downloads, interpretation, imports] =
@@ -1998,13 +1998,13 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     });
   });
 
-  const updateEngineSettings = Effect.fn("EngineMcp.updateEngineSettings")(function* ({
+  const editEngineSettings = Effect.fn("EngineMcp.editEngineSettings")(function* ({
     change,
-  }: typeof UpdateEngineSettingsInput.Type) {
+  }: typeof EditEngineSettingsInput.Type) {
     return yield* Match.value(change).pipe(
       Match.when({ setting: "concurrency" }, ({ concurrency }) =>
         Effect.flatMap(
-          api.setKanbanSettings(KanbanSettingsCommand.cases.SetConcurrency.make({ concurrency })),
+          api.setBoardSettings(BoardSettingsCommand.cases.SetConcurrency.make({ concurrency })),
           (saved) =>
             answered({
               setting: "concurrency",
@@ -2023,8 +2023,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               ? Result.succeed<string | null>(null)
               : yield* resolveProjectId(projects, before);
           if (Result.isFailure(beforeId)) return yield* refused(beforeId.failure);
-          const saved = yield* api.setKanbanSettings(
-            KanbanSettingsCommand.cases.MoveProject.make({
+          const saved = yield* api.setBoardSettings(
+            BoardSettingsCommand.cases.MoveProject.make({
               projectId: target.success,
               before: beforeId.success,
             }),
@@ -2207,7 +2207,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     includeHidden,
   }: typeof ListProjectsInput.Type) {
     const [listedProjects, { projectOrder }] = yield* Effect.all(
-      [allListedProjects(includeHidden === true), api.kanbanSettings],
+      [allListedProjects(includeHidden === true), api.boardSettings],
       { concurrency: "unbounded" },
     );
     // Projects come in the scheduler's order; those it has not placed follow in listing order.
@@ -2252,7 +2252,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     input: typeof ReadProjectInput.Type,
   ) {
     const [projects, { projectOrder }] = yield* Effect.all(
-      [allListedProjects(true), api.kanbanSettings],
+      [allListedProjects(true), api.boardSettings],
       { concurrency: "unbounded" },
     );
     const targetId = yield* resolveProjectTarget(projects, input);
@@ -2273,7 +2273,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           const added = yield* api.addProject(yield* realFolder(folder));
           const listed = yield* allListedProjects(true);
           const found = listed.find(({ id }) => id === added.id);
-          const { projectOrder } = yield* api.kanbanSettings;
+          const { projectOrder } = yield* api.boardSettings;
           return yield* answered({
             action: "register",
             project: found === undefined ? added : yield* projectDetail(found, projectOrder),
@@ -2309,7 +2309,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             if (found === undefined) {
               return yield* refused({ error: "project_not_found", project: targetId.success });
             }
-            const { projectOrder } = yield* api.kanbanSettings;
+            const { projectOrder } = yield* api.boardSettings;
             return yield* answered({
               action: "update",
               project: yield* projectDetail(found, projectOrder),
@@ -2332,7 +2332,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               ),
           ),
         ),
-        Match.when({ action: "update_endpoint" }, ({ endpoint, baseUrl }) =>
+        Match.when({ action: "edit_endpoint" }, ({ endpoint, baseUrl }) =>
           Effect.gen(function* () {
             const resolved = yield* resolveAccountId("openai-compatible", endpoint);
             if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
@@ -2364,7 +2364,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             return yield* answered({ endpointId: resolved.success, models });
           }),
         ),
-        Match.when({ action: "save_model" }, ({ endpoint, model }) =>
+        Match.when({ action: "write_model" }, ({ endpoint, model }) =>
           Effect.gen(function* () {
             const resolved = yield* resolveAccountId("openai-compatible", endpoint);
             if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
@@ -2598,7 +2598,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         input: ListGoalsInput,
         annotations: readOnlyTool,
         description:
-          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, its place in the project's Goal order (`order`, from 1: boards take free slots in this order), how many cards stand in each column (backlog, ready, in_progress, verify, developer_decision, done, blocked), whether the board runs as kanban, and the cards waiting for approval. A conversation with a draft Goal (not completed or failed) and no Plan yet is listed too, with `plan` and `order` null, `kanbanActive` false, every count 0 and `awaitingApproval` empty. Every item names its `goalInstanceId` (null before one), `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board, change_goal_board and answer_goal_decision.",
+          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, its place in the project's Goal order (`order`, from 1: boards take free slots in this order), how many cards stand in each column (backlog, ready, in_progress, verify, developer_decision, done, blocked), whether the board runs, and the cards waiting for approval. A conversation with a draft Goal (not completed or failed) and no Plan yet is listed too, with `plan` and `order` null, `boardRunning` false, every count 0 and `awaitingApproval` empty. Every item names its `goalInstanceId` (null before one), `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board, edit_goal_board and answer_developer_decision.",
       },
       listGoals,
     ),
@@ -2608,7 +2608,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         input: StartGoalInput,
         annotations: changingTool,
         description:
-          "Start a Goal in a conversation: name one with `conversation`, or pass your working `folder` (and an optional `title`) to make a new conversation in its project. A Chat conversation moves to Goal planning; `stageOnly` true makes a ready Plan wait for review (change_goal_board start runs it) even when the permission mode approves it. A conversation already planning only takes a given `stageOnly`; omitted keeps its value. Answers `{ conversation, projectId, phase, stageOnly, goalInstanceId }` (goalInstanceId null until the Goal is written), or `{ error }`: invalid_input (neither conversation nor folder), project_not_found, conversation_not_found, goal_already_running.",
+          "Start a Goal in a conversation: name one with `conversation`, or pass your working `folder` (and an optional `title`) to make a new conversation in its project. A Chat conversation moves to Goal planning; `stageOnly` true makes a ready Plan wait for review (edit_goal_board start runs it) even when the permission mode approves it. A conversation already planning only takes a given `stageOnly`; omitted keeps its value. Answers `{ conversation, projectId, phase, stageOnly, goalInstanceId }` (goalInstanceId null until the Goal is written), or `{ error }`: invalid_input (neither conversation nor folder), project_not_found, conversation_not_found, goal_already_running.",
       },
       startGoal,
     ),
@@ -2618,7 +2618,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         input: ReadBoardInput,
         annotations: readOnlyTool,
         description:
-          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `developerDecision`, `held` (kept in backlog until released), `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval), `failures` (failures in a row), `notBefore` (clock milliseconds before which it is not run again, or null), `stop` (why the loop stopped or delayed it, `{ reason, ...fields }`, or null; a Yielded stop keeps its own reason as `yieldReason: { type: MissingPrerequisite|TooLarge|RuleUnclear, note }`) and `commitSha` (the Goal branch commit its work landed as, or null). `view` summary keeps on each card only number, id, title, status, dependsOn, risk, held, awaitingApproval, failures, notBefore, stop and commitSha. The answer names the Goal's `goalInstanceId` (null before a Goal), its `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which cards ended verification without a verdict (`unjudgedCards`), which expected results ended verification without a verdict (`unjudgedExpectedResults`), its `targetBranch`, the project's other kanban Goals (`otherGoals`, each with `waitedFor`), its `goalInstanceId`, `mode` (worktree or sequential), `goalBranch`, `plannerStalled`, `waitingOn` (Goal instances not merged yet), `allHeld` (every card left waits for a person's hold), `merge` (`{ state, ...fields }` or null) and `unjudgedGoal` (`{ failure: { reason, ...fields }, needsUser }` when the Goal-level verification ended without a verdict, or null). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null).",
+          "Read one conversation's Goal and its board: the Plan's version and status, whether the board runs, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `developerDecision`, `held` (kept in backlog until released), `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval), `failures` (failures in a row), `notBefore` (clock milliseconds before which it is not run again, or null), `stop` (why the loop stopped or delayed it, `{ reason, ...fields }`, or null; a Yielded stop keeps its own reason as `yieldReason: { type: MissingPrerequisite|TooLarge|RuleUnclear, note }`) and `commitSha` (the Goal branch commit its work landed as, or null). `view` summary keeps on each card only number, id, title, status, dependsOn, risk, held, awaitingApproval, failures, notBefore, stop and commitSha. The answer names the Goal's `goalInstanceId` (null before a Goal), its `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). `running` (null unless the board runs) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which cards ended verification without a verdict (`unjudgedCards`), which expected results ended verification without a verdict (`unjudgedExpectedResults`), its `targetBranch`, the project's other Goals (`otherGoals`, each with `waitedFor`), its `goalInstanceId`, `mode` (worktree or sequential), `goalBranch`, `plannerStalled`, `waitingOn` (Goal instances not merged yet), `allHeld` (every card left waits for a person's hold), `merge` (`{ state, ...fields }` or null) and `unjudgedGoal` (`{ failure: { reason, ...fields }, needsUser }` when the Goal-level verification ended without a verdict, or null). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null).",
       },
       readBoard,
     ),
@@ -2634,35 +2634,35 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       waitBoard,
     ),
     tool(
-      "change_goal_board",
+      "edit_goal_board",
       {
-        input: ChangeBoardInput,
+        input: EditGoalBoardInput,
         annotations: destructiveTool,
         description: `Make one change to a conversation's Goal board, as a person does on the board. The engine decides where a card lands and refuses what its state does not allow. Name a card by its id (stable) or \`#number\` from read_goal_board, and another conversation's Goal by its conversation id from list_goals (a unique start of 4 characters or more is enough). change.action:
 Cards:
 - add: a new card at the end of the Plan: \`title\`, optional \`description\`, \`acceptanceCriteria\`, \`dependsOn\` (cards), \`boundaries\`, \`risk\` (low, medium, high), \`requiredEvidence\`, \`developerDecision\`.
 - edit: change \`card\`'s fields; give only the ones to change (the same fields as add; null clears boundaries, risk, requiredEvidence or developerDecision). A card an agent is working on gets a change request the Goal's planner resolves (\`requested\`: true).
 - move: put \`card\` in the place of \`to\`, a card of the same column.
-- hold: keep a backlog or ready card from running until it is released. release: let a held card follow its dependencies again. Both work on a draft or ready Plan before the board runs as kanban.
+- hold: keep a backlog or ready card from running until it is released. release: let a held card follow its dependencies again. Both work on a draft or ready Plan before the board runs.
 - requeue: put a card back on the queue: a card whose open decision is RetryExhausted gets the answer requeue; a card with another kind of open decision is refused (decision_pending); else a blocked card goes back to ready. When the loop had stopped (\`running.loopStopped\`) it runs again.
 - approve: let a card the planner added while the board runs, waiting for approval, run.
 - cancel: take a card off the Plan. A card an agent is working on gets a cancel request (\`requested\`: true).
 - transfer: move a backlog, ready or blocked \`card\` to the end of \`to\`'s Plan, another conversation of the same project. It keeps its contract and loses its dependencies.
 The Plan and its board:
 - close: end the Plan without completing it; cards not done stay blocked.
-- start: approve a ready Plan and run it as a kanban board (as Move run; clears stageOnly), or run an executing Plan without a board as a kanban board. When the loop had stopped it runs again.
+- start: approve a ready Plan and run its board (as Move run; clears stageOnly), or run the board of an executing Plan that does not run yet. When the loop had stopped it runs again.
 - pause / resume: pause the Goal (no new card starts; running ones finish) / resume it.
 - restart: run the board's loop again after it stopped (\`running.loopStopped\`).
 - reverify: run again the verifications of cards, expected results and the Goal that ended without a verdict (\`running.unjudgedCards\`, \`running.unjudgedExpectedResults\`, \`running.unjudgedGoal\`).
 - retarget: make the branch checked out in the project now the Goal's target branch; only before any card branch exists.
 - wait / unwait: this Goal starts no card until \`goal\`'s Goal (one of \`running.otherGoals\`) merges / stops waiting for it.
 - order: put this Goal in front of \`before\`'s Goal in the project's Goal order, or last with \`before\`: null.
-requeue (of a blocked card), approve, restart, retarget, wait and unwait need a board that runs as kanban; hold and release need it once the Plan executes. Answers the card before and after the change, the other Goal it named and the board after it, or \`{ error }\` with the refusal code (for example not_kanban, card_not_found, conversation_not_found, card_not_blocked, decision_pending, reorder_across_columns, plan_version_conflict, plan_not_executing, transfer_target_invalid, cards_started).`,
+requeue (of a blocked card), approve, restart, retarget, wait and unwait need a board that runs; hold and release need it once the Plan executes. Answers the card before and after the change, the other Goal it named and the board after it, or \`{ error }\` with the refusal code (for example board_not_running, card_not_found, conversation_not_found, card_not_blocked, decision_pending, reorder_across_columns, plan_version_conflict, plan_not_executing, transfer_target_invalid, cards_started).`,
       },
-      changeBoard,
+      editGoalBoard,
     ),
     tool(
-      "answer_goal_decision",
+      "answer_developer_decision",
       {
         input: AnswerDecisionInput,
         annotations: destructiveTool,
@@ -2737,24 +2737,24 @@ Answer only what the user decided. Answers the decision, the card before and aft
       readVocabulary,
     ),
     tool(
-      saveVocabularySpec.name,
+      editVocabularySpec.name,
       {
-        input: SaveVocabularyToolInput,
+        input: EditVocabularyToolInput,
         // It also removes words.
         annotations: destructiveTool,
-        description: saveVocabularySpec.description,
+        description: editVocabularySpec.description,
       },
-      saveVocabulary,
+      editVocabulary,
     ),
     tool(
-      "read_question_bundle",
+      "read_domain_questions",
       {
         input: QuestionsInput,
         annotations: readOnlyTool,
         description:
           "Read domain questions for a conversation's Goal (`conversation`) or across every Goal of a project (`folder`), optionally filtered by `recipientRole` (e.g. PM, PO). Each question has `number` (from 1), questionId, recipientRole, origin, question, context, choices (id, label, experience, buildCost), defaultChoiceId and defaultRationale, `answer` (null until answered; choiceId, note, resolution, suggestedGoal), `effectiveChoiceId` (what the work follows now) and `resolution`. `reconciling` lists the questions whose answer waits for the planner to reconcile the cards. `bundles` gives one copy-paste text per recipient role (`copyText`) and `allCopyText` all of them. Read-only. Answers `{ error }`: invalid_input, conversation_not_found, project_not_found, goal_missing.",
       },
-      readQuestionBundle,
+      readDomainQuestions,
     ),
     tool(
       "answer_domain_question",
@@ -2762,7 +2762,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
         input: AnswerQuestionInput,
         annotations: changingTool,
         description:
-          "Record an answer to a Goal domain question, as the user relays it. Name the question by its questionId or `#number` from read_question_bundle; `choiceId` is one of its choices' ids, `note` what they added. The same choice as the one the work follows only updates the note (confirmed_default). Before the merge a different choice applies at once while no affected card started (applied_pre_merge); otherwise the affected cards stop and wait, without a failure, until the planner reconciles them (reconciling). After the merge it is kept unapplied with a suggested follow-up Goal (unapplied_post_merge); merged work is not reopened. Answer only what was decided. Answers the stored answer, or `{ error }`: conversation_not_found, project_not_found, goal_missing, question_not_found, choice_invalid (with the `choices` it takes).",
+          "Record an answer to a Goal domain question, as the user relays it. Name the question by its questionId or `#number` from read_domain_questions; `choiceId` is one of its choices' ids, `note` what they added. The same choice as the one the work follows only updates the note (confirmed_default). Before the merge a different choice applies at once while no affected card started (applied_pre_merge); otherwise the affected cards stop and wait, without a failure, until the planner reconciles them (reconciling). After the merge it is kept unapplied with a suggested follow-up Goal (unapplied_post_merge); merged work is not reopened. Answer only what was decided. Answers the stored answer, or `{ error }`: conversation_not_found, project_not_found, goal_missing, question_not_found, choice_invalid (with the `choices` it takes).",
       },
       answerDomainQuestion,
     ),
@@ -2827,14 +2827,14 @@ Answer only what the user decided. Answers the decision, the card before and aft
       readEngineSettings,
     ),
     tool(
-      "update_engine_settings",
+      "edit_engine_settings",
       {
-        input: UpdateEngineSettingsInput,
+        input: EditEngineSettingsInput,
         annotations: changingTool,
         description:
-          "Update one global engine setting without editing SQLite or config files. `change.setting`: `concurrency` (`concurrency`: 1..32 or null), `project_order` (`project`, `before`: id/root/unique name or null), `context_engine` (`contextEngine`: `summary` keeps a running summary of what long conversations leave out, `memory` asks no model and leaves it to the memory search), `summary_start` (`summaryStartPercent`: 0..50), `recall` (`crossProjectRecall?`), `embedding_mode` (`choice`: auto/cpu/gpu), `check_webgpu`, `retry_model_download` (`purpose`: embedding/rerank/gpu-check), `retry_interpretation`, `imports` (`action`: run/enable/disable/restart_watch/set_interpret, `interpret?`), `kagi` (`enabled`, never accepts a key), `image_generation` (`enabled`), `cross_provider_media` (`mode`: disabled/ask/always), or `improvement_scan` (`action`: start/stop).",
+          "Change one global engine setting without editing SQLite or config files. `change.setting`: `concurrency` (`concurrency`: 1..32 or null), `project_order` (`project`, `before`: id/root/unique name or null), `context_engine` (`contextEngine`: `summary` keeps a running summary of what long conversations leave out, `memory` asks no model and leaves it to the memory search), `summary_start` (`summaryStartPercent`: 0..50), `recall` (`crossProjectRecall?`), `embedding_mode` (`choice`: auto/cpu/gpu), `check_webgpu`, `retry_model_download` (`purpose`: embedding/rerank/gpu-check), `retry_interpretation`, `imports` (`action`: run/enable/disable/restart_watch/set_interpret, `interpret?`), `kagi` (`enabled`, never accepts a key), `image_generation` (`enabled`), `cross_provider_media` (`mode`: disabled/ask/always), or `improvement_scan` (`action`: start/stop).",
       },
-      updateEngineSettings,
+      editEngineSettings,
     ),
     tool(
       "list_projects",
@@ -2872,7 +2872,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
         input: ConfigureCompatibleEndpointInput,
         annotations: { ...destructiveTool, openWorldHint: true },
         description:
-          "Manage OpenAI-compatible endpoints and account/endpoint labels without accepting or exposing API keys. `change.action`: `add_endpoint` (`baseUrl`, `label?`), `update_endpoint` (`endpoint`, `baseUrl` — keeps any stored keychain key), `rename` (`provider`, `account`, `label`), `remove_endpoint` (`endpoint`), `discover_models` (`endpoint`), `save_model` (`endpoint`, `model`), `remove_model` (`endpoint`, `modelId`), or `test_model` (`endpoint`, `modelId`).",
+          "Manage OpenAI-compatible endpoints and account/endpoint labels without accepting or exposing API keys. `change.action`: `add_endpoint` (`baseUrl`, `label?`), `edit_endpoint` (`endpoint`, `baseUrl` — keeps any stored keychain key), `rename` (`provider`, `account`, `label`), `remove_endpoint` (`endpoint`), `discover_models` (`endpoint`), `write_model` (`endpoint`, `model`), `remove_model` (`endpoint`, `modelId`), or `test_model` (`endpoint`, `modelId`).",
       },
       configureCompatibleEndpoint,
     ),

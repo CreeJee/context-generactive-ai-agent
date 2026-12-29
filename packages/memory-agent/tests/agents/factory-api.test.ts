@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
-import { GoalQuestions } from "../../src/questions/questions.ts";
+import { DomainQuestions } from "../../src/questions/questions.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { sqlGet } from "../support/sql.ts";
@@ -24,7 +24,7 @@ const withGoal = Effect.gen(function* () {
   const id = yield* freshSession;
   const workflows = yield* Workflows;
   yield* workflows.move(id, "goal");
-  yield* workflows.updateGoal(id, goal);
+  yield* workflows.writeGoal(id, goal);
   const row = yield* sqlGet(
     "SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?",
     id,
@@ -62,7 +62,7 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
       const { api, id, project, goalId } = yield* withGoal;
       const wiki = yield* Wiki;
       // A vocabulary alone is no spec to lock.
-      yield* wiki.overlay.putVocabularyEntry(project, goalId, {
+      yield* wiki.overlay.saveVocabularyEntry(project, goalId, {
         koreanName: "환불",
         englishName: "Refund",
         meaning: "환불 뜻",
@@ -70,7 +70,7 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
         provenance: { source: "user", quote: "said so" },
       });
       expect(yield* refusedCode(api.changeWiki(id, { _tag: "ApproveOverlay" }))).toBe("spec_empty");
-      yield* wiki.overlay.putDomainPage(project, goalId, {
+      yield* wiki.overlay.saveDomainPage(project, goalId, {
         slug: "refund",
         title: "환불",
         summary: "환불 요약",
@@ -88,7 +88,7 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
       expect(yield* api.changeWiki(id, { _tag: "ReopenOverlay" })).toEqual({
         overlayStatus: "draft",
       });
-      yield* wiki.overlay.putDomainRule(project, goalId, {
+      yield* wiki.overlay.saveDomainRule(project, goalId, {
         slug: "refund",
         ruleId: "r1",
         body: "환불은 refund.ts 가 처리한다",
@@ -105,7 +105,7 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
   it.effect("lists questions with copy text, takes an answer and refuses an unknown choice", () =>
     Effect.gen(function* () {
       const { api, id, project, goalId } = yield* withGoal;
-      yield* (yield* GoalQuestions).putQuestion(project, goalId, {
+      yield* (yield* DomainQuestions).saveQuestion(project, goalId, {
         questionId: "q",
         recipientRole: "운영 담당자",
         origin: "new_spec",

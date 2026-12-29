@@ -103,25 +103,22 @@ const goalHistory = Effect.fnUntraced(function* (sessionId: string, goalId: stri
     goalId,
   );
   yield* sqlRun(
-    `INSERT INTO kanban_goals (goal_instance_id, project_root, mode, goal_version, status,
+    `INSERT INTO goal_boards (goal_instance_id, project_root, mode, goal_version, status,
        created_at, updated_at)
      VALUES (?, '/tmp/p1', 'sequential', 1, 'stopped', 1, 1)`,
     goalId,
   );
-  yield* sqlRun(
-    "INSERT INTO kanban_cards (goal_instance_id, card_id) VALUES (?, 'card-1')",
-    goalId,
-  );
+  yield* sqlRun("INSERT INTO board_cards (goal_instance_id, card_id) VALUES (?, 'card-1')", goalId);
   yield* sqlRun(
     `INSERT INTO persisted_queue_items
        (queue_name, id, element_json, state, visible_at, created_at, updated_at)
-     VALUES ('DurableQueue/KanbanCard', ?, json_object('payload', json_object('sessionId', ?)),
+     VALUES ('DurableQueue/CardAttempt', ?, json_object('payload', json_object('sessionId', ?)),
        'completed', 0, 0, 0)`,
     `item-${goalId}`,
     sessionId,
   );
   yield* sqlRun(
-    `INSERT INTO kanban_card_attempts (goal_instance_id, card_id, attempt_no, goal_version,
+    `INSERT INTO card_attempts (goal_instance_id, card_id, attempt_no, goal_version,
        plan_version, created_at, updated_at, queue_item_id)
      VALUES (?, 'card-1', 1, 1, 1, 0, 0, ?)`,
     goalId,
@@ -218,7 +215,7 @@ describe("Work Trace task lifecycle", () => {
               ),
             );
         const told = yield* AppNotifications;
-        yield* finish(yield* startFrom("kanban:g:S1:1"));
+        yield* finish(yield* startFrom("board:g:S1:1"));
         expect(yield* told.wakes("s1")).toBe(false);
         yield* finish(yield* startFrom("parent-1"));
         expect(yield* told.wakes("s1")).toBe(true);
@@ -227,7 +224,7 @@ describe("Work Trace task lifecycle", () => {
           (yield* told.untoldTaskNotifications("s1", HashSet.empty()))
             .map(({ payload }) => payload.parentRunId)
             .toSorted(),
-        ).toEqual(["kanban:g:S1:1", "parent-1"]);
+        ).toEqual(["board:g:S1:1", "parent-1"]);
       }),
     ),
   );
@@ -546,7 +543,7 @@ describe("Work Trace task lifecycle", () => {
           concurrency: 1,
         });
         // s1's Goal waits for s2's; the wait goes with s1.
-        yield* sqlRun(`INSERT INTO kanban_goal_dependencies (goal_instance_id, depends_on, created_at)
+        yield* sqlRun(`INSERT INTO goal_dependencies (goal_instance_id, depends_on, created_at)
           VALUES ('goal-1', 'goal-2', 1)`);
 
         const requested = yield* trace.requestSessionLifecycle({
@@ -569,10 +566,10 @@ describe("Work Trace task lifecycle", () => {
             (SELECT count(*) FROM workflow_goal_native_artifacts) AS natives,
             (SELECT count(*) FROM owner_workflow_executions) AS executions,
             (SELECT count(*) FROM workflow_execution_subjects) AS subjects,
-            (SELECT count(*) FROM kanban_goals) AS boards,
-            (SELECT count(*) FROM kanban_card_attempts) AS attempts,
-            (SELECT count(*) FROM kanban_cards) AS cards,
-            (SELECT count(*) FROM kanban_goal_dependencies) AS dependencies,
+            (SELECT count(*) FROM goal_boards) AS boards,
+            (SELECT count(*) FROM card_attempts) AS attempts,
+            (SELECT count(*) FROM board_cards) AS cards,
+            (SELECT count(*) FROM goal_dependencies) AS dependencies,
             (SELECT count(*) FROM persisted_queue_items) AS items,
             (SELECT count(*) FROM goal_history_purges) AS permits`),
         ).toEqual({
@@ -590,7 +587,7 @@ describe("Work Trace task lifecycle", () => {
           permits: 0,
         });
         expect(
-          yield* sqlGet("SELECT group_concat(goal_instance_id) AS ids FROM kanban_goals"),
+          yield* sqlGet("SELECT group_concat(goal_instance_id) AS ids FROM goal_boards"),
         ).toEqual({ ids: "goal-2" });
         expect(
           yield* sqlGet(
@@ -634,10 +631,10 @@ describe("Work Trace task lifecycle", () => {
           );
           yield* sqlRun("INSERT INTO workflow_goal_identities VALUES ('s1', 'goal-1', 'now')");
           yield* sqlRun("INSERT INTO workflow_goal_identities VALUES ('s2', 'goal-2', 'now')");
-          yield* sqlRun(`INSERT INTO kanban_goals (goal_instance_id, project_root, mode,
+          yield* sqlRun(`INSERT INTO goal_boards (goal_instance_id, project_root, mode,
             goal_version, status, created_at, updated_at)
           VALUES ('goal-2', '/tmp/p1', 'sequential', 1, 'active', 1, 1)`);
-          yield* sqlRun(`INSERT INTO kanban_goal_dependencies (goal_instance_id, depends_on, created_at)
+          yield* sqlRun(`INSERT INTO goal_dependencies (goal_instance_id, depends_on, created_at)
           VALUES ('goal-2', 'goal-1', 1)`);
 
           yield* trace.recoverLifecycleOperations();

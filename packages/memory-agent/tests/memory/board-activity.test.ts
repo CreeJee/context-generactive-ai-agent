@@ -13,7 +13,7 @@ const run = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>
   return yield* Effect.provideContext(effect, services);
 });
 
-const cardRun = "kanban:goal-1:card-1:1";
+const cardRun = "board:goal-1:card-1:1";
 
 /** Starts a run of an agent of its own under `parentRunId`. */
 const startRun = (id: string, parentRunId: string) =>
@@ -66,7 +66,7 @@ describe("board activity", () => {
         expect(yield* Ref.get(done)).toBe(2);
 
         // The next board run holds work back again.
-        yield* startRun("verifier", `kanban:goal-1:card-1:verify:x`);
+        yield* startRun("verifier", `board:goal-1:card-1:verify:x`);
         yield* afterBoardRuns(work);
         expect(yield* Ref.get(done)).toBe(2);
         yield* endRun("verifier");

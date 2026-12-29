@@ -17,10 +17,10 @@ import {
   type ProjectGoals,
   type ShownCard,
   type ShownDecision,
-} from "../goal-board/goal-board.ts";
+} from "../goal-board-client/goal-board-client.ts";
 import { i18n } from "../i18n.ts";
 import type { AppRequestFailed } from "./app-api.ts";
-import { DecisionKind } from "../kanban/developer-decision-schema.ts";
+import { DecisionKind } from "../goal-board/developer-decision-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type { CardRisk, CardStatus } from "../workflow/card.ts";
 import type { PlanStatus } from "../workflow/contracts.ts";
@@ -57,7 +57,7 @@ const usageTexts = {
   transfer: msg`\`/board transfer <카드> <대화>\`: 카드를 같은 프로젝트에 있는 다른 대화의 Plan 끝으로 옮깁니다.`,
   answer: msg`\`/board answer <카드|goal> <답>\`: 카드나 Goal이 기다리는 판단에 답합니다. 고를 수 있는 답은 \`/board show\`에 나옵니다.`,
   close: msg`\`/board close\`: Plan을 닫습니다. 끝나지 않은 카드는 막힘으로 남습니다.`,
-  start: msg`\`/board start\`: 실행 중인 Plan을 칸반 보드로 돌립니다. 카드마다 에이전트가 따로 일합니다.`,
+  start: msg`\`/board start\`: 실행 중인 Plan의 보드를 시작합니다. 카드마다 에이전트가 따로 일합니다.`,
   restart: msg`\`/board restart\`: 멈춘 보드 루프를 다시 돌립니다.`,
   reverify: msg`\`/board reverify\`: 판정 없이 끝난 검증을 다시 합니다.`,
   retarget: msg`\`/board retarget\`: 프로젝트에 지금 checkout한 브랜치를 Goal의 대상 브랜치로 삼습니다. 카드 브랜치가 생기기 전에만 됩니다.`,
@@ -256,16 +256,16 @@ const helpText = (notice: Option.Option<string>) =>
 
 /** Each column's name, as the app's board names it. */
 const columnTexts = {
-  backlog: msg({ message: "백로그", comment: "Kanban card status: not ready to run yet" }),
-  ready: msg({ message: "준비", comment: "Kanban card status: waiting for an agent" }),
-  in_progress: msg({ message: "진행 중", comment: "Kanban card status: an agent works on it" }),
-  verify: msg({ message: "검증", comment: "Kanban card status: its result is checked" }),
+  backlog: msg({ message: "백로그", comment: "Goal board card status: not ready to run yet" }),
+  ready: msg({ message: "준비", comment: "Goal board card status: waiting for an agent" }),
+  in_progress: msg({ message: "진행 중", comment: "Goal board card status: an agent works on it" }),
+  verify: msg({ message: "검증", comment: "Goal board card status: its result is checked" }),
   developer_decision: msg({
     message: "판단 필요",
-    comment: "Kanban card status: waits for a person's decision",
+    comment: "Goal board card status: waits for a person's decision",
   }),
-  done: msg({ message: "완료", comment: "Kanban card status: finished" }),
-  blocked: msg({ message: "막힘", comment: "Kanban card status: cannot go on" }),
+  done: msg({ message: "완료", comment: "Goal board card status: finished" }),
+  blocked: msg({ message: "막힘", comment: "Goal board card status: cannot go on" }),
 } satisfies Record<CardStatus, MessageDescriptor>;
 
 /** Each Plan status's name, as the app's Goal panel names it. */
@@ -280,9 +280,9 @@ const planStatusTexts = {
 
 /** Each card risk's name, as the card editor names it. */
 const riskTexts = {
-  low: msg({ message: "낮음", comment: "Kanban card risk level" }),
-  medium: msg({ message: "보통", comment: "Kanban card risk level" }),
-  high: msg({ message: "높음", comment: "Kanban card risk level" }),
+  low: msg({ message: "낮음", comment: "Goal board card risk level" }),
+  medium: msg({ message: "보통", comment: "Goal board card risk level" }),
+  high: msg({ message: "높음", comment: "Goal board card risk level" }),
 } satisfies Record<CardRisk, MessageDescriptor>;
 
 /** Each answer a decision may take, as the page's decision buttons name them. */
@@ -334,7 +334,7 @@ const choiceTexts = {
   }),
   update_wiki: msg({
     message: "위키 스펙 고치기",
-    comment: "Decision answer: change the wiki spec the check used, then check again",
+    comment: "Decision answer: change the wiki spec the verification used, then verify again",
   }),
 } satisfies Record<DecisionChoice, MessageDescriptor>;
 
@@ -394,11 +394,9 @@ const goalLabel = (goal: NamedGoal) =>
 
 const cardMarks = (card: ShownCard) => [
   i18n._(columnTexts[card.status]),
-  ...(card.held
-    ? [i18n._(msg({ message: "보류", comment: "Mark of a kanban card put on hold" }))]
-    : []),
+  ...(card.held ? [i18n._(msg({ message: "보류", comment: "Mark of a card put on hold" }))] : []),
   ...(card.awaitingApproval
-    ? [i18n._(msg({ message: "승인 대기", comment: "Mark of a kanban card waiting for approval" }))]
+    ? [i18n._(msg({ message: "승인 대기", comment: "Mark of a card waiting for approval" }))]
     : []),
 ];
 
@@ -430,7 +428,7 @@ const runningLines = (board: GoalBoard) =>
   Option.match(Option.fromNullOr(board.running), {
     onNone: () =>
       board.plan?.status === "executing"
-        ? [i18n._(msg`보드가 칸반으로 돌지 않습니다. \`/board start\`로 칸반 보드를 시작합니다.`)]
+        ? [i18n._(msg`보드가 실행 중이 아닙니다. \`/board start\`로 시작합니다.`)]
         : [],
     onSome: (running) => [
       ...(running.loopStopped
@@ -480,7 +478,7 @@ const boardText = (board: GoalBoard) => {
     `Plan v${plan.version}`,
     i18n._(planStatusTexts[plan.status]),
     ...(board.running !== null
-      ? [i18n._(msg({ message: "칸반 실행 중", comment: "The board's loop runs the cards" }))]
+      ? [i18n._(msg({ message: "보드 실행 중", comment: "The board's loop runs the cards" }))]
       : []),
   ].join(" · ");
   const running = runningLines(board);
@@ -557,8 +555,8 @@ const goalsText = (project: ProjectGoals, board: GoalBoard, sessionId: string) =
   const line = (goal: ProjectGoal) => {
     const marks = [
       i18n._(planStatusTexts[goal.plan.status]),
-      ...(goal.kanbanActive
-        ? [i18n._(msg({ message: "칸반 실행 중", comment: "The board's loop runs the cards" }))]
+      ...(goal.boardRunning
+        ? [i18n._(msg({ message: "보드 실행 중", comment: "The board's loop runs the cards" }))]
         : []),
       ...(goal.conversation === sessionId
         ? [
@@ -590,7 +588,7 @@ const goalsText = (project: ProjectGoals, board: GoalBoard, sessionId: string) =
     `**${i18n._(msg({ message: "이 프로젝트의 열린 Plan", comment: "Heading of the project's open Plans in Goal order" }))}**`,
     project.goals.map(line).join("\n"),
     i18n._(
-      msg`번호는 Goal 순서입니다. 빈 칸반 자리는 이 순서대로 Goal에게 갑니다. 대화는 괄호 안의 id로 가리킵니다.`,
+      msg`번호는 Goal 순서입니다. 빈 실행 자리는 이 순서대로 Goal에게 갑니다. 대화는 괄호 안의 id로 가리킵니다.`,
     ),
   ].join("\n\n");
 };
@@ -638,8 +636,7 @@ const changedText = (change: BoardChange, done: BoardChanged) => {
           : i18n._(msg`${{ named }} 카드를 고쳤습니다.`),
       transfer: () => i18n._(msg`${{ named }} 카드를 ${{ goal }} 대화의 Plan 끝으로 옮겼습니다.`),
       close: () => i18n._(msg`Plan을 닫았습니다. 끝나지 않은 카드는 막힘으로 남습니다.`),
-      start: () =>
-        i18n._(msg`Plan을 칸반 보드로 돌리기 시작했습니다. 카드마다 에이전트가 따로 일합니다.`),
+      start: () => i18n._(msg`Plan의 보드를 시작했습니다. 카드마다 에이전트가 따로 일합니다.`),
       restart: () => i18n._(msg`보드 루프를 다시 돌렸습니다.`),
       pause: () => i18n._(msg`Goal을 일시 중지했습니다. 돌고 있던 card는 끝까지 돕니다.`),
       resume: () => i18n._(msg`Goal을 다시 시작했습니다.`),
@@ -699,7 +696,7 @@ const refusalTexts = {
   card_held: msg`이미 보류한 카드입니다.`,
   card_not_held: msg`보류하지 않은 카드입니다.`,
   card_not_pending: msg`승인을 기다리는 카드가 아닙니다.`,
-  not_kanban: msg`보드가 칸반으로 실행 중일 때만 할 수 있습니다. Plan을 승인하면(\`/execute\`) 보드가 시작합니다.`,
+  board_not_running: msg`보드가 실행 중일 때만 할 수 있습니다. Plan을 승인하면(\`/execute\`) 보드가 시작합니다.`,
   card_running: msg`에이전트가 일하는 카드에는 할 수 없습니다.`,
   card_not_blocked: msg`막힌 카드만 다시 대기열에 넣을 수 있습니다.`,
   card_not_running: msg`에이전트가 일하는 카드가 아닙니다.`,
@@ -715,8 +712,8 @@ const refusalTexts = {
   queue_item_changed: msg`그사이 카드가 대기열에서 처리됐습니다. \`/board show\`로 다시 보십시오.`,
   worktree_in_use: msg`카드의 작업 폴더를 다른 작업이 쓰고 있습니다. 잠시 뒤에 다시 시도해 주십시오.`,
   goal_missing: msg`이 대화에는 Goal이 없습니다.`,
-  plan_not_executing: msg`승인한 Plan이 실행 중일 때만 칸반 보드로 돌릴 수 있습니다. Plan은 \`/execute\`로 승인합니다.`,
-  worktree_unavailable: msg`카드의 작업 폴더를 만들 수 없어 칸반 보드를 시작하지 못했습니다.`,
+  plan_not_executing: msg`승인한 Plan이 실행 중일 때만 보드를 시작할 수 있습니다. Plan은 \`/execute\`로 승인합니다.`,
+  worktree_unavailable: msg`카드의 작업 폴더를 만들 수 없어 보드를 시작하지 못했습니다.`,
   not_worktree: msg`카드를 프로젝트 폴더에서 하나씩 실행하는 보드라서 바꿀 대상 브랜치가 없습니다.`,
   merge_started: msg`Goal의 merge가 이미 시작돼 대상 브랜치를 바꿀 수 없습니다.`,
   detached_head: msg`프로젝트에 checkout한 브랜치가 없어 대상으로 삼을 수 없습니다.`,

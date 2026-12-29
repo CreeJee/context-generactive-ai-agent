@@ -164,7 +164,7 @@ describe("workflowInstructions", () => {
       version: 1,
       goalVersion: 1,
       summary: "Independent research first",
-      steps: [],
+      cards: [],
       risks: [],
       openQuestions: ["Later choice?"],
       status: "ready",
@@ -216,7 +216,7 @@ describe("workflowInstructions", () => {
         evidence: [],
         verification,
         updatedAt: "2026-10-02",
-        steps: [
+        cards: [
           {
             id: "P03B2",
             title: "Integration",
@@ -248,6 +248,6 @@ describe("workflowInstructions", () => {
       expect(prompt).toContain(text);
     });
     expect(prompt).not.toContain("receipt-0");
-    expect(current.plan?.steps[0]?.status).toBe("in_progress");
+    expect(current.plan?.cards[0]?.status).toBe("in_progress");
   });
 });

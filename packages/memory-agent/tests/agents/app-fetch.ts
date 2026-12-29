@@ -22,7 +22,7 @@ import { JsonTaggedUnion } from "../../src/json-tagged-union.ts";
 import { CompatibleAccountsView } from "../../src/providers/openai-compatible-config.ts";
 import { EventsGroup } from "../../src/api/app-api/events.ts";
 import {
-  ProjectKanbanCommand,
+  ProjectBoardCommand,
   ProjectKnowledgeJobCommand,
   ProjectKnowledgeJobsView,
   ProjectSettings,
@@ -32,7 +32,7 @@ import {
   DisabledSkills,
   EditorMcpServersRequest,
   ForkSession,
-  KanbanCommand,
+  RunningBoardCommand,
 } from "../../src/api/app-api/sessions.ts";
 import { NoStore } from "../../src/api/no-store.ts";
 import { AppEvents } from "../../src/events/app-events.ts";
@@ -48,15 +48,15 @@ import { QueueEditRequest, QueueRequest } from "../../src/queue/queue-state.ts";
 import { SessionForks } from "../../src/sessions/fork.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { ProjectSkills } from "../../src/skills/project-skills.ts";
-import { KanbanActionRefused, KanbanBoardActions } from "../../src/kanban/board-actions.ts";
-import { GoalOrder } from "../../src/kanban/goal-order.ts";
-import { GoalSchedules, type GoalScheduleRefused } from "../../src/kanban/goal-schedules.ts";
+import { BoardActionRefused, BoardActions } from "../../src/goal-board/board-actions.ts";
+import { GoalOrder } from "../../src/goal-board/goal-order.ts";
+import { GoalSchedules, type GoalScheduleRefused } from "../../src/goal-board/goal-schedules.ts";
 import {
   type DeveloperDecisionRefused,
   DeveloperDecisions,
-} from "../../src/kanban/developer-decision.ts";
-import { BoardLoop, type KanbanStartRefused } from "../../src/kanban/board-loop.ts";
-import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
+} from "../../src/goal-board/developer-decision.ts";
+import { BoardLoop, type BoardStartRefused } from "../../src/goal-board/board-loop.ts";
+import { ProjectScheduler } from "../../src/goal-board/scheduler.ts";
 import { Boards } from "../../src/workflow/board.ts";
 import { BoardEditRefused } from "../../src/workflow/board-edit.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
@@ -68,9 +68,9 @@ import {
 } from "../../src/workflow/contracts.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
-import { GoalQuestions } from "../../src/questions/questions.ts";
+import { DomainQuestions } from "../../src/questions/questions.ts";
 import { ProjectKnowledgeJobs } from "../../src/memory/knowledge-jobs.ts";
-import { allCopyText, questionBundles } from "../../src/questions/markdown.ts";
+import { allCopyText, domainQuestionBundles } from "../../src/questions/markdown.ts";
 import { preReleaseBriefing, wikiDiff } from "../../src/questions/briefing.ts";
 import { QuestionAnswerRequest, WikiCommand } from "../../src/api/app-api/sessions.ts";
 import { sdk } from "./agent-env.ts";
@@ -225,14 +225,14 @@ const editRefusals = {
 /** A dragged card's intent or a board command refused as the app answers it. */
 const intentRefusals = {
   ...editRefusals,
-  KanbanActionRefused: ({ reason }: KanbanActionRefused) => Effect.fail({ error: reason }),
-  KanbanStartRefused: ({ reason }: KanbanStartRefused) => Effect.fail({ error: reason }),
+  BoardActionRefused: ({ reason }: BoardActionRefused) => Effect.fail({ error: reason }),
+  BoardStartRefused: ({ reason }: BoardStartRefused) => Effect.fail({ error: reason }),
   GoalScheduleRefused: ({ reason }: GoalScheduleRefused) =>
-    Effect.fail({ error: reason === "invalid_branch" ? "invalid_kanban_settings" : reason }),
+    Effect.fail({ error: reason === "invalid_branch" ? "invalid_board_settings" : reason }),
 };
 
-/** What the board's kanban endpoint takes: a board command or a dragged card's intent. */
-const KanbanRequest = Schema.Union([KanbanCommand, BoardIntent]);
+/** What the board's running-board endpoint takes: a board command or a dragged card's intent. */
+const RunningBoardRequest = Schema.Union([RunningBoardCommand, BoardIntent]);
 
 const route = Effect.fnUntraced(function* (
   chatApi: (request: Request) => Promise<Response>,
@@ -312,13 +312,13 @@ const route = Effect.fnUntraced(function* (
       Effect.map((encoded) => Response.json(encoded)),
     );
   }
-  const projectKanban = /^\/api\/projects\/([^/]+)\/kanban$/.exec(path);
-  if (projectKanban !== null && request.method === "GET") {
-    const projectId = projectKanban[1] ?? "";
+  const projectBoardSettings = /^\/api\/projects\/([^/]+)\/board-settings$/.exec(path);
+  if (projectBoardSettings !== null && request.method === "GET") {
+    const projectId = projectBoardSettings[1] ?? "";
     const schedules = yield* GoalSchedules;
     const goalOrder = yield* GoalOrder;
     return yield* answeredAt(
-      "GET /api/projects/:project/kanban",
+      "GET /api/projects/:project/board-settings",
       Effect.all(
         {
           protectedBranches: schedules.protectedBranches(projectId),
@@ -332,13 +332,13 @@ const route = Effect.fnUntraced(function* (
       ),
     );
   }
-  if (projectKanban !== null && request.method === "POST") {
-    const projectId = projectKanban[1] ?? "";
-    const command = yield* Schema.decodeUnknownEffect(ProjectKanbanCommand)(yield* body);
+  if (projectBoardSettings !== null && request.method === "POST") {
+    const projectId = projectBoardSettings[1] ?? "";
+    const command = yield* Schema.decodeUnknownEffect(ProjectBoardCommand)(yield* body);
     const schedules = yield* GoalSchedules;
     const goalOrder = yield* GoalOrder;
     return yield* answeredAt(
-      "POST /api/projects/:project/kanban",
+      "POST /api/projects/:project/board-settings",
       Match.value(command).pipe(
         Match.tag("SetProtectedBranches", ({ protectedBranches }) =>
           schedules.setProtectedBranches(projectId, protectedBranches),
@@ -463,7 +463,7 @@ const route = Effect.fnUntraced(function* (
   if (path === "/api/sessions")
     return Response.json(yield* (yield* Sessions).list(url.searchParams.get("project") ?? ""));
   const session =
-    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|skills|disabled-skills|compact|fork|queue|board|kanban|decisions|subagents|wiki|questions|briefing)(?:\/([^/]+))?)?$/.exec(
+    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|skills|disabled-skills|compact|fork|queue|board|running-board|decisions|subagents|wiki|questions|briefing)(?:\/([^/]+))?)?$/.exec(
       path,
     );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
@@ -613,12 +613,12 @@ const route = Effect.fnUntraced(function* (
         );
       }),
     ),
-    Match.when("kanban", () =>
+    Match.when("running-board", () =>
       Effect.gen(function* () {
-        const actions = yield* KanbanBoardActions;
+        const actions = yield* BoardActions;
         if (request.method !== "POST")
           return yield* answeredAt(
-            "GET /api/sessions/:session/kanban",
+            "GET /api/sessions/:session/running-board",
             Effect.map(
               actions.view(sessionId),
               Option.match({
@@ -632,10 +632,12 @@ const route = Effect.fnUntraced(function* (
         const intent = (sent: BoardIntent) =>
           actions.applyIntent(sessionId, sent, BoardAuthor.cases.User.make({})).pipe(changed);
         // As the app does: a board command, or a dragged card's intent.
-        const kanbanRequest = yield* Schema.decodeUnknownEffect(KanbanRequest)(yield* body);
+        const runningBoardRequest = yield* Schema.decodeUnknownEffect(RunningBoardRequest)(
+          yield* body,
+        );
         return yield* answeredAt(
-          "POST /api/sessions/:session/kanban",
-          Match.valueTags(kanbanRequest, {
+          "POST /api/sessions/:session/running-board",
+          Match.valueTags(runningBoardRequest, {
             Start: () => boardLoop.start(sessionId).pipe(changed),
             RestartLoop: () =>
               Effect.as(actions.restartLoop(sessionId), { restarted: true } as const),
@@ -732,7 +734,7 @@ const route = Effect.fnUntraced(function* (
     ),
     Match.when("questions", () =>
       Effect.gen(function* () {
-        const questions = yield* GoalQuestions;
+        const questions = yield* DomainQuestions;
         if (itemId === undefined)
           return yield* answeredAt(
             "GET /api/sessions/:session/questions",
@@ -746,7 +748,7 @@ const route = Effect.fnUntraced(function* (
                   found,
                   (question) => question.answer?.resolution === "reconciling",
                 ),
-                bundles: questionBundles(found),
+                bundles: domainQuestionBundles(found),
                 allCopyText: allCopyText(found),
               };
             }),
@@ -755,7 +757,7 @@ const route = Effect.fnUntraced(function* (
         const answer = yield* Schema.decodeUnknownEffect(QuestionAnswerRequest)(yield* body);
         return yield* answeredAt(
           "POST /api/sessions/:session/questions/:question",
-          (yield* KanbanBoardActions)
+          (yield* BoardActions)
             .answerQuestion({ ...answer, sessionId: sessionId, questionId: itemId })
             .pipe(
               Effect.tap(() => events.publishSession(sessionId, "run-state")),
@@ -836,7 +838,7 @@ export const appFetch = Effect.gen(function* () {
     | AppEvents
     | Boards
     | DeveloperDecisions
-    | KanbanBoardActions
+    | BoardActions
     | BoardLoop
     | FileSystem.FileSystem
     | GoalOrder
@@ -851,7 +853,7 @@ export const appFetch = Effect.gen(function* () {
     | Sessions
     | Workflows
     | Wiki
-    | GoalQuestions
+    | DomainQuestions
   >();
   const chatApi = yield* chatApiHandler;
   const eventsApi = yield* eventsHandler;

@@ -1,6 +1,6 @@
 import { Array as Arr, Effect, FileSystem, Path, Result, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { CardVerifier } from "../../src/kanban/card-agent.ts";
+import { CardVerifier } from "../../src/goal-board/card-agent.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { projectWorkflowRulesPath } from "../../src/workflow/sources.ts";

@@ -22,9 +22,9 @@ export interface PlanStanding {
   readonly status: PlanArtifact["status"];
   /** It was made for the Goal's current version. */
   readonly current: boolean;
-  /** Every step is done. */
+  /** Every card is done. */
   readonly done: boolean;
-  /** Every step is done with evidence. */
+  /** Every card is done with evidence. */
   readonly proven: boolean;
   readonly verification: VerificationStatus;
   /** Its verification has evidence. */
@@ -39,10 +39,10 @@ export interface Standing {
   readonly plan: PlanStanding | null;
 }
 
-/** Whether every step is done, and done with evidence. */
-export const stepsOf = (steps: PlanArtifact["steps"]) => ({
-  done: steps.every((step) => step.status === "done"),
-  proven: steps.every((step) => step.status === "done" && step.evidence.length > 0),
+/** Whether every card is done, and done with evidence. */
+export const progressOfCards = (cards: PlanArtifact["cards"]) => ({
+  done: cards.every((card) => card.status === "done"),
+  proven: cards.every((card) => card.status === "done" && card.evidence.length > 0),
 });
 
 export const standingOf = (state: WorkflowState): Standing => ({
@@ -63,7 +63,7 @@ export const standingOf = (state: WorkflowState): Standing => ({
       : {
           status: state.plan.status,
           current: state.goal?.version === state.plan.goalVersion,
-          ...stepsOf(state.plan.steps),
+          ...progressOfCards(state.plan.cards),
           verification: state.plan.verification.status,
           evidence: state.plan.verification.evidence.length > 0,
           recoveryPhase: state.plan.verification.recoveryPhase,
@@ -81,7 +81,7 @@ export type GoalState = Data.TaggedEnum<{
   Planning: { readonly standing: Standing };
   /** An active Goal whose executing Plan was made for it. */
   Running: { readonly standing: Standing };
-  /** An executing Plan made for an earlier version of the Goal. A kanban board reclassifies its cards. */
+  /** An executing Plan made for an earlier version of the Goal. A Goal board reclassifies its cards. */
   GoalChanged: { readonly standing: Standing };
   Paused: { readonly standing: Standing };
   /** Verification found an external block, or the user stopped the Plan before reopening the Goal. */
@@ -193,20 +193,20 @@ export const goalStateOf = (standing: Standing): GoalState =>
 
 /**
  * Running stays only while an executing, stopped or finished Plan for the current Goal is there.
- * On an active kanban board (`kanban`) it also stays while the board sorts its cards again for a
+ * On an active Goal board (`boardRunning`) it also stays while the board sorts its cards again for a
  * changed Goal, its Plan still made for the earlier version.
  */
 export const reconciledPhase = ({
   phase,
   goal,
   plan,
-  kanban,
-}: Standing & { readonly kanban: boolean }): WorkflowPhase => {
+  boardRunning,
+}: Standing & { readonly boardRunning: boolean }): WorkflowPhase => {
   if (phase !== "running") return phase;
   if (
     goal !== null &&
     plan !== null &&
-    (plan.current || kanban) &&
+    (plan.current || boardRunning) &&
     (plan.status === "executing" || plan.status === "completed" || plan.status === "blocked")
   ) {
     return phase;
@@ -223,9 +223,9 @@ export type GoalEvent = Data.TaggedEnum<{
   GoalPaused: {};
   GoalResumed: {};
   GoalStopped: {};
-  /** A new version of the Goal; `kanban` when an active board runs it. */
-  GoalEdited: { readonly status: "draft" | "active"; readonly kanban: boolean };
-  /** A new version of the Plan, its steps not started. */
+  /** A new version of the Goal; `boardRunning` when an active board runs it. */
+  GoalEdited: { readonly status: "draft" | "active"; readonly boardRunning: boolean };
+  /** A new version of the Plan, its cards not started. */
   PlanEdited: {
     readonly status: "draft" | "ready";
     readonly done: boolean;
@@ -234,11 +234,11 @@ export type GoalEvent = Data.TaggedEnum<{
   PlanClosed: {};
   NewGoalRequested: {};
   NewGoalStarted: { readonly status: "draft" | "active" };
-  /** A board change; `closes` when it ends the Plan. The step fields describe the changed steps. */
+  /** A board change; `closes` when it ends the Plan. The card fields describe the changed cards. */
   BoardEdited: { readonly closes: boolean; readonly done: boolean; readonly proven: boolean };
   /** The verifier judged every expected result of the Goal met and the owner delivered its work. */
   ExpectedResultsMet: {};
-  /** A kanban board sorted its cards for the Goal's current version; its Plan now follows it. */
+  /** A Goal board sorted its cards for the Goal's current version; its Plan now follows it. */
   CardsReclassified: {};
 }>;
 export const GoalEvent = Data.taggedEnum<GoalEvent>();
@@ -261,7 +261,7 @@ export interface GoalRefusals {
     | "goal_terminal"
     | "goal_not_active"
     | "plan_not_executing"
-    | "steps_incomplete";
+    | "cards_incomplete";
   readonly CardsReclassified:
     | "goal_missing"
     | "goal_terminal"
@@ -322,8 +322,8 @@ const phaseAfterLeavingRun = (phase: WorkflowPhase): WorkflowPhase => {
   return phase;
 };
 
-const phaseAfterGoalEdit = (phase: WorkflowPhase, kanban: boolean): WorkflowPhase => {
-  if ((phase === "running" && !kanban) || phase === "completed") return "planning";
+const phaseAfterGoalEdit = (phase: WorkflowPhase, boardRunning: boolean): WorkflowPhase => {
+  if ((phase === "running" && !boardRunning) || phase === "completed") return "planning";
   return phase;
 };
 
@@ -352,12 +352,12 @@ const stop = withGoal((standing, goal) =>
   }),
 );
 
-/** A new Goal version; a kanban board keeps executing and reclassifies its cards. */
+/** A new Goal version; a Goal board keeps executing and reclassifies its cards. */
 const editGoal =
-  ({ status, kanban }: Event<"GoalEdited">) =>
+  ({ status, boardRunning }: Event<"GoalEdited">) =>
   ({ standing }: { readonly standing: Standing }) =>
     moved({
-      phase: phaseAfterGoalEdit(standing.phase, kanban),
+      phase: phaseAfterGoalEdit(standing.phase, boardRunning),
       goal: { status, passed: false, proven: false },
       plan: Option.fromNullishOr(standing.plan).pipe(
         Option.map((plan) => ({ ...plan, current: false })),
@@ -453,7 +453,7 @@ const meet = ({ standing }: { readonly standing: Standing }) =>
   standing.plan === null
     ? refused("plan_not_executing")
     : !standing.plan.done
-      ? refused("steps_incomplete")
+      ? refused("cards_incomplete")
       : moved({
           phase: "completed",
           goal: { status: "completed", passed: true, proven: true },

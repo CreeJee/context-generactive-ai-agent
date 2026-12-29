@@ -1,6 +1,6 @@
 import { SqlError } from "effect/sql";
 import { describe, expect, it } from "vite-plus/test";
-import { CardWorktreeFailed, CardWorktreeFailedReason } from "../kanban/worktree.ts";
+import { CardWorktreeFailed, CardWorktreeFailedReason } from "../goal-board/worktree.ts";
 import { IndexingError } from "../memory/embedding/indexer.ts";
 import { VectorIndexError } from "../memory/embedding/vector-index.ts";
 import { causeTagsOf, errorCodesOf, failureNameOf, withErrorCodes } from "./failure-tag.ts";

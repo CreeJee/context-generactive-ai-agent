@@ -2,7 +2,7 @@ import { Effect, FileSystem, Path, Schedule, Schema } from "effect";
 import { expect, vi } from "vite-plus/test";
 import { Attachments } from "../../src/attachments/attachments.ts";
 import { attachmentIdOf } from "../../src/attachments/urls.ts";
-import { CardVerifier } from "../../src/kanban/card-agent.ts";
+import { CardVerifier } from "../../src/goal-board/card-agent.ts";
 import { defaultMcpClientName, type EditorMcpServer, noMcpHints } from "../../src/mcp/contracts.ts";
 import {
   type McpRunTools,

@@ -105,7 +105,7 @@ describe("wikiBaseEntriesMigration", () => {
       expect(view.vocabularyEntries).toEqual([{ value: vocabularyEntry, fromOverlay: false }]);
 
       const takenEnglishName = yield* Effect.flip(
-        wiki.overlay.putVocabularyEntry("project", "goal", {
+        wiki.overlay.saveVocabularyEntry("project", "goal", {
           ...vocabularyEntry,
           koreanName: "구매",
         }),

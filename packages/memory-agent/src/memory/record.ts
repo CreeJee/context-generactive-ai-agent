@@ -35,7 +35,7 @@ export interface RunBinding {
    * admits its statement after the run is prepared, so it is read when a node needs it.
    */
   readonly replyTo: Effect.Effect<Option.Option<string>>;
-  /** Set when a kanban board child (card agent, verifier, or conflict resolver) writes the run. */
+  /** Set when a Goal board child (card agent, verifier, or conflict resolver) writes the run. */
   readonly boardRun?: boolean;
   /**
    * Where the permission review of a call is kept, when not with the run's session under its call

@@ -172,7 +172,7 @@ export const ReportBundle = Schema.Struct({
     /** The provider and model kind in use; never credentials or endpoints. */
     provider: Schema.NullOr(Schema.String),
     model: Schema.NullOr(Schema.String),
-    kanbanConcurrency: Schema.NullOr(Schema.Int),
+    cardConcurrency: Schema.NullOr(Schema.Int),
   }),
   session: Schema.Struct({
     ref: Schema.String,

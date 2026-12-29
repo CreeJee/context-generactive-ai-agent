@@ -20,7 +20,7 @@ const goal = {
 
 const plan = {
   summary: "Record Plan versions",
-  steps: [
+  cards: [
     {
       id: "record",
       title: "Record the Plan version",
@@ -44,24 +44,24 @@ testAgent()("PlanNodes", (it) => {
       const nodes = yield* Nodes;
       const planNodes = yield* PlanNodes;
       const workflows = yield* Workflows;
-      yield* workflows.updateGoal(id, goal);
+      yield* workflows.writeGoal(id, goal);
       const runId = `${id}:run`;
       yield* sqlRun(
         "INSERT INTO chat_runs (run_id, thread_id, status, started_at) VALUES (?, ?, 'running', 1)",
         runId,
         id,
       );
-      // The model's update_plan call, as the recorder writes it before the tool runs.
+      // The model's write_plan call, as the recorder writes it before the tool runs.
       const call = yield* nodes.append({
         projectId: env.project.id,
         sessionId: id,
         runId,
         kind: "tool_call",
         text: plan.summary,
-        detail: { toolName: "update_plan", toolCallId: "call-update_plan" },
+        detail: { toolName: "write_plan", toolCallId: "call-write_plan" },
       });
       const tools = (yield* WorkflowTools).toolsFor(id, "planning", runId);
-      yield* callTool(tools, "update_plan", plan);
+      yield* callTool(tools, "write_plan", plan);
 
       const first = yield* planNodes.forVersion(id, 1);
       const node = Option.getOrThrow(first);
@@ -86,7 +86,7 @@ testAgent()("PlanNodes", (it) => {
       );
 
       // A version saved from the board has no call to cite.
-      yield* workflows.updatePlan(id, { ...plan, summary: "Record Plan versions again" });
+      yield* workflows.writePlan(id, { ...plan, summary: "Record Plan versions again" });
       const second = Option.getOrThrow(yield* planNodes.forVersion(id, 2));
       expect(second.detail).toMatchObject({ planVersion: 2 });
       expect(second.id).not.toBe(node.id);

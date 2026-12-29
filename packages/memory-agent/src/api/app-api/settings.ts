@@ -4,7 +4,7 @@ import {
   CrossProviderMediaConsentMode,
   CrossProviderMediaConsentSettings,
   EmbeddingChoice,
-  KanbanConcurrency,
+  CardConcurrency,
   ContextEngineId,
   SummaryStartPercent,
 } from "../../config/contracts.ts";
@@ -60,30 +60,30 @@ const RoleModels = Schema.Struct({
 type RoleModels = typeof RoleModels.Type;
 
 /**
- * Kanban cards run at once across every Goal: the user's value, if any, and the one in use; the
+ * Cards run at once across every Goal: the user's value, if any, and the one in use; the
  * projects in the order the scheduler serves them; and the model each role of a Goal runs on.
  */
-export const KanbanSettings = Schema.Struct({
-  configured: Schema.NullOr(KanbanConcurrency),
+export const BoardSettings = Schema.Struct({
+  configured: Schema.NullOr(CardConcurrency),
   effective: Schema.Int,
   projectOrder: Schema.Array(Schema.String),
   roleModels: RoleModels,
 });
-export type KanbanSettings = typeof KanbanSettings.Type;
+export type BoardSettings = typeof BoardSettings.Type;
 
 /** A user-wide role's own model; null runs the skill router off, the interpreter on the selected model. */
 export const SkillRouterSettings = Schema.Struct({ model: Schema.NullOr(ModelSelection) });
 export type SkillRouterSettings = typeof SkillRouterSettings.Type;
 
 /** A user value, or null to go back to the machine default; or a project's place in the tree. */
-export const KanbanSettingsCommand = JsonTaggedUnion({
-  SetConcurrency: { concurrency: Schema.NullOr(KanbanConcurrency) },
+export const BoardSettingsCommand = JsonTaggedUnion({
+  SetConcurrency: { concurrency: Schema.NullOr(CardConcurrency) },
   /** The project goes in front of `before`, or last. */
   MoveProject: { projectId: Schema.String, before: Schema.NullOr(Schema.String) },
   /** The role runs on this model from its next run; null goes back to the selected model. */
   SetRoleModel: { role: AgentRole, selection: Schema.NullOr(ModelSelection) },
 });
-export type KanbanSettingsCommand = typeof KanbanSettingsCommand.Type;
+export type BoardSettingsCommand = typeof BoardSettingsCommand.Type;
 
 /**
  * - `register` { key }: stores the key in the OS keychain; does not turn Kagi on.
@@ -150,14 +150,14 @@ export type ScanCommand = typeof ScanCommand.Type;
 /** Reading or writing the settings file failed. */
 const SettingsFailed = appRefusal(500, ["settings_failed"]);
 
-const KanbanRefusals = [
-  appRefusal(400, ["invalid_kanban_settings", "role_model_unavailable"]),
+const BoardSettingsRefusals = [
+  appRefusal(400, ["invalid_board_settings", "role_model_unavailable"]),
   appRefusal(404, ["project_not_found"]),
   appRefusal(500, [
     "settings_failed",
     "storage_failed",
     "schedule_storage_failed",
-    "kanban_storage_failed",
+    "board_storage_failed",
   ]),
 ] as const;
 
@@ -205,19 +205,19 @@ export class SettingsGroup extends HttpApiGroup.make("settings")
       success: RecallSettings,
       error: SettingsFailed,
     }),
-    /** How many kanban cards run at once, and the order of projects in the priority tree. */
-    HttpApiEndpoint.get("kanban", "/api/settings/kanban", {
-      success: KanbanSettings,
-      error: KanbanRefusals,
+    /** How many cards run at once, and the order of projects in the priority tree. */
+    HttpApiEndpoint.get("boardSettings", "/api/settings/goal-board", {
+      success: BoardSettings,
+      error: BoardSettingsRefusals,
     }),
     /**
      * The card queue applies a new concurrency at once; running cards are not stopped. Moving a
      * project makes every board look again.
      */
-    HttpApiEndpoint.post("setKanban", "/api/settings/kanban", {
-      payload: KanbanSettingsCommand,
-      success: KanbanSettings,
-      error: KanbanRefusals,
+    HttpApiEndpoint.post("setBoardSettings", "/api/settings/goal-board", {
+      payload: BoardSettingsCommand,
+      success: BoardSettings,
+      error: BoardSettingsRefusals,
     }),
     /** The model that chooses find_skill's results, if the user chose one. */
     HttpApiEndpoint.get("skillRouter", "/api/settings/skill-router", {

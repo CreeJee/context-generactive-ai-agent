@@ -17,7 +17,7 @@ export type BundleSection = (typeof bundleSections)[number];
 const sectionNames = {
   integrations: msg`MCP 서버`,
   loops: msg`백그라운드 루프`,
-  boards: msg`칸반 보드`,
+  boards: msg`Goal 보드`,
   defects: msg`최근 결함`,
   timeline: msg`세션 타임라인`,
   unlinked: msg`run 없는 항목`,

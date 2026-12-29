@@ -4,8 +4,8 @@ import {
   type ExpectedResult,
   ExpectedResultId,
   ExpectedResultStatus,
-  type PlanStep,
-  StepWork,
+  type Card,
+  CardWork,
 } from "./contracts.ts";
 
 export { ExpectedResultStatus } from "./contracts.ts";
@@ -22,7 +22,7 @@ export const ExpectedResultVerdict = Schema.Struct({
   met: Schema.Boolean,
   summary: Schema.String,
   evidence: Schema.Array(Schema.String),
-  cards: Schema.Array(StepWork),
+  cards: Schema.Array(CardWork),
   /** The Goal branch commit that was checked; null when no branch was checked out. */
   goalHead: Schema.NullOr(Schema.String),
   runId: Schema.NullOr(Schema.String),
@@ -46,9 +46,9 @@ export const ExpectedResultStanding = Schema.Struct({
 });
 export type ExpectedResultStanding = typeof ExpectedResultStanding.Type;
 
-const byId = Order.mapInput(Order.String, (card: StepWork) => card.id);
-const sameWork = Schema.toEquivalence(Schema.Array(StepWork));
-const workOf = (cards: readonly StepWork[]) =>
+const byId = Order.mapInput(Order.String, (card: CardWork) => card.id);
+const sameWork = Schema.toEquivalence(Schema.Array(CardWork));
+const workOf = (cards: readonly CardWork[]) =>
   Arr.sort(
     cards.map(({ id, title, description, dependsOn, acceptanceCriteria, ruleRefs }) => ({
       id,
@@ -62,55 +62,55 @@ const workOf = (cards: readonly StepWork[]) =>
   );
 
 /**
- * Which work an expected result's verdict judges: the steps that name it, or the whole finished
+ * Which work an expected result's verdict judges: the cards that name it, or the whole finished
  * Plan.
  */
 export type ExpectedResultServed = "named" | "whole_plan";
 
 /**
- * The steps that serve an expected result: every step that names it. An expected result no step
- * names is served by the whole Plan once every step is done, and is judged on all of its work:
- * Plans saved before steps named their expected results name none, and a planner may miss one the
+ * The cards that serve an expected result: every card that names it. An expected result no card
+ * names is served by the whole Plan once every card is done, and is judged on all of its work:
+ * Plans saved before cards named their expected results name none, and a planner may miss one the
  * other cards reached.
  */
-export const servingSteps = (input: {
-  readonly steps: readonly PlanStep[];
+export const servingCards = (input: {
+  readonly cards: readonly Card[];
   readonly expectedResultId: string;
-}): { readonly served: ExpectedResultServed; readonly steps: readonly PlanStep[] } => {
-  const naming = input.steps.filter((step) =>
-    step.expectedResults.includes(input.expectedResultId),
+}): { readonly served: ExpectedResultServed; readonly cards: readonly Card[] } => {
+  const naming = input.cards.filter((card) =>
+    card.expectedResults.includes(input.expectedResultId),
   );
   const wholePlan =
     naming.length === 0 &&
-    input.steps.length > 0 &&
-    input.steps.every((step) => step.status === "done");
+    input.cards.length > 0 &&
+    input.cards.every((card) => card.status === "done");
   return wholePlan
-    ? { served: "whole_plan", steps: input.steps }
-    : { served: "named", steps: naming };
+    ? { served: "whole_plan", cards: input.cards }
+    : { served: "named", cards: naming };
 };
 
 /** The cards an expected result's verdict judges, by id. */
-export const servingCards = (input: {
-  readonly steps: readonly PlanStep[];
+export const servingCardWork = (input: {
+  readonly cards: readonly Card[];
   readonly expectedResultId: string;
-}) => workOf(servingSteps(input).steps);
+}) => workOf(servingCards(input).cards);
 
 /**
- * Each expected result of the Goal with its status, from the Plan's steps and each expected
+ * Each expected result of the Goal with its status, from the Plan's cards and each expected
  * result's latest verdict.
  */
 export const expectedResultStandings = ({
   expectedResults,
-  steps,
+  cards,
   latest,
 }: {
   readonly expectedResults: readonly ExpectedResult[];
-  readonly steps: readonly PlanStep[];
+  readonly cards: readonly Card[];
   readonly latest: readonly ExpectedResultVerdict[];
 }): ReadonlyArray<ExpectedResultStanding> =>
   expectedResults.map(({ id, text }) => {
-    const serving = servingSteps({ steps, expectedResultId: id }).steps;
-    const pending = serving.filter((step) => step.status !== "done").map((step) => step.id);
+    const serving = servingCards({ cards, expectedResultId: id }).cards;
+    const pending = serving.filter((card) => card.status !== "done").map((card) => card.id);
     const verdict = latest.find((candidate) => candidate.expectedResultId === id);
     const holds =
       verdict !== undefined &&
@@ -135,7 +135,7 @@ const StoredVerdict = Schema.Struct({
   met: Schema.BooleanFromBit,
   summary: Schema.String,
   evidence: Schema.fromJsonString(Schema.Array(Schema.String)),
-  cards: Schema.fromJsonString(Schema.Array(StepWork)),
+  cards: Schema.fromJsonString(Schema.Array(CardWork)),
   goalHead: Schema.NullOr(Schema.String),
   runId: Schema.NullOr(Schema.String),
   at: Schema.String,

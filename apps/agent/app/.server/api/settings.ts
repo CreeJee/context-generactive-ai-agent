@@ -11,7 +11,7 @@ import {
   Importer,
   Interpreter,
   Kagi,
-  KanbanSettings,
+  BoardSettings,
   ProjectImprovement,
   ProjectScheduler,
   Projects,
@@ -39,7 +39,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
     const summaries = yield* StatementSummaries;
     const contextEngines = yield* ContextEngines;
     const config = yield* GlobalConfig;
-    const kanban = yield* KanbanSettings;
+    const cardConcurrency = yield* BoardSettings;
     const active = yield* ActiveProvider;
     const goalOrder = yield* GoalOrder;
     const projects = yield* Projects;
@@ -59,8 +59,8 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
       Effect.map(interpreter.failedCount, (failed) => ({ failed })),
     );
 
-    const kanbanSettings = Effect.gen(function* () {
-      const concurrency = yield* kanban.concurrency;
+    const boardSettings = Effect.gen(function* () {
+      const concurrency = yield* cardConcurrency.concurrency;
       const projectOrder = yield* goalOrder.projects;
       const roleModels = yield* Effect.all(
         {
@@ -108,17 +108,19 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
         config
           .update(payload)
           .pipe(Effect.map(recallView), Effect.catchTag("GlobalConfigFailed", settingsFailed)),
-      kanban: () =>
-        kanbanSettings.pipe(
+      boardSettings: () =>
+        boardSettings.pipe(
           Effect.catchTags({
             GlobalConfigFailed: settingsFailed,
             GoalScheduleStorageFailed: scheduleStorageFailed,
           }),
         ),
-      setKanban: ({ payload }) =>
+      setBoardSettings: ({ payload }) =>
         Match.valueTags(payload, {
           SetConcurrency: ({ concurrency }) =>
-            concurrency === null ? kanban.resetConcurrency : kanban.setConcurrency(concurrency),
+            concurrency === null
+              ? cardConcurrency.resetConcurrency
+              : cardConcurrency.setConcurrency(concurrency),
           MoveProject: ({ projectId, before }) =>
             Effect.gen(function* () {
               yield* projects.get(projectId);
@@ -127,12 +129,12 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
             }),
           SetRoleModel: ({ role, selection }) => active.chooseFor(role, selection),
         }).pipe(
-          // Other windows' kanban settings show both values, so they read them again.
-          Effect.andThen(events.publishGlobal("kanban")),
-          Effect.andThen(kanbanSettings),
+          // Other windows' board settings show both values, so they read them again.
+          Effect.andThen(events.publishGlobal("boardSettings")),
+          Effect.andThen(boardSettings),
           Effect.catchTags({
             GlobalConfigFailed: settingsFailed,
-            KanbanSettingsRefused: () => Effect.fail({ error: "invalid_kanban_settings" } as const),
+            BoardSettingsRefused: () => Effect.fail({ error: "invalid_board_settings" } as const),
             // A model the provider does not list, or a provider that cannot list its models now.
             ModelUnavailable: () => Effect.fail({ error: "role_model_unavailable" } as const),
             ProviderUnavailable: () => Effect.fail({ error: "role_model_unavailable" } as const),
@@ -140,7 +142,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
               Effect.fail({ error: "role_model_unavailable" } as const),
             ProjectNotFound: () => Effect.fail({ error: "project_not_found" } as const),
             GoalScheduleStorageFailed: scheduleStorageFailed,
-            KanbanStorageFailed: () => Effect.fail({ error: "kanban_storage_failed" } as const),
+            BoardStorageFailed: () => Effect.fail({ error: "board_storage_failed" } as const),
             SqlError: storageFailed,
             SchemaError: storageFailed,
           }),

@@ -55,10 +55,10 @@ testAgent()("project commands", (it) => {
           command: `vp run task-${from + index}`,
           purpose: `task ${from + index}`,
         }));
-      yield* callTool(tool, "save_project_commands", { commands: numbered(maxProjectCommands) });
+      yield* callTool(tool, "edit_project_commands", { commands: numbered(maxProjectCommands) });
       expect(
         yield* failureCode(
-          callTool(tool, "save_project_commands", {
+          callTool(tool, "edit_project_commands", {
             commands: numbered(1, maxProjectCommands),
           }),
         ),
@@ -66,7 +66,7 @@ testAgent()("project commands", (it) => {
       expect(yield* commands.list(project.id)).toHaveLength(maxProjectCommands);
       // Taking one off in the same call makes room.
       expect(
-        yield* callTool(tool, "save_project_commands", {
+        yield* callTool(tool, "edit_project_commands", {
           commands: numbered(1, maxProjectCommands),
           remove: ["vp run task-0"],
         }),
@@ -80,7 +80,7 @@ testAgent()("project commands", (it) => {
       const tool = [(yield* ProjectCommands).toolFor(project.id)];
       expect(
         yield* Effect.exit(
-          callTool(tool, "save_project_commands", {
+          callTool(tool, "edit_project_commands", {
             commands: [{ command: "vp check\nrm -rf build", purpose: "checks" }],
           }),
         ),

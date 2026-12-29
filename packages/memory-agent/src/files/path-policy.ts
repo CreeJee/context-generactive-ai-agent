@@ -22,7 +22,7 @@ const { isAbsolute, join, relative, resolve } = path;
  *
  * - A relative path is read below the run's root.
  * - An absolute path below the run's root is read as the root-relative path it spells.
- * - In a kanban card, the run's root is a worktree copy of the user's project folder. An absolute
+ * - In a card, the run's root is a worktree copy of the user's project folder. An absolute
  *   path below that folder is read at the same place below the card's worktree, and the tool result
  *   says so (`pathMapped`). A file the copy does not have but the user's folder does (one git does
  *   not track, like `.env` or `node_modules`) is read in the user's folder; writes always go to the
@@ -35,7 +35,7 @@ const { isAbsolute, join, relative, resolve } = path;
  * every project rule (no `..`, links, `.git` or credentials).
  */
 
-/** The run a path is read for: its root, and a kanban card's scope. */
+/** The run a path is read for: its root, and a card's scope. */
 export type ToolRoots = WithToolScope<{ readonly root: string }>;
 
 export type PathPlace = Data.TaggedEnum<{

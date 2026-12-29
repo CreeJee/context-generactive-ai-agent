@@ -2,13 +2,13 @@ import * as Num from "effect/Number";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber, Ref } from "effect";
 import { TestClock } from "effect/testing";
-import { KanbanStorageFailed, KanbanStorageReason } from "../kanban/card-attempts.ts";
+import { BoardStorageFailed, BoardStorageReason } from "../goal-board/card-attempts.ts";
 import { DefectReporter } from "./defect-reporter.ts";
 import { LoopHealth, LoopStep, superviseLoopStep } from "./loop-health.ts";
 
-const storageFailed = KanbanStorageFailed.make({
+const storageFailed = BoardStorageFailed.make({
   operation: "card",
-  reason: KanbanStorageReason.cases.Missing.make({}),
+  reason: BoardStorageReason.cases.Missing.make({}),
 });
 
 const supervised = Effect.gen(function* () {
@@ -35,7 +35,7 @@ describe("superviseLoopStep", () => {
       expect(yield* Ref.get(runs)).toBe(6);
       const result = yield* Fiber.join(fiber);
       expect(yield* Ref.get(runs)).toBe(6);
-      const exhausted = LoopHealth.cases.Exhausted.make({ error: "KanbanStorageFailed" });
+      const exhausted = LoopHealth.cases.Exhausted.make({ error: "BoardStorageFailed" });
       expect(result).toEqual(LoopStep.Stopped({ health: exhausted }));
       expect(yield* Ref.get(seen)).toEqual([
         ...[1, 2, 3, 4, 5].map((attempt) => LoopHealth.cases.Retrying.make({ attempt, of: 5 })),

@@ -2,9 +2,9 @@ import { Effect, Option, Schedule, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { Sessions } from "memory-agent";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
 import { RunStore } from "../../src/loop/store.ts";
-import { goalInput } from "../../src/testing/kanban.ts";
+import { goalInput } from "../../src/testing/goal-board.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { send } from "../agents/agent-env.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -12,7 +12,7 @@ import { sqlAll, sqlGet } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 /**
- * A new conversation whose Goal runs as a kanban board. The board's loop is not started, so a call
+ * A new conversation whose Goal runs as a Goal board. The board's loop is not started, so a call
  * a test stores for it stays as the test stored it.
  */
 const boardSession = Effect.gen(function* () {
@@ -21,7 +21,7 @@ const boardSession = Effect.gen(function* () {
   yield* selectTestModel();
   const workflows = yield* Workflows;
   yield* workflows.move(session.id, "goal");
-  yield* workflows.updateGoal(session.id, goalInput);
+  yield* workflows.writeGoal(session.id, goalInput);
   const goalInstanceId = Option.getOrThrow(
     Option.fromNullishOr(yield* workflows.goalInstanceId(session.id)),
   );
@@ -97,7 +97,7 @@ testAgent({ testProvider: {} })("the board's call in chat", (it) => {
       );
       expect(boardMessages).toHaveLength(1);
       const { message: told, index } = boardMessages[0];
-      expect(messageText(told)).toContain("automatic kanban board follow-up");
+      expect(messageText(told)).toContain("automatic Goal board follow-up");
       expect(messageText(told)).toContain("An expected result of the Goal is unplanned or not_met");
       expect(told.toldNotifications).toEqual([callId]);
       // The run the user started carries no call.
@@ -130,7 +130,7 @@ testAgent({ testProvider: {} })("the board's call in chat", (it) => {
       yield* send(session.id, "계속해 줘");
       expect(
         yield* sqlGet(
-          "SELECT planner_rounds, planner_situation FROM kanban_goals WHERE goal_instance_id = ?",
+          "SELECT planner_rounds, planner_situation FROM goal_boards WHERE goal_instance_id = ?",
           goalInstanceId,
         ),
       ).toEqual({ planner_rounds: 0, planner_situation: null });
