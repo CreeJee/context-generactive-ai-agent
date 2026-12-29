@@ -92,7 +92,7 @@ layer(NodeServices.layer)("declarations", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reads a file that moved and changed, not one that only moved", () =>
+  it.effect("reads a file that moved and changed or was a test, not one that only moved", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -103,17 +103,20 @@ layer(NodeServices.layer)("declarations", (it) => {
       yield* git(root, "switch", "-q", "main");
       yield* fs.writeFileString(path.join(root, "a.ts"), `${body}export const a = 1;\n`);
       yield* fs.writeFileString(path.join(root, "b.ts"), `${body}export const b = 1;\n`);
+      yield* fs.writeFileString(path.join(root, "c.test.ts"), `${body}export const c = 1;\n`);
       yield* git(root, "add", "-A");
       yield* commit("files to move");
       yield* git(root, "switch", "-q", "-C", "goal");
       yield* git(root, "mv", "a.ts", "moved-a.ts");
       yield* git(root, "mv", "b.ts", "moved-b.ts");
+      yield* git(root, "mv", "c.test.ts", "c.ts");
       yield* fs.writeFileString(
         path.join(root, "moved-b.ts"),
         `${body}export const b = 1;\nexport const added = 1;\n`,
       );
       yield* commit("move");
       expect(yield* extractDeclarations(root, "main")).toMatchObject([
+        { path: "c.ts", exports: ["c"], addedExports: ["c"] },
         { path: "moved-b.ts", exports: ["b", "added"], addedExports: ["added"] },
       ]);
     }).pipe(Effect.scoped),

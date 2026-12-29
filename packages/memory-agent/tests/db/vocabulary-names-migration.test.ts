@@ -127,6 +127,11 @@ const seed = `
   INSERT INTO work_tasks (id, project_id, parent_run_id, parent_tool_call_id, agent_id, agent_name,
     status, title, request, created_at, updated_at)
   VALUES ('task', 'p', 'kanban:g', '', 'board-taken', 'outcome-O2-verify', 'completed', '', '', 0, 0);
+  INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at)
+  VALUES ('s', 'cut', 'r', 'save_project_terms', '{}', 0);
+  INSERT INTO permission_reviews (session_id, tool_call_id, tool_name, input, decision, decided_by,
+    reason, created_at)
+  VALUES ('s', 'cut', 'save_project_terms', '{}', 'approved', 'user', '', 'old');
   INSERT INTO chat_threads (thread_id, updated_at) VALUES ('s', 0);
   INSERT INTO chat_thread_messages VALUES
     ('s', 0, '${json(callTo("save_project_terms"))}'),
@@ -263,6 +268,11 @@ describe("what 0.11.4 stored", () => {
           expect(yield* sqlAll("SELECT agent_name FROM work_tasks")).toEqual([
             { agent_name: "expected-result-O2-verify-board-taken" },
           ]);
+          expect(
+            yield* sqlAll(
+              "SELECT name FROM run_tool_calls UNION ALL SELECT tool_name FROM permission_reviews",
+            ),
+          ).toEqual([{ name: "save_vocabulary" }, { name: "save_vocabulary" }]);
 
           const message = {
             ...sent(

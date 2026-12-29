@@ -235,16 +235,15 @@ const git = (projectRoot: string, args: ReadonlyArray<string>) =>
 
 /**
  * The names a file exports as another module named them: `export { a } from`, or `a` imported and
- * exported. An `x as y` gives a new name.
+ * exported, whatever the file itself calls it in between. An `x as y` gives a new name.
  */
 const passedOnNames = (program: Program) => {
-  const imported = HashSet.fromIterable(
+  const importedAs = HashMap.fromIterable(
     program.body.flatMap((statement) =>
       statement.type === "ImportDeclaration"
         ? statement.specifiers.flatMap((specifier) =>
-            specifier.type === "ImportSpecifier" &&
-            exportedName(specifier.imported) === specifier.local.name
-              ? [specifier.local.name]
+            specifier.type === "ImportSpecifier"
+              ? [[specifier.local.name, exportedName(specifier.imported)] as const]
               : [],
           )
         : [],
@@ -255,10 +254,12 @@ const passedOnNames = (program: Program) => {
       statement.type === "ExportNamedDeclaration"
         ? statement.specifiers.flatMap(({ local, exported }) => {
             const name = exportedName(exported);
-            return exportedName(local) === name &&
-              (statement.source !== null || HashSet.has(imported, name))
-              ? [name]
-              : [];
+            const localName = exportedName(local);
+            const givenName =
+              statement.source === null
+                ? HashMap.get(importedAs, localName)
+                : Option.some(localName);
+            return Option.contains(givenName, name) ? [name] : [];
           })
         : [],
     ),

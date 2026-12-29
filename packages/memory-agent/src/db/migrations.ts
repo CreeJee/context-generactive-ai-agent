@@ -1735,6 +1735,9 @@ export const vocabularyNamesMigration = `
   CREATE INDEX app_notifications_waiting ON app_notifications(session_id, state, created_at);
   ALTER TABLE kanban_card_attempts RENAME COLUMN outcome_json TO result_json;
   ALTER TABLE run_tool_calls RENAME COLUMN outcome TO end_status;
+  UPDATE run_tool_calls SET name = 'save_vocabulary' WHERE name = 'save_project_terms';
+  UPDATE permission_reviews SET tool_name = 'save_vocabulary'
+  WHERE tool_name = 'save_project_terms';
   ALTER TABLE workflow_new_goal_requests RENAME COLUMN settled_at TO resolved_at;
   ALTER TABLE session_summaries RENAME COLUMN next_turn TO next_statement;
   ALTER TABLE session_summaries RENAME COLUMN next_turn_node_id TO next_statement_node_id;

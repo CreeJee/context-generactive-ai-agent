@@ -5,7 +5,17 @@
  * signatures and JSDoc and cuts function bodies and value initializers. The JS TypeScript compiler
  * API is not used.
  */
-import { Array as Arr, Effect, FileSystem, HashMap, HashSet, Option, Order, Schema } from "effect";
+import {
+  Array as Arr,
+  Effect,
+  FileSystem,
+  HashMap,
+  HashSet,
+  Iterable,
+  Option,
+  Order,
+  Schema,
+} from "effect";
 import type { Comment, Program } from "oxc-parser";
 import { CodeParserUnavailable } from "../code/written-strings.ts";
 import { requireRuntime } from "../runtime/resources.ts";
@@ -34,28 +44,41 @@ const isDeclarationSource = (file: string) => hasCheckedExports(file) && !/\.d\.
 
 /**
  * Added or modified source files of `HEAD` against `refs/heads/<targetBranch>`, tests left out. A
- * file that moved and changed counts as added; one that only moved declares nothing new.
+ * file that moved and changed counts as added, and so does one that was no such source before, as
+ * a test the code takes; a source that only moved declares nothing new.
  */
 export const changedSourceFiles = Effect.fn("Declarations.changedSourceFiles")(function* (
   toolRoot: string,
   targetBranch: string,
 ) {
-  const out = yield* runProcess({
-    command: "git",
-    args: [
-      "-C",
-      toolRoot,
-      "diff",
-      "--relative",
-      "--name-only",
-      "-z",
-      "--find-renames=100%",
-      "--diff-filter=AM",
-      `refs/heads/${targetBranch}...HEAD`,
-    ],
-    maxBuffer: 64 * 1024 * 1024,
-  }).pipe(Effect.mapError(() => ChangedFilesUnreadable.make({ targetBranch })));
-  return nulSeparated(out.stdout).filter(isDeclarationSource);
+  const diff = (args: ReadonlyArray<string>) =>
+    runProcess({
+      command: "git",
+      args: [
+        "-C",
+        toolRoot,
+        "diff",
+        "--relative",
+        "-z",
+        ...args,
+        `refs/heads/${targetBranch}...HEAD`,
+      ],
+      maxBuffer: 64 * 1024 * 1024,
+    }).pipe(
+      Effect.mapBoth({
+        onSuccess: ({ stdout }) => nulSeparated(stdout),
+        onFailure: () => ChangedFilesUnreadable.make({ targetBranch }),
+      }),
+    );
+  const changed = yield* diff(["--name-only", "--no-renames", "--diff-filter=AM"]);
+  // For each moved file a status, its old path and its new one.
+  const moved = yield* diff(["--name-status", "--find-renames=100%", "--diff-filter=R"]);
+  const onlyMoved = HashSet.fromIterable(
+    Iterable.flatMap(Iterable.chunksOf(moved, 3), ([, before, after]) =>
+      before !== undefined && after !== undefined && isDeclarationSource(before) ? [after] : [],
+    ),
+  );
+  return changed.filter((file) => isDeclarationSource(file) && !HashSet.has(onlyMoved, file));
 });
 
 /** Drops the `//# sourceMappingURL=` lines tsc writes into an emitted `.d.ts`. */

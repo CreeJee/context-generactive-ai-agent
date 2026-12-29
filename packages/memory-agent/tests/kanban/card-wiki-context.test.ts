@@ -188,6 +188,11 @@ layer(NodeServices.layer)((it) => {
             'export { purchaseLine as purchaseAlias } from "./lines.ts";',
             "",
           ].join("\n"),
+          "src/used.ts": [
+            'import { purchaseLine as line } from "./lines.ts";',
+            "export { line as purchaseLine, line as purchaseUsed };",
+            "",
+          ].join("\n"),
           "src/cart.test.ts": "export const other = 1;\n",
           "src/cart.ts": "export const { a: purchaseFixture, ...purchaseRest } = { a: 1 };\n",
         },
@@ -202,6 +207,7 @@ layer(NodeServices.layer)((it) => {
         ["src/all.ts", "purchaseAlias"],
         ["src/cart.ts", "purchaseFixture"],
         ["src/cart.ts", "purchaseRest"],
+        ["src/used.ts", "purchaseUsed"],
       ]);
     }),
   );
