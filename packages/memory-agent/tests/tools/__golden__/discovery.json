@@ -46,7 +46,8 @@
             },
             "required": [
               "toolNames"
-            ]
+            ],
+            "additionalProperties": false
           },
           "eager_input_streaming": true
         },
@@ -119,7 +120,8 @@
             },
             "required": [
               "toolNames"
-            ]
+            ],
+            "additionalProperties": false
           }
         },
         {
@@ -206,7 +208,8 @@
             },
             "required": [
               "toolNames"
-            ]
+            ],
+            "additionalProperties": false
           },
           "strict": false
         }

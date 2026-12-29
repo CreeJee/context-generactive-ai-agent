@@ -1,5 +1,5 @@
 import { DateTime, Duration, Effect, HashMap, Option, Schema } from "effect";
-import { AiError } from "effect/ai";
+import { AiError, Tool } from "effect/ai";
 import { expect } from "vite-plus/test";
 import {
   budgetFor,
@@ -399,7 +399,7 @@ testAgent()("compaction over recorded history", (it) => {
         runTool({
           name: "long_tool",
           description: "z".repeat(48_000),
-          parameters: Schema.Struct({}),
+          parameters: Tool.EmptyParams,
           handler: () => Effect.succeed({}),
         }),
       ]);

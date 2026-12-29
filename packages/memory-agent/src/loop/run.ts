@@ -19,6 +19,7 @@ import {
   Queue,
   Ref,
   Schema,
+  SchemaIssue,
   Stream,
   SynchronizedRef,
 } from "effect";
@@ -40,7 +41,7 @@ import { userDenied } from "../permissions/refusals.ts";
 import { DeferredTool, lazyToolsFor, type OfferedTools } from "../tools/discovery.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import { callOutputEvent, latestOutput } from "./call-output.ts";
-import { jsonSchemaIssues, prepareRepaired } from "../tools/input-repair.ts";
+import { prepareRepaired } from "../tools/input-repair.ts";
 import { CallPlan, type RunTool } from "../tools/run-tool.ts";
 import { serverRestartedCode, serverRestartedMessage } from "../agent/run-state.ts";
 import { abortedByShutdown } from "../runtime/run-cancellation.ts";
@@ -388,11 +389,19 @@ const decodePartOptions = Schema.decodeUnknownOption(PartOptions);
 /** At most this many problems of a call's arguments are listed. */
 const listedIssues = 10;
 
-const issueList = (issues: ReadonlyArray<string>) =>
-  [
+const readIssues = SchemaIssue.makeFormatterStandardSchemaV1();
+
+/** Each problem the decoder found, after the field it is in: `edit.entry.fromOverlay: …`. */
+const issueList = (error: Schema.SchemaError) => {
+  const issues = readIssues(error.issue).issues.map(({ path = [], message }) => {
+    const field = path.map((key) => String(Predicate.isObject(key) ? key.key : key)).join(".");
+    return field === "" ? message : `${field}: ${message}`;
+  });
+  return [
     ...issues.slice(0, listedIssues),
     ...(issues.length > listedIssues ? [`and ${issues.length - listedIssues} more`] : []),
   ].join(", ");
+};
 
 /**
  * What the model reads for arguments that do not match their tool's schema. It may have called a
@@ -406,12 +415,7 @@ const invalidInput = (
   deferred: boolean,
 ) =>
   [
-    `Input validation failed for tool ${call.name}: ${issueList(
-      Option.getOrElse(
-        jsonSchemaIssues({ schema: toolParameters(tool.tool), value: call.params }),
-        () => [error.message],
-      ),
-    )}`,
+    `Input validation failed for tool ${call.name}: ${issueList(error)}`,
     `Received arguments: ${sent.text}`,
     ...(deferred ? [`Input schema: ${JSON.stringify(toolParameters(tool.tool))}`] : []),
   ].join("\n");

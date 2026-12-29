@@ -1,6 +1,7 @@
 import * as Num from "effect/Number";
 import { DatabaseSync } from "node:sqlite";
 import { Effect, Layer, MutableRef, Path, Ref, Schema } from "effect";
+import { Tool } from "effect/ai";
 import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import { Attachments } from "../../src/attachments/attachments.ts";
@@ -34,7 +35,7 @@ const readFile = runTool({
 const runTests = runTool({
   name: "run_tests",
   description: "Run the test suite",
-  parameters: Schema.Struct({}),
+  parameters: Tool.EmptyParams,
   handler: () =>
     Effect.fail(ToolFailed.make({ code: "tests_failed", tag: "TestsFailed", detail: "2 tests" })),
 });
@@ -308,7 +309,7 @@ testAgent()("Recorder", (it) => {
           const probe = runTool({
             name: "probe",
             description: "Deterministic recording probe",
-            parameters: Schema.Struct({}),
+            parameters: Tool.EmptyParams,
             handler: () =>
               entry.fail
                 ? Effect.fail(
@@ -382,7 +383,7 @@ testAgent()("Recorder", (it) => {
       const writeFile = runTool({
         name: "write_file",
         description: "Write a project file",
-        parameters: Schema.Struct({}),
+        parameters: Tool.EmptyParams,
         handler: () =>
           Effect.succeed({
             path: "a.svg",

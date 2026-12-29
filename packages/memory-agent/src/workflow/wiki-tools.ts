@@ -1,4 +1,5 @@
 import { Effect, Match, Option, Schema } from "effect";
+import { Tool } from "effect/ai";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { readCodeGraph } from "../resolver/code-graph.ts";
 import { PlanCard } from "../resolver/contracts.ts";
@@ -120,7 +121,7 @@ export const readWiki = {
   name: "read_wiki",
   description:
     "Read the project wiki as this Goal sees it: Base with the Goal's active Overlay applied (fromOverlay marks what the Overlay changed), the Overlay's status (draft, approved or null when it has none) and conflicts with other Goals' Overlays or Base changes made after it opened.",
-  parameters: Schema.Struct({}),
+  parameters: Tool.EmptyParams,
 } as const;
 
 export const editWikiOverlay = {

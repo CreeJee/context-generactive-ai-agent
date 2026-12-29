@@ -17,7 +17,7 @@ import {
   Stream,
 } from "effect";
 import type { SecureRandom } from "effect/crypto";
-import { AiError } from "effect/ai";
+import { AiError, Tool } from "effect/ai";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vite-plus/test";
 
@@ -822,6 +822,61 @@ describe("run loop", () => {
         const [first, second] = yield* invocations;
         expect(first?.toolNames).toContain("delete_file");
         expect(second?.toolNames).toEqual(first?.toolNames);
+      }),
+    ),
+  );
+
+  it.effect("names only the fields a call got wrong, in an input of several shapes too", () =>
+    withRows(
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const { run } = yield* harness(
+          {
+            toolCalls: [
+              {
+                id: "e1",
+                name: "edit_page",
+                arguments:
+                  '{"edit":{"action":"put","entries":[{"name":"Order","fromOverlay":true},{}]}}',
+              },
+              { id: "l1", name: "list_pages", arguments: '{"conversation":"c"}' },
+            ],
+          },
+          { text: "done" },
+        );
+        const lazyTools = [
+          runTool({
+            name: "edit_page",
+            description: "Edit.",
+            parameters: Schema.Struct({
+              edit: Schema.Union([
+                Schema.Struct({
+                  action: Schema.Literal("put"),
+                  entries: Schema.Array(Schema.Struct({ name: Schema.String })),
+                }),
+                Schema.Struct({ action: Schema.Literal("delete"), name: Schema.String }),
+              ]),
+            }),
+            handler: () => Effect.void,
+          }),
+          runTool({
+            name: "list_pages",
+            description: "List.",
+            parameters: Tool.EmptyParams,
+            handler: () => Effect.void,
+          }),
+        ];
+        yield* run("run-1", [user], { lazyTools });
+        expect(
+          (yield* store.thread("thread")).flatMap((message) =>
+            message.role === "tool" ? [message.content] : [],
+          ),
+        ).toEqual([
+          expect.stringContaining(
+            "edit_page: edit.entries.0.fromOverlay: Expected no excess property, edit.entries.1.name: Missing key\\nReceived",
+          ),
+          expect.stringContaining("list_pages: conversation: Expected never\\nReceived"),
+        ]);
       }),
     ),
   );

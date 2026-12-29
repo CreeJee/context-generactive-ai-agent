@@ -49,7 +49,7 @@ const countedTool = Effect.fnUntraced(function* (name: string) {
   const tool = runTool({
     name,
     description: "permission approval hook fixture",
-    parameters: Schema.Struct({}),
+    parameters: Schema.Struct({ action: Schema.optionalKey(Schema.String) }),
     handler: () => Effect.as(Ref.update(runs, Num.increment), "executed"),
   });
   return { tool, runs: Ref.get(runs) };

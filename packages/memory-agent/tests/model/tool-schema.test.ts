@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
+import { Tool } from "effect/ai";
 import { describe } from "vite-plus/test";
 import { WriteOutsideFileInput } from "../../src/tools/definitions.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
@@ -11,7 +12,13 @@ import { matchGolden, toolRequestBodies } from "../support/requests.ts";
  * objects, unions, records, optional fields and non-empty arrays.
  */
 
-const cases = [
+interface ToolCase {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: Schema.Top & { readonly DecodingServices: never };
+}
+
+const cases: ReadonlyArray<ToolCase> = [
   { name: "write_outside_file", description: "Write a file.", parameters: WriteOutsideFileInput },
   {
     name: "save_note",
@@ -36,7 +43,7 @@ const cases = [
       order: Schema.Literals(["name", "time"]),
     }),
   },
-  { name: "list_tasks", description: "List tasks.", parameters: Schema.Struct({}) },
+  { name: "list_tasks", description: "List tasks.", parameters: Tool.EmptyParams },
   // Draft 2020-12 `prefixItems`, not draft-07's array `items`, which Anthropic refuses.
   {
     name: "tag_files",

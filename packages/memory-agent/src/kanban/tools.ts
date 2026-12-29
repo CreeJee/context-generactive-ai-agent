@@ -1,4 +1,5 @@
 import { Context, Effect, HashMap, Iterable, Layer, Match, Option, Schema } from "effect";
+import { Tool } from "effect/ai";
 import type { PlatformError } from "effect/PlatformError";
 import type { SqlError } from "effect/sql";
 import { eachAction } from "../each-action.ts";
@@ -141,7 +142,6 @@ const KanbanEdit = Schema.Union([
   eachAction({ actions: ["retarget", "reverify"], fields: {} }),
 ]);
 const EditBoardInput = Schema.Struct({ edit: KanbanEdit });
-const ReadBoardInput = Schema.Struct({});
 
 /** What a board change can fail with; refusals are answered to the model, the rest fail the call. */
 /** A refused move, with the card's status now and the statuses it may move to from there. */
@@ -175,7 +175,7 @@ const readBoard = {
   name: "read_kanban_board",
   description:
     "Read the kanban board: each card's status and the expected results of the Goal it serves, why the loop stopped it (failures, replan requests, conflicts), users' pending change requests, the cards a changed Goal holds until they are classified (goalChange.cards), the cards you added that wait for approval before they run (awaitingApproval), the status of each expected result of the Goal: unplanned (no card serves it), in_progress (its cards are not done), awaiting_verification (its cards are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch), the card verifications that ended without a verdict and why (unjudgedCards; needsUser when only the user can unblock one), the expected result verifications that ended without a verdict and why (unjudgedExpectedResults; needsUser when only the user can unblock one), the Goal-level verification of the Goal branch when it ended without a verdict (unjudgedGoal), and the Goal's merge (schedule.merge; VerifyFailed there is the Goal-level verification of the Goal branch's head now).",
-  parameters: ReadBoardInput,
+  parameters: Tool.EmptyParams,
 } as const;
 
 const editBoard = {

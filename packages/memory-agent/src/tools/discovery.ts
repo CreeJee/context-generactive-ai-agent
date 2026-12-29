@@ -39,21 +39,11 @@ export const DeferredTool = Context.Reference<boolean>("memory-agent/tools/Defer
   defaultValue: () => false,
 });
 
-const DiscoveryInput = Schema.Struct({ toolNames: Schema.Array(Schema.String) });
-
-/** The parameters, written in JSON Schema rather than built from a schema of ours. */
-const discoveryParameters = {
-  type: "object",
-  properties: {
-    toolNames: {
-      type: "array",
-      items: { type: "string" },
-      description:
-        "List of tool names to discover. Each name must match one of the available tools.",
-    },
-  },
-  required: ["toolNames"],
-};
+const DiscoveryInput = Schema.Struct({
+  toolNames: Schema.Array(Schema.String).annotate({
+    description: "List of tool names to discover. Each name must match one of the available tools.",
+  }),
+});
 
 /** The part of a discovery call's stored result that says what it discovered. */
 const decodeAnswer = Schema.decodeUnknownOption(
@@ -133,7 +123,6 @@ export const lazyToolsFor = Effect.fnUntraced(function* (
     // Sorted, so MCP servers that answer in another order leave the request's prefix as it was.
     description: `You have access to additional tools that can be discovered. Available tools: [${Arr.sort(MutableHashMap.keys(lazyByName), Order.String).join(", ")}]. Call this tool with a list of tool names to discover their full descriptions and argument schemas before using them.`,
     parameters: DiscoveryInput,
-    jsonSchema: discoveryParameters,
     handler: ({ toolNames }) =>
       Ref.modify(discovered, (before) => {
         // Each name asked for is found, or fails with the tools still undiscovered at that point.

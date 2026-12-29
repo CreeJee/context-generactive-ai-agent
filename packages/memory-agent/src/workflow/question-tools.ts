@@ -1,4 +1,5 @@
 import { Effect, Match, Option, Schema } from "effect";
+import { Tool } from "effect/ai";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import type { KanbanBoardActions, MarkReconciledInput } from "../kanban/board-actions.ts";
@@ -71,7 +72,7 @@ export const readGoalQuestions = {
   name: "read_goal_questions",
   description:
     "Read this Goal's domain questions (each with its number, choices, default and answer: choiceId, note and resolution confirmed_default, applied_pre_merge, reconciling or unapplied_post_merge) and the agent assumptions the planner and card agents recorded.",
-  parameters: Schema.Struct({}),
+  parameters: Tool.EmptyParams,
 } as const;
 
 export const editGoalQuestions = {

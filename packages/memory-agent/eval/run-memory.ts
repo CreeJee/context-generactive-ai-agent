@@ -20,7 +20,7 @@ import {
   Schema,
   Stream,
 } from "effect";
-import { LanguageModel, type Response } from "effect/ai";
+import { LanguageModel, type Response, Tool } from "effect/ai";
 import * as Num from "effect/Number";
 import { DatabaseSync } from "node:sqlite";
 import { getHeapStatistics } from "node:v8";
@@ -95,7 +95,7 @@ const earlierMessages = (run: number, count: number): ReadonlyArray<StoredMessag
 const look = runTool({
   name: "look",
   description: "Looks at something.",
-  parameters: Schema.Struct({}),
+  parameters: Tool.EmptyParams,
   handler: () => Effect.succeed({ text: "x".repeat(toolResultCharacters) }),
 });
 
