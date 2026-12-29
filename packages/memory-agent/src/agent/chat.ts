@@ -1600,7 +1600,7 @@ const make = Effect.gen(function* () {
         )
           return refused({ error: "workflow_changed" });
         // A new run of a session with a Goal is a Goal run, admitted once it is ready to start.
-        if (isTruthy(latest?.goal_instance_id) && (!isTruthy(selection) || isTruthy(boundRun)))
+        if (isTruthy(latest?.goal_instance_id) && isTruthy(boundRun))
           return refused({ error: "automatic_goal_admission_unavailable" });
         const newGoalRun = isTruthy(latest?.goal_instance_id)
           ? { goalInstanceId: latest.goal_instance_id }

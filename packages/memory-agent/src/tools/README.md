@@ -10,8 +10,8 @@
 
 ## 승인
 
-- `run_command`에는 OS 샌드박스가 없다. 스크립트는 사용자의 권한으로 돈다. 그래서 `run_command`, `write_outside_file`, `delete_outside_file`, `run_code`는 어떤 권한 모드에서도 승인이나 권한 검토를 거친다. `supervised`에서는 프로젝트 안의 파일을 바꾸는 도구도 묻는다.
-- 묻지 않는 예외는 두 가지다. 읽기만 하는 `run_command` 스크립트와, 검토 대상 도구의 이름을 적지 않은 `run_code` 프로그램이다. 스크립트 판단은 `approved.ts`의 `runsUnasked` 한 곳에서만 한다. 판단기가 POSIX sh만 읽으므로 Windows에서는 언제나 묻는다.
+- `run_command`에는 OS 샌드박스가 없다. 스크립트는 사용자의 권한으로 돈다. 그래서 `run_command`, `write_outside_file`, `delete_outside_file`, `run_code`는 `ask`와 `supervised`에서 사용자에게 묻고 `auto`에서 권한 검토를 거친다. `supervised`에서는 프로젝트 안의 파일을 바꾸는 도구도 묻는다. `full`은 아무것도 묻지 않고 바로 실행한다.
+- `full`이 아니어도 묻지 않는 예외가 두 가지 있다. 읽기만 하는 `run_command` 스크립트와, 검토 대상 도구의 이름을 적지 않은 `run_code` 프로그램이다. 스크립트 판단은 `approved.ts`의 `runsUnasked` 한 곳에서만 한다. 판단기가 POSIX sh만 읽으므로 Windows에서는 스크립트 예외가 없다.
 - `run_code` 안에서 검토 대상 도구를 부르려면 인자의 문자열이 모두 코드에 그대로 적혀 있어야 한다. 프로그램이 만든 문자열은 검토한 사람이나 모델이 본 적이 없으므로 그 호출만 실패한다.
 - 보드가 시작한 Run에서는 스크립트가 카드 폴더 밖의 경로를 적거나 저장소 상태를 바꾸는 `git` 명령을 쓰면 실행하지 않는다. 커밋과 병합은 엔진이 하기 때문이다. 스크립트의 글자만 보는 검사라서 실수를 막을 뿐이고, 일부러 피해 가는 스크립트는 막지 못한다.
 

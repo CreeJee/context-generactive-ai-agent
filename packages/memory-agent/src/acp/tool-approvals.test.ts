@@ -2,6 +2,7 @@ import type { PermissionOption, RequestPermissionResponse } from "@agentclientpr
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
 import { describe, expect } from "vite-plus/test";
+import { ListedRequester } from "./app-api.ts";
 import { createConversationToolApprovals, type AskedCall } from "./tool-approvals.ts";
 
 const toolCall = (toolName: string, toolCallId: string): AskedCall => ({
@@ -72,6 +73,31 @@ describe("ConversationToolApprovals", () => {
           "reject_once",
         ]);
       }),
+  );
+
+  it.effect("an external agent of a 0.11.4 engine is asked each time and never for good", () =>
+    Effect.gen(function* () {
+      const approvals = yield* createConversationToolApprovals;
+      const offeredOptions: Array<ReadonlyArray<PermissionOption>> = [];
+      const allow = (options: ReadonlyArray<PermissionOption>) => {
+        offeredOptions.push(options);
+        return Effect.succeed({
+          outcome: "selected",
+          optionId: offeredOptions.length === 1 ? "always" : "allow",
+        } satisfies RequestPermissionResponse["outcome"]);
+      };
+      yield* approvals.decide(toolCall("write_file", "call-1"), allow);
+      const externalCall: AskedCall = {
+        ...toolCall("write_file", "call-2"),
+        requester: ListedRequester.cases.external_agent.make({ agent: "codex" }),
+      };
+
+      expect(yield* approvals.decide(externalCall, allow)).toBe(true);
+      expect(offeredOptions[1]?.map((option) => option.kind)).toEqual([
+        "allow_once",
+        "reject_once",
+      ]);
+    }),
   );
 
   it.effect("reset clears remembered tools so the next call prompts again", () =>

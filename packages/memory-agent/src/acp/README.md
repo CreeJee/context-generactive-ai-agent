@@ -1,6 +1,6 @@
 # acp
 
-Zed나 Context Agent 앱(t3code 포크) 같은 에디터를 ACP(Agent Client Protocol)로 엔진에 잇는 브리지다. 브리지는 에디터가 띄우는 별도 프로세스이고 저장소가 없다. DB, 벡터 색인, 모델 연결은 앱 프로세스가 갖고, 브리지는 앱의 HTTP API만 부른다(`app-api.ts`). 그래서 에디터에서 시작한 대화는 웹 페이지의 대화와 같다.
+Zed나 Context Agent 앱(t3code 포크) 같은 에디터를 ACP(Agent Client Protocol)로 엔진에 잇는 브리지다. 브리지는 에디터가 띄우는 별도 프로세스이고 저장소가 없다. DB, 벡터 색인, 모델 연결은 앱 프로세스가 갖고, 브리지는 앱의 HTTP API만 부른다(`app-api.ts`). 그래서 에디터가 달라도 같은 대화를 이어서 열 수 있다.
 
 ## 프로세스
 
@@ -33,4 +33,4 @@ ACP에 없는 것은 `_meta["context-agent"]`와 `_context-agent/`로 시작하�
 
 ## 명령
 
-`/goal`, `/board`, `/image` 같은 명령은 모델에 보내지 않고 앱의 동작으로 바꾼다. 앱의 거절은 쉬운 말로 옮겨 답한다. `/image`는 돈이 드는 일이라 먼저 묻고, 대화의 모델과 다른 회사로 prompt가 나가면 한 번 더 묻는다. 보드를 읽고 고치는 규칙은 [goal-board](../goal-board/README.md)에 있다.
+`/goal`, `/board`, `/image` 같은 명령은 모델에 보내지 않고 앱의 동작으로 바꾼다. 앱의 거절은 쉬운 말로 옮겨 답한다. `/image`는 돈이 드는 일이라 먼저 묻는다. 이미지는 OpenAI가 만들므로 Claude 대화에서는 prompt가 다른 회사로 나간다. 이때는 사용자의 동의 설정에 따라 거절하거나, 한 번 더 묻거나, 그대로 보낸다. 보드를 읽고 고치는 규칙은 [goal-board](../goal-board/README.md)에 있다.
