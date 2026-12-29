@@ -75,7 +75,7 @@ testAgent({ testProvider: {} })("the board's call in chat", (it) => {
       yield* attempts.recordPlanner(
         { goalInstanceId, sessionId: session.id },
         { rounds: 0, met: 0, situation: "s-1" },
-        Option.some(["outcomes_open"]),
+        Option.some(["expected_results_open"]),
       );
       const [waiting] = yield* boardCalls(session.id);
       expect(waiting).toMatchObject({ state: "waiting" });
@@ -100,7 +100,7 @@ testAgent({ testProvider: {} })("the board's call in chat", (it) => {
       expect(boardMessages).toHaveLength(1);
       const { message: told, index } = boardMessages[0];
       expect(messageText(told)).toContain("automatic kanban board follow-up");
-      expect(messageText(told)).toContain("A Goal outcome is unplanned or not_met");
+      expect(messageText(told)).toContain("An expected result of the Goal is unplanned or not_met");
       expect(told.toldNotifications).toEqual([callId]);
       // The run the user started carries no call.
       expect(

@@ -46,7 +46,7 @@ const events: ReadonlyArray<GoalEvent> = [
   ...[false, true].flatMap((closes) =>
     steps.map((step) => GoalEvent.BoardEdited({ closes, ...step })),
   ),
-  GoalEvent.OutcomesMet(),
+  GoalEvent.ExpectedResultsMet(),
   GoalEvent.CardsReclassified(),
 ];
 
@@ -154,7 +154,7 @@ const stateFor = (standing: Standing): WorkflowState => {
       : {
           version: 2,
           statement: "goal",
-          outcomes: [],
+          expectedResults: [],
           constraints: [],
           nonGoals: [],
           assumptions: [],
@@ -182,7 +182,7 @@ const stateFor = (standing: Standing): WorkflowState => {
               dependsOn: [],
               acceptanceCriteria: [],
               ruleRefs: [],
-              outcomes: [],
+              expectedResults: [],
               status: standing.plan.done ? "done" : "ready",
               evidence: standing.plan.proven ? ["proof"] : [],
             },

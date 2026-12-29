@@ -59,7 +59,7 @@ const usageTexts = {
   close: msg`\`/board close\`: Plan을 닫습니다. 끝나지 않은 카드는 막힘으로 남습니다.`,
   start: msg`\`/board start\`: 실행 중인 Plan을 칸반 보드로 돌립니다. 카드마다 에이전트가 따로 일합니다.`,
   restart: msg`\`/board restart\`: 멈춘 보드 루프를 다시 돌립니다.`,
-  recheck: msg`\`/board recheck\`: 판정 없이 끝난 결과를 다시 검증합니다.`,
+  reverify: msg`\`/board reverify\`: 판정 없이 끝난 검증을 다시 합니다.`,
   retarget: msg`\`/board retarget\`: 프로젝트에 지금 checkout한 브랜치를 Goal의 대상 브랜치로 삼습니다. 카드 브랜치가 생기기 전에만 됩니다.`,
   wait: msg`\`/board wait <대화>\`: 그 대화의 Goal이 먼저 merge될 때까지 이 Goal의 카드를 시작하지 않습니다.`,
   unwait: msg`\`/board unwait <대화>\`: 그 대화의 Goal을 더는 기다리지 않습니다.`,
@@ -99,7 +99,7 @@ const usageGroups = [
       message: "Plan과 보드",
       comment: "Help heading: /board words for the Plan and its board as a whole",
     }),
-    words: ["close", "start", "restart", "recheck", "retarget", "wait", "unwait", "order"],
+    words: ["close", "start", "restart", "reverify", "retarget", "wait", "unwait", "order"],
   },
 ] as const satisfies ReadonlyArray<{
   readonly title: MessageDescriptor;
@@ -214,7 +214,7 @@ const readers = {
   close: () => changeCommand({ action: "close" }),
   start: () => changeCommand({ action: "start" }),
   restart: () => changeCommand({ action: "restart" }),
-  recheck: () => changeCommand({ action: "recheck" }),
+  reverify: () => changeCommand({ action: "reverify" }),
   retarget: () => changeCommand({ action: "retarget" }),
   wait: oneGoal("wait"),
   unwait: oneGoal("unwait"),
@@ -326,7 +326,7 @@ const choiceTexts = {
   }),
   redesign: msg({
     message: "다시 설계",
-    comment: "Decision answer: redesign the Goal's code so the spec check passes",
+    comment: "Decision answer: redesign the Goal's code so the spec verification passes",
   }),
   merge: msg({
     message: "merge",
@@ -349,7 +349,7 @@ const decisionTexts: (kind: DecisionKind) => {
   }),
   ImpactUnclear: ({ fromGoalVersion, toGoalVersion }) => ({
     title: msg`Goal 변경의 영향 판단`,
-    detail: msg`Goal v${{ fromGoalVersion }} → v${{ toGoalVersion }} 변경이 이 카드에 어떤 영향을 주는지 오케스트레이터가 판단하지 못했습니다.`,
+    detail: msg`Goal v${{ fromGoalVersion }} → v${{ toGoalVersion }} 변경이 이 카드에 어떤 영향을 주는지 플래너가 판단하지 못했습니다.`,
   }),
   RetryExhausted: ({ attempts }) => ({
     title: msg`시도를 모두 실패`,
@@ -369,9 +369,9 @@ const decisionTexts: (kind: DecisionKind) => {
     title: msg`다른 Goal과 파일 겹침`,
     detail: msg`다른 Goal의 카드 ${{ otherCardId }}가 같은 파일(${{ files: files.join(", ") }})을 이미 바꿨지만 아직 merge되지 않았습니다. 어느 쪽을 먼저 할지 정해 주십시오.`,
   }),
-  SpecCheckRejected: ({ rejections, specSummary, extractedSignature, rejectionReason }) => ({
-    title: msg`스펙 검사 연속 거절`,
-    detail: msg`Goal 브랜치가 스펙 검사에서 ${{ rejections }}번 연속 거절됐습니다. 스펙 요약: ${{ specSummary }} / 추출 시그니처: ${{ extractedSignature }} / 거절 사유: ${{ rejectionReason }}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검사를 건너뛰는 답은 없습니다.`,
+  SpecVerificationRejected: ({ rejections, specSummary, extractedSignature, rejectionReason }) => ({
+    title: msg`스펙 검증 연속 거절`,
+    detail: msg`Goal 브랜치가 스펙 검증에서 ${{ rejections }}번 연속 거절됐습니다. 스펙 요약: ${{ specSummary }} / 추출 시그니처: ${{ extractedSignature }} / 거절 사유: ${{ rejectionReason }}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검증을 건너뛰는 답은 없습니다.`,
   }),
   PreReleaseReview: ({
     targetBranch,
@@ -440,14 +440,14 @@ const runningLines = (board: GoalBoard) =>
       ...(running.unjudgedCards.length > 0
         ? [
             i18n._(
-              msg`판정 없이 끝난 카드 검증이 ${{ count: running.unjudgedCards.length }}개 있습니다. \`/board recheck\`로 다시 검증합니다.`,
+              msg`판정 없이 끝난 카드 검증이 ${{ count: running.unjudgedCards.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
             ),
           ]
         : []),
-      ...(running.unjudgedOutcomes.length > 0
+      ...(running.unjudgedExpectedResults.length > 0
         ? [
             i18n._(
-              msg`판정 없이 끝난 결과가 ${{ count: running.unjudgedOutcomes.length }}개 있습니다. \`/board recheck\`로 다시 검증합니다.`,
+              msg`판정 없이 끝난 기대 결과 검증이 ${{ count: running.unjudgedExpectedResults.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
             ),
           ]
         : []),
@@ -616,7 +616,7 @@ const changedText = (change: BoardChange, done: BoardChanged) => {
       cancel: () =>
         done.requested
           ? i18n._(
-              msg`${{ named }} 카드는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 오케스트레이터가 처리합니다.`,
+              msg`${{ named }} 카드는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 플래너가 처리합니다.`,
             )
           : i18n._(msg`${{ named }} 카드를 취소했습니다.`),
       move: () =>
@@ -633,7 +633,7 @@ const changedText = (change: BoardChange, done: BoardChanged) => {
       edit: () =>
         done.requested
           ? i18n._(
-              msg`${{ named }} 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 오케스트레이터가 처리합니다.`,
+              msg`${{ named }} 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 플래너가 처리합니다.`,
             )
           : i18n._(msg`${{ named }} 카드를 고쳤습니다.`),
       transfer: () => i18n._(msg`${{ named }} 카드를 ${{ goal }} 대화의 Plan 끝으로 옮겼습니다.`),
@@ -643,7 +643,7 @@ const changedText = (change: BoardChange, done: BoardChanged) => {
       restart: () => i18n._(msg`보드 루프를 다시 돌렸습니다.`),
       pause: () => i18n._(msg`Goal을 일시 중지했습니다. 돌고 있던 card는 끝까지 돕니다.`),
       resume: () => i18n._(msg`Goal을 다시 시작했습니다.`),
-      recheck: () => i18n._(msg`판정 없이 끝난 결과를 다시 검증합니다.`),
+      reverify: () => i18n._(msg`판정 없이 끝난 검증을 다시 합니다.`),
       retarget: () =>
         Option.match(Option.fromNullishOr(done.board.running?.targetBranch), {
           onNone: () => i18n._(msg`Goal의 대상 브랜치를 바꿨습니다.`),
@@ -708,7 +708,7 @@ const refusalTexts = {
   card_has_dependents: msg`다른 카드가 이 카드를 기다리고 있어 옮길 수 없습니다. 그 카드의 \`/board depends\`를 먼저 고쳐 주십시오.`,
   transfer_target_invalid: msg`같은 프로젝트에서 Plan이 있는 다른 대화로만 옮길 수 있습니다.`,
   plan_dependencies_rejected: msg`카드 사이의 순서(의존 관계)가 맞지 않게 됩니다.`,
-  plan_outcomes_rejected: msg`Goal에 없는 결과를 가리키는 카드입니다.`,
+  plan_outcomes_rejected: msg`Goal에 없는 기대 결과를 가리키는 카드입니다.`,
   nothing_to_change: msg`바꿀 내용이 없습니다.`,
   session_not_found: msg`이 대화를 앱에서 찾지 못했습니다.`,
   project_not_found: msg`이 대화의 프로젝트를 앱에서 찾지 못했습니다.`,

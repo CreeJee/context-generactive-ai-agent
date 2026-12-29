@@ -302,7 +302,7 @@ const runningGoal = (sessionId: string) =>
 
 const saveGoal = `call update_goal ${JSON.stringify({
   statement: "Ship the login page",
-  outcomes: [{ id: "o1", text: "The login page is live" }],
+  expectedResults: [{ id: "o1", text: "The login page is live" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -316,7 +316,7 @@ const planCard = (id: string, title: string) => ({
   dependsOn: [],
   acceptanceCriteria: [`${title} works`],
   ruleRefs: [],
-  outcomes: ["o1"],
+  expectedResults: ["o1"],
 });
 const savePlan = `call update_plan ${JSON.stringify({
   summary: "Two cards",
@@ -2093,7 +2093,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect(yield* reply("/board retarget")).toContain("칸반으로 실행 중일 때만");
       expect(yield* reply("/board start")).toContain("승인한 Plan이 실행 중일 때만");
       expect(yield* reply(`/board wait ${other}`)).toContain("칸반으로 실행 중일 때만");
-      expect(yield* reply("/board recheck")).toContain("판정 없이 끝난 결과를 다시 검증합니다.");
+      expect(yield* reply("/board reverify")).toContain("판정 없이 끝난 검증을 다시 합니다.");
 
       // The requests are the page's: one answer, for the facts the user saw, and each command.
       const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));

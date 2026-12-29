@@ -330,7 +330,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
             yield* attempts.recordPlanner(
               { goalInstanceId, sessionId },
               { rounds: 0, met: 0, situation: "|||0||" },
-              Option.some(["outcomes_open"]),
+              Option.some(["expected_results_open"]),
             );
           }),
         );
@@ -379,7 +379,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
         yield* workflows.move(sessionId, "goal");
         yield* workflows.updateGoal(sessionId, {
           statement: "Keep the notes",
-          outcomes: [{ id: "O1", text: "The notes are kept" }],
+          expectedResults: [{ id: "O1", text: "The notes are kept" }],
           constraints: [],
           nonGoals: [],
           assumptions: [],

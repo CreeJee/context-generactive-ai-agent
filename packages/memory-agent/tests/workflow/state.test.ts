@@ -11,11 +11,8 @@ import {
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { WorkflowTools } from "../../src/workflow/tools.ts";
 import { PlanDependencyIssue } from "../../src/workflow/plan-schedule.ts";
-import {
-  WorkflowStorageError,
-  Workflows,
-  type WorkflowState,
-} from "../../src/workflow/workflow.ts";
+import { WorkflowState } from "../../src/workflow/contracts.ts";
+import { WorkflowStorageError, Workflows } from "../../src/workflow/workflow.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 import { callTool } from "../support/run-tools.ts";
@@ -26,7 +23,7 @@ import { revisionStateSql } from "../../src/workflow/state-rows.ts";
 
 const goal = {
   statement: "Ship a durable planning workflow",
-  outcomes: [{ id: "O1", text: "A plan survives reloads" }],
+  expectedResults: [{ id: "O1", text: "A plan survives reloads" }],
   constraints: ["Keep prompts thin"],
   nonGoals: ["Automatic execution"],
   assumptions: ["A session owns one active workflow"],
@@ -44,7 +41,7 @@ const plan = {
       dependsOn: [],
       acceptanceCriteria: ["State survives a process restart"],
       ruleRefs: ["workflow.thin-context"],
-      outcomes: [],
+      expectedResults: [],
     },
   ],
   risks: [],
@@ -52,6 +49,8 @@ const plan = {
   status: "ready" as const,
 };
 
+/** A state's fields as they are stored, in the names released versions read. */
+const storedState = Schema.encodeEffect(WorkflowState);
 /** A state as a test stores it, in whatever shape a released version saved. */
 const stateJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -129,40 +128,37 @@ testAgent()("Workflows", (it) => {
     }),
   );
 
-  it.effect("reads outcomes saved without ids as O1, O2, … in order", () =>
+  it.effect("reads expected results saved without ids as O1, O2, … in order", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.updateGoal(id, goal);
-      const saved = yield* workflows.get(id);
+      const saved = yield* storedState(yield* workflows.get(id));
       yield* storeWorkflowState(
         id,
-        yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
-          ...saved,
-          goal: { ...saved.goal, outcomes: ["first", "second"] },
-        }),
+        yield* stateJson({ ...saved, goal: { ...saved.goal, outcomes: ["first", "second"] } }),
       );
-      expect((yield* workflows.get(id)).goal?.outcomes).toEqual([
+      expect((yield* workflows.get(id)).goal?.expectedResults).toEqual([
         { id: "O1", text: "first" },
         { id: "O2", text: "second" },
       ]);
     }),
   );
 
-  it.effect("refuses a Goal that names two outcomes with one id", () =>
+  it.effect("refuses a Goal that names two expected results with one id", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const updateGoal = yield* workflowTool(id, "planning", "update_goal");
       const failure = yield* Effect.flip(
         updateGoal({
           ...goal,
-          outcomes: [
+          expectedResults: [
             { id: "O1", text: "one" },
             { id: "O1", text: "two" },
           ],
         }),
       );
-      expect(failure.message).toContain("each outcome id is used once");
+      expect(failure.message).toContain("each expected result id is used once");
       expect((yield* (yield* Workflows).get(id)).goal).toBeNull();
     }),
   );
@@ -190,24 +186,24 @@ testAgent()("Workflows", (it) => {
     }),
   );
 
-  it.effect("refuses Plan steps that name outcomes the Goal does not have", () =>
+  it.effect("refuses Plan steps that name expected results the Goal does not have", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.updateGoal(id, goal);
       const updatePlan = yield* workflowTool(id, "planning", "update_plan");
       const [store] = plan.steps;
-      expect(yield* updatePlan({ ...plan, steps: [{ ...store, outcomes: ["O1", "O9"] }] })).toEqual(
-        {
-          error: "plan_outcomes_rejected",
-          issues: ["step store names outcome O9, which the current Goal does not have"],
-        },
-      );
+      expect(
+        yield* updatePlan({ ...plan, steps: [{ ...store, expectedResults: ["O1", "O9"] }] }),
+      ).toEqual({
+        error: "plan_expected_results_rejected",
+        issues: ["step store names expected result O9, which the current Goal does not have"],
+      });
       expect((yield* workflows.get(id)).plan).toBeNull();
 
       yield* workflows.updatePlan(id, plan);
       const runId = yield* startRun(id);
-      const added = { ...store, id: "expose", outcomes: ["O2"] };
+      const added = { ...store, id: "expose", expectedResults: ["O2"] };
       const refused = yield* Effect.flip(
         workflows.editPlan(
           id,
@@ -216,17 +212,20 @@ testAgent()("Workflows", (it) => {
         ),
       );
       expect(refused).toMatchObject({
-        _tag: "PlanOutcomesRejected",
-        unknown: [{ stepId: "expose", outcomeId: "O2" }],
+        _tag: "PlanExpectedResultsRejected",
+        unknown: [{ stepId: "expose", expectedResultId: "O2" }],
       });
       yield* workflows.editPlan(
         id,
-        { planVersion: 1, edits: [{ action: "add", step: { ...added, outcomes: ["O1"] } }] },
+        { planVersion: 1, edits: [{ action: "add", step: { ...added, expectedResults: ["O1"] } }] },
         BoardAuthor.cases.Orchestrator.make({ runId }),
       );
 
-      // Once the Goal drops O1, its cards still take edits that do not name outcomes.
-      yield* workflows.updateGoal(id, { ...goal, outcomes: [{ id: "O2", text: "Replaced" }] });
+      // Once the Goal drops O1, its cards still take edits that do not name expected results.
+      yield* workflows.updateGoal(id, {
+        ...goal,
+        expectedResults: [{ id: "O2", text: "Replaced" }],
+      });
       const edited = yield* workflows.editPlan(
         id,
         { planVersion: 2, edits: [{ action: "edit", stepId: "expose", patch: { title: "Show" } }] },
@@ -235,20 +234,20 @@ testAgent()("Workflows", (it) => {
       expect(edited.plan?.steps[1]).toMatchObject({
         id: "expose",
         title: "Show",
-        outcomes: ["O1"],
+        expectedResults: ["O1"],
       });
     }),
   );
 
-  it.effect("reads steps saved before steps named outcomes as serving none", () =>
+  it.effect("reads steps saved before steps named expected results as serving none", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.updateGoal(id, goal);
-      const saved = yield* workflows.updatePlan(id, plan);
+      const saved = yield* storedState(yield* workflows.updatePlan(id, plan));
       yield* storeWorkflowState(
         id,
-        yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+        yield* stateJson({
           ...saved,
           plan: {
             ...saved.plan,
@@ -256,7 +255,7 @@ testAgent()("Workflows", (it) => {
           },
         }),
       );
-      expect((yield* workflows.get(id)).plan?.steps[0]?.outcomes).toEqual([]);
+      expect((yield* workflows.get(id)).plan?.steps[0]?.expectedResults).toEqual([]);
     }),
   );
 
@@ -311,13 +310,13 @@ testAgent()("Workflows", (it) => {
         { id: "store", status: "done" },
         { id: "expose", status: "ready" },
       ]);
-      // Which outcomes a step serves is not its work: naming one keeps the step's progress.
+      // Which expected results a step serves is not its work: naming one keeps the step's progress.
       const tagged = yield* workflows.updatePlan(id, {
         ...plan,
-        steps: [{ ...store, outcomes: ["O1"] }, expose],
+        steps: [{ ...store, expectedResults: ["O1"] }, expose],
       });
       expect(tagged.plan?.steps).toMatchObject([
-        { id: "store", outcomes: ["O1"], status: "done" },
+        { id: "store", expectedResults: ["O1"], status: "done" },
         { id: "expose", status: "ready" },
       ]);
       // A step whose fields change starts over.
@@ -345,7 +344,7 @@ testAgent()("Workflows", (it) => {
         dependsOn: ["store"],
         acceptanceCriteria: ["The page shows the Plan"],
         ruleRefs: [],
-        outcomes: [],
+        expectedResults: [],
       };
       expect(
         yield* editPlan({
@@ -416,7 +415,10 @@ testAgent()("Workflows", (it) => {
         yield* editGoal({
           goalVersion: 1,
           edits: [
-            { action: "add_outcome", outcome: { id: "O2", text: "The page shows the Plan" } },
+            {
+              action: "add_expected_result",
+              expectedResult: { id: "O2", text: "The page shows the Plan" },
+            },
             {
               action: "edit_item",
               list: "constraints",
@@ -435,7 +437,7 @@ testAgent()("Workflows", (it) => {
       expect((yield* workflows.get(id)).goal).toMatchObject({
         version: 2,
         statement: goal.statement,
-        outcomes: [goal.outcomes[0], { id: "O2", text: "The page shows the Plan" }],
+        expectedResults: [goal.expectedResults[0], { id: "O2", text: "The page shows the Plan" }],
         constraints: ["No prompt over 2KB"],
         nonGoals: [],
         assumptions: goal.assumptions,
@@ -447,10 +449,10 @@ testAgent()("Workflows", (it) => {
           goalVersion: 2,
           edits: [
             { action: "set_statement", statement: "Changed" },
-            { action: "remove_outcome", outcomeId: "O9" },
+            { action: "remove_expected_result", expectedResultId: "O9" },
           ],
         }),
-      ).toEqual({ error: "goal_edit_refused", reason: "outcome_missing", edit: 1 });
+      ).toEqual({ error: "goal_edit_refused", reason: "expected_result_missing", edit: 1 });
       expect(
         yield* editGoal({ goalVersion: 1, edits: [{ action: "set_status", status: "draft" }] }),
       ).toEqual({ error: "goal_edit_refused", reason: "goal_version_conflict", edit: null });
@@ -546,7 +548,10 @@ testAgent()("Workflows", (it) => {
       );
       // A method-only Plan revision and a Goal revision both keep the Goal identity.
       yield* workflows.updatePlan(id, { ...plan, summary: "Another method" });
-      yield* workflows.updateGoal(id, { ...goal, outcomes: [{ id: "O1", text: "New outcome" }] });
+      yield* workflows.updateGoal(id, {
+        ...goal,
+        expectedResults: [{ id: "O1", text: "New expected result" }],
+      });
       yield* workflows.updatePlan(id, { ...plan, summary: "New method" });
       const rows = yield* revisions();
       expect(rows.map((row) => [row.goal_version, row.plan_version])).toEqual([
@@ -563,7 +568,7 @@ testAgent()("Workflows", (it) => {
       const latest = yield* decode(String(rows.at(-1)?.state_json));
       expect(latest.goal).toMatchObject({
         version: 2,
-        outcomes: [{ id: "O1", text: "New outcome" }],
+        outcomes: [{ id: "O1", text: "New expected result" }],
         evidence: [],
       });
       expect(latest.plan).toMatchObject({ version: 3, goalVersion: 2 });
@@ -605,7 +610,7 @@ testAgent()("Workflows", (it) => {
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
-      const current = yield* executing(id);
+      const current = yield* storedState(yield* executing(id));
       yield* storeWorkflowState(
         id,
         yield* stateJson({ ...current, plan: { ...current.plan, status: "ready" } }),
@@ -620,7 +625,7 @@ testAgent()("Workflows", (it) => {
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
-      const current = yield* executing(id);
+      const current = yield* storedState(yield* executing(id));
       const stored = (phase: string) =>
         stateJson({ ...current, phase }).pipe(
           Effect.andThen((json) => storeWorkflowState(id, json)),
@@ -746,7 +751,11 @@ testAgent()("server workflow action policy", (it) => {
         const reset = (current: WorkflowState) =>
           Effect.flatMap(workflows.get(id), ({ ledger }) => {
             const stored = { ...current, ledger };
-            return Effect.as(storeWorkflowState(id, JSON.stringify(stored)), stored);
+            return storedState(stored).pipe(
+              Effect.flatMap(stateJson),
+              Effect.flatMap((json) => storeWorkflowState(id, json)),
+              Effect.as(stored),
+            );
           });
         // Each advertised decision must match what the server does with the same persisted state.
         const matches = Effect.fnUntraced(function* <A, E>(

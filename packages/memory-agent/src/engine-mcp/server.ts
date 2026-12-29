@@ -763,7 +763,7 @@ const runningView = Effect.fnUntraced(function* (
     loopStopped: running.loopStopped,
     paused: running.paused,
     unjudgedCards: running.unjudgedCards,
-    unjudgedOutcomes: running.unjudgedOutcomes,
+    unjudgedExpectedResults: running.unjudgedExpectedResults,
     targetBranch: running.targetBranch,
     otherGoals: running.otherGoals.map((other) =>
       Struct.pick(other, ["conversation", "title", "statement", "waitedFor"]),
@@ -775,12 +775,12 @@ const runningView = Effect.fnUntraced(function* (
     waitingOn: running.waitingOn,
     allHeld: running.allHeld,
     merge: running.merge === null ? null : yield* mergeCase("state", running.merge),
-    goalCheck:
-      running.goalCheck === null
+    unjudgedGoal:
+      running.unjudgedGoal === null
         ? null
         : {
-            failure: yield* verdictCase("reason", running.goalCheck.failure),
-            needsUser: running.goalCheck.needsUser,
+            failure: yield* verdictCase("reason", running.unjudgedGoal.failure),
+            needsUser: running.unjudgedGoal.needsUser,
           },
   };
 });
@@ -2611,7 +2611,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         input: ReadBoardInput,
         annotations: readOnlyTool,
         description:
-          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `developerDecision`, `held` (kept in backlog until released), `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval), `failures` (failures in a row), `notBefore` (clock milliseconds before which it is not run again, or null), `stop` (why the loop stopped or delayed it, `{ reason, ...fields }`, or null; a Yielded stop keeps its own reason as `yieldReason: { type: MissingPrerequisite|TooLarge|RuleUnclear, note }`) and `commitSha` (the Goal branch commit its work landed as, or null). `view` summary keeps on each card only number, id, title, status, dependsOn, risk, held, awaitingApproval, failures, notBefore, stop and commitSha. The answer names the Goal's `goalInstanceId` (null before a Goal), its `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which cards ended verification without a verdict (`unjudgedCards`), which outcomes ended without a verdict (`unjudgedOutcomes`), its `targetBranch`, the project's other kanban Goals (`otherGoals`, each with `waitedFor`), its `goalInstanceId`, `mode` (worktree or sequential), `goalBranch`, `plannerStalled`, `waitingOn` (Goal instances not merged yet), `allHeld` (every card left waits for a person's hold), `merge` (`{ state, ...fields }` or null) and `goalCheck` (`{ failure: { reason, ...fields }, needsUser }` or null). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null).",
+          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `developerDecision`, `held` (kept in backlog until released), `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval), `failures` (failures in a row), `notBefore` (clock milliseconds before which it is not run again, or null), `stop` (why the loop stopped or delayed it, `{ reason, ...fields }`, or null; a Yielded stop keeps its own reason as `yieldReason: { type: MissingPrerequisite|TooLarge|RuleUnclear, note }`) and `commitSha` (the Goal branch commit its work landed as, or null). `view` summary keeps on each card only number, id, title, status, dependsOn, risk, held, awaitingApproval, failures, notBefore, stop and commitSha. The answer names the Goal's `goalInstanceId` (null before a Goal), its `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which cards ended verification without a verdict (`unjudgedCards`), which expected results ended verification without a verdict (`unjudgedExpectedResults`), its `targetBranch`, the project's other kanban Goals (`otherGoals`, each with `waitedFor`), its `goalInstanceId`, `mode` (worktree or sequential), `goalBranch`, `plannerStalled`, `waitingOn` (Goal instances not merged yet), `allHeld` (every card left waits for a person's hold), `merge` (`{ state, ...fields }` or null) and `unjudgedGoal` (`{ failure: { reason, ...fields }, needsUser }` when the Goal-level verification ended without a verdict, or null). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null).",
       },
       readBoard,
     ),
@@ -2646,7 +2646,7 @@ The Plan and its board:
 - start: approve a ready Plan and run it as a kanban board (as Move run; clears stageOnly), or run an executing Plan without a board as a kanban board. When the loop had stopped it runs again.
 - pause / resume: pause the Goal (no new card starts; running ones finish) / resume it.
 - restart: run the board's loop again after it stopped (\`running.loopStopped\`).
-- recheck: check again the card checks, outcomes and Goal-level check that ended without a verdict (\`running.unjudgedCards\`, \`running.unjudgedOutcomes\`, \`running.goalCheck\`).
+- reverify: run again the verifications of cards, expected results and the Goal that ended without a verdict (\`running.unjudgedCards\`, \`running.unjudgedExpectedResults\`, \`running.unjudgedGoal\`).
 - retarget: make the branch checked out in the project now the Goal's target branch; only before any card branch exists.
 - wait / unwait: this Goal starts no card until \`goal\`'s Goal (one of \`running.otherGoals\`) merges / stops waiting for it.
 - order: put this Goal in front of \`before\`'s Goal in the project's Goal order, or last with \`before\`: null.
@@ -2666,8 +2666,8 @@ requeue (of a blocked card), approve, restart, retarget, wait and unwait need a 
 - ProtectedBranchMerge (the Goal would merge into a protected branch): create_pr (only when available), manual_merge.
 - MergeConflict (the target branch conflicts with the Goal branch): resolved, stop.
 - FileOverlap (another Goal changed the same files and has not merged): wait, proceed.
-- SpecCheckRejected (a decision about the whole Goal: the Goal branch's spec check, the interface review or the behavioral specs, rejected it twice in a row; the decision shows the spec summary, the extracted signature and the rejection reason): redesign (rework the Goal's code to meet the spec), update_wiki (change the wiki spec, then check again). No answer skips the check.
-- PreReleaseReview (a decision about the whole Goal: it passed its checks and stops before merging so a person reviews the pre-release briefing): merge (unprotected target only), create_pr (protected target, only when available), manual_merge (protected target), rework.
+- SpecVerificationRejected (a decision about the whole Goal: the Goal branch's spec verification, the interface review or the behavioral specs, rejected it twice in a row; the decision shows the spec summary, the extracted signature and the rejection reason): redesign (rework the Goal's code to meet the spec), update_wiki (change the wiki spec, then verify again). No answer skips the verification.
+- PreReleaseReview (a decision about the whole Goal: it passed its verification and stops before merging so a person reviews the pre-release briefing): merge (unprotected target only), create_pr (protected target, only when available), manual_merge (protected target), rework.
 Answer only what the user decided. Answers the decision, the card before and after, and the board, or \`{ error }\`: decision_not_found, choice_invalid (with the \`choices\` it takes), facts_changed (read the board again and ask anew), answer_conflict, request_closed, goal_superseded.`,
       },
       answerDecision,

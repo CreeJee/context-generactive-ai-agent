@@ -1,10 +1,19 @@
 import { Schema } from "effect";
-import { jsonTagged } from "../json-tagged-union.ts";
+import { jsonTagged, releasedTag } from "../json-tagged-union.ts";
 
 /**
  * The stored shapes of developer decisions. They depend on nothing but Schema, so the database
  * migration that moves 0.0.17 rows can read them without the decision service.
  */
+
+/** Which spec verification judged the Goal branch: its interface, or its behavioral spec. */
+export const SpecVerificationKind = Schema.Literals(["interface", "behavioral_spec"]);
+
+/** The tag of a rejected spec verification, in the request and in its answer. */
+export const SpecVerificationRejectedTag = releasedTag({
+  tag: "SpecVerificationRejected",
+  released: "SpecCheckRejected",
+});
 
 /** What a card waits on a person for. The metadata is safe to show: no provider text or paths. */
 export const DecisionKind = Schema.Union([
@@ -41,18 +50,19 @@ export const DecisionKind = Schema.Union([
     otherCardId: Schema.String,
     files: Schema.Array(Schema.String),
   }).pipe(jsonTagged),
-  /** The Goal branch's spec check rejected it twice in a row; `rejections` counts them. */
-  Schema.TaggedStruct("SpecCheckRejected", {
-    check: Schema.Literals(["interface", "behavioral_spec"]),
+  /** The Goal branch's spec verification rejected it twice in a row; `rejections` counts them. */
+  Schema.Struct({
+    _tag: SpecVerificationRejectedTag,
+    verification: SpecVerificationKind,
     rejections: Schema.Int,
     specSummary: Schema.String,
     extractedSignature: Schema.String,
     rejectionReason: Schema.String,
-  }).pipe(jsonTagged),
+  }).pipe(Schema.encodeKeys({ _tag: "type", verification: "check" })),
   /**
-   * Checkpoint ②: the Goal passed its Goal-level check and carries a factory briefing, so it stops
-   * for a person before it merges. The counts summarize the 배포 전 브리핑. Releases know the count
-   * of vocabulary changes as `glossaryChanges`.
+   * Checkpoint ②: the Goal passed its Goal-level verification and carries a factory briefing, so it
+   * stops for a person before it merges. The counts summarize the 배포 전 브리핑. Releases know the
+   * count of vocabulary changes as `glossaryChanges`.
    */
   Schema.TaggedStruct("PreReleaseReview", {
     targetBranch: Schema.String,
@@ -66,6 +76,9 @@ export const DecisionKind = Schema.Union([
   }).pipe(Schema.encodeKeys({ _tag: "type", vocabularyChanges: "glossaryChanges" })),
 ]).pipe(Schema.toTaggedUnion("_tag"));
 export type DecisionKind = typeof DecisionKind.Type;
+
+/** A kind's tag, whose encoded side is the name a query finds in the stored `$.type`. */
+export const DecisionKindTag = Schema.Union(DecisionKind.members.map(({ to }) => to.fields._tag));
 
 /** The name stored with every request since before `DeveloperDecision` was the word for it. */
 export const developerDecisionWorkflow = "HumanDecisionExecution";

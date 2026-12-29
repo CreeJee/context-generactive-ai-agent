@@ -6,14 +6,17 @@ import { AppEvents } from "../events/app-events.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { CardDraft, CardPatch, cardTransitions, BoardEditRefused } from "../workflow/board-edit.ts";
 import type { PlanDependenciesRejected } from "../workflow/plan-schedule.ts";
-import { type PlanOutcomesRejected, unknownStepOutcomeText } from "../workflow/step-outcomes.ts";
 import {
-  OutcomeLedger,
-  outcomeStandings,
-  OutcomeStatus,
-  outcomeStatusWord,
-  type OutcomeStanding,
-} from "../workflow/outcome-ledger.ts";
+  type PlanExpectedResultsRejected,
+  unknownStepExpectedResultText,
+} from "../workflow/step-expected-results.ts";
+import {
+  ExpectedResultLedger,
+  expectedResultStandings,
+  ExpectedResultStatus,
+  expectedResultStatusWord,
+  type ExpectedResultStanding,
+} from "../workflow/expected-result-ledger.ts";
 import { Workflows, type WorkflowStorageError } from "../workflow/workflow.ts";
 import { Boards } from "../workflow/board.ts";
 import { BoardAuthor, CardStatus } from "../workflow/card.ts";
@@ -135,7 +138,7 @@ const KanbanEdit = Schema.Union([
     action: Schema.Literal("apply_goal_change"),
     verdicts: Schema.Array(VerdictInput),
   }),
-  eachAction({ actions: ["retarget", "recheck"], fields: {} }),
+  eachAction({ actions: ["retarget", "reverify"], fields: {} }),
 ]);
 const EditBoardInput = Schema.Struct({ edit: KanbanEdit });
 const ReadBoardInput = Schema.Struct({});
@@ -157,7 +160,7 @@ type ActionFailure =
   | MoveRefused
   | DeveloperDecisionRefused
   | PlanDependenciesRejected
-  | PlanOutcomesRejected
+  | PlanExpectedResultsRejected
   | KanbanStorageFailed
   | CardWorktreeFailed
   | GoalScheduleStorageFailed
@@ -171,37 +174,41 @@ type ActionFailure =
 const readBoard = {
   name: "read_kanban_board",
   description:
-    "Read the kanban board: each card's status and the Goal outcomes it serves, why the loop stopped it (failures, replan requests, conflicts), users' pending change requests, the cards a changed Goal holds until they are classified (goalChange.cards), the cards you added that wait for approval before they run (awaitingApproval), each Goal outcome's status: unplanned (no card serves it), in_progress (its cards are not done), awaiting_check (its cards are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch), the card checks that ended without a verdict and why (unjudgedCards; needsUser when only the user can unblock one), the outcome checks that ended without a verdict and why (unjudgedOutcomes; needsUser when only the user can unblock one), the Goal-level check of the Goal branch when it ended without a verdict (goalCheck), and the Goal's merge (schedule.merge; VerifyFailed there is the Goal-level check of the Goal branch's head now).",
+    "Read the kanban board: each card's status and the expected results of the Goal it serves, why the loop stopped it (failures, replan requests, conflicts), users' pending change requests, the cards a changed Goal holds until they are classified (goalChange.cards), the cards you added that wait for approval before they run (awaitingApproval), the status of each expected result of the Goal: unplanned (no card serves it), in_progress (its cards are not done), awaiting_verification (its cards are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch), the card verifications that ended without a verdict and why (unjudgedCards; needsUser when only the user can unblock one), the expected result verifications that ended without a verdict and why (unjudgedExpectedResults; needsUser when only the user can unblock one), the Goal-level verification of the Goal branch when it ended without a verdict (unjudgedGoal), and the Goal's merge (schedule.merge; VerifyFailed there is the Goal-level verification of the Goal branch's head now).",
   parameters: ReadBoardInput,
 } as const;
 
 const editBoard = {
   name: "edit_kanban_board",
   description: `Change the kanban board; edit.action picks the change:
-- split: replace a card that is not running with smaller cards. The parts keep its dependencies, and cards that depended on it wait for every part.
-- merge: replace cards that are not running with one card that does all of their work. Cards that depended on any of them depend on the new card.
-- insert_prerequisite: add one card for work that cards stopped with a MissingPrerequisite yield need first. Every card in cardIds must be blocked with a Yielded hold; each comes to depend on the new card, restarts in a fresh agent conversation on a clean worktree from the Goal HEAD (its failure streak kept) and goes to backlog, so it becomes ready once the new card is done. List every card asking for the same work in one call.
-- mark_reconciled: after adapting the board to domain question answers (question_answered), mark those questions reconciled (questionIds; every reconciling question of the Goal when omitted). The cards in reconciledCardIds lose their QuestionReconciling hold; blocked ones go back to ready, or backlog while a dependency is unfinished, keeping their failure streak.
-- cancel: take a card off the board. A running attempt is stopped; the card's work stays on its branch.
-- move: move a card between statuses. Moving a running card stops its attempt. Moving a blocked card back to ready after replanning it starts a new failure streak; the next repeated failure goes to a person. A refused move answers the card's status now and the statuses it may move to.
-- requeue: put a blocked card the queue dead-lettered back on the queue. It continues in its worktree.
-- resolve_change_request: resolve a user's pending change to a running card. decision apply continues the card with the change at once, reassign applies it and restarts the card in a fresh agent conversation, reject keeps the card as it is and records your reason for the user.
-- apply_goal_change: after the Goal changed, give one verdict per card goalChange.cards names (a card without one continues): continue, amend (change the card and tell its agent), stop (block it with a reason), replace (a new card takes its place) or needs_decision (a person decides). Only cards serving a changed or dropped outcome are held, or every unfinished card when the statement, constraints or non-goals changed; the others keep running. The held cards resume once this is saved.
-- recheck: check again the checks that ended without a verdict: the cards in unjudgedCards, the outcomes in unjudgedOutcomes and the goalCheck whose needsUser is false. Refused with needs_user when every such check waits for the user (no verifier model chosen, its account's limit spent or its login refused), or nothing_to_recheck.
-- retarget: make the branch checked out in the project now the Goal's target (the board's schedule.targetBranch) and restart the Goal branch from it, so new cards start from that branch. Only before the Goal has work of its own; refused with not_worktree, merge_started, detached_head, goal_has_work (the Goal branch has commits neither branch holds) or cards_started (branches ctx/card/<goalInstanceId>/* exist, cancelled cards' included).
-A new or changed card names in outcomes the ids of the current Goal outcomes it serves; an id the Goal does not have refuses the change with plan_outcomes_rejected.`,
+  - split: replace a card that is not running with smaller cards. The parts keep its dependencies, and cards that depended on it wait for every part.
+  - merge: replace cards that are not running with one card that does all of their work. Cards that depended on any of them depend on the new card.
+  - insert_prerequisite: add one card for work that cards stopped with a MissingPrerequisite yield need first. Every card in cardIds must be blocked with a Yielded hold; each comes to depend on the new card, restarts in a fresh agent conversation on a clean worktree from the Goal HEAD (its failure streak kept) and goes to backlog, so it becomes ready once the new card is done. List every card asking for the same work in one call.
+  - mark_reconciled: after adapting the board to domain question answers (question_answered), mark those questions reconciled (questionIds; every reconciling question of the Goal when omitted). The cards in reconciledCardIds lose their QuestionReconciling hold; blocked ones go back to ready, or backlog while a dependency is unfinished, keeping their failure streak.
+  - cancel: take a card off the board. A running attempt is stopped; the card's work stays on its branch.
+  - move: move a card between statuses. Moving a running card stops its attempt. Moving a blocked card back to ready after replanning it starts a new failure streak; the next repeated failure goes to a person. A refused move answers the card's status now and the statuses it may move to.
+  - requeue: put a blocked card the queue dead-lettered back on the queue. It continues in its worktree.
+  - resolve_change_request: resolve a user's pending change to a running card. decision apply continues the card with the change at once, reassign applies it and restarts the card in a fresh agent conversation, reject keeps the card as it is and records your reason for the user.
+  - apply_goal_change: after the Goal changed, give one verdict per card goalChange.cards names (a card without one continues): continue, amend (change the card and tell its agent), stop (block it with a reason), replace (a new card takes its place) or needs_decision (a person decides). Only cards serving a changed or dropped expected result are held, or every unfinished card when the statement, constraints or non-goals changed; the others keep running. The held cards resume once this is saved.
+  - reverify: run again the verifications that ended without a verdict: the cards in unjudgedCards, the expected results in unjudgedExpectedResults and the Goal in unjudgedGoal whose needsUser is false. Refused with needs_user when every such verification waits for the user (no verifier model chosen, its account's limit spent or its login refused), or nothing_to_recheck.
+  - retarget: make the branch checked out in the project now the Goal's target (the board's schedule.targetBranch) and restart the Goal branch from it, so new cards start from that branch. Only before the Goal has work of its own; refused with not_worktree, merge_started, detached_head, goal_has_work (the Goal branch has commits neither branch holds) or cards_started (branches ctx/card/<goalInstanceId>/* exist, cancelled cards' included).
+  A new or changed card names in expectedResults the ids of the current Goal's expected results it serves; an id the Goal does not have refuses the change with plan_expected_results_rejected.`,
   parameters: EditBoardInput,
 } as const;
 
-/** An outcome's status as the model reads it: plain keys, the status a word. */
-const outcomeView = ({ outcomeId, outcomeText, status }: OutcomeStanding) => ({
-  id: outcomeId,
-  text: outcomeText,
-  status: outcomeStatusWord(status),
-  ...OutcomeStatus.match(status, {
+/** An expected result's status as the model reads it: plain keys, the status a word. */
+const expectedResultView = ({
+  expectedResultId,
+  expectedResultText,
+  status,
+}: ExpectedResultStanding) => ({
+  id: expectedResultId,
+  text: expectedResultText,
+  status: expectedResultStatusWord(status),
+  ...ExpectedResultStatus.match(status, {
     Unplanned: () => ({}),
     InProgress: ({ pending }) => ({ pendingCards: pending }),
-    AwaitingCheck: ({ stale }) => ({ earlierVerdictStale: stale }),
+    AwaitingVerification: ({ stale }) => ({ earlierVerdictStale: stale }),
     Met: ({ summary }) => ({ verdict: summary }),
     NotMet: ({ summary }) => ({ verdict: summary }),
   }),
@@ -211,7 +218,7 @@ const make = Effect.gen(function* () {
   const events = yield* AppEvents;
   const boards = yield* Boards;
   const workflows = yield* Workflows;
-  const ledger = yield* OutcomeLedger;
+  const ledger = yield* ExpectedResultLedger;
   const runtime = yield* Effect.context<KanbanBoardActions | Boards>();
 
   /** The tools' calls in `sessionId`, each change saved as the run `runId`'s. */
@@ -244,10 +251,10 @@ const make = Effect.gen(function* () {
             Effect.succeed({ error: "question_answer_refused" as const, reason: refused.reason }),
           QuestionNotFound: ({ questionId }) =>
             Effect.succeed({ error: "question_not_found" as const, questionId }),
-          PlanOutcomesRejected: (rejected) =>
+          PlanExpectedResultsRejected: (rejected) =>
             Effect.succeed({
-              error: "plan_outcomes_rejected" as const,
-              issues: rejected.unknown.map(unknownStepOutcomeText),
+              error: "plan_expected_results_rejected" as const,
+              issues: rejected.unknown.map(unknownStepExpectedResultText),
             }),
         }),
         Effect.provideContext(runtime),
@@ -279,8 +286,8 @@ const make = Effect.gen(function* () {
                 const titles = HashMap.fromIterable(
                   Iterable.map(board.cards, ({ card }) => [card.id, card]),
                 );
-                const outcomes = outcomeStandings({
-                  outcomes: state.goal?.outcomes ?? [],
+                const expectedResults = expectedResultStandings({
+                  expectedResults: state.goal?.expectedResults ?? [],
                   steps: state.plan?.steps ?? [],
                   latest: yield* ledger.latest(view.goalInstanceId),
                 });
@@ -292,12 +299,12 @@ const make = Effect.gen(function* () {
                       ...card,
                       title: found?.title ?? "",
                       dependsOn: found?.dependsOn ?? [],
-                      outcomes: found?.outcomes ?? [],
+                      expectedResults: found?.expectedResults ?? [],
                       awaitingApproval: found?.approval !== undefined,
                     };
                   }),
                   pendingChanges: board.pendingChanges,
-                  outcomes: outcomes.map(outcomeView),
+                  expectedResults: expectedResults.map(expectedResultView),
                 };
               }),
           });
@@ -332,7 +339,7 @@ const make = Effect.gen(function* () {
               apply_goal_change: ({ verdicts }) =>
                 actions.applyGoalChange(sessionId, verdicts.map(toVerdict), author),
               retarget: () => actions.retarget(sessionId),
-              recheck: () => actions.rerunUnjudgedChecks(sessionId),
+              reverify: () => actions.rerunUnjudgedVerifications(sessionId),
             }),
           ),
         ),
@@ -362,15 +369,15 @@ export const kanbanInstructions = `This Goal runs as a kanban board. The owner's
 Your part is what the loop cannot decide. Read the board with read_kanban_board, then change it with edit_kanban_board:
 - A blocked card with a replan request: split, merge or cancel it, or change its fields with edit_plan, then move it back to ready.
 - A user's change request to a running card: resolve_change_request (apply, reassign, or reject with a reason).
-- A changed Goal: apply_goal_change for the cards it holds; they wait for it. A new outcome holds no card: add cards for it.
+- A changed Goal: apply_goal_change for the cards it holds; they wait for it. A new expected result holds no card: add cards for it.
 - A blocked card with a Yielded hold: its agent stopped it with yield_card. Read the reason and note: MissingPrerequisite needs a card for the missing work: give the cards whose notes ask for the same work one insert_prerequisite call listing them all, never one card each. TooLarge needs a split, RuleUnclear needs a decision or a question to the user.
 - Cards with a QuestionReconciling hold: a domain question answer changed a choice they were built on. Adapt the board to the new choice (edit, add or split cards; never reopen done cards: add cards instead), then mark_reconciled with the question ids and the cards that may continue.
 - A blocked card whose deliveries ran out: requeue once the cause is understood.
 - The user asks the board to target the branch they now have checked out: retarget.
-- A Goal outcome that is unplanned or not_met: add cards that serve it (their outcomes name its id), reading a not_met verdict for what is missing.
-- A check that ended without a verdict (unjudgedCards, unjudgedOutcomes, goalCheck) is not work that failed: do not add cards for it or re-run the card. recheck it once when its failure is passing, such as the provider failing or limiting requests. When needsUser is set, or recheck is refused with needs_user, tell the user what to change (the verifier's model or account in settings) and that they can check again from the board.
+- An expected result of the Goal that is unplanned or not_met: add cards that serve it (their expectedResults name its id), reading a not_met verdict for what is missing.
+- A verification that ended without a verdict (unjudgedCards, unjudgedExpectedResults, unjudgedGoal) is not work that failed: do not add cards for it or re-run the card. reverify it once when its failure is passing, such as the provider failing or limiting requests. When needsUser is set, or reverify is refused with needs_user, tell the user what to change (the verifier's model or account in settings) and that they can verify again from the board.
 Cards you add while the board runs wait for approval (awaitingApproval) before the loop assigns them: the project's permission mode decides who approves them (the user in ask, a reviewer model in auto, nobody in full). The cards already approved keep running meanwhile; do not add the same cards again.
-The verifier judges each outcome once its cards are done. When every outcome is met the owner merges the Goal branch and completes the Goal and its Plan; you never record their completion.
+The verifier judges each expected result once its cards are done. When every expected result is met the owner merges the Goal branch and completes the Goal and its Plan; you never record their completion.
 Cards in developer_decision wait for a person; do not move them yourself unless the user tells you to.`;
 
 const reasonText = {
@@ -379,13 +386,14 @@ const reasonText = {
   replan_requested: "A card keeps failing and asks to be replanned.",
   change_requested:
     "A user asked to change a running card: resolve it with resolve_change_request.",
-  outcomes_open: "A Goal outcome is unplanned or not_met: add cards that serve it.",
+  expected_results_open:
+    "An expected result of the Goal is unplanned or not_met: add cards that serve it.",
   file_overlap:
     "A card's expected files overlap a running card of another Goal; the later card waits. Reorder or split cards if waiting is not right.",
   goal_unverified:
-    "The Goal-level check rejected the Goal branch: add or replan cards to fix it; the merge is checked again once they are done.",
-  checks_unjudged:
-    "A card check, an outcome check or the Goal-level check ended without a verdict: recheck it if its failure is passing, or tell the user what to change; do not add cards for it or re-run the card.",
+    "The Goal-level verification rejected the Goal branch: add or replan cards to fix it; the merge is verified again once they are done.",
+  verifications_unjudged:
+    "The verification of a card, an expected result or the Goal ended without a verdict: reverify it if its failure is passing, or tell the user what to change; do not add cards for it or re-run the card.",
   upstream_regressed:
     "Another Goal merged into this Goal's target and a finished card no longer passes: add cards to fix it.",
   card_yielded:

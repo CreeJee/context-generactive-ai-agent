@@ -23,7 +23,7 @@ import { preReleaseChoices } from "../../src/kanban/contracts.ts";
 
 const goal = {
   statement: "Run a Goal as a board",
-  outcomes: [{ id: "O1", text: "Cards wait for people" }],
+  expectedResults: [{ id: "O1", text: "Cards wait for people" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -38,7 +38,7 @@ const step = (id: string) => ({
   dependsOn: [],
   acceptanceCriteria: [],
   ruleRefs: [],
-  outcomes: [],
+  expectedResults: [],
 });
 
 const orchestrator = BoardAuthor.cases.Orchestrator.make({ runId: "run-1" });
@@ -526,29 +526,29 @@ testAgent()("developer decisions across a restart", (it) => {
   );
 });
 
-describe("spec check schemas", () => {
-  const verdictJson = Schema.fromJsonString(VerdictFailure);
-  plainIt("decodes a Rejected without specCheck and round-trips one with it", () =>
+describe("spec verification schemas", () => {
+  plainIt("keeps a Rejected's spec verification under the names 0.11.4 stores", () =>
     Effect.runPromise(
       Effect.gen(function* () {
-        const old = yield* Schema.decodeEffect(verdictJson)('{"type":"Rejected","note":"short"}');
+        const old = yield* Schema.decodeEffect(VerdictFailure)({ type: "Rejected", note: "short" });
         expect(old).toEqual({ _tag: "Rejected", note: "short" });
-        const withCheck = VerdictFailure.cases.Rejected.make({
+        const spec = { specSummary: "s", extractedSignature: "x", rejectionReason: "r" };
+        const withVerification = VerdictFailure.cases.Rejected.make({
           note: "spec",
-          specCheck: {
-            check: "behavioral_spec",
-            specSummary: "s",
-            extractedSignature: "x",
-            rejectionReason: "r",
-          },
+          specVerification: { verification: "behavioral_spec", ...spec },
         });
-        const json = yield* Schema.encodeEffect(verdictJson)(withCheck);
-        expect(yield* Schema.decodeEffect(verdictJson)(json)).toEqual(withCheck);
+        const stored = yield* Schema.encodeEffect(VerdictFailure)(withVerification);
+        expect(stored).toEqual({
+          type: "Rejected",
+          note: "spec",
+          specCheck: { check: "behavioral_spec", ...spec },
+        });
+        expect(yield* Schema.decodeEffect(VerdictFailure)(stored)).toEqual(withVerification);
       }),
     ),
   );
 
-  plainIt("accepts only redesign and update_wiki for SpecCheckRejected", () => {
+  plainIt("accepts only redesign and update_wiki for a rejected spec verification", () => {
     const decode = Schema.decodeUnknownResult(DecisionAnswer);
     expect(Result.isSuccess(decode({ type: "SpecCheckRejected", choice: "redesign" }))).toBe(true);
     expect(Result.isSuccess(decode({ type: "SpecCheckRejected", choice: "update_wiki" }))).toBe(

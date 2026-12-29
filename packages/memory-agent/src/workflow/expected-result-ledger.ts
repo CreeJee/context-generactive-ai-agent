@@ -1,24 +1,24 @@
 import { Array as Arr, Context, Effect, Layer, Order, Schema, Struct } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import {
-  type GoalOutcome,
-  OutcomeId,
-  OutcomeStatus,
+  type ExpectedResult,
+  ExpectedResultId,
+  ExpectedResultStatus,
   type PlanStep,
   StepWork,
 } from "./contracts.ts";
 
-export { OutcomeStatus } from "./contracts.ts";
+export { ExpectedResultStatus } from "./contracts.ts";
 import { WorkflowStorageError } from "./workflow.ts";
 
 /**
- * One judgment of whether the Goal branch meets an outcome, made once every card serving the
- * outcome was done. It holds while the outcome keeps `outcomeText` and its cards keep the work in
- * `cards`.
+ * One judgment of whether the Goal branch meets an expected result, made once every card serving it
+ * was done. It holds while the expected result keeps `expectedResultText` and its cards keep the
+ * work in `cards`.
  */
-export const OutcomeVerdict = Schema.Struct({
-  outcomeId: OutcomeId,
-  outcomeText: Schema.String,
+export const ExpectedResultVerdict = Schema.Struct({
+  expectedResultId: ExpectedResultId,
+  expectedResultText: Schema.String,
   met: Schema.Boolean,
   summary: Schema.String,
   evidence: Schema.Array(Schema.String),
@@ -28,23 +28,23 @@ export const OutcomeVerdict = Schema.Struct({
   runId: Schema.NullOr(Schema.String),
   at: Schema.String,
 });
-export type OutcomeVerdict = typeof OutcomeVerdict.Type;
+export type ExpectedResultVerdict = typeof ExpectedResultVerdict.Type;
 
-/** An outcome status as the model reads it: one plain word. */
-export const outcomeStatusWord = OutcomeStatus.match({
+/** An expected result status as the model reads it: one plain word. */
+export const expectedResultStatusWord = ExpectedResultStatus.match({
   Unplanned: () => "unplanned" as const,
   InProgress: () => "in_progress" as const,
-  AwaitingCheck: () => "awaiting_check" as const,
+  AwaitingVerification: () => "awaiting_verification" as const,
   Met: () => "met" as const,
   NotMet: () => "not_met" as const,
 });
 
-export const OutcomeStanding = Schema.Struct({
-  outcomeId: OutcomeId,
-  outcomeText: Schema.String,
-  status: OutcomeStatus,
+export const ExpectedResultStanding = Schema.Struct({
+  expectedResultId: ExpectedResultId,
+  expectedResultText: Schema.String,
+  status: ExpectedResultStatus,
 });
-export type OutcomeStanding = typeof OutcomeStanding.Type;
+export type ExpectedResultStanding = typeof ExpectedResultStanding.Type;
 
 const byId = Order.mapInput(Order.String, (card: StepWork) => card.id);
 const sameWork = Schema.toEquivalence(Schema.Array(StepWork));
@@ -61,19 +61,25 @@ const workOf = (cards: readonly StepWork[]) =>
     byId,
   );
 
-/** Which work an outcome's verdict judges: the steps that name it, or the whole finished Plan. */
-export type OutcomeServed = "named" | "whole_plan";
+/**
+ * Which work an expected result's verdict judges: the steps that name it, or the whole finished
+ * Plan.
+ */
+export type ExpectedResultServed = "named" | "whole_plan";
 
 /**
- * The steps that serve an outcome: every step that names it. An outcome no step names is served
- * by the whole Plan once every step is done, and is judged on all of its work: Plans saved before
- * steps named their outcomes name none, and a planner may miss one the other cards reached.
+ * The steps that serve an expected result: every step that names it. An expected result no step
+ * names is served by the whole Plan once every step is done, and is judged on all of its work:
+ * Plans saved before steps named their expected results name none, and a planner may miss one the
+ * other cards reached.
  */
 export const servingSteps = (input: {
   readonly steps: readonly PlanStep[];
-  readonly outcomeId: string;
-}): { readonly served: OutcomeServed; readonly steps: readonly PlanStep[] } => {
-  const naming = input.steps.filter((step) => step.outcomes.includes(input.outcomeId));
+  readonly expectedResultId: string;
+}): { readonly served: ExpectedResultServed; readonly steps: readonly PlanStep[] } => {
+  const naming = input.steps.filter((step) =>
+    step.expectedResults.includes(input.expectedResultId),
+  );
   const wholePlan =
     naming.length === 0 &&
     input.steps.length > 0 &&
@@ -83,46 +89,49 @@ export const servingSteps = (input: {
     : { served: "named", steps: naming };
 };
 
-/** The cards an outcome's verdict judges, by id. */
+/** The cards an expected result's verdict judges, by id. */
 export const servingCards = (input: {
   readonly steps: readonly PlanStep[];
-  readonly outcomeId: string;
+  readonly expectedResultId: string;
 }) => workOf(servingSteps(input).steps);
 
-/** Each outcome of the Goal with its status, from the Plan's steps and each outcome's latest verdict. */
-export const outcomeStandings = ({
-  outcomes,
+/**
+ * Each expected result of the Goal with its status, from the Plan's steps and each expected
+ * result's latest verdict.
+ */
+export const expectedResultStandings = ({
+  expectedResults,
   steps,
   latest,
 }: {
-  readonly outcomes: readonly GoalOutcome[];
+  readonly expectedResults: readonly ExpectedResult[];
   readonly steps: readonly PlanStep[];
-  readonly latest: readonly OutcomeVerdict[];
-}): ReadonlyArray<OutcomeStanding> =>
-  outcomes.map(({ id, text }) => {
-    const serving = servingSteps({ steps, outcomeId: id }).steps;
+  readonly latest: readonly ExpectedResultVerdict[];
+}): ReadonlyArray<ExpectedResultStanding> =>
+  expectedResults.map(({ id, text }) => {
+    const serving = servingSteps({ steps, expectedResultId: id }).steps;
     const pending = serving.filter((step) => step.status !== "done").map((step) => step.id);
-    const verdict = latest.find((candidate) => candidate.outcomeId === id);
+    const verdict = latest.find((candidate) => candidate.expectedResultId === id);
     const holds =
       verdict !== undefined &&
-      verdict.outcomeText === text &&
+      verdict.expectedResultText === text &&
       sameWork(workOf(verdict.cards), workOf(serving));
-    const status: OutcomeStatus =
+    const status: ExpectedResultStatus =
       serving.length === 0
-        ? OutcomeStatus.cases.Unplanned.make({})
+        ? ExpectedResultStatus.cases.Unplanned.make({})
         : pending.length > 0
-          ? OutcomeStatus.cases.InProgress.make({ pending })
+          ? ExpectedResultStatus.cases.InProgress.make({ pending })
           : !holds
-            ? OutcomeStatus.cases.AwaitingCheck.make({ stale: verdict !== undefined })
+            ? ExpectedResultStatus.cases.AwaitingVerification.make({ stale: verdict !== undefined })
             : verdict.met
-              ? OutcomeStatus.cases.Met.make({ summary: verdict.summary })
-              : OutcomeStatus.cases.NotMet.make({ summary: verdict.summary });
-    return { outcomeId: id, outcomeText: text, status };
+              ? ExpectedResultStatus.cases.Met.make({ summary: verdict.summary })
+              : ExpectedResultStatus.cases.NotMet.make({ summary: verdict.summary });
+    return { expectedResultId: id, expectedResultText: text, status };
   });
 
 const StoredVerdict = Schema.Struct({
-  outcomeId: OutcomeId,
-  outcomeText: Schema.String,
+  expectedResultId: ExpectedResultId,
+  expectedResultText: Schema.String,
   met: Schema.BooleanFromBit,
   summary: Schema.String,
   evidence: Schema.fromJsonString(Schema.Array(Schema.String)),
@@ -132,22 +141,22 @@ const StoredVerdict = Schema.Struct({
   at: Schema.String,
 });
 
-/** The outcome verdicts of each Goal instance; a verdict is added, never changed. */
-export class OutcomeLedger extends Context.Service<
-  OutcomeLedger,
+/** The expected result verdicts of each Goal instance; a verdict is added, never changed. */
+export class ExpectedResultLedger extends Context.Service<
+  ExpectedResultLedger,
   {
     readonly record: (
       goalInstanceId: string,
-      verdict: OutcomeVerdict,
+      verdict: ExpectedResultVerdict,
     ) => Effect.Effect<void, WorkflowStorageError>;
-    /** Each outcome's latest verdict. */
+    /** Each expected result's latest verdict. */
     readonly latest: (
       goalInstanceId: string,
-    ) => Effect.Effect<ReadonlyArray<OutcomeVerdict>, WorkflowStorageError>;
+    ) => Effect.Effect<ReadonlyArray<ExpectedResultVerdict>, WorkflowStorageError>;
   }
->()("memory-agent/workflow/outcome-ledger/OutcomeLedger") {
+>()("memory-agent/workflow/expected-result-ledger/ExpectedResultLedger") {
   static readonly layer = Layer.effect(
-    OutcomeLedger,
+    ExpectedResultLedger,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const insert = SqlSchema.void({
@@ -155,7 +164,7 @@ export class OutcomeLedger extends Context.Service<
         execute: ({ goalInstanceId, verdict }) =>
           sql`INSERT INTO workflow_outcome_verdicts (goal_instance_id, outcome_id, outcome_text, met,
               summary, evidence_json, cards_json, goal_head, run_id, at)
-            VALUES (${goalInstanceId}, ${verdict.outcomeId}, ${verdict.outcomeText}, ${verdict.met},
+            VALUES (${goalInstanceId}, ${verdict.expectedResultId}, ${verdict.expectedResultText}, ${verdict.met},
               ${verdict.summary}, ${verdict.evidence}, ${verdict.cards}, ${verdict.goalHead},
               ${verdict.runId}, ${verdict.at})`,
       });
@@ -163,8 +172,8 @@ export class OutcomeLedger extends Context.Service<
         Request: Schema.String,
         Result: StoredVerdict,
         execute: (goalInstanceId) =>
-          sql`SELECT outcome_id AS "outcomeId", outcome_text AS "outcomeText", met, summary,
-              evidence_json AS evidence, cards_json AS cards, goal_head AS "goalHead",
+          sql`SELECT outcome_id AS "expectedResultId", outcome_text AS "expectedResultText", met,
+              summary, evidence_json AS evidence, cards_json AS cards, goal_head AS "goalHead",
               run_id AS "runId", at
             FROM workflow_outcome_verdicts verdict
             WHERE goal_instance_id = ${goalInstanceId}

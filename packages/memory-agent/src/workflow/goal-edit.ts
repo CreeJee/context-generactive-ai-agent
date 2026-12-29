@@ -1,6 +1,6 @@
 import { Effect, Match, Schema } from "effect";
 import { eachAction } from "../each-action.ts";
-import { GoalOutcome, GoalQuestion, OutcomeId, type GoalArtifact } from "./contracts.ts";
+import { ExpectedResult, GoalQuestion, ExpectedResultId, type GoalArtifact } from "./contracts.ts";
 import type { UpdateGoal } from "./workflow.ts";
 
 /** The Goal's plain text lists an edit can change item by item. */
@@ -16,7 +16,8 @@ const Text = Schema.String.pipe(Schema.check(Schema.isTrimmed(), Schema.isMinLen
 
 /**
  * One small change to the current Goal; `action` picks it. A change names what it touches by id
- * (outcomes, questions) or by exact text (list items), so the rest of the Goal is not resent.
+ * (expected results, questions) or by exact text (list items), so the rest of the Goal is not
+ * resent.
  */
 const GoalEdit = Schema.Union([
   Schema.Struct({ action: Schema.Literal("set_statement"), statement: Text }),
@@ -24,9 +25,16 @@ const GoalEdit = Schema.Union([
     action: Schema.Literal("set_status"),
     status: Schema.Literals(["draft", "active"]),
   }),
-  Schema.Struct({ action: Schema.Literal("add_outcome"), outcome: GoalOutcome }),
-  Schema.Struct({ action: Schema.Literal("edit_outcome"), outcomeId: OutcomeId, text: Text }),
-  Schema.Struct({ action: Schema.Literal("remove_outcome"), outcomeId: OutcomeId }),
+  Schema.Struct({ action: Schema.Literal("add_expected_result"), expectedResult: ExpectedResult }),
+  Schema.Struct({
+    action: Schema.Literal("edit_expected_result"),
+    expectedResultId: ExpectedResultId,
+    text: Text,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("remove_expected_result"),
+    expectedResultId: ExpectedResultId,
+  }),
   eachAction({ actions: ["add_item", "remove_item"], fields: { list: GoalList, text: Text } }),
   Schema.Struct({ action: Schema.Literal("edit_item"), list: GoalList, text: Text, newText: Text }),
   Schema.Struct({ action: Schema.Literal("add_question"), question: GoalQuestion }),
@@ -54,8 +62,8 @@ export class GoalEditRefused extends Schema.TaggedError<
   reason: Schema.Literals([
     "goal_missing",
     "goal_version_conflict",
-    "outcome_missing",
-    "outcome_exists",
+    "expected_result_missing",
+    "expected_result_exists",
     "item_missing",
     "item_exists",
     "question_missing",
@@ -78,7 +86,7 @@ export const applyGoalEdits = Effect.fnUntraced(function* (
     return yield* GoalEditRefused.make({ reason: "goal_version_conflict", edit: null });
   const start: UpdateGoal = {
     statement: goal.statement,
-    outcomes: goal.outcomes,
+    expectedResults: goal.expectedResults,
     constraints: goal.constraints,
     nonGoals: goal.nonGoals,
     assumptions: goal.assumptions,
@@ -99,33 +107,41 @@ const applyGoalEdit = (
 ): Effect.Effect<UpdateGoal, GoalEditRefused> => {
   const refuse = (reason: GoalEditRefused["reason"]) =>
     Effect.fail(GoalEditRefused.make({ reason, edit: index }));
-  const hasOutcome = (id: string) => draft.outcomes.some((outcome) => outcome.id === id);
+  const hasExpectedResult = (id: string) =>
+    draft.expectedResults.some((expectedResult) => expectedResult.id === id);
   const hasQuestion = (id: string) => draft.openQuestions.some((question) => question.id === id);
   const hasItem = (list: GoalList, text: string) => draft[list].includes(text);
   return Match.value(edit).pipe(
     Match.discriminatorsExhaustive("action")({
       set_statement: ({ statement }) => Effect.succeed({ ...draft, statement }),
       set_status: ({ status }) => Effect.succeed({ ...draft, status }),
-      add_outcome: ({ outcome }) =>
-        hasOutcome(outcome.id)
-          ? refuse("outcome_exists")
-          : Effect.succeed({ ...draft, outcomes: [...draft.outcomes, outcome] }),
-      edit_outcome: ({ outcomeId, text }) =>
-        hasOutcome(outcomeId)
+      add_expected_result: ({ expectedResult }) =>
+        hasExpectedResult(expectedResult.id)
+          ? refuse("expected_result_exists")
+          : Effect.succeed({
+              ...draft,
+              expectedResults: [...draft.expectedResults, expectedResult],
+            }),
+      edit_expected_result: ({ expectedResultId, text }) =>
+        hasExpectedResult(expectedResultId)
           ? Effect.succeed({
               ...draft,
-              outcomes: draft.outcomes.map((outcome) =>
-                outcome.id === outcomeId ? { ...outcome, text } : outcome,
+              expectedResults: draft.expectedResults.map((expectedResult) =>
+                expectedResult.id === expectedResultId
+                  ? { ...expectedResult, text }
+                  : expectedResult,
               ),
             })
-          : refuse("outcome_missing"),
-      remove_outcome: ({ outcomeId }) =>
-        hasOutcome(outcomeId)
+          : refuse("expected_result_missing"),
+      remove_expected_result: ({ expectedResultId }) =>
+        hasExpectedResult(expectedResultId)
           ? Effect.succeed({
               ...draft,
-              outcomes: draft.outcomes.filter((outcome) => outcome.id !== outcomeId),
+              expectedResults: draft.expectedResults.filter(
+                (expectedResult) => expectedResult.id !== expectedResultId,
+              ),
             })
-          : refuse("outcome_missing"),
+          : refuse("expected_result_missing"),
       add_item: ({ list, text }) =>
         hasItem(list, text)
           ? refuse("item_exists")

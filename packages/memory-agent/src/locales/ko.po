@@ -47,12 +47,12 @@ msgid "{name}에 로그인해야 합니다. 에디터의 로그인 방법으로 
 msgstr "{name}에 로그인해야 합니다. 에디터의 로그인 방법으로 {name}에 로그인하거나 앱에서 로그인해 주십시오."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 오케스트레이터가 처리합니다."
-msgstr "{named} 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 오케스트레이터가 처리합니다."
+msgid "{named} 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 플래너가 처리합니다."
+msgstr "{named} 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 플래너가 처리합니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 오케스트레이터가 처리합니다."
-msgstr "{named} 카드는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 오케스트레이터가 처리합니다."
+msgid "{named} 카드는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 플래너가 처리합니다."
+msgstr "{named} 카드는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 플래너가 처리합니다."
 
 #: src/acp/board-command.ts
 msgid "{named} 카드를 {goal} 대화의 Plan 끝으로 옮겼습니다."
@@ -191,10 +191,6 @@ msgid "`/board order <대화|last>`: 프로젝트의 Goal 순서에서 이 Goal�
 msgstr "`/board order <대화|last>`: 프로젝트의 Goal 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. `last`면 맨 뒤로 보냅니다."
 
 #: src/acp/board-command.ts
-msgid "`/board recheck`: 판정 없이 끝난 결과를 다시 검증합니다."
-msgstr "`/board recheck`: 판정 없이 끝난 결과를 다시 검증합니다."
-
-#: src/acp/board-command.ts
 msgid "`/board release <카드>`: 카드의 보류를 풉니다."
 msgstr "`/board release <카드>`: 카드의 보류를 풉니다."
 
@@ -209,6 +205,10 @@ msgstr "`/board restart`: 멈춘 보드 루프를 다시 돌립니다."
 #: src/acp/board-command.ts
 msgid "`/board retarget`: 프로젝트에 지금 checkout한 브랜치를 Goal의 대상 브랜치로 삼습니다. 카드 브랜치가 생기기 전에만 됩니다."
 msgstr "`/board retarget`: 프로젝트에 지금 checkout한 브랜치를 Goal의 대상 브랜치로 삼습니다. 카드 브랜치가 생기기 전에만 됩니다."
+
+#: src/acp/board-command.ts
+msgid "`/board reverify`: 판정 없이 끝난 검증을 다시 합니다."
+msgstr "`/board reverify`: 판정 없이 끝난 검증을 다시 합니다."
 
 #: src/acp/board-command.ts
 msgid "`/board show [카드]`: 보드를 카드 번호와 함께 보입니다. 카드를 적으면 그 카드의 설명과 완료 조건을 보입니다."
@@ -261,8 +261,8 @@ msgid "Claude 대화에서는 이미지 생성이 꺼져 있습니다. 설정의
 msgstr "Claude 대화에서는 이미지 생성이 꺼져 있습니다. 설정의 \"Claude에서 이미지 생성\"을 \"매번 확인\"이나 \"항상 허용\"으로 바꿔 주십시오."
 
 #: src/acp/board-command.ts
-msgid "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 카드에 어떤 영향을 주는지 오케스트레이터가 판단하지 못했습니다."
-msgstr "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 카드에 어떤 영향을 주는지 오케스트레이터가 판단하지 못했습니다."
+msgid "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 카드에 어떤 영향을 주는지 플래너가 판단하지 못했습니다."
+msgstr "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 카드에 어떤 영향을 주는지 플래너가 판단하지 못했습니다."
 
 #. An agent at work checking the whole Goal branch before it merges
 #: src/acp/agent-bridge.ts
@@ -295,8 +295,8 @@ msgid "Goal 브랜치 통합 충돌"
 msgstr "Goal 브랜치 통합 충돌"
 
 #: src/acp/board-command.ts
-msgid "Goal 브랜치가 스펙 검사에서 {rejections}번 연속 거절됐습니다. 스펙 요약: {specSummary} / 추출 시그니처: {extractedSignature} / 거절 사유: {rejectionReason}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검사를 건너뛰는 답은 없습니다."
-msgstr "Goal 브랜치가 스펙 검사에서 {rejections}번 연속 거절됐습니다. 스펙 요약: {specSummary} / 추출 시그니처: {extractedSignature} / 거절 사유: {rejectionReason}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검사를 건너뛰는 답은 없습니다."
+msgid "Goal 브랜치가 스펙 검증에서 {rejections}번 연속 거절됐습니다. 스펙 요약: {specSummary} / 추출 시그니처: {extractedSignature} / 거절 사유: {rejectionReason}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검증을 건너뛰는 답은 없습니다."
+msgstr "Goal 브랜치가 스펙 검증에서 {rejections}번 연속 거절됐습니다. 스펙 요약: {specSummary} / 추출 시그니처: {extractedSignature} / 거절 사유: {rejectionReason}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검증을 건너뛰는 답은 없습니다."
 
 #: src/acp/board-command.ts
 msgid "Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 대상 브랜치를 바꿀 수 없습니다."
@@ -317,8 +317,8 @@ msgid "Goal끼리 서로 기다리게 되어 그렇게 할 수 없습니다."
 msgstr "Goal끼리 서로 기다리게 되어 그렇게 할 수 없습니다."
 
 #: src/acp/board-command.ts
-msgid "Goal에 없는 결과를 가리키는 카드입니다."
-msgstr "Goal에 없는 결과를 가리키는 카드입니다."
+msgid "Goal에 없는 기대 결과를 가리키는 카드입니다."
+msgstr "Goal에 없는 기대 결과를 가리키는 카드입니다."
 
 #: src/acp/board-command.ts
 msgid "Goal은 자기 자신을 기다릴 수 없습니다."
@@ -486,11 +486,6 @@ msgstr "검증"
 msgid "검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다."
 msgstr "검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다."
 
-#. An agent at work checking whether the Goal meets one of its outcomes
-#: src/acp/agent-bridge.ts
-msgid "결과 검증"
-msgstr "결과 검증"
-
 #: src/acp/agent-bridge.ts
 msgid "고른 메시지를 대화에서 찾지 못해 거기서 갈라 낼 수 없습니다."
 msgstr "고른 메시지를 대화에서 찾지 못해 거기서 갈라 낼 수 없습니다."
@@ -589,6 +584,11 @@ msgstr "그사이 카드의 열이 바뀌었습니다. `/board show`로 다시 �
 msgid "근거 추적"
 msgstr "근거 추적"
 
+#. An agent at work verifying one of the Goal's expected results
+#: src/acp/agent-bridge.ts
+msgid "기대 결과 검증"
+msgstr "기대 결과 검증"
+
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
 msgid "기억 검색"
@@ -639,7 +639,7 @@ msgstr "다른 프로젝트의 Goal은 기다릴 수 없습니다."
 msgid "다시 대기열에 넣기"
 msgstr "다시 대기열에 넣기"
 
-#. Decision answer: redesign the Goal's code so the spec check passes
+#. Decision answer: redesign the Goal's code so the spec verification passes
 #: src/acp/board-command.ts
 msgid "다시 설계"
 msgstr "다시 설계"
@@ -974,8 +974,8 @@ msgid "셸 실행"
 msgstr "셸 실행"
 
 #: src/acp/board-command.ts
-msgid "스펙 검사 연속 거절"
-msgstr "스펙 검사 연속 거절"
+msgid "스펙 검증 연속 거절"
+msgstr "스펙 검증 연속 거절"
 
 #. Mark of a kanban card waiting for approval
 #: src/acp/board-command.ts
@@ -1552,16 +1552,16 @@ msgid "판단을 기다리는 것"
 msgstr "판단을 기다리는 것"
 
 #: src/acp/board-command.ts
-msgid "판정 없이 끝난 결과가 {count}개 있습니다. `/board recheck`로 다시 검증합니다."
-msgstr "판정 없이 끝난 결과가 {count}개 있습니다. `/board recheck`로 다시 검증합니다."
+msgid "판정 없이 끝난 검증을 다시 합니다."
+msgstr "판정 없이 끝난 검증을 다시 합니다."
 
 #: src/acp/board-command.ts
-msgid "판정 없이 끝난 결과를 다시 검증합니다."
-msgstr "판정 없이 끝난 결과를 다시 검증합니다."
+msgid "판정 없이 끝난 기대 결과 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
+msgstr "판정 없이 끝난 기대 결과 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
 
 #: src/acp/board-command.ts
-msgid "판정 없이 끝난 카드 검증이 {count}개 있습니다. `/board recheck`로 다시 검증합니다."
-msgstr "판정 없이 끝난 카드 검증이 {count}개 있습니다. `/board recheck`로 다시 검증합니다."
+msgid "판정 없이 끝난 카드 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
+msgstr "판정 없이 끝난 카드 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
 
 #: src/acp/agent-bridge.ts
 msgid "폴더를 찾을 수 없습니다: {cwd}"

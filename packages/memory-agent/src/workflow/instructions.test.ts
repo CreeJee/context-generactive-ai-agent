@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import { workflowActions } from "./actions.ts";
 import { cardCapabilities } from "./card-capabilities.ts";
-import { OutcomeStatus } from "./outcome-ledger.ts";
+import { ExpectedResultStatus } from "./expected-result-ledger.ts";
 import { builtInWorkflowRules, rulePhases } from "./rules.ts";
 import { wikiGuidance, workflowInstructions } from "./tools.ts";
 import type { WorkflowPhase, WorkflowState } from "./workflow.ts";
@@ -73,7 +73,7 @@ describe("workflowInstructions", () => {
         goal: {
           version: 1,
           statement: "Resolve two independent changes",
-          outcomes: [{ id: "O1", text: "Both changes planned" }],
+          expectedResults: [{ id: "O1", text: "Both changes planned" }],
           constraints: [],
           nonGoals: [],
           assumptions: [],
@@ -97,15 +97,15 @@ describe("workflowInstructions", () => {
 
     expect(prompt).toContain("Which approach for the second change?");
   });
-  test("shows a board's outcomes with the ledger's status and verdict, every one of them", () => {
-    const outcomes = ["O1", "O2", "O3", "O4", "O5", "O6", "O7"].map((id) => ({
+  test("shows a board's expected results with the ledger's status and verdict, every one of them", () => {
+    const expectedResults = ["O1", "O2", "O3", "O4", "O5", "O6", "O7"].map((id) => ({
       id,
-      text: `Outcome ${id}`,
+      text: `Expected result ${id}`,
     }));
     const goal = {
       version: 1,
       statement: "Ship the feature",
-      outcomes,
+      expectedResults,
       constraints: [],
       nonGoals: [],
       assumptions: [],
@@ -123,20 +123,20 @@ describe("workflowInstructions", () => {
     };
     const prompt = workflowInstructions({ ...state("running"), goal }, resolved("running"), "g", [
       {
-        outcomeId: "O1",
-        outcomeText: "Outcome O1",
-        status: OutcomeStatus.cases.Met.make({ summary: "search returns results" }),
+        expectedResultId: "O1",
+        expectedResultText: "Expected result O1",
+        status: ExpectedResultStatus.cases.Met.make({ summary: "search returns results" }),
       },
       {
-        outcomeId: "O2",
-        outcomeText: "Outcome O2",
-        status: OutcomeStatus.cases.InProgress.make({ pending: ["c2"] }),
+        expectedResultId: "O2",
+        expectedResultText: "Expected result O2",
+        status: ExpectedResultStatus.cases.InProgress.make({ pending: ["c2"] }),
       },
     ]);
-    expect(prompt).toContain("O1 [met]: Outcome O1 (verdict: search returns results)");
-    expect(prompt).toContain("O2 [in_progress]: Outcome O2");
-    // Outcomes the ledger does not name show without a status; none is cut from the list.
-    expect(prompt).toContain("- O7: Outcome O7");
+    expect(prompt).toContain("O1 [met]: Expected result O1 (verdict: search returns results)");
+    expect(prompt).toContain("O2 [in_progress]: Expected result O2");
+    // Expected results the ledger does not name show without a status; none is cut from the list.
+    expect(prompt).toContain("- O7: Expected result O7");
   });
 
   test("a recorded non-blocking question does not prevent a ready Plan from executing", () => {
@@ -144,7 +144,7 @@ describe("workflowInstructions", () => {
     const goal: NonNullable<WorkflowState["goal"]> = {
       version: 1,
       statement: "Investigate",
-      outcomes: [{ id: "O1", text: "Evidence" }],
+      expectedResults: [{ id: "O1", text: "Evidence" }],
       constraints: [],
       nonGoals: [],
       assumptions: [],
@@ -196,7 +196,7 @@ describe("workflowInstructions", () => {
       goal: {
         version: 2,
         statement: "Long task",
-        outcomes: [],
+        expectedResults: [],
         constraints: ["Stop after 10 minutes without edits", "Stop after two failed approaches"],
         nonGoals: ["Do not replace the live runtime"],
         assumptions: [],
@@ -224,7 +224,7 @@ describe("workflowInstructions", () => {
             dependsOn: ["P03B1"],
             acceptanceCriteria: ["Persisted replay passes"],
             ruleRefs: ["workflow.execute.approved@1"],
-            outcomes: [],
+            expectedResults: [],
             status: "in_progress",
             evidence: Array.from({ length: 8 }, (_, i) => `receipt-${i}`),
           },

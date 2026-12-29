@@ -162,7 +162,7 @@ export const repair = (conflict: GoalStateConflict): GoalState =>
   Match.valueTags(conflict, {
     GoalCompletedPhaseOpen: ({ standing }) =>
       GoalState.Completed({ standing: { ...standing, phase: "completed" } }),
-    // The board judges the outcomes again and completes the Goal once they are met.
+    // The board judges the expected results again and completes the Goal once they are met.
     PlanCompletedGoalOpen: ({ standing }) => {
       const repaired: Standing = {
         ...standing,
@@ -236,8 +236,8 @@ export type GoalEvent = Data.TaggedEnum<{
   NewGoalStarted: { readonly status: "draft" | "active" };
   /** A board change; `closes` when it ends the Plan. The step fields describe the changed steps. */
   BoardEdited: { readonly closes: boolean; readonly done: boolean; readonly proven: boolean };
-  /** The verifier judged every outcome of the Goal met and the owner delivered its work. */
-  OutcomesMet: {};
+  /** The verifier judged every expected result of the Goal met and the owner delivered its work. */
+  ExpectedResultsMet: {};
   /** A kanban board sorted its cards for the Goal's current version; its Plan now follows it. */
   CardsReclassified: {};
 }>;
@@ -256,7 +256,7 @@ export interface GoalRefusals {
   readonly NewGoalRequested: "goal_missing" | "phase_not_authorized";
   readonly NewGoalStarted: "goal_missing" | "phase_not_authorized";
   readonly BoardEdited: "plan_missing";
-  readonly OutcomesMet:
+  readonly ExpectedResultsMet:
     | "goal_missing"
     | "goal_terminal"
     | "goal_not_active"
@@ -448,7 +448,7 @@ const reclassify = ({ standing }: { readonly standing: Standing }) =>
     ? refused("goal_not_active")
     : moved({ ...standing, plan: { ...standing.plan, current: true } });
 
-/** The Goal and its Plan complete together; only the outcome verdicts complete them. */
+/** The Goal and its Plan complete together; only the expected result verdicts complete them. */
 const meet = ({ standing }: { readonly standing: Standing }) =>
   standing.plan === null
     ? refused("plan_not_executing")
@@ -605,7 +605,7 @@ export const goalTransitions: GoalTransitions = {
       Closed: editBoard(event),
       Completed: editBoard(event),
     }),
-  OutcomesMet: (state) =>
+  ExpectedResultsMet: (state) =>
     Match.valueTags(state, {
       NoGoal: () => refused("goal_missing"),
       Running: meet,
@@ -648,7 +648,7 @@ export const transition: {
     NewGoalRequested: (value) => goalTransitions.NewGoalRequested(state, value),
     NewGoalStarted: (value) => goalTransitions.NewGoalStarted(state, value),
     BoardEdited: (value) => goalTransitions.BoardEdited(state, value),
-    OutcomesMet: (value) => goalTransitions.OutcomesMet(state, value),
+    ExpectedResultsMet: (value) => goalTransitions.ExpectedResultsMet(state, value),
     CardsReclassified: (value) => goalTransitions.CardsReclassified(state, value),
   }),
 );

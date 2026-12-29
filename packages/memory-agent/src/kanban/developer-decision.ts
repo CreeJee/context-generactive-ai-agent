@@ -35,6 +35,7 @@ import {
   DecisionKind,
   DeveloperDecisionPayload,
   developerDecisionWorkflow,
+  DecisionKindTag,
 } from "./developer-decision-schema.ts";
 
 export { DecisionKind } from "./developer-decision-schema.ts";
@@ -48,7 +49,7 @@ const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.ma
   FileOverlap: () => "card" as const,
   ProtectedBranchMerge: () => "goal" as const,
   MergeConflict: () => "goal" as const,
-  SpecCheckRejected: () => "goal" as const,
+  SpecVerificationRejected: () => "goal" as const,
   PreReleaseReview: () => "goal" as const,
 });
 
@@ -64,7 +65,7 @@ const decisionChoices = {
   ProtectedBranchMerge: { create_pr: null, manual_merge: null },
   MergeConflict: { resolved: null, stop: null },
   FileOverlap: { wait: "ready", proceed: "ready" },
-  SpecCheckRejected: { redesign: null, update_wiki: null },
+  SpecVerificationRejected: { redesign: null, update_wiki: null },
   PreReleaseReview: { merge: null, create_pr: null, manual_merge: null, rework: null },
 } as const satisfies {
   readonly [Tag in keyof typeof DecisionAnswer.cases]: Record<
@@ -80,7 +81,7 @@ const answeredCardStatus: (answer: DecisionAnswer) => CardStatus | null = Decisi
   ProtectedBranchMerge: ({ choice }) => decisionChoices.ProtectedBranchMerge[choice],
   MergeConflict: ({ choice }) => decisionChoices.MergeConflict[choice],
   FileOverlap: ({ choice }) => decisionChoices.FileOverlap[choice],
-  SpecCheckRejected: ({ choice }) => decisionChoices.SpecCheckRejected[choice],
+  SpecVerificationRejected: ({ choice }) => decisionChoices.SpecVerificationRejected[choice],
   PreReleaseReview: ({ choice }) => decisionChoices.PreReleaseReview[choice],
 });
 
@@ -99,7 +100,7 @@ export type DecisionOccasion = Data.TaggedEnum<{
   ProtectedBranchMerge: { readonly head: string };
   MergeConflict: { readonly goalHead: string; readonly targetHead: string };
   FileOverlap: { readonly otherGoalInstanceId: string };
-  SpecCheckRejected: { readonly answered: number };
+  SpecVerificationRejected: { readonly answered: number };
   /**
    * Keyed by the Goal head, so a rework's new head asks anew, and by the Goal's closed reviews,
    * so a review a 4-A answer closed is asked anew at the same head.
@@ -118,7 +119,7 @@ const occasionKey = (occasion: DecisionOccasion) =>
     ProtectedBranchMerge: ({ head }) => `protected_branch:${head}`,
     MergeConflict: ({ goalHead, targetHead }) => `merge_conflict:${goalHead}:${targetHead}`,
     FileOverlap: ({ otherGoalInstanceId }) => `file_overlap:${otherGoalInstanceId}`,
-    SpecCheckRejected: ({ answered }) => `spec_check_rejected:${answered}`,
+    SpecVerificationRejected: ({ answered }) => `spec_check_rejected:${answered}`,
     PreReleaseReview: ({ head, closed }) => `pre_release_review:${head}:${closed}`,
   });
 
@@ -258,11 +259,11 @@ const answerFits = (kind: DecisionKind, answer: DecisionAnswer) =>
         DecisionAnswer.guards.PreReleaseReview(answer) &&
         preReleaseChoices(facts).includes(answer.choice),
     },
-    (other) => DecisionAnswer.guards[tagOf(other)](answer),
+    (other) => tagOf(other) === tagOf(answer),
   );
 
 const sameAnswer = (left: DecisionAnswer, right: DecisionAnswer) =>
-  DecisionAnswer.guards[tagOf(left)](right) && left.choice === right.choice;
+  tagOf(left) === tagOf(right) && left.choice === right.choice;
 
 const make = Effect.gen(function* () {
   const engine = yield* WorkflowEngine.WorkflowEngine;
@@ -369,8 +370,11 @@ const make = Effect.gen(function* () {
       Goal: ({ sessionId, goalInstanceId }): Condition =>
         sql`request.session_id = ${sessionId} AND request.goal_instance_id = ${goalInstanceId}`,
     });
-  const ofKind = (kinds: EffectArray.NonEmptyReadonlyArray<DecisionKind["_tag"]>): Condition =>
-    sql`request.kind_json ->> '$.type' IN ${sql.in(kinds)}`;
+  const ofKind = (kinds: EffectArray.NonEmptyReadonlyArray<DecisionKind["_tag"]>) =>
+    Schema.encodeEffect(Schema.Array(DecisionKindTag))(kinds).pipe(
+      Effect.orDie,
+      Effect.map((stored): Condition => sql`request.kind_json ->> '$.type' IN ${sql.in(stored)}`),
+    );
 
   const requestsWhere = (conditions: ReadonlyArray<Condition>, order: Condition) =>
     sql`SELECT json_group_array(json_object('key', request.key, 'request', json(${requestJson}))
@@ -637,7 +641,7 @@ const make = Effect.gen(function* () {
       scope: DecisionScope,
       kinds: EffectArray.NonEmptyReadonlyArray<DecisionKind["_tag"]>,
       reason: DecisionCloseReason,
-    ) => closeWhere([inScope(scope), ofKind(kinds)], reason),
+    ) => Effect.flatMap(ofKind(kinds), (kind) => closeWhere([inScope(scope), kind], reason)),
 
     /** Closes the session's open waits whose Goal is no longer the session's current one. */
     closeSuperseded,
@@ -654,7 +658,9 @@ const make = Effect.gen(function* () {
 
     /** How many of the scope's requests of one kind stand where `state` says. */
     count: (scope: DecisionScope, kind: DecisionKind["_tag"], state: DecisionState["_tag"]) =>
-      countWhere([inScope(scope), ofKind([kind]), sql`request.state = ${state}`]),
+      Effect.flatMap(ofKind([kind]), (stored) =>
+        countWhere([inScope(scope), stored, sql`request.state = ${state}`]),
+      ),
 
     /**
      * The Goal's answered requests whose follow-up the orchestrator loop has not done yet, oldest
@@ -676,15 +682,19 @@ const make = Effect.gen(function* () {
      * when nobody chose yet.
      */
     overlapChoice: (scope: DecisionScope, otherGoalInstanceId: string) =>
-      sql`SELECT request.answer_json ->> '$.choice' AS choice FROM ${decisionRequests}
-        WHERE ${sql.and([
-          inScope(scope),
-          ofKind(["FileOverlap"]),
-          answered,
-          sql`request.kind_json ->> '$.otherGoalInstanceId' = ${otherGoalInstanceId}`,
-          sql`request.answer_json ->> '$.type' = 'FileOverlap'`,
-        ])}
-        ORDER BY ${newestFirst} LIMIT 1`.pipe(
+      Effect.flatMap(
+        ofKind(["FileOverlap"]),
+        (overlap) =>
+          sql`SELECT request.answer_json ->> '$.choice' AS choice FROM ${decisionRequests}
+            WHERE ${sql.and([
+              inScope(scope),
+              overlap,
+              answered,
+              sql`request.kind_json ->> '$.otherGoalInstanceId' = ${otherGoalInstanceId}`,
+              sql`request.answer_json ->> '$.type' = 'FileOverlap'`,
+            ])}
+            ORDER BY ${newestFirst} LIMIT 1`,
+      ).pipe(
         decoded(OverlapChoiceRow),
         Effect.map((rows) => Option.map(EffectArray.head(rows), (row) => row.choice)),
       ),

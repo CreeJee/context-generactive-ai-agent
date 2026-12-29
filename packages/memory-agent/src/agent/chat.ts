@@ -183,7 +183,10 @@ import {
 } from "../workflow/workflow.ts";
 import { WorkflowTools, workflowInstructions } from "../workflow/tools.ts";
 import { createWorkflowToolRefusalHook, refuseWorkflowToolCall } from "../workflow/tool-refusal.ts";
-import { OutcomeLedger, outcomeStandings } from "../workflow/outcome-ledger.ts";
+import {
+  ExpectedResultLedger,
+  expectedResultStandings,
+} from "../workflow/expected-result-ledger.ts";
 import {
   type WorkflowBlocker,
   WorkflowExecution,
@@ -562,7 +565,7 @@ const make = Effect.gen(function* () {
   const kanbanAttempts = yield* CardAttempts;
   const kanbanOrchestrator = yield* KanbanOrchestrator;
   const boardActions = yield* KanbanBoardActions;
-  const outcomeLedger = yield* OutcomeLedger;
+  const expectedResultLedger = yield* ExpectedResultLedger;
   const developerDecisions = yield* DeveloperDecisions;
   /** Resolves a queued new Goal; once it applies, the replaced Goal's waits for people close. */
   const resolveNewGoal = (sessionId: string, runId: string) =>
@@ -1249,13 +1252,13 @@ const make = Effect.gen(function* () {
       },
       { concurrency: "unbounded" },
     );
-    // A board's planner reads where each outcome stands in the ledger.
+    // A board's planner reads where each expected result stands in the ledger.
     const standings =
       onKanbanBoard && goalInstanceId !== null
-        ? outcomeStandings({
-            outcomes: workflow.goal?.outcomes ?? [],
+        ? expectedResultStandings({
+            expectedResults: workflow.goal?.expectedResults ?? [],
             steps: workflow.plan?.steps ?? [],
-            latest: yield* outcomeLedger.latest(goalInstanceId),
+            latest: yield* expectedResultLedger.latest(goalInstanceId),
           })
         : [];
     const workflowPrompt = workflowInstructions(workflow, resolvedRules, goalInstanceId, standings);

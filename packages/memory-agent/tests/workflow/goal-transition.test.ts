@@ -1,4 +1,4 @@
-import { Data, Effect, Match, Schema } from "effect";
+import { Data, Effect, Match, Schema, Struct } from "effect";
 import { BoardEdit } from "../../src/workflow/board-edit.ts";
 import { expect } from "vite-plus/test";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -20,7 +20,7 @@ import { revisionStateSql } from "../../src/workflow/state-rows.ts";
 
 const goal = {
   statement: "first",
-  outcomes: [{ id: "O1", text: "first success" }],
+  expectedResults: [{ id: "O1", text: "first success" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -40,17 +40,23 @@ const transition = (previousGoalInstanceId: string | null) => ({
   action: "new_independent_goal" as const,
   previousGoalInstanceId,
   reason: "explicit independent task",
-  goal: { ...goal, statement: "second", outcomes: [{ id: "O1", text: "different success" }] },
+  goal: {
+    ...goal,
+    statement: "second",
+    expectedResults: [{ id: "O1", text: "different success" }],
+  },
 });
 
-/** Completes the first Goal the way a board does once the verifier judged its outcome met. */
+/**
+ * Completes the first Goal the way a board does once the verifier judged its expected result met.
+ */
 const closeGoal = Effect.fnUntraced(function* (session: string) {
   const workflows = yield* Workflows;
   yield* workflows.move(session, "run");
   expect(
-    yield* workflows.completeFromOutcomes(
+    yield* workflows.completeFromExpectedResults(
       session,
-      { goalVersion: 1, planVersion: 1, met: [{ outcomeId: "O1", summary: "old proof" }] },
+      { goalVersion: 1, planVersion: 1, met: [{ expectedResultId: "O1", summary: "old proof" }] },
       BoardAuthor.cases.Orchestrator.make({ runId: "test" }),
     ),
   ).toBe(true);
@@ -194,7 +200,7 @@ const transitionCases: ReadonlyArray<{
   /** Where the session moves before the request, unless its Goal was closed. */
   readonly to: WorkflowMove;
   readonly phase: WorkflowState["phase"];
-  /** The verifier judged the first Goal's outcomes met before the transition. */
+  /** The verifier judged the first Goal's expected results met before the transition. */
   readonly closed: boolean;
   readonly historicalRun: "completed" | "running" | "failed" | "missing";
   readonly previous: "current" | "stale" | "none";
@@ -418,7 +424,7 @@ testAgent()("explicit new Goal transition", (it) => {
         yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
           phase: "goal",
           goal: {
-            ...goal,
+            ...Struct.renameKeys(goal, { expectedResults: "outcomes" }),
             version: 4,
             evidence: ["legacy"],
             verification: {
@@ -546,7 +552,7 @@ testAgent()("new Goal transition across reopening", (it) => {
         expect((yield* workflows.get(session)).goal?.version).toBe(1);
         yield* workflows.updateGoal(session, {
           ...goal,
-          outcomes: [{ id: "O1", text: "revised second purpose" }],
+          expectedResults: [{ id: "O1", text: "revised second purpose" }],
         });
         expect(yield* identity(session)).toBe(newId);
         expect((yield* workflows.get(session)).goal?.version).toBe(2);

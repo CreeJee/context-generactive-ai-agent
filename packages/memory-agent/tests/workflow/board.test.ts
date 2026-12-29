@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Struct } from "effect";
 import { expect } from "vite-plus/test";
 import { Boards } from "../../src/workflow/board.ts";
 import { migrateBoardChanges } from "../../src/workflow/board-changes-migration.ts";
@@ -17,7 +17,7 @@ import { storedWorkflowState, storeWorkflowState } from "../support/workflow-sta
 
 const goal = {
   statement: "Run a Goal as a board",
-  outcomes: [{ id: "O1", text: "Cards can be edited" }],
+  expectedResults: [{ id: "O1", text: "Cards can be edited" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -32,7 +32,7 @@ const step = (id: string, dependsOn: readonly string[] = []) => ({
   dependsOn,
   acceptanceCriteria: [],
   ruleRefs: [],
-  outcomes: [],
+  expectedResults: [],
 });
 
 const plan = {
@@ -50,20 +50,27 @@ testAgent()("kanban board", (it) => {
   it.effect("reads Plans saved before cards as cards without rewriting them", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
+      const releasedKeys = { expectedResults: "outcomes" } as const;
+      const legacyStep = (cardId: string, dependsOn: readonly string[] = []) =>
+        Struct.renameKeys(step(cardId, dependsOn), releasedKeys);
       const legacy = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
         phase: "execute",
-        goal: { ...goal, version: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
+        goal: {
+          ...Struct.renameKeys(goal, releasedKeys),
+          version: 1,
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
         plan: {
           version: 1,
           goalVersion: 1,
           summary: "Legacy",
           steps: [
-            { ...step("a"), status: "pending" },
-            { ...step("b", ["a"]), status: "pending" },
-            { ...step("c"), status: "completed", evidence: ["done"] },
-            { ...step("d", ["c"]), status: "pending" },
-            { ...step("e"), status: "in_progress" },
-            { ...step("f"), status: "blocked" },
+            { ...legacyStep("a"), status: "pending" },
+            { ...legacyStep("b", ["a"]), status: "pending" },
+            { ...legacyStep("c"), status: "completed", evidence: ["done"] },
+            { ...legacyStep("d", ["c"]), status: "pending" },
+            { ...legacyStep("e"), status: "in_progress" },
+            { ...legacyStep("f"), status: "blocked" },
           ],
           risks: [],
           openQuestions: [],
@@ -121,10 +128,13 @@ testAgent()("kanban board", (it) => {
         { tag: "User", run: null },
       ]);
       const view = yield* (yield* Boards).view(id);
-      // Cards name outcomes by id; the board carries the Goal's text for them, and where each
-      // stands: no card here serves O1 yet.
-      expect(view.outcomes).toEqual(
-        goal.outcomes.map((outcome) => ({ ...outcome, status: { _tag: "Unplanned" } })),
+      // Cards name expected results by id; the board carries the Goal's text for them, and where
+      // each stands: no card here serves O1 yet.
+      expect(view.expectedResults).toEqual(
+        goal.expectedResults.map((expectedResult) => ({
+          ...expectedResult,
+          status: { _tag: "Unplanned" },
+        })),
       );
       expect(view.history.map((revision) => [revision.author, revision.cardIds])).toEqual([
         [user, ["b"]],

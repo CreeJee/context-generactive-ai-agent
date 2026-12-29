@@ -181,7 +181,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   );
   const serially = yield* keyedSerialLimit();
   const leases = yield* Ref.make(HashSet.empty<string>());
-  // Goal-level checks running now; their checkout stays until their scope closes.
+  // Goal-level verifications running now; their checkout stays until their scope closes.
   const checkouts = yield* Ref.make(HashSet.empty<string>());
   // A Goal's checks share one checkout folder, so one check holds it at a time.
   const checkoutHolders = yield* RcMap.make({ lookup: (_goal: string) => Semaphore.make(1) });

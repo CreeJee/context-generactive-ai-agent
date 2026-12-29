@@ -87,7 +87,9 @@ const e2eFiles = {
 };
 const ok = { exitCode: 0, output: "" };
 const reason = (outcome: BehavioralSpecOutcome) =>
-  BehavioralSpecOutcome.$is("Rejected")(outcome) ? outcome.specCheck.rejectionReason : "passed";
+  BehavioralSpecOutcome.$is("Rejected")(outcome)
+    ? outcome.specVerification.rejectionReason
+    : "passed";
 
 layer(NodeServices.layer)("BehavioralSpecRunner", (it) => {
   it.effect("passes a view without spec anchors and rejects a missing spec file", () =>

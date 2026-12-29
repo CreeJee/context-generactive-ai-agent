@@ -6,11 +6,11 @@ export const KanbanAttentionReason = Schema.Literals([
   "goal_changed",
   "replan_requested",
   "change_requested",
-  "outcomes_open",
+  "expected_results_open",
   "file_overlap",
   "goal_unverified",
-  /** An outcome check or the Goal-level check ended without a verdict. */
-  "checks_unjudged",
+  /** The verification of a card, an expected result or the Goal ended without a verdict. */
+  "verifications_unjudged",
   "upstream_regressed",
   /** A card agent stopped a card with yield_card. */
   "card_yielded",
@@ -19,13 +19,22 @@ export const KanbanAttentionReason = Schema.Literals([
 ]);
 export type KanbanAttentionReason = typeof KanbanAttentionReason.Type;
 
+/** Reasons as they are stored: a renamed one keeps the name it was first stored with. */
+export const StoredAttentionReasons = Schema.Array(
+  Schema.Union([
+    Schema.Literal("outcomes_open").transform("expected_results_open"),
+    Schema.Literal("checks_unjudged").transform("verifications_unjudged"),
+    KanbanAttentionReason,
+  ]),
+);
+
 /**
  * The board's call: the reasons a Goal's loop needs its conversation's model for. The
  * orchestrator's notifications keep it until the model answers the message that tells it.
  */
 export const BoardCall = Schema.TaggedStruct("BoardCall", {
   goalInstanceId: Schema.String,
-  reasons: Schema.Array(KanbanAttentionReason),
+  reasons: StoredAttentionReasons,
 }).pipe(jsonLabeled);
 export type BoardCall = typeof BoardCall.Type;
 

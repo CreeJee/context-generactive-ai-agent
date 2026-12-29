@@ -17,7 +17,7 @@ const card = {
   dependsOn: [],
   acceptanceCriteria: ["The cart exists"],
   ruleRefs: [],
-  outcomes: [],
+  expectedResults: [],
   status: "verify",
   evidence: [],
 } as const;

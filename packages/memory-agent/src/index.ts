@@ -73,7 +73,7 @@ export { GoalOrder } from "./kanban/goal-order.ts";
 export { ProjectScheduler } from "./kanban/scheduler.ts";
 export { KanbanSettings } from "./config/kanban-settings.ts";
 export { PlanDependenciesRejected } from "./workflow/plan-schedule.ts";
-export { PlanOutcomesRejected } from "./workflow/step-outcomes.ts";
+export { PlanExpectedResultsRejected } from "./workflow/step-expected-results.ts";
 export { Importer } from "./imports/importer.ts";
 export { ContextEngines } from "./agent/context-engine.ts";
 export { StatementSummaries } from "./agent/statement-summaries.ts";

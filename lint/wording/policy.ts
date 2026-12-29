@@ -122,8 +122,11 @@ export const preferredSpellings = {
   goal: { use: "Goal", avoid: ["목표"] },
   // A Goal's Plan keeps its product name too.
   plan: { use: "Plan", avoid: ["계획", "플랜"] },
-  // What a run produced reads as plain Korean.
-  outcome: { use: "결과", avoid: ["outcome"] },
+  // Who writes a Plan, what a Goal and a card must reach, and how both are judged (docs/vocabulary.md).
+  planner: { use: "플래너", avoid: ["오케스트레이터", "계획자", "orchestrator", "planner"] },
+  expectedResult: { use: "기대 결과", avoid: ["outcome", "expected result"] },
+  acceptanceCriteria: { use: "완료 조건", avoid: ["acceptance criteria"] },
+  verification: { use: "검증", avoid: ["스펙 검사", "verification"] },
   // Shared terms and phrases across wiki and project runs (docs/vocabulary.md).
   vocabulary: { use: "어휘", avoid: ["단어사전", "용어집", "glossary", "vocabulary"] },
   // Role-grouped, code-free product behavior questions (docs/vocabulary.md).

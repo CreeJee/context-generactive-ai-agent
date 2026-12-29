@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { CancelResult, CompactResult, SessionRunState } from "../../agent/run-state.ts";
 import { RelayedApprovalView } from "../../approvals/relayed-state.ts";
@@ -11,6 +11,7 @@ import {
   KanbanBoardView,
   KanbanStarted,
   KanbanStartRefusalReason,
+  releasedKanbanKeys,
 } from "../../kanban/contracts.ts";
 import { EditorMcpServer, EditorMcpServerView } from "../../mcp/contracts.ts";
 import { PermissionMode } from "../../projects/contracts.ts";
@@ -42,7 +43,7 @@ import {
 } from "../../workflow/contracts.ts";
 import { LifecycleResult } from "../../work-trace/contracts.ts";
 import { PlanDependencyIssue } from "../../workflow/plan-schedule.ts";
-import { UnknownStepOutcome } from "../../workflow/step-outcomes.ts";
+import { UnknownStepExpectedResult } from "../../workflow/step-expected-results.ts";
 import { ChatMessage, ChatSnapshot, PageSize, RunEvents } from "../chat-api.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import {
@@ -58,7 +59,7 @@ import {
   ProviderUnavailable,
   SelectedProviderUnavailable,
 } from "./providers.ts";
-import { jsonTagged, JsonTaggedUnion } from "../../json-tagged-union.ts";
+import { jsonTagged, JsonTaggedUnion, releasedTag } from "../../json-tagged-union.ts";
 import { PreReleaseBriefingView, WikiDiff } from "../../questions/briefing.ts";
 import { QuestionAnswer, DomainQuestion } from "../../questions/contracts.ts";
 import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
@@ -152,9 +153,6 @@ export const QuestionAnswerRequest = Schema.Struct({
 });
 export type QuestionAnswerRequest = typeof QuestionAnswerRequest.Type;
 
-/** `RerunUnjudgedChecks` under the name 0.11.4 released it with. */
-const ReleasedRerunTag = Schema.Literal("RecheckOutcomes").transform("RerunUnjudgedChecks");
-
 /** The board's own commands; a `BoardIntent` is what a person meant by dragging a card. */
 export const KanbanCommand = Schema.Union([
   /** Runs the executing Plan as a kanban board. */
@@ -167,11 +165,9 @@ export const KanbanCommand = Schema.Union([
   ),
   /** Targets the branch checked out in the project now, before the Goal has work of its own. */
   Schema.TaggedStruct("Retarget", {}).pipe(jsonTagged),
-  /** Runs again the card, outcome and Goal checks that ended without a verdict. */
+  /** Runs again the card, expected result and Goal verifications that ended without a verdict. */
   Schema.Struct({
-    _tag: ReleasedRerunTag.pipe(
-      Schema.withConstructorDefault(Effect.succeed("RerunUnjudgedChecks" as const)),
-    ),
+    _tag: releasedTag({ tag: "RerunUnjudgedVerifications", released: "RecheckOutcomes" }),
   }).pipe(Schema.encodeKeys({ _tag: "type" })),
 ]).pipe(Schema.toTaggedUnion("_tag"));
 export type KanbanCommand = typeof KanbanCommand.Type;
@@ -179,15 +175,19 @@ export type KanbanCommand = typeof KanbanCommand.Type;
 /** Whether the session's Goal runs as a kanban board, and what its loop knows about the cards. */
 const KanbanView = Schema.Union([
   Schema.Struct({ active: Schema.Literal(false) }),
-  Schema.Struct({ active: Schema.Literal(true), ...KanbanBoardView.fields }),
+  Schema.Struct({ active: Schema.Literal(true), ...KanbanBoardView.fields }).pipe(
+    Schema.encodeKeys(releasedKanbanKeys),
+  ),
 ]);
 type KanbanView = typeof KanbanView.Type;
 
 /** The board's loop runs again. */
 export const KanbanLoopRestarted = Schema.Struct({ restarted: Schema.Literal(true) });
 
-/** The board runs its unjudged checks again. */
-export const UnjudgedChecksRerun = Schema.Struct({ rechecked: Schema.Literal(true) });
+/** The board runs its unjudged verifications again. */
+export const UnjudgedVerificationsRerun = Schema.Struct({ rerun: Schema.Literal(true) }).pipe(
+  Schema.encodeKeys({ rerun: "rechecked" }),
+);
 
 /** The Goals the board's Goal now waits for. */
 export const GoalDependencies = Schema.Struct({ dependsOn: Schema.Array(Schema.String) });
@@ -269,11 +269,10 @@ const PlanDependenciesRejected = refusalWith({ issues: Schema.NonEmptyArray(Plan
   ["plan_dependencies_rejected"],
 );
 
-/** The change names Goal outcomes that do not exist; `unknown` lists each card and id. */
-const PlanOutcomesRejected = refusalWith({ unknown: Schema.NonEmptyArray(UnknownStepOutcome) })(
-  422,
-  ["plan_outcomes_rejected"],
-);
+/** The change names Goal expected results that do not exist; `unknown` lists each card and id. */
+const PlanExpectedResultsRejected = refusalWith({
+  unknown: Schema.NonEmptyArray(UnknownStepExpectedResult),
+})(422, ["plan_outcomes_rejected"]);
 
 const KanbanActionRefused = appRefusal(409, KanbanActionRefusalReason.literals);
 const KanbanStartRefused = appRefusal(409, KanbanStartRefusalReason.literals);
@@ -482,7 +481,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
         UnknownSession,
         BoardEditRefused,
         PlanDependenciesRejected,
-        PlanOutcomesRejected,
+        PlanExpectedResultsRejected,
         SessionStorageFailed,
       ],
     }),
@@ -510,7 +509,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: [
         KanbanStarted,
         KanbanLoopRestarted,
-        UnjudgedChecksRerun,
+        UnjudgedVerificationsRerun,
         GoalDependencies,
         GoalRetargeted,
         BoardEditApplied,
@@ -521,7 +520,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
         UnknownSession,
         BoardEditRefused,
         PlanDependenciesRejected,
-        PlanOutcomesRejected,
+        PlanExpectedResultsRejected,
         KanbanActionRefused,
         KanbanStartRefused,
         GoalScheduleRefused,

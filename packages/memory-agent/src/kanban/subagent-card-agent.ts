@@ -43,12 +43,12 @@ import {
   CardVerifier,
   GoalConflictResolver,
   GoalVerifier,
-  OutcomeVerifier,
+  ExpectedResultVerifier,
   type CardAgentRun,
   type CardVerification,
   type GoalConflictResolution,
   type GoalVerification,
-  type OutcomeVerification,
+  type ExpectedResultVerification,
 } from "./card-agent.ts";
 import { cardToolProject, CardWorktrees, type CardWorktree } from "./worktree.ts";
 import { CardFailure, CardYieldReason, VerdictFailure, type AgentFailureCode } from "./failures.ts";
@@ -111,16 +111,16 @@ const verifierInstructions = [
 
 const goalVerifierInstructions = [
   "You verify a whole Goal branch after every card of its kanban board was integrated, before it merges into the user's branch. Your tools are rooted at a checkout of that branch; read its files and run its checks.",
-  "- Check that the cards together meet the Goal's outcomes and constraints. Run the project's tests or builds with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with save_project_commands and run it.",
+  "- Check that the cards together meet the Goal's expected results and constraints. Run the project's tests or builds with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_card_verdict exactly once with your verdict before your final message.",
 ].join("\n");
 
-const outcomeVerifierInstructions = [
-  "You check whether one outcome of a Goal is met, now that every card serving it is done. Your tools are rooted at the Goal's work; read its files and run its checks.",
-  "- Judge the outcome itself, not only the cards' acceptance criteria: the cards are how the outcome was meant to be reached. When the outcome depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with save_project_commands and run it.",
+const expectedResultVerifierInstructions = [
+  "You check whether one expected result of a Goal is met, now that every card serving it is done. Your tools are rooted at the Goal's work; read its files and run its checks.",
+  "- Judge the expected result itself, not only the cards' acceptance criteria: the cards are how the expected result was meant to be reached. When the expected result depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
-  "- Call record_card_verdict exactly once before your final message: passed when the outcome is met, otherwise not passed with what is missing as the reason.",
+  "- Call record_card_verdict exactly once before your final message: passed when the expected result is met, otherwise not passed with what is missing as the reason.",
 ].join("\n");
 
 const conflictResolverInstructions = [
@@ -892,7 +892,7 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * The Goal check in order: the blind interface review, then the behavioral specs, then the
+   * The Goal verification in order: the blind interface review, then the behavioral specs, then the
    * verifier subagent. A stage that does not pass ends the check; the later ones do not run.
    */
   const verifyGoal = (input: GoalVerification) =>
@@ -938,12 +938,12 @@ const make = Effect.gen(function* () {
         Effect.map(specRunner.run({ checkout: input.checkout.toolRoot, view: found }), (outcome) =>
           BehavioralSpecOutcome.$match(outcome, {
             Passed: () => Option.none<CardVerdict>(),
-            Rejected: ({ specCheck }) =>
+            Rejected: ({ specVerification }) =>
               Option.some(
                 rejected(
                   VerdictFailure.cases.Rejected.make({
-                    note: specCheck.rejectionReason,
-                    specCheck,
+                    note: specVerification.rejectionReason,
+                    specVerification,
                   }),
                 ),
               ),
@@ -962,8 +962,8 @@ const make = Effect.gen(function* () {
       message: [
         `Goal: ${input.goal.statement}`,
         ...listed(
-          "Outcomes",
-          input.goal.outcomes.map((outcome) => `${outcome.id}: ${outcome.text}`),
+          "Expected results",
+          input.goal.expectedResults.map(({ id, text }) => `${id}: ${text}`),
         ),
         ...listed("Constraints", input.goal.constraints),
         ...listed(
@@ -975,26 +975,26 @@ const make = Effect.gen(function* () {
       instructions: goalVerifierInstructions,
     });
 
-  const verifyOutcome = (input: OutcomeVerification) =>
+  const verifyExpectedResult = (input: ExpectedResultVerification) =>
     Effect.flatMap(cardWiki(input.projectId, input.goalInstanceId), (view) =>
       runVerifier({
         sessionId: input.sessionId,
         projectId: input.projectId,
         goalInstanceId: input.goalInstanceId,
         worktree: input.checkout,
-        runPrefix: boardRunId(input.goalInstanceId, "outcome", input.outcome.id, "verify"),
-        agent: `outcome-${input.outcome.id}-verify`,
+        runPrefix: boardRunId(input.goalInstanceId, "outcome", input.expectedResult.id, "verify"),
+        agent: `outcome-${input.expectedResult.id}-verify`,
         message: [
           `Goal: ${input.goal.statement}`,
-          `Outcome to check: ${input.outcome.id}: ${input.outcome.text}`,
+          `Expected result to check: ${input.expectedResult.id}: ${input.expectedResult.text}`,
           ...listed("Constraints", input.goal.constraints),
           input.served === "named"
             ? "Cards that served it:"
-            : "No card named this outcome. Judge it against the work of every card of the Goal, all of them done:",
+            : "No card named this expected result. Judge it against the work of every card of the Goal, all of them done:",
           ...input.cards.map(cardText),
           ...[wikiText(view)].filter((part) => part !== ""),
         ].join("\n\n"),
-        instructions: outcomeVerifierInstructions,
+        instructions: expectedResultVerifierInstructions,
       }),
     );
 
@@ -1066,18 +1066,18 @@ const make = Effect.gen(function* () {
     agent,
     verifier: CardVerifier.of({ verify }),
     goalVerifier: GoalVerifier.of({ verify: verifyGoal }),
-    outcomeVerifier: OutcomeVerifier.of({ verify: verifyOutcome }),
+    expectedResultVerifier: ExpectedResultVerifier.of({ verify: verifyExpectedResult }),
     conflictResolver: GoalConflictResolver.of({ resolve: resolveConflict }),
   };
 });
 
 /** Card agents and verifiers that run as session subagents in the card worktrees. */
 export const subagentCardAgentsLayer = Layer.effectContext(
-  Effect.map(make, ({ agent, verifier, goalVerifier, outcomeVerifier, conflictResolver }) =>
+  Effect.map(make, ({ agent, verifier, goalVerifier, expectedResultVerifier, conflictResolver }) =>
     Context.make(CardAgent, agent).pipe(
       Context.add(CardVerifier, verifier),
       Context.add(GoalVerifier, goalVerifier),
-      Context.add(OutcomeVerifier, outcomeVerifier),
+      Context.add(ExpectedResultVerifier, expectedResultVerifier),
       Context.add(GoalConflictResolver, conflictResolver),
     ),
   ),

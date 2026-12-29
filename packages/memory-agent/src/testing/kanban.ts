@@ -17,12 +17,12 @@ import {
   CardVerifier,
   GoalConflictResolver,
   GoalVerifier,
-  OutcomeVerifier,
+  ExpectedResultVerifier,
   type CardAgentRun,
   type CardVerification,
   type GoalConflictResolution,
   type GoalVerification,
-  type OutcomeVerification,
+  type ExpectedResultVerification,
 } from "../kanban/card-agent.ts";
 import { CardFailure } from "../kanban/failures.ts";
 import { CardApprovalReviewer } from "../kanban/card-approval.ts";
@@ -33,7 +33,7 @@ import { GoalMerges } from "../kanban/merge-queue.ts";
 import { ProjectScheduler } from "../kanban/scheduler.ts";
 import { CardAttempts, type CardAttemptKey } from "../kanban/card-attempts.ts";
 import { executionSubjects } from "../workflow/execution-subjects.ts";
-import { OutcomeLedger } from "../workflow/outcome-ledger.ts";
+import { ExpectedResultLedger } from "../workflow/expected-result-ledger.ts";
 import { DeveloperDecisions } from "../kanban/developer-decision.ts";
 import {
   cardAttemptExecutionLayer,
@@ -164,7 +164,7 @@ const kanbanOwnerBase = (fixture: KanbanFixture, cores: number) =>
     Layer.provideMerge(nodePlatformLayer),
   );
 
-/** A Goal-level check that passes every Goal branch. */
+/** A Goal-level verification that passes every Goal branch. */
 const passingGoalVerifier = Layer.succeed(
   GoalVerifier,
   GoalVerifier.of({
@@ -172,12 +172,14 @@ const passingGoalVerifier = Layer.succeed(
   }),
 );
 
-/** An outcome check that finds every outcome met. */
-const passingOutcomeVerifier = Layer.succeed(
-  OutcomeVerifier,
-  OutcomeVerifier.of({
+/** An expected result verification that finds every expected result met. */
+const passingExpectedResultVerifier = Layer.succeed(
+  ExpectedResultVerifier,
+  ExpectedResultVerifier.of({
     verify: (input) =>
-      Effect.succeed(CardVerdict.Passed({ evidence: [`outcome ${input.outcome.id} met`] })),
+      Effect.succeed(
+        CardVerdict.Passed({ evidence: [`expected result ${input.expectedResult.id} met`] }),
+      ),
   }),
 );
 
@@ -209,7 +211,7 @@ export const kanbanBoardOwner = (owner: {
   readonly agent: Layer.Layer<CardAgent>;
   readonly verifier: Layer.Layer<CardVerifier>;
   readonly goalVerifier?: Layer.Layer<GoalVerifier>;
-  readonly outcomeVerifier?: Layer.Layer<OutcomeVerifier>;
+  readonly expectedResultVerifier?: Layer.Layer<ExpectedResultVerifier>;
   readonly conflictResolver?: Layer.Layer<GoalConflictResolver>;
   readonly cardReviewer?: Layer.Layer<CardApprovalReviewer>;
   readonly cores?: number;
@@ -224,9 +226,9 @@ export const kanbanBoardOwner = (owner: {
     Layer.provideMerge(ProjectScheduler.layer),
     Layer.provideMerge(owner.verifier),
     Layer.provideMerge(owner.goalVerifier ?? passingGoalVerifier),
-    Layer.provideMerge(owner.outcomeVerifier ?? passingOutcomeVerifier),
+    Layer.provideMerge(owner.expectedResultVerifier ?? passingExpectedResultVerifier),
     Layer.provideMerge(owner.conflictResolver ?? unavailableConflictResolver),
-    Layer.provideMerge(OutcomeLedger.layer),
+    Layer.provideMerge(ExpectedResultLedger.layer),
     Layer.provideMerge(GoalQuestions.layer),
     Layer.provideMerge(kanbanOwner(owner)),
   );
@@ -244,7 +246,9 @@ export const openKanbanOwner = Effect.fnUntraced(function* (
     readonly agent: (run: CardAgentRun) => Effect.Effect<CardAgentOutcome>;
     readonly verify?: (input: CardVerification) => Effect.Effect<CardVerdict>;
     readonly verifyGoal?: (input: GoalVerification) => Effect.Effect<CardVerdict>;
-    readonly verifyOutcome?: (input: OutcomeVerification) => Effect.Effect<CardVerdict>;
+    readonly verifyExpectedResult?: (
+      input: ExpectedResultVerification,
+    ) => Effect.Effect<CardVerdict>;
     /** Resolves a conflict with the user's branch; without it every conflict goes to a person. */
     readonly resolveConflict?: (input: GoalConflictResolution) => Effect.Effect<CardAgentOutcome>;
     /** The auto mode review of cards the planner added; approves them unless told otherwise. */
@@ -274,14 +278,16 @@ export const openKanbanOwner = Effect.fnUntraced(function* (
               (() => Effect.succeed(CardVerdict.Passed({ evidence: ["goal verified"] }))),
           }),
         ),
-        outcomeVerifier: Layer.succeed(
-          OutcomeVerifier,
-          OutcomeVerifier.of({
+        expectedResultVerifier: Layer.succeed(
+          ExpectedResultVerifier,
+          ExpectedResultVerifier.of({
             verify:
-              options.verifyOutcome ??
+              options.verifyExpectedResult ??
               ((input) =>
                 Effect.succeed(
-                  CardVerdict.Passed({ evidence: [`outcome ${input.outcome.id} met`] }),
+                  CardVerdict.Passed({
+                    evidence: [`expected result ${input.expectedResult.id} met`],
+                  }),
                 )),
           }),
         ),
@@ -344,7 +350,10 @@ export const kanbanOwner = (owner: {
     Layer.provideMerge(kanbanOwnerBase(owner.fixture, owner.cores ?? 2)),
   );
 
-/** A card serving the fixture Goal's one outcome: a board whose cards are done reaches its Goal. */
+/**
+ * A card serving the fixture Goal's one expected result: a board whose cards are done reaches its
+ * Goal.
+ */
 export const card = (id: string): UpdatePlan["steps"][number] => ({
   id,
   title: `Card ${id}`,
@@ -352,12 +361,12 @@ export const card = (id: string): UpdatePlan["steps"][number] => ({
   dependsOn: [],
   acceptanceCriteria: [`${id} works`],
   ruleRefs: [],
-  outcomes: ["O1"],
+  expectedResults: ["O1"],
 });
 
 export const goalInput = {
   statement: "Run cards",
-  outcomes: [{ id: "O1", text: "Cards are done" }],
+  expectedResults: [{ id: "O1", text: "Cards are done" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],

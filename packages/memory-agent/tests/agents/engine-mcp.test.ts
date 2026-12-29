@@ -624,8 +624,8 @@ testAgent()("engine MCP endpoint", (it) => {
         expect((yield* change({ action: "wait", goal: otherId })).value).toEqual({
           error: "not_kanban",
         });
-        expect((yield* change({ action: "recheck" })).value).toMatchObject({
-          changed: "recheck",
+        expect((yield* change({ action: "reverify" })).value).toMatchObject({
+          changed: "reverify",
           card: null,
         });
 
@@ -731,7 +731,7 @@ testAgent()("engine MCP endpoint", (it) => {
             loopStopped: false,
             paused: expect.any(Boolean),
             unjudgedCards: expect.any(Array),
-            unjudgedOutcomes: expect.any(Array),
+            unjudgedExpectedResults: expect.any(Array),
             targetBranch: null,
             otherGoals: [{ conversation: otherId, waitedFor: true }],
             goalInstanceId,
@@ -741,7 +741,7 @@ testAgent()("engine MCP endpoint", (it) => {
             waitingOn: [otherGoal],
             allHeld: expect.any(Boolean),
             merge: null,
-            goalCheck: null,
+            unjudgedGoal: null,
           },
           cards: expect.arrayContaining([
             expect.objectContaining({ id: "b", held: true, failures: 0, commitSha: null }),

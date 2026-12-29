@@ -1033,8 +1033,8 @@ const boardAgentRoles = {
     comment: "An agent at work checking a card's work",
   }),
   outcome_verify: msg({
-    message: "결과 검증",
-    comment: "An agent at work checking whether the Goal meets one of its outcomes",
+    message: "기대 결과 검증",
+    comment: "An agent at work verifying one of the Goal's expected results",
   }),
   goal_verify: msg({
     message: "Goal 검증",

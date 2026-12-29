@@ -227,7 +227,7 @@ testAgent()(function (it) {
       const call = (
         name: string,
         goalInstanceId: string,
-        reasons: ReadonlyArray<"outcomes_open" | "replan_requested" | "file_overlap">,
+        reasons: ReadonlyArray<"expected_results_open" | "replan_requested" | "file_overlap">,
       ) =>
         replaceBoardCall({
           id: idOf(name),
@@ -237,11 +237,11 @@ testAgent()(function (it) {
       const waiting = (goalInstanceId: string) =>
         env.use(store.boardCallsFor(to.id, goalInstanceId));
 
-      yield* call("c-1", "g-1", ["outcomes_open"]);
+      yield* call("c-1", "g-1", ["expected_results_open"]);
       expect(yield* waiting("g-1")).toEqual([
         {
           id: idOf("c-1"),
-          payload: { _tag: "BoardCall", goalInstanceId: "g-1", reasons: ["outcomes_open"] },
+          payload: { _tag: "BoardCall", goalInstanceId: "g-1", reasons: ["expected_results_open"] },
           createdAt: expect.any(String),
         },
       ]);
@@ -263,7 +263,7 @@ testAgent()(function (it) {
       expect(yield* stateOf(idOf("c-2"))).toBeUndefined();
 
       // With no reasons no call waits for the Goal; another Goal's call stays.
-      yield* call("c-4", "g-2", ["outcomes_open"]);
+      yield* call("c-4", "g-2", ["expected_results_open"]);
       yield* call("c-5", "g-1", []);
       expect(yield* waiting("g-1")).toEqual([]);
       expect(idsOf(yield* waiting("g-2"))).toEqual([idOf("c-4")]);
@@ -275,7 +275,7 @@ testAgent()(function (it) {
          WHERE id = ?`,
         idOf("c-4"),
       );
-      yield* call("c-6", "g-1", ["outcomes_open"]);
+      yield* call("c-6", "g-1", ["expected_results_open"]);
       expect(idsOf(yield* waiting("g-1"))).toEqual([idOf("c-6")]);
       yield* Effect.flip(waiting("g-2"));
     }),
@@ -288,7 +288,7 @@ testAgent()(function (it) {
       yield* replaceBoardCall({
         id: idOf("call"),
         sessionId: to.id,
-        call: { _tag: "BoardCall", goalInstanceId: "g-1", reasons: ["outcomes_open"] },
+        call: { _tag: "BoardCall", goalInstanceId: "g-1", reasons: ["expected_results_open"] },
       });
       expect(yield* wakes).toBe(false);
       yield* putTaskEnd("waking", "wake");
@@ -324,7 +324,7 @@ testAgent()(function (it) {
             call: {
               _tag: "BoardCall",
               goalInstanceId: `${to.id}:goal`,
-              reasons: ["outcomes_open"],
+              reasons: ["expected_results_open"],
             },
           }),
         { discard: true, concurrency: 1 },

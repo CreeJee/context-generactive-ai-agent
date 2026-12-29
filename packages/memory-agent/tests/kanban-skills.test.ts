@@ -49,7 +49,7 @@ const card = {
   dependsOn: [],
   acceptanceCriteria: ["Every helper file is named"],
   ruleRefs: [],
-  outcomes: [],
+  expectedResults: [],
   status: "in_progress",
   evidence: [],
 } as const;

@@ -269,7 +269,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             SessionNotFound: kanbanRefusal.SessionNotFound,
             BoardEditRefused: kanbanRefusal.BoardEditRefused,
             PlanDependenciesRejected: kanbanRefusal.PlanDependenciesRejected,
-            PlanOutcomesRejected: kanbanRefusal.PlanOutcomesRejected,
+            PlanExpectedResultsRejected: kanbanRefusal.PlanExpectedResultsRejected,
             KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
             WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
             SqlError: kanbanRefusal.SqlError,
@@ -316,8 +316,10 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
                   .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
               RestartLoop: () =>
                 Effect.as(actions.restartLoop(session), { restarted: true } as const),
-              RerunUnjudgedChecks: () =>
-                Effect.as(orchestrator.rerunUnjudgedChecks(session), { rechecked: true } as const),
+              RerunUnjudgedVerifications: () =>
+                Effect.as(orchestrator.rerunUnjudgedVerifications(session), {
+                  rerun: true,
+                } as const),
               SetDependencies: ({ dependsOn }) =>
                 actions.setDependencies(session, dependsOn).pipe(
                   Effect.tap(() => events.publishSession(session, "run-state")),
@@ -346,7 +348,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             SessionNotFound: kanbanRefusal.SessionNotFound,
             BoardEditRefused: kanbanRefusal.BoardEditRefused,
             PlanDependenciesRejected: kanbanRefusal.PlanDependenciesRejected,
-            PlanOutcomesRejected: kanbanRefusal.PlanOutcomesRejected,
+            PlanExpectedResultsRejected: kanbanRefusal.PlanExpectedResultsRejected,
             KanbanActionRefused: kanbanRefusal.KanbanActionRefused,
             KanbanStartRefused: kanbanRefusal.KanbanStartRefused,
             GoalScheduleRefused: kanbanRefusal.GoalScheduleRefused,

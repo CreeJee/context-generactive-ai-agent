@@ -25,7 +25,7 @@ import { TestEnv, testAgent } from "../support/test-env.ts";
 
 const goal = {
   statement: "Finish the approved work",
-  outcomes: [{ id: "O1", text: "Implemented and verified" }],
+  expectedResults: [{ id: "O1", text: "Implemented and verified" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -45,7 +45,7 @@ const plan = {
       dependsOn: [],
       acceptanceCriteria: ["Check passes"],
       ruleRefs: [],
-      outcomes: ["O1"],
+      expectedResults: ["O1"],
     },
   ],
 };
@@ -628,7 +628,11 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           Effect.gen(function* () {
             const attempts = yield* CardAttempts;
             const board = Option.getOrThrow(yield* attempts.goal(goalInstanceId));
-            yield* attempts.recordPlanner(board, board.planner, Option.some(["outcomes_open"]));
+            yield* attempts.recordPlanner(
+              board,
+              board.planner,
+              Option.some(["expected_results_open"]),
+            );
           }),
         );
         yield* wake(session.id);

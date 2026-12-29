@@ -44,7 +44,7 @@ import {
 import {
   type EditPlan,
   GoalArtifact,
-  GoalOutcomes,
+  ExpectedResults,
   GoalQuestion,
   keptStepFields,
   LedgerEvent,
@@ -64,7 +64,7 @@ import {
 } from "./contracts.ts";
 import type { TaskStatus } from "../work-trace/contracts.ts";
 import { notStartedStatus, validatePlanDependencies } from "./plan-schedule.ts";
-import { validateStepOutcomes } from "./step-outcomes.ts";
+import { validateStepExpectedResults } from "./step-expected-results.ts";
 import { applyGoalEdits, type EditGoal } from "./goal-edit.ts";
 import {
   BoardEditPlan,
@@ -88,7 +88,7 @@ import { Wiki } from "../wiki/wiki.ts";
 
 export {
   GoalArtifact,
-  GoalOutcome,
+  ExpectedResult,
   PlanArtifact,
   PlanStep,
   VerificationStatus,
@@ -124,7 +124,9 @@ const cardStatuses = (steps: ReadonlyArray<typeof PersistedPlanStep.Type>): Arra
   }));
 };
 
-/** Whether a replan left a step's work the same; which outcomes it serves is not its work. */
+/**
+ * Whether a replan left a step's work the same; which expected results it serves is not its work.
+ */
 const sameStep = Schema.toEquivalence(StepWork);
 /**
  * A step's progress through a replan. A started step whose work the replan leaves unchanged keeps
@@ -181,7 +183,7 @@ const boardEditOf = (
 
 export const UpdateGoal = Schema.Struct({
   statement: Schema.String,
-  outcomes: GoalOutcomes,
+  expectedResults: ExpectedResults,
   constraints: Schema.Array(Schema.String),
   nonGoals: Schema.Array(Schema.String),
   assumptions: Schema.Array(Schema.String),
@@ -1207,7 +1209,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             change(
               sessionId,
               (current) =>
-                validateStepOutcomes(current.goal?.outcomes ?? [], input.steps).pipe(
+                validateStepExpectedResults(current.goal?.expectedResults ?? [], input.steps).pipe(
                   Effect.andThen(nowIso),
                   Effect.bindTo("now"),
                   Effect.bind("approval", ({ now }) =>
@@ -1322,16 +1324,19 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         ),
 
       /**
-       * Completes the Goal and its Plan once the verifier judged every outcome met. `met` are the
-       * standings it judged, for the Goal and Plan versions it read; a later version, or a Goal
-       * that may not complete now, is left as it is for the next look. True when it completed.
+       * Completes the Goal and its Plan once the verifier judged every expected result met. `met`
+       * are the standings it judged, for the Goal and Plan versions it read; a later version, or a
+       * Goal that may not complete now, is left as it is for the next look. True when it completed.
        */
-      completeFromOutcomes: (
+      completeFromExpectedResults: (
         sessionId: string,
         judged: {
           readonly goalVersion: number;
           readonly planVersion: number;
-          readonly met: ReadonlyArray<{ readonly outcomeId: string; readonly summary: string }>;
+          readonly met: ReadonlyArray<{
+            readonly expectedResultId: string;
+            readonly summary: string;
+          }>;
         },
         author: BoardAuthor,
       ) =>
@@ -1343,16 +1348,18 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
               current.plan?.version !== judged.planVersion
             )
               return false;
-            const outcome = goalTransitions.OutcomesMet(
+            const outcome = goalTransitions.ExpectedResultsMet(
               goalState(current),
-              GoalEvent.OutcomesMet(),
+              GoalEvent.ExpectedResultsMet(),
             );
             if (outcome._tag === "Refused") return false;
             const now = yield* nowIso;
             const verification = {
               status: "passed" as const,
-              summary: "The verifier judged every Goal outcome met.",
-              evidence: judged.met.map(({ outcomeId, summary }) => `${outcomeId}: ${summary}`),
+              summary: "The verifier judged every Goal expected result met.",
+              evidence: judged.met.map(
+                ({ expectedResultId, summary }) => `${expectedResultId}: ${summary}`,
+              ),
               recoveryPhase: null,
               updatedAt: now,
             };
@@ -1368,7 +1375,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             const verified = event(
               current,
               "verification_recorded",
-              `goal completed: outcomes ${judged.met.map(({ outcomeId }) => outcomeId).join(", ")} met`,
+              `goal completed: expected results ${judged.met.map(({ expectedResultId }) => expectedResultId).join(", ")} met`,
               now,
             );
             const ledger = [...current.ledger, verified];
@@ -1436,7 +1443,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             const cardId = `card-${(yield* crypto.uuidV4()).slice(0, 8)}`;
             const planned = yield* planBoardEdit(
               current.plan,
-              current.goal?.outcomes ?? [],
+              current.goal?.expectedResults ?? [],
               edit,
               author,
               cardId,
@@ -1506,7 +1513,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 return Effect.flatMap(
                   planBoardEdit(
                     done.plan,
-                    current.goal?.outcomes ?? [],
+                    current.goal?.expectedResults ?? [],
                     edit,
                     author,
                     newCardId,

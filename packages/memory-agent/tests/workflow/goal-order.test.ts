@@ -11,7 +11,7 @@ import { freshSession, testAgent } from "../support/test-env.ts";
 
 const goal = {
   statement: "Run a Goal as a board",
-  outcomes: [{ id: "O1", text: "Goals are ordered in the project" }],
+  expectedResults: [{ id: "O1", text: "Goals are ordered in the project" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -26,7 +26,7 @@ const step = (id: string) => ({
   dependsOn: [],
   acceptanceCriteria: [`${id} done`],
   ruleRefs: [],
-  outcomes: [],
+  expectedResults: [],
 });
 
 const plan = (ids: readonly string[]) => ({

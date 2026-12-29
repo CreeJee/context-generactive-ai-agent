@@ -107,8 +107,8 @@ export type GoalChangeVerdict = typeof GoalChangeVerdict.Type;
 const running = (card: PlanStep) => card.status === "in_progress" || card.status === "verify";
 
 /**
- * The card as a draft for another Plan: its contract travels, its dependencies and the outcomes it
- * served (ids of this Goal) do not.
+ * The card as a draft for another Plan: its contract travels, its dependencies and the expected
+ * results it served (ids of this Goal) do not.
  */
 const draftOf = (card: PlanStep): CardDraft => ({
   title: card.title,
@@ -193,11 +193,11 @@ const make = Effect.gen(function* () {
       targetBranch: schedule.targetBranch,
       dependsOn: yield* schedules.dependenciesOf(goal.goalInstanceId),
       waitingOn: yield* scheduler.waitingOn(goal.goalInstanceId),
-      // A Goal-level check that failed at an earlier head no longer stands: the merge checks the
-      // Goal branch again after the cards added since.
+      // A Goal-level verification that failed at an earlier head no longer stands: the merge checks
+      // the Goal branch again after the cards added since.
       merge:
         Predicate.isTagged(schedule.merge, "VerifyFailed") &&
-        Option.isNone(yield* orchestrator.goalCheckFailure(goal, schedule.merge))
+        Option.isNone(yield* orchestrator.goalVerificationFailure(goal, schedule.merge))
           ? null
           : schedule.merge,
       upstreamPending: schedule.upstreamPending,
@@ -932,8 +932,8 @@ const make = Effect.gen(function* () {
         };
       });
       const schedule = yield* scheduleView(goal.value);
-      // The schedule keeps only a Goal-level check of the Goal branch's head now.
-      const goalCheck = schedule?.merge ?? null;
+      // The schedule keeps only a Goal-level verification of the Goal branch's head now.
+      const merge = schedule?.merge ?? null;
       const loop = yield* health.get(goalInstanceId);
       const goalPaused = state.goal?.status === "paused";
       const openDecisions = yield* decisions.countOpen(
@@ -961,13 +961,13 @@ const make = Effect.gen(function* () {
           ...unjudged,
           needsUser: verdictNeedsUser(unjudged.failure),
         })),
-        unjudgedOutcomes: (yield* orchestrator.unjudgedOutcomes(goalInstanceId)).map(
+        unjudgedExpectedResults: (yield* orchestrator.unjudgedExpectedResults(goalInstanceId)).map(
           (unjudged) => ({ ...unjudged, needsUser: verdictNeedsUser(unjudged.failure) }),
         ),
-        goalCheck:
-          Predicate.isTagged(goalCheck, "VerifyFailed") &&
-          !VerdictFailure.guards.Rejected(goalCheck.verdict)
-            ? { failure: goalCheck.verdict, needsUser: verdictNeedsUser(goalCheck.verdict) }
+        unjudgedGoal:
+          Predicate.isTagged(merge, "VerifyFailed") &&
+          !VerdictFailure.guards.Rejected(merge.verdict)
+            ? { failure: merge.verdict, needsUser: verdictNeedsUser(merge.verdict) }
             : null,
       });
     }),
@@ -1048,21 +1048,21 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * The planner asks again for the board's checks that ended without a verdict, the card
-     * checks, outcome checks and the Goal-level check, except those only a person can unblock
-     * (`verdictNeedsUser`): checking them again as they are would fail the same way.
+     * The planner asks again for the board's verifications that ended without a verdict, of cards,
+     * expected results and the Goal, except those only a person can unblock (`verdictNeedsUser`):
+     * running them again as they are would fail the same way.
      */
-    rerunUnjudgedChecks: Effect.fn("KanbanBoardActions.rerunUnjudgedChecks")(function* (
-      sessionId: string,
-    ) {
-      yield* board(sessionId);
-      const { rechecked, left } = yield* orchestrator.rerunUnjudgedChecks(
-        sessionId,
-        (failure) => !verdictNeedsUser(failure),
-      );
-      if (rechecked > 0) return { rechecked };
-      return yield* refuse(left > 0 ? "needs_user" : "nothing_to_recheck");
-    }),
+    rerunUnjudgedVerifications: Effect.fn("KanbanBoardActions.rerunUnjudgedVerifications")(
+      function* (sessionId: string) {
+        yield* board(sessionId);
+        const { rerun, left } = yield* orchestrator.rerunUnjudgedVerifications(
+          sessionId,
+          (failure) => !verdictNeedsUser(failure),
+        );
+        if (rerun > 0) return { rerun };
+        return yield* refuse(left > 0 ? "needs_user" : "nothing_to_recheck");
+      },
+    ),
 
     /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
     restartLoop: Effect.fn("KanbanBoardActions.restartLoop")(function* (sessionId: string) {

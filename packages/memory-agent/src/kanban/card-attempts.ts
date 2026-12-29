@@ -73,9 +73,10 @@ export interface KanbanGoal {
 
 /**
  * Where a board's planner stands. `rounds` is how many times in a row the board woke it for work
- * (an open outcome, a replan, a failed Goal check, a regression) while no new outcome was met, and
- * `met` how many were met then. `situation` is what the loop last looked at, or null before its
- * first look and after the user spoke: the loop calls the planner once per situation.
+ * (an open expected result, a replan, a failed Goal verification, a regression) while no new
+ * expected result was met, and `met` how many were met then. `situation` is what the loop last
+ * looked at, or null before its first look and after the user spoke: the loop calls the planner
+ * once per situation.
  */
 export interface PlannerRounds {
   readonly rounds: number;
@@ -83,12 +84,12 @@ export interface PlannerRounds {
   readonly situation: string | null;
 }
 
-/** How many times in a row the board wakes its planner without a newly met outcome. */
+/** How many times in a row the board wakes its planner without a newly met expected result. */
 const maxPlannerRounds = 3;
 
 /**
  * Whether the board stopped waking its planner: it woke it `maxPlannerRounds` times and no new
- * outcome was met. A user statement in the conversation counts again from zero.
+ * expected result was met. A user statement in the conversation counts again from zero.
  */
 export const plannerStalled = (planner: PlannerRounds) => planner.rounds > maxPlannerRounds;
 

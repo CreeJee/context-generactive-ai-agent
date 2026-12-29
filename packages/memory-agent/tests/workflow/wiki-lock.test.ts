@@ -7,7 +7,7 @@ import { sqlGet } from "../support/sql.ts";
 
 const goal = {
   statement: "Lock the spec when the Plan runs",
-  outcomes: [{ id: "O1", text: "The spec is approved" }],
+  expectedResults: [{ id: "O1", text: "The spec is approved" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -25,7 +25,7 @@ const plan = {
       dependsOn: [],
       acceptanceCriteria: ["Done"],
       ruleRefs: [],
-      outcomes: [],
+      expectedResults: [],
     },
   ],
   risks: [],

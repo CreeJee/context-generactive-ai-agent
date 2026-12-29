@@ -9,7 +9,7 @@ import { sqlGet, sqlRun } from "../support/sql.ts";
 
 const goal = {
   statement: "Preserve an active Goal",
-  outcomes: [{ id: "O1", text: "Safe evidence" }],
+  expectedResults: [{ id: "O1", text: "Safe evidence" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -18,9 +18,9 @@ const goal = {
 };
 
 /** A fresh session with an active Goal. */
-const withGoal = Effect.fnUntraced(function* (outcomes = goal.outcomes) {
+const withGoal = Effect.fnUntraced(function* (expectedResults = goal.expectedResults) {
   const session = yield* freshSession;
-  yield* (yield* Workflows).updateGoal(session, { ...goal, outcomes });
+  yield* (yield* Workflows).updateGoal(session, { ...goal, expectedResults });
   return session;
 });
 
@@ -94,7 +94,7 @@ testAgent()("workflow run bindings", (it) => {
         yield* finishRun(session, first, "completed");
         yield* (yield* Workflows).updateGoal(session, {
           ...goal,
-          outcomes: [{ id: "O1", text: "New outcome" }],
+          expectedResults: [{ id: "O1", text: "New expected result" }],
         });
         expect(yield* Effect.flip(owner.bind(session, second, revision))).toEqual(
           refused("workflow_changed"),

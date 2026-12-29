@@ -27,7 +27,7 @@ testAgent({ testProvider: {} })("card evidence tools", (it) => {
           dependsOn: [],
           acceptanceCriteria: ["The cited message is read"],
           ruleRefs: [],
-          outcomes: [],
+          expectedResults: [],
           status: "verify",
           evidence: [],
         },

@@ -11,7 +11,7 @@ import {
   type BoardView,
   type ProjectBoard,
 } from "./contracts.ts";
-import { OutcomeLedger, outcomeStandings } from "./outcome-ledger.ts";
+import { ExpectedResultLedger, expectedResultStandings } from "./expected-result-ledger.ts";
 import { decodeRevisionPlan, PlanStep, WorkflowStorageError } from "./workflow.ts";
 
 export type { BoardView, ProjectBoard };
@@ -68,7 +68,7 @@ export class Boards extends Context.Service<
     Boards,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const ledger = yield* OutcomeLedger;
+      const ledger = yield* ExpectedResultLedger;
       const currentStates = sql.literal(currentStatesSql);
       const current = SqlSchema.findOneOption({
         Request: Schema.String,
@@ -203,7 +203,7 @@ export class Boards extends Context.Service<
                 card,
                 lastChange: Option.getOrNull(HashMap.get(lastChange, card.id)),
               })),
-              outcomes: yield* Option.match(row, {
+              expectedResults: yield* Option.match(row, {
                 onNone: () => Effect.succeed([]),
                 onSome: ({ goal_json, goal_instance_id }) =>
                   Effect.map(
@@ -211,13 +211,13 @@ export class Boards extends Context.Service<
                       ? Effect.succeed([])
                       : ledger.latest(goal_instance_id),
                     (latest) =>
-                      outcomeStandings({
-                        outcomes: goal_json?.outcomes ?? [],
+                      expectedResultStandings({
+                        expectedResults: goal_json?.expectedResults ?? [],
                         steps: plan?.steps ?? [],
                         latest,
-                      }).map(({ outcomeId, outcomeText, status }) => ({
-                        id: outcomeId,
-                        text: outcomeText,
+                      }).map(({ expectedResultId, expectedResultText, status }) => ({
+                        id: expectedResultId,
+                        text: expectedResultText,
                         status,
                       })),
                   ),

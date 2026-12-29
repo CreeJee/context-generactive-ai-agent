@@ -219,7 +219,7 @@ const goalOf = Effect.fnUntraced(function* (sessionId: string) {
 const editRefusals = {
   BoardEditRefused: ({ reason }: BoardEditRefused) => Effect.fail({ error: reason }),
   PlanDependenciesRejected: () => Effect.fail({ error: "plan_dependencies_rejected" }),
-  PlanOutcomesRejected: () => Effect.fail({ error: "plan_outcomes_rejected" }),
+  PlanExpectedResultsRejected: () => Effect.fail({ error: "plan_outcomes_rejected" }),
 };
 
 /** A dragged card's intent or a board command refused as the app answers it. */
@@ -639,8 +639,10 @@ const route = Effect.fnUntraced(function* (
             Start: () => orchestrator.start(sessionId).pipe(changed),
             RestartLoop: () =>
               Effect.as(actions.restartLoop(sessionId), { restarted: true } as const),
-            RerunUnjudgedChecks: () =>
-              Effect.as(orchestrator.rerunUnjudgedChecks(sessionId), { rechecked: true } as const),
+            RerunUnjudgedVerifications: () =>
+              Effect.as(orchestrator.rerunUnjudgedVerifications(sessionId), {
+                rerun: true,
+              } as const),
             SetDependencies: ({ dependsOn }) =>
               actions.setDependencies(sessionId, dependsOn).pipe(
                 changed,

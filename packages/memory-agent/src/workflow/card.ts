@@ -76,7 +76,10 @@ export const cardContractFields = {
 } as const;
 
 /** Names of a card's fields that are stored and sent as releases know them. */
-export const releasedCardKeys = { developerDecision: "humanDecision" } as const;
+export const releasedCardKeys = {
+  developerDecision: "humanDecision",
+  expectedResults: "outcomes",
+} as const;
 
 export const cardContractKeys = [
   "boundaries",

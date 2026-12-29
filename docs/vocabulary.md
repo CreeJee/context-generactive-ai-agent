@@ -18,6 +18,20 @@
 | 테스트용 모델 응답    | `ScriptedTurn`, `turnGate`, `delayedTurnGate` | `ScriptedResponse`, `responseGate`, `delayedResponseGate`    |
 | 기억 검색 평가 질문지 | `eval/search-set/turns.ts`, `turns` 명령      | `eval/search-set/user-statements.ts`, `user-statements` 명령 |
 
+## Goal의 낱말
+
+뜻 하나에 한국어 이름과 영어 이름을 하나씩만 둡니다. 화면 문구, 문서, 모델에게 주는 지시문이 이 짝을 쓰고, 코드 이름은 영어 이름을 따릅니다.
+
+| 한국어    | 영어                | 코드                     | 피할 표현                                 | 뜻                                            |
+| --------- | ------------------- | ------------------------ | ----------------------------------------- | --------------------------------------------- |
+| Goal      | Goal                | `Goal`                   | `목표`                                    | 한 대화가 맡은 전체 작업입니다.               |
+| 플래너    | Planner             | `planner`                | `계획자`, `Plan 작성자`, `오케스트레이터` | Plan을 쓰고 고치는 에이전트입니다.            |
+| 기대 결과 | Expected result     | `expectedResult`         | `outcome`                                 | Goal이 끝났을 때 이루어져 있어야 할 것입니다. |
+| 완료 조건 | Acceptance criteria | `acceptanceCriteria`     | —                                         | 카드 하나가 통과하려면 맞아야 할 것입니다.    |
+| 검증      | Verification        | `verify`, `verification` | `스펙 검사`, `check`                      | 카드나 Goal이 맞게 됐는지 보는 일입니다.      |
+
+실행이나 요청이 어떻게 끝났는지를 뜻하는 `outcome`(`CardAttemptOutcome` 등)은 기대 결과가 아니므로 그대로 둡니다. 보드를 돌리는 코드(`orchestrator.ts`)는 플래너가 아니라 정해진 규칙이라 이름이 다릅니다.
+
 ## 2계층 위키·질문·판단·어휘
 
 프로젝트 위키는 코드 경로·확장자·커밋 해시를 포함하지 않는 **도메인 계층**과 아키텍처 결정을 담는 **개발자 계층**을 나누고, 두 계층을 **어휘(`Vocabulary`)**로 잇습니다.
@@ -28,9 +42,9 @@
 | 도메인 | 도메인 규칙   | `DomainRule`        | —                                                                            | `DomainPage`에 속하며 사용자 발언 출처로 뒷받침되는 규범적 제품·비즈니스 규칙입니다.                                         |
 | 도메인 | 배경 지식     | `KnowledgeArticle`  | —                                                                            | 규범적 `DomainRule`이나 기술적 `Adr`과 분리된 재사용 가능한 비규범적 배경 지식 문서입니다.                                   |
 | 도메인 | 도메인 질문   | `DomainQuestion`    | `StakeholderQuestion`, `이해관계자 질문`                                     | 역할별로 묶이고 코드 용어 없이 읽히는 제품 동작 질문입니다. 기본 선택지와 근거가 있으며 답변은 규칙 출처가 됩니다.           |
-| 도메인 | 에이전트 가정 | `AgentAssumption`   | —                                                                            | 계획자나 카드 에이전트가 `DomainQuestion`으로 막지 않고 기록하는 작은 구현 가정입니다.                                       |
+| 도메인 | 에이전트 가정 | `AgentAssumption`   | —                                                                            | 플래너나 카드 에이전트가 `DomainQuestion`으로 막지 않고 기록하는 작은 구현 가정입니다.                                       |
 | 개발자 | ADR           | `Adr`               | —                                                                            | 모듈 경로, 불변식, 버린 대안을 담는 아키텍처 결정 기록입니다.                                                                |
-| 개발자 | 개발자 판단   | `DeveloperDecision` | `HumanDecision`, `human_decision`, `인간 결정`, `사람의 결정`, `사람의 판단` | 충돌·스펙 검사·재시도 소진·보호 브랜치 병합·배포 전 검토처럼 개발자가 고르는 판단입니다. 짧은 화면 라벨로는 `판단`을 씁니다. |
+| 개발자 | 개발자 판단   | `DeveloperDecision` | `HumanDecision`, `human_decision`, `인간 결정`, `사람의 결정`, `사람의 판단` | 충돌·스펙 검증·재시도 소진·보호 브랜치 병합·배포 전 검토처럼 개발자가 고르는 판단입니다. 짧은 화면 라벨로는 `판단`을 씁니다. |
 | 연결   | 어휘          | `Vocabulary`        | `Glossary`, `ProjectTerms`, `단어사전`, `용어집`                             | 모든 에이전트(엔진 run, Claude/Codex MCP)가 공유하는 어휘·구문과 피할 표현 목록입니다.                                       |
 
 ### 위키 생명주기

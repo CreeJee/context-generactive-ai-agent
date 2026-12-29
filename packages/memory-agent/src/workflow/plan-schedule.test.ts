@@ -24,7 +24,7 @@ const step = (
   dependsOn,
   acceptanceCriteria: [],
   ruleRefs: [],
-  outcomes: [],
+  expectedResults: [],
   status,
   evidence: [],
 });

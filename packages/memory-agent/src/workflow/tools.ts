@@ -15,12 +15,19 @@ import {
 import { runTool, type RunTool, type ToolCall } from "../tools/run-tool.ts";
 import { RuleSource, type ResolvedRules } from "./rules.ts";
 import type { PlanDependenciesRejected } from "./plan-schedule.ts";
-import { type PlanOutcomesRejected, unknownStepOutcomeText } from "./step-outcomes.ts";
-import { OutcomeStatus, outcomeStatusWord, type OutcomeStanding } from "./outcome-ledger.ts";
+import {
+  type PlanExpectedResultsRejected,
+  unknownStepExpectedResultText,
+} from "./step-expected-results.ts";
+import {
+  ExpectedResultStatus,
+  expectedResultStatusWord,
+  type ExpectedResultStanding,
+} from "./expected-result-ledger.ts";
 import { WorkflowExecution } from "./execution.ts";
 import { BoardAuthor, stepProgressStatus } from "./card.ts";
 import { cardCapabilities } from "./card-capabilities.ts";
-import { EditPlan, type GoalOutcome } from "./contracts.ts";
+import { EditPlan, type ExpectedResult } from "./contracts.ts";
 import { EditGoal } from "./goal-edit.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { SqlClient } from "effect/sql";
@@ -67,37 +74,37 @@ const startNewGoal = {
 const updateGoal = {
   name: "update_goal",
   description:
-    "Save the whole canonical Goal artifact. Use to write a Goal or rewrite most of it; to change a few parts use edit_goal, which does not resend the Goal. Use after discovering or revising the problem, outcomes, constraints, assumptions, non-goals, or blocking questions. This creates the next version. Reflect explicit user decisions, including an authorized change to implementation scope, without asking for the same approval again. Never remove constraints or non-goals merely to make execution possible. Revising a Goal while its Plan runs returns the workflow to planning, unless a kanban board runs it; synchronize the Plan with the new Goal before running it is confirmed.",
+    "Save the whole canonical Goal artifact. Use to write a Goal or rewrite most of it; to change a few parts use edit_goal, which does not resend the Goal. Use after discovering or revising the problem, expected results, constraints, assumptions, non-goals, or blocking questions. This creates the next version. Reflect explicit user decisions, including an authorized change to implementation scope, without asking for the same approval again. Never remove constraints or non-goals merely to make execution possible. Revising a Goal while its Plan runs returns the workflow to planning, unless a kanban board runs it; synchronize the Plan with the new Goal before running it is confirmed.",
   parameters: UpdateGoal,
 } as const;
 
 const editGoal = {
   name: "edit_goal",
   description: `Change some parts of the current Goal without resending it. goalVersion is the Goal version you last read; a newer Goal refuses the call with goal_version_conflict. The edits apply in order and save as one next Goal version, with the same effects as update_goal; a refused edit saves none of them and names its 0-based position. edits[].action picks the change:
-- set_statement, set_status (draft or active; otherwise a draft stays draft and any other Goal becomes active).
-- add_outcome, edit_outcome (new text, same meaning), remove_outcome: an outcome by id. Give a changed meaning a new id with remove_outcome and add_outcome.
-- add_item, edit_item, remove_item: an item of list constraints, nonGoals or assumptions, named by its exact current text.
-- add_question, edit_question (question and/or blocking), remove_question: an open question by id.
-Never call this in parallel with update_goal or edit_goal.`,
+  - set_statement, set_status (draft or active; otherwise a draft stays draft and any other Goal becomes active).
+  - add_expected_result, edit_expected_result (new text, same meaning), remove_expected_result: an expected result by id. Give a changed meaning a new id with remove_expected_result and add_expected_result.
+  - add_item, edit_item, remove_item: an item of list constraints, nonGoals or assumptions, named by its exact current text.
+  - add_question, edit_question (question and/or blocking), remove_question: an open question by id.
+  Never call this in parallel with update_goal or edit_goal.`,
   parameters: EditGoal,
 } as const;
 
 const updatePlan = {
   name: "update_plan",
   description:
-    "Save the whole canonical Plan artifact. Use to make a Plan or rewrite most of it; to change, add, move or remove a few steps use edit_plan, which does not resend the Plan. Each step needs stable unique ids, dependencies, acceptance criteria, applicable workflow rule ids and the ids of the current Goal outcomes it serves. dependsOn may name only other step ids in the same Plan and must not form a cycle, and outcomes may name only ids of the current Goal; otherwise nothing is saved and the refusal lists each issue to fix. A step that keeps its id and its work (every field except outcomes) keeps its progress and evidence; a changed or new step starts over. This creates the next version. Revising a Plan while it runs returns the workflow to planning.",
+    "Save the whole canonical Plan artifact. Use to make a Plan or rewrite most of it; to change, add, move or remove a few steps use edit_plan, which does not resend the Plan. Each step needs stable unique ids, dependencies, acceptance criteria, applicable workflow rule ids and the ids of the current Goal's expected results it serves. dependsOn may name only other step ids in the same Plan and must not form a cycle, and expectedResults may name only ids of the current Goal; otherwise nothing is saved and the refusal lists each issue to fix. A step that keeps its id and its work (every field except expectedResults) keeps its progress and evidence; a changed or new step starts over. This creates the next version. Revising a Plan while it runs returns the workflow to planning.",
   parameters: UpdatePlan,
 } as const;
 
 const editPlan = {
   name: "edit_plan",
   description: `Change parts of the current Plan without resending the whole Plan. planVersion is the Plan version you last read; a newer Plan refuses the call with plan_version_conflict. Optional top-level summary, status (draft or ready while planning), risks and openQuestions update those Plan fields; optional edits[] apply to steps in order, and all changes save as one next version (a refused edit saves none):
-- add: a new step with its own unique id, placed at index (0-based) or at the end. Later edits and dependsOn may name its id.
-- edit: change the fields given in patch; absent fields keep their value. A done step cannot change.
-- patch_items: add and/or remove items on one list field (dependsOn, acceptanceCriteria, ruleRefs, outcomes, boundaries, requiredEvidence) without resending the whole list.
-- move: put a step at index (0-based).
-- remove: take a step off the Plan. A done step cannot be removed.
-dependsOn and outcomes follow the update_plan rules. Other steps keep their progress and the workflow phase stays as it is. A step added while the Plan runs on a kanban board waits for approval before it runs. Never call this in parallel with update_plan or edit_plan.`,
+  - add: a new step with its own unique id, placed at index (0-based) or at the end. Later edits and dependsOn may name its id.
+  - edit: change the fields given in patch; absent fields keep their value. A done step cannot change.
+  - patch_items: add and/or remove items on one list field (dependsOn, acceptanceCriteria, ruleRefs, expectedResults, boundaries, requiredEvidence) without resending the whole list.
+  - move: put a step at index (0-based).
+  - remove: take a step off the Plan. A done step cannot be removed.
+  dependsOn and expectedResults follow the update_plan rules. Other steps keep their progress and the workflow phase stays as it is. A step added while the Plan runs on a kanban board waits for approval before it runs. Never call this in parallel with update_plan or edit_plan.`,
   parameters: EditPlan,
 } as const;
 
@@ -182,10 +189,10 @@ const rejectedPlan = {
       error: "plan_dependencies_rejected" as const,
       issues: issues.map(dependencyIssueText),
     }),
-  PlanOutcomesRejected: ({ unknown }: PlanOutcomesRejected) =>
+  PlanExpectedResultsRejected: ({ unknown }: PlanExpectedResultsRejected) =>
     Effect.succeed({
-      error: "plan_outcomes_rejected" as const,
-      issues: unknown.map(unknownStepOutcomeText),
+      error: "plan_expected_results_rejected" as const,
+      issues: unknown.map(unknownStepExpectedResultText),
     }),
 };
 
@@ -195,7 +202,8 @@ const make = Effect.gen(function* () {
   const wikiRuntime = yield* Effect.context<
     Workflows | Wiki | SqlClient.SqlClient | ChildProcessSpawner.ChildProcessSpawner
   >();
-  // The merge queue sits below these tools when this owner runs one; approving a spec rechecks it.
+  // The merge queue sits below these tools when this owner runs one; approving a spec verifies
+  // the Goal again.
   const goalMerges = yield* Effect.serviceOption(GoalMerges);
   const questionRuntime = yield* Effect.context<
     Workflows | GoalQuestions | SqlClient.SqlClient | SecureRandom.SecureRandom
@@ -415,19 +423,24 @@ const ruleSource = (rule: ResolvedRules["rules"][number]) =>
     project: ({ path, contentHash }) => `project:${path}#${contentHash.slice(0, 12)}`,
   });
 
-/** An outcome line; on a board it carries the outcome ledger's status and verdict. */
-const outcomeLine = (standings: readonly OutcomeStanding[]) => (outcome: GoalOutcome) => {
-  const standing = standings.find((candidate) => candidate.outcomeId === outcome.id);
-  if (standing === undefined) return `${outcome.id}: ${outcome.text}`;
-  const verdict = OutcomeStatus.match(standing.status, {
-    Unplanned: () => "",
-    InProgress: () => "",
-    AwaitingCheck: () => "",
-    Met: ({ summary }) => ` (verdict: ${summary})`,
-    NotMet: ({ summary }) => ` (verdict: ${summary})`,
-  });
-  return `${outcome.id} [${outcomeStatusWord(standing.status)}]: ${outcome.text}${verdict}`;
-};
+/**
+ * An expected result line; on a board it carries the expected result ledger's status and verdict.
+ */
+const expectedResultLine =
+  (standings: readonly ExpectedResultStanding[]) => (expectedResult: ExpectedResult) => {
+    const standing = standings.find(
+      (candidate) => candidate.expectedResultId === expectedResult.id,
+    );
+    if (standing === undefined) return `${expectedResult.id}: ${expectedResult.text}`;
+    const verdict = ExpectedResultStatus.match(standing.status, {
+      Unplanned: () => "",
+      InProgress: () => "",
+      AwaitingVerification: () => "",
+      Met: ({ summary }) => ` (verdict: ${summary})`,
+      NotMet: ({ summary }) => ` (verdict: ${summary})`,
+    });
+    return `${expectedResult.id} [${expectedResultStatusWord(standing.status)}]: ${expectedResult.text}${verdict}`;
+  };
 
 /**
  * What the planner does with its own tools. It keeps plain chat's tools, so the line between its
@@ -450,13 +463,13 @@ const plannerPlanningWork =
 const goalAlignment = `Before the Goal is saved, make sure you and the user mean the same thing:
 - Read first, then ask. Look in the project's files, its vocabulary ([Project vocabulary]) and memory for what the request refers to, and look up what you do not know.
 - One word, one meaning. For each word of the request that could be read two ways, that this project uses in its own sense, or that you did not know, find what it means and propose that meaning to the user, with where you found it. Save it with save_vocabulary once the user confirmed it; what the user said themselves is confirmed. Use the listed terms in the Goal and in every card. A meaning you could not find is a blocking question, never a guess.
-- One Goal, one result. A Goal is a result that can be finished and checked on its own. When the request holds several such results, tell the user, shape only the first as this Goal, and name the others as non-goals that later Goals take up. Many outcomes that do not depend on each other are a sign of several Goals.
-- Word each outcome as something a verifier can check by reading files or running a check, not as an intention ("works well", "is improved").
+- One Goal, one result. A Goal is a result that can be finished and checked on its own. When the request holds several such results, tell the user, shape only the first as this Goal, and name the others as non-goals that later Goals take up. Many expected results that do not depend on each other are a sign of several Goals.
+- Word each expected result as something a verifier can check by reading files or running a check, not as an intention ("works well", "is improved").
 - Record as an assumption everything you decided that the user did not say, and as a non-goal everything near the request that you leave out.`;
 
 /** What the planner tells the user about a Goal, so the user can correct it before work starts. */
 const goalAlignmentMessage =
-  "the Goal in a sentence, each outcome, what you leave out, each assumption you made, each new term with the meaning you propose, and the questions whose answers would change an outcome";
+  "the Goal in a sentence, each expected result, what you leave out, each assumption you made, each new term with the meaning you propose, and the questions whose answers would change an expected result";
 
 /** How the planner weighs sources, extracts specs into the Goal Overlay and checks the Plan graph. */
 export const wikiGuidance = `Authority order when sources disagree: the user's confirmation in this Goal, then past decisions in the memory graph, then the Base wiki (domain pages, developer ADRs, vocabulary), then the code.
@@ -464,20 +477,20 @@ Extract specs on demand: a domain change gets domain pages and vocabulary terms 
 Before you mark a Plan ready, check its card dependencies and sizes with resolve_plan_graph and fix what it reports.`;
 
 /**
- * The workflow's standing instructions. `standings` are the outcome ledger's statuses of a Goal
- * that runs as a kanban board; without them outcomes show no status.
+ * The workflow's standing instructions. `standings` are the expected result ledger's statuses of a
+ * Goal that runs as a kanban board; without them expected results show no status.
  */
 export const workflowInstructions: {
   (
     resolved: ResolvedRules,
     goalInstanceId?: string | null,
-    standings?: readonly OutcomeStanding[],
+    standings?: readonly ExpectedResultStanding[],
   ): (state: WorkflowState) => string | null;
   (
     state: WorkflowState,
     resolved: ResolvedRules,
     goalInstanceId?: string | null,
-    standings?: readonly OutcomeStanding[],
+    standings?: readonly ExpectedResultStanding[],
   ): string | null;
 } = EffectFunction.dual(
   (args) => Schema.is(WorkflowState)(args[0]),
@@ -485,7 +498,7 @@ export const workflowInstructions: {
     state: WorkflowState,
     resolved: ResolvedRules,
     goalInstanceId: string | null = null,
-    standings: readonly OutcomeStanding[] = [],
+    standings: readonly ExpectedResultStanding[] = [],
   ) => {
     const applicableRules = resolved.rules
       .map(
@@ -504,8 +517,8 @@ ${applicableRules || "(none)"}${resolved.degraded.includes("source") ? "\nOne or
 
     const goal = isTruthy(state.goal)
       ? `Goal v${state.goal.version} (${state.goal.status}): ${state.goal.statement}
-Outcomes (keep each id while the outcome means the same; give a changed meaning a new id${standings.length > 0 ? "; the status is the outcome ledger's: only the verifier's verdict makes one met" : ""}):
-${compactList(state.goal.outcomes.map(outcomeLine(standings)), state.goal.outcomes.length)}
+      Expected results (keep each id while the expected result means the same; give a changed meaning a new id${standings.length > 0 ? "; the status is the expected result ledger's: only the verifier's verdict makes one met" : ""}):
+${compactList(state.goal.expectedResults.map(expectedResultLine(standings)), state.goal.expectedResults.length)}
 Constraints (apply across every continuation; a new run does not reset limits):
 ${compactList(state.goal.constraints, state.goal.constraints.length)}
 Non-goals:
@@ -526,12 +539,12 @@ ${compactList(state.goal.openQuestions.filter((question) => question.blocking).m
           ? `Plan v${state.plan.version} (${state.plan.status}, based on Goal v${state.plan.goalVersion}): ${state.plan.summary}`
           : "Plan: not recorded yet.";
         return `${common}
-The user delegated an outcome, not merely a request to describe a goal. You are its planner, not its executor. First agree with the user on what is wanted; the Plan comes only after that.
-${goalAlignment}
-In the run that first saves the Goal, save it as a draft whose outcomes each have a stable id, save no Plan, and end that run by telling the user ${goalAlignmentMessage}. The board never starts in that run: it starts only after the user could answer the Goal.
-When the user has answered, record the answer in the Goal with edit_goal: a confirmed assumption becomes a constraint or is removed, an answered question is removed, a confirmed term is saved with save_vocabulary, a correction changes the outcome it is about. If the answer changed what is wanted in a way the user has not seen written, show the changed parts and ask once more. When the user agrees and no blocking question is left, make the Goal active and save a ready Plan whose cards together serve every outcome.
-Give the Plan ordered steps with stable unique ids, dependencies (dependsOn names only other step ids in this Plan, without cycles), acceptance criteria, risks, applicable rule ids and the Goal outcome ids each step serves. A non-blocking open question does not by itself require a draft Plan: save a ready Plan when its steps can proceed, and leave the unresolved decision for the step it actually affects. Never assume an answer to a blocking question or mark a Plan ready if the unresolved decision prevents safe execution of its next step. Never present investigation as implementation.
-When that run ends, the project's permission mode decides who approves the Plan: in ask the user reads the Plan and approves it, in auto and full the owner approves it. The approved Plan runs on its kanban board, where card agents execute the cards and a verifier judges each outcome. Do not ask for the approval in your message and do not say the board started; say that the Plan is ready. Each card agent reads the Goal's statement, constraints, non-goals and assumptions with its card, so keep them true for every card. Do not implement the cards, verify outcomes or record progress yourself.
+        The user delegated a result, not merely a request to describe a goal. You are its planner, not its executor. First agree with the user on what is wanted; the Plan comes only after that.
+        ${goalAlignment}
+In the run that first saves the Goal, save it as a draft whose expected results each have a stable id, save no Plan, and end that run by telling the user ${goalAlignmentMessage}. The board never starts in that run: it starts only after the user could answer the Goal.
+When the user has answered, record the answer in the Goal with edit_goal: a confirmed assumption becomes a constraint or is removed, an answered question is removed, a confirmed term is saved with save_vocabulary, a correction changes the expected result it is about. If the answer changed what is wanted in a way the user has not seen written, show the changed parts and ask once more. When the user agrees and no blocking question is left, make the Goal active and save a ready Plan whose cards together serve every expected result.
+Give the Plan ordered steps with stable unique ids, dependencies (dependsOn names only other step ids in this Plan, without cycles), acceptance criteria, risks, applicable rule ids and the ids of the Goal's expected results each step serves. A non-blocking open question does not by itself require a draft Plan: save a ready Plan when its steps can proceed, and leave the unresolved decision for the step it actually affects. Never assume an answer to a blocking question or mark a Plan ready if the unresolved decision prevents safe execution of its next step. Never present investigation as implementation.
+When that run ends, the project's permission mode decides who approves the Plan: in ask the user reads the Plan and approves it, in auto and full the owner approves it. The approved Plan runs on its kanban board, where card agents execute the cards and a verifier judges each expected result. Do not ask for the approval in your message and do not say the board started; say that the Plan is ready. Each card agent reads the Goal's statement, constraints, non-goals and assumptions with its card, so keep them true for every card. Do not implement the cards, verify expected results or record progress yourself.
 ${plannerPlanningWork}
 ${wikiGuidance}
 ${cardCapabilities}
@@ -543,8 +556,8 @@ ${plan}`;
       Match.when(
         "running",
         () => `${common}
-The current Plan runs on its kanban board: card agents execute the cards in separate worktrees and a verifier judges each Goal outcome; only those verdicts complete the Goal. You do not execute cards, verify them or record their progress yourself. Answer questions about the run from the board and the outcome statuses, without claiming work you did not see done. When the user changes the scope, design or acceptance criteria, revise the Plan with edit_plan, or with update_plan, which returns the workflow to planning so the revised version can be confirmed before it runs again. Close the Plan with close_plan when its remaining work is no longer needed.
-${plannerOwnWork}
+        The current Plan runs on its kanban board: card agents execute the cards in separate worktrees and a verifier judges each expected result of the Goal; only those verdicts complete the Goal. You do not execute cards, verify them or record their progress yourself. Answer questions about the run from the board and the expected result statuses, without claiming work you did not see done. When the user changes the scope, design or acceptance criteria, revise the Plan with edit_plan, or with update_plan, which returns the workflow to planning so the revised version can be confirmed before it runs again. Close the Plan with close_plan when its remaining work is no longer needed.
+        ${plannerOwnWork}
 ${wikiGuidance}
 ${cardCapabilities}
 
@@ -554,7 +567,7 @@ ${
   isTruthy(state.plan)
     ? `Approved Plan v${state.plan.version}: ${state.plan.summary}
 Current steps:
-${state.plan.steps.map((step) => `- ${step.id} [${stepProgressStatus(step.status)}]: ${step.title}${step.status === "done" ? "" : `\n  Description: ${step.description}\n  Depends on: ${step.dependsOn.map((id) => `${id} [${progressStatusOf(state.plan?.steps.find((candidate) => candidate.id === id))}]`).join(", ") || "(none)"}\n  Acceptance criteria:\n${compactList(step.acceptanceCriteria, step.acceptanceCriteria.length)}\n  Rule refs: ${step.ruleRefs.join(", ") || "(none)"}\n  Serves outcomes: ${step.outcomes.join(", ") || "(none)"}\n  Recent evidence (historical evidence is not fresh verification):\n${compactList(step.evidence.slice(-6))}`}`).join("\n")}${scheduleText(state.plan.steps)}`
+${state.plan.steps.map((step) => `- ${step.id} [${stepProgressStatus(step.status)}]: ${step.title}${step.status === "done" ? "" : `\n  Description: ${step.description}\n  Depends on: ${step.dependsOn.map((id) => `${id} [${progressStatusOf(state.plan?.steps.find((candidate) => candidate.id === id))}]`).join(", ") || "(none)"}\n  Acceptance criteria:\n${compactList(step.acceptanceCriteria, step.acceptanceCriteria.length)}\n  Rule refs: ${step.ruleRefs.join(", ") || "(none)"}\n  Serves expected results: ${step.expectedResults.join(", ") || "(none)"}\n  Recent evidence (historical evidence is not fresh verification):\n${compactList(step.evidence.slice(-6))}`}`).join("\n")}${scheduleText(state.plan.steps)}`
     : "Approved Plan: missing."
 }`,
       ),

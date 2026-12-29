@@ -8,7 +8,7 @@ import { freshSession, testAgent } from "../support/test-env.ts";
 
 const goal = {
   statement: "Run a Goal as a board",
-  outcomes: [{ id: "O1", text: "Cards can move between boards" }],
+  expectedResults: [{ id: "O1", text: "Cards can move between boards" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -24,7 +24,7 @@ const step = (id: string, dependsOn: readonly string[] = [], risk?: "low" | "med
     dependsOn,
     acceptanceCriteria: [`${id} done`],
     ruleRefs: [],
-    outcomes: [],
+    expectedResults: [],
   };
   return risk === undefined ? card : { ...card, risk };
 };

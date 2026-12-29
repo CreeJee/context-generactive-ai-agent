@@ -1,6 +1,6 @@
 import { Context, Data, type Effect, type Option } from "effect";
-import type { GoalArtifact, GoalOutcome, PlanStep } from "../workflow/workflow.ts";
-import type { OutcomeServed } from "../workflow/outcome-ledger.ts";
+import type { GoalArtifact, ExpectedResult, PlanStep } from "../workflow/workflow.ts";
+import type { ExpectedResultServed } from "../workflow/expected-result-ledger.ts";
 import type { KanbanStorageFailed } from "./card-attempts.ts";
 import type { CardFailure, CardYieldReason, VerdictFailure } from "./failures.ts";
 import type { CardWorktree } from "./worktree.ts";
@@ -135,33 +135,37 @@ export interface GoalConflictResolution {
 
 /**
  * Resolves the conflicts of taking the user's branch into the Goal branch. The owner commits the
- * merge afterwards, and the Goal-level check runs on it before the user's branch moves.
+ * merge afterwards, and the Goal-level verification runs on it before the user's branch moves.
  */
 export class GoalConflictResolver extends Context.Service<
   GoalConflictResolver,
   { readonly resolve: (input: GoalConflictResolution) => Effect.Effect<CardAgentOutcome> }
 >()("memory-agent/kanban/card-agent/GoalConflictResolver") {}
 
-/** One outcome of the Goal, once every card serving it is done. */
-export interface OutcomeVerification {
+/** One expected result of the Goal, once every card serving it is done. */
+export interface ExpectedResultVerification {
   readonly sessionId: string;
   readonly projectId: string;
   readonly goalInstanceId: string;
   readonly goal: GoalArtifact;
-  readonly outcome: GoalOutcome;
-  /** Whether the cards named the outcome, or no card did and they are the whole finished Plan. */
-  readonly served: OutcomeServed;
-  /** The cards that serve the outcome. */
+  readonly expectedResult: ExpectedResult;
+  /**
+   * Whether the cards named the expected result, or no card did and they are the whole finished
+   * Plan.
+   */
+  readonly served: ExpectedResultServed;
+  /** The cards that serve the expected result. */
   readonly cards: readonly PlanStep[];
   /** A checkout of the Goal branch, or the project itself for a Goal without worktrees. */
   readonly checkout: CardWorktree;
 }
 
 /**
- * Whether the Goal's work meets one outcome: Passed when it does, Failed with a Rejected note when
- * it checked and found the outcome short. The verdict goes to the outcome ledger.
+ * Whether the Goal's work meets one expected result: Passed when it does, Failed with a Rejected
+ * note when it checked and found the expected result short. The verdict goes to the expected result
+ * ledger.
  */
-export class OutcomeVerifier extends Context.Service<
-  OutcomeVerifier,
-  { readonly verify: (input: OutcomeVerification) => Effect.Effect<CardVerdict> }
->()("memory-agent/kanban/card-agent/OutcomeVerifier") {}
+export class ExpectedResultVerifier extends Context.Service<
+  ExpectedResultVerifier,
+  { readonly verify: (input: ExpectedResultVerification) => Effect.Effect<CardVerdict> }
+>()("memory-agent/kanban/card-agent/ExpectedResultVerifier") {}

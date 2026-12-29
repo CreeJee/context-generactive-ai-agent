@@ -14,7 +14,7 @@ import { sqlAll, sqlGet } from "../support/sql.ts";
 
 const goal = {
   statement: "original",
-  outcomes: [{ id: "O1", text: "original result" }],
+  expectedResults: [{ id: "O1", text: "original result" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -94,7 +94,11 @@ const responder: ScriptedResponder = (invocation) =>
             previousGoalInstanceId: id,
             reason: "new independent task",
             goal: applies
-              ? { ...goal, statement: "new task", outcomes: [{ id: "O1", text: "new result" }] }
+              ? {
+                  ...goal,
+                  statement: "new task",
+                  expectedResults: [{ id: "O1", text: "new result" }],
+                }
               : { ...goal, statement: "not saved" },
           }).pipe(Effect.orDie),
         },
@@ -121,9 +125,9 @@ const sessionIn = Effect.fnUntraced(function* (scenario: Scenario) {
       status: "ready",
     });
     yield* workflows.move(session, "run");
-    yield* workflows.completeFromOutcomes(
+    yield* workflows.completeFromExpectedResults(
       session,
-      { goalVersion: 1, planVersion: 1, met: [{ outcomeId: "O1", summary: "verified" }] },
+      { goalVersion: 1, planVersion: 1, met: [{ expectedResultId: "O1", summary: "verified" }] },
       BoardAuthor.cases.Orchestrator.make({ runId: "test" }),
     );
     expect((yield* workflows.get(session)).phase).toBe("completed");

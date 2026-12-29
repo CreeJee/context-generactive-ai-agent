@@ -10,7 +10,7 @@ import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 
 const goal = {
   statement: "Keep where card instructions come from",
-  outcomes: [{ id: "O1", text: "A card cites its Plan" }],
+  expectedResults: [{ id: "O1", text: "A card cites its Plan" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -28,7 +28,7 @@ const plan = {
       dependsOn: [],
       acceptanceCriteria: ["The version is in memory"],
       ruleRefs: [],
-      outcomes: [],
+      expectedResults: [],
     },
   ],
   risks: [],

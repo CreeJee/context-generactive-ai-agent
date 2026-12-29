@@ -8,7 +8,7 @@ import {
   cardHoldFields,
   releasedCardKeys,
 } from "./card.ts";
-import { jsonTagged, JsonTaggedUnion } from "../json-tagged-union.ts";
+import { jsonTagged, JsonTaggedUnion, releasedTag } from "../json-tagged-union.ts";
 
 /**
  * Workflow state, Plans and boards as the page reads and changes them. This module imports no
@@ -105,54 +105,65 @@ export const verificationDefault: Verification = {
   updatedAt: null,
 };
 
-/** An outcome's id. The planner keeps it while the outcome means the same thing. */
-export const OutcomeId = Schema.String.pipe(
+/** An expected result's id. The planner keeps it while the expected result means the same thing. */
+export const ExpectedResultId = Schema.String.pipe(
   Schema.check(Schema.isTrimmed(), Schema.isMinLength(1)),
-).annotate({ identifier: "OutcomeId" });
+).annotate({ identifier: "ExpectedResultId" });
 
-/** One outcome of a Goal, named by an id that survives Goal edits. */
-export const GoalOutcome = Schema.Struct({ id: OutcomeId, text: Schema.String });
-export type GoalOutcome = typeof GoalOutcome.Type;
+/** One expected result of a Goal, named by an id that survives Goal edits. */
+export const ExpectedResult = Schema.Struct({ id: ExpectedResultId, text: Schema.String });
+export type ExpectedResult = typeof ExpectedResult.Type;
 
-/** Where an outcome of the current Goal stands. */
-export const OutcomeStatus = JsonTaggedUnion({
-  /** No card serves the outcome. */
-  Unplanned: {},
-  /** Cards serving the outcome are not done yet. */
-  InProgress: { pending: Schema.Array(Schema.String) },
+/** Where an expected result of the current Goal stands. */
+export const ExpectedResultStatus = Schema.Union([
+  /** No card serves the expected result. */
+  Schema.TaggedStruct("Unplanned", {}).pipe(jsonTagged),
+  /** Cards serving the expected result are not done yet. */
+  Schema.TaggedStruct("InProgress", { pending: Schema.Array(Schema.String) }).pipe(jsonTagged),
   /**
-   * Every card serving the outcome is done and no verdict holds for it. `stale` when an earlier
-   * verdict judged another outcome text or other card work.
+   * Every card serving the expected result is done and no verdict holds for it. `stale` when an
+   * earlier verdict judged another text of the expected result or other card work.
    */
-  AwaitingCheck: { stale: Schema.Boolean },
-  Met: { summary: Schema.String },
-  NotMet: { summary: Schema.String },
+  Schema.Struct({
+    _tag: releasedTag({ tag: "AwaitingVerification", released: "AwaitingCheck" }),
+    stale: Schema.Boolean,
+  }).pipe(Schema.encodeKeys({ _tag: "type" })),
+  Schema.TaggedStruct("Met", { summary: Schema.String }).pipe(jsonTagged),
+  Schema.TaggedStruct("NotMet", { summary: Schema.String }).pipe(jsonTagged),
+]).pipe(Schema.toTaggedUnion("_tag"));
+export type ExpectedResultStatus = typeof ExpectedResultStatus.Type;
+
+/** An expected result of the board's Goal and where it stands. */
+const BoardExpectedResult = Schema.Struct({
+  ...ExpectedResult.fields,
+  status: ExpectedResultStatus,
 });
-export type OutcomeStatus = typeof OutcomeStatus.Type;
+type BoardExpectedResult = typeof BoardExpectedResult.Type;
 
-/** An outcome of the board's Goal and where it stands. */
-const BoardOutcome = Schema.Struct({ ...GoalOutcome.fields, status: OutcomeStatus });
-type BoardOutcome = typeof BoardOutcome.Type;
-
-/** Outcomes whose ids are each used once. */
-export const GoalOutcomes = Schema.Array(GoalOutcome).check(
+/** Expected results whose ids are each used once. */
+export const ExpectedResults = Schema.Array(ExpectedResult).check(
   Schema.makeFilter(
-    (outcomes) =>
-      HashSet.size(HashSet.fromIterable(Iterable.map(outcomes, (outcome) => outcome.id))) ===
-        outcomes.length || "each outcome id is used once",
+    (expectedResults) =>
+      HashSet.size(
+        HashSet.fromIterable(Iterable.map(expectedResults, (expectedResult) => expectedResult.id)),
+      ) === expectedResults.length || "each expected result id is used once",
   ),
 );
 
-/** Goals saved before outcomes had ids hold bare texts; they read as `O1`, `O2`, … in order. */
-const StoredOutcomes = Schema.Array(Schema.Union([Schema.String, GoalOutcome])).pipe(
+/**
+ * Goals saved before expected results had ids hold bare texts; they read as `O1`, `O2`, … in order.
+ */
+const StoredExpectedResults = Schema.Array(Schema.Union([Schema.String, ExpectedResult])).pipe(
   Schema.decodeTo(
-    Schema.Array(GoalOutcome),
+    Schema.Array(ExpectedResult),
     SchemaTransformation.transform({
-      decode: (outcomes): ReadonlyArray<GoalOutcome> =>
-        outcomes.map((outcome, index) =>
-          Predicate.isString(outcome) ? { id: `O${index + 1}`, text: outcome } : outcome,
+      decode: (expectedResults): ReadonlyArray<ExpectedResult> =>
+        expectedResults.map((expectedResult, index) =>
+          Predicate.isString(expectedResult)
+            ? { id: `O${index + 1}`, text: expectedResult }
+            : expectedResult,
         ),
-      encode: (outcomes) => outcomes,
+      encode: (expectedResults) => expectedResults,
     }),
   ),
 );
@@ -160,7 +171,7 @@ const StoredOutcomes = Schema.Array(Schema.Union([Schema.String, GoalOutcome])).
 const goalFields = {
   version: Schema.Int,
   statement: Schema.String,
-  outcomes: StoredOutcomes,
+  expectedResults: StoredExpectedResults,
   constraints: Schema.Array(Schema.String),
   nonGoals: Schema.Array(Schema.String),
   assumptions: Schema.Array(Schema.String),
@@ -172,10 +183,13 @@ const goalFields = {
   updatedAt: Schema.String,
 } as const;
 
+/** The name of a Goal's expected results that is stored and sent as releases know it. */
+const releasedGoalKeys = { expectedResults: "outcomes" } as const;
+
 export const GoalArtifact = Schema.Struct({
   ...goalFields,
   status: Schema.Literals(["draft", "active", "paused", "completed", "failed"]),
-});
+}).pipe(Schema.encodeKeys(releasedGoalKeys));
 export type GoalArtifact = typeof GoalArtifact.Type;
 
 /** A step's work: what a replan must leave alone for the step to keep its progress. */
@@ -192,8 +206,8 @@ export type StepWork = typeof StepWork.Type;
 
 export const planStepFields = {
   ...stepWorkFields,
-  outcomes: Schema.Array(OutcomeId).annotate({
-    description: "Ids of the current Goal outcomes this step serves.",
+  expectedResults: Schema.Array(ExpectedResultId).annotate({
+    description: "Ids of the current Goal expected results this step serves.",
   }),
 } as const;
 
@@ -204,8 +218,10 @@ const recordedEvidence = Schema.Array(Schema.String).pipe(
 /** A step as a Plan keeps it, by the names the code uses; `PlanStep` stores and sends it. */
 export const keptStepFields = {
   ...planStepFields,
-  // Steps saved before steps named their outcomes serve none.
-  outcomes: Schema.Array(OutcomeId).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
+  // Steps saved before steps named their expected results serve none.
+  expectedResults: Schema.Array(ExpectedResultId).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
   ...cardContractFields,
   ...cardHoldFields,
   status: CardStatus,
@@ -303,7 +319,7 @@ export const CardDraft = Schema.Struct({
   dependsOn: Schema.Array(Schema.String),
   acceptanceCriteria: Schema.Array(Schema.String),
   ruleRefs: Schema.optionalKey(Schema.Array(Schema.String)),
-  outcomes: Schema.optionalKey(Schema.Array(OutcomeId)),
+  expectedResults: Schema.optionalKey(Schema.Array(ExpectedResultId)),
   boundaries: Schema.optionalKey(Schema.Array(Schema.String)),
   risk: Schema.optionalKey(CardRisk),
   requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -319,7 +335,7 @@ export const CardPatch = Schema.Struct({
   dependsOn: Schema.optionalKey(Schema.Array(Schema.String)),
   acceptanceCriteria: Schema.optionalKey(Schema.Array(Schema.String)),
   ruleRefs: Schema.optionalKey(Schema.Array(Schema.String)),
-  outcomes: Schema.optionalKey(Schema.Array(OutcomeId)),
+  expectedResults: Schema.optionalKey(Schema.Array(ExpectedResultId)),
   boundaries: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
   risk: Schema.optionalKey(Schema.NullOr(CardRisk)),
   requiredEvidence: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
@@ -362,7 +378,7 @@ export const CardList = Schema.Literals([
   "dependsOn",
   "acceptanceCriteria",
   "ruleRefs",
-  "outcomes",
+  "expectedResults",
   "boundaries",
   "requiredEvidence",
 ]).annotate({ identifier: "CardList" });
@@ -473,11 +489,11 @@ export type BoardRevision = typeof BoardRevision.Type;
 export const BoardView = Schema.Struct({
   plan: Schema.NullOr(PlanSummary),
   cards: Schema.Array(BoardCard),
-  /** The current Goal's outcomes, which cards name by id, each with where it stands. */
-  outcomes: Schema.Array(BoardOutcome),
+  /** The current Goal's expected results, which cards name by id, each with where it stands. */
+  expectedResults: Schema.Array(BoardExpectedResult),
   history: Schema.Array(BoardRevision),
   pendingChanges: Schema.Array(UserChangeRequest),
-});
+}).pipe(Schema.encodeKeys(releasedGoalKeys));
 export type BoardView = typeof BoardView.Type;
 
 /** A board change saved: the workflow state after it. */

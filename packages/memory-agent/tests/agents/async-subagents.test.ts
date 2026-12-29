@@ -369,7 +369,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       yield* workflows.move(sessionId, "goal");
       yield* workflows.updateGoal(sessionId, {
         statement: "Keep the board running",
-        outcomes: [{ id: "O1", text: "The board runs" }],
+        expectedResults: [{ id: "O1", text: "The board runs" }],
         constraints: [],
         nonGoals: [],
         assumptions: [],

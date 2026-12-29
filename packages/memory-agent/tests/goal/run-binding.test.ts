@@ -11,7 +11,7 @@ import { sqlGet, sqlRun } from "../support/sql.ts";
 
 const goal = {
   statement: "Run safely",
-  outcomes: [{ id: "O1", text: "One durable run" }],
+  expectedResults: [{ id: "O1", text: "One durable run" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -100,7 +100,7 @@ const refusedRequest = Effect.fnUntraced(function* (refusal: Refusal, session: s
       Effect.gen(function* () {
         yield* (yield* Workflows).updateGoal(session, {
           ...goal,
-          outcomes: [{ id: "O1", text: "New criterion" }],
+          expectedResults: [{ id: "O1", text: "New criterion" }],
         });
         return { session, runId: reserved };
       }),

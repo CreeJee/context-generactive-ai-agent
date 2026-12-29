@@ -16,7 +16,7 @@ import type { ModelSelection } from "../providers/contracts.ts";
 import { extractDeclarations, type FileDeclaration } from "../resolver/declarations.ts";
 import { checkVocabularyExports } from "../resolver/vocabulary-exports.ts";
 import { AdrStatus, type WikiView } from "../wiki/contracts.ts";
-import { VerdictFailure, type SpecCheckDetail } from "./failures.ts";
+import { VerdictFailure, type SpecVerificationDetail } from "./failures.ts";
 
 /** What the review decided: passed, or the verdict failure that holds the branch. */
 export type InterfaceReview = Data.TaggedEnum<{
@@ -61,9 +61,12 @@ Answer with JSON alone: {"passed": boolean, "summary": string, "issues": [{"path
 const signatureOf = (files: ReadonlyArray<FileDeclaration>) =>
   files.map((file) => `// ${file.path}\n${file.declaration}`).join("\n\n");
 
-const notPassed = (specCheck: SpecCheckDetail) =>
+const notPassed = (specVerification: SpecVerificationDetail) =>
   InterfaceReview.NotPassed({
-    failure: VerdictFailure.cases.Rejected.make({ note: specCheck.rejectionReason, specCheck }),
+    failure: VerdictFailure.cases.Rejected.make({
+      note: specVerification.rejectionReason,
+      specVerification,
+    }),
   });
 
 const undecided = (failure: VerdictFailure) => InterfaceReview.NotPassed({ failure });
@@ -127,7 +130,7 @@ export const reviewDeclarations = Effect.fn("InterfaceReviewer.reviewDeclaration
       check.forbidden.some((hit) => hit.path === file.path),
     );
     return notPassed({
-      check: "interface",
+      verification: "interface",
       specSummary: `Exports use forbidden vocabulary synonyms: ${check.forbidden.map((hit) => `${hit.path}: ${hit.symbol}`).join(", ")}`,
       extractedSignature: signatureOf(offending),
       rejectionReason: check.forbidden
@@ -156,7 +159,7 @@ export const reviewDeclarations = Effect.fn("InterfaceReviewer.reviewDeclaration
               decoded.passed
                 ? InterfaceReview.Passed()
                 : notPassed({
-                    check: "interface",
+                    verification: "interface",
                     specSummary: decoded.summary,
                     extractedSignature: signatureOf(exporting),
                     rejectionReason:

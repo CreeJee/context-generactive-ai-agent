@@ -87,7 +87,11 @@ import {
   type DeveloperDecisionRequest,
 } from "./developer-decision.ts";
 import { GoalSchedules, mergeDelivers } from "./goal-schedules.ts";
-import { OutcomeLedger, outcomeStandings, OutcomeStatus } from "../workflow/outcome-ledger.ts";
+import {
+  ExpectedResultLedger,
+  expectedResultStandings,
+  ExpectedResultStatus,
+} from "../workflow/expected-result-ledger.ts";
 import {
   CardFailure,
   CardHoldReason,
@@ -98,7 +102,7 @@ import {
   verdictNeedsUser,
   worktreeFailure,
 } from "./failures.ts";
-import { forgetUnjudgedChecks } from "./unjudged-checks.ts";
+import { forgetUnjudgedVerifications } from "./unjudged-verifications.ts";
 import { LoopStep, loopStopped } from "../runtime/loop-health.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 import { BoardHealth, type BoardRef } from "./board-health.ts";
@@ -106,7 +110,7 @@ import { GoalMerges } from "./merge-queue.ts";
 import { overlappingBoundaries, ProjectScheduler } from "./scheduler.ts";
 import { CardWorkspaceJanitor } from "./workspace-janitor.ts";
 import { boardRunId } from "./board-run.ts";
-import { KanbanAttentionReason } from "./attention.ts";
+import { KanbanAttentionReason, StoredAttentionReasons } from "./attention.ts";
 import { KanbanStartRefusalReason } from "./contracts.ts";
 
 /**
@@ -130,9 +134,9 @@ const reconciling = (ladder: CardLadder) =>
  */
 const plannerRoundReasons: readonly KanbanAttentionReason[] = [
   "replan_requested",
-  "outcomes_open",
+  "expected_results_open",
   "goal_unverified",
-  "checks_unjudged",
+  "verifications_unjudged",
   "upstream_regressed",
   "card_yielded",
   "question_answered",
@@ -200,7 +204,7 @@ export interface KanbanOrchestratorOptions {
   readonly backoff?: Duration.Input;
 }
 
-/** What a Goal says about the work as a whole, apart from its outcomes. */
+/** What a Goal says about the work as a whole, apart from its expected results. */
 const sameScope = Schema.toEquivalence(
   Schema.Struct({
     statement: Schema.String,
@@ -211,8 +215,9 @@ const sameScope = Schema.toEquivalence(
 
 /**
  * The unfinished cards a Goal change may concern: every one when the statement, constraints or
- * non-goals changed or the earlier Goal is unknown; otherwise those serving an outcome whose text
- * changed or that the Goal dropped. A new outcome concerns no card; the model adds cards for it.
+ * non-goals changed or the earlier Goal is unknown; otherwise those serving an expected result
+ * whose text changed or that the Goal dropped. A new expected result concerns no card; the model
+ * adds cards for it.
  */
 const concernedCards = (
   before: Option.Option<GoalArtifact>,
@@ -222,14 +227,16 @@ const concernedCards = (
   const unfinished = steps.filter((step) => step.status !== "done");
   if (Option.isNone(before) || !sameScope(before.value, after))
     return unfinished.map((step) => step.id);
-  const changed = before.value.outcomes
+  const changed = before.value.expectedResults
     .filter(
-      (outcome) =>
-        !after.outcomes.some((next) => next.id === outcome.id && next.text === outcome.text),
+      (expectedResult) =>
+        !after.expectedResults.some(
+          (next) => next.id === expectedResult.id && next.text === expectedResult.text,
+        ),
     )
-    .map((outcome) => outcome.id);
+    .map((expectedResult) => expectedResult.id);
   return unfinished
-    .filter((step) => step.outcomes.some((id) => changed.includes(id)))
+    .filter((step) => step.expectedResults.some((id) => changed.includes(id)))
     .map((step) => step.id);
 };
 
@@ -266,7 +273,7 @@ const VerifyRound = Data.taggedEnum<VerifyRound>();
 
 const unjudgedCardKey = (goalInstanceId: string, cardId: string) => `${goalInstanceId}\n${cardId}`;
 
-const cardCheckAttempt = (card: PlanStep, generation: number) =>
+const cardVerificationAttempt = (card: PlanStep, generation: number) =>
   JSON.stringify([
     card.id,
     generation,
@@ -298,7 +305,7 @@ const make = (options: KanbanOrchestratorOptions) =>
     const scheduler = yield* ProjectScheduler;
     const merges = yield* GoalMerges;
     const schedules = yield* GoalSchedules;
-    const ledger = yield* OutcomeLedger;
+    const ledger = yield* ExpectedResultLedger;
     const health = yield* BoardHealth;
     const janitor = yield* CardWorkspaceJanitor;
     const reviewer = yield* CardApprovalReviewer;
@@ -690,7 +697,7 @@ const make = (options: KanbanOrchestratorOptions) =>
                 HashMap.get(byId, entry.cardId),
                 (step) =>
                   step.status === "verify" &&
-                  entry.attempt === cardCheckAttempt(step, ladderOf(step.id).generation),
+                  entry.attempt === cardVerificationAttempt(step, ladderOf(step.id).generation),
               ),
         );
         const active = Arr.fromIterable(HashMap.values(next)).filter(
@@ -704,7 +711,7 @@ const make = (options: KanbanOrchestratorOptions) =>
       const step = steps.find((candidate) => candidate.id === entry.cardId);
       if (step === undefined || step.status !== "verify") return;
       const ladder = yield* attempts.ladder(goal.goalInstanceId, entry.cardId);
-      if (cardCheckAttempt(step, ladder.generation) !== entry.attempt) return;
+      if (cardVerificationAttempt(step, ladder.generation) !== entry.attempt) return;
       yield* Ref.update(
         unjudgedCards,
         HashMap.set(unjudgedCardKey(entry.goalInstanceId, entry.cardId), entry),
@@ -796,7 +803,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         failure: VerdictFailure,
       ) {
         const ladder = yield* attempts.ladder(goal.goalInstanceId, cardId);
-        yield* Effect.logWarning("Card check ended without a verdict").pipe(
+        yield* Effect.logWarning("Card verification ended without a verdict").pipe(
           Effect.annotateLogs({
             goalInstanceId: goal.goalInstanceId,
             cardId,
@@ -806,7 +813,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         const entry: UnjudgedCard = {
           goalInstanceId: goal.goalInstanceId,
           cardId,
-          attempt: cardCheckAttempt(card, ladder.generation),
+          attempt: cardVerificationAttempt(card, ladder.generation),
           failure,
         };
         yield* recordUnjudgedCard(goal, entry);
@@ -1083,7 +1090,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         // Goal-level answers are the merge queue's to follow.
         ProtectedBranchMerge: () => Effect.void,
         MergeConflict: () => Effect.void,
-        SpecCheckRejected: () => Effect.void,
+        SpecVerificationRejected: () => Effect.void,
         PreReleaseReview: () => Effect.void,
       });
     };
@@ -1409,26 +1416,27 @@ const make = (options: KanbanOrchestratorOptions) =>
         .map((step) => step.id);
       const requests = yield* attempts.pendingChangeRequests(goal.sessionId);
       const allDone = steps.length > 0 && steps.every((step) => step.status === "done");
-      const standings = outcomeStandings({
-        outcomes: state.goal?.outcomes ?? [],
+      const standings = expectedResultStandings({
+        expectedResults: state.goal?.expectedResults ?? [],
         steps,
         latest: yield* ledger.latest(goalInstanceId),
       });
-      // The Goal is reached when every card is done and the verifier judged every outcome met.
+      // The Goal is reached when every card is done and the verifier judged every expected result
+      // met.
       const reached =
-        allDone && standings.every((standing) => OutcomeStatus.guards.Met(standing.status));
-      // An outcome has no card (a new one, or the Plan missed it) or its done cards were judged not
-      // met: the model adds cards.
-      const outcomesOpen = standings.some(
+        allDone && standings.every((standing) => ExpectedResultStatus.guards.Met(standing.status));
+      // An expected result has no card (a new one, or the Plan missed it) or its done cards were
+      // judged not met: the model adds cards.
+      const expectedResultsOpen = standings.some(
         (standing) =>
-          OutcomeStatus.guards.Unplanned(standing.status) ||
-          OutcomeStatus.guards.NotMet(standing.status),
+          ExpectedResultStatus.guards.Unplanned(standing.status) ||
+          ExpectedResultStatus.guards.NotMet(standing.status),
       );
 
       // Cards in verify that no integration is working on (after a restart, or a person moved
-      // them there) are verified again, unless their last check ended without a verdict and waits
-      // for a recheck. A held Goal verifies none until its cards are classified: the integration
-      // would end at once and wake the board for another look, over and over.
+      // them there) are verified again, unless their last verification ended without a verdict and
+      // waits to be asked for again. A held Goal verifies none until its cards are classified: the
+      // integration would end at once and wake the board for another look, over and over.
       const activeUnjudgedCards = yield* pruneUnjudgedCards(goalInstanceId, steps, ladderOf);
       const unjudgedCardIds = HashSet.fromIterable(
         Iterable.map(activeUnjudgedCards, (entry) => entry.cardId),
@@ -1485,13 +1493,15 @@ const make = (options: KanbanOrchestratorOptions) =>
         (goal.mode === "sequential" ||
           Option.exists(schedule, (found) => mergeDelivers(found.merge)));
       yield* Effect.when(
-        workflows.completeFromOutcomes(
+        workflows.completeFromExpectedResults(
           goal.sessionId,
           {
             goalVersion: state.goal?.version ?? -1,
             planVersion: state.plan?.version ?? -1,
-            met: standings.flatMap(({ outcomeId, status }) =>
-              OutcomeStatus.guards.Met(status) ? [{ outcomeId, summary: status.summary }] : [],
+            met: standings.flatMap(({ expectedResultId, status }) =>
+              ExpectedResultStatus.guards.Met(status)
+                ? [{ expectedResultId, summary: status.summary }]
+                : [],
             ),
           },
           loopAuthor(goalInstanceId),
@@ -1504,9 +1514,9 @@ const make = (options: KanbanOrchestratorOptions) =>
           .pipe(Effect.catchTag("CardWorktreeFailed", logFailure("Goal folder was not removed"))),
         Effect.succeed(goalCompleted && goal.mode === "worktree"),
       );
-      // An outcome whose cards are all done is judged on the Goal's work.
+      // An expected result whose cards are all done is judged on the Goal's work.
       yield* Effect.when(
-        merges.checkOutcomes(goal),
+        merges.verifyExpectedResults(goal),
         Effect.succeed(executing && goal.hold === null),
       );
       yield* Effect.when(
@@ -1514,9 +1524,9 @@ const make = (options: KanbanOrchestratorOptions) =>
         Effect.succeed(Option.exists(schedule, (found) => found.upstreamPending)),
       );
       const notices = yield* scheduler.notices(goalInstanceId);
-      // The Goal-level check counts at the Goal branch's head now; an earlier head's failure is
-      // checked again at merge, after the cards added since.
-      const goalCheck = yield* merges.goalCheckFailure(
+      // The Goal-level verification counts at the Goal branch's head now; an earlier head's failure
+      // is verified again at merge, after the cards added since.
+      const goalFailure = yield* merges.goalVerificationFailure(
         goal,
         Option.getOrNull(Option.map(schedule, (found) => found.merge)),
       );
@@ -1528,13 +1538,13 @@ const make = (options: KanbanOrchestratorOptions) =>
         goal_changed: goal.hold !== null,
         replan_requested: replanning.length > 0,
         change_requested: requests > 0,
-        outcomes_open: executing && outcomesOpen,
+        expected_results_open: executing && expectedResultsOpen,
         file_overlap: notices.length > 0,
-        goal_unverified: Option.exists(goalCheck, VerdictFailure.guards.Rejected),
-        checks_unjudged:
+        goal_unverified: Option.exists(goalFailure, VerdictFailure.guards.Rejected),
+        verifications_unjudged:
           activeUnjudgedCards.length > 0 ||
           unjudged.length > 0 ||
-          Option.exists(goalCheck, (failure) => !VerdictFailure.guards.Rejected(failure)),
+          Option.exists(goalFailure, (failure) => !VerdictFailure.guards.Rejected(failure)),
         upstream_regressed: steps.some(
           (step) =>
             step.status === "done" &&
@@ -1550,31 +1560,37 @@ const make = (options: KanbanOrchestratorOptions) =>
       const reasons = paused
         ? []
         : KanbanAttentionReason.literals.filter((reason) => raised[reason]);
-      const met = Arr.countBy(standings, (standing) => OutcomeStatus.guards.Met(standing.status));
-      // A newly met outcome is progress: the planner rounds count again from zero.
+      const met = Arr.countBy(standings, (standing) =>
+        ExpectedResultStatus.guards.Met(standing.status),
+      );
+      // A newly met expected result is progress: the planner rounds count again from zero.
       const counted =
         met > goal.planner.met
           ? { rounds: 0, met }
           : { rounds: goal.planner.rounds, met: goal.planner.met };
 
       // The model hears about a situation once; a later look finding the same one stays quiet.
-      // The Goal's row keeps the situation, so a restarted owner stays quiet about it too.
+      // The Goal's row keeps the situation in the stored names, so a restarted or updated owner
+      // stays quiet about it too.
+      const storedReasons = yield* Effect.orDie(
+        Schema.encodeEffect(StoredAttentionReasons)(reasons),
+      );
       const unjudgedSummary = [
         ...activeUnjudgedCards.map(
           (entry) => `card:${entry.cardId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
         ),
         ...unjudged.map(
           (entry) =>
-            `outcome:${entry.outcomeId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
+            `outcome:${entry.expectedResultId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
         ),
-        ...goalCheck.pipe(
+        ...goalFailure.pipe(
           Option.filter((failure) => !VerdictFailure.guards.Rejected(failure)),
           Option.map((failure) => `goal:${verdictNeedsUser(failure) ? "user" : "retry"}`),
           Option.toArray,
         ),
       ].join(",");
       const baseSituation = [
-        reasons.join(","),
+        storedReasons.join(","),
         goal.hold?.toVersion ?? "",
         replanning.join(","),
         requests,
@@ -1863,42 +1879,47 @@ const make = (options: KanbanOrchestratorOptions) =>
           ),
         ),
 
-      /** The board's outcomes whose last check ended without a verdict, and why. */
-      unjudgedOutcomes: (goalInstanceId: string) => merges.unjudged(goalInstanceId),
+      /** The board's expected results whose last verification ended without a verdict, and why. */
+      unjudgedExpectedResults: (goalInstanceId: string) => merges.unjudged(goalInstanceId),
 
       /**
-       * Why the board's Goal-level check failed at the Goal branch's head now; none when it did
-       * not, or failed at an earlier head that the merge checks again.
+       * Why the board's Goal-level verification failed at the Goal branch's head now; none when it
+       * did not, or failed at an earlier head that the merge verifies again.
        */
-      goalCheckFailure: merges.goalCheckFailure,
+      goalVerificationFailure: merges.goalVerificationFailure,
 
       /**
-       * Runs again the checks of the session's board that ended without a verdict and that
-       * `shouldRerun` picks (card checks, outcome checks and the Goal-level check); the board looks
-       * now and starts them. How many it runs again, and how many it left. A user leaves
-       * `shouldRerun` out: they may have changed what kept a check from a verdict, such as the
-       * verifier's model or account.
+       * Runs again the verifications of the session's board (of cards, expected results and the
+       * Goal) that ended without a verdict and that `shouldRerun` picks; the board looks now and
+       * starts them. How many it runs again, and how many it left. A user leaves `shouldRerun` out:
+       * they may have changed what kept a verification from a verdict, such as the verifier's model
+       * or account.
        */
-      rerunUnjudgedChecks: Effect.fn("KanbanOrchestrator.rerunUnjudgedChecks")(function* (
-        sessionId: string,
-        shouldRerun: (failure: VerdictFailure) => boolean = () => true,
-      ) {
-        const none = { rechecked: 0, left: 0 };
-        const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
-        if (goalInstanceId === null) return none;
-        const goal = yield* attempts.goal(goalInstanceId);
-        if (Option.isNone(goal)) return none;
-        const cards = yield* forgetUnjudgedChecks({
-          unjudged: unjudgedCards,
-          goalInstanceId,
-          shouldRerun,
-        });
-        const goalChecks = yield* merges.rerunUnjudgedChecks(goal.value, shouldRerun);
-        const rechecked = cards.rechecked + goalChecks.rechecked;
-        if (cards.rechecked > 0) yield* events.publishSession(sessionId, "run-state");
-        if (rechecked > 0) yield* PubSub.publish(pokes, goalInstanceId);
-        return { rechecked, left: cards.left + goalChecks.left };
-      }),
+      rerunUnjudgedVerifications: Effect.fn("KanbanOrchestrator.rerunUnjudgedVerifications")(
+        function* (
+          sessionId: string,
+          shouldRerun: (failure: VerdictFailure) => boolean = () => true,
+        ) {
+          const none = { rerun: 0, left: 0 };
+          const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+          if (goalInstanceId === null) return none;
+          const goal = yield* attempts.goal(goalInstanceId);
+          if (Option.isNone(goal)) return none;
+          const cards = yield* forgetUnjudgedVerifications({
+            unjudged: unjudgedCards,
+            goalInstanceId,
+            shouldRerun,
+          });
+          const goalVerifications = yield* merges.rerunUnjudgedVerifications(
+            goal.value,
+            shouldRerun,
+          );
+          const rerun = cards.rerun + goalVerifications.rerun;
+          if (cards.rerun > 0) yield* events.publishSession(sessionId, "run-state");
+          if (rerun > 0) yield* PubSub.publish(pokes, goalInstanceId);
+          return { rerun, left: cards.left + goalVerifications.left };
+        },
+      ),
 
       /** Why boards need the orchestrator model, as their loops find out. */
       attention: Stream.fromPubSub(attention),

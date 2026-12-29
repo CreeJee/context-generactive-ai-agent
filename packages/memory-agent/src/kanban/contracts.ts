@@ -2,8 +2,8 @@ import { Schema } from "effect";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import { CardStatus } from "../workflow/card.ts";
 import { CardHoldReason, VerdictFailure } from "./failures.ts";
-import { DecisionKind } from "./developer-decision-schema.ts";
-import { jsonLabeled, JsonTaggedUnion } from "../json-tagged-union.ts";
+import { DecisionKind, SpecVerificationRejectedTag } from "./developer-decision-schema.ts";
+import { jsonLabeled, jsonTagged, JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * Kanban boards, decisions and project kanban settings as the page reads and answers them. This
@@ -17,17 +17,34 @@ export const ProtectedBranches = Schema.Array(
 );
 
 /** A person's answer; its tag must be the request's kind. */
-export const DecisionAnswer = JsonTaggedUnion({
-  IntegrationConflict: { choice: Schema.Literals(["resolved", "rework", "stop"]) },
-  ImpactUnclear: { choice: Schema.Literals(["continue", "replace", "stop"]) },
-  RetryExhausted: { choice: Schema.Literals(["requeue", "stop"]) },
-  ProtectedBranchMerge: { choice: Schema.Literals(["create_pr", "manual_merge"]) },
-  MergeConflict: { choice: Schema.Literals(["resolved", "stop"]) },
-  FileOverlap: { choice: Schema.Literals(["wait", "proceed"]) },
-  /** No choice skips the spec check. */
-  SpecCheckRejected: { choice: Schema.Literals(["redesign", "update_wiki"]) },
-  PreReleaseReview: { choice: Schema.Literals(["merge", "create_pr", "manual_merge", "rework"]) },
-});
+export const DecisionAnswer = Schema.Union([
+  Schema.TaggedStruct("IntegrationConflict", {
+    choice: Schema.Literals(["resolved", "rework", "stop"]),
+  }).pipe(jsonTagged),
+  Schema.TaggedStruct("ImpactUnclear", {
+    choice: Schema.Literals(["continue", "replace", "stop"]),
+  }).pipe(jsonTagged),
+  Schema.TaggedStruct("RetryExhausted", {
+    choice: Schema.Literals(["requeue", "stop"]),
+  }).pipe(jsonTagged),
+  Schema.TaggedStruct("ProtectedBranchMerge", {
+    choice: Schema.Literals(["create_pr", "manual_merge"]),
+  }).pipe(jsonTagged),
+  Schema.TaggedStruct("MergeConflict", {
+    choice: Schema.Literals(["resolved", "stop"]),
+  }).pipe(jsonTagged),
+  Schema.TaggedStruct("FileOverlap", {
+    choice: Schema.Literals(["wait", "proceed"]),
+  }).pipe(jsonTagged),
+  /** No choice skips the spec verification. */
+  Schema.Struct({
+    _tag: SpecVerificationRejectedTag,
+    choice: Schema.Literals(["redesign", "update_wiki"]),
+  }).pipe(Schema.encodeKeys({ _tag: "type" })),
+  Schema.TaggedStruct("PreReleaseReview", {
+    choice: Schema.Literals(["merge", "create_pr", "manual_merge", "rework"]),
+  }).pipe(jsonTagged),
+]).pipe(Schema.toTaggedUnion("_tag"));
 export type DecisionAnswer = typeof DecisionAnswer.Type;
 
 type PreReleaseChoice = (typeof DecisionAnswer.cases.PreReleaseReview.Type)["choice"];
@@ -87,9 +104,9 @@ export type DeveloperDecisionRequest = typeof DeveloperDecisionRequest.Type;
 export const GoalMergeState = JsonTaggedUnion({
   /** Taking in the target stopped on conflicts in `files`; an agent resolves them on the Goal branch. */
   ResolvingConflict: { files: Schema.Array(Schema.String) },
-  /** The Goal branch at `head` is being checked as a whole. */
+  /** The Goal branch at `head` is being verified as a whole. */
   Verifying: { head: Schema.String },
-  /** The Goal-level check failed at `head`; a new Goal branch commit is checked again. */
+  /** The Goal-level verification failed at `head`; a new Goal branch commit is verified again. */
   VerifyFailed: { head: Schema.String, verdict: VerdictFailure },
   /** The target is checked out with uncommitted changes there; the merge waits for them. */
   WaitingWorktree: { head: Schema.String, worktree: Schema.String },
@@ -182,7 +199,17 @@ export const KanbanScheduleView = Schema.Struct({
 });
 export type KanbanScheduleView = typeof KanbanScheduleView.Type;
 
-/** The session's kanban board as the loop sees it. */
+/** An expected result whose verification ended without a verdict, and why. */
+const UnjudgedExpectedResult = Schema.Struct({
+  expectedResultId: Schema.String,
+  failure: VerdictFailure,
+  needsUser: Schema.Boolean,
+}).pipe(Schema.encodeKeys({ expectedResultId: "outcomeId" }));
+
+/**
+ * The session's kanban board as the loop sees it; `releasedKanbanKeys` are the names it is sent
+ * with.
+ */
 export const KanbanBoardView = Schema.Struct({
   goalInstanceId: Schema.String,
   mode: KanbanMode,
@@ -192,8 +219,8 @@ export const KanbanBoardView = Schema.Struct({
   /** How the board's loop stands; a stopped one waits for `restartLoop`. */
   loop: LoopHealth,
   /**
-   * The board stopped waking its planner: it woke it several times in a row and no new outcome
-   * was met. A user statement in the conversation wakes it again.
+   * The board stopped waking its planner: it woke it several times in a row and no new expected
+   * result was met. A user statement in the conversation wakes it again.
    */
   plannerStalled: Schema.Boolean,
   /** The user paused the Goal: the board starts no new card; cards already running finish. */
@@ -202,27 +229,32 @@ export const KanbanBoardView = Schema.Struct({
   allHeld: Schema.Boolean,
   /**
    * Cards whose last verification ended without a verdict, and why; they stay in verify waiting
-   * for a new check. `needsUser` when only a person can unblock it (`verdictNeedsUser`), so the
-   * planner does not check it again.
+   * for a new one. `needsUser` when only a person can unblock it (`verdictNeedsUser`), so the
+   * planner does not verify it again.
    */
   unjudgedCards: Schema.Array(
     Schema.Struct({ cardId: Schema.String, failure: VerdictFailure, needsUser: Schema.Boolean }),
   ),
   /**
-   * Outcomes whose last check ended without a verdict, and why; they wait for a new check.
-   * `needsUser` when only a person can unblock it (`verdictNeedsUser`), so the planner does not
-   * check it again.
+   * Expected results whose last verification ended without a verdict, and why; they wait for a new
+   * one, with `needsUser` as above.
    */
-  unjudgedOutcomes: Schema.Array(
-    Schema.Struct({ outcomeId: Schema.String, failure: VerdictFailure, needsUser: Schema.Boolean }),
-  ),
+  unjudgedExpectedResults: Schema.Array(UnjudgedExpectedResult),
   /**
-   * The Goal-level check of the Goal branch's head now, when it ended without a verdict; it waits
-   * for a new check like the outcomes above. A rejection is `schedule.merge`'s alone.
+   * Why the Goal-level verification of the Goal branch's head ended without a verdict; it waits for
+   * a new one like the expected results above. A rejection is `schedule.merge`'s alone.
    */
-  goalCheck: Schema.NullOr(Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean })),
+  unjudgedGoal: Schema.NullOr(
+    Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean }),
+  ),
 });
 export type KanbanBoardView = typeof KanbanBoardView.Type;
+
+/** Names of a kanban board's fields that are sent as releases know them. */
+export const releasedKanbanKeys = {
+  unjudgedExpectedResults: "unjudgedOutcomes",
+  unjudgedGoal: "goalCheck",
+} as const;
 
 /** A Goal that started running as a kanban board, and how its cards run. */
 export const KanbanStarted = Schema.Struct({ goalInstanceId: Schema.String, mode: KanbanMode });
@@ -268,9 +300,9 @@ export const KanbanActionRefusalReason = Schema.Literals([
   "goal_has_work",
   /** Card branches of the Goal exist, cancelled cards' included; they started from the old head. */
   "cards_started",
-  /** No check of the board ended without a verdict. */
+  /** No verification of the board ended without a verdict. */
   "nothing_to_recheck",
-  /** Every check without a verdict needs a person first: a verifier model, account limit or login. */
+  /** Every verification without a verdict needs a person first: a model, account limit or login. */
   "needs_user",
   /** The card is a part of a part of a split; splitting it again would go past depth 2. */
   "split_too_deep",

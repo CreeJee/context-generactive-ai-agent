@@ -59,7 +59,7 @@ import { GoalSchedules } from "../../src/kanban/goal-schedules.ts";
 import { KanbanTools } from "../../src/kanban/tools.ts";
 import { GoalOrder } from "../../src/kanban/goal-order.ts";
 import { Boards } from "../../src/workflow/board.ts";
-import { OutcomeLedger } from "../../src/workflow/outcome-ledger.ts";
+import { ExpectedResultLedger } from "../../src/workflow/expected-result-ledger.ts";
 import {
   DecisionAnswer,
   DecisionKind,
@@ -951,7 +951,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "shows the model each Goal outcome's status and the outcomes each card serves",
+    "shows the model each Goal expected result's status and the expected results each card serves",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -961,13 +961,13 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             Effect.gen(function* () {
               const board = yield* executingBoard(fixture, [
                 card("a"),
-                { ...card("b"), outcomes: [] },
+                { ...card("b"), expectedResults: [] },
               ]);
               const tools = Context.get(
                 yield* Layer.build(
                   KanbanTools.layer.pipe(
                     Layer.provide(Boards.layer),
-                    Layer.provide([GoalOrder.layer, OutcomeLedger.layer]),
+                    Layer.provide([GoalOrder.layer, ExpectedResultLedger.layer]),
                   ),
                 ),
                 KanbanTools,
@@ -977,10 +977,10 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               ).pipe(Effect.flatMap((call) => call({ toolCallId: "call-1" })));
               expect(read).toMatchObject({
                 cards: [
-                  { cardId: "a", outcomes: ["O1"] },
-                  { cardId: "b", outcomes: [] },
+                  { cardId: "a", expectedResults: ["O1"] },
+                  { cardId: "b", expectedResults: [] },
                 ],
-                outcomes: [
+                expectedResults: [
                   {
                     id: "O1",
                     text: "Cards are done",
@@ -1010,7 +1010,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 yield* Layer.build(
                   KanbanTools.layer.pipe(
                     Layer.provide(Boards.layer),
-                    Layer.provide([GoalOrder.layer, OutcomeLedger.layer]),
+                    Layer.provide([GoalOrder.layer, ExpectedResultLedger.layer]),
                   ),
                 ),
                 KanbanTools,

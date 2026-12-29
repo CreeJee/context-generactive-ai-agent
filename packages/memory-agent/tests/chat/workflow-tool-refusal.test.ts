@@ -50,7 +50,7 @@ const startRunningBoard = (sessionId: string) =>
       Effect.gen(function* () {
         yield* workflows.updateGoal(sessionId, {
           statement: "Ship the change through a card",
-          outcomes: [{ id: "O1", text: "Card completed" }],
+          expectedResults: [{ id: "O1", text: "Card completed" }],
           constraints: [],
           nonGoals: [],
           assumptions: [],
@@ -70,7 +70,7 @@ const startRunningBoard = (sessionId: string) =>
               dependsOn: [],
               acceptanceCriteria: ["Memo exists"],
               ruleRefs: [],
-              outcomes: ["O1"],
+              expectedResults: ["O1"],
             },
           ],
         });

@@ -126,7 +126,7 @@ import { Workflows } from "./workflow/workflow.ts";
 import { Wiki } from "./wiki/wiki.ts";
 import { GoalQuestions } from "./questions/questions.ts";
 import { Boards } from "./workflow/board.ts";
-import { OutcomeLedger } from "./workflow/outcome-ledger.ts";
+import { ExpectedResultLedger } from "./workflow/expected-result-ledger.ts";
 import { WorkflowExecution } from "./workflow/execution.ts";
 import { RunLogSignals } from "./workflow/durable-stream.ts";
 import { StartingRuns } from "./workflow/run-bindings.ts";
@@ -290,8 +290,8 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     BulkNodes.layer,
     SecretRedactor.layer,
     Workflows.layer,
-    Boards.layer.pipe(Layer.provide([GoalOrder.layer, OutcomeLedger.layer])),
-    OutcomeLedger.layer,
+    Boards.layer.pipe(Layer.provide([GoalOrder.layer, ExpectedResultLedger.layer])),
+    ExpectedResultLedger.layer,
     WorkflowExecution.layer,
     goalExecutionLayer,
     providerRetryLayer,

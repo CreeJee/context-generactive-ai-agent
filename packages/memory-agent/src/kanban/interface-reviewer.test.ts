@@ -69,7 +69,9 @@ describe("InterfaceReviewer", () => {
     const { result, calls } = run(reply("{}"), [file(["loadDictionary"])]);
     expect(calls).toHaveLength(0);
     const failure = failureOf(result);
-    expect(failure?._tag === "Rejected" ? failure.specCheck?.check : undefined).toBe("interface");
+    expect(failure?._tag === "Rejected" ? failure.specVerification?.verification : undefined).toBe(
+      "interface",
+    );
   });
 
   it("passes an empty wiki or a change without exports without a model call", () => {
@@ -116,7 +118,9 @@ describe("InterfaceReviewer", () => {
       [file(["loadVocabulary"])],
     );
     const failure = failureOf(rejected.result);
-    expect(failure?._tag === "Rejected" ? failure.specCheck?.check : undefined).toBe("interface");
+    expect(failure?._tag === "Rejected" ? failure.specVerification?.verification : undefined).toBe(
+      "interface",
+    );
     expect(rejected.calls[0]?.prompt).toContain("Vocabulary -> 어휘: bilingual terms");
     expect(rejected.calls[0]?.prompt).not.toContain("=> {");
 

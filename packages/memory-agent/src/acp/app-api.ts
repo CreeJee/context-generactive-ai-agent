@@ -22,7 +22,7 @@ import {
   SessionQuestionsView,
   SessionWikiView,
   SubagentTranscript,
-  UnjudgedChecksRerun,
+  UnjudgedVerificationsRerun,
   WikiCommand,
   WikiCommandResult,
 } from "../api/app-api/sessions.ts";
@@ -56,6 +56,7 @@ import {
   KanbanMode,
   KanbanScheduleView,
   KanbanStarted,
+  releasedKanbanKeys,
 } from "../kanban/contracts.ts";
 import { VerdictFailure } from "../kanban/failures.ts";
 import type { EditorMcpServer } from "../mcp/contracts.ts";
@@ -258,8 +259,8 @@ const ProjectBoardSummary = Schema.Struct({
 export type ProjectBoardSummary = typeof ProjectBoardSummary.Type;
 /**
  * Whether the conversation's Goal runs as a kanban board, whose loop assigns the cards, and while
- * it does, how its loop stands, which outcomes wait for a new check and how the project schedules
- * the Goal.
+ * it does, how its loop stands, which verifications ended without a verdict and how the project
+ * schedules the Goal.
  */
 const KanbanSummary = Schema.Union([
   Schema.Struct({ active: Schema.Literal(false) }),
@@ -274,11 +275,17 @@ const KanbanSummary = Schema.Union([
     unjudgedCards: Schema.Array(Schema.Struct({ cardId: Schema.String })).pipe(
       Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
     ),
-    unjudgedOutcomes: Schema.Array(Schema.Struct({ outcomeId: Schema.String })),
-    goalCheck: Schema.NullOr(Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean })),
+    unjudgedExpectedResults: Schema.Array(
+      Schema.Struct({ expectedResultId: Schema.String }).pipe(
+        Schema.encodeKeys({ expectedResultId: "outcomeId" }),
+      ),
+    ),
+    unjudgedGoal: Schema.NullOr(
+      Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean }),
+    ),
     schedule: Schema.NullOr(KanbanScheduleView),
     cards: Schema.Array(KanbanCardView),
-  }),
+  }).pipe(Schema.encodeKeys(releasedKanbanKeys)),
 ]);
 export type KanbanSummary = typeof KanbanSummary.Type;
 /** A board change saved (`Applied`), or stored as a request for an executing card (`Requested`). */
@@ -1007,12 +1014,12 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
       ),
 
-    /** Runs again the card, outcome and Goal checks that ended without a verdict. */
-    rerunUnjudgedChecks: (sessionId: string) =>
+    /** Runs again the card, expected result and Goal verifications that ended without a verdict. */
+    rerunUnjudgedVerifications: (sessionId: string) =>
       send(
         KanbanCommand,
-        KanbanCommand.cases.RerunUnjudgedChecks.make({}),
-        UnjudgedChecksRerun,
+        KanbanCommand.cases.RerunUnjudgedVerifications.make({}),
+        UnjudgedVerificationsRerun,
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
       ),
 

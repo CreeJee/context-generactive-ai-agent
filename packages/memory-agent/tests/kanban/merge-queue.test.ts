@@ -197,7 +197,7 @@ const mergeIs =
 
 layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   it.effect(
-    "takes in a user branch that moved during the Goal check and checks again",
+    "takes in a user branch that moved during the Goal verification and verifies again",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -503,7 +503,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "records a rework answer as a failed Goal check and forgets the verified head",
+    "records a rework answer as a failed Goal verification and forgets the verified head",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -542,7 +542,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(GoalMergeState.guards.VerifyFailed(state) && state.head).toBe(goalHead);
             const schedule = yield* schedules.get(board.goalInstanceId);
             expect(Option.map(schedule, (found) => found.verifiedHead)).toEqual(Option.some(null));
-            // The failed Goal check wakes the planner.
+            // The failed Goal verification wakes the planner.
             const calls = yield* eventually(waitingCalls(board.sessionId), (rows) =>
               rows.some((row) => row.reasons.includes("goal_unverified")),
             );
@@ -999,7 +999,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "asks a person on the 2nd spec check rejection in a row and follows the answer",
+    "asks a person on the 2nd spec verification rejection in a row and follows the answer",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -1007,8 +1007,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const specRejected = CardVerdict.Failed({
           failure: VerdictFailure.cases.Rejected.make({
             note: "signature differs",
-            specCheck: {
-              check: "interface",
+            specVerification: {
+              verification: "interface",
               specSummary: "orders are placed once",
               extractedSignature: "export declare const place: () => void;",
               rejectionReason: "signature differs",
@@ -1041,7 +1041,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 Effect.all([Ref.get(calls), mergeOf(goal)], { concurrency: 1 }),
                 ([seen, state]) => seen >= count && state !== null && !mergeIs("Verifying")(state),
               );
-            /** Checks the Goal branch again with `verdict`, as a new Goal branch commit would. */
+            /** Verifies the Goal branch again with `verdict`, as a new Goal branch commit would. */
             const checkAgain = (verdict: CardVerdict) =>
               Effect.gen(function* () {
                 const count = (yield* Ref.get(calls)) + 1;
@@ -1051,7 +1051,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 return yield* checked(count);
               });
             const pendingSpec = eventually(decisions.pending(board.sessionId), (pending) =>
-              pending.some((request) => DecisionKind.guards.SpecCheckRejected(request.kind)),
+              pending.some((request) => DecisionKind.guards.SpecVerificationRejected(request.kind)),
             );
 
             yield* orchestrator.start(board.sessionId);
@@ -1059,7 +1059,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             // 1st: the planner's goal_unverified, no person.
             expect(mergeIs("VerifyFailed")(yield* mergeOf(goal))).toBe(true);
             expect(yield* rejections).toBe(1);
-            // No verdict and a rejection without a spec check leave the count.
+            // No verdict and a rejection without a spec verification leave the count.
             yield* checkAgain(
               CardVerdict.Failed({ failure: VerdictFailure.cases.NoVerdict.make({}) }),
             );
@@ -1070,12 +1070,12 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             // 2nd in a row: a Goal-level request, in the existing AwaitingDecision state.
             const [first] = yield* checkAgain(specRejected).pipe(Effect.andThen(pendingSpec));
             expect(first?.cardId).toBe(goalDecisionCardId);
-            expect(first?.kind).toMatchObject({ check: "interface", rejections: 2 });
+            expect(first?.kind).toMatchObject({ verification: "interface", rejections: 2 });
             expect(mergeIs("AwaitingDecision")(yield* mergeOf(goal))).toBe(true);
             if (first === undefined) return;
             yield* decisions.answer({
               ...first,
-              answer: DecisionAnswer.cases.SpecCheckRejected.make({ choice: "redesign" }),
+              answer: DecisionAnswer.cases.SpecVerificationRejected.make({ choice: "redesign" }),
             });
             yield* orchestrator.poke(goal);
             yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
@@ -1087,7 +1087,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             if (second === undefined) return;
             yield* decisions.answer({
               ...second,
-              answer: DecisionAnswer.cases.SpecCheckRejected.make({ choice: "update_wiki" }),
+              answer: DecisionAnswer.cases.SpecVerificationRejected.make({ choice: "update_wiki" }),
             });
             yield* orchestrator.poke(goal);
             yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
@@ -1117,8 +1117,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const specRejected = CardVerdict.Failed({
           failure: VerdictFailure.cases.Rejected.make({
             note: "orders placed twice",
-            specCheck: {
-              check: "behavioral_spec",
+            specVerification: {
+              verification: "behavioral_spec",
               specSummary: "orders are placed once",
               extractedSignature: "",
               rejectionReason: "orders placed twice",
@@ -1160,26 +1160,27 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               );
             yield* orchestrator.start(board.sessionId);
             yield* checked(1);
-            // The 2nd spec check rejection in a row asks a person, who updates the wiki.
+            // The 2nd spec verification rejection in a row asks a person, who updates the wiki.
             yield* schedules.setMerge(goal, null);
             yield* orchestrator.poke(goal);
             const [request] = yield* eventually(decisions.pending(board.sessionId), (pending) =>
-              pending.some((found) => DecisionKind.guards.SpecCheckRejected(found.kind)),
+              pending.some((found) => DecisionKind.guards.SpecVerificationRejected(found.kind)),
             );
             if (request === undefined) return;
             yield* decisions.answer({
               ...request,
-              answer: DecisionAnswer.cases.SpecCheckRejected.make({ choice: "update_wiki" }),
+              answer: DecisionAnswer.cases.SpecVerificationRejected.make({ choice: "update_wiki" }),
             });
             yield* orchestrator.poke(goal);
             yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
-            // Running the checks again locks the draft spec again and checks the same head.
+            // Asking for it again locks the draft spec again and verifies the same head.
             expect(
-              yield* orchestrator.rerunUnjudgedChecks(board.sessionId, () => false),
-            ).toMatchObject({ rechecked: 1 });
+              yield* orchestrator.rerunUnjudgedVerifications(board.sessionId, () => false),
+            ).toMatchObject({ rerun: 1 });
             yield* checked(3);
-            // A spec check rejection under a locked spec is checked again at the same head too.
-            yield* orchestrator.rerunUnjudgedChecks(board.sessionId, () => false);
+            // A spec verification rejection under a locked spec is verified again at the same head
+            // too.
+            yield* orchestrator.rerunUnjudgedVerifications(board.sessionId, () => false);
             yield* checked(4);
             // approve (edit_wiki_overlay) asks the merge queue to check again.
             yield* merges.reverify(goal);
@@ -1238,7 +1239,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(
               GoalMergeState.guards.VerifyFailed(state) &&
                 VerdictFailure.guards.Rejected(state.verdict) &&
-                state.verdict.specCheck === undefined,
+                state.verdict.specVerification === undefined,
             ).toBe(true);
             expect(yield* schedules.specRejections(goal)).toBe(0);
             expect(yield* Ref.get(calls)).toBe(0);
@@ -1250,7 +1251,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "drops a Goal check an answer to be reconciled came in during, and checks again after it",
+    "drops a Goal verification an answer to be reconciled came in during, and verifies again after it",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;

@@ -10,7 +10,7 @@ import { appFetch } from "./app-fetch.ts";
 
 const goal = {
   statement: "Refunds go out the same day",
-  outcomes: [{ id: "O1", text: "Refunds are paid" }],
+  expectedResults: [{ id: "O1", text: "Refunds are paid" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],

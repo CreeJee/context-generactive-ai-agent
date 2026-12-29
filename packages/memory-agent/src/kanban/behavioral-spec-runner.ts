@@ -24,7 +24,7 @@ import { CodeParserUnavailable } from "../code/written-strings.ts";
 import { requireRuntime } from "../runtime/resources.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import type { SpecAnchor, WikiView } from "../wiki/contracts.ts";
-import type { SpecCheckDetail } from "./failures.ts";
+import type { SpecVerificationDetail } from "./failures.ts";
 
 /** How long one spec may run. */
 const specRunTimeout = Duration.minutes(10);
@@ -91,7 +91,7 @@ export class SpecCommand extends Context.Service<
 
 export type BehavioralSpecOutcome = Data.TaggedEnum<{
   Passed: {};
-  Rejected: { readonly specCheck: SpecCheckDetail };
+  Rejected: { readonly specVerification: SpecVerificationDetail };
 }>;
 export const BehavioralSpecOutcome = Data.taggedEnum<BehavioralSpecOutcome>();
 
@@ -182,8 +182,8 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<BehavioralSpecOutcome> =>
     Effect.succeed<BehavioralSpecOutcome>(
       BehavioralSpecOutcome.Rejected({
-        specCheck: {
-          check: "behavioral_spec",
+        specVerification: {
+          verification: "behavioral_spec",
           specSummary: `${anchor.specKind} ${anchor.specRef}`,
           extractedSignature: "",
           rejectionReason,

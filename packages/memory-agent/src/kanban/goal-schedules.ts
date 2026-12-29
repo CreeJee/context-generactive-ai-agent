@@ -56,7 +56,7 @@ export const mergeReleases = mergeReached("released");
 
 /**
  * The Goal's work left the board: it is in the target, a person merges it by hand, or a pull
- * request holds it. A Goal whose outcomes are all met completes then.
+ * request holds it. A Goal whose expected results are all met completes then.
  */
 export const mergeDelivers = mergeReached("released", "delivered");
 
@@ -391,7 +391,10 @@ const make = Effect.gen(function* () {
             WHERE goal_instance_id = ${goalInstanceId}`,
       ),
 
-    /** Consecutive Goal-branch rejections carrying a spec check; 0 for a Goal without a board row. */
+    /**
+     * Consecutive Goal-branch rejections carrying a spec verification; 0 for a Goal without a board
+     * row.
+     */
     specRejections: (goalInstanceId: string) =>
       sql`SELECT spec_rejections FROM kanban_goals WHERE goal_instance_id = ${goalInstanceId}`.pipe(
         rows(SpecRejectionsRow),

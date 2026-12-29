@@ -23,7 +23,7 @@ import {
   CardPatch,
   UserChange,
   type BoardEditResultCases,
-  type GoalOutcome,
+  type ExpectedResult,
   type PlanArtifact,
   type PlanStep,
 } from "./contracts.ts";
@@ -33,7 +33,10 @@ import {
   validatePlanDependencies,
   type PlanDependenciesRejected,
 } from "./plan-schedule.ts";
-import { type PlanOutcomesRejected, validateStepOutcomes } from "./step-outcomes.ts";
+import {
+  type PlanExpectedResultsRejected,
+  validateStepExpectedResults,
+} from "./step-expected-results.ts";
 
 export {
   BoardEdit,
@@ -166,12 +169,12 @@ const moved = (steps: readonly PlanStep[], from: number, index: number) => {
 
 /**
  * Plans a user's board change against the current Plan. Dependencies are checked with the same
- * rules as update_plan, and an added or edited card may name only `outcomes` of the current Goal;
- * a refused change saves nothing.
+ * rules as update_plan, and an added or edited card may name only `expectedResults` of the current
+ * Goal; a refused change saves nothing.
  */
 export const planBoardEdit = Effect.fnUntraced(function* (
   plan: PlanArtifact | null,
-  outcomes: readonly GoalOutcome[],
+  expectedResults: readonly ExpectedResult[],
   edit: BoardEdit,
   author: BoardAuthor,
   newCardId: string,
@@ -179,7 +182,7 @@ export const planBoardEdit = Effect.fnUntraced(function* (
   approval?: CardApproval,
 ): Effect.fn.Return<
   BoardEditPlan,
-  BoardEditRefused | PlanDependenciesRejected | PlanOutcomesRejected
+  BoardEditRefused | PlanDependenciesRejected | PlanExpectedResultsRejected
 > {
   if (plan === null) return yield* BoardEditRefused.make({ reason: "plan_missing" });
   if (planEnded(plan)) return yield* BoardEditRefused.make({ reason: "plan_closed" });
@@ -192,9 +195,13 @@ export const planBoardEdit = Effect.fnUntraced(function* (
     yield* validatePlanDependencies(steps);
     return BoardEditPlan.Apply({ plan: { ...plan, steps, version: plan.version + 1 }, detail });
   });
-  /** Outcomes a patch names; a card keeps the ones it named before the Goal dropped them. */
-  const patchedOutcomes = (card: PlanStep, patch: CardPatch) =>
-    validateStepOutcomes(outcomes, [{ id: card.id, outcomes: patch.outcomes ?? [] }]);
+  /**
+   * Expected results a patch names; a card keeps the ones it named before the Goal dropped them.
+   */
+  const patchedExpectedResults = (card: PlanStep, patch: CardPatch) =>
+    validateStepExpectedResults(expectedResults, [
+      { id: card.id, expectedResults: patch.expectedResults ?? [] },
+    ]);
   const changeCard = Effect.fnUntraced(function* (cardId: string, change: UserChange) {
     const card = plan.steps.find((step) => step.id === cardId);
     if (card === undefined) return yield* BoardEditRefused.make({ reason: "card_missing" });
@@ -203,7 +210,7 @@ export const planBoardEdit = Effect.fnUntraced(function* (
       // A request is checked now, so the orchestrator never receives a change it cannot apply.
       yield* UserChange.match(change, {
         Edit: ({ patch }) =>
-          patchedOutcomes(card, patch).pipe(
+          patchedExpectedResults(card, patch).pipe(
             Effect.andThen(validatePlanDependencies(replace(plan.steps, patched(card, patch)))),
           ),
         Cancel: () => Effect.void,
@@ -212,7 +219,7 @@ export const planBoardEdit = Effect.fnUntraced(function* (
     }
     return yield* UserChange.match(change, {
       Edit: ({ patch }) =>
-        patchedOutcomes(card, patch).pipe(
+        patchedExpectedResults(card, patch).pipe(
           Effect.andThen(
             applied(replace(plan.steps, patched(card, patch)), `card ${card.id} edited`),
           ),
@@ -230,12 +237,12 @@ export const planBoardEdit = Effect.fnUntraced(function* (
         ...draft,
         id: newCardId,
         ruleRefs: draft.ruleRefs ?? [],
-        outcomes: draft.outcomes ?? [],
+        expectedResults: draft.expectedResults ?? [],
         ...optionalProperty("approval", approval),
         status: "backlog",
         evidence: [],
       };
-      yield* validateStepOutcomes(outcomes, [card]);
+      yield* validateStepExpectedResults(expectedResults, [card]);
       const steps = [...plan.steps];
       steps.splice(Math.min(index ?? steps.length, steps.length), 0, card);
       return yield* applied(replace(steps, card), `card ${newCardId} added`);

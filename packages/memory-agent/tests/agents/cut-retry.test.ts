@@ -142,7 +142,7 @@ const boardCallWaiting = Effect.gen(function* () {
       yield* attempts.recordPlanner(
         { goalInstanceId, sessionId: session.id },
         { rounds: 0, met: 0, situation: "s-1" },
-        Option.some(["outcomes_open"]),
+        Option.some(["expected_results_open"]),
       );
       return session.id;
     }),
@@ -583,7 +583,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
           attempts.recordPlanner(
             { goalInstanceId, sessionId },
             { rounds: 0, met: 0, situation: "s-1" },
-            Option.some(["outcomes_open"]),
+            Option.some(["expected_results_open"]),
           ),
         ),
       );

@@ -256,7 +256,7 @@ testAgent()("WorkflowTools wiki approval", (it) => {
       yield* workflows.move(id, "goal");
       yield* workflows.updateGoal(id, {
         statement: "Approve the spec",
-        outcomes: [{ id: "O1", text: "Approved" }],
+        expectedResults: [{ id: "O1", text: "Approved" }],
         constraints: [],
         nonGoals: [],
         assumptions: [],
@@ -300,14 +300,14 @@ testAgent()("WorkflowTools wiki approval", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("starts a failed Goal check over through the agent's own tools on approve", () =>
+  it.effect("starts a failed Goal verification over through the agent's own tools on approve", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.move(id, "goal");
       yield* workflows.updateGoal(id, {
         statement: "Approve the spec",
-        outcomes: [{ id: "O1", text: "Approved" }],
+        expectedResults: [{ id: "O1", text: "Approved" }],
         constraints: [],
         nonGoals: [],
         assumptions: [],

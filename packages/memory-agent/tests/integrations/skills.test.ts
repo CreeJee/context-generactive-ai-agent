@@ -309,7 +309,7 @@ testAgent({ testProvider: {} })("skills in a run", (it) => {
               const workflows = yield* Workflows;
               yield* workflows.updateGoal(session, {
                 statement: "Greet the user using the available skill",
-                outcomes: [{ id: "O1", text: "Say hello in Korean" }],
+                expectedResults: [{ id: "O1", text: "Say hello in Korean" }],
                 constraints: [],
                 nonGoals: [],
                 assumptions: [],

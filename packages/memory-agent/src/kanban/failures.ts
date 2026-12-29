@@ -2,7 +2,8 @@ import { Schema } from "effect";
 import { tagOf } from "../runtime/failure-tag.ts";
 import { RunFailureCode } from "../runtime/shown-failure.ts";
 import type { CardWorktreeFailed, CardWorktreeFailedReason } from "./worktree.ts";
-import { JsonTaggedUnion } from "../json-tagged-union.ts";
+import { jsonTagged, JsonTaggedUnion } from "../json-tagged-union.ts";
+import { SpecVerificationKind } from "./developer-decision-schema.ts";
 
 /**
  * Why kanban cards fail and why the loop holds them, as closed literal sets.
@@ -11,35 +12,38 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  */
 
 /**
- * What a spec check (blind interface review or behavioral spec run) found when it rejected a Goal
- * branch. Absent on an ordinary verifier rejection.
+ * What a spec verification (blind interface review or behavioral spec run) found when it rejected a
+ * Goal branch. Absent on an ordinary verifier rejection.
  */
-export const SpecCheckDetail = Schema.Struct({
-  check: Schema.Literals(["interface", "behavioral_spec"]),
+export const SpecVerificationDetail = Schema.Struct({
+  verification: SpecVerificationKind,
   specSummary: Schema.String,
   extractedSignature: Schema.String,
   rejectionReason: Schema.String,
-});
-export type SpecCheckDetail = typeof SpecCheckDetail.Type;
+}).pipe(Schema.encodeKeys({ verification: "check" }));
+export type SpecVerificationDetail = typeof SpecVerificationDetail.Type;
 
 /** Why a verifier did not pass a card or a Goal branch. Only `Rejected` carries its own words. */
-export const VerdictFailure = JsonTaggedUnion({
-  /** The verifier checked and found the work short; `note` is what it wrote. */
-  Rejected: { note: Schema.String, specCheck: Schema.optionalKey(SpecCheckDetail) },
+export const VerdictFailure = Schema.Union([
+  /** The verifier found the work short; `note` is what it wrote. */
+  Schema.TaggedStruct("Rejected", {
+    note: Schema.String,
+    specVerification: Schema.optionalKey(SpecVerificationDetail),
+  }).pipe(Schema.encodeKeys({ _tag: "type", specVerification: "specCheck" })),
   /** The verifier finished without recording a verdict. */
-  NoVerdict: {},
+  Schema.TaggedStruct("NoVerdict", {}).pipe(jsonTagged),
   /**
    * The verifier's run ended before it recorded a verdict; `code` is the run's `RUN_ERROR` code
    * when it recorded one, such as a spent account limit.
    */
-  NotFinished: { code: Schema.optionalKey(RunFailureCode) },
+  Schema.TaggedStruct("NotFinished", { code: Schema.optionalKey(RunFailureCode) }).pipe(jsonTagged),
   /** No model is chosen for the verifier. */
-  ModelSelectionRequired: {},
+  Schema.TaggedStruct("ModelSelectionRequired", {}).pipe(jsonTagged),
   /** The verifier could not run: its session, project or run failed. */
-  Unavailable: {},
+  Schema.TaggedStruct("Unavailable", {}).pipe(jsonTagged),
   /** The verifier changed tracked files of the work it judged; what it changed would not be integrated. */
-  ChangedWork: { files: Schema.Array(Schema.String) },
-});
+  Schema.TaggedStruct("ChangedWork", { files: Schema.Array(Schema.String) }).pipe(jsonTagged),
+]).pipe(Schema.toTaggedUnion("_tag"));
 export type VerdictFailure = typeof VerdictFailure.Type;
 
 /**

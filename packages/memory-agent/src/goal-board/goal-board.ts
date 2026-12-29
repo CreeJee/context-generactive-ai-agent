@@ -53,7 +53,7 @@ export type GoalBoardApi = Pick<
   | "changeWorkflow"
   | "startKanban"
   | "restartKanbanLoop"
-  | "rerunUnjudgedChecks"
+  | "rerunUnjudgedVerifications"
   | "setGoalDependencies"
   | "retargetKanban"
   | "moveGoal"
@@ -136,16 +136,19 @@ export interface RunningBoard {
   readonly allHeld: boolean;
   /** Where the Goal's merge stands, or null. */
   readonly merge: GoalMergeState | null;
-  /** The Goal-level check that ended without a verdict, or null. */
-  readonly goalCheck: { readonly failure: VerdictFailure; readonly needsUser: boolean } | null;
+  /** The Goal-level verification that ended without a verdict, or null. */
+  readonly unjudgedGoal: { readonly failure: VerdictFailure; readonly needsUser: boolean } | null;
   /** The board's loop stopped on exhausted retries or a defect; `restart` runs it again. */
   readonly loopStopped: boolean;
   /** The Goal is paused: no new card starts. */
   readonly paused: boolean;
-  /** Cards whose last verification ended without a verdict; `recheck` checks them again. */
+  /** Cards whose last verification ended without a verdict; `reverify` verifies them again. */
   readonly unjudgedCards: ReadonlyArray<string>;
-  /** Outcomes whose last check ended without a verdict; `recheck` checks them again. */
-  readonly unjudgedOutcomes: ReadonlyArray<string>;
+  /**
+   * Expected results whose last verification ended without a verdict; `reverify` verifies them
+   * again.
+   */
+  readonly unjudgedExpectedResults: ReadonlyArray<string>;
   /** The branch the Goal merges into; null on a detached HEAD or before it is scheduled. */
   readonly targetBranch: string | null;
   /** The project's other kanban Goals, each marked when this one waits for it. */
@@ -260,7 +263,7 @@ export const BoardChange = Schema.Union([
     to: GoalName,
   }),
   eachAction({
-    actions: ["close", "start", "restart", "recheck", "retarget", "pause", "resume"],
+    actions: ["close", "start", "restart", "reverify", "retarget", "pause", "resume"],
     fields: {},
   }),
   eachAction({ actions: ["wait", "unwait"], fields: { goal: GoalName } }),
@@ -333,7 +336,8 @@ const choicesOf: (kind: DecisionKind) => ReadonlyArray<DecisionChoice> = Decisio
     ),
   MergeConflict: () => DecisionAnswer.cases.MergeConflict.to.fields.choice.literals,
   FileOverlap: () => DecisionAnswer.cases.FileOverlap.to.fields.choice.literals,
-  SpecCheckRejected: () => DecisionAnswer.cases.SpecCheckRejected.to.fields.choice.literals,
+  SpecVerificationRejected: () =>
+    DecisionAnswer.cases.SpecVerificationRejected.to.fields.choice.literals,
   PreReleaseReview: preReleaseChoices,
 });
 
@@ -357,8 +361,8 @@ const runningBoard = ({
   goalPaused,
   allHeld,
   unjudgedCards,
-  unjudgedOutcomes,
-  goalCheck,
+  unjudgedExpectedResults,
+  unjudgedGoal,
   schedule,
 }: Extract<KanbanSummary, { readonly active: true }>): RunningBoard => {
   const dependsOn = schedule?.dependsOn ?? [];
@@ -369,11 +373,13 @@ const runningBoard = ({
     waitingOn: schedule?.waitingOn ?? [],
     allHeld,
     merge: schedule?.merge ?? null,
-    goalCheck,
+    unjudgedGoal,
     loopStopped: loopStopped(loop),
     paused: goalPaused,
     unjudgedCards: unjudgedCards.map(({ cardId }) => cardId),
-    unjudgedOutcomes: unjudgedOutcomes.map(({ outcomeId }) => outcomeId),
+    unjudgedExpectedResults: unjudgedExpectedResults.map(
+      ({ expectedResultId }) => expectedResultId,
+    ),
     targetBranch: schedule?.targetBranch ?? null,
     otherGoals: (schedule?.otherGoals ?? []).map((other) => ({
       goalInstanceId: other.goalInstanceId,
@@ -710,7 +716,7 @@ export const goalBoard = (api: GoalBoardApi) => {
                 : api.startKanban(sessionId),
             ),
           restart: () => command(api.restartKanbanLoop(sessionId)),
-          recheck: () => command(api.rerunUnjudgedChecks(sessionId)),
+          reverify: () => command(api.rerunUnjudgedVerifications(sessionId)),
           retarget: () => command(api.retargetKanban(sessionId)),
           pause: () =>
             command(
