@@ -1,13 +1,14 @@
 /** Approval requests that cannot pause the run, as the page sees them. Safe to import in the browser. */
 import { Schema } from "effect";
-import { JsonTaggedUnion } from "../json-tagged-union.ts";
+import { jsonTagged } from "../json-tagged-union.ts";
 
-// Stored workflows and 0.11.4 approval lists can still contain retired requesters.
-export const StoredApprovalRequester = JsonTaggedUnion({
-  subagent: { subagentId: Schema.String, name: Schema.NullOr(Schema.String) },
-  external_agent: { agent: Schema.String },
-});
-export const ApprovalRequester = StoredApprovalRequester.cases.subagent;
+/** Who is asking: a subagent, when it is not the conversation's own agent. */
+export const ApprovalRequester = jsonTagged(
+  Schema.TaggedStruct("subagent", {
+    subagentId: Schema.String,
+    name: Schema.NullOr(Schema.String),
+  }),
+);
 export type ApprovalRequester = typeof ApprovalRequester.Type;
 
 export const RelayedApprovalView = Schema.Struct({

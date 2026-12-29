@@ -77,7 +77,6 @@ import {
   CompatibleModel,
   type CompatibleModelInput,
 } from "../providers/openai-compatible-config.ts";
-import { StoredApprovalRequester } from "../approvals/relayed-state.ts";
 import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
 import { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
@@ -160,6 +159,16 @@ export const AuthSummary = JsonTaggedUnion({
   "signed-in": { provider: ProviderId },
   error: { provider: ProviderId },
 });
+/**
+ * Who asks for a waiting approval. The app of 0.11.4 also lists what an external agent it answers
+ * with asks, and its run waits up to a day for the answer.
+ */
+export const ListedRequester = JsonTaggedUnion({
+  subagent: { name: Schema.NullOr(Schema.String) },
+  external_agent: { agent: Schema.String },
+});
+export type ListedRequester = typeof ListedRequester.Type;
+
 const RunSummary = Schema.Struct({
   running: Schema.NullOr(Schema.Struct({ runId: Schema.String })),
   /** The newest run and whether it still goes: `running` from the moment the app records it. */
@@ -1181,26 +1190,18 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban/cards/${encodeURIComponent(cardId)}/folder`,
       ),
 
-    /** Subagent calls waiting for the user. */
+    /** Calls waiting for the user that could not pause the run. */
     approvals: (sessionId: string) =>
       request(
         Schema.Array(
           Schema.Struct({
             id: Schema.String,
-            requester: StoredApprovalRequester,
+            requester: ListedRequester,
             toolName: Schema.String,
             argumentsJson: Schema.String,
           }),
         ),
         `/api/sessions/${encodeURIComponent(sessionId)}/approvals`,
-      ).pipe(
-        Effect.map((calls) =>
-          calls.flatMap((call) =>
-            StoredApprovalRequester.guards.subagent(call.requester)
-              ? [{ ...call, requester: call.requester }]
-              : [],
-          ),
-        ),
       ),
 
     answerApproval: (sessionId: string, approvalId: string, approved: boolean) =>
