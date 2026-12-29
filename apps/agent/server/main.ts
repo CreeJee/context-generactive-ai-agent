@@ -11,7 +11,7 @@ import { runNativeEffect } from "memory-agent/native-effect";
 // Runs as the packaged executable (Node SEA) or as the `vp pack` bundle (`vp run start`).
 import { isSea } from "node:sea";
 import { NodeTerminal } from "@effect/platform-node";
-import { createAppApi, startAcpAgent, stdioAcpStream } from "memory-agent/acp";
+import { createAppApi, startAcpAgent, stdioAcpStream, unansweredPort } from "memory-agent/acp";
 import { engineMcpToken } from "memory-agent/engine-mcp";
 import { resolveStorage, runMemoryCli, resolveStorageRoot } from "memory-agent/memory-cli";
 import { servingAppPort } from "memory-agent/storage-lock";
@@ -44,7 +44,8 @@ const usage = msg`사용법:
       인증이 없으니 믿을 수 있는 네트워크에서만 써 주십시오.
   context-agent acp [--port 5173|auto] [--storage <폴더>]
       에디터(Zed 등)용 ACP 에이전트(실행 중인 앱에 연결)
-      --port auto: 같은 저장 폴더에서 실행 중인 앱의 포트에 연결합니다. 앱이 없으면 5173입니다.
+      --port auto: 같은 저장 폴더에서 실행 중인 앱의 포트에 연결합니다. 앱이 없으면 5173부터
+      비어 있는 첫 포트를 씁니다.
   저장 폴더는 --storage, 없으면 CONTEXT_AGENT_HOME, 없으면 ~/.context-generactive-agent입니다.
   context-agent memory <명령> [플래그]
       앱 없이 기억을 읽고 관리합니다: find-memory, read-evidence, trace-evidence, projects,
@@ -53,10 +54,10 @@ const usage = msg`사용법:
   context-agent --version
       실행 파일의 버전, 릴리스 채널과 대상 플랫폼을 표시합니다.`;
 
-/** The app's port without `--port`, and `acp --port auto`'s while no app runs. */
+/** The app's port without `--port`, and the first one `acp --port auto` tries while no app runs. */
 const defaultPort = 5173;
 
-/** `--port`: a port, or `auto` for the running app's port (else a free one, or for `acp` the default). */
+/** `--port`: a port, or `auto` for the running app's port, else a free one. */
 const PortChoice = Schema.Union([
   Schema.Literal("auto"),
   Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 65_535 })),
@@ -144,24 +145,30 @@ const exposure = Match.value(commandLine.broadcast).pipe(
   Match.when(false, (): Exposure => ({ kind: "loopback" })),
   Match.exhaustive,
 );
+const appUrl = (port: number) => `http://127.0.0.1:${port}`;
 // `auto` takes the port of the app that owns the storage folder. Without one, the app takes a port
-// the system has free and `acp` the default, where it starts the app itself as before.
+// the system has free. `acp` starts the app itself later, so it takes the first unanswered port
+// from the default up: another bridge started meanwhile finds the same one.
 const port: number = await nodePlatform.runPromise(
   Match.value(commandLine.port).pipe(
     Match.when("auto", () =>
-      Effect.flatMap(
-        servingAppPort(storageRoot),
-        Option.match({
-          onSome: (running) => Effect.succeed(running),
-          onNone: () =>
-            folderArgument === "acp" ? Effect.succeed(defaultPort) : freePort(exposure),
-        }),
+      servingAppPort(storageRoot).pipe(
+        Effect.filterOrElse(
+          (running) => Option.isSome(running) || folderArgument !== "acp",
+          () => unansweredPort({ from: defaultPort, apiAt: (port) => createAppApi(appUrl(port)) }),
+        ),
+        Effect.flatMap(
+          Option.match({
+            onSome: (found) => Effect.succeed(found),
+            onNone: () => freePort(exposure),
+          }),
+        ),
       ),
     ),
     Match.orElse((fixed: number) => Effect.succeed(fixed)),
   ),
 );
-const baseUrl = `http://127.0.0.1:${port}`;
+const baseUrl = appUrl(port);
 
 /** Opens the launch folder on the app at `baseUrl` and returns the page to show. */
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.

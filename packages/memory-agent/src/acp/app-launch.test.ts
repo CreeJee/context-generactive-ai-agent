@@ -2,7 +2,13 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { storageFlagValue } from "../cli/commands.ts";
 import { createAppApi } from "./app-api.ts";
-import { addressAnswer, appArguments, appEnvironment, startAppIfNeeded } from "./app-launch.ts";
+import {
+  addressAnswer,
+  appArguments,
+  appEnvironment,
+  startAppIfNeeded,
+  unansweredPort,
+} from "./app-launch.ts";
 
 it("the app a bridge starts does not inherit the editor's per-thread credential", () => {
   expect(
@@ -23,8 +29,8 @@ it("the app a bridge starts does not inherit the editor's per-thread credential"
 
 it("the app a bridge starts opens the bridge's storage folder", () => {
   const start = { root: "/repo", port: "5173" };
-  expect(storageFlagValue(appArguments({ ...start, storageRoot: "/data" }))).toEqual(
-    Option.some("/data"),
+  expect(storageFlagValue(appArguments({ ...start, storageRoot: "-data" }))).toEqual(
+    Option.some("-data"),
   );
   expect(storageFlagValue(appArguments({ ...start, storageRoot: undefined }))).toEqual(
     Option.none(),
@@ -61,6 +67,18 @@ describe("addressAnswer", () => {
       expect(yield* addressAnswer(addressAnswering(() => html(200)))).toBe("other");
       expect(yield* addressAnswer(addressAnswering(() => html(404)))).toBe("other");
       expect(yield* addressAnswer(addressAnswering(() => json(200, { ok: true })))).toBe("other");
+    }),
+  );
+
+  it.effect("a bridge with no app yet passes over ports another app or server answers on", () =>
+    Effect.gen(function* () {
+      // The app of another storage folder, then a Vite project; nobody from 5175 up.
+      const answering = [() => json(200, { release: "0.2.0" }), () => html(200)];
+      const apiAt = (port: number) => {
+        const answer = answering[port - 5173];
+        return answer === undefined ? nobodyAnswering : addressAnswering(answer);
+      };
+      expect(yield* unansweredPort({ from: 5173, apiAt })).toEqual(Option.some(5175));
     }),
   );
 

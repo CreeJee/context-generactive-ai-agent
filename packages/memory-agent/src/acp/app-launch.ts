@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Match } from "effect";
+import { Array as Arr, Effect, FileSystem, Match } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 // Native host boundary: the packaged-app check has no Effect API.
 import { isSea } from "node:sea";
@@ -63,6 +63,29 @@ export const addressAnswer = (api: AppApi): Effect.Effect<"app" | "none" | "othe
     ),
   );
 
+/** How many ports after the default a bridge looks at for one its app can serve on. */
+const portsLookedAt = 20;
+
+/**
+ * The first port from `from` up on which nobody answers: where a bridge starts the app of its
+ * storage folder while no app owns that folder. Whoever answers there, be it the app of another
+ * storage folder, is not that app. Two bridges that look before either has started it take the same
+ * port. None when all of {@link portsLookedAt} answer.
+ */
+export const unansweredPort = Effect.fn("AppLaunch.unansweredPort")(
+  (options: { readonly from: number; readonly apiAt: (port: number) => AppApi }) =>
+    Effect.findFirst(Arr.range(options.from, options.from + portsLookedAt - 1), (port) =>
+      addressAnswer(options.apiAt(port)).pipe(
+        // A server that takes the connection and says nothing has the port as well.
+        Effect.timeoutOrElse({
+          duration: "2 seconds",
+          orElse: () => Effect.succeed("other" as const),
+        }),
+        Effect.map((answer) => answer === "none"),
+      ),
+    ),
+);
+
 /** Whether the app answers on its address. */
 const appStarted = (api: AppApi) => Effect.map(addressAnswer(api), (answer) => answer === "app");
 
@@ -80,7 +103,8 @@ export const appArguments = ({ port, root, storageRoot }: AppStart): ReadonlyArr
   "--no-open",
   "--port",
   port,
-  ...(storageRoot === undefined ? [] : ["--storage", storageRoot]),
+  // One argument: a folder whose name starts with a dash would be read as a flag of its own.
+  ...(storageRoot === undefined ? [] : [`--storage=${storageRoot}`]),
 ];
 
 /** The command that starts the app with the folder open, or null when this process has none. */
