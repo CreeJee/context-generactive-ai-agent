@@ -46,7 +46,7 @@ const CallRows = Schema.Array(
 const boardCalls = (sessionId: string) =>
   Effect.flatMap(
     sqlAll(
-      `SELECT id, state, delivered_run_id FROM orchestrator_notifications
+      `SELECT id, state, delivered_run_id FROM app_notifications
        WHERE session_id = ? AND sender = 'board' ORDER BY created_at, id`,
       sessionId,
     ),
@@ -93,9 +93,7 @@ testAgent({ testProvider: {} })("the board's call in chat", (it) => {
 
       const messages = yield* (yield* RunStore).thread(session.id);
       const boardMessages = messages.flatMap((message, index) =>
-        message.role === "user" && message.orchestrator?.next === "board"
-          ? [{ message, index }]
-          : [],
+        message.role === "user" && message.appNote?.next === "board" ? [{ message, index }] : [],
       );
       expect(boardMessages).toHaveLength(1);
       const { message: told, index } = boardMessages[0];

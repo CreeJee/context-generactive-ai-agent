@@ -56,7 +56,6 @@ import {
   KanbanMode,
   KanbanScheduleView,
   KanbanStarted,
-  releasedKanbanKeys,
 } from "../kanban/contracts.ts";
 import { VerdictFailure } from "../kanban/failures.ts";
 import type { EditorMcpServer } from "../mcp/contracts.ts";
@@ -82,7 +81,7 @@ import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
 import { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import { SubagentMessageSent, SubagentStatusView } from "../subagents/subagent-state.ts";
-import { CardCounts, CardRisk, CardStatus, releasedCardKeys } from "../workflow/card.ts";
+import { CardCounts, CardRisk, CardStatus } from "../workflow/card.ts";
 import {
   BoardEdit as BoardEditSchema,
   type BoardEdit,
@@ -160,15 +159,9 @@ export const AuthSummary = JsonTaggedUnion({
   "signed-in": { provider: ProviderId },
   error: { provider: ProviderId },
 });
-/**
- * Who asks for a waiting approval. The app of 0.11.4 also lists what an external agent it answers
- * with asks, and its run waits up to a day for the answer.
- */
-export const ListedRequester = JsonTaggedUnion({
-  subagent: { name: Schema.NullOr(Schema.String) },
-  external_agent: { agent: Schema.String },
-});
-export type ListedRequester = typeof ListedRequester.Type;
+/** The subagent a waiting approval is for; one started for a single task has no name. */
+const ApprovalRequester = Schema.Struct({ name: Schema.NullOr(Schema.String) });
+export type ApprovalRequester = typeof ApprovalRequester.Type;
 
 const RunSummary = Schema.Struct({
   running: Schema.NullOr(Schema.Struct({ runId: Schema.String })),
@@ -246,7 +239,7 @@ const BoardSummary = Schema.Struct({
         developerDecision: Schema.optionalKey(Schema.String),
         hold: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
         approval: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
-      }).pipe(Schema.encodeKeys(releasedCardKeys)),
+      }),
     }),
   ),
 });
@@ -284,17 +277,13 @@ const KanbanSummary = Schema.Union([
     unjudgedCards: Schema.Array(Schema.Struct({ cardId: Schema.String })).pipe(
       Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
     ),
-    unjudgedExpectedResults: Schema.Array(
-      Schema.Struct({ expectedResultId: Schema.String }).pipe(
-        Schema.encodeKeys({ expectedResultId: "outcomeId" }),
-      ),
-    ),
+    unjudgedExpectedResults: Schema.Array(Schema.Struct({ expectedResultId: Schema.String })),
     unjudgedGoal: Schema.NullOr(
       Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean }),
     ),
     schedule: Schema.NullOr(KanbanScheduleView),
     cards: Schema.Array(KanbanCardView),
-  }).pipe(Schema.encodeKeys(releasedKanbanKeys)),
+  }),
 ]);
 export type KanbanSummary = typeof KanbanSummary.Type;
 /** A board change saved (`Applied`), or stored as a request for an executing card (`Requested`). */
@@ -1203,7 +1192,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         Schema.Array(
           Schema.Struct({
             id: Schema.String,
-            requester: ListedRequester,
+            requester: ApprovalRequester,
             toolName: Schema.String,
             argumentsJson: Schema.String,
           }),

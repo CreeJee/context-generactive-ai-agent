@@ -254,8 +254,6 @@ const EditSubject = Schema.Struct({
   stepId: text,
   step: Schema.optionalKey(Schema.Struct({ title: Schema.String })),
   expectedResultId: text,
-  /** `expectedResultId` in a call recorded by 0.11.4 or earlier. */
-  outcomeId: text,
   statement: text,
   text,
   summary: text,
@@ -281,7 +279,6 @@ const editSubject = (edit: typeof EditSubject.Type) =>
       edit.stepId ??
       edit.step?.title ??
       edit.expectedResultId ??
-      edit.outcomeId ??
       edit.statement ??
       edit.text ??
       edit.summary ??

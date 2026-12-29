@@ -13,7 +13,7 @@ import {
   DeveloperDecisions,
   ImageGeneration,
   KanbanBoardActions,
-  KanbanOrchestrator,
+  BoardLoop,
   McpServers,
   type ModelUnavailable,
   Projects,
@@ -45,7 +45,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     const projects = yield* Projects;
     const events = yield* AppEvents;
     const decisions = yield* DeveloperDecisions;
-    const orchestrator = yield* KanbanOrchestrator;
+    const boardLoop = yield* BoardLoop;
     const boards = yield* Boards;
     const workflows = yield* Workflows;
     const actions = yield* KanbanBoardActions;
@@ -84,7 +84,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             "card_stopped",
           );
         // A closed Plan's board loop stops its cards and itself on its next look; wake it now.
-        if (BoardEdit.guards.ClosePlan(edit)) yield* orchestrator.poke(goalInstanceId);
+        if (BoardEdit.guards.ClosePlan(edit)) yield* boardLoop.poke(goalInstanceId);
       });
 
     /** Carries out what a person meant by dragging a card; the board is told it changed. */
@@ -165,7 +165,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
       answerDecision: ({ params: { session, decision }, payload }) =>
         decisions.answer({ ...payload, sessionId: session, requestId: decision }).pipe(
           // The answer moved the card; the board's loop takes it up now instead of at its next look.
-          Effect.tap((answered) => orchestrator.poke(answered.goalInstanceId)),
+          Effect.tap((answered) => boardLoop.poke(answered.goalInstanceId)),
           Effect.catchTags({
             DeveloperDecisionRefused: kanbanRefusal.DeveloperDecisionRefused,
             KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
@@ -194,7 +194,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
           yield* events.publishSession(session, "run-state");
           // An active board looks again now: the lock decides whether its Goal may merge.
-          yield* orchestrator.poke(goalInstanceId);
+          yield* boardLoop.poke(goalInstanceId);
           return { overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)) };
         }).pipe(
           Effect.catchTags({
@@ -311,13 +311,13 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.andThen(
             Match.valueTags(payload, {
               Start: () =>
-                orchestrator
+                boardLoop
                   .start(session)
                   .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
               RestartLoop: () =>
                 Effect.as(actions.restartLoop(session), { restarted: true } as const),
               RerunUnjudgedVerifications: () =>
-                Effect.as(orchestrator.rerunUnjudgedVerifications(session), {
+                Effect.as(boardLoop.rerunUnjudgedVerifications(session), {
                   rerun: true,
                 } as const),
               SetDependencies: ({ dependsOn }) =>

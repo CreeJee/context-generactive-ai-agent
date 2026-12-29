@@ -24,9 +24,9 @@ import {
 } from "../workflow/plan-schedule.ts";
 import type { PlanStep } from "../workflow/contracts.ts";
 import { Workflows } from "../workflow/workflow.ts";
-import { CardAgent, type CardAgentOutcome } from "./card-agent.ts";
+import { CardAgent, type CardAgentResult } from "./card-agent.ts";
 import {
-  CardAttemptOutcome,
+  CardAttemptResult,
   CardAttempts,
   KanbanStorageFailed,
   KanbanStorageReason,
@@ -49,8 +49,8 @@ import { CardWorkspaceJanitor } from "./workspace-janitor.ts";
  * Kanban card assignment on DurableQueue. One
  * card attempt is one queue item keyed `goalInstanceId:cardId:attemptNo`; its
  * `KanbanCardAttempt` workflow only offers the item and waits for the worker's result. The
- * handler records the outcome itself, so the orchestrator reads results from the database and a
- * redelivered item whose outcome is already recorded returns it without running anything.
+ * handler records the result itself, so the board loop reads results from the database and a
+ * redelivered item whose result is already recorded returns it without running anything.
  */
 
 export const CardRunPayload = Schema.Struct({
@@ -73,7 +73,7 @@ const cardAttemptKey = (attempt: CardAttemptKey) =>
 const CardQueue = DurableQueue.make({
   name: "KanbanCard",
   payload: CardRunPayload,
-  success: CardAttemptOutcome,
+  success: CardAttemptResult,
   error: KanbanStorageFailed,
   idempotencyKey: cardAttemptKey,
 });
@@ -84,7 +84,7 @@ export const cardQueueName = `DurableQueue/${CardQueue.name}`;
 /** The durable waiter of one card attempt. Replaying it re-offers nothing: the item id is stable. */
 export const CardAttemptExecution = Workflow.make("KanbanCardAttempt", {
   payload: CardRunPayload.fields,
-  success: CardAttemptOutcome,
+  success: CardAttemptResult,
   error: KanbanStorageFailed,
   idempotencyKey: cardAttemptKey,
 });
@@ -146,11 +146,11 @@ export const cardQueueFactoryLayer = Layer.effect(
   }),
 );
 
-/** Agent runs of executing cards, so the orchestrator can stop one without touching its item. */
+/** Agent runs of executing cards, so the board loop can stop one without touching its item. */
 export class CardRuns extends Context.Service<
   CardRuns,
   {
-    readonly running: FiberMap.FiberMap<string, CardAgentOutcome>;
+    readonly running: FiberMap.FiberMap<string, CardAgentResult>;
     /** Stops a card's agent; its delivery then completes as `Stopped`. */
     readonly stop: (goalInstanceId: string, cardId: string) => Effect.Effect<void>;
   }
@@ -158,7 +158,7 @@ export class CardRuns extends Context.Service<
   static readonly layer = Layer.effect(
     CardRuns,
     Effect.gen(function* () {
-      const running = yield* FiberMap.make<string, CardAgentOutcome>();
+      const running = yield* FiberMap.make<string, CardAgentResult>();
       return CardRuns.of({
         running,
         stop: (goalInstanceId, cardId) => FiberMap.remove(running, `${goalInstanceId}:${cardId}`),
@@ -167,8 +167,8 @@ export class CardRuns extends Context.Service<
   );
 }
 
-const failedWith = (failure: CardFailure): CardAttemptOutcome =>
-  CardAttemptOutcome.cases.Failed.make({ failure });
+const failedWith = (failure: CardFailure): CardAttemptResult =>
+  CardAttemptResult.cases.Failed.make({ failure });
 
 /** The board as a delivery finds it: its card may run, or the attempt ends before its agent. */
 type DeliveryStart = Data.TaggedEnum<{
@@ -177,7 +177,7 @@ type DeliveryStart = Data.TaggedEnum<{
     readonly card: PlanStep;
     readonly steps: readonly PlanStep[];
   };
-  Ended: { readonly outcome: CardAttemptOutcome };
+  Ended: { readonly result: CardAttemptResult };
 }>;
 const DeliveryStart = Data.taggedEnum<DeliveryStart>();
 
@@ -187,7 +187,7 @@ const readDeliveryStart = Effect.fnUntraced(function* (payload: CardRunPayload) 
   const workflows = yield* Workflows;
   // A new Goal instance took over the session: an earlier instance's card never runs.
   if ((yield* workflows.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId)
-    return DeliveryStart.Ended({ outcome: CardAttemptOutcome.cases.Superseded.make({}) });
+    return DeliveryStart.Ended({ result: CardAttemptResult.cases.Superseded.make({}) });
   const goal = yield* attempts.goal(payload.goalInstanceId);
   const state = yield* workflows.get(payload.sessionId);
   const steps = state.plan?.steps ?? [];
@@ -198,7 +198,7 @@ const readDeliveryStart = Effect.fnUntraced(function* (payload: CardRunPayload) 
     card?.status !== "in_progress" ||
     state.goal?.status === "paused"
     ? DeliveryStart.Ended({
-        outcome: CardAttemptOutcome.cases.Stopped.make({ cardStatus: card?.status ?? null }),
+        result: CardAttemptResult.cases.Stopped.make({ cardStatus: card?.status ?? null }),
       })
     : DeliveryStart.CardMayRun({ goal: goal.value, card, steps });
 });
@@ -237,7 +237,7 @@ const bringDependencies = Effect.fnUntraced(function* (
 const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   const start = yield* readDeliveryStart(payload);
   return yield* DeliveryStart.$match(start, {
-    Ended: ({ outcome }) => Effect.succeed(outcome),
+    Ended: ({ result }) => Effect.succeed(result),
     CardMayRun: ({ goal }) => deliverCard(payload, goal),
   });
 });
@@ -309,25 +309,24 @@ const deliverCard = Effect.fnUntraced(function* (payload: CardRunPayload, goal: 
         ),
       );
       return yield* Exit.match(exit, {
-        // The orchestrator stopping the agent interrupts it; anything else that ends it is a failure.
+        // The board loop stopping the agent interrupts it; anything else that ends it is a failure.
         onFailure: (cause) =>
           Effect.succeed(
             Cause.hasInterruptsOnly(cause)
-              ? CardAttemptOutcome.cases.Stopped.make({ cardStatus: "in_progress" })
+              ? CardAttemptResult.cases.Stopped.make({ cardStatus: "in_progress" })
               : failedWith(CardFailure.cases.Defect.make({})),
           ),
         onSuccess: Match.valueTags({
           Failed: ({ failure }) => Effect.succeed(failedWith(failure)),
           // A yield commits nothing: the worktree is kept as it is for the card's resume.
-          Yielded: ({ reason }) =>
-            Effect.succeed(CardAttemptOutcome.cases.Yielded.make({ reason })),
+          Yielded: ({ reason }) => Effect.succeed(CardAttemptResult.cases.Yielded.make({ reason })),
           // The card's agent may not change git state (a command of its that would is refused);
           // the owner commits its work to the card branch.
           Finished: ({ report }) =>
             Effect.map(
               workspace.commitWork(cardRef, `${card.title}\n\nattempt ${payload.attemptNo}`),
               (commit) =>
-                CardAttemptOutcome.cases.Completed.make({
+                CardAttemptResult.cases.Completed.make({
                   report,
                   commit: Option.getOrNull(commit),
                 }),
@@ -341,11 +340,11 @@ const deliverCard = Effect.fnUntraced(function* (payload: CardRunPayload, goal: 
       const worktree = yield* workspace.lease(cardRef);
       const { start, seed } = yield* readied;
       return yield* DeliveryStart.$match(start, {
-        Ended: ({ outcome }) => Effect.succeed(outcome),
+        Ended: ({ result }) => Effect.succeed(result),
         CardMayRun: ({ card }) =>
           DependencySeed.$is("Seeded")(seed)
             ? runAgent(card, worktree)
-            : Effect.succeed(CardAttemptOutcome.cases.DependenciesUnmet.make({})),
+            : Effect.succeed(CardAttemptResult.cases.DependenciesUnmet.make({})),
       });
     }),
   );
@@ -366,14 +365,14 @@ const deliverCard = Effect.fnUntraced(function* (payload: CardRunPayload, goal: 
 });
 
 /**
- * The queue handler. An item redelivered after its outcome was recorded returns that outcome; any
+ * The queue handler. An item redelivered after its result was recorded returns that result; any
  * other delivery continues the card in its worktree as a new run.
  */
 export const handleCardRun = Effect.fn("CardQueue.handle")(function* (payload: CardRunPayload) {
   const attempts = yield* CardAttempts;
   const recorded = yield* attempts.attempt(payload);
   return yield* Option.match(
-    Option.flatMapNullishOr(recorded, (attempt) => attempt.outcome),
+    Option.flatMapNullishOr(recorded, (attempt) => attempt.result),
     {
       onSome: Effect.succeed,
       onNone: () =>
@@ -387,7 +386,7 @@ export const handleCardRun = Effect.fn("CardQueue.handle")(function* (payload: C
               }),
             ),
           ),
-          Effect.tap((outcome) => attempts.recordOutcome(payload, outcome)),
+          Effect.tap((result) => attempts.recordResult(payload, result)),
         ),
     },
   );

@@ -58,7 +58,7 @@ import {
   KanbanStorageFailed,
   KanbanStorageReason,
   type CardAttempt,
-  type CardAttemptOutcome,
+  type CardAttemptResult,
   type CardLadder,
   plannerStalled,
   type KanbanGoal,
@@ -110,15 +110,14 @@ import { GoalMerges } from "./merge-queue.ts";
 import { overlappingBoundaries, ProjectScheduler } from "./scheduler.ts";
 import { CardWorkspaceJanitor } from "./workspace-janitor.ts";
 import { boardRunId } from "./board-run.ts";
-import { KanbanAttentionReason, StoredAttentionReasons } from "./attention.ts";
+import { KanbanAttentionReason } from "./attention.ts";
 import { KanbanStartRefusalReason } from "./contracts.ts";
 
 /**
- * The Goal orchestrator loop of a kanban board.
- * It is deterministic: it assigns Ready cards, takes up attempt outcomes, verifies and
- * integrates finished cards, and climbs the failure ladder. Judgements it cannot make (replanning,
- * user change requests, a changed Goal) are raised as attention for the orchestrator model, which
- * answers with the board tools in `orchestrator-tools.ts`.
+ * The loop of a kanban board. It is deterministic: it assigns Ready cards, takes up how attempts
+ * ended, verifies and integrates finished cards, and climbs the failure ladder. Judgements it
+ * cannot make (replanning, user change requests, a changed Goal) are raised as attention for the
+ * planner, which answers with the board tools in `tools.ts`.
  *
  * Everything it acts on is stored, so a restarted owner continues from the board and the attempt
  * records; nothing it did is replayed.
@@ -144,7 +143,7 @@ const plannerRoundReasons: readonly KanbanAttentionReason[] = [
 
 /**
  * What the loop publishes after it stored a call for the model: whose conversation to wake. The
- * call itself waits in the orchestrator's notifications (sender `board`).
+ * call itself waits in the app's notifications (sender `board`).
  */
 export interface KanbanAttention {
   readonly sessionId: string;
@@ -191,7 +190,7 @@ const conflictRoundsBeforePerson = 3;
 const boundariesOverlap = (left: PlanStep, right: PlanStep) =>
   overlappingBoundaries(left, right).length > 0;
 
-export interface KanbanOrchestratorOptions {
+export interface BoardLoopOptions {
   /** Longest wait between looks at a board when nothing in this process woke it. */
   readonly pollInterval?: Duration.Input;
   /**
@@ -245,7 +244,7 @@ const holdsCard = (hold: AssignmentHold | null, cardId: string) =>
   hold !== null && (hold.cards === undefined || hold.cards.includes(cardId));
 
 const loopAuthor = (goalInstanceId: string): BoardAuthor =>
-  BoardAuthor.cases.Orchestrator.make({ runId: boardRunId(goalInstanceId) });
+  BoardAuthor.cases.Run.make({ runId: boardRunId(goalInstanceId) });
 
 /** A squash attempt or Goal sync, read as what the loop does next. */
 type Integration = Data.TaggedEnum<{
@@ -284,7 +283,7 @@ const cardVerificationAttempt = (card: PlanStep, generation: number) =>
     card.ruleRefs,
   ]);
 
-const make = (options: KanbanOrchestratorOptions) =>
+const make = (options: BoardLoopOptions) =>
   Effect.gen(function* () {
     const attempts = yield* CardAttempts;
     const workflows = yield* Workflows;
@@ -314,7 +313,7 @@ const make = (options: KanbanOrchestratorOptions) =>
       options.idlePollInterval ?? Duration.minutes(1),
     );
     const backoff = Duration.fromInputUnsafe(options.backoff ?? Duration.minutes(2));
-    const orchestratorScope = yield* Effect.scope;
+    const boardLoopScope = yield* Effect.scope;
     const loops = yield* FiberMap.make<string>();
     const integrations = yield* FiberMap.make<string>();
     const unjudgedCards = yield* Ref.make(HashMap.empty<string, UnjudgedCard>());
@@ -368,7 +367,7 @@ const make = (options: KanbanOrchestratorOptions) =>
           ),
         );
 
-    /** The card's latest attempt, the one whose outcome the loop is acting on. */
+    /** The card's latest attempt, the one whose result the loop is acting on. */
     const latestAttempt = (goal: KanbanGoal, cardId: string) =>
       Effect.map(attempts.nextAttemptNo(goal.goalInstanceId, cardId), Num.decrement);
 
@@ -381,10 +380,10 @@ const make = (options: KanbanOrchestratorOptions) =>
         attemptNo,
       });
       return Option.match(
-        Option.flatMapNullishOr(found, (attempt) => attempt.outcome),
+        Option.flatMapNullishOr(found, (attempt) => attempt.result),
         {
           onNone: () => "",
-          onSome: (outcome) => (Predicate.isTagged(outcome, "Completed") ? outcome.report : ""),
+          onSome: (result) => (Predicate.isTagged(result, "Completed") ? result.report : ""),
         },
       );
     });
@@ -889,14 +888,14 @@ const make = (options: KanbanOrchestratorOptions) =>
               ),
       );
       // Each round verifies the card as it now is; a sync with a moved Goal branch needs another.
-      const outcome = yield* round.pipe(
+      const result = yield* round.pipe(
         Effect.repeat({ until: (result) => !VerifyRound.$is("RetrySync")(result), times: 2 }),
       );
-      if (VerifyRound.$is("RetrySync")(outcome)) {
+      if (VerifyRound.$is("RetrySync")(result)) {
         yield* clearUnjudgedCard(goal.goalInstanceId, cardId);
         yield* failCard(goal, cardId, "verify", CardFailure.cases.GoalBranchKeptMoving.make({}));
       }
-      return VerifyRound.$is("Unjudged")(outcome) ? Option.some(outcome.entry) : Option.none();
+      return VerifyRound.$is("Unjudged")(result) ? Option.some(result.entry) : Option.none();
     });
 
     /** Runs a card's verification and integration once, beside the loop. */
@@ -926,19 +925,19 @@ const make = (options: KanbanOrchestratorOptions) =>
             : Effect.void,
         ),
         Effect.ensuring(PubSub.publish(pokes, goal.goalInstanceId)),
-        Effect.forkIn(orchestratorScope),
+        Effect.forkIn(boardLoopScope),
       );
     });
 
-    /** Takes up one recorded outcome. */
+    /** Takes up one recorded result. */
     const takeUp = Effect.fnUntraced(function* (
       goal: KanbanGoal,
       state: WorkflowState,
       attempt: CardAttempt,
-      outcome: CardAttemptOutcome,
+      result: CardAttemptResult,
     ) {
       const card = stepOf(state, attempt.cardId);
-      return yield* Match.valueTags(outcome, {
+      return yield* Match.valueTags(result, {
         Superseded: () => Effect.succeed(true),
         // Whoever stopped the attempt already moved the card. A card taken off the board keeps
         // its work on the card branch.
@@ -1075,7 +1074,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         ImpactUnclear: ({ choice }) =>
           Match.value(choice).pipe(
             Match.when("continue", () => resume(null)),
-            // The orchestrator model replaces the card, as for any replan request.
+            // The planner replaces the card, as for any replan request.
             Match.when("replace", () =>
               attempts.updateLadder(goal.goalInstanceId, request.cardId, (current) => ({
                 ...current,
@@ -1342,7 +1341,7 @@ const make = (options: KanbanOrchestratorOptions) =>
     });
 
     /**
-     * One look at a board: take up outcomes, then assign what may run. It ends `idle` when no
+     * One look at a board: take up results, then assign what may run. It ends `idle` when no
      * attempt of the board is running and no card of it could start: its cards wait for a person,
      * the planner, a check or merge beside the loop, or another Goal, and those wake it.
      */
@@ -1390,13 +1389,13 @@ const make = (options: KanbanOrchestratorOptions) =>
 
       yield* blockDeadLetters(goal);
       const pending = yield* attempts.pending(goalInstanceId);
-      const outcomes = pending.flatMap((attempt) =>
-        attempt.outcome === null ? [] : [{ attempt, outcome: attempt.outcome }],
+      const results = pending.flatMap((attempt) =>
+        attempt.result === null ? [] : [{ attempt, result: attempt.result }],
       );
       yield* Effect.forEach(
-        outcomes,
-        ({ attempt, outcome }) =>
-          Effect.when(attempts.markHandled(attempt), takeUp(goal, before, attempt, outcome)),
+        results,
+        ({ attempt, result }) =>
+          Effect.when(attempts.markHandled(attempt), takeUp(goal, before, attempt, result)),
         { discard: true, concurrency: 1 },
       );
 
@@ -1570,18 +1569,14 @@ const make = (options: KanbanOrchestratorOptions) =>
           : { rounds: goal.planner.rounds, met: goal.planner.met };
 
       // The model hears about a situation once; a later look finding the same one stays quiet.
-      // The Goal's row keeps the situation in the stored names, so a restarted or updated owner
-      // stays quiet about it too.
-      const storedReasons = yield* Effect.orDie(
-        Schema.encodeEffect(StoredAttentionReasons)(reasons),
-      );
+      // The Goal's row keeps the situation, so a restarted owner stays quiet about it too.
       const unjudgedSummary = [
         ...activeUnjudgedCards.map(
           (entry) => `card:${entry.cardId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
         ),
         ...unjudged.map(
           (entry) =>
-            `outcome:${entry.expectedResultId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
+            `expected_result:${entry.expectedResultId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
         ),
         ...goalFailure.pipe(
           Option.filter((failure) => !VerdictFailure.guards.Rejected(failure)),
@@ -1590,7 +1585,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         ),
       ].join(",");
       const baseSituation = [
-        storedReasons.join(","),
+        reasons.join(","),
         goal.hold?.toVersion ?? "",
         replanning.join(","),
         requests,
@@ -1642,13 +1637,13 @@ const make = (options: KanbanOrchestratorOptions) =>
             cardWaitsForNobody(step) &&
             !holdsCard(goal.hold, step.id),
         );
-      return startable || pending.some((attempt) => attempt.outcome === null)
+      return startable || pending.some((attempt) => attempt.result === null)
         ? ("running" as const)
         : ("idle" as const);
     });
 
     /**
-     * The board's loop: a look after every recorded outcome, poke, change to the board's
+     * The board's loop: a look after every recorded result, poke, change to the board's
      * conversation, or poll interval; an idle board's interval is `idlePollInterval`. A look that
      * fails is retried with backoff (`loopRetrySchedule`); the board and records are unchanged by
      * it. When the retries run out or a defect happens, here or in an integration or merge step
@@ -1659,7 +1654,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         Effect.gen(function* () {
           const { goalInstanceId } = board;
           const wakeups = yield* PubSub.subscribe(pokes);
-          yield* attempts.recordedOutcomes(goalInstanceId).pipe(
+          yield* attempts.recordedResults(goalInstanceId).pipe(
             Stream.runForEach(() => PubSub.publish(pokes, goalInstanceId)),
             Effect.forkScoped,
           );
@@ -1702,9 +1697,7 @@ const make = (options: KanbanOrchestratorOptions) =>
      */
     const recover = Effect.fnUntraced(function* (goal: KanbanGoal) {
       yield* Effect.forEach(
-        (yield* attempts.pending(goal.goalInstanceId)).filter(
-          (attempt) => attempt.outcome === null,
-        ),
+        (yield* attempts.pending(goal.goalInstanceId)).filter((attempt) => attempt.result === null),
         Effect.fnUntraced(function* (attempt) {
           const { notes } = yield* attempts.ladder(attempt.goalInstanceId, attempt.cardId);
           yield* start({
@@ -1743,7 +1736,7 @@ const make = (options: KanbanOrchestratorOptions) =>
        * Runs the session's current Goal as a kanban board. The Plan must be executing. A project
        * that cannot have worktrees runs its cards one at a time in the project itself.
        */
-      start: Effect.fn("KanbanOrchestrator.start")(function* (sessionId: string) {
+      start: Effect.fn("BoardLoop.start")(function* (sessionId: string) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
         const state = yield* workflows.get(sessionId);
         if (goalInstanceId === null || state.goal === null)
@@ -1809,7 +1802,7 @@ const make = (options: KanbanOrchestratorOptions) =>
        * The user spoke to the planner: the board counts its planner rounds again from zero and
        * tells the planner what it held back, if the board had stopped waking it.
        */
-      resumePlanner: Effect.fn("KanbanOrchestrator.resumePlanner")(function* (sessionId: string) {
+      resumePlanner: Effect.fn("BoardLoop.resumePlanner")(function* (sessionId: string) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
         if (goalInstanceId === null) return;
         // Between looks: a look in progress read the stalled rounds and would record the situation
@@ -1837,9 +1830,7 @@ const make = (options: KanbanOrchestratorOptions) =>
        * for the user, and the board says so. The planner is not woken for it again until the user
        * speaks.
        */
-      replanUnanswered: Effect.fn("KanbanOrchestrator.replanUnanswered")(function* (
-        sessionId: string,
-      ) {
+      replanUnanswered: Effect.fn("BoardLoop.replanUnanswered")(function* (sessionId: string) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
         if (goalInstanceId === null) return;
         const steps = (yield* workflows.get(sessionId)).plan?.steps ?? [];
@@ -1895,33 +1886,28 @@ const make = (options: KanbanOrchestratorOptions) =>
        * they may have changed what kept a verification from a verdict, such as the verifier's model
        * or account.
        */
-      rerunUnjudgedVerifications: Effect.fn("KanbanOrchestrator.rerunUnjudgedVerifications")(
-        function* (
-          sessionId: string,
-          shouldRerun: (failure: VerdictFailure) => boolean = () => true,
-        ) {
-          const none = { rerun: 0, left: 0 };
-          const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
-          if (goalInstanceId === null) return none;
-          const goal = yield* attempts.goal(goalInstanceId);
-          if (Option.isNone(goal)) return none;
-          const cards = yield* forgetUnjudgedVerifications({
-            unjudged: unjudgedCards,
-            goalInstanceId,
-            shouldRerun,
-          });
-          const goalVerifications = yield* merges.rerunUnjudgedVerifications(
-            goal.value,
-            shouldRerun,
-          );
-          const rerun = cards.rerun + goalVerifications.rerun;
-          if (cards.rerun > 0) yield* events.publishSession(sessionId, "run-state");
-          if (rerun > 0) yield* PubSub.publish(pokes, goalInstanceId);
-          return { rerun, left: cards.left + goalVerifications.left };
-        },
-      ),
+      rerunUnjudgedVerifications: Effect.fn("BoardLoop.rerunUnjudgedVerifications")(function* (
+        sessionId: string,
+        shouldRerun: (failure: VerdictFailure) => boolean = () => true,
+      ) {
+        const none = { rerun: 0, left: 0 };
+        const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+        if (goalInstanceId === null) return none;
+        const goal = yield* attempts.goal(goalInstanceId);
+        if (Option.isNone(goal)) return none;
+        const cards = yield* forgetUnjudgedVerifications({
+          unjudged: unjudgedCards,
+          goalInstanceId,
+          shouldRerun,
+        });
+        const goalVerifications = yield* merges.rerunUnjudgedVerifications(goal.value, shouldRerun);
+        const rerun = cards.rerun + goalVerifications.rerun;
+        if (cards.rerun > 0) yield* events.publishSession(sessionId, "run-state");
+        if (rerun > 0) yield* PubSub.publish(pokes, goalInstanceId);
+        return { rerun, left: cards.left + goalVerifications.left };
+      }),
 
-      /** Why boards need the orchestrator model, as their loops find out. */
+      /** Why boards need the planner, as their loops find out. */
       attention: Stream.fromPubSub(attention),
 
       /** Stops a card's running attempt; its delivery completes as Stopped. */
@@ -1935,7 +1921,7 @@ const make = (options: KanbanOrchestratorOptions) =>
        * agents, as the user's stop of the chat asks. Their deliveries end as Stopped, so no
        * failure is counted. Verifications go on. No look runs meanwhile.
        */
-      stopCards: Effect.fn("KanbanOrchestrator.stopCards")(function* (sessionId: string) {
+      stopCards: Effect.fn("BoardLoop.stopCards")(function* (sessionId: string) {
         const goals = yield* attempts.activeGoalsOfSession(sessionId);
         const steps = (yield* workflows.get(sessionId)).plan?.steps ?? [];
         yield* Effect.forEach(
@@ -1961,7 +1947,7 @@ const make = (options: KanbanOrchestratorOptions) =>
        * Stops the conversation's running boards before it is deleted, as a closed Plan stops them.
        * No look runs meanwhile, so none starts a card after its board stopped.
        */
-      stopSession: Effect.fn("KanbanOrchestrator.stopSession")(function* (sessionId: string) {
+      stopSession: Effect.fn("BoardLoop.stopSession")(function* (sessionId: string) {
         const goals = yield* attempts.activeGoalsOfSession(sessionId);
         const steps = (yield* workflows.get(sessionId)).plan?.steps ?? [];
         yield* Effect.forEach(goals, (goal) => halt(goal, steps), {
@@ -1974,7 +1960,7 @@ const make = (options: KanbanOrchestratorOptions) =>
        * Puts a blocked card whose attempt was dead-lettered back on the queue: the same item with
        * a fresh delivery, continuing in the card's worktree.
        */
-      requeue: Effect.fn("KanbanOrchestrator.requeue")(function* (
+      requeue: Effect.fn("BoardLoop.requeue")(function* (
         sessionId: string,
         cardId: string,
         author: BoardAuthor,
@@ -2006,13 +1992,11 @@ const make = (options: KanbanOrchestratorOptions) =>
     };
   });
 
-/** The kanban Goal orchestrator loops of this owner. */
-export class KanbanOrchestrator extends Context.Service<
-  KanbanOrchestrator,
+/** The kanban loops of this owner. */
+export class BoardLoop extends Context.Service<
+  BoardLoop,
   Effect.Success<ReturnType<typeof make>>
->()("memory-agent/kanban/orchestrator/KanbanOrchestrator") {
-  static readonly layer = (options: KanbanOrchestratorOptions = {}) =>
-    Layer.effect(KanbanOrchestrator, make(options)).pipe(
-      Layer.provide([Wiki.layer, GoalQuestions.layer]),
-    );
+>()("memory-agent/kanban/board-loop/BoardLoop") {
+  static readonly layer = (options: BoardLoopOptions = {}) =>
+    Layer.effect(BoardLoop, make(options)).pipe(Layer.provide([Wiki.layer, GoalQuestions.layer]));
 }

@@ -5,7 +5,7 @@ import { layer } from "@effect/vitest";
 import { KanbanSettings } from "../../src/config/kanban-settings.ts";
 import {
   assignCard,
-  attemptOutcome,
+  attemptResult,
   card,
   executingBoard,
   kanbanFixture,
@@ -16,8 +16,8 @@ import {
   type KanbanFixture,
 } from "../../src/testing/kanban.ts";
 import { executionSubjects } from "../../src/workflow/execution-subjects.ts";
-import { CardAgentOutcome, type CardAgentRun } from "../../src/kanban/card-agent.ts";
-import { CardAttemptOutcome, CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { CardAgentResult, type CardAgentRun } from "../../src/kanban/card-agent.ts";
+import { CardAttemptResult, CardAttempts } from "../../src/kanban/card-attempts.ts";
 import { CardAttemptExecution } from "../../src/kanban/card-queue.ts";
 
 type Owner = Layer.Success<ReturnType<typeof kanbanOwner>>;
@@ -25,7 +25,7 @@ type Owner = Layer.Success<ReturnType<typeof kanbanOwner>>;
 /** Opens an owner over the fixture in its own scope; closing that scope is the owner stopping. */
 const openOwner = (
   fixture: KanbanFixture,
-  agent: (run: CardAgentRun) => Effect.Effect<CardAgentOutcome>,
+  agent: (run: CardAgentRun) => Effect.Effect<CardAgentResult>,
   scope: Scope.Scope,
 ) =>
   Effect.map(
@@ -35,7 +35,7 @@ const openOwner = (
         Effect.provideContext(effect, context),
   );
 
-const finished: CardAgentOutcome = CardAgentOutcome.Finished({ report: "done" });
+const finished: CardAgentResult = CardAgentResult.Finished({ report: "done" });
 
 layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   it.effect(
@@ -77,8 +77,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(yield* Ref.get(peak)).toBe(2);
 
             yield* Deferred.succeed(release, undefined);
-            expect(CardAttemptOutcome.guards.Completed(yield* attemptOutcome(a))).toBe(true);
-            expect(CardAttemptOutcome.guards.Completed(yield* attemptOutcome(b))).toBe(true);
+            expect(CardAttemptResult.guards.Completed(yield* attemptResult(a))).toBe(true);
+            expect(CardAttemptResult.guards.Completed(yield* attemptResult(b))).toBe(true);
           }),
         );
       }),
@@ -104,7 +104,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           }),
         yield* Effect.scope,
       );
-      const outcome = yield* run(
+      const result = yield* run(
         Effect.gen(function* () {
           const board = yield* executingBoard(fixture, [card("b")]);
           yield* assignCard(yield* executingBoard(elsewhere, [card("a")]), "a");
@@ -114,10 +114,10 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           const b = yield* assignCard(board, "b");
           yield* replaceGoal(board.sessionId);
           yield* Deferred.succeed(release, undefined);
-          return yield* attemptOutcome(b);
+          return yield* attemptResult(b);
         }),
       );
-      expect(outcome).toEqual(CardAttemptOutcome.cases.Superseded.make({}));
+      expect(result).toEqual(CardAttemptResult.cases.Superseded.make({}));
       expect(yield* Ref.get(ran)).toEqual(["a"]);
     }),
   );
@@ -147,9 +147,9 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           const board = yield* executingBoard(fixture, [card("a")]);
           const attempts = yield* CardAttempts;
           const first = yield* assignCard(board, "a");
-          yield* attemptOutcome(first);
+          yield* attemptResult(first);
           expect(yield* Queue.take(told)).toEqual({ attemptNo: 1, previousRun: Option.none() });
-          // The card's next attempt is delivered as the orchestrator delivers it, still in progress.
+          // The card's next attempt is delivered as the board loop delivers it, still in progress.
           const deliverNext = Effect.gen(function* () {
             const payload = {
               ...first,
@@ -161,7 +161,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               { sessionId: board.sessionId, runId: null },
             );
             yield* CardAttemptExecution.execute(payload, { discard: true });
-            yield* attemptOutcome(payload);
+            yield* attemptResult(payload);
             return yield* Queue.take(told);
           });
 

@@ -194,7 +194,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
         );
         // A call of a step that was cut stays in its table until the thread's next run.
         yield* sqlRun(
-          "INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at, ended_at, outcome, result) VALUES (?, 'c-3', 'run-1', 'run_shell', ?, 0, 0, 'returned', ?)",
+          "INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at, ended_at, end_status, result) VALUES (?, 'c-3', 'run-1', 'run_shell', ?, 0, 0, 'returned', ?)",
           session,
           yield* stringifyJson({ command: `GITHUB_TOKEN=${githubToken} gh pr list` }),
           `token: ${githubToken}`,

@@ -9,7 +9,8 @@ import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { fakeVector } from "../../src/testing/fake-embedder.ts";
-import { LifecycleOutcome, WorkTraceStore } from "../../src/work-trace/store.ts";
+import { LifecycleResult } from "../../src/work-trace/contracts.ts";
+import { WorkTraceStore } from "../../src/work-trace/store.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlGet, sqlRun } from "../support/sql.ts";
 
@@ -114,7 +115,7 @@ testAgent({ embedder, vectorIndex: nativeVectorIndexLayer })(
           Schema.Struct({ operationId: Schema.String }),
         )(request);
         expect(
-          LifecycleOutcome.$is("completed")(yield* trace.finalizeSessionLifecycle(operationId)),
+          LifecycleResult.guards.completed(yield* trace.finalizeSessionLifecycle(operationId)),
         ).toBe(true);
         yield* Ref.set(beforeSave, Effect.void);
         yield* Deferred.succeed(release, undefined);

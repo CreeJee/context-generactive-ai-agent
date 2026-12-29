@@ -33,10 +33,10 @@ describe("superviseLoopStep", () => {
       expect(yield* Ref.get(runs)).toBe(1);
       yield* TestClock.adjust("301 seconds");
       expect(yield* Ref.get(runs)).toBe(6);
-      const outcome = yield* Fiber.join(fiber);
+      const result = yield* Fiber.join(fiber);
       expect(yield* Ref.get(runs)).toBe(6);
       const exhausted = LoopHealth.cases.Exhausted.make({ error: "KanbanStorageFailed" });
-      expect(outcome).toEqual(LoopStep.Stopped({ health: exhausted }));
+      expect(result).toEqual(LoopStep.Stopped({ health: exhausted }));
       expect(yield* Ref.get(seen)).toEqual([
         ...[1, 2, 3, 4, 5].map((attempt) => LoopHealth.cases.Retrying.make({ attempt, of: 5 })),
         exhausted,
@@ -67,7 +67,7 @@ describe("superviseLoopStep", () => {
     Effect.gen(function* () {
       const { seen, runs, supervise } = yield* supervised;
       const reported = yield* Ref.make<string[]>([]);
-      const outcome = yield* supervise(
+      const result = yield* supervise(
         Effect.andThen(Ref.update(runs, Num.increment), Effect.die("bug")),
       ).pipe(
         Effect.provideService(DefectReporter, {
@@ -76,7 +76,7 @@ describe("superviseLoopStep", () => {
         }),
       );
       const defected = LoopHealth.cases.Defected.make({});
-      expect(outcome).toEqual(LoopStep.Stopped({ health: defected }));
+      expect(result).toEqual(LoopStep.Stopped({ health: defected }));
       expect(yield* Ref.get(runs)).toBe(1);
       expect(yield* Ref.get(seen)).toEqual([defected]);
       expect(yield* Ref.get(reported)).toEqual(["loop step failed"]);

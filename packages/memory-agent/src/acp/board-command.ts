@@ -708,7 +708,7 @@ const refusalTexts = {
   card_has_dependents: msg`다른 카드가 이 카드를 기다리고 있어 옮길 수 없습니다. 그 카드의 \`/board depends\`를 먼저 고쳐 주십시오.`,
   transfer_target_invalid: msg`같은 프로젝트에서 Plan이 있는 다른 대화로만 옮길 수 있습니다.`,
   plan_dependencies_rejected: msg`카드 사이의 순서(의존 관계)가 맞지 않게 됩니다.`,
-  plan_outcomes_rejected: msg`Goal에 없는 기대 결과를 가리키는 카드입니다.`,
+  plan_expected_results_rejected: msg`Goal에 없는 기대 결과를 가리키는 카드입니다.`,
   nothing_to_change: msg`바꿀 내용이 없습니다.`,
   session_not_found: msg`이 대화를 앱에서 찾지 못했습니다.`,
   project_not_found: msg`이 대화의 프로젝트를 앱에서 찾지 못했습니다.`,

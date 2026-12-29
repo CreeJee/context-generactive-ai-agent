@@ -4,9 +4,9 @@ import { RpcClient, type RpcClientError } from "effect/rpc";
 import { Worker } from "node:worker_threads";
 import { JsonValue } from "../json.ts";
 import { runtimeWorker, runtimeWorkerOptions } from "../runtime/resources.ts";
-import { CallReply, CodeRpcs, Outcome, RunEvent } from "./protocol.ts";
+import { CallReply, CodeRpcs, ProgramResult, RunEvent } from "./protocol.ts";
 
-export { Outcome as ProgramOutcome } from "./protocol.ts";
+export { ProgramResult } from "./protocol.ts";
 
 /**
  * TypeScript the model writes, run in QuickJS in a worker thread of its own. The program reaches
@@ -90,17 +90,17 @@ const run = Effect.fn("CodeSandbox.run")(function* (
         ),
     });
 
-  /** A `Call` is answered and leaves nothing on the stream; `Finished` is the outcome. */
+  /** A `Call` is answered and leaves nothing on the stream; `Finished` is the result. */
   const handle = (
     event: RunEvent,
-  ): Effect.Effect<Result.Result<Outcome, void>, RpcClientError.RpcClientError> =>
+  ): Effect.Effect<Result.Result<ProgramResult, void>, RpcClientError.RpcClientError> =>
     RunEvent.match(event, {
       Call: ({ id, name, args }) =>
         replyTo(name, args).pipe(
           Effect.flatMap((reply) => client.Reply({ id, reply })),
           Effect.as(Result.failVoid),
         ),
-      Finished: ({ outcome }) => Effect.succeed(Result.succeed(outcome)),
+      Finished: ({ result }) => Effect.succeed(Result.succeed(result)),
     });
 
   return yield* client
@@ -122,7 +122,9 @@ const run = Effect.fn("CodeSandbox.run")(function* (
         }),
       ),
       Effect.timeoutOption(Duration.sum(timeout, reportGrace)),
-      Effect.map(Option.getOrElse(() => Outcome.cases.TimedOut.make({ logs: [], dropped: 0 }))),
+      Effect.map(
+        Option.getOrElse(() => ProgramResult.cases.TimedOut.make({ logs: [], dropped: 0 })),
+      ),
       Effect.catchTags({
         CodeEngineFailed: () => Effect.fail(CodeSandboxFailed.make({ reason: "engine" })),
         RpcClientError: () => Effect.fail(CodeSandboxFailed.make({ reason: "lost" })),

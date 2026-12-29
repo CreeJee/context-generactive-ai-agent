@@ -4,7 +4,7 @@ import type { BoardAuthor } from "../workflow/card.ts";
 import type { PlanStep, Workflows } from "../workflow/workflow.ts";
 
 /**
- * Board edits the orchestrator composes from single card changes. Each change is checked and
+ * Board edits the board loop composes from single card changes. Each change is checked and
  * saved against the Plan as it is at that moment, so a change made meanwhile is never overwritten.
  */
 export const boardOps = (workflows: Workflows["Service"]) => {

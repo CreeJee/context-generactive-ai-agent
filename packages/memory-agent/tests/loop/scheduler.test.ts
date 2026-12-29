@@ -11,7 +11,7 @@ import {
 
 /**
  * The scheduler's rules: a read starts when it is admitted, a write after a complete finish without
- * waiting for other calls, an incomplete response's writes never run, and outcomes come back in call
+ * waiting for other calls, an incomplete response's writes never run, and results come back in call
  * order. Types cannot check an order.
  */
 
@@ -88,10 +88,10 @@ describe("step scheduler", () => {
       yield* Effect.yieldNow;
       // The running read is not cut; it still gives its result.
       yield* release("r1");
-      const outcomes = yield* Fiber.join(allCallsEnded);
+      const results = yield* Fiber.join(allCallsEnded);
       expect(yield* started).toEqual(["r1"]);
-      expect(outcomes[0]).toEqual(CallResult.Returned({ result: "r1" }));
-      expect(outcomes[1]).toMatchObject({
+      expect(results[0]).toEqual(CallResult.Returned({ result: "r1" }));
+      expect(results[1]).toMatchObject({
         _tag: "Refused",
         failure: { code: "response_incomplete", refused: true },
       });

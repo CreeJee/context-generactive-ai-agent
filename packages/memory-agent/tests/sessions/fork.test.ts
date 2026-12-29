@@ -105,15 +105,15 @@ describe("forkCut", () => {
         role: "user",
         id: "n1",
         content: "끝난 작업",
-        orchestrator: { next: "run", ended: { background: 1, subagent: 0 } },
+        appNote: { next: "run", ended: { background: 1, subagent: 0 } },
       },
       answer("a1b"),
-      // The orchestrator started a run of its own with the results.
+      // The app started a run of its own with the results.
       {
         role: "user",
         id: "o1",
         content: "결과",
-        orchestrator: { next: "results", ended: { background: 1, subagent: 0 } },
+        appNote: { next: "results", ended: { background: 1, subagent: 0 } },
       },
       answer("a2"),
       user("u3"),

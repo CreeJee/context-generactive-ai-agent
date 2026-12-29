@@ -128,7 +128,7 @@ const sessionIn = Effect.fnUntraced(function* (scenario: Scenario) {
     yield* workflows.completeFromExpectedResults(
       session,
       { goalVersion: 1, planVersion: 1, met: [{ expectedResultId: "O1", summary: "verified" }] },
-      BoardAuthor.cases.Orchestrator.make({ runId: "test" }),
+      BoardAuthor.cases.Run.make({ runId: "test" }),
     );
     expect((yield* workflows.get(session)).phase).toBe("completed");
   }
@@ -190,7 +190,7 @@ testAgent({ testProvider: { responder } })("deferred new Goal through chat", (it
           "SELECT status, reason FROM workflow_new_goal_requests WHERE session_id = ?",
           session,
         ),
-      ).toEqual([{ status: "rejected", reason: "run_outcome_uncertain" }]);
+      ).toEqual([{ status: "rejected", reason: "run_end_uncertain" }]);
       expect(yield* sqlGet("SELECT status FROM chat_runs WHERE run_id = ?", runId)).toEqual({
         status: "failed",
       });

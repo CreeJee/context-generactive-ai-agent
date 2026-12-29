@@ -408,8 +408,8 @@ describe("request history", () => {
         // Task notifications that joined the run do not start another one.
         const notice: StoredMessage = {
           role: "user",
-          content: "<orchestrator>\nNotification n-1; completed\n</orchestrator>",
-          orchestrator: { next: "run", ended: { background: 1, subagent: 0 } },
+          content: "<app_message>\nNotification n-1; completed\n</app_message>",
+          appNote: { next: "run", ended: { background: 1, subagent: 0 } },
         };
         const sent = yield* firstSent(
           [...earlier, instruction, ...steps.slice(0, 6), notice, ...steps.slice(6)],
@@ -430,7 +430,7 @@ describe("request history", () => {
 
   // A run whose model call failed leaves its notification in the conversation unanswered. Until the
   // model answers, the request is the only place it reads the notification.
-  it.effect("never leaves out the orchestrator's messages the model has not answered", () =>
+  it.effect("never leaves out the app's messages the model has not answered", () =>
     Effect.gen(function* () {
       const long = "배포 절차를 설명해요. ".repeat(100);
       const earlier: StoredMessage[] = Array.from({ length: 6 }, (_, index) => [
@@ -439,8 +439,8 @@ describe("request history", () => {
       ]).flat();
       const notice = (text: string): StoredMessage => ({
         role: "user",
-        content: `<orchestrator>\n${text}\n</orchestrator>`,
-        orchestrator: { next: "run", ended: { background: 1, subagent: 0 } },
+        content: `<app_message>\n${text}\n</app_message>`,
+        appNote: { next: "run", ended: { background: 1, subagent: 0 } },
       });
       const answered = notice("Background shell task b-1 completed");
       const unanswered = notice("Background shell task b-2 completed");
@@ -712,7 +712,7 @@ describe("lightweight tool results", () => {
       },
       essential: '"attemptId":"attempt"',
     },
-  ])("$name keeps navigation and outcome while omitting bulk", ({ name, result, essential }) => {
+  ])("$name keeps navigation and result while omitting bulk", ({ name, result, essential }) => {
     const original = JSON.stringify(result);
     const messages = exchange(name, "{}", original);
     const sent = previewedResults(recorded)(messages);
@@ -739,7 +739,7 @@ describe("lightweight tool results", () => {
       result: { status: "timed_out", logs },
       essential: ['"status":"timed_out"', "LAST"],
     },
-  ])("$name program $result.status keeps its outcome and shortens logs and value", (program) => {
+  ])("$name program $result.status keeps its result and shortens logs and value", (program) => {
     const original = JSON.stringify(program.result);
     const messages = exchange(program.name, "{}", original);
     const sent = previewedResults(recorded)(messages);

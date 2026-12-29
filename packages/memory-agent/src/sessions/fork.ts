@@ -106,7 +106,7 @@ const make = Effect.gen(function* () {
   /**
    * The last node seq of the source that a fork of its first `cut` messages carries: the node
    * before the first user statement after the cut that memory recorded, or everything recorded so
-   * far. A run the orchestrator started between the cut and that statement is carried too; its nodes answer
+   * far. A run the app started between the cut and that statement is carried too; its nodes answer
    * no message of the fork.
    */
   const carriedThrough = (sourceId: string, messages: ReadonlyArray<StoredMessage>, cut: number) =>

@@ -12,7 +12,7 @@ import { canonicalPathEffect } from "../files/paths.ts";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import {
   CardAgent,
-  CardAgentOutcome,
+  CardAgentResult,
   CardVerdict,
   CardVerifier,
   GoalConflictResolver,
@@ -59,7 +59,7 @@ import {
   type UpdatePlan,
 } from "../workflow/workflow.ts";
 import { KanbanBoardActions } from "../kanban/board-actions.ts";
-import { KanbanOrchestrator } from "../kanban/orchestrator.ts";
+import { BoardLoop } from "../kanban/board-loop.ts";
 import { boardOps } from "../kanban/board-ops.ts";
 
 /**
@@ -132,7 +132,7 @@ export const kanbanFixture = Effect.gen(function* () {
 });
 export type KanbanFixture = Effect.Success<typeof kanbanFixture>;
 
-export const scriptedAgent = (run: (run: CardAgentRun) => Effect.Effect<CardAgentOutcome>) =>
+export const scriptedAgent = (run: (run: CardAgentRun) => Effect.Effect<CardAgentResult>) =>
   Layer.succeed(CardAgent, CardAgent.of({ run }));
 
 /** The owner services the card queue needs, below its workers. */
@@ -189,7 +189,7 @@ const unavailableConflictResolver = Layer.succeed(
   GoalConflictResolver.of({
     resolve: () =>
       Effect.succeed(
-        CardAgentOutcome.Failed({
+        CardAgentResult.Failed({
           failure: CardFailure.cases.Agent.make({ code: "model_selection_required" }),
         }),
       ),
@@ -203,7 +203,7 @@ const approvingCardReviewer = Layer.succeed(
 );
 
 /**
- * An owner with the orchestrator loop, the project scheduler, the merge queue and the board
+ * An owner with the board loop, the project scheduler, the merge queue and the board
  * actions; looks happen every 50ms.
  */
 export const kanbanBoardOwner = (owner: {
@@ -217,9 +217,7 @@ export const kanbanBoardOwner = (owner: {
   readonly cores?: number;
 }) =>
   KanbanBoardActions.layer.pipe(
-    Layer.provideMerge(
-      KanbanOrchestrator.layer({ pollInterval: "50 millis", backoff: "50 millis" }),
-    ),
+    Layer.provideMerge(BoardLoop.layer({ pollInterval: "50 millis", backoff: "50 millis" })),
     Layer.provideMerge(owner.cardReviewer ?? approvingCardReviewer),
     Layer.provideMerge(GoalMerges.layer),
     Layer.provideMerge(BoardHealth.layer),
@@ -243,14 +241,14 @@ export const openKanbanOwner = Effect.fnUntraced(function* (
   fixture: KanbanFixture,
   scope: Scope.Scope,
   options: {
-    readonly agent: (run: CardAgentRun) => Effect.Effect<CardAgentOutcome>;
+    readonly agent: (run: CardAgentRun) => Effect.Effect<CardAgentResult>;
     readonly verify?: (input: CardVerification) => Effect.Effect<CardVerdict>;
     readonly verifyGoal?: (input: GoalVerification) => Effect.Effect<CardVerdict>;
     readonly verifyExpectedResult?: (
       input: ExpectedResultVerification,
     ) => Effect.Effect<CardVerdict>;
     /** Resolves a conflict with the user's branch; without it every conflict goes to a person. */
-    readonly resolveConflict?: (input: GoalConflictResolution) => Effect.Effect<CardAgentOutcome>;
+    readonly resolveConflict?: (input: GoalConflictResolution) => Effect.Effect<CardAgentResult>;
     /** The auto mode review of cards the planner added; approves them unless told otherwise. */
     readonly reviewCards?: CardApprovalReviewer["Service"]["review"];
     readonly cores?: number;
@@ -325,17 +323,17 @@ export const waitForCards = Effect.fn("waitForCards")(function* (
   );
 });
 
-/** Waits until the attempt's outcome is stored, checking as the test's own fiber. */
-export const attemptOutcome = Effect.fn("attemptOutcome")(function* (key: CardAttemptKey) {
+/** Waits until the attempt's result is stored, checking as the test's own fiber. */
+export const attemptResult = Effect.fn("attemptResult")(function* (key: CardAttemptKey) {
   const attempts = yield* CardAttempts;
-  const outcome = yield* attempts
+  const result = yield* attempts
     .attempt(key)
     .pipe(
-      Effect.map(Option.flatMapNullishOr((attempt) => attempt.outcome)),
+      Effect.map(Option.flatMapNullishOr((attempt) => attempt.result)),
       Effect.repeat({ until: Option.isSome, schedule: Schedule.spaced("10 millis") }),
       Effect.timeout("15 seconds"),
     );
-  return Option.getOrThrow(outcome);
+  return Option.getOrThrow(result);
 });
 
 /** One owner process: base services, the card queue workers and the attempt workflow. */
@@ -422,7 +420,7 @@ export const executingSession = Effect.fn("executingSession")(function* (
 
 /**
  * A session executing a Plan of the given cards, registered as a kanban board in worktrees
- * without an orchestrator loop. Returns the session and its Goal instance.
+ * without a board loop. Returns the session and its Goal instance.
  */
 export const executingBoard = Effect.fn("executingBoard")(function* (
   fixture: KanbanFixture,
@@ -439,7 +437,7 @@ export const executingBoard = Effect.fn("executingBoard")(function* (
   return { sessionId, projectId, goalInstanceId };
 });
 
-/** Moves a card to in_progress and offers its next attempt, as the orchestrator does. */
+/** Moves a card to in_progress and offers its next attempt, as the board loop does. */
 export const assignCard = Effect.fn("assignCard")(function* (
   board: { readonly sessionId: string; readonly goalInstanceId: string },
   cardId: string,
@@ -450,7 +448,7 @@ export const assignCard = Effect.fn("assignCard")(function* (
   const state = yield* workflows.transitionCard(
     board.sessionId,
     { cardId, from: "ready", to: "in_progress" },
-    BoardAuthor.cases.Orchestrator.make({ runId: "test" }),
+    BoardAuthor.cases.Run.make({ runId: "test" }),
   );
   const attemptNo = yield* attempts.nextAttemptNo(board.goalInstanceId, cardId);
   const payload = {

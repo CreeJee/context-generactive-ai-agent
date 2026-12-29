@@ -3,7 +3,7 @@ import { DateTime, Effect, HashSet, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import { Database } from "../src/db/database.ts";
-import { OrchestratorNotifications } from "../src/sessions/orchestrator-notifications.ts";
+import { AppNotifications } from "../src/sessions/app-notifications.ts";
 import { AttemptFailureReason } from "../src/work-trace/contracts.ts";
 import { heartbeatIntervalMs, heartbeatLostMs, WorkTraceStore } from "../src/work-trace/store.ts";
 import { sqlRun } from "./support/sql.ts";
@@ -13,7 +13,7 @@ const testLayer = () => {
   return Layer.mergeAll(
     database,
     WorkTraceStore.layer.pipe(Layer.provide(database)),
-    OrchestratorNotifications.layer.pipe(Layer.provide(database)),
+    AppNotifications.layer.pipe(Layer.provide(database)),
   );
 };
 
@@ -69,10 +69,9 @@ describe("Work Trace heartbeats", () => {
           }),
         ]);
         expect(
-          (yield* (yield* OrchestratorNotifications).untoldTaskNotifications(
-            "s1",
-            HashSet.empty(),
-          )).flatMap(({ payload }) => (payload._tag === "TaskStatus" ? [payload.kind] : [])),
+          (yield* (yield* AppNotifications).untoldTaskNotifications("s1", HashSet.empty())).flatMap(
+            ({ payload }) => (payload._tag === "TaskStatus" ? [payload.kind] : []),
+          ),
         ).toContain("failed");
       }),
     ),

@@ -24,7 +24,7 @@ const RunStarted = event("RUN_STARTED", {
 });
 
 /** Why a run that did not fail ended. An absent outcome is a success. */
-export const RunOutcome = Schema.Union([
+export const RunResult = Schema.Union([
   Schema.Struct({ type: Schema.Literal("success") }),
   /** The run waits for the user; the next run answers these with `resume`. */
   Schema.Struct({
@@ -33,12 +33,12 @@ export const RunOutcome = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("cancelled") }),
 ]).pipe(Schema.toTaggedUnion("type"));
-export type RunOutcome = typeof RunOutcome.Type;
+export type RunResult = typeof RunResult.Type;
 
 const RunFinished = event("RUN_FINISHED", {
   threadId: Schema.String,
   runId: Schema.String,
-  outcome: Schema.optionalKey(RunOutcome),
+  outcome: Schema.optionalKey(RunResult),
   usage: Schema.optionalKey(Schema.Array(StoredUsage)),
 });
 

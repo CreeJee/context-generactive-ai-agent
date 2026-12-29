@@ -5,7 +5,7 @@ import { type ExpectedResult, ExpectedResultId, type PlanStep } from "./contract
 export const UnknownStepExpectedResult = Schema.Struct({
   stepId: Schema.String,
   expectedResultId: ExpectedResultId,
-}).pipe(Schema.encodeKeys({ expectedResultId: "outcomeId" }));
+});
 export type UnknownStepExpectedResult = typeof UnknownStepExpectedResult.Type;
 
 /** A Plan change refused because its steps name expected results the current Goal does not have. */

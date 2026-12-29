@@ -114,7 +114,7 @@ describe("stored JSON from 0.2.0", () => {
               }),
             },
           ]);
-          expect(yield* sqlAll("SELECT kind_json FROM human_decision_facts")).toEqual([
+          expect(yield* sqlAll("SELECT kind_json FROM developer_decision_facts")).toEqual([
             { kind_json: json({ type: "RetryExhausted", attempts: 3 }) },
           ]);
           expect(
@@ -123,13 +123,11 @@ describe("stored JSON from 0.2.0", () => {
             {
               author_json: json({ type: "User" }),
               plan_json: json({
-                steps: [
-                  { id: "S1", hold: { by: { type: "Orchestrator", runId: "r" }, at: "old" } },
-                ],
+                steps: [{ id: "S1", hold: { by: { type: "Run", runId: "r" }, at: "old" } }],
               }),
             },
           ]);
-          expect(yield* sqlAll("SELECT payload FROM orchestrator_notifications")).toEqual([
+          expect(yield* sqlAll("SELECT payload FROM app_notifications")).toEqual([
             {
               payload: json({
                 type: "TaskStatus",

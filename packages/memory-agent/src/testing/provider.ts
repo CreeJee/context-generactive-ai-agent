@@ -62,9 +62,9 @@ const messageText = (message: StoredMessage) =>
     : (message.content ?? [])
         .flatMap((part) => (part.type === "text" ? [part.content] : []))
         .join("");
-/** Task notifications the orchestrator added to a run; the scripted model reads past them. */
+/** Task notifications the app added to a run; the scripted model reads past them. */
 export const joinedNotice = (message: StoredMessage) =>
-  message.role === "user" && message.orchestrator?.next === "run";
+  message.role === "user" && message.appNote?.next === "run";
 const lastUserText = (messages: ReadonlyArray<StoredMessage>) =>
   messageText(
     messages.findLast((message) => message.role === "user" && !joinedNotice(message)) ?? {
@@ -84,7 +84,7 @@ const call = (id: string, name: string, args: Json): ScriptedResponse => ({
   toolCalls: [{ id, name, arguments: JSON.stringify(args) }],
 });
 
-/** Provider-neutral behavior shared by orchestration tests formerly backed by a child process. */
+/** The scripted answers, of no provider in particular, of the tests that name no responder of their own. */
 export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedResponse => {
   const instructions = invocation.system.join("\n");
   const user = lastUserText(invocation.history);
@@ -188,7 +188,7 @@ export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedRe
       : toolText(reports);
     return { text: followUp ? `Background work completed. ${parts}` : parts };
   }
-  // In a run: "Notification <id>; task <task>; completed: …". In a follow-up, the orchestrator's
+  // In a run: "Notification <id>; task <task>; completed: …". In a follow-up, the app's
   // message: "Notification <id>; Task <task> (completed): …".
   const notified = [
     ...`${instructions}\n${user}`.matchAll(

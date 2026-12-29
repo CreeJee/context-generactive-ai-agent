@@ -74,8 +74,8 @@ const tagOf = (standing: Standing) =>
 // Mutable collections keep the order standings are reached in, which the tests and the document follow.
 const reached = {
   standings: MutableHashMap.empty<string, Standing>(),
-  /** Outcome texts by state and event. */
-  outcomes: MutableHashMap.empty<string, MutableHashSet.MutableHashSet<string>>(),
+  /** Where each event leads, as the document's text, by state and event. */
+  transitions: MutableHashMap.empty<string, MutableHashSet.MutableHashSet<string>>(),
   /** Where each standing is moved from, without stopping or a new Goal. */
   sources: MutableHashMap.empty<string, MutableHashSet.MutableHashSet<string>>(),
 };
@@ -101,15 +101,15 @@ const explore = (frontier: ReadonlyArray<Standing>): void => {
       onFailure: () => [],
       onSuccess: (state) =>
         events.flatMap((event) => {
-          const outcome = transition(state, event);
+          const moved = transition(state, event);
           const at = `${tag}|${event._tag}`;
-          if (outcome._tag === "Refused") {
-            add(reached.outcomes, at, `거절: \`${outcome.reason}\``);
+          if (moved._tag === "Refused") {
+            add(reached.transitions, at, `거절: \`${moved.reason}\``);
             return [];
           }
-          const to = outcome.standing;
+          const to = moved.standing;
           const toKey = keyOf(to);
-          add(reached.outcomes, at, toKey === fromKey ? "그대로" : tagOf(to));
+          add(reached.transitions, at, toKey === fromKey ? "그대로" : tagOf(to));
           if (event._tag !== "GoalStopped" && event._tag !== "NewGoalStarted")
             add(reached.sources, toKey, fromKey);
           if (MutableHashMap.has(reached.standings, toKey)) return [];
@@ -213,7 +213,7 @@ const transitionsDocument = () => {
     ...eventTags.flatMap((event) => {
       const results = Array.from(
         Option.getOrElse(
-          MutableHashMap.get(reached.outcomes, `${tag}|${event}`),
+          MutableHashMap.get(reached.transitions, `${tag}|${event}`),
           MutableHashSet.empty<string>,
         ),
       ).toSorted();

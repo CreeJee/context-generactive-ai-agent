@@ -15,7 +15,7 @@ import type { DomainQuestionInput } from "../../src/questions/contracts.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { Workflows, type PlanStep } from "../../src/workflow/workflow.ts";
 import { KanbanBoardActions } from "../../src/kanban/board-actions.ts";
-import { CardAgentOutcome, type CardAgentRun } from "../../src/kanban/card-agent.ts";
+import { CardAgentResult, type CardAgentRun } from "../../src/kanban/card-agent.ts";
 import { CardAttempts } from "../../src/kanban/card-attempts.ts";
 import { CardHoldReason } from "../../src/kanban/failures.ts";
 import { GoalMergeState, GoalSchedules } from "../../src/kanban/goal-schedules.ts";
@@ -25,11 +25,11 @@ import {
   goalDecisionCardId,
   DeveloperDecisions,
 } from "../../src/kanban/developer-decision.ts";
-import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
+import { BoardLoop } from "../../src/kanban/board-loop.ts";
 
-const finished = CardAgentOutcome.Finished({ report: "done" });
+const finished = CardAgentResult.Finished({ report: "done" });
 const gitTimeout = { timeout: 30_000 };
-const planner = BoardAuthor.cases.Orchestrator.make({ runId: "planner-run" });
+const planner = BoardAuthor.cases.Run.make({ runId: "planner-run" });
 
 const question = (
   questionId: string,
@@ -158,7 +158,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               board.goalInstanceId,
               question("q", ["z", "a", "r"]),
             );
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* Deferred.await(holding);
             yield* waitForCards(
               board.sessionId,
@@ -222,7 +222,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             );
             expect(closed?.state).toMatchObject({
               _tag: "Closed",
-              reason: "orchestrator_cancelled",
+              reason: "planner_cancelled",
             });
             const schedule = yield* schedules.get(board.goalInstanceId);
             expect(
@@ -276,7 +276,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const schedules = yield* GoalSchedules;
             yield* store.putQuestion(board.projectId, board.goalInstanceId, question("q1"));
             yield* store.putQuestion(board.projectId, board.goalInstanceId, question("q2"));
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* Deferred.await(holding);
 
             const merged = [
@@ -336,7 +336,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const attempts = yield* CardAttempts;
             yield* store.putQuestion(board.projectId, board.goalInstanceId, question("q1", ["a"]));
             yield* store.putQuestion(board.projectId, board.goalInstanceId, question("q2", ["a"]));
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* Deferred.await(holding);
             yield* Effect.forEach(
               ["q1", "q2"],

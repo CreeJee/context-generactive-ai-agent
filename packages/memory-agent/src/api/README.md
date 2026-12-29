@@ -2,7 +2,7 @@
 
 채팅의 HTTP 계약(`ChatApi`)과 구현, 채팅 밖의 HTTP 계약(`AppApi`)을 둔다. `AppApi`의 핸들러는 `apps/agent/app/.server/api/`에 있다.
 
-- 이 계약은 릴리스된 엔진과 Context Agent 앱이 서로 다른 버전으로 만나는 자리다. 앱은 이 패키지를 import하지 않고 HTTP로만 부른다. 릴리스된 필드와 거절 code의 이름을 바꾸거나 없애지 않는다.
+- Context Agent 앱은 이 패키지를 import하지 않고 HTTP로만 부른다. 그래서 필드나 거절 code의 이름을 바꿔도 앱의 타입 검사는 알지 못한다. 이름을 바꾸면 앱의 읽는 쪽과 앱이 내려받는 엔진 버전을 같은 릴리스에서 함께 고친다([결정 기록](../../../../docs/decisions.md)).
 - 계약 파일(`chat-api.ts`, `app-api.ts`, `app-api/`, `refusal.ts`, `no-store.ts`)은 서버 코드를 import하지 않는다. 문제 제보 페이지의 브라우저 번들이 이 파일들을 가져간다.
 - 거절 code 하나는 HTTP 상태 하나를 가진다. 예외인 `auth_failed`와 `provider_unavailable`은 함께 싣는 필드로 상태를 가른다.
 - 어느 거절에도 맞지 않는 실패는 `logDefect`로 남기고 500으로 답한다. 조용히 다른 code로 바꾸지 않는다.

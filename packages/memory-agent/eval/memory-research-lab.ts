@@ -236,17 +236,17 @@ const stageLines = (result: StageResult): readonly string[] => {
 };
 
 const only = process.argv.slice(2).find((argument) => argument !== "--");
-const outcomes = await nodePlatform.runPromise(
+const results = await nodePlatform.runPromise(
   Effect.forEach(
     stages.filter((stage) => only === undefined || stage.name === only),
     (stage) =>
       // A failed stage is one failed stage, not a dead run.
       Effect.result(evaluateStage(stage)).pipe(
-        Effect.tap((outcome) =>
+        Effect.tap((result) =>
           Console.log(
             [
               `\n== stage ${stage.name} — ${stage.detail} ==`,
-              ...Result.match(outcome, {
+              ...Result.match(result, {
                 onFailure: (reason) => [`  failed: ${String(reason)}`],
                 onSuccess: stageLines,
               }),
@@ -257,7 +257,7 @@ const outcomes = await nodePlatform.runPromise(
     { concurrency: 1 },
   ),
 );
-const finished = Arr.getSuccesses(outcomes);
+const finished = Arr.getSuccesses(results);
 
 // Verdict: which stage explains what the numbers show. Every line names the comparison behind it.
 /** The share of a set's queries a stage answered within its first three matches, if it finished. */

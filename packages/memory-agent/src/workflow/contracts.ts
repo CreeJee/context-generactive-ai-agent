@@ -6,9 +6,8 @@ import {
   CardStatus,
   cardContractFields,
   cardHoldFields,
-  releasedCardKeys,
 } from "./card.ts";
-import { jsonTagged, JsonTaggedUnion, releasedTag } from "../json-tagged-union.ts";
+import { jsonTagged, JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * Workflow state, Plans and boards as the page reads and changes them. This module imports no
@@ -115,22 +114,19 @@ export const ExpectedResult = Schema.Struct({ id: ExpectedResultId, text: Schema
 export type ExpectedResult = typeof ExpectedResult.Type;
 
 /** Where an expected result of the current Goal stands. */
-export const ExpectedResultStatus = Schema.Union([
+export const ExpectedResultStatus = JsonTaggedUnion({
   /** No card serves the expected result. */
-  Schema.TaggedStruct("Unplanned", {}).pipe(jsonTagged),
+  Unplanned: {},
   /** Cards serving the expected result are not done yet. */
-  Schema.TaggedStruct("InProgress", { pending: Schema.Array(Schema.String) }).pipe(jsonTagged),
+  InProgress: { pending: Schema.Array(Schema.String) },
   /**
    * Every card serving the expected result is done and no verdict holds for it. `stale` when an
    * earlier verdict judged another text of the expected result or other card work.
    */
-  Schema.Struct({
-    _tag: releasedTag({ tag: "AwaitingVerification", released: "AwaitingCheck" }),
-    stale: Schema.Boolean,
-  }).pipe(Schema.encodeKeys({ _tag: "type" })),
-  Schema.TaggedStruct("Met", { summary: Schema.String }).pipe(jsonTagged),
-  Schema.TaggedStruct("NotMet", { summary: Schema.String }).pipe(jsonTagged),
-]).pipe(Schema.toTaggedUnion("_tag"));
+  AwaitingVerification: { stale: Schema.Boolean },
+  Met: { summary: Schema.String },
+  NotMet: { summary: Schema.String },
+});
 export type ExpectedResultStatus = typeof ExpectedResultStatus.Type;
 
 /** An expected result of the board's Goal and where it stands. */
@@ -183,13 +179,10 @@ const goalFields = {
   updatedAt: Schema.String,
 } as const;
 
-/** The name of a Goal's expected results that is stored and sent as releases know it. */
-const releasedGoalKeys = { expectedResults: "outcomes" } as const;
-
 export const GoalArtifact = Schema.Struct({
   ...goalFields,
   status: Schema.Literals(["draft", "active", "paused", "completed", "failed"]),
-}).pipe(Schema.encodeKeys(releasedGoalKeys));
+});
 export type GoalArtifact = typeof GoalArtifact.Type;
 
 /** A step's work: what a replan must leave alone for the step to keep its progress. */
@@ -215,7 +208,7 @@ const recordedEvidence = Schema.Array(Schema.String).pipe(
   Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
 );
 
-/** A step as a Plan keeps it, by the names the code uses; `PlanStep` stores and sends it. */
+/** A step as a Plan keeps it. */
 export const keptStepFields = {
   ...planStepFields,
   // Steps saved before steps named their expected results serve none.
@@ -230,7 +223,7 @@ export const keptStepFields = {
   splitDepth: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 }))),
 } as const;
 
-export const PlanStep = Schema.Struct(keptStepFields).pipe(Schema.encodeKeys(releasedCardKeys));
+export const PlanStep = Schema.Struct(keptStepFields);
 export type PlanStep = typeof PlanStep.Type;
 
 const planFields = {
@@ -343,23 +336,19 @@ export const CardPatch = Schema.Struct({
 }).annotate({ identifier: "CardPatch" });
 export type CardPatch = typeof CardPatch.Type;
 
-/** A draft and a patch as they are stored and sent; the model writes the names above. */
-const SentCardDraft = CardDraft.pipe(Schema.encodeKeys(releasedCardKeys));
-const SentCardPatch = CardPatch.pipe(Schema.encodeKeys(releasedCardKeys));
-
 const Index = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)));
 
 /** A user's board change. `planVersion` is the Plan the user saw; a newer one refuses it. */
 export const BoardEdit = JsonTaggedUnion({
   AddCard: {
     planVersion: Schema.Int,
-    card: SentCardDraft,
+    card: CardDraft,
     index: Schema.optionalKey(Index),
   },
   EditCard: {
     planVersion: Schema.Int,
     cardId: Schema.String,
-    patch: SentCardPatch,
+    patch: CardPatch,
   },
   MoveCard: { planVersion: Schema.Int, cardId: Schema.String, index: Index },
   CancelCard: { planVersion: Schema.Int, cardId: Schema.String },
@@ -416,9 +405,9 @@ export const EditPlan = Schema.Struct({
 });
 export type EditPlan = typeof EditPlan.Type;
 
-/** What a user asked of an executing card; the orchestrator resolves it. */
+/** What a user asked of an executing card; the planner resolves it. */
 export const UserChange = JsonTaggedUnion({
-  Edit: { patch: SentCardPatch },
+  Edit: { patch: CardPatch },
   Cancel: {},
 });
 export type UserChange = typeof UserChange.Type;
@@ -454,8 +443,8 @@ export const BoardIntent = JsonTaggedUnion({
   Release: { cardId: Schema.String },
   /** A card the planner added, waiting for approval, may run; refusing it is `Cancel`. */
   Approve: { cardId: Schema.String },
-  /** A change to an executing card, which the orchestrator resolves. */
-  ChangeRequest: { cardId: Schema.String, patch: SentCardPatch },
+  /** A change to an executing card, which the planner resolves. */
+  ChangeRequest: { cardId: Schema.String, patch: CardPatch },
   Cancel: { cardId: Schema.String },
   /**
    * The card leaves this Plan for another conversation's Plan of the same project, placed before
@@ -493,7 +482,7 @@ export const BoardView = Schema.Struct({
   expectedResults: Schema.Array(BoardExpectedResult),
   history: Schema.Array(BoardRevision),
   pendingChanges: Schema.Array(UserChangeRequest),
-}).pipe(Schema.encodeKeys(releasedGoalKeys));
+});
 export type BoardView = typeof BoardView.Type;
 
 /** A board change saved: the workflow state after it. */
@@ -501,7 +490,7 @@ export const BoardEditApplied = Schema.TaggedStruct("Applied", { state: Workflow
   jsonTagged,
 );
 
-/** A change to an executing card, stored as a request the orchestrator resolves. */
+/** A change to an executing card, stored as a request the planner resolves. */
 export const BoardEditRequested = Schema.TaggedStruct("Requested", {
   request: UserChangeRequest,
 }).pipe(jsonTagged);

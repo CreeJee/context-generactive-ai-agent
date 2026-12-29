@@ -314,7 +314,7 @@ const make = Effect.gen(function* () {
       return (yield* nodes.append({ projectId, sessionId: null, kind: "topic", text: label })).id;
     });
 
-  type BatchOutcome = {
+  type BatchResult = {
     readonly interpreted: number;
     readonly failed: number;
     readonly topicsAdded: number;
@@ -561,7 +561,7 @@ const make = Effect.gen(function* () {
               topicsAdded: 0,
               correctionsAdded: 0,
               modelFailed: reason === "model_call_failed",
-            } satisfies BatchOutcome;
+            } satisfies BatchResult;
           }),
         ),
       );
@@ -585,7 +585,7 @@ const make = Effect.gen(function* () {
         Stream.take(batchesPerRun),
         Stream.takeWhile(EffectArray.isReadonlyArrayNonEmpty),
         Stream.mapEffect((batch) =>
-          Effect.map(runBatchGuarded(batch, selection), (outcome) => outcome.interpreted),
+          Effect.map(runBatchGuarded(batch, selection), (result) => result.interpreted),
         ),
         Stream.runFold(
           () => ({ batches: 0, statements: 0 }),
@@ -656,10 +656,10 @@ const make = Effect.gen(function* () {
           modelFailed: false,
         };
       }
-      const outcome = yield* runBatchGuarded(batch, selection);
+      const result = yield* runBatchGuarded(batch, selection);
       const hasMore = Option.isSome(yield* hasPendingForProject(projectId));
       yield* events.publishGlobal("interpretation");
-      return { hasMore, ...outcome };
+      return { hasMore, ...result };
     }, oneRunAtATime.withPermits(1)),
 
     /**

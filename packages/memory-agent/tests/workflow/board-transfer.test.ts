@@ -37,7 +37,7 @@ const plan = (ids: ReadonlyArray<ReturnType<typeof step>>) => ({
   status: "ready" as const,
 });
 
-const orchestrator = BoardAuthor.cases.Orchestrator.make({ runId: "run-1" });
+const plannerRun = BoardAuthor.cases.Run.make({ runId: "run-1" });
 const user = BoardAuthor.cases.User.make({});
 
 testAgent()("card transfer between boards", (it) => {
@@ -48,9 +48,9 @@ testAgent()("card transfer between boards", (it) => {
       const from = yield* freshSession;
       const to = yield* freshSession;
       yield* workflows.updateGoal(from, goal);
-      yield* workflows.updatePlan(from, plan([step("a"), step("b", ["a"], "high")]), orchestrator);
+      yield* workflows.updatePlan(from, plan([step("a"), step("b", ["a"], "high")]), plannerRun);
       yield* workflows.updateGoal(to, goal);
-      yield* workflows.updatePlan(to, plan([step("x"), step("y")]), orchestrator);
+      yield* workflows.updatePlan(to, plan([step("x"), step("y")]), plannerRun);
 
       const refused = (intent: BoardIntent) =>
         actions.applyIntent(from, intent, user).pipe(

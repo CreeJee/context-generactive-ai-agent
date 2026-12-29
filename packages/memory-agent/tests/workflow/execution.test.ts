@@ -639,7 +639,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         const BoardCall = Schema.Struct({ delivered_run_id: Schema.NullOr(Schema.String) });
         const deliveredBy = Effect.flatMap(
           sqlAll(
-            `SELECT delivered_run_id FROM orchestrator_notifications
+            `SELECT delivered_run_id FROM app_notifications
            WHERE session_id = ? AND sender = 'board' ORDER BY rowid DESC LIMIT 1`,
             session.id,
           ),

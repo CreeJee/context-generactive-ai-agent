@@ -1,14 +1,18 @@
 import { Effect, MutableHashMap, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { legacyMoves, moveTagsInText } from "../db/type-key-migration.ts";
+import { planWithCurrentNames } from "../db/vocabulary-names-migration.ts";
 import { boardChange, revisionCards } from "./workflow.ts";
 
 const SessionRow = Schema.Struct({ session_id: Schema.String });
 const RevisionRow = Schema.Struct({ id: Schema.Int, plan_json: Schema.NullOr(Schema.String) });
 
-/** Revisions this step reads name a card's author under `_tag`, as releases up to 0.2.0 wrote. */
+/**
+ * Revisions this step reads name a card's author under `_tag`, as releases up to 0.2.0 wrote, and
+ * have names that a later step changes.
+ */
 const legacyPlan = (json: string | null) =>
-  json === null ? null : moveTagsInText(legacyMoves.boardAuthor)(json);
+  json === null ? null : planWithCurrentNames(moveTagsInText(legacyMoves.boardAuthor)(json));
 
 /** A session's revisions so far: the cards of the latest one it could read, and those it could not. */
 interface Walk {

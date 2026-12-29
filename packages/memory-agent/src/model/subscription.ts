@@ -85,7 +85,7 @@ export const SubscriptionStreamFailedReason = Schema.TaggedUnion({
     requestId: ProviderStatusRejected.fields.requestId,
   },
   ResponseInterrupted: { codes: ResponseInterrupted.fields.codes },
-  RequestOutcomeUnknown: {},
+  RequestResultUnknown: {},
   /** The login could not be read or refreshed, so no request was sent with it. */
   LoginUnusable: { code: SubscriptionOAuthFailure },
   InvalidReasoning: {},
@@ -129,7 +129,7 @@ export class SubscriptionStreamFailed extends Schema.TaggedError<
           }`,
         LoginUnusable: ({ code }) => `${provider} login could not be used: ${code}`,
         RequestNotSent: ({ stage }) => `${provider} API could not be reached: ${stage}`,
-        RequestOutcomeUnknown: () => `${provider} API connection closed before an answer came`,
+        RequestResultUnknown: () => `${provider} API connection closed before an answer came`,
         ResponseInterrupted: ({ codes }) =>
           `${provider} API connection closed before the answer finished${
             codes.length > 0 ? `: ${codes.join(" <- ")}` : ""
@@ -332,7 +332,7 @@ const streamFailure = (
   Match.value(cause).pipe(
     Match.tag("ProviderFeatureRejectedError", (failure): SubscriptionFailure => failure),
     // A login that is gone, rejected on refresh or unreadable is the user's to fix, not the
-    // connection's: only a refresh the network cut stays a request whose outcome is unknown.
+    // connection's: only a refresh the network cut stays a request whose result is unknown.
     Match.when(
       { _tag: "SubscriptionOAuthError", code: (code) => code !== "transport_unavailable" },
       ({ code }) =>
@@ -360,7 +360,7 @@ const streamFailure = (
     Match.tag("SubscriptionOAuthError", () =>
       SubscriptionStreamFailed.make({
         provider,
-        reason: SubscriptionStreamFailedReason.cases.RequestOutcomeUnknown.make({}),
+        reason: SubscriptionStreamFailedReason.cases.RequestResultUnknown.make({}),
       }),
     ),
     Match.exhaustive,
@@ -1423,7 +1423,7 @@ const subscriptionFailureCode = (failure: SubscriptionFailure): RunFailureCode |
         Match.tag("ProviderRefused", () => "provider_refused" as const),
         Match.tag(
           "ResponseInterrupted",
-          "RequestOutcomeUnknown",
+          "RequestResultUnknown",
           () => "provider_interrupted" as const,
         ),
         Match.tag("ProviderRejected", ({ error }) =>

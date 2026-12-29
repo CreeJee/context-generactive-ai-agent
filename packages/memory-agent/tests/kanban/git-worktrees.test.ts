@@ -121,7 +121,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "makes Goal and card branches without touching the user's checkout, and keeps or removes worktrees by outcome",
+    "makes Goal and card branches without touching the user's checkout, and keeps or removes worktrees by result",
     () =>
       run(({ fs, path, home, project }) =>
         Effect.gen(function* () {

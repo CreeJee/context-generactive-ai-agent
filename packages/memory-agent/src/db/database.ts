@@ -14,8 +14,10 @@ import {
   migrations,
   tanStackRowsMigration,
   typeKeysMigration,
+  vocabularyNamesMigration,
 } from "./migrations.ts";
 import { migrateTypeKeys } from "./type-key-migration.ts";
+import { migrateVocabularyNames } from "./vocabulary-names-migration.ts";
 import { migrationClient } from "./migration-client.ts";
 import { memoryNoteKindsMigration, rebuildMemoryKinds } from "./memory-kinds-migration.ts";
 import { sqlClientOver } from "./sql-client.ts";
@@ -197,6 +199,12 @@ const migrateInTransaction = Effect.fnUntraced(function* (sqlite: DatabaseSync) 
                 migrateTypeKeys().pipe(
                   Effect.orDie,
                   Effect.when(Effect.succeed(step === typeKeysMigration)),
+                ),
+              ),
+              Effect.andThen(
+                migrateVocabularyNames().pipe(
+                  Effect.orDie,
+                  Effect.when(Effect.succeed(step === vocabularyNamesMigration)),
                 ),
               ),
               Effect.andThen(Effect.sync(() => sqlite.exec(`PRAGMA user_version = ${index + 1}`))),

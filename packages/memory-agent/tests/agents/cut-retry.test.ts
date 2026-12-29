@@ -181,7 +181,7 @@ const runIdsOf = (sessionId: string) =>
 const deliveredBy = (id: string) =>
   Effect.map(
     Effect.flatMap(
-      sqlAll("SELECT delivered_run_id FROM orchestrator_notifications WHERE id = ?", id),
+      sqlAll("SELECT delivered_run_id FROM app_notifications WHERE id = ?", id),
       Schema.decodeUnknownEffect(Schema.Array(BoardCallRow)),
     ),
     ([row]) => row?.delivered_run_id ?? null,
@@ -311,7 +311,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
       // The board's call waits for the retry run and goes to the run after it.
       const [call] = yield* Effect.flatMap(
         sqlAll(
-          `SELECT delivered_run_id FROM orchestrator_notifications
+          `SELECT delivered_run_id FROM app_notifications
            WHERE session_id = ? AND sender = 'board'`,
           sessionId,
         ),
@@ -591,7 +591,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
       yield* runsEnded(sessionId, 2);
       const [call] = yield* Effect.flatMap(
         sqlAll(
-          `SELECT id FROM orchestrator_notifications WHERE session_id = ? AND sender = 'board'`,
+          `SELECT id FROM app_notifications WHERE session_id = ? AND sender = 'board'`,
           sessionId,
         ),
         Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.String }))),

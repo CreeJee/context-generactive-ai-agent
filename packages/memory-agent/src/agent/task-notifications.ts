@@ -2,22 +2,22 @@ import { Effect } from "effect";
 import type { SecureRandom } from "effect/crypto";
 import type { StoredMessage } from "../chat-store/schema.ts";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
-import type { OrchestratorNotifications } from "../sessions/orchestrator-notifications.ts";
+import type { AppNotifications } from "../sessions/app-notifications.ts";
 import {
   hasTaskNotifications,
   heardBy,
   notificationsMessage,
   toldIn,
   type TaskNotifications,
-} from "./orchestrator-message.ts";
+} from "./app-message.ts";
 
 /**
  * What a parent session has not been told of: its Work Trace tasks' status changes, and the ends of
- * the background tasks an older version ran. Both wait in the orchestrator's notifications
+ * the background tasks an older version ran. Both wait in the app's notifications
  * (sender `task`).
  */
 export const taskNotifications = (services: {
-  readonly notifications: OrchestratorNotifications["Service"];
+  readonly notifications: AppNotifications["Service"];
   readonly crypto: SecureRandom.SecureRandom["Service"];
 }) => {
   const { notifications, crypto } = services;
@@ -38,7 +38,7 @@ export const taskNotifications = (services: {
     untold,
     /**
      * Before each model call of the run, the notifications its conversation does not tell yet join
-     * it as the orchestrator's message. Once the run ended and saved its conversation, those it
+     * it as the app's message. Once the run ended and saved its conversation, those it
      * delivered are marked delivered: all its conversation tells when it finished, else those the
      * model answered.
      */

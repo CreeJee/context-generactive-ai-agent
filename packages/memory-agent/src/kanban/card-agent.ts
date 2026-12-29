@@ -6,7 +6,7 @@ import type { CardFailure, CardYieldReason, VerdictFailure } from "./failures.ts
 import type { CardWorktree } from "./worktree.ts";
 
 /**
- * The agents a kanban card runs with. The queue handler and the orchestrator depend on these
+ * The agents a kanban card runs with. The queue handler and the board loop depend on these
  * contracts only; production runs them as session subagents (`subagent-card-agent.ts`), tests
  * with scripted fakes.
  */
@@ -36,7 +36,7 @@ export interface CardAgentRun {
     readonly redelivered: boolean;
     readonly sameGeneration: boolean;
   }>;
-  /** Changes the orchestrator applied to the card since its last run, for the agent to follow. */
+  /** Changes the board loop applied to the card since its last run, for the agent to follow. */
   readonly notes: readonly string[];
   /**
    * Names a new agent conversation; it changes when the card is reassigned, and when an attempt
@@ -51,13 +51,13 @@ export interface CardAgentRun {
   }) => Effect.Effect<void, KanbanStorageFailed>;
 }
 
-export type CardAgentOutcome = Data.TaggedEnum<{
+export type CardAgentResult = Data.TaggedEnum<{
   Finished: { readonly report: string };
   Failed: { readonly failure: CardFailure };
   /** The agent stopped the card with yield_card: no verifier, no failure. */
   Yielded: { readonly reason: CardYieldReason };
 }>;
-export const CardAgentOutcome = Data.taggedEnum<CardAgentOutcome>();
+export const CardAgentResult = Data.taggedEnum<CardAgentResult>();
 
 /**
  * Runs one delivery of a card. Interrupting it stops the agent; the run's checkpoint is recorded
@@ -65,7 +65,7 @@ export const CardAgentOutcome = Data.taggedEnum<CardAgentOutcome>();
  */
 export class CardAgent extends Context.Service<
   CardAgent,
-  { readonly run: (run: CardAgentRun) => Effect.Effect<CardAgentOutcome> }
+  { readonly run: (run: CardAgentRun) => Effect.Effect<CardAgentResult> }
 >()("memory-agent/kanban/card-agent/CardAgent") {}
 
 export interface CardVerification {
@@ -139,7 +139,7 @@ export interface GoalConflictResolution {
  */
 export class GoalConflictResolver extends Context.Service<
   GoalConflictResolver,
-  { readonly resolve: (input: GoalConflictResolution) => Effect.Effect<CardAgentOutcome> }
+  { readonly resolve: (input: GoalConflictResolution) => Effect.Effect<CardAgentResult> }
 >()("memory-agent/kanban/card-agent/GoalConflictResolver") {}
 
 /** One expected result of the Goal, once every card serving it is done. */

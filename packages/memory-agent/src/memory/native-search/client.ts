@@ -121,7 +121,7 @@ const countTimeout = Duration.seconds(15);
 /**
  * A budgeted search answers `budget-exceeded` itself once its budget runs out, but an engine call
  * already admitted runs to its end. The host waits that long past the budget, so the typed native
- * outcome reaches the caller instead of a `request-timeout`.
+ * result reaches the caller instead of a `request-timeout`.
  */
 const replyDeadline = OwnerCommand.match({
   "memory-search": (command) =>

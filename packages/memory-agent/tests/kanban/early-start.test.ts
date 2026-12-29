@@ -3,7 +3,7 @@ import { Array as Arr, Config, Deferred, Effect, FileSystem, Path, Ref, Schedule
 import { expect, vi } from "vite-plus/test";
 import { layer } from "@effect/vitest";
 import {
-  attemptOutcome,
+  attemptResult,
   card,
   executingPlan,
   git,
@@ -13,10 +13,10 @@ import {
   waitForCards,
   type KanbanFixture,
 } from "../../src/testing/kanban.ts";
-import { CardAgentOutcome, CardVerdict, type CardAgentRun } from "../../src/kanban/card-agent.ts";
-import { CardAttemptOutcome, CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { CardAgentResult, CardVerdict, type CardAgentRun } from "../../src/kanban/card-agent.ts";
+import { CardAttemptResult, CardAttempts } from "../../src/kanban/card-attempts.ts";
 import { CardFailure, VerdictFailure } from "../../src/kanban/failures.ts";
-import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
+import { BoardLoop } from "../../src/kanban/board-loop.ts";
 import type { PlanStep } from "../../src/workflow/workflow.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 
@@ -25,7 +25,7 @@ import { Workflows } from "../../src/workflow/workflow.ts";
  * verify, and waits in verify itself until they are done.
  */
 
-const finished = CardAgentOutcome.Finished({ report: "done" });
+const finished = CardAgentResult.Finished({ report: "done" });
 const passed = CardVerdict.Passed({ evidence: ["ok"] });
 
 // These tests run real git repositories and worktrees; beside other test files they pass 5s.
@@ -53,7 +53,7 @@ const goalFile = (fixture: KanbanFixture, goalInstanceId: string, file: string) 
 
 const startBoard = Effect.fn("startBoard")(function* (...plan: Parameters<typeof executingPlan>) {
   const board = yield* executingPlan(...plan);
-  yield* (yield* KanbanOrchestrator).start(board.sessionId);
+  yield* (yield* BoardLoop).start(board.sessionId);
   return board;
 });
 
@@ -180,8 +180,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             ]);
             const attempts = yield* CardAttempts;
             const first = { goalInstanceId: board.goalInstanceId, cardId: "d", attemptNo: 1 };
-            expect(yield* attemptOutcome(first)).toEqual(
-              CardAttemptOutcome.cases.DependenciesUnmet.make({}),
+            expect(yield* attemptResult(first)).toEqual(
+              CardAttemptResult.cases.DependenciesUnmet.make({}),
             );
             yield* waitForCards(board.sessionId, (cards) => status(cards, "d") === "backlog");
             // The board looks every 50 ms: none of those looks starts the card again.
@@ -320,7 +320,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               yield* Ref.update(found, Arr.append({ attempt: agent.attemptNo, a, own }));
               yield* write(agent, "from-d.txt", "x\n");
               return agent.attemptNo === 1
-                ? CardAgentOutcome.Failed({
+                ? CardAgentResult.Failed({
                     failure: CardFailure.cases.Agent.make({ code: "failed" }),
                   })
                 : finished;
@@ -375,16 +375,16 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               ...current,
               notes: ["use the shared helper"],
             }));
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* install.started;
             yield* workflows.controlGoal(board.sessionId, "pause");
             yield* install.letGo;
             const first = { goalInstanceId: board.goalInstanceId, cardId: "a", attemptNo: 1 };
-            expect(yield* attemptOutcome(first)).toEqual(
-              CardAttemptOutcome.cases.Stopped.make({ cardStatus: "in_progress" }),
+            expect(yield* attemptResult(first)).toEqual(
+              CardAttemptResult.cases.Stopped.make({ cardStatus: "in_progress" }),
             );
             yield* workflows.controlGoal(board.sessionId, "resume");
-            yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
+            yield* (yield* BoardLoop).poke(board.goalInstanceId);
             yield* waitForCards(board.sessionId, allDone);
             expect((yield* attempts.ladder(board.goalInstanceId, "a")).notes).toEqual([]);
           }),

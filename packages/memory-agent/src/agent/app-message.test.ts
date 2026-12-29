@@ -3,7 +3,7 @@ import type { StoredMessage } from "../chat-store/schema.ts";
 import { boardRunId } from "../kanban/board-run.ts";
 import { RunEnd } from "../loop/store.ts";
 import type { TaskStatusNotification } from "../work-trace/task-status.ts";
-import { endedTasks, heardBy, telling, toldIds, toldIn } from "./orchestrator-message.ts";
+import { endedTasks, heardBy, telling, toldIds, toldIn } from "./app-message.ts";
 
 const notification = (
   taskId: string,
@@ -80,7 +80,7 @@ const sorted = (ids: Iterable<string>) => Array.from(ids).toSorted();
 /** A conversation whose last message tells two notifications, with no answer after it. */
 const told: ReadonlyArray<StoredMessage> = [
   { role: "user", content: "a" },
-  telling(["n-1", "n-2"])({ role: "user", content: "<orchestrator>…" }),
+  telling(["n-1", "n-2"])({ role: "user", content: "<app_message>…" }),
 ];
 
 describe("toldIn", () => {

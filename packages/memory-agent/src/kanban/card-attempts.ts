@@ -18,7 +18,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, type SqlError, type Statement } from "effect/sql";
 import { NodeCrypto } from "@effect/platform-node";
-import { boardCallWrites } from "../sessions/orchestrator-notifications.ts";
+import { boardCallWrites } from "../sessions/app-notifications.ts";
 import type { KanbanAttentionReason } from "./attention.ts";
 import { UserChange, UserChangeRequestStatus } from "../workflow/board-edit.ts";
 import { CardStatus } from "../workflow/card.ts";
@@ -30,12 +30,12 @@ export { AssignmentHold, KanbanMode } from "./contracts.ts";
 
 /**
  * Durable kanban execution records on the owner connection: which Goal instances run as a board,
- * each card attempt (one DurableQueue item) and its outcome, the agent runs a delivery started, and
+ * each card attempt (one DurableQueue item) and its result, the agent runs a delivery started, and
  * the failure ladder of each card.
  */
 
-/** What a card attempt ended with. The queue handler records it; the orchestrator takes it up. */
-export const CardAttemptOutcome = JsonTaggedUnion({
+/** What a card attempt ended with. The queue handler records it; the board loop takes it up. */
+export const CardAttemptResult = JsonTaggedUnion({
   /** The agent finished; its work is committed to the card branch when there was any. */
   Completed: {
     report: Schema.String,
@@ -45,7 +45,7 @@ export const CardAttemptOutcome = JsonTaggedUnion({
   Failed: { failure: CardFailure },
   /** The session moved to another Goal instance before the item ran; nothing ran. */
   Superseded: {},
-  /** The card left in_progress, or the orchestrator stopped the attempt. */
+  /** The card left in_progress, or the board loop stopped the attempt. */
   Stopped: { cardStatus: Schema.NullOr(CardStatus) },
   /** The agent stopped the card with yield_card; no failure penalty and nothing committed. */
   Yielded: { reason: CardYieldReason },
@@ -55,7 +55,7 @@ export const CardAttemptOutcome = JsonTaggedUnion({
    */
   DependenciesUnmet: {},
 });
-export type CardAttemptOutcome = typeof CardAttemptOutcome.Type;
+export type CardAttemptResult = typeof CardAttemptResult.Type;
 
 export interface KanbanGoal {
   readonly goalInstanceId: string;
@@ -103,7 +103,7 @@ export interface CardAttempt extends CardAttemptKey {
   readonly sessionId: string;
   readonly goalVersion: number;
   readonly planVersion: number;
-  readonly outcome: CardAttemptOutcome | null;
+  readonly result: CardAttemptResult | null;
   readonly handled: boolean;
 }
 
@@ -193,7 +193,7 @@ const StoredAttempt = Schema.Struct({
   sessionId: Schema.String,
   goalVersion: Schema.Int,
   planVersion: Schema.Int,
-  outcome: Schema.NullOr(Schema.fromJsonString(CardAttemptOutcome)),
+  result: Schema.NullOr(Schema.fromJsonString(CardAttemptResult)),
   handled: Schema.BooleanFromBit,
 });
 const StoredLadder = Schema.fromJsonString(
@@ -231,7 +231,7 @@ const DeadRow = Schema.Struct({
   attemptNo: Schema.Int,
 });
 const ProjectRootRow = Schema.Struct({ projectRoot: Schema.String });
-const encodeOutcome = Schema.encodeEffect(Schema.fromJsonString(CardAttemptOutcome));
+const encodeResult = Schema.encodeEffect(Schema.fromJsonString(CardAttemptResult));
 const encodeHold = Schema.encodeEffect(Schema.fromJsonString(AssignmentHold));
 const encodeNotes = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeReason = Schema.encodeEffect(Schema.NullOr(Schema.fromJsonString(CardHoldReason)));
@@ -263,7 +263,7 @@ const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const boardCalls = boardCallWrites(sql);
   const now = Clock.currentTimeMillis;
-  // Goal instances with a newly recorded outcome, for whoever waits on them in this process.
+  // Goal instances with a newly recorded result, for whoever waits on them in this process.
   const recorded = yield* PubSub.unbounded<string>();
   const failed =
     (operation: KanbanStorageFailed["operation"]) =>
@@ -292,7 +292,7 @@ const make = Effect.gen(function* () {
   const attempts = sql`SELECT attempt.goal_instance_id AS "goalInstanceId",
       attempt.card_id AS "cardId", attempt.attempt_no AS "attemptNo", goal.session_id AS "sessionId",
       attempt.goal_version AS "goalVersion", attempt.plan_version AS "planVersion",
-      attempt.outcome_json AS outcome, attempt.handled
+      attempt.result_json AS result, attempt.handled
     FROM kanban_card_attempts attempt
     JOIN workflow_goal_instances goal ON goal.goal_instance_id = attempt.goal_instance_id`;
   /** A `kanban_cards` row's ladder as one JSON object. */
@@ -454,11 +454,11 @@ const make = Effect.gen(function* () {
 
     /** Stores an attempt before its queue item is offered; offering the same key again is a no-op. */
     open: Effect.fn("CardAttempts.open")(function* (
-      attempt: Omit<CardAttempt, "outcome" | "handled" | "sessionId">,
+      attempt: Omit<CardAttempt, "result" | "handled" | "sessionId">,
     ) {
       const at = yield* now;
       yield* sql`INSERT OR IGNORE INTO kanban_card_attempts
-          (goal_instance_id, card_id, attempt_no, goal_version, plan_version, outcome_json,
+          (goal_instance_id, card_id, attempt_no, goal_version, plan_version, result_json,
            handled, created_at, updated_at)
           VALUES (${attempt.goalInstanceId}, ${attempt.cardId}, ${attempt.attemptNo},
             ${attempt.goalVersion}, ${attempt.planVersion}, NULL, 0, ${at}, ${at})`.pipe(
@@ -468,14 +468,14 @@ const make = Effect.gen(function* () {
 
     attempt,
 
-    /** Signals each time an outcome of the Goal instance is recorded in this process. */
-    recordedOutcomes: (goalInstanceId: string) =>
+    /** Signals each time a result of the Goal instance is recorded in this process. */
+    recordedResults: (goalInstanceId: string) =>
       Stream.fromPubSub(recorded).pipe(
         Stream.filter((goal) => goal === goalInstanceId),
         Stream.map(() => undefined),
       ),
 
-    /** Attempts the orchestrator has not taken up yet: running ones and finished ones. */
+    /** Attempts the board loop has not taken up yet: running ones and finished ones. */
     pending: (goalInstanceId: string) =>
       sql`${attempts} WHERE attempt.goal_instance_id = ${goalInstanceId}
           AND attempt.handled = 0 ORDER BY attempt.created_at, attempt.card_id`.pipe(
@@ -486,10 +486,10 @@ const make = Effect.gen(function* () {
         }),
       ),
 
-    /** Offered attempts without a recorded outcome, per active Goal: the slots each one holds. */
+    /** Offered attempts without a recorded result, per active Goal: the slots each one holds. */
     outstanding: sql`SELECT a.goal_instance_id, COUNT(*) AS value FROM kanban_card_attempts a
         JOIN kanban_goals g ON g.goal_instance_id = a.goal_instance_id
-        WHERE g.status = 'active' AND a.outcome_json IS NULL
+        WHERE g.status = 'active' AND a.result_json IS NULL
         GROUP BY a.goal_instance_id`.pipe(
       rows(Schema.Struct({ goal_instance_id: Schema.String, value: Schema.Int })),
       Effect.mapBoth({
@@ -500,15 +500,15 @@ const make = Effect.gen(function* () {
     ),
 
     /** The handler's record of how an attempt ended. The first record stays. */
-    recordOutcome: Effect.fn("CardAttempts.recordOutcome")(function* (
+    recordResult: Effect.fn("CardAttempts.recordResult")(function* (
       key: CardAttemptKey,
-      outcome: CardAttemptOutcome,
+      result: CardAttemptResult,
     ) {
       const at = yield* now;
-      const json = yield* encodeOutcome(outcome).pipe(Effect.mapError(unencoded("attempt")));
-      yield* sql`UPDATE kanban_card_attempts SET outcome_json = ${json}, updated_at = ${at}
+      const json = yield* encodeResult(result).pipe(Effect.mapError(unencoded("attempt")));
+      yield* sql`UPDATE kanban_card_attempts SET result_json = ${json}, updated_at = ${at}
           WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
-            AND attempt_no = ${key.attemptNo} AND outcome_json IS NULL`.pipe(
+            AND attempt_no = ${key.attemptNo} AND result_json IS NULL`.pipe(
         Effect.mapError(failed("attempt")),
       );
       yield* PubSub.publish(recorded, key.goalInstanceId);
@@ -559,7 +559,7 @@ const make = Effect.gen(function* () {
 
     /**
      * Records the delivery of an attempt that starts now and tells how it follows the attempt's
-     * earlier delivery. An item is delivered again after a crash, a failure to record its outcome
+     * earlier delivery. An item is delivered again after a crash, a failure to record its result
      * or a storage failure, and each is told apart the same way. A delivery again that registered
      * no run, or a run with no `chat_runs` row, left no run of its agent: one cut between
      * registering its run and the run being recorded got nowhere either. A stalled delivery writes
@@ -606,7 +606,7 @@ const make = Effect.gen(function* () {
     dependenciesUnmet: (goalInstanceId: string) =>
       sql`SELECT attempt.card_id AS "cardId" FROM kanban_card_attempts attempt
           WHERE attempt.goal_instance_id = ${goalInstanceId}
-            AND attempt.outcome_json ->> '$.type' = 'DependenciesUnmet'
+            AND attempt.result_json ->> '$.type' = 'DependenciesUnmet'
             AND attempt.attempt_no = (SELECT max(latest.attempt_no) FROM kanban_card_attempts latest
               WHERE latest.goal_instance_id = attempt.goal_instance_id
                 AND latest.card_id = attempt.card_id)`.pipe(
@@ -701,18 +701,18 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Hands a requeued attempt back to the orchestrator once its new outcome is recorded. A person
+     * Hands a requeued attempt back to the board loop once its new result is recorded. A person
      * put it back, so its deliveries start again from the first.
      */
     reopen: Effect.fn("CardAttempts.reopen")(function* (key: CardAttemptKey) {
       const at = yield* now;
-      yield* sql`UPDATE kanban_card_attempts SET handled = 0, outcome_json = NULL,
+      yield* sql`UPDATE kanban_card_attempts SET handled = 0, result_json = NULL,
           delivery = NULL, delivery_run_id = NULL, updated_at = ${at}
           WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
             AND attempt_no = ${key.attemptNo}`.pipe(Effect.mapError(failed("attempt")));
     }),
 
-    /** How many user changes to executing cards wait for the orchestrator in a session. */
+    /** How many user changes to executing cards wait for the planner in a session. */
     pendingChangeRequests: (sessionId: string) =>
       sql`SELECT COUNT(*) AS value FROM board_change_requests
           WHERE session_id = ${sessionId} AND status = 'pending'`.pipe(

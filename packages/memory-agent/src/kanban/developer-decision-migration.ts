@@ -1,17 +1,18 @@
 import { Array as Arr, Effect, Result, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { legacyMoves, moveTagsInText } from "../db/type-key-migration.ts";
-import {
-  DecisionKind,
-  DeveloperDecisionPayload,
-  developerDecisionWorkflow,
-  LegacyDeveloperDecisionPayload,
-} from "./developer-decision-schema.ts";
+import { DecisionKind, DeveloperDecisionPayload } from "./developer-decision-schema.ts";
 
+/** The workflow's name when this step runs; a later step renames it. */
+const workflowName = "HumanDecisionExecution";
 const ExecutionRow = Schema.Struct({ execution_id: Schema.String, payload_json: Schema.String });
-const decodeLegacyText = Schema.decodeUnknownResult(
-  Schema.fromJsonString(LegacyDeveloperDecisionPayload),
-);
+/** The payload 0.0.17 stored, with the facts and the time it asked. */
+const LegacyPayload = Schema.Struct({
+  ...DeveloperDecisionPayload.fields,
+  kind: DecisionKind,
+  createdAt: Schema.Finite,
+});
+const decodeLegacyText = Schema.decodeUnknownResult(Schema.fromJsonString(LegacyPayload));
 /** The 0.0.17 payload named its kind's case under `_tag`. */
 const decodeLegacy = (text: string) =>
   decodeLegacyText(moveTagsInText(legacyMoves.decisionKind)(text));
@@ -32,7 +33,7 @@ export const migrateDeveloperDecisionRows = Effect.fn("DeveloperDecisions.migrat
       Request: Schema.Void,
       Result: ExecutionRow,
       execute: () => sql`SELECT execution_id, payload_json FROM owner_workflow_executions
-      WHERE workflow_name = ${developerDecisionWorkflow} ORDER BY execution_id`,
+      WHERE workflow_name = ${workflowName} ORDER BY execution_id`,
     });
     const moved = yield* Effect.forEach(
       yield* executions(),

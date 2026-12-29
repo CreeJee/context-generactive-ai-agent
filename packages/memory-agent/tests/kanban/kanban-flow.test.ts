@@ -40,7 +40,7 @@ import { ExpectedResultLedger } from "../../src/workflow/expected-result-ledger.
 import { Workflows, type PlanStep } from "../../src/workflow/workflow.ts";
 import { GoalChangeVerdict, KanbanBoardActions } from "../../src/kanban/board-actions.ts";
 import {
-  CardAgentOutcome,
+  CardAgentResult,
   CardVerdict,
   type CardAgentRun,
   type ExpectedResultVerification,
@@ -60,7 +60,7 @@ import {
 } from "../../src/kanban/developer-decision.ts";
 import { tagOf } from "../../src/runtime/failure-tag.ts";
 import { BoardHealth } from "../../src/kanban/board-health.ts";
-import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
+import { BoardLoop } from "../../src/kanban/board-loop.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
 
 /**
@@ -69,9 +69,9 @@ import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
  * Closing an owner's scope and opening another over the same files stands for a restart.
  */
 
-const finished: CardAgentOutcome = CardAgentOutcome.Finished({ report: "done" });
+const finished: CardAgentResult = CardAgentResult.Finished({ report: "done" });
 const passed: CardVerdict = CardVerdict.Passed({ evidence: ["checked"] });
-const orchestrator = BoardAuthor.cases.Orchestrator.make({ runId: "test-model" });
+const plannerRun = BoardAuthor.cases.Run.make({ runId: "test-model" });
 
 // These tests run real git repositories and worktrees; beside other test files they pass 5s.
 const gitTimeout = { timeout: 30_000 };
@@ -110,7 +110,7 @@ const waitingCalls = (sessionId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     return yield* sql<{ readonly id: string; readonly reasons: string }>`
-      SELECT id, json_extract(payload, '$.reasons') AS reasons FROM orchestrator_notifications
+      SELECT id, json_extract(payload, '$.reasons') AS reasons FROM app_notifications
       WHERE session_id = ${sessionId} AND sender = 'board' AND state = 'waiting'
       ORDER BY created_at, id`.pipe(Effect.orDie);
   });
@@ -136,7 +136,7 @@ const plannerAdds = Effect.fnUntraced(function* (sessionId: string, id: string) 
   yield* workflows.editPlan(
     sessionId,
     { planVersion, edits: [{ action: "add", step: card(id) }] },
-    BoardAuthor.cases.Orchestrator.make({ runId: "planner-run" }),
+    BoardAuthor.cases.Run.make({ runId: "planner-run" }),
   );
   // The planner's workflow tools tell the board its Plan changed.
   yield* (yield* AppEvents).publishSession(sessionId, "run-state");
@@ -177,7 +177,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a"), card("b")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             // One serving card done is not the expected result done.
             yield* waitForCards(board.sessionId, (cards) => status(cards, "a") === "done");
             expect(yield* Ref.get(checks)).toEqual([]);
@@ -217,7 +217,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) =>
             Effect.succeed(
               agent.card.id === "a" && agent.generation === 1
-                ? CardAgentOutcome.Yielded({
+                ? CardAgentResult.Yielded({
                     reason: CardYieldReason.cases.MissingPrerequisite.make({ note: "needs x" }),
                   })
                 : finished,
@@ -234,7 +234,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
             const attempts = yield* CardAttempts;
             const before = yield* attempts.ladder(board.goalInstanceId, "a");
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* waitForCards(
               board.sessionId,
               (cards) => status(cards, "a") === "blocked" && status(cards, "b") === "done",
@@ -308,7 +308,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               const count = yield* Ref.updateAndGet(started, Num.increment);
               if (count === 2) yield* Deferred.succeed(bothStarted, undefined);
               yield* Deferred.await(bothStarted);
-              return CardAgentOutcome.Yielded({
+              return CardAgentResult.Yielded({
                 reason: CardYieldReason.cases.MissingPrerequisite.make({ note: "needs x" }),
               });
             }),
@@ -319,8 +319,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
             const attempts = yield* CardAttempts;
             const actions = yield* KanbanBoardActions;
-            const author = BoardAuthor.cases.Orchestrator.make({ runId: "planner-run" });
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            const author = BoardAuthor.cases.Run.make({ runId: "planner-run" });
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* waitForCards(
               board.sessionId,
               (cards) => status(cards, "a") === "blocked" && status(cards, "b") === "blocked",
@@ -377,7 +377,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* eventually(Ref.get(checks), (count) => count > 0);
             // Looks keep coming every 50ms; the same check on the same Goal head is not one of them.
             yield* Effect.sleep("500 millis");
@@ -412,7 +412,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* eventually(Ref.get(runs), (seen) => seen.length >= 2);
             // The rejected work stays in the worktree; the conversation it was done in does not.
             expect(yield* Ref.get(runs)).toEqual([
@@ -453,7 +453,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               { ...card("b"), expectedResults: [] },
             ]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
             const completed = yield* eventually(
               (yield* Workflows).get(board.sessionId),
@@ -488,18 +488,18 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             Effect.gen(function* () {
               const board = yield* executingPlan(fixture, [card("a")]);
               yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-              const orchestrator = yield* KanbanOrchestrator;
-              const heard = yield* orchestrator.attention.pipe(
+              const boardLoop = yield* BoardLoop;
+              const heard = yield* boardLoop.attention.pipe(
                 Stream.filter((attention) => attention.reasons.includes("expected_results_open")),
                 Stream.runHead,
                 Effect.forkScoped,
               );
-              yield* orchestrator.start(board.sessionId);
+              yield* boardLoop.start(board.sessionId);
               expect(
                 Option.map(yield* Fiber.join(heard), (attention) => attention.sessionId),
               ).toEqual(Option.some(board.sessionId));
               const called = yield* waitingCalls(board.sessionId);
-              expect(called.map((call) => call.reasons)).toEqual(['["outcomes_open"]']);
+              expect(called.map((call) => call.reasons)).toEqual(['["expected_results_open"]']);
               expect(
                 yield* (yield* ExpectedResultLedger).latest(board.goalInstanceId),
               ).toMatchObject([
@@ -539,7 +539,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length === 1);
             yield* Effect.sleep("300 millis");
             return {
@@ -549,7 +549,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             };
           }),
         );
-        expect(before.calls.map((call) => call.reasons)).toEqual(['["outcomes_open"]']);
+        expect(before.calls.map((call) => call.reasons)).toEqual(['["expected_results_open"]']);
         expect(before.rounds).toBeGreaterThan(0);
         yield* Scope.close(firstScope, Exit.void);
 
@@ -593,7 +593,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             ]);
             const workflows = yield* Workflows;
             const attempts = yield* CardAttempts;
-            const loop = yield* KanbanOrchestrator;
+            const loop = yield* BoardLoop;
             yield* loop.start(board.sessionId);
             expect([yield* Queue.take(started), yield* Queue.take(started)].toSorted()).toEqual([
               "a",
@@ -648,7 +648,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* (yield* KanbanBoardActions).applyGoalChange(
               board.sessionId,
               [GoalChangeVerdict.cases.Continue.make({ cardId: "a" })],
-              orchestrator,
+              plannerRun,
             );
             yield* eventually(
               workflows.get(board.sessionId),
@@ -697,7 +697,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               { ...card("c"), dependsOn: ["a", "b"] },
             ]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             // a and b run together; c waits for both.
             expect([yield* Queue.take(started), yield* Queue.take(started)].toSorted()).toEqual([
               "a",
@@ -807,7 +807,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const board = yield* first(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a"), card("b")]);
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* Queue.take(wrote);
             yield* Queue.take(wrote);
             // Starting up marks the cut-off chat runs failed. Whether b's last write ran is unknown;
@@ -874,7 +874,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const goal = yield* first(
           Effect.gen(function* () {
             const goal = yield* executingPlan(fixture, [card("a")]);
-            yield* (yield* KanbanOrchestrator).start(goal.sessionId);
+            yield* (yield* BoardLoop).start(goal.sessionId);
             yield* Deferred.await(started);
             // A change made while the attempt runs waits on the card for its next attempt.
             yield* (yield* CardAttempts).updateLadder(goal.goalInstanceId, "a", (current) => ({
@@ -907,7 +907,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const broken = yield* first(
           Effect.gen(function* () {
             const goal = yield* executingPlan(fixture, [card("a")]);
-            yield* (yield* KanbanOrchestrator).start(goal.sessionId);
+            yield* (yield* BoardLoop).start(goal.sessionId);
             yield* Deferred.await(started);
             // The card's stored notes no longer read, so its attempt cannot be offered again.
             const sql = yield* SqlClient.SqlClient;
@@ -925,7 +925,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* second(
           Effect.gen(function* () {
             const other = yield* executingSession(broken.projectId, [card("b")]);
-            yield* (yield* KanbanOrchestrator).start(other.sessionId);
+            yield* (yield* BoardLoop).start(other.sessionId);
             yield* waitForCards(other.sessionId, allDone);
             const health = yield* (yield* BoardHealth).get(broken.goalInstanceId);
             expect(LoopHealth.guards.Healthy(health)).toBe(false);
@@ -950,7 +950,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const first = yield* openKanbanOwner(fixture, firstScope, { cores: 4, agent });
         const goals = yield* first(
           Effect.gen(function* () {
-            const orchestrator = yield* KanbanOrchestrator;
+            const boardLoop = yield* BoardLoop;
             const scheduler = yield* ProjectScheduler;
             // Goal U's card has an earlier run that was cut off: it continues without asking.
             const goalU = yield* executingPlan(fixture, [card("u")]);
@@ -961,10 +961,10 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               { runId: "run-0", traceAttemptId: null },
               [],
             );
-            yield* orchestrator.start(goalU.sessionId);
+            yield* boardLoop.start(goalU.sessionId);
             // Goal M finishes, but main is protected: a person picks how it merges.
             const goalM = yield* executingSession(goalU.projectId, [card("m")]);
-            yield* orchestrator.start(goalM.sessionId);
+            yield* boardLoop.start(goalM.sessionId);
             // Goal W waits for Goal M to merge.
             const goalW = yield* executingSession(goalU.projectId, [card("w")]);
             yield* (yield* GoalSchedules).register({
@@ -972,7 +972,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               targetBranch: "main",
             });
             yield* scheduler.setDependencies(goalW.goalInstanceId, [goalM.goalInstanceId]);
-            yield* orchestrator.start(goalW.sessionId);
+            yield* boardLoop.start(goalW.sessionId);
 
             // U finished without a person: only its merge into the protected branch waits.
             yield* waitForCards(goalU.sessionId, allDone);
@@ -988,7 +988,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* second(
           Effect.gen(function* () {
             const { goalU, goalM, goalW } = goals;
-            const orchestrator = yield* KanbanOrchestrator;
+            const boardLoop = yield* BoardLoop;
             const decisions = yield* DeveloperDecisions;
             const waiting = yield* Effect.forEach(
               [goalU, goalM, goalW],
@@ -1016,7 +1016,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               ...protectedMerge,
               answer: DecisionAnswer.cases.ProtectedBranchMerge.make({ choice: "manual_merge" }),
             });
-            yield* orchestrator.poke(goalM.goalInstanceId);
+            yield* boardLoop.poke(goalM.goalInstanceId);
             yield* eventually(mergeOf(goalM.goalInstanceId), mergeIs("ManualMerge"));
             yield* waitForCards(goalW.sessionId, allDone);
           }),
@@ -1047,11 +1047,11 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
             const workflows = yield* Workflows;
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             expect(yield* Queue.take(runs)).toMatchObject({ attemptNo: 1, notes: [] });
 
             yield* workflows.updateGoal(board.sessionId, { ...goalInput, statement: "Run v2" });
-            yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
+            yield* (yield* BoardLoop).poke(board.goalInstanceId);
             const view = Effect.map(
               (yield* KanbanBoardActions).view(board.sessionId),
               Option.getOrUndefined,
@@ -1066,7 +1066,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                   note: "The Goal now wants v2.",
                 }),
               ],
-              orchestrator,
+              plannerRun,
             );
             expect(yield* Queue.take(runs)).toMatchObject({
               attemptNo: 2,
@@ -1108,11 +1108,11 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const board = yield* executingPlan(fixture, [card("a")]);
             const workflows = yield* Workflows;
             const actions = yield* KanbanBoardActions;
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* Deferred.await(verifying);
 
             yield* workflows.updateGoal(board.sessionId, { ...goalInput, statement: "Run v2" });
-            yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
+            yield* (yield* BoardLoop).poke(board.goalInstanceId);
             const view = Effect.map(actions.view(board.sessionId), Option.getOrUndefined);
             yield* eventually(view, (found) => found?.goalChange !== null);
             yield* actions.applyGoalChange(
@@ -1124,7 +1124,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                   note: "The Goal now wants v2.",
                 }),
               ],
-              orchestrator,
+              plannerRun,
             );
             yield* Deferred.succeed(releaseVerify, undefined);
             const cards = yield* waitForCards(board.sessionId, allDone);
@@ -1158,7 +1158,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
             const actions = yield* KanbanBoardActions;
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* Deferred.await(verifying);
 
             const folder = yield* actions.cardFolder(board.sessionId, "a");
@@ -1193,7 +1193,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* (yield* Workflows).transitionCard(
               board.sessionId,
               { cardId: "a", from: "ready", to: "in_progress" },
-              orchestrator,
+              plannerRun,
             );
             yield* attempts.updateLadder(board.goalInstanceId, "a", (current) => ({
               ...current,
@@ -1288,7 +1288,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 openQuestions: [],
                 status: "ready",
               },
-              orchestrator,
+              plannerRun,
             );
             const renewed = yield* attempts.ladder(board.goalInstanceId, "a");
             expect([renewed.failureStreak, renewed.generation, renewed.notes.length]).toEqual([
@@ -1330,7 +1330,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                   workflows.transitionCard(
                     board.sessionId,
                     { cardId, from: "ready", to: "blocked" },
-                    orchestrator,
+                    plannerRun,
                   ),
                 ),
               { concurrency: 1 },
@@ -1339,10 +1339,10 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* workflows.transitionCard(
               board.sessionId,
               { cardId: "b", from: "blocked", to: "ready" },
-              orchestrator,
+              plannerRun,
             );
 
-            yield* (yield* KanbanOrchestrator).replanUnanswered(board.sessionId);
+            yield* (yield* BoardLoop).replanUnanswered(board.sessionId);
             expect((yield* attempts.ladder(board.goalInstanceId, "a")).reason).toMatchObject({
               _tag: "ReplanRequested",
               awaitingUser: true,
@@ -1374,15 +1374,15 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
-            const orchestrator = yield* KanbanOrchestrator;
-            yield* orchestrator.start(board.sessionId);
+            const boardLoop = yield* BoardLoop;
+            yield* boardLoop.start(board.sessionId);
             expect(yield* Queue.take(runs)).toBe("a");
 
             yield* plannerAdds(board.sessionId, "b");
             const added = cardOf((yield* (yield* Workflows).get(board.sessionId)).plan!.steps, "b");
             expect([added?.status, added?.approval?.requestedBy]).toEqual([
               "backlog",
-              BoardAuthor.cases.Orchestrator.make({ runId: "planner-run" }),
+              BoardAuthor.cases.Run.make({ runId: "planner-run" }),
             ]);
             // The approved card keeps running and finishes; the waiting one is never assigned.
             yield* Deferred.succeed(releaseA, undefined);
@@ -1426,9 +1426,9 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
-            const orchestrator = yield* KanbanOrchestrator;
+            const boardLoop = yield* BoardLoop;
             const workflows = yield* Workflows;
-            yield* orchestrator.start(board.sessionId);
+            yield* boardLoop.start(board.sessionId);
             expect(yield* Queue.take(runs)).toBe("a");
 
             // Back in planning the board stays active while the planner rewrites the Plan.
@@ -1442,14 +1442,14 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 openQuestions: [],
                 status: "ready",
               },
-              BoardAuthor.cases.Orchestrator.make({ runId: "planner-run" }),
+              BoardAuthor.cases.Run.make({ runId: "planner-run" }),
             );
             const written = cardOf((yield* workflows.get(board.sessionId)).plan!.steps, "b");
             expect(written?.approval).toBeUndefined();
 
             // Approving the Plan approves the cards written with it.
             yield* workflows.move(board.sessionId, "run");
-            yield* orchestrator.poke(board.goalInstanceId);
+            yield* boardLoop.poke(board.goalInstanceId);
             expect(yield* Queue.take(runs)).toBe("b");
             yield* Deferred.succeed(releaseA, undefined);
             yield* waitForCards(board.sessionId, allDone);
@@ -1486,9 +1486,9 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
             const projects = yield* Projects;
-            const orchestrator = yield* KanbanOrchestrator;
+            const boardLoop = yield* BoardLoop;
             yield* projects.setPermissionMode(board.projectId, "full");
-            yield* orchestrator.start(board.sessionId);
+            yield* boardLoop.start(board.sessionId);
             // full: a card the planner adds runs without anyone approving it.
             yield* plannerAdds(board.sessionId, "b");
             const approved = yield* waitForCards(
@@ -1544,14 +1544,14 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             Effect.gen(function* () {
               const board = yield* executingPlan(fixture, [card("a")]);
               yield* (yield* Projects).setPermissionMode(board.projectId, "full");
-              const orchestrator = yield* KanbanOrchestrator;
+              const boardLoop = yield* BoardLoop;
               const heard = yield* Queue.unbounded<string>();
-              yield* orchestrator.attention.pipe(
+              yield* boardLoop.attention.pipe(
                 Stream.filter((attention) => attention.reasons.includes("expected_results_open")),
                 Stream.runForEach((attention) => Queue.offer(heard, attention.sessionId)),
                 Effect.forkScoped,
               );
-              yield* orchestrator.start(board.sessionId);
+              yield* boardLoop.start(board.sessionId);
               // Each round the planner adds a card for the expected result, which is judged not met
               // again.
               yield* Effect.forEach(
@@ -1567,7 +1567,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               expect(yield* Queue.size(heard)).toBe(0);
 
               // The user's statement is the direction it waited for: the planner is woken again.
-              yield* orchestrator.resumePlanner(board.sessionId);
+              yield* boardLoop.resumePlanner(board.sessionId);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
               expect(yield* stalled).toBe(false);
             }),
@@ -1599,8 +1599,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
-            const orchestrator = yield* KanbanOrchestrator;
-            yield* orchestrator.start(board.sessionId);
+            const boardLoop = yield* BoardLoop;
+            yield* boardLoop.start(board.sessionId);
             const unjudged = Effect.map(
               (yield* KanbanBoardActions).view(board.sessionId),
               (view) => Option.getOrUndefined(view)?.unjudgedExpectedResults ?? [],
@@ -1615,7 +1615,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
             // The user picked a verifier model and asks again.
             yield* Ref.set(chosen, true);
-            yield* orchestrator.rerunUnjudgedVerifications(board.sessionId);
+            yield* boardLoop.rerunUnjudgedVerifications(board.sessionId);
             const [verdict] = yield* eventually(
               (yield* ExpectedResultLedger).latest(board.goalInstanceId),
               (latest) => latest.length > 0,
@@ -1648,15 +1648,15 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.scoped(
             Effect.gen(function* () {
               const board = yield* executingPlan(fixture, [card("a")]);
-              const orchestrator = yield* KanbanOrchestrator;
+              const boardLoop = yield* BoardLoop;
               const actions = yield* KanbanBoardActions;
               const heard = yield* Queue.unbounded<string>();
-              yield* orchestrator.attention.pipe(
+              yield* boardLoop.attention.pipe(
                 Stream.filter((attention) => attention.reasons.includes("verifications_unjudged")),
                 Stream.runForEach((attention) => Queue.offer(heard, attention.sessionId)),
                 Effect.forkScoped,
               );
-              yield* orchestrator.start(board.sessionId);
+              yield* boardLoop.start(board.sessionId);
               const viewOf = Effect.map(actions.view(board.sessionId), Option.getOrUndefined);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
               const firstView = yield* viewOf;
@@ -1686,7 +1686,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 cardFailure,
                 VerdictFailure.cases.NotFinished.make({ code: "provider_rate_limited" }),
               );
-              yield* orchestrator.rerunUnjudgedVerifications(board.sessionId);
+              yield* boardLoop.rerunUnjudgedVerifications(board.sessionId);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
               expect((yield* viewOf)?.unjudgedCards).toMatchObject([
                 { cardId: "a", needsUser: false },
@@ -1731,15 +1731,15 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.scoped(
             Effect.gen(function* () {
               const board = yield* executingPlan(fixture, [card("a")]);
-              const orchestrator = yield* KanbanOrchestrator;
+              const boardLoop = yield* BoardLoop;
               const actions = yield* KanbanBoardActions;
               const heard = yield* Queue.unbounded<string>();
-              yield* orchestrator.attention.pipe(
+              yield* boardLoop.attention.pipe(
                 Stream.filter((attention) => attention.reasons.includes("verifications_unjudged")),
                 Stream.runForEach((attention) => Queue.offer(heard, attention.sessionId)),
                 Effect.forkScoped,
               );
-              yield* orchestrator.start(board.sessionId);
+              yield* boardLoop.start(board.sessionId);
               const unjudged = Effect.map(
                 actions.view(board.sessionId),
                 (view) => Option.getOrUndefined(view)?.unjudgedExpectedResults ?? [],
@@ -1757,7 +1757,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 },
               ]);
               expect(yield* waitingCalls(board.sessionId)).toMatchObject([
-                { reasons: '["checks_unjudged"]' },
+                { reasons: '["verifications_unjudged"]' },
               ]);
               expect(
                 yield* Effect.flip(actions.rerunUnjudgedVerifications(board.sessionId)),
@@ -1771,7 +1771,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 verificationFailure,
                 VerdictFailure.cases.NotFinished.make({ code: "provider_rate_limited" }),
               );
-              yield* orchestrator.rerunUnjudgedVerifications(board.sessionId);
+              yield* boardLoop.rerunUnjudgedVerifications(board.sessionId);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
               expect(yield* unjudged).toMatchObject([{ expectedResultId: "O1", needsUser: false }]);
 
@@ -1789,7 +1789,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 yield* Effect.flip(actions.rerunUnjudgedVerifications(board.sessionId)),
               ).toMatchObject({
                 _tag: "KanbanActionRefused",
-                reason: "nothing_to_recheck",
+                reason: "nothing_to_reverify",
               });
             }),
           ),
@@ -1817,9 +1817,9 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-            const orchestrator = yield* KanbanOrchestrator;
+            const boardLoop = yield* BoardLoop;
             const actions = yield* KanbanBoardActions;
-            yield* orchestrator.start(board.sessionId);
+            yield* boardLoop.start(board.sessionId);
             const unjudgedGoal = Effect.map(
               actions.view(board.sessionId),
               (view) => Option.getOrUndefined(view)?.unjudgedGoal ?? null,
@@ -1831,7 +1831,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             // Not work that failed: the planner is told to verify it again, not to add cards.
             expect(
               yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length > 0),
-            ).toMatchObject([{ reasons: '["checks_unjudged"]' }]);
+            ).toMatchObject([{ reasons: '["verifications_unjudged"]' }]);
             yield* Ref.set(goalFailure, null);
             expect(yield* actions.rerunUnjudgedVerifications(board.sessionId)).toEqual({
               rerun: 1,
@@ -1855,10 +1855,10 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
-            const orchestrator = yield* KanbanOrchestrator;
+            const boardLoop = yield* BoardLoop;
             const actions = yield* KanbanBoardActions;
             const schedules = yield* GoalSchedules;
-            yield* orchestrator.start(board.sessionId);
+            yield* boardLoop.start(board.sessionId);
             yield* waitForCards(board.sessionId, (cards) => status(cards, "a") === "in_progress");
             const rejectedAt = (head: string) =>
               GoalMergeState.cases.VerifyFailed.make({
@@ -1872,7 +1872,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             // Rejected at a head the Goal branch moved on from: the cards added since are checked
             // at merge, so the planner is not told to add more and the board shows no failure.
             yield* schedules.setMerge(board.goalInstanceId, rejectedAt("0".repeat(40)));
-            yield* orchestrator.poke(board.goalInstanceId);
+            yield* boardLoop.poke(board.goalInstanceId);
             yield* Effect.sleep("300 millis");
             expect(yield* waitingCalls(board.sessionId)).toEqual([]);
             expect(yield* merge).toBeNull();
@@ -1884,7 +1884,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               `ctx/goal/${board.goalInstanceId}`,
             );
             yield* schedules.setMerge(board.goalInstanceId, rejectedAt(head));
-            yield* orchestrator.poke(board.goalInstanceId);
+            yield* boardLoop.poke(board.goalInstanceId);
             expect(
               yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length > 0),
             ).toMatchObject([{ reasons: '["goal_unverified"]' }]);
@@ -1913,7 +1913,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             ]);
             const actions = yield* KanbanBoardActions;
             const workflows = yield* Workflows;
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* waitForCards(board.sessionId, (cards) => status(cards, "a") === "in_progress");
             const part = (title: string) => ({
               title,
@@ -1930,7 +1930,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               board.sessionId,
               "b",
               [part("b1"), part("b2")],
-              orchestrator,
+              plannerRun,
             );
             expect(yield* Effect.forEach(first.cardIds, depthOf, { concurrency: 1 })).toEqual([
               1, 1,
@@ -1939,7 +1939,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               board.sessionId,
               first.cardIds[0] ?? "",
               [part("b1x")],
-              orchestrator,
+              plannerRun,
             );
             expect(yield* Effect.forEach(second.cardIds, depthOf, { concurrency: 1 })).toEqual([2]);
 
@@ -1949,7 +1949,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 board.sessionId,
                 second.cardIds[0] ?? "",
                 [part("b1y")],
-                orchestrator,
+                plannerRun,
               ),
             );
             expect(refused).toMatchObject({

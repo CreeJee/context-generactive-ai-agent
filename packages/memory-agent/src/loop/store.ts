@@ -176,7 +176,7 @@ export const CutCall = Schema.Struct({
   arguments: Schema.String,
   /** How the call ended and what its model would have read; none when no end was written. */
   end: Schema.Option(
-    Schema.Struct({ outcome: Schema.Literals(["returned", "failed"]), result: Schema.String }),
+    Schema.Struct({ status: Schema.Literals(["returned", "failed"]), result: Schema.String }),
   ),
 });
 export type CutCall = typeof CutCall.Type;
@@ -204,14 +204,14 @@ export interface CheckedCutCall {
   readonly check: CutCallCheck;
 }
 
-/** A `run_tool_calls` row: its outcome and result are written together, or neither is. */
+/** A `run_tool_calls` row: its end status and result are written together, or neither is. */
 const CutCallRow = Schema.Union([
   Schema.Struct({
     run_id: Schema.String,
     tool_call_id: Schema.String,
     name: Schema.String,
     arguments: Schema.String,
-    outcome: Schema.Literals(["returned", "failed"]),
+    end_status: Schema.Literals(["returned", "failed"]),
     result: Schema.String,
   }),
   Schema.Struct({
@@ -219,7 +219,7 @@ const CutCallRow = Schema.Union([
     tool_call_id: Schema.String,
     name: Schema.String,
     arguments: Schema.String,
-    outcome: Schema.Null,
+    end_status: Schema.Null,
     result: Schema.Null,
   }),
 ]);
@@ -229,9 +229,9 @@ const cutCall = (row: typeof CutCallRow.Type): CutCall => ({
   name: row.name,
   arguments: row.arguments,
   end:
-    row.outcome === null
+    row.end_status === null
       ? Option.none()
-      : Option.some({ outcome: row.outcome, result: row.result }),
+      : Option.some({ status: row.end_status, result: row.result }),
 });
 
 const make = Effect.gen(function* () {
@@ -430,20 +430,20 @@ const make = Effect.gen(function* () {
         ${call.arguments}, ${startedAt})
       ON CONFLICT(thread_id, tool_call_id) DO UPDATE SET run_id = excluded.run_id,
         name = excluded.name, arguments = excluded.arguments, started_at = excluded.started_at,
-        ended_at = NULL, outcome = NULL, result = NULL`;
+        ended_at = NULL, end_status = NULL, result = NULL`;
   });
 
   /** Writes how a started call ended and what its model reads; a call never written stays so. */
   const callEnded = Effect.fn("RunStore.callEnded")(function* (end: {
     readonly threadId: string;
     readonly toolCallId: string;
-    readonly outcome: "returned" | "failed";
+    readonly status: "returned" | "failed";
     readonly result: string;
   }) {
     const endedAt = yield* Clock.currentTimeMillis;
     yield* sql`
       UPDATE run_tool_calls
-      SET ended_at = ${endedAt}, outcome = ${end.outcome}, result = ${end.result}
+      SET ended_at = ${endedAt}, end_status = ${end.status}, result = ${end.result}
       WHERE thread_id = ${end.threadId} AND tool_call_id = ${end.toolCallId}`;
   });
 
@@ -451,7 +451,7 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ threadId: Schema.String, runId: Schema.String }),
     Result: CutCallRow,
     execute: ({ threadId, runId }) => sql`
-      SELECT run_id, tool_call_id, name, arguments, outcome, result FROM run_tool_calls
+      SELECT run_id, tool_call_id, name, arguments, end_status, result FROM run_tool_calls
       WHERE thread_id = ${threadId} AND run_id != ${runId}
       ORDER BY started_at, rowid`,
   });
@@ -754,8 +754,8 @@ const make = Effect.gen(function* () {
   const summaryRow = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: SummaryRow,
-    execute: (sessionId) => sql`SELECT text, next_turn AS nextStatement,
-        next_turn_node_id AS nextStatementNodeId, next_call_id AS nextCallId
+    execute: (sessionId) => sql`SELECT text, next_statement AS nextStatement,
+        next_statement_node_id AS nextStatementNodeId, next_call_id AS nextCallId
       FROM session_summaries WHERE session_id = ${sessionId}`,
   });
   const summaryOf = (row: typeof SummaryRow.Type): SessionSummary => ({
@@ -794,11 +794,12 @@ const make = Effect.gen(function* () {
           Step: ({ callId }) => [null, callId] as const,
         });
         yield* sql`INSERT INTO session_summaries
-            (session_id, text, next_turn, next_turn_node_id, next_call_id)
+            (session_id, text, next_statement, next_statement_node_id, next_call_id)
           VALUES (${sessionId}, ${next.text}, ${statement?.statement ?? null}, ${statement?.nodeId ?? null},
             ${callId})
           ON CONFLICT(session_id) DO UPDATE SET text = excluded.text,
-            next_turn = excluded.next_turn, next_turn_node_id = excluded.next_turn_node_id,
+            next_statement = excluded.next_statement,
+            next_statement_node_id = excluded.next_statement_node_id,
             next_call_id = excluded.next_call_id`;
         return true;
       }).pipe(sql.withTransaction, Effect.mapError(metadataFailed)),

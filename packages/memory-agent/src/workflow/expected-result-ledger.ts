@@ -162,7 +162,7 @@ export class ExpectedResultLedger extends Context.Service<
       const insert = SqlSchema.void({
         Request: Schema.Struct({ goalInstanceId: Schema.String, verdict: StoredVerdict }),
         execute: ({ goalInstanceId, verdict }) =>
-          sql`INSERT INTO workflow_outcome_verdicts (goal_instance_id, outcome_id, outcome_text, met,
+          sql`INSERT INTO workflow_expected_result_verdicts (goal_instance_id, expected_result_id, expected_result_text, met,
               summary, evidence_json, cards_json, goal_head, run_id, at)
             VALUES (${goalInstanceId}, ${verdict.expectedResultId}, ${verdict.expectedResultText}, ${verdict.met},
               ${verdict.summary}, ${verdict.evidence}, ${verdict.cards}, ${verdict.goalHead},
@@ -172,15 +172,15 @@ export class ExpectedResultLedger extends Context.Service<
         Request: Schema.String,
         Result: StoredVerdict,
         execute: (goalInstanceId) =>
-          sql`SELECT outcome_id AS "expectedResultId", outcome_text AS "expectedResultText", met,
+          sql`SELECT expected_result_id AS "expectedResultId", expected_result_text AS "expectedResultText", met,
               summary, evidence_json AS evidence, cards_json AS cards, goal_head AS "goalHead",
               run_id AS "runId", at
-            FROM workflow_outcome_verdicts verdict
+            FROM workflow_expected_result_verdicts verdict
             WHERE goal_instance_id = ${goalInstanceId}
-              AND id = (SELECT max(id) FROM workflow_outcome_verdicts latest
+              AND id = (SELECT max(id) FROM workflow_expected_result_verdicts latest
                 WHERE latest.goal_instance_id = verdict.goal_instance_id
-                  AND latest.outcome_id = verdict.outcome_id)
-            ORDER BY outcome_id`,
+                  AND latest.expected_result_id = verdict.expected_result_id)
+            ORDER BY expected_result_id`,
       });
       const stored = <C>(cause: C) => WorkflowStorageError.make({ cause });
       return {

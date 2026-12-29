@@ -562,7 +562,7 @@ describe("subscription language model", () => {
           "openai",
           clientOf([], SubscriptionOAuthError.fromCode("transport_unavailable")),
         ),
-      ).toEqual(failed(SubscriptionStreamFailedReason.cases.RequestOutcomeUnknown.make({})));
+      ).toEqual(failed(SubscriptionStreamFailedReason.cases.RequestResultUnknown.make({})));
     }),
   );
 

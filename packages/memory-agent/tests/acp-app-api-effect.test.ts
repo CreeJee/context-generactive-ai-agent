@@ -3,25 +3,6 @@ import { Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AppRequestReason, createAppApi } from "../src/acp/app-api.ts";
 
-it.effect("lists what an external agent of a 0.11.4 engine asks beside a subagent's calls", () =>
-  Effect.gen(function* () {
-    const call = { toolName: "write_file", argumentsJson: "{}" };
-    const api = createAppApi("http://localhost", () =>
-      Promise.resolve(
-        Response.json([
-          { ...call, id: "old", requester: { type: "external_agent", agent: "codex" } },
-          {
-            ...call,
-            id: "current",
-            requester: { type: "subagent", subagentId: "child", name: null },
-          },
-        ]),
-      ),
-    );
-    expect((yield* api.approvals("session")).map(({ id }) => id)).toEqual(["old", "current"]);
-  }),
-);
-
 it.effect("classifies transport, rejection and invalid response failures", () =>
   Effect.gen(function* () {
     const response = Schema.Struct({ status: Schema.String });

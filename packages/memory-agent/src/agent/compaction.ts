@@ -30,7 +30,7 @@ import {
   type SessionSummary,
   SummaryEnd,
 } from "../chat-store/metadata.ts";
-import { type OrchestratorNote, StoredMessage } from "../chat-store/schema.ts";
+import { type AppMessageNote, StoredMessage } from "../chat-store/schema.ts";
 import { firstChange } from "../chat-store/thread-messages.ts";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
 import { ignoreLogged } from "../runtime/logged-failures.ts";
@@ -83,18 +83,18 @@ export interface ConversationMessage {
    * between runs (GLM on vLLM) are sent it with the message.
    */
   readonly thinking?: ReadonlyArray<{ readonly content: string }> | undefined;
-  /** Present when the orchestrator sent the user message; it is no user statement and has no user node. */
-  readonly orchestrator?: OrchestratorNote | undefined;
+  /** Present when the app sent the user message; it is no user statement and has no user node. */
+  readonly appNote?: AppMessageNote | undefined;
   /** Present on an assistant message whose run failed or was cancelled; no request sends it again. */
   readonly stopReason?: string | undefined;
 }
 
 /**
- * Whether a message starts a run: the user's, or the orchestrator's that starts one. Task
- * notifications the orchestrator added to the run in progress do not.
+ * Whether a message starts a run: the user's, or the app's that starts one. Task
+ * notifications the app added to the run in progress do not.
  */
 export const startsRun = (message: ConversationMessage) =>
-  message.role === "user" && message.orchestrator?.next !== "run";
+  message.role === "user" && message.appNote?.next !== "run";
 
 /** A message compaction sends in place of others: a summary, a marker, a pointer or leads. */
 export type CompactionMessage =
@@ -289,10 +289,10 @@ const changed = (
   after: ReadonlyArray<ConversationMessage>,
 ) => after.length !== before.length || after.some((message, index) => message !== before[index]);
 
-/** Where each user statement of a conversation is; the orchestrator's messages are none. */
+/** Where each user statement of a conversation is; the app's messages are none. */
 export const userStatements = (messages: ReadonlyArray<ConversationMessage>) =>
   messages.flatMap((message, index) =>
-    message.role === "user" && message.orchestrator === undefined ? [index] : [],
+    message.role === "user" && message.appNote === undefined ? [index] : [],
   );
 
 /**
@@ -320,7 +320,7 @@ export const manualCompactionNamespace = "memory-agent/manual-compaction";
 const ManualCompaction = Schema.Struct({
   clearedThrough: Schema.Finite,
   summarizedStatements: Schema.Finite.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(0))),
-}).pipe(Schema.encodeKeys({ summarizedStatements: "summarizedTurns" }));
+});
 export type ManualCompaction = typeof ManualCompaction.Type;
 const decodeManualCompaction = Schema.decodeUnknownOption(ManualCompaction);
 const encodeManualCompaction = Schema.encodeEffect(ManualCompaction);
@@ -626,7 +626,7 @@ const recentStepsStart = (messages: ReadonlyArray<ConversationMessage>) => {
 };
 
 /**
- * Where the orchestrator's messages the model has not answered are: those after its latest answer
+ * Where the app's messages the model has not answered are: those after its latest answer
  * that did not fail. Until the model answers, the request is the only place it reads them.
  */
 const unanswered = (messages: ReadonlyArray<ConversationMessage>) => {
@@ -638,15 +638,13 @@ const unanswered = (messages: ReadonlyArray<ConversationMessage>) => {
     () => -1,
   );
   return messages.flatMap((message, index) =>
-    index > lastAnswer && message.role === "user" && message.orchestrator !== undefined
-      ? [index]
-      : [],
+    index > lastAnswer && message.role === "user" && message.appNote !== undefined ? [index] : [],
   );
 };
 
 /**
  * Messages sent as they are wherever the conversation is cut: the one that started the run in
- * progress, the latest user statements, and the orchestrator's messages the model has not answered.
+ * progress, the latest user statements, and the app's messages the model has not answered.
  */
 const alwaysSent = (messages: ReadonlyArray<ConversationMessage>) =>
   HashSet.union(
@@ -1154,7 +1152,7 @@ const withAppendix = <M extends ConversationMessage>(
  * brought down to the latest half, by one rule whatever the run boundary: the reasoning before the
  * run's latest steps goes, and their tool outputs give way to their pointers, oldest first; then the oldest messages
  * are left out, except the one that started the run in progress, the latest user statements, the
- * orchestrator's messages the model has not answered and the run's latest steps; then the latest
+ * app's messages the model has not answered and the run's latest steps; then the latest
  * steps' outputs give way, all but the last step's. What is
  * left out is summarized into the session's summary as it goes (`writer`), and a note stands in for
  * what could not be: how many messages, and where their tool outputs are read again. The user's
@@ -1405,7 +1403,7 @@ const shellPreview = (content: string) =>
     durationMs: result.durationMs,
     stdoutTruncated: result.stdoutTruncated,
     stderrTruncated: result.stderrTruncated,
-    // Successful commands mainly need their outcome; failures retain more diagnostics.
+    // Successful commands mainly need their result; failures retain more diagnostics.
     stdout: preview(result.stdout, result.status === "succeeded" ? 600 : 1_000),
     stderr: preview(result.stderr, result.status === "succeeded" ? 600 : 1_500),
   }));
@@ -1433,7 +1431,7 @@ const valuePreview = (value: JsonValue, length: number) => {
 };
 
 /** A returned program mainly needs its value; one that threw or timed out keeps more logs. */
-const programOutcome = Match.type<typeof largeProgramResult.Type>().pipe(
+const shortenedProgram = Match.type<typeof largeProgramResult.Type>().pipe(
   Match.discriminatorsExhaustive("status")({
     returned: ({ status, value, logs }) => ({
       status,
@@ -1450,7 +1448,7 @@ const programOutcome = Match.type<typeof largeProgramResult.Type>().pipe(
 );
 
 const programPreview = (content: string) =>
-  Option.map(Schema.decodeOption(largeProgramResult)(content), programOutcome);
+  Option.map(Schema.decodeOption(largeProgramResult)(content), shortenedProgram);
 
 const reportPreview = (content: string) =>
   Option.map(Schema.decodeOption(largeReportResult)(content), (result) => ({
@@ -2316,7 +2314,7 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
 });
 
 /** How summarizing went before `/compact`. */
-export type SummaryOutcome = "done" | "failed" | "unavailable";
+export type SummaryResult = "done" | "failed" | "unavailable";
 
 /**
  * `/compact`: summarizes what has not been yet (`summarize`), then clears the output of every tool
@@ -2329,12 +2327,12 @@ const compactByHandBody = <E>(
   messages: ReadonlyArray<ConversationMessage>,
   sources: CompactionSources,
   budget: Budget,
-  summarize: () => Effect.Effect<SummaryOutcome, E>,
+  summarize: () => Effect.Effect<SummaryResult, E>,
 ): Effect.Effect<CompactResult, CompactionFailed | E> =>
   Effect.gen(function* () {
     const initial = yield* compactionStateEffect({ metadata, threadId });
     const before = yield* compactEffect({ messages, state: initial, sources, budget });
-    const outcome = yield* summarize();
+    const summarized = yield* summarize();
     const state = yield* compactionStateEffect({ metadata, threadId });
     const after = yield* compactEffect({
       messages,
@@ -2361,7 +2359,7 @@ const compactByHandBody = <E>(
     return {
       cleared: Math.max(0, wholeToolOutputs(before.messages) - wholeToolOutputs(after.messages)),
       summarizedStatements: Math.max(0, after.summarizedStatements - before.summarizedStatements),
-      summaryFailed: outcome !== "done",
+      summaryFailed: summarized !== "done",
       tokensBefore: estimateConversation(before.messages),
       tokensAfter: estimateConversation(after.messages),
     };
@@ -2372,6 +2370,6 @@ export const compactByHand: {
     messages: ReadonlyArray<ConversationMessage>,
     sources: CompactionSources,
     budget: Budget,
-    summarize: () => Effect.Effect<SummaryOutcome, E>,
+    summarize: () => Effect.Effect<SummaryResult, E>,
   ): (metadata: ChatMetadata) => ReturnType<typeof compactByHandBody<E>>;
 } & typeof compactByHandBody = EffectFunction.dual(6, compactByHandBody);

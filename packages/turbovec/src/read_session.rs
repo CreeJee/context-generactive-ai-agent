@@ -2,7 +2,7 @@
 use crate::{
     lexical::{LexicalIndex, Scope},
     owners::Holder,
-    search_control::{admitted, claim, Outcome},
+    search_control::{admitted, claim, SearchStatus},
     VectorIndex,
 };
 use napi::bindgen_prelude::*;
@@ -110,7 +110,7 @@ impl Stage {
 impl NativeReadOutput {
     fn empty() -> Self {
         Self {
-            kind: Outcome::Success.tag().into(),
+            kind: SearchStatus::Success.tag().into(),
             vector_ids: vec![],
             vector_seqs: vec![],
             vector_scores: vec![],
@@ -146,7 +146,7 @@ impl NativeReadOutput {
     }
     /// A failed read carries no hits, only the work it did: the stages that finished
     /// and the one it stopped in, timed up to now.
-    fn failure(&self, reason: Outcome, running: (Stage, Instant)) -> Self {
+    fn failure(&self, reason: SearchStatus, running: (Stage, Instant)) -> Self {
         let mut out = Self {
             kind: reason.tag().into(),
             candidate_count: self.candidate_count,
@@ -208,8 +208,8 @@ fn lexical_ids(
     seqs: &[u64],
     projects: &[String],
     id_budget: usize,
-    check: &dyn Fn() -> std::result::Result<(), Outcome>,
-) -> std::result::Result<HashMap<u64, String>, Outcome> {
+    check: &dyn Fn() -> std::result::Result<(), SearchStatus>,
+) -> std::result::Result<HashMap<u64, String>, SearchStatus> {
     let mut ids = HashMap::new();
     if seqs.is_empty() {
         return Ok(ids);
@@ -223,23 +223,23 @@ fn lexical_ids(
         .iter()
         .map(|seq| Value::Integer(*seq as i64))
         .chain(projects.iter().cloned().map(Value::Text));
-    let mut statement = connection.prepare(&sql).map_err(|_| Outcome::ReadFailed)?;
+    let mut statement = connection.prepare(&sql).map_err(|_| SearchStatus::ReadFailed)?;
     let mut rows = statement
         .query(params_from_iter(values))
-        .map_err(|_| Outcome::ReadFailed)?;
+        .map_err(|_| SearchStatus::ReadFailed)?;
     let mut bytes = 0usize;
-    while let Some(row) = rows.next().map_err(|_| Outcome::ReadFailed)? {
+    while let Some(row) = rows.next().map_err(|_| SearchStatus::ReadFailed)? {
         check()?;
         let id = row
             .get_ref(1)
-            .map_err(|_| Outcome::ReadFailed)?
+            .map_err(|_| SearchStatus::ReadFailed)?
             .as_str()
-            .map_err(|_| Outcome::ReadFailed)?;
+            .map_err(|_| SearchStatus::ReadFailed)?;
         bytes = bytes.saturating_add(id.len());
         if bytes > id_budget {
-            return Err(Outcome::BudgetExceeded);
+            return Err(SearchStatus::BudgetExceeded);
         }
-        let seq: i64 = row.get(0).map_err(|_| Outcome::ReadFailed)?;
+        let seq: i64 = row.get(0).map_err(|_| SearchStatus::ReadFailed)?;
         ids.insert(seq as u64, id.to_owned());
     }
     Ok(ids)
@@ -258,8 +258,8 @@ fn checked(
     connection: &Connection,
     snapshot: &Checked<'_>,
     hits: &[(u64, u64, f32)],
-    check: &dyn Fn() -> std::result::Result<(), Outcome>,
-) -> std::result::Result<HashMap<u64, String>, Outcome> {
+    check: &dyn Fn() -> std::result::Result<(), SearchStatus>,
+) -> std::result::Result<HashMap<u64, String>, SearchStatus> {
     let marks = |count: usize| vec!["?"; count].join(",");
     let bounded = if snapshot.before_seq.is_some() {
         " AND n.seq<?"
@@ -280,15 +280,15 @@ fn checked(
         )
         .chain(snapshot.projects.iter().cloned().map(Value::Text))
         .chain(snapshot.before_seq.map(Value::Integer));
-    let mut statement = connection.prepare(&sql).map_err(|_| Outcome::ReadFailed)?;
+    let mut statement = connection.prepare(&sql).map_err(|_| SearchStatus::ReadFailed)?;
     let mut rows = statement
         .query(params_from_iter(values))
-        .map_err(|_| Outcome::ReadFailed)?;
+        .map_err(|_| SearchStatus::ReadFailed)?;
     let mut current = HashMap::new();
-    while let Some(row) = rows.next().map_err(|_| Outcome::ReadFailed)? {
+    while let Some(row) = rows.next().map_err(|_| SearchStatus::ReadFailed)? {
         check()?;
-        let id: i64 = row.get(0).map_err(|_| Outcome::ReadFailed)?;
-        let node: String = row.get(1).map_err(|_| Outcome::ReadFailed)?;
+        let id: i64 = row.get(0).map_err(|_| SearchStatus::ReadFailed)?;
+        let node: String = row.get(1).map_err(|_| SearchStatus::ReadFailed)?;
         current.insert(id as u64, node);
     }
     Ok(current)
@@ -402,13 +402,13 @@ impl MemoryReadSession {
         let cell = match claim(&token, &owner_key, &epoch, &request_id) {
             Some(c) => c,
             None => {
-                out.kind = Outcome::InvalidInput.tag().into();
+                out.kind = SearchStatus::InvalidInput.tag().into();
                 return out;
             }
         };
         out.queue_ms = cell.since_registered().as_secs_f64() * 1000.;
         let Ok(dimensions) = index.read().map(|vectors| vectors.index.dim_opt()) else {
-            out.kind = Outcome::IndexFailed.tag().into();
+            out.kind = SearchStatus::IndexFailed.tag().into();
             return out;
         };
         let bytes = 40usize
@@ -453,24 +453,24 @@ impl MemoryReadSession {
             || input.embedder.is_empty()
             || input.embedder.len() > 65536
         {
-            out.kind = Outcome::InvalidInput.tag().into();
+            out.kind = SearchStatus::InvalidInput.tag().into();
             return out;
         }
         if cell.cancelled() {
-            out.kind = Outcome::Cancelled.tag().into();
+            out.kind = SearchStatus::Cancelled.tag().into();
             return out;
         }
         if bytes > input.input_budget_bytes as usize || input.allowed_projects.len() > 1000 {
-            out.kind = Outcome::BudgetExceeded.tag().into();
+            out.kind = SearchStatus::BudgetExceeded.tag().into();
             return out;
         }
         if self.unusable.get() {
-            out.kind = Outcome::ReadFailed.tag().into();
+            out.kind = SearchStatus::ReadFailed.tag().into();
             return out;
         }
         let check = || cell.check();
         let Some(connection) = self.connection.as_ref() else {
-            out.kind = Outcome::ReadFailed.tag().into();
+            out.kind = SearchStatus::ReadFailed.tag().into();
             return out;
         };
         let mut guard = ReadGuard {
@@ -494,28 +494,28 @@ impl MemoryReadSession {
             }),
         );
         let mut running = (Stage::Candidate, Instant::now());
-        let result = (|| -> std::result::Result<(), Outcome> {
+        let result = (|| -> std::result::Result<(), SearchStatus> {
             check()?;
             connection
                 .busy_timeout(cell.remaining().min(Duration::from_millis(10)))
-                .map_err(|_| Outcome::ReadFailed)?;
+                .map_err(|_| SearchStatus::ReadFailed)?;
             connection
                 .execute_batch("BEGIN DEFERRED")
-                .map_err(|_| Outcome::ReadFailed)?;
+                .map_err(|_| SearchStatus::ReadFailed)?;
             out.sqlite_executions += 1;
             // Establish snapshot with a real table read before candidate enumeration.
             connection
                 .query_row("SELECT count(*) FROM sqlite_schema", [], |r| {
                     r.get::<_, i64>(0)
                 })
-                .map_err(|_| Outcome::ReadFailed)?;
+                .map_err(|_| SearchStatus::ReadFailed)?;
             out.sqlite_executions += 1;
             // The lexical searcher is fixed here too. Its hits are checked against the snapshot.
             let lexical = lexical
                 .as_ref()
                 .map(|lexical| lexical.search())
                 .transpose()
-                .map_err(|_| Outcome::ReadFailed)?;
+                .map_err(|_| SearchStatus::ReadFailed)?;
             let projects = scope(&input.allowed_projects);
             let lexical_scope = Scope {
                 projects: &input.allowed_projects,
@@ -531,7 +531,7 @@ impl MemoryReadSession {
             };
             // Held through the vector stage, so the allowlist names only vectors the index holds.
             // The owner's changes wait for it; the text stages below run without it.
-            let vectors = index.read().map_err(|_| Outcome::IndexFailed)?;
+            let vectors = index.read().map_err(|_| SearchStatus::IndexFailed)?;
             let inner = &vectors.index;
             // The allowlist comes from the index's own owners: the vectors of the allowed
             // projects' conversations and of their nodes outside a conversation, before
@@ -551,15 +551,15 @@ impl MemoryReadSession {
                     .map(Holder::Project)
                     .collect();
                 let sql = format!("SELECT id FROM sessions WHERE project_id IN ({projects})");
-                let mut statement = connection.prepare(&sql).map_err(|_| Outcome::ReadFailed)?;
+                let mut statement = connection.prepare(&sql).map_err(|_| SearchStatus::ReadFailed)?;
                 let mut rows = statement
                     .query(params_from_iter(project_values()))
-                    .map_err(|_| Outcome::ReadFailed)?;
+                    .map_err(|_| SearchStatus::ReadFailed)?;
                 out.sqlite_executions += 1;
-                while let Some(row) = rows.next().map_err(|_| Outcome::ReadFailed)? {
+                while let Some(row) = rows.next().map_err(|_| SearchStatus::ReadFailed)? {
                     check()?;
                     holders.push(Holder::Session(
-                        row.get(0).map_err(|_| Outcome::ReadFailed)?,
+                        row.get(0).map_err(|_| SearchStatus::ReadFailed)?,
                     ));
                 }
                 let before = input.before_seq.map(|seq| seq as u64);
@@ -601,7 +601,7 @@ impl MemoryReadSession {
                         cell.remaining(),
                         last_call,
                     ) {
-                        return Err(Outcome::BudgetExceeded);
+                        return Err(SearchStatus::BudgetExceeded);
                     }
                     let call = Instant::now();
                     let result = inner.try_search_with_allowlist(query, take, Some(&remaining));
@@ -650,7 +650,7 @@ impl MemoryReadSession {
                             Some(node) => {
                                 found_bytes = found_bytes.saturating_add(node.len());
                                 if found_bytes > input.output_budget_bytes as usize {
-                                    return Err(Outcome::BudgetExceeded);
+                                    return Err(SearchStatus::BudgetExceeded);
                                 }
                                 accepted.insert(parent);
                                 found.push((score, id, node.clone()));
@@ -689,7 +689,7 @@ impl MemoryReadSession {
             let text_check = || {
                 check()?;
                 if text_over() {
-                    Err(Outcome::BudgetExceeded)
+                    Err(SearchStatus::BudgetExceeded)
                 } else {
                     Ok(())
                 }
@@ -699,7 +699,7 @@ impl MemoryReadSession {
             let mut trigram_ms: Option<f64> = None;
             let (mut short_term_ms, mut short_terms_done) = (0., 0u32);
             let mut text_executions = 0u32;
-            let text = (|| -> std::result::Result<(), Outcome> {
+            let text = (|| -> std::result::Result<(), SearchStatus> {
                 let Some(search) = lexical.as_ref() else {
                     return Ok(());
                 };
@@ -754,7 +754,7 @@ impl MemoryReadSession {
                     }
                 }
                 if text_ids.iter().map(String::len).sum::<usize>() > budget {
-                    return Err(Outcome::BudgetExceeded);
+                    return Err(SearchStatus::BudgetExceeded);
                 }
                 Ok(())
             })();
@@ -795,7 +795,7 @@ impl MemoryReadSession {
             out.morph_ms = ms(running.1);
             check()?;
             if out.bytes() > input.output_budget_bytes as usize {
-                return Err(Outcome::BudgetExceeded);
+                return Err(SearchStatus::BudgetExceeded);
             }
             Ok(())
         })();
@@ -803,13 +803,13 @@ impl MemoryReadSession {
         let result = if clean {
             result.and_then(|()| check())
         } else {
-            Err(Outcome::ReadFailed)
+            Err(SearchStatus::ReadFailed)
         };
         if let Err(reason) = result {
             let reason = if clean {
                 check().err().unwrap_or(reason)
             } else {
-                Outcome::ReadFailed
+                SearchStatus::ReadFailed
             };
             out = out.failure(reason, running);
             out.input_logical_bytes = bytes as u32;
@@ -918,7 +918,7 @@ mod tests {
         record_vector_channel(&mut out, Err::<(), _>(()), |_, _| {
             panic!("failed engine must not record hits")
         });
-        assert_eq!(out.kind, Outcome::Success.tag());
+        assert_eq!(out.kind, SearchStatus::Success.tag());
         assert!(out.vector_unavailable);
         assert!(out.vector_ids.is_empty());
         assert_eq!(out.text_ids, ["text-hit"]);
@@ -942,8 +942,8 @@ mod tests {
         out.short_term_ms = 4.;
         out.short_terms_done = 1;
         let started = Instant::now() - Duration::from_millis(40);
-        let failed = out.failure(Outcome::BudgetExceeded, (Stage::Mapping, started));
-        assert_eq!(failed.kind, Outcome::BudgetExceeded.tag());
+        let failed = out.failure(SearchStatus::BudgetExceeded, (Stage::Mapping, started));
+        assert_eq!(failed.kind, SearchStatus::BudgetExceeded.tag());
         assert!(failed.text_ids.is_empty());
         assert_eq!(failed.candidate_count, 3);
         assert_eq!((failed.candidate_ms, failed.vector_ms), (5., 6.));
@@ -1184,7 +1184,7 @@ mod tests {
         assert_eq!(kept(&seqs, &ids, 1), ["e"]);
         assert!(matches!(
             lexical_ids(&c, &seqs, &projects, 1, &|| Ok(())),
-            Err(Outcome::BudgetExceeded)
+            Err(SearchStatus::BudgetExceeded)
         ));
     }
     #[test]

@@ -691,12 +691,12 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       const message = yield* toolMessage({ call, answer });
       // A call whose end is not written stays without one, and the thread's next run tells its
       // model that the result is unknown.
-      const ended = (outcome: "returned" | "failed") =>
+      const ended = (status: "returned" | "failed") =>
         store
           .callEnded({
             threadId,
             toolCallId: call.id,
-            outcome,
+            status,
             result: contentText(message.content),
           })
           .pipe(Effect.ignore({ log: "Warn" }));

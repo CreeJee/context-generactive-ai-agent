@@ -18,7 +18,6 @@ import {
   DeveloperDecisions,
 } from "../../src/kanban/developer-decision.ts";
 import { CardAttempts } from "../../src/kanban/card-attempts.ts";
-import { VerdictFailure } from "../../src/kanban/failures.ts";
 import { preReleaseChoices } from "../../src/kanban/contracts.ts";
 
 const goal = {
@@ -41,7 +40,7 @@ const step = (id: string) => ({
   expectedResults: [],
 });
 
-const orchestrator = BoardAuthor.cases.Orchestrator.make({ runId: "run-1" });
+const plannerRun = BoardAuthor.cases.Run.make({ runId: "run-1" });
 const unclear: DecisionAsked = {
   occasion: DecisionOccasion.ImpactUnclear({ fromVersion: 1, toVersion: 2 }),
   kind: DecisionKind.cases.ImpactUnclear.make({ fromGoalVersion: 1, toGoalVersion: 2 }),
@@ -62,7 +61,7 @@ const boardSession = (sessionId?: string) =>
         openQuestions: [],
         status: "ready",
       },
-      orchestrator,
+      plannerRun,
     );
     const goalInstanceId = yield* workflows.goalInstanceId(id);
     if (goalInstanceId === null) return yield* Effect.die("the Goal has no instance");
@@ -88,7 +87,7 @@ testAgent()("developer decisions", (it) => {
         goalInstanceId,
         cardId: "a",
         ...unclear,
-        author: orchestrator,
+        author: plannerRun,
       });
       expect(request.state).toEqual(DecisionState.Pending());
       expect(yield* cardStatus(sessionId, "a")).toBe("developer_decision");
@@ -98,7 +97,7 @@ testAgent()("developer decisions", (it) => {
         goalInstanceId,
         cardId: "a",
         ...unclear,
-        author: orchestrator,
+        author: plannerRun,
       });
       expect(again.requestId).toBe(request.requestId);
       expect((yield* decisions.pending(sessionId)).map((entry) => entry.requestId)).toEqual([
@@ -135,7 +134,7 @@ testAgent()("developer decisions", (it) => {
       const second = yield* boardSession();
       const ask = (board: typeof first, cardId: string) =>
         Effect.map(
-          decisions.request({ ...board, cardId, ...unclear, author: orchestrator }),
+          decisions.request({ ...board, cardId, ...unclear, author: plannerRun }),
           (request) => request.requestId,
         );
       const firstA = yield* ask(first, "a");
@@ -164,7 +163,7 @@ testAgent()("developer decisions", (it) => {
         cardId: "a",
         occasion: DecisionOccasion.RetryExhausted({ attemptNo: 3 }),
         kind: DecisionKind.cases.RetryExhausted.make({ attempts: 3 }),
-        author: orchestrator,
+        author: plannerRun,
       });
       const answer = (
         fields: Partial<Parameters<typeof decisions.answer>[0]>,
@@ -231,7 +230,7 @@ testAgent()("developer decisions", (it) => {
           goalInstanceId,
           cardId,
           ...unclear,
-          author: orchestrator,
+          author: plannerRun,
         });
       const stopped = yield* request("a");
       const cancelled = yield* request("b");
@@ -245,7 +244,7 @@ testAgent()("developer decisions", (it) => {
       expect(
         yield* decisions.close(
           DecisionScope.Goal({ sessionId, goalInstanceId }),
-          "orchestrator_cancelled",
+          "planner_cancelled",
         ),
       ).toBe(1);
       expect(yield* decisions.pending(sessionId)).toEqual([]);
@@ -253,7 +252,7 @@ testAgent()("developer decisions", (it) => {
         (yield* decisions.forCard(sessionId, goalInstanceId, "a")).map((entry) => entry.state),
       ).toEqual([DecisionState.Closed({ reason: "card_stopped" })]);
       expect(Option.map(yield* decisions.get(cancelled.requestId), (entry) => entry.state)).toEqual(
-        Option.some(DecisionState.Closed({ reason: "orchestrator_cancelled" })),
+        Option.some(DecisionState.Closed({ reason: "planner_cancelled" })),
       );
       expect(yield* executionStatus(stopped.requestId)).toEqual({ status: "interrupted" });
       // The card keeps waiting for whoever stopped it; no answer moved it.
@@ -292,13 +291,13 @@ testAgent()("developer decisions", (it) => {
         ...board,
         cardId: "a",
         ...overlap("goal-other"),
-        author: orchestrator,
+        author: plannerRun,
       });
       const unclearOnB = yield* decisions.request({
         ...board,
         cardId: "b",
         ...unclear,
-        author: orchestrator,
+        author: plannerRun,
       });
       expect(yield* decisions.countOpen(goalScope)).toBe(2);
       expect(yield* decisions.overlapChoice(cardA, "goal-other")).toEqual(Option.none());
@@ -326,15 +325,15 @@ testAgent()("developer decisions", (it) => {
 
       // Closing by kind leaves waits of other kinds.
       expect(
-        yield* decisions.closeKinds(goalScope, ["PreReleaseReview"], "orchestrator_cancelled"),
+        yield* decisions.closeKinds(goalScope, ["PreReleaseReview"], "planner_cancelled"),
       ).toBe(0);
-      expect(
-        yield* decisions.closeKinds(goalScope, ["ImpactUnclear"], "orchestrator_cancelled"),
-      ).toBe(1);
+      expect(yield* decisions.closeKinds(goalScope, ["ImpactUnclear"], "planner_cancelled")).toBe(
+        1,
+      );
       expect(yield* decisions.count(goalScope, "ImpactUnclear", "Closed")).toBe(1);
       expect(
         Option.map(yield* decisions.get(unclearOnB.requestId), (entry) => entry.state),
-      ).toEqual(Option.some(DecisionState.Closed({ reason: "orchestrator_cancelled" })));
+      ).toEqual(Option.some(DecisionState.Closed({ reason: "planner_cancelled" })));
       expect(yield* decisions.countOpen(goalScope)).toBe(0);
     }),
   );
@@ -349,7 +348,7 @@ testAgent()("developer decisions", (it) => {
         cardId: "a",
         occasion: DecisionOccasion.ImpactUnclear({ fromVersion: 1, toVersion: 2 }),
         kind: DecisionKind.cases.ImpactUnclear.make({ fromGoalVersion: 1, toGoalVersion: 2 }),
-        author: orchestrator,
+        author: plannerRun,
       });
       yield* replaceGoal(sessionId);
 
@@ -383,11 +382,11 @@ testAgent()("developer decisions", (it) => {
           cardId: goalDecisionCardId,
           occasion: DecisionOccasion.ProtectedBranchMerge({ head: "abc" }),
           kind: DecisionKind.cases.ProtectedBranchMerge.make({ targetBranch: "main", prAvailable }),
-          author: orchestrator,
+          author: plannerRun,
         });
       const facts = (requestId: string) =>
         sqlAll(
-          "SELECT seq FROM human_decision_facts WHERE execution_id = ? ORDER BY seq",
+          "SELECT seq FROM developer_decision_facts WHERE execution_id = ? ORDER BY seq",
           requestId,
         );
       const [first, raced] = yield* Effect.all([ask(false), ask(false)], {
@@ -454,7 +453,7 @@ testAgent()("developer decisions", (it) => {
                 unansweredDefaults: 0,
                 assumptions: 0,
               }),
-              author: orchestrator,
+              author: plannerRun,
             });
             const answer = (choice: (typeof all)[number]) =>
               decisions.answer({
@@ -492,7 +491,7 @@ testAgent()("developer decisions across a restart", (it) => {
         cardId: "a",
         occasion: DecisionOccasion.IntegrationConflict({ attemptNo: 1, answered: 0 }),
         kind: DecisionKind.cases.IntegrationConflict.make({ files: ["src/a.ts"] }),
-        author: orchestrator,
+        author: plannerRun,
       });
       yield* env.reopen;
 
@@ -527,33 +526,11 @@ testAgent()("developer decisions across a restart", (it) => {
 });
 
 describe("spec verification schemas", () => {
-  plainIt("keeps a Rejected's spec verification under the names 0.11.4 stores", () =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        const old = yield* Schema.decodeEffect(VerdictFailure)({ type: "Rejected", note: "short" });
-        expect(old).toEqual({ _tag: "Rejected", note: "short" });
-        const spec = { specSummary: "s", extractedSignature: "x", rejectionReason: "r" };
-        const withVerification = VerdictFailure.cases.Rejected.make({
-          note: "spec",
-          specVerification: { verification: "behavioral_spec", ...spec },
-        });
-        const stored = yield* Schema.encodeEffect(VerdictFailure)(withVerification);
-        expect(stored).toEqual({
-          type: "Rejected",
-          note: "spec",
-          specCheck: { check: "behavioral_spec", ...spec },
-        });
-        expect(yield* Schema.decodeEffect(VerdictFailure)(stored)).toEqual(withVerification);
-      }),
-    ),
-  );
-
   plainIt("accepts only redesign and update_wiki for a rejected spec verification", () => {
-    const decode = Schema.decodeUnknownResult(DecisionAnswer);
-    expect(Result.isSuccess(decode({ type: "SpecCheckRejected", choice: "redesign" }))).toBe(true);
-    expect(Result.isSuccess(decode({ type: "SpecCheckRejected", choice: "update_wiki" }))).toBe(
-      true,
-    );
-    expect(Result.isFailure(decode({ type: "SpecCheckRejected", choice: "skip" }))).toBe(true);
+    const decode = (choice: string) =>
+      Schema.decodeUnknownResult(DecisionAnswer)({ type: "SpecVerificationRejected", choice });
+    expect(Result.isSuccess(decode("redesign"))).toBe(true);
+    expect(Result.isSuccess(decode("update_wiki"))).toBe(true);
+    expect(Result.isFailure(decode("skip"))).toBe(true);
   });
 });

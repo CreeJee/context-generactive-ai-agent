@@ -30,7 +30,7 @@
 | 완료 조건 | Acceptance criteria | `acceptanceCriteria`     | —                                         | 카드 하나가 통과하려면 맞아야 할 것입니다.    |
 | 검증      | Verification        | `verify`, `verification` | `스펙 검사`, `check`                      | 카드나 Goal이 맞게 됐는지 보는 일입니다.      |
 
-실행이나 요청이 어떻게 끝났는지를 뜻하는 `outcome`(`CardAttemptOutcome` 등)은 기대 결과가 아니므로 그대로 둡니다. 보드를 돌리는 코드(`orchestrator.ts`)는 플래너가 아니라 정해진 규칙이라 이름이 다릅니다.
+`outcome`은 다른 뜻으로도 쓰지 않습니다. 실행이나 요청이 어떻게 끝났는지는 `result`(`CardAttemptResult` 등)로 적습니다. `orchestrator`도 한 이름으로 셋을 가리켰으므로 쓰지 않습니다. 보드를 정해진 규칙대로 돌리는 코드는 보드 루프(`BoardLoop`), 판단하는 에이전트는 플래너, 모델에게 알림을 보내는 쪽은 앱(`app`)입니다.
 
 ## 2계층 위키·질문·판단·어휘
 
@@ -73,19 +73,19 @@
 | 하위 에이전트의 끝           | `settled`, `callSettled`, `onSettled`, `subagent_settlement_not_recorded`                   | `ended`, `callFinished`, `onEnded`, `subagent_end_not_recorded`                                 |
 | 모델 응답 뒤의 도구 실행     | `settled`                                                                                   | `responseEnded`                                                                                 |
 | 계정 추가 로그인의 끝        | `settle`, `settled`                                                                         | `finishLogin`, `finished`                                                                       |
-| 발언 해석과 색인             | `settled`, `settle`                                                                         | `interpreted`, `writeOutcome`                                                                   |
+| 발언 해석과 색인             | `settled`, `settle`                                                                         | `interpreted`, `writeResult`                                                                    |
 | 저장된 비밀 가리기           | `settle`                                                                                    | `writeHidden`                                                                                   |
 | 백그라운드 작업의 끝         | `settled`                                                                                   | `taskEnds`                                                                                      |
 | durable workflow의 한 차례   | `settledResult`                                                                             | `endOfPass`                                                                                     |
 
 업스트림 T3 Code의 스레드 정리(`thread.settle`)와 JavaScript의 `Promise.allSettled`처럼 우리가 정하지 않은 이름은 그대로 둡니다. 정산을 뜻하는 업무 낱말 settlement도 이 기준과 관계없습니다.
 
-## 배포된 뒤에는 바꾸지 않는 이름
+## 저장하고 주고받는 이름
 
-코드는 위 이름을 쓰고, 저장하거나 다른 프로그램과 주고받는 데이터는 배포된 이름을 그대로 쓴다. 앱은 이미 떠 있는 엔진에 붙고 ACP 브리지와 엔진 서버도 따로 갱신되므로, 버전이 다른 둘이 만난다. 데이터의 이름을 바꾸면 옛 버전은 그 값을 읽지 못하거나 말없이 버린다.
+HTTP 경로·필드·값·거절 사유, DB 표·열·JSON, workflow 이름, 모델에게 보이는 도구 이름·입력·결과도 위 이름을 쓴다. 코드와 데이터의 이름이 같으므로 그 사이를 잇는 변환을 두지 않는다.
 
-- HTTP 경로·필드·값·거절 사유, DB 표·열·JSON, workflow 이름이 여기에 든다. 예: `human_decision`, `glossaryTerms`, `/api/projects/glossary`, `no_user_turn`.
-- 두 이름은 Schema의 encode 쪽에서만 잇는다(`Schema.encodeKeys`, `Schema.Literal("human_decision").transform("developer_decision")`). SQL의 `CASE`나 두 이름을 모두 읽는 코드로 잇지 않는다.
-- 배포된 브리지나 앱이 필수로 읽는 필드는 값을 쓰는 곳이 없어도 계속 보낸다. 예: 문맥 사용량의 `cacheRatio`. 빠지면 옛 브리지는 그 이벤트를 통째로 버린다.
-- 새로 만드는 값은 처음부터 표준 이름을 쓴다.
-- 모델에게 보이는 도구 이름·입력·결과는 표준 이름을 쓴다. 이름과 지시문이 같은 엔진에서 함께 나가기 때문이다.
+- 저장된 이름을 바꿀 때는 마이그레이션으로 한 번에 옮긴다. 두 이름을 모두 읽는 코드나 SQL의 `CASE`를 두지 않는다. JSON 안의 이름은 `src/db/stored-json.ts`로 옮긴다.
+- workflow의 이름을 바꾸면 실행 id도 바뀐다. 기다리는 실행의 id를 함께 옮기지 않으면 재시작한 뒤 이어지지 않는다.
+- 주고받는 이름을 바꾸면 Context Agent 앱의 `engineRelease.ts`와 읽는 쪽을 같은 릴리스에서 함께 올린다.
+- 사람과 모델이 쓴 글, 끝난 실행의 id, 옛 마이그레이션이 읽는 이름은 기록이므로 그대로 둔다.
+- 밖에서 정한 이름은 그대로 둔다. AG-UI의 `RUN_FINISHED.outcome`, ACP의 `outcome`과 `turn`이 여기에 든다. ACP의 turn 하나에는 여러 `Run`이 들어갈 수 있어서 `Run`이라고 부르면 틀린 말이 된다.

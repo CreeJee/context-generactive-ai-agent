@@ -129,7 +129,7 @@ export const OwnerReply = Schema.TaggedUnion({
   },
   "controlled-result": {
     ...correlation,
-    outcome: Schema.Literals([
+    status: Schema.Literals([
       "success",
       "cancelled",
       "budget-exceeded",

@@ -1,10 +1,5 @@
 import { Array, Effect, Option, Schema } from "effect";
-import {
-  type OverlayChanges,
-  overlayChangesFields,
-  OverlayStatus,
-  releasedVocabularyKeys,
-} from "../wiki/contracts.ts";
+import { type OverlayChanges, overlayChangesFields, OverlayStatus } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { AgentAssumption, DomainQuestion } from "./contracts.ts";
 import { GoalQuestions } from "./questions.ts";
@@ -18,7 +13,7 @@ import { GoalQuestions } from "./questions.ts";
 export const WikiDiff = Schema.Struct({
   ...overlayChangesFields,
   summaryMarkdown: Schema.String,
-}).pipe(Schema.encodeKeys(releasedVocabularyKeys));
+});
 export type WikiDiff = typeof WikiDiff.Type;
 
 export const PreReleaseBriefingView = Schema.Struct({

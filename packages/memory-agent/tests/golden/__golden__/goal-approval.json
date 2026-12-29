@@ -408,14 +408,14 @@
           "assumptions": [],
           "constraints": [],
           "evidence": [],
-          "nonGoals": [],
-          "openQuestions": [],
-          "outcomes": [
+          "expectedResults": [
             {
               "id": "O1",
               "text": "The notes are read and written"
             }
           ],
+          "nonGoals": [],
+          "openQuestions": [],
           "statement": "Keep the golden notes",
           "status": "active",
           "updatedAt": "<time>",

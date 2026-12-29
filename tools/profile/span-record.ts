@@ -12,7 +12,7 @@ export const SpanRecord = Schema.Struct({
   name: Schema.String,
   startUnixMs: Schema.Finite,
   durationMs: Schema.Finite,
-  outcome: Schema.Literals(["ok", "error", "interrupted"]),
+  status: Schema.Literals(["ok", "error", "interrupted"]),
   /** Numbers and booleans only: string values can carry prompts, paths or provider errors. */
   attributes: Schema.Record(Schema.String, ScalarAttribute),
   /**

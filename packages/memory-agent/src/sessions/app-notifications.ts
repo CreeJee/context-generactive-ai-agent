@@ -16,7 +16,7 @@ import { BackgroundTaskEnd } from "../tools/background-end.ts";
 import { TaskStatusChange } from "../work-trace/task-status.ts";
 
 /**
- * What the app's orchestrator hands a conversation's model without the user typing it: the end of a
+ * What the app hands a conversation's model without the user typing it: the end of a
  * task and the board's call. One table for every sender.
  * A row waits until
  * the model answers the message that tells it; the app restarts never lose one. The user's own
@@ -52,7 +52,7 @@ const insertOnceWith = (sql: SqlClient.SqlClient) => {
       createdAt: Schema.String,
     }),
     execute: (row) => sql`
-      INSERT INTO orchestrator_notifications (id, session_id, sender, delivery, payload, state,
+      INSERT INTO app_notifications (id, session_id, sender, delivery, payload, state,
         created_at)
       VALUES (${row.id}, ${row.sessionId}, ${row.sender}, ${row.delivery}, ${row.payload},
         'waiting', ${row.createdAt})
@@ -84,7 +84,7 @@ export const taskStatusWrites = (sql: SqlClient.SqlClient) => ({
   redact: SqlSchema.void({
     Request: Schema.String,
     execute: (taskId) => sql`
-      UPDATE orchestrator_notifications
+      UPDATE app_notifications
       SET payload = json_set(payload, '$.summary', 'Deleted task lifecycle notification',
         '$.detail', json('{}'))
       WHERE sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
@@ -101,7 +101,7 @@ export const boardCallWrites = (sql: SqlClient.SqlClient) => {
   const dropWaiting = SqlSchema.void({
     Request: Schema.Struct({ sessionId: Schema.String, goalInstanceId: Schema.String }),
     execute: ({ sessionId, goalInstanceId }) => sql`
-      DELETE FROM orchestrator_notifications
+      DELETE FROM app_notifications
       WHERE session_id = ${sessionId} AND sender = 'board' AND state = 'waiting'
         AND json_extract(payload, '$.goalInstanceId') = ${goalInstanceId}`,
   });
@@ -138,7 +138,7 @@ const make = Effect.gen(function* () {
    * later run.
    */
   const waitingAmong = (sessionId: string, among: Statement.Fragment) => sql`
-    SELECT n.id, n.payload, n.created_at AS "createdAt" FROM orchestrator_notifications n
+    SELECT n.id, n.payload, n.created_at AS "createdAt" FROM app_notifications n
     WHERE n.session_id = ${sessionId} AND n.state = 'waiting' AND ${among}
       AND NOT EXISTS (
         SELECT 1 FROM parent_notification_holds h WHERE h.session_id = n.session_id
@@ -174,7 +174,7 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ sessionId: Schema.String, since: Schema.String }),
     Result: Schema.Struct({ waking: Schema.Finite }),
     execute: ({ sessionId, since }) => sql`
-      SELECT 1 AS waking FROM orchestrator_notifications n
+      SELECT 1 AS waking FROM app_notifications n
       WHERE n.session_id = ${sessionId} AND n.state = 'waiting'
         AND n.delivery = 'wake' AND n.sender = 'task' AND n.created_at > ${since}
         AND NOT EXISTS (
@@ -188,7 +188,7 @@ const make = Effect.gen(function* () {
     Request: Schema.Void,
     Result: Schema.Struct({ sessionId: Schema.String }),
     execute: () => sql`
-      SELECT DISTINCT session_id AS "sessionId" FROM orchestrator_notifications
+      SELECT DISTINCT session_id AS "sessionId" FROM app_notifications
       WHERE sender = 'board' AND state = 'waiting'
       ORDER BY session_id`,
   });
@@ -200,7 +200,7 @@ const make = Effect.gen(function* () {
       deliveredAt: Schema.String,
     }),
     execute: ({ sessionId, ids, runId, deliveredAt }) => sql`
-      UPDATE orchestrator_notifications
+      UPDATE app_notifications
       SET state = 'delivered', delivered_run_id = ${runId}, delivered_at = ${deliveredAt}
       WHERE session_id = ${sessionId} AND state = 'waiting' AND id IN ${sql.in(ids)}`,
   });
@@ -228,7 +228,7 @@ const make = Effect.gen(function* () {
 
     /**
      * The waiting rows of the conversation's tasks that its messages do not tell yet, oldest first.
-     * `told` holds the ids they tell (`toldIn`, agent/orchestrator-message.ts). Nothing is
+     * `told` holds the ids they tell (`toldIn`, agent/app-message.ts). Nothing is
      * written: a row is told by the message that carries its id being saved in the conversation, so
      * a run that never saves that message leaves the row for the next run.
      */
@@ -241,7 +241,7 @@ const make = Effect.gen(function* () {
     /**
      * Marks delivered by the run `runId` the conversation's waiting rows the run delivered,
      * whoever sent them: `delivered` holds their ids, read from the run's saved conversation
-     * (`heardBy`, agent/orchestrator-message.ts). A row already delivered stays as it is.
+     * (`heardBy`, agent/app-message.ts). A row already delivered stays as it is.
      */
     heard: (sessionId: string, runId: string, delivered: HashSet.HashSet<string>) =>
       Effect.when(
@@ -254,12 +254,12 @@ const make = Effect.gen(function* () {
 });
 
 /**
- * The persistent orchestrator notifications of every conversation. Reads and writes go through the
+ * The persistent app notifications of every conversation. Reads and writes go through the
  * owner's own `SqlClient`, so a row written survives the process and the writer's scope.
  */
-export class OrchestratorNotifications extends Context.Service<
-  OrchestratorNotifications,
+export class AppNotifications extends Context.Service<
+  AppNotifications,
   Effect.Success<typeof make>
->()("memory-agent/sessions/orchestrator-notifications/OrchestratorNotifications") {
-  static readonly layer = Layer.effect(OrchestratorNotifications, make);
+>()("memory-agent/sessions/app-notifications/AppNotifications") {
+  static readonly layer = Layer.effect(AppNotifications, make);
 }

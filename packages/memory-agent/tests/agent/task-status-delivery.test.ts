@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { expect } from "vite-plus/test";
-import { OrchestratorNotifications, Sessions } from "memory-agent";
+import { AppNotifications, Sessions } from "memory-agent";
 import { messageText } from "../../src/agent/compaction.ts";
 import { taskNotifications } from "../../src/agent/task-notifications.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
@@ -11,10 +11,10 @@ import { sqlGet } from "../support/sql.ts";
 import { leaveTaskEnd } from "../support/task-end.ts";
 import { scriptedRun } from "../support/loop-run.ts";
 
-/** The one row of `orchestrator_notifications` the id names, as fixture SQL reads it. */
+/** The one row of `app_notifications` the id names, as fixture SQL reads it. */
 const changeRow = (id: string) =>
   Effect.flatMap(
-    sqlGet("SELECT state, delivered_run_id FROM orchestrator_notifications WHERE id = ?", id),
+    sqlGet("SELECT state, delivered_run_id FROM app_notifications WHERE id = ?", id),
     Schema.decodeUnknownEffect(
       Schema.Struct({
         state: Schema.Literals(["waiting", "delivered"]),
@@ -23,16 +23,16 @@ const changeRow = (id: string) =>
     ),
   );
 
-/** Whether a message is the orchestrator's and carries the status change's words. */
+/** Whether a message is the app's and carries the status change's words. */
 const tells = (summary: string) => (message: StoredMessage) =>
   message.role === "user" &&
-  message.orchestrator !== undefined &&
+  message.appNote !== undefined &&
   messageText(message).includes(summary);
 
 /** The task notification hooks as chat.ts binds them: the notifications and secure ids. */
 const told = Effect.map(
   Effect.all(
-    { notifications: OrchestratorNotifications, crypto: SecureRandom.SecureRandom },
+    { notifications: AppNotifications, crypto: SecureRandom.SecureRandom },
     { concurrency: 1 },
   ),
   taskNotifications,
@@ -65,7 +65,7 @@ testAgent()(function (it) {
       const stored = yield* (yield* RunStore).thread(session.id);
       const toldMessage = stored.find(
         (message): message is Extract<typeof message, { readonly role: "user" }> =>
-          message.role === "user" && message.orchestrator !== undefined,
+          message.role === "user" && message.appNote !== undefined,
       );
       expect(messageText(toldMessage!)).toContain(summary);
       expect(toldMessage?.toldNotifications).toEqual([id]);

@@ -8,7 +8,7 @@ import { DateTime, Clock, Context, Data, Effect, Layer, Match, Option, Schema } 
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema, type Statement } from "effect/sql";
 import type { JsonValue } from "../json.ts";
-import { taskStatusWrites } from "../sessions/orchestrator-notifications.ts";
+import { taskStatusWrites } from "../sessions/app-notifications.ts";
 import type { TaskStatusKind } from "./task-status.ts";
 import {
   AttemptFailure,
@@ -17,6 +17,7 @@ import {
   AttemptStatus,
   HeartbeatState,
   LifecycleIntent,
+  LifecycleResult,
   type ResumeBlocker,
   type RunEventKind,
   TaskStatus,
@@ -212,20 +213,6 @@ export type LifecycleRequest = Data.TaggedEnum<{
 }>;
 export const LifecycleRequest = Data.taggedEnum<LifecycleRequest>();
 
-/** Where finishing a lifecycle operation left it. */
-export type LifecycleOutcome = Data.TaggedEnum<{
-  completed: {
-    readonly operationId: string;
-    readonly targetId: string;
-    readonly intent?: LifecycleIntent;
-    readonly receiptId?: string | null;
-  };
-  /** A live attempt must stop first; finishing again completes it. */
-  waiting_for_stop: { readonly operationId: string; readonly targetId: string };
-  blocked: { readonly blocker: string; readonly operationId?: string };
-}>;
-export const LifecycleOutcome = Data.taggedEnum<LifecycleOutcome>();
-
 export interface AttemptHandle {
   readonly id: string;
   readonly taskId: string;
@@ -344,7 +331,7 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     // A board run (`isBoardRun`) is the board's to run again; one without a conversation or an
     // agent cannot be continued.
-    const outcome = sql`CASE
+    const afterRestart = sql`CASE
         WHEN task.parent_run_id GLOB 'kanban:*' THEN 'board'
         WHEN task.origin_session_id IS NULL OR task.agent_id IS NULL THEN 'stopped'
         ELSE 'continued'
@@ -353,10 +340,10 @@ const make = Effect.gen(function* () {
       yield* sql`SELECT attempt.id AS "attemptId", attempt.task_id AS "taskId",
           attempt.chat_run_id AS "chatRunId", task.parent_run_id AS "parentRunId",
           task.delivery AS "delivery",
-          CASE ${outcome} WHEN 'continued' THEN task.origin_session_id END AS "continuedSessionId",
-          CASE ${outcome} WHEN 'continued' THEN NULL ELSE task.origin_session_id END
+          CASE ${afterRestart} WHEN 'continued' THEN task.origin_session_id END AS "continuedSessionId",
+          CASE ${afterRestart} WHEN 'continued' THEN NULL ELSE task.origin_session_id END
             AS "notifiedSessionId",
-          CASE ${outcome}
+          CASE ${afterRestart}
             WHEN 'board' THEN ${"Board execution was interrupted by a server restart; the board decides whether to run it again."}
             ELSE ${"Execution was interrupted by a server restart."}
           END AS "summary"
@@ -371,7 +358,7 @@ const make = Effect.gen(function* () {
     const encodedFailure = yield* encodeFailure(failure);
     const failureDetail = yield* encodeFailureDetail(failure);
     yield* run(sql`UPDATE work_tasks AS task
-      SET status = CASE ${outcome}
+      SET status = CASE ${afterRestart}
           WHEN 'board' THEN 'failed' WHEN 'stopped' THEN 'interrupted' ELSE 'resumable'
         END,
         active_attempt_id = NULL, updated_at = ${now}
@@ -468,7 +455,7 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * Leaves a task's status change for its conversation's model in the orchestrator's notifications,
+   * Leaves a task's status change for its conversation's model in the app's notifications,
    * once per `idempotencyKey`: the key is the notification's id, and a key left before stays as it
    * is. A task whose conversation is gone has no one to tell. Returns the id, or null when the
    * conversation is gone.
@@ -886,7 +873,7 @@ const make = Effect.gen(function* () {
     yield* run(sql`DELETE FROM kanban_goal_dependencies
       WHERE goal_instance_id IN (${goals}) OR depends_on IN (${goals})`);
     yield* run(sql`DELETE FROM kanban_goal_ranks WHERE session_id = ${sessionId}`);
-    yield* run(sql`DELETE FROM human_decision_closures WHERE execution_id IN (${executions})`);
+    yield* run(sql`DELETE FROM developer_decision_closures WHERE execution_id IN (${executions})`);
     yield* run(sql`DELETE FROM owner_workflow_executions WHERE execution_id IN (${executions})`);
     yield* run(sql`DELETE FROM workflow_execution_subjects WHERE session_id = ${sessionId}`);
     const purged = (yield* run(sql`DELETE FROM workflow_goal_instances
@@ -983,7 +970,7 @@ const make = Effect.gen(function* () {
         run(sql`UPDATE lifecycle_operations SET status = 'blocked',
             blocker = ${blocker}, updated_at = ${now}
           WHERE id = ${operation.id}`),
-        Option.some(LifecycleOutcome.blocked({ blocker, operationId: operation.id })),
+        Option.some(LifecycleResult.cases.blocked.make({ blocker })),
       );
     // A request recorded before another Goal came to wait for this conversation's Goal.
     if (yield* goalDependents(operation.target_id)) return yield* blockedBy("goal_dependents");
@@ -1001,10 +988,11 @@ const make = Effect.gen(function* () {
   const finalizeSessionLifecycle = (operationId: string) =>
     Effect.gen(function* () {
       const found = yield* first(sql`SELECT * FROM lifecycle_operations WHERE id = ${operationId}`);
-      if (!isTruthy(found)) return LifecycleOutcome.blocked({ blocker: "operation_not_found" });
+      if (!isTruthy(found))
+        return LifecycleResult.cases.blocked.make({ blocker: "operation_not_found" });
       const operation = yield* decodeLifecycleOperation(found);
       if (operation.status === "completed")
-        return LifecycleOutcome.completed({ operationId, targetId: operation.target_id });
+        return LifecycleResult.cases.completed.make({ operationId, targetId: operation.target_id });
       const now = yield* Clock.currentTimeMillis;
       const active = (yield* decodeId(
         yield* first(sql`SELECT coalesce(max(active_attempt_id), '') AS id FROM work_tasks
@@ -1013,7 +1001,10 @@ const make = Effect.gen(function* () {
       if (active !== "") {
         yield* run(sql`UPDATE lifecycle_operations SET status = 'waiting_for_stop', updated_at = ${now}
           WHERE id = ${operationId}`);
-        return LifecycleOutcome.waiting_for_stop({ operationId, targetId: operation.target_id });
+        return LifecycleResult.cases.waiting_for_stop.make({
+          operationId,
+          targetId: operation.target_id,
+        });
       }
       const kept = yield* Match.value(operation.intent).pipe(
         Match.when("restore", () =>
@@ -1040,7 +1031,7 @@ const make = Effect.gen(function* () {
             run(sql`UPDATE lifecycle_operations SET status = 'completed', blocker = NULL,
                 updated_at = ${now}, completed_at = ${now}
               WHERE id = ${operationId}`),
-            LifecycleOutcome.completed({
+            LifecycleResult.cases.completed.make({
               operationId,
               targetId: operation.target_id,
               intent: operation.intent,
@@ -1136,11 +1127,12 @@ const make = Effect.gen(function* () {
   const finalizeTaskLifecycle = (operationId: string) =>
     Effect.gen(function* () {
       const found = yield* first(sql`SELECT * FROM lifecycle_operations WHERE id = ${operationId}`);
-      if (!isTruthy(found)) return LifecycleOutcome.blocked({ blocker: "operation_not_found" });
+      if (!isTruthy(found))
+        return LifecycleResult.cases.blocked.make({ blocker: "operation_not_found" });
       const operation = yield* decodeLifecycleOperation(found);
       if (operation.status === "completed") {
         yield* notifyLifecycle(operation, null);
-        return LifecycleOutcome.completed({ operationId, targetId: operation.target_id });
+        return LifecycleResult.cases.completed.make({ operationId, targetId: operation.target_id });
       }
       const now = yield* Clock.currentTimeMillis;
       const active = yield* first(sql`SELECT 1 FROM work_tasks
@@ -1148,7 +1140,10 @@ const make = Effect.gen(function* () {
       if (isTruthy(active)) {
         yield* run(sql`UPDATE lifecycle_operations SET status = 'waiting_for_stop', updated_at = ${now}
           WHERE id = ${operationId}`);
-        return LifecycleOutcome.waiting_for_stop({ operationId, targetId: operation.target_id });
+        return LifecycleResult.cases.waiting_for_stop.make({
+          operationId,
+          targetId: operation.target_id,
+        });
       }
       const receiptId = yield* Match.value(operation.intent).pipe(
         Match.when("restore", () =>
@@ -1172,7 +1167,7 @@ const make = Effect.gen(function* () {
           updated_at = ${now}, completed_at = ${now}
         WHERE id = ${operationId}`);
       yield* notifyLifecycle(operation, receiptId);
-      return LifecycleOutcome.completed({
+      return LifecycleResult.cases.completed.make({
         operationId,
         targetId: operation.target_id,
         intent: operation.intent,

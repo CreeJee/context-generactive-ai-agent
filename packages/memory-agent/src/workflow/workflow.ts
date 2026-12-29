@@ -37,7 +37,6 @@ import {
   BoardAuthor,
   CardStatus,
   cardContract,
-  releasedCardKeys,
   StepProgressStatus,
   type CardApproval,
 } from "./card.ts";
@@ -102,7 +101,7 @@ export {
 const PersistedPlanStep = Schema.Struct({
   ...keptStepFields,
   status: Schema.Union([CardStatus, StepProgressStatus]),
-}).pipe(Schema.encodeKeys(releasedCardKeys));
+});
 
 /** Reads saved step statuses as card statuses. */
 const cardStatuses = (steps: ReadonlyArray<typeof PersistedPlanStep.Type>): Array<PlanStep> => {
@@ -210,7 +209,7 @@ export class NewGoalTransitionRefused extends Schema.TaggedError<
     "phase_not_authorized",
     "goal_missing",
     "workflow_changed",
-    "run_outcome_uncertain",
+    "run_end_uncertain",
     "transition_pending",
     "run_active",
     "execution_outstanding",
@@ -833,12 +832,12 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 (
                   now,
                 ) => sql`UPDATE workflow_new_goal_requests SET status = 'rejected', reason = ${reason},
-              settled_at = ${now} WHERE run_id = ${runId} AND status = 'accepted'`,
+              resolved_at = ${now} WHERE run_id = ${runId} AND status = 'accepted'`,
               ),
               Effect.as(NewGoalResolution.rejected({ reason })),
             );
           if (run?.thread_id !== sessionId || run.status !== "completed")
-            return yield* reject("run_outcome_uncertain");
+            return yield* reject("run_end_uncertain");
           const latest = yield* latestRevision(sessionId);
           if (Option.getOrUndefined(latest)?.id !== row.source_revision_id)
             return yield* reject("workflow_changed");
@@ -848,7 +847,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
               nowIso.pipe(
                 Effect.flatMap(
                   (now) => sql`UPDATE workflow_new_goal_requests
-                SET status = 'applied', applied_goal_instance_id = ${newId}, settled_at = ${now}
+                SET status = 'applied', applied_goal_instance_id = ${newId}, resolved_at = ${now}
                 WHERE run_id = ${runId} AND status = 'accepted'`,
                 ),
                 Effect.as(NewGoalResolution.applied({ goalInstanceId: newId })),
@@ -873,13 +872,13 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
 
     /** The standing after a board change to `plan`; `closes` when it ends the Plan. */
     const boardEdited = (current: WorkflowState, plan: PlanArtifact, closes: boolean) => {
-      const outcome = goalTransitions.BoardEdited(
+      const transition = goalTransitions.BoardEdited(
         goalState(current),
         GoalEvent.BoardEdited({ closes, ...stepsOf(plan.steps) }),
       );
-      return outcome._tag === "Refused"
-        ? Effect.fail(BoardEditRefused.make({ reason: outcome.reason }))
-        : Effect.succeed(outcome.standing);
+      return transition._tag === "Refused"
+        ? Effect.fail(BoardEditRefused.make({ reason: transition.reason }))
+        : Effect.succeed(transition.standing);
     };
     /** `current` with a board change to its cards, recorded in the ledger. */
     const boardChanged = (
@@ -928,7 +927,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           version: (current.goal?.version ?? 0) + 1,
           updatedAt: now,
         };
-        // A kanban board keeps executing: its orchestrator classifies each card against the new
+        // A kanban board keeps executing: its planner classifies each card against the new
         // Goal instead.
         const { standing } = goalTransitions.GoalEdited(
           goalState(current),
@@ -1002,7 +1001,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
 
       /**
        * What the page says beside `state` that the state alone does not show: a kanban Goal edit
-       * keeps the phase while the orchestrator sorts the cards again for the new Goal version.
+       * keeps the phase while the planner sorts the cards again for the new Goal version.
        */
       display: (
         sessionId: string,
@@ -1016,7 +1015,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
 
       /**
        * Repairs every session whose stored Goal and Plan no transition makes, and returns their ids.
-       * An active kanban board's orchestrator still uses its Plan, so its session is only logged.
+       * An active kanban board's loop still uses its Plan, so its session is only logged.
        */
       checkAll: mapStoreFailure(storedStates()).pipe(
         Effect.flatMap((rows) =>
@@ -1064,14 +1063,14 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           Effect.gen(function* () {
             const current = yield* get(sessionId);
             const state = goalState(current);
-            const outcome =
+            const transition =
               move === "run"
                 ? goalTransitions.ExecutionApproved(state, GoalEvent.ExecutionApproved())
                 : goalTransitions.Navigated(state, GoalEvent.Navigated({ to: move }));
-            if (outcome._tag === "Refused")
-              return yield* WorkflowTransitionRefused.make({ reason: outcome.reason });
+            if (transition._tag === "Refused")
+              return yield* WorkflowTransitionRefused.make({ reason: transition.reason });
             const now = yield* nowIso;
-            const next = withStanding(current, outcome.standing, now);
+            const next = withStanding(current, transition.standing, now);
             if (move === "run") yield* approveGoalOverlay(sessionId);
             return yield* save(sessionId, {
               ...next,
@@ -1089,7 +1088,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           Effect.gen(function* () {
             const current = yield* get(sessionId);
             const state = goalState(current);
-            const outcome = Match.value(action).pipe(
+            const transition = Match.value(action).pipe(
               Match.when("pause", () => goalTransitions.GoalPaused(state, GoalEvent.GoalPaused())),
               Match.when("resume", () =>
                 goalTransitions.GoalResumed(state, GoalEvent.GoalResumed()),
@@ -1097,8 +1096,8 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
               Match.when("stop", () => goalTransitions.GoalStopped(state, GoalEvent.GoalStopped())),
               Match.exhaustive,
             );
-            if (outcome._tag === "Refused")
-              return yield* WorkflowTransitionRefused.make({ reason: outcome.reason });
+            if (transition._tag === "Refused")
+              return yield* WorkflowTransitionRefused.make({ reason: transition.reason });
             const now = yield* nowIso;
             const kind =
               action === "pause"
@@ -1112,7 +1111,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 : action === "resume"
                   ? "Resumed by the user"
                   : "Stopped by the user";
-            const next = withStanding(current, outcome.standing, now);
+            const next = withStanding(current, transition.standing, now);
             return yield* save(sessionId, {
               ...next,
               stageOnly: action === "stop" ? false : next.stageOnly,
@@ -1138,7 +1137,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             }
             const run = Option.getOrUndefined(yield* runOf(runId));
             if (!(runId.length > 0) || run?.thread_id !== sessionId || run.status !== "running")
-              return yield* refuseNewGoal("run_outcome_uncertain");
+              return yield* refuseNewGoal("run_end_uncertain");
             if (yield* pendingNewGoal(sessionId)) return yield* refuseNewGoal("transition_pending");
             yield* checkNewGoal(sessionId, input, GoalEvent.NewGoalRequested(), runId);
             const binding = Option.getOrUndefined(yield* bindingOf(runId));
@@ -1295,12 +1294,12 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         change(
           sessionId,
           Effect.fnUntraced(function* (current) {
-            const outcome = goalTransitions.CardsReclassified(
+            const transition = goalTransitions.CardsReclassified(
               goalState(current),
               GoalEvent.CardsReclassified(),
             );
             if (
-              outcome._tag === "Refused" ||
+              transition._tag === "Refused" ||
               current.plan === null ||
               current.goal?.version !== goalVersion
             )
@@ -1348,11 +1347,11 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
               current.plan?.version !== judged.planVersion
             )
               return false;
-            const outcome = goalTransitions.ExpectedResultsMet(
+            const transition = goalTransitions.ExpectedResultsMet(
               goalState(current),
               GoalEvent.ExpectedResultsMet(),
             );
-            if (outcome._tag === "Refused") return false;
+            if (transition._tag === "Refused") return false;
             const now = yield* nowIso;
             const verification = {
               status: "passed" as const,
@@ -1369,7 +1368,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 goal: { ...current.goal, verification, updatedAt: now },
                 plan: { ...current.plan, verification, updatedAt: now },
               },
-              outcome.standing,
+              transition.standing,
               now,
             );
             const verified = event(
@@ -1410,9 +1409,12 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         transacted(
           Effect.gen(function* () {
             const current = yield* get(sessionId);
-            const outcome = goalTransitions.PlanClosed(goalState(current), GoalEvent.PlanClosed());
-            if (outcome._tag === "Refused")
-              return yield* BoardEditRefused.make({ reason: outcome.reason });
+            const transition = goalTransitions.PlanClosed(
+              goalState(current),
+              GoalEvent.PlanClosed(),
+            );
+            if (transition._tag === "Refused")
+              return yield* BoardEditRefused.make({ reason: transition.reason });
             // The transition refused a missing Plan; this narrows its type.
             if (current.plan === null)
               return yield* BoardEditRefused.make({ reason: "plan_missing" });
@@ -1425,7 +1427,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 closedPlan(current.plan),
                 detail,
                 yield* nowIso,
-                outcome.standing.phase,
+                transition.standing.phase,
               ),
               author,
             );
@@ -1434,7 +1436,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
 
       /**
        * Saves a board change with its author. A user's change to an executing card is stored as a
-       * pending request for the orchestrator and leaves the card as it is.
+       * pending request for the planner and leaves the card as it is.
        */
       editBoard: (sessionId: string, edit: BoardEdit, author: BoardAuthor) =>
         transacted(
@@ -1527,7 +1529,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                           version: plan.version,
                           details: Chunk.append(done.details, detail),
                         }),
-                      // A run's own change never waits for the orchestrator, and no edit closes.
+                      // A run's own change never waits for the planner, and no edit closes.
                       Request: () => Effect.die("a run's Plan edit was stored as a request"),
                       Close: () => Effect.die("a run's Plan edit closed the Plan"),
                     }),

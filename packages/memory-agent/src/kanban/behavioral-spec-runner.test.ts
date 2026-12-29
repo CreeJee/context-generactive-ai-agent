@@ -4,7 +4,7 @@ import { Context, Effect, FileSystem, Layer, Path, Ref } from "effect";
 import { expect } from "vite-plus/test";
 import type { SpecAnchor, WikiView } from "../wiki/contracts.ts";
 import {
-  BehavioralSpecOutcome,
+  BehavioralSpecResult,
   BehavioralSpecRunner,
   SpecCommand,
   type SpecCommandRequest,
@@ -86,10 +86,8 @@ const e2eFiles = {
   "specs/login.e2e.ts": goodSpec,
 };
 const ok = { exitCode: 0, output: "" };
-const reason = (outcome: BehavioralSpecOutcome) =>
-  BehavioralSpecOutcome.$is("Rejected")(outcome)
-    ? outcome.specVerification.rejectionReason
-    : "passed";
+const reason = (result: BehavioralSpecResult) =>
+  BehavioralSpecResult.$is("Rejected")(result) ? result.specVerification.rejectionReason : "passed";
 
 layer(NodeServices.layer)("BehavioralSpecRunner", (it) => {
   it.effect("passes a view without spec anchors and rejects a missing spec file", () =>
@@ -136,9 +134,9 @@ layer(NodeServices.layer)("BehavioralSpecRunner", (it) => {
     Effect.gen(function* () {
       const { "node_modules/.bin/e2e": _, ...noBinary } = e2eFiles;
       const { run, calls } = yield* setup(noBinary, ok);
-      const outcome = yield* run([{ specKind: "e2e", specRef: "specs/login.e2e.ts" }]);
-      expect(outcome._tag).toBe("Rejected");
-      expect(reason(outcome)).toContain("e2e run specs/login.e2e.ts --no-cache");
+      const result = yield* run([{ specKind: "e2e", specRef: "specs/login.e2e.ts" }]);
+      expect(result._tag).toBe("Rejected");
+      expect(reason(result)).toContain("e2e run specs/login.e2e.ts --no-cache");
       expect(yield* Ref.get(calls)).toEqual([]);
     }).pipe(Effect.scoped),
   );

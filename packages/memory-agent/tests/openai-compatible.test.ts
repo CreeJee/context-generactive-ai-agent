@@ -979,7 +979,7 @@ describe("OpenAI compatible settings", () => {
             Effect.gen(function* () {
               MutableRef.set(key, value);
               if (MutableRef.get(rejectWrite))
-                return yield* new Cause.UnknownError(new Error("uncertain keyring outcome"));
+                return yield* new Cause.UnknownError(new Error("uncertain keyring result"));
             }),
         },
         fetcher: nativeFetch((_url, init) =>

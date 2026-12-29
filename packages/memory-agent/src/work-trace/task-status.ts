@@ -16,7 +16,7 @@ export const TaskStatusKind = Schema.Literals([
 export type TaskStatusKind = typeof TaskStatusKind.Type;
 
 /**
- * A Work Trace task's status change, as the orchestrator's notifications keep it until the model
+ * A Work Trace task's status change, as the app's notifications keep it until the model
  * answers the message that tells it.
  */
 export const TaskStatusChange = Schema.TaggedStruct("TaskStatus", {

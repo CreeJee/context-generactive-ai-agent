@@ -336,7 +336,7 @@ testAgent({ testProvider: {} })("skills in a run", (it) => {
         expect(found.invocation?.system.join("\n")).not.toContain("Greet warmly.");
         expect(found.results.join("\n")).toContain("Greet warmly.");
         // Nothing is added after the user's message: the model finds skills when it searches.
-        expect(found.invocation?.history.at(-1)).not.toHaveProperty("orchestrator");
+        expect(found.invocation?.history.at(-1)).not.toHaveProperty("appNote");
         const withSkill = yield* send(
           session,
           `${session}:with`,

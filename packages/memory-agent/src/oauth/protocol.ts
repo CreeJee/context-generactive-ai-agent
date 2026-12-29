@@ -52,12 +52,12 @@ const ProviderStreamFailedReason = Schema.TaggedUnion({
    */
   ResponseInterrupted: { codes: Schema.Array(Schema.String) },
   /** The request may have reached the provider; treated as sent. */
-  RequestOutcomeUnknown: {},
+  RequestResultUnknown: {},
 });
 export const RequestNotSent = ProviderStreamFailedReason.cases.RequestNotSent;
 export const ProviderStatusRejected = ProviderStreamFailedReason.cases.ProviderStatusRejected;
 export const ResponseInterrupted = ProviderStreamFailedReason.cases.ResponseInterrupted;
-export const RequestOutcomeUnknown = ProviderStreamFailedReason.cases.RequestOutcomeUnknown;
+export const RequestResultUnknown = ProviderStreamFailedReason.cases.RequestResultUnknown;
 
 export class ProviderStreamFailed extends Schema.TaggedError<
   ProviderStreamFailed,

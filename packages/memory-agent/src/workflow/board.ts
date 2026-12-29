@@ -53,7 +53,7 @@ const countedBy = (steps: readonly PlanStep[]): CardCounts =>
     noCards,
   );
 
-/** Read side of the board: cards, their authors and the changes waiting for the orchestrator. */
+/** Read side of the board: cards, their authors and the changes waiting for the planner. */
 export class Boards extends Context.Service<
   Boards,
   {

@@ -336,7 +336,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
         );
         const [waiting] = yield* Effect.flatMap(
           sqlAll(
-            "SELECT id FROM orchestrator_notifications WHERE session_id = ? AND sender = 'board'",
+            "SELECT id FROM app_notifications WHERE session_id = ? AND sender = 'board'",
             sessionId,
           ),
           Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.String }))),
@@ -349,10 +349,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
           "the planner run of the retrying Goal",
         );
         const delivered = Effect.flatMap(
-          sqlAll(
-            "SELECT delivered_run_id FROM orchestrator_notifications WHERE id = ?",
-            waiting?.id,
-          ),
+          sqlAll("SELECT delivered_run_id FROM app_notifications WHERE id = ?", waiting?.id),
           Schema.decodeUnknownEffect(Schema.Array(BoardCall)),
         );
         yield* until(

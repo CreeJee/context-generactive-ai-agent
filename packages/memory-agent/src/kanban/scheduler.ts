@@ -353,7 +353,7 @@ const make = Effect.gen(function* () {
 
     /**
      * Records that a card of `goal` waits for a running card of another Goal. A notice the board's
-     * previous look did not record wakes the other board, so both orchestrators hear about it.
+     * previous look did not record wakes the other board, so both boards hear about it.
      */
     notice: Effect.fn("ProjectScheduler.notice")(function* (
       goalInstanceId: string,

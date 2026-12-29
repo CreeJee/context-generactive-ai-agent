@@ -34,7 +34,7 @@ export const kanbanRefusal = {
   PlanDependenciesRejected: ({ issues }: PlanDependenciesRejected) =>
     Effect.fail({ error: "plan_dependencies_rejected", issues } as const),
   PlanExpectedResultsRejected: ({ unknown }: PlanExpectedResultsRejected) =>
-    Effect.fail({ error: "plan_outcomes_rejected", unknown } as const),
+    Effect.fail({ error: "plan_expected_results_rejected", unknown } as const),
   PersistedQueueItemsFailed: ({ reason }: PersistedQueueItemsFailed) =>
     Effect.fail(
       Match.valueTags(reason, {

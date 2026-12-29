@@ -125,8 +125,8 @@ export const LifecycleIntent = Schema.Literals(["archive", "restore", "delete"])
 export type LifecycleIntent = typeof LifecycleIntent.Type;
 
 /**
- * An archive, restore or delete as the page reads it: done, waiting for a live attempt to stop
- * (finishing it again completes it), or blocked with why. The store's own views carry more.
+ * Where finishing an archive, restore or delete left it, as the page reads it: done, waiting for a
+ * live attempt to stop (finishing it again completes it), or blocked with why.
  */
 export const LifecycleResult = JsonTaggedUnion({
   completed: {

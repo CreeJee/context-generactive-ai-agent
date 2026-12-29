@@ -15,7 +15,7 @@ import { isTruthy } from "../truthy.ts";
 import {
   CodeSandbox,
   ProgramCallFailed,
-  ProgramOutcome,
+  ProgramResult,
   type CodeSandboxFailed,
   type ProgramFunction,
 } from "../code/sandbox.ts";
@@ -132,12 +132,12 @@ type RunCodeResult = { readonly logs: readonly string[] } & (
 
 const decodeValue = Schema.decodeEffect(Schema.fromJsonString(JsonValue));
 
-const resultOf = (outcome: ProgramOutcome) => {
+const resultOf = (result: ProgramResult) => {
   const logs =
-    outcome.dropped === 0
-      ? outcome.logs
-      : [...outcome.logs, `(${outcome.dropped} more lines were not kept)`];
-  return ProgramOutcome.match(outcome, {
+    result.dropped === 0
+      ? result.logs
+      : [...result.logs, `(${result.dropped} more lines were not kept)`];
+  return ProgramResult.match(result, {
     Returned: ({ value }): Effect.Effect<RunCodeResult> =>
       decodeValue(value ?? "null").pipe(
         // QuickJS's own JSON.stringify wrote it.

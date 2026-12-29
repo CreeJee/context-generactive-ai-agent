@@ -1,6 +1,6 @@
 import { Effect, Stream } from "effect";
 
-import { cutCallsMessage } from "../../src/agent/orchestrator-message.ts";
+import { cutCallsMessage } from "../../src/agent/app-message.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { RunFailed, runChat, type RunHook, type RunSpec } from "../../src/loop/run.ts";
 import { CutCallCheck } from "../../src/loop/store.ts";

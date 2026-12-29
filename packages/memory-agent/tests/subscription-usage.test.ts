@@ -102,13 +102,13 @@ it.effect.each([
           ),
         now: () => now,
       });
-      const outcome = yield* anthropicSubscriptionUsage({ client, now: () => now }).pipe(
+      const result = yield* anthropicSubscriptionUsage({ client, now: () => now }).pipe(
         Effect.catchTag("SubscriptionUsageRateLimited", (error) =>
           Effect.fail(Option.map(error.retryAfter, Duration.toMillis)),
         ),
         Effect.result,
       );
-      expect(outcome).toEqual(Result.fail(waitMillis));
+      expect(result).toEqual(Result.fail(waitMillis));
     }).pipe(withOAuthTestPlatform),
 );
 

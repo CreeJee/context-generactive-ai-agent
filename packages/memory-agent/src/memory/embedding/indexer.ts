@@ -38,12 +38,12 @@ type Segmentation = Data.TaggedEnum<{
 const Segmentation = Data.taggedEnum<Segmentation>();
 
 /** What the publication commit does with one node, decided in the commit's own transaction. */
-type NodeOutcome = Data.TaggedEnum<{
+type NodeIndexResult = Data.TaggedEnum<{
   indexed: { readonly seq: number };
   "stale-chunks": { readonly vectorIds: readonly number[] };
   "stale-whole": { readonly seq: number };
 }>;
-const NodeOutcome = Data.taggedEnum<NodeOutcome>();
+const NodeIndexResult = Data.taggedEnum<NodeIndexResult>();
 
 const failed =
   (reason: IndexingError["reason"]) =>
@@ -148,29 +148,28 @@ const make = Effect.gen(function* () {
    * Re-reads one node inside the commit transaction. Only a node still unindexed with the text
    * that was embedded is published; anything else drops the native ids it was given.
    */
-  const outcomeOf = (node: Pending, segmentation: Segmentation, vectorIds: readonly number[]) =>
+  const resultOf = (node: Pending, segmentation: Segmentation, vectorIds: readonly number[]) =>
     selectUnindexed(node.seq).pipe(
-      Effect.map((current): NodeOutcome =>
+      Effect.map((current): NodeIndexResult =>
         Option.exists(current, ({ text }) => text === node.text)
-          ? NodeOutcome.indexed({ seq: node.seq })
+          ? NodeIndexResult.indexed({ seq: node.seq })
           : Segmentation.$match(segmentation, {
-              whole: () => NodeOutcome["stale-whole"]({ seq: node.seq }),
-              chunked: () => NodeOutcome["stale-chunks"]({ vectorIds }),
+              whole: () => NodeIndexResult["stale-whole"]({ seq: node.seq }),
+              chunked: () => NodeIndexResult["stale-chunks"]({ vectorIds }),
             }),
       ),
     );
 
-  /** Writes one outcome inside the caller's transaction. */
-  const writeOutcome = NodeOutcome.$match({
-    indexed: (outcome) =>
-      sql`INSERT INTO node_vectors VALUES (${outcome.seq}, ${embedder.identity})`,
+  /** Writes one result inside the caller's transaction. */
+  const writeResult = NodeIndexResult.$match({
+    indexed: (result) => sql`INSERT INTO node_vectors VALUES (${result.seq}, ${embedder.identity})`,
     // The deletion trigger preserves removal IDs even if a purge already cascaded these rows.
     // Uncommitted chunks never enter the search allowlist.
-    "stale-chunks": (outcome) =>
-      sql`DELETE FROM node_vector_chunks WHERE vector_id IN ${sql.in(outcome.vectorIds)}`,
-    "stale-whole": (outcome) =>
+    "stale-chunks": (result) =>
+      sql`DELETE FROM node_vector_chunks WHERE vector_id IN ${sql.in(result.vectorIds)}`,
+    "stale-whole": (result) =>
       sql`INSERT OR IGNORE INTO memory_graph_vector_removals
-          VALUES (${outcome.seq}, ${embedder.identity})`,
+          VALUES (${result.seq}, ${embedder.identity})`,
   });
 
   /** Embeds one batch of not-yet-indexed nodes. Returns how many were indexed. */
@@ -243,17 +242,16 @@ const make = Effect.gen(function* () {
               .withTransaction(
                 Effect.forEach(
                   acceptedNodes,
-                  (node) =>
-                    outcomeOf(node, segmentation, idsOf(node)).pipe(Effect.tap(writeOutcome)),
+                  (node) => resultOf(node, segmentation, idsOf(node)).pipe(Effect.tap(writeResult)),
                   { concurrency: 1 },
                 ),
               )
               .pipe(
                 Effect.mapBoth({
-                  onSuccess: (outcomes) =>
-                    outcomes.reduce(
-                      (committed, outcome) =>
-                        NodeOutcome.$is("indexed")(outcome) ? committed + 1 : committed,
+                  onSuccess: (results) =>
+                    results.reduce(
+                      (committed, result) =>
+                        NodeIndexResult.$is("indexed")(result) ? committed + 1 : committed,
                       0,
                     ),
                   onFailure: failed("mapping-commit-failed"),

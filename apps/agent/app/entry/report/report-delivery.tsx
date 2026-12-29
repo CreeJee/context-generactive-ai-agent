@@ -5,9 +5,9 @@ import type { ReportBundle } from "memory-agent/app-api";
 import { useEffect, useRef, useState } from "react";
 import { readDeliveryStatus, sendReport, setDefectReports } from "./report-client";
 import {
-  DeliveryOutcome,
+  DeliveryState,
   deliveryFailure,
-  deliveryOutcomeText,
+  deliveryStateText,
   WebhookSettings,
 } from "./report-delivery-model";
 
@@ -23,7 +23,7 @@ export function ReportDelivery({
   evidence: ReportBundle | null;
 }) {
   const [webhook, setWebhook] = useState<WebhookSettings>(WebhookSettings.loading());
-  const [outcome, setOutcome] = useState<DeliveryOutcome>(DeliveryOutcome.idle());
+  const [delivery, setDelivery] = useState<DeliveryState>(DeliveryState.idle());
   const [defectReportsSaving, setDefectReportsSaving] = useState(false);
   const [defectReportsFailed, setDefectReportsFailed] = useState(false);
   // The send and the settings run on their own slots so toggling one never cancels the other.
@@ -56,14 +56,14 @@ export function ReportDelivery({
   }, []);
 
   const send = (resend: boolean) => {
-    setOutcome(DeliveryOutcome.sending());
+    setDelivery(DeliveryState.sending());
     run(
       "send",
       sendReport({ text, evidence }, resend).pipe(
         Effect.match({
-          onSuccess: setOutcome,
+          onSuccess: setDelivery,
           onFailure: (error) =>
-            setOutcome(DeliveryOutcome.failed({ reason: deliveryFailure(error) })),
+            setDelivery(DeliveryState.failed({ reason: deliveryFailure(error) })),
         }),
       ),
     );
@@ -85,7 +85,7 @@ export function ReportDelivery({
     );
   };
 
-  const message = deliveryOutcomeText(outcome);
+  const message = deliveryStateText(delivery);
   const config = WebhookSettings.$is("loaded")(webhook) ? webhook.status : null;
   return (
     <div className="space-y-2 text-sm">
@@ -142,7 +142,7 @@ export function ReportDelivery({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={DeliveryOutcome.$is("sending")(outcome)}
+              disabled={DeliveryState.$is("sending")(delivery)}
               onClick={() => send(false)}
               className="rounded-md border px-3 py-2 disabled:opacity-50"
             >
@@ -150,8 +150,8 @@ export function ReportDelivery({
                 Discord로 보내기
               </Trans>
             </button>
-            {(DeliveryOutcome.$is("duplicate")(outcome) ||
-              DeliveryOutcome.$is("uncertain_duplicate")(outcome)) && (
+            {(DeliveryState.$is("duplicate")(delivery) ||
+              DeliveryState.$is("uncertain_duplicate")(delivery)) && (
               <button
                 type="button"
                 onClick={() => send(true)}

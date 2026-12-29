@@ -220,7 +220,7 @@ const make = Effect.gen(function* () {
   const callsFor = (sessionId: string, runId: string) => {
     // A run's own Plan and progress saves are board changes made by that run, through this call.
     const author = (call: ToolCall) =>
-      BoardAuthor.cases.Orchestrator.make({ runId, toolCallId: call.toolCallId });
+      BoardAuthor.cases.Run.make({ runId, toolCallId: call.toolCallId });
     const published = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.tap(effect, () => events.publishSession(sessionId, "run-state"));
     /**
@@ -339,7 +339,7 @@ const make = Effect.gen(function* () {
           (actions) => (input) =>
             actions.markReconciled(
               { sessionId, ...input },
-              BoardAuthor.cases.Orchestrator.make({ runId, toolCallId: call.toolCallId }),
+              BoardAuthor.cases.Run.make({ runId, toolCallId: call.toolCallId }),
             ),
         ),
       });

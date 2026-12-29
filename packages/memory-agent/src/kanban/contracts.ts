@@ -2,8 +2,8 @@ import { Schema } from "effect";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import { CardStatus } from "../workflow/card.ts";
 import { CardHoldReason, VerdictFailure } from "./failures.ts";
-import { DecisionKind, SpecVerificationRejectedTag } from "./developer-decision-schema.ts";
-import { jsonLabeled, jsonTagged, JsonTaggedUnion } from "../json-tagged-union.ts";
+import { DecisionKind } from "./developer-decision-schema.ts";
+import { jsonLabeled, JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * Kanban boards, decisions and project kanban settings as the page reads and answers them. This
@@ -17,34 +17,17 @@ export const ProtectedBranches = Schema.Array(
 );
 
 /** A person's answer; its tag must be the request's kind. */
-export const DecisionAnswer = Schema.Union([
-  Schema.TaggedStruct("IntegrationConflict", {
-    choice: Schema.Literals(["resolved", "rework", "stop"]),
-  }).pipe(jsonTagged),
-  Schema.TaggedStruct("ImpactUnclear", {
-    choice: Schema.Literals(["continue", "replace", "stop"]),
-  }).pipe(jsonTagged),
-  Schema.TaggedStruct("RetryExhausted", {
-    choice: Schema.Literals(["requeue", "stop"]),
-  }).pipe(jsonTagged),
-  Schema.TaggedStruct("ProtectedBranchMerge", {
-    choice: Schema.Literals(["create_pr", "manual_merge"]),
-  }).pipe(jsonTagged),
-  Schema.TaggedStruct("MergeConflict", {
-    choice: Schema.Literals(["resolved", "stop"]),
-  }).pipe(jsonTagged),
-  Schema.TaggedStruct("FileOverlap", {
-    choice: Schema.Literals(["wait", "proceed"]),
-  }).pipe(jsonTagged),
+export const DecisionAnswer = JsonTaggedUnion({
+  IntegrationConflict: { choice: Schema.Literals(["resolved", "rework", "stop"]) },
+  ImpactUnclear: { choice: Schema.Literals(["continue", "replace", "stop"]) },
+  RetryExhausted: { choice: Schema.Literals(["requeue", "stop"]) },
+  ProtectedBranchMerge: { choice: Schema.Literals(["create_pr", "manual_merge"]) },
+  MergeConflict: { choice: Schema.Literals(["resolved", "stop"]) },
+  FileOverlap: { choice: Schema.Literals(["wait", "proceed"]) },
   /** No choice skips the spec verification. */
-  Schema.Struct({
-    _tag: SpecVerificationRejectedTag,
-    choice: Schema.Literals(["redesign", "update_wiki"]),
-  }).pipe(Schema.encodeKeys({ _tag: "type" })),
-  Schema.TaggedStruct("PreReleaseReview", {
-    choice: Schema.Literals(["merge", "create_pr", "manual_merge", "rework"]),
-  }).pipe(jsonTagged),
-]).pipe(Schema.toTaggedUnion("_tag"));
+  SpecVerificationRejected: { choice: Schema.Literals(["redesign", "update_wiki"]) },
+  PreReleaseReview: { choice: Schema.Literals(["merge", "create_pr", "manual_merge", "rework"]) },
+});
 export type DecisionAnswer = typeof DecisionAnswer.Type;
 
 type PreReleaseChoice = (typeof DecisionAnswer.cases.PreReleaseReview.Type)["choice"];
@@ -71,7 +54,7 @@ export const goalDecisionCardId = "@goal";
 
 /** Why a wait ended without an answer. A close is never an answer, and never a refusal. */
 export const DecisionCloseReason = Schema.Literals([
-  "orchestrator_cancelled",
+  "planner_cancelled",
   "goal_replaced",
   "card_stopped",
 ]);
@@ -89,7 +72,7 @@ export const DeveloperDecisionRequest = Schema.Struct({
   sessionId: Schema.String,
   goalInstanceId: Schema.String,
   cardId: Schema.String,
-  /** The latest facts the orchestrator saw at the occasion. */
+  /** The latest facts the board loop saw at the occasion. */
   kind: DecisionKind,
   /** Which facts `kind` is, counting from 1; an answer names it. */
   factsSeq: Schema.Finite,
@@ -129,7 +112,7 @@ export const GoalMergeState = JsonTaggedUnion({
 });
 export type GoalMergeState = typeof GoalMergeState.Type;
 
-/** A Goal instance stopped by the orchestrator until its cards are classified against a new Goal. */
+/** A Goal instance stopped by the board loop until its cards are classified against a new Goal. */
 export const AssignmentHold = Schema.TaggedStruct("GoalChanged", {
   fromVersion: Schema.Int,
   toVersion: Schema.Int,
@@ -204,12 +187,9 @@ const UnjudgedExpectedResult = Schema.Struct({
   expectedResultId: Schema.String,
   failure: VerdictFailure,
   needsUser: Schema.Boolean,
-}).pipe(Schema.encodeKeys({ expectedResultId: "outcomeId" }));
+});
 
-/**
- * The session's kanban board as the loop sees it; `releasedKanbanKeys` are the names it is sent
- * with.
- */
+/** The session's kanban board as the loop sees it. */
 export const KanbanBoardView = Schema.Struct({
   goalInstanceId: Schema.String,
   mode: KanbanMode,
@@ -250,12 +230,6 @@ export const KanbanBoardView = Schema.Struct({
 });
 export type KanbanBoardView = typeof KanbanBoardView.Type;
 
-/** Names of a kanban board's fields that are sent as releases know them. */
-export const releasedKanbanKeys = {
-  unjudgedExpectedResults: "unjudgedOutcomes",
-  unjudgedGoal: "goalCheck",
-} as const;
-
 /** A Goal that started running as a kanban board, and how its cards run. */
 export const KanbanStarted = Schema.Struct({ goalInstanceId: Schema.String, mode: KanbanMode });
 export type KanbanStarted = typeof KanbanStarted.Type;
@@ -274,7 +248,7 @@ export const KanbanActionRefusalReason = Schema.Literals([
   "card_missing",
   "card_running",
   /**
-   * Only the orchestrator's tools raise these two, so no page gets them. `request_missing` is also
+   * Only the planner's tools raise these two, so no page gets them. `request_missing` is also
    * a decision's 404.
    */
   "request_missing",
@@ -301,7 +275,7 @@ export const KanbanActionRefusalReason = Schema.Literals([
   /** Card branches of the Goal exist, cancelled cards' included; they started from the old head. */
   "cards_started",
   /** No verification of the board ended without a verdict. */
-  "nothing_to_recheck",
+  "nothing_to_reverify",
   /** Every verification without a verdict needs a person first: a model, account limit or login. */
   "needs_user",
   /** The card is a part of a part of a split; splitting it again would go past depth 2. */

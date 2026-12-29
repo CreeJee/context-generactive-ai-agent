@@ -55,7 +55,7 @@ import {
   ProviderStatusRejected,
   ProviderStreamFailed,
   RequestNotSent,
-  RequestOutcomeUnknown,
+  RequestResultUnknown,
   ResponseInterrupted,
   type NormalizedStreamEvent,
   type OAuthProvider,
@@ -268,7 +268,7 @@ export interface SubscriptionOAuthErrorContext {
   readonly credentialStage?: CredentialStoreStage;
   /** Allowlisted network/TLS code or a fixed category; never the native exception text. */
   readonly transportCode?: string;
-  /** Fixed route outcome only; never a proxy URL or credentials. */
+  /** Fixed route result only; never a proxy URL or credentials. */
   readonly proxyRoute?: ProxyRoute;
 }
 
@@ -360,7 +360,7 @@ const modelRequestFailed = (provider: OAuthProvider, transportCode: string) =>
     provider,
     reason: isRequestNotSentCode(transportCode)
       ? RequestNotSent.make({ stage: requestNotSentStages[transportCode] })
-      : RequestOutcomeUnknown.make({}),
+      : RequestResultUnknown.make({}),
   });
 
 const providerName = (provider: OAuthProvider) => (provider === "openai" ? "OpenAI" : "Anthropic");
@@ -492,7 +492,7 @@ export interface OAuthConnectionStatus {
 export interface LoginAttempt<E = SubscriptionOAuthError> {
   readonly provider: OAuthProvider;
   readonly authorizationUrl: string;
-  /** The login's outcome; the login finishes whether or not anything waits for it. */
+  /** The login's result; the login finishes whether or not anything waits for it. */
   readonly completed: Effect.Effect<OAuthConnectionStatus, E>;
   readonly cancel: Effect.Effect<void>;
 }
@@ -812,7 +812,7 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
       yield* Ref.set(verifier, Option.none());
       yield* Ref.set(loginActive, false);
       // Closing the listener waits for an in-flight callback, which first rolls back its own
-      // write; the login reports its outcome after that, without holding up the caller.
+      // write; the login reports its result after that, without holding up the caller.
       yield* Effect.forkDetach(
         Effect.gen(function* () {
           yield* Effect.when(Fiber.interrupt(timer), Effect.succeed(!fromTimeout));
@@ -1011,14 +1011,14 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
         );
       }
       // Like the listener's, the exchange outlives the request that brought it; cancel still stops it.
-      const outcome = yield* Effect.forkDetach(
+      const exchange = yield* Effect.forkDetach(
         Effect.gen(function* () {
           const result = yield* Effect.result(redeem(code.value, codeVerifier.value));
           yield* finish(result);
           return result;
         }),
       );
-      return yield* Result.match(yield* Fiber.join(outcome), {
+      return yield* Result.match(yield* Fiber.join(exchange), {
         onSuccess: Effect.succeed,
         onFailure: () => Effect.fail(refused(CallbackRefusal.cases.LoginFailed.make({}))),
       });

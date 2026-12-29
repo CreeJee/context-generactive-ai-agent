@@ -10,7 +10,7 @@
       "namespace": "memory-agent/manual-compaction",
       "value": {
         "clearedThrough": 8,
-        "summarizedTurns": 2
+        "summarizedStatements": 2
       }
     },
     {
@@ -219,8 +219,8 @@
   "summary": [
     {
       "next_call_id": null,
-      "next_turn": 2,
-      "next_turn_node_id": "<id-16>",
+      "next_statement": 2,
+      "next_statement_node_id": "<id-16>",
       "text": "- 사용자 메시지 2개"
     }
   ],

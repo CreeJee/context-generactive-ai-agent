@@ -3,13 +3,9 @@ import { DateTime, HashSet, Schema, Effect, Layer } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { Database } from "../src/db/database.ts";
-import { OrchestratorNotifications } from "../src/sessions/orchestrator-notifications.ts";
-import {
-  LifecycleOutcome,
-  LifecycleRequest,
-  ResumeClaim,
-  WorkTraceStore,
-} from "../src/work-trace/store.ts";
+import { AppNotifications } from "../src/sessions/app-notifications.ts";
+import { LifecycleResult } from "../src/work-trace/contracts.ts";
+import { LifecycleRequest, ResumeClaim, WorkTraceStore } from "../src/work-trace/store.ts";
 import { sqlAll, sqlGet, sqlRun } from "./support/sql.ts";
 
 const stringifyJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -19,11 +15,11 @@ const testLayer = () => {
   return Layer.mergeAll(
     database,
     WorkTraceStore.layer.pipe(Layer.provide(database)),
-    OrchestratorNotifications.layer.pipe(Layer.provide(database)),
+    AppNotifications.layer.pipe(Layer.provide(database)),
   );
 };
 const run = Effect.fnUntraced(function* <A, E>(
-  program: Effect.Effect<A, E, SqlClient.SqlClient | WorkTraceStore | OrchestratorNotifications>,
+  program: Effect.Effect<A, E, SqlClient.SqlClient | WorkTraceStore | AppNotifications>,
 ) {
   const services = yield* Layer.build(testLayer());
   return yield* Effect.provideContext(program, services);
@@ -151,7 +147,7 @@ describe("Work Trace task lifecycle", () => {
           expect(LifecycleRequest.$is("recorded")(requested)).toBe(true);
           if (!LifecycleRequest.$is("recorded")(requested)) return;
           expect(
-            LifecycleOutcome.$is("waiting_for_stop")(
+            LifecycleResult.guards.waiting_for_stop(
               yield* trace.finalizeTaskLifecycle(requested.operationId),
             ),
           ).toBe(true);
@@ -163,11 +159,11 @@ describe("Work Trace task lifecycle", () => {
             "Cancelled",
           );
           const archived = yield* trace.finalizeTaskLifecycle(requested.operationId);
-          expect(LifecycleOutcome.$is("completed")(archived) && archived.intent).toBe("archive");
+          expect(LifecycleResult.guards.completed(archived) && archived.intent).toBe("archive");
           expect((yield* trace.tasks("s1"))[0]?.status).toBe("archived");
           expect(
             yield* sqlGet(
-              `SELECT json_extract(payload, '$.kind') AS kind FROM orchestrator_notifications
+              `SELECT json_extract(payload, '$.kind') AS kind FROM app_notifications
                WHERE sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
                  AND json_extract(payload, '$.taskId') = ?
                ORDER BY rowid DESC LIMIT 1`,
@@ -182,10 +178,8 @@ describe("Work Trace task lifecycle", () => {
           });
           const restoredId = pendingOperationId(restored);
           if (restoredId === null) return;
-          const restoredOutcome = yield* trace.finalizeTaskLifecycle(restoredId);
-          expect(LifecycleOutcome.$is("completed")(restoredOutcome) && restoredOutcome.intent).toBe(
-            "restore",
-          );
+          const finished = yield* trace.finalizeTaskLifecycle(restoredId);
+          expect(LifecycleResult.guards.completed(finished) && finished.intent).toBe("restore");
           expect((yield* trace.tasks("s1"))[0]?.status).toBe("cancelled");
         }),
       ),
@@ -223,7 +217,7 @@ describe("Work Trace task lifecycle", () => {
                 ),
               ),
             );
-        const told = yield* OrchestratorNotifications;
+        const told = yield* AppNotifications;
         yield* finish(yield* startFrom("kanban:g:S1:1"));
         expect(yield* told.wakes("s1")).toBe(false);
         yield* finish(yield* startFrom("parent-1"));
@@ -245,7 +239,7 @@ describe("Work Trace task lifecycle", () => {
         yield* seed();
         const handle = yield* start(trace);
         yield* trace.transitionAttempt(handle, "s1", "completed", "attempt_completed", "Done");
-        expect(yield* sqlGet("SELECT count(*) AS count FROM orchestrator_notifications")).toEqual({
+        expect(yield* sqlGet("SELECT count(*) AS count FROM app_notifications")).toEqual({
           count: 0,
         });
       }),
@@ -291,7 +285,7 @@ describe("Work Trace task lifecycle", () => {
           if (operationId === null) return;
           expect(retried).toMatchObject({ operationId });
           const deleted = yield* trace.finalizeTaskLifecycle(operationId);
-          expect(LifecycleOutcome.$is("completed")(deleted)).toBe(true);
+          expect(LifecycleResult.guards.completed(deleted)).toBe(true);
           expect(deleted).toMatchObject({ intent: "delete", receiptId: expect.any(String) });
           expect((yield* trace.tasks("s1"))[0]?.status).toBe("deleted");
           expect(
@@ -344,7 +338,7 @@ describe("Work Trace task lifecycle", () => {
           expect(receipt).not.toContain("secret.txt");
           expect(
             yield* sqlGet(
-              `SELECT json_extract(payload, '$.kind') AS kind FROM orchestrator_notifications
+              `SELECT json_extract(payload, '$.kind') AS kind FROM app_notifications
                WHERE sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
                  AND json_extract(payload, '$.taskId') = ?
                ORDER BY rowid DESC LIMIT 1`,
@@ -386,7 +380,7 @@ describe("Work Trace task lifecycle", () => {
         });
         expect(
           yield* sqlGet(
-            `SELECT count(*) AS count FROM orchestrator_notifications
+            `SELECT count(*) AS count FROM app_notifications
              WHERE sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
                AND json_extract(payload, '$.kind') = 'deleted'`,
           ),
@@ -469,10 +463,7 @@ describe("Work Trace task lifecycle", () => {
           const sessionOperationId = pendingOperationId(sessionRequest);
           if (sessionOperationId === null) return;
           expect(yield* trace.finalizeSessionLifecycle(sessionOperationId)).toEqual(
-            LifecycleOutcome.blocked({
-              blocker: "task_purge_required",
-              operationId: sessionOperationId,
-            }),
+            LifecycleResult.cases.blocked.make({ blocker: "task_purge_required" }),
           );
           const taskRequest = yield* trace.requestTaskLifecycle({
             sessionId: "s1",
@@ -484,7 +475,7 @@ describe("Work Trace task lifecycle", () => {
           if (taskOperationId === null) return;
           yield* trace.finalizeTaskLifecycle(taskOperationId);
           const sessionDeleted = yield* trace.finalizeSessionLifecycle(sessionOperationId);
-          expect(LifecycleOutcome.$is("completed")(sessionDeleted) && sessionDeleted.intent).toBe(
+          expect(LifecycleResult.guards.completed(sessionDeleted) && sessionDeleted.intent).toBe(
             "delete",
           );
 
@@ -514,7 +505,7 @@ describe("Work Trace task lifecycle", () => {
             yield* sqlGet(
               `SELECT (SELECT count(*) FROM work_tasks) + (SELECT count(*) FROM agent_run_attempts)
                  + (SELECT count(*) FROM agent_invocations) + (SELECT count(*) FROM run_events)
-                 + (SELECT count(*) FROM orchestrator_notifications) AS count`,
+                 + (SELECT count(*) FROM app_notifications) AS count`,
             ),
           ).toEqual({ count: 0 });
           // Only the conversation's own count-only receipt stays.
@@ -566,7 +557,7 @@ describe("Work Trace task lifecycle", () => {
         const operationId = pendingOperationId(requested);
         if (operationId === null) return;
         expect(
-          LifecycleOutcome.$is("completed")(yield* trace.finalizeSessionLifecycle(operationId)),
+          LifecycleResult.guards.completed(yield* trace.finalizeSessionLifecycle(operationId)),
         ).toBe(true);
 
         // Only s2's rows are left.

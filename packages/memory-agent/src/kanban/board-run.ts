@@ -18,13 +18,16 @@ const cardAgentName = /^card-(.+)-g(\d+)$/u;
 
 /**
  * The names `subagent-card-agent.ts` gives the board's agents, each card id in the first group.
- * Verifiers saved before each check got an agent of its own end without the run id.
+ * Verifiers saved before each verification got an agent of its own end without the run id.
  */
 const boardAgentNames: ReadonlyArray<{ readonly role: BoardAgentRole; readonly name: RegExp }> = [
   { role: "card", name: cardAgentName },
   { role: "card_verify", name: new RegExp(`^card-(.+)-verify(?:-${runIdRest})?$`, "u") },
   { role: "goal_verify", name: new RegExp(`^goal-verify(?:-${runIdRest})?$`, "u") },
-  { role: "outcome_verify", name: new RegExp(`^outcome-.+-verify(?:-${runIdRest})?$`, "u") },
+  {
+    role: "expected_result_verify",
+    name: new RegExp(`^expected-result-.+-verify(?:-${runIdRest})?$`, "u"),
+  },
   { role: "goal_merge", name: new RegExp(`^goal-merge-${runIdRest}$`, "u") },
 ];
 

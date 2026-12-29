@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Schema } from "effect";
 
 /**
  * What the app stores and what its HTTP API sends and receives names a case under `type`, never
@@ -20,18 +20,6 @@ export type JsonTaggedCases<CasesByTag extends Record<string, Schema.Struct.Fiel
 export const jsonTagged = <const Tag extends string, const Fields extends Schema.Struct.Fields>(
   struct: Schema.TaggedStruct<Tag, Fields>,
 ): JsonTagged<Tag, Fields> => struct.pipe(Schema.encodeKeys({ _tag: "type" }));
-
-/** The tag of a case the code names `tag` and its JSON still names `released`, as releases do. */
-export const releasedTag = <const Tag extends string, const Released extends string>({
-  tag,
-  released,
-}: {
-  readonly tag: Tag;
-  readonly released: Released;
-}) =>
-  Schema.Literal(released)
-    .transform(tag)
-    .pipe(Schema.withConstructorDefault(Effect.succeed(tag)));
 
 /** A `Schema.TaggedUnion` whose JSON names the case under `type`. */
 export const JsonTaggedUnion = <const CasesByTag extends Record<string, Schema.Struct.Fields>>(

@@ -15,13 +15,9 @@ export const queueDeliveredEvent = "memory-agent.queue.delivered";
 
 /**
  * How a queued message reached the agent: `tool_boundary` added to the conversation when a tool
- * call returned, `next_run` started the next run after the run completed. Stored rows and answers
- * say `next_turn`, the name 0.11.4 gave the second.
+ * call returned, `next_run` started the next run after the run completed.
  */
-export const DeliveryVia = Schema.Union([
-  Schema.Literal("tool_boundary"),
-  Schema.Literal("next_turn").transform("next_run"),
-]);
+export const DeliveryVia = Schema.Literals(["tool_boundary", "next_run"]);
 export type DeliveryVia = typeof DeliveryVia.Type;
 
 const ItemState = JsonTaggedUnion({

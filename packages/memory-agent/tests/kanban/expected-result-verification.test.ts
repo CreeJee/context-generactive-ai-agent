@@ -8,9 +8,9 @@ import {
   kanbanTestLayer,
   openKanbanOwner,
 } from "../../src/testing/kanban.ts";
-import { CardAgentOutcome, CardVerdict } from "../../src/kanban/card-agent.ts";
+import { CardAgentResult, CardVerdict } from "../../src/kanban/card-agent.ts";
 import { VerdictFailure } from "../../src/kanban/failures.ts";
-import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
+import { BoardLoop } from "../../src/kanban/board-loop.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { ExpectedResultLedger } from "../../src/workflow/expected-result-ledger.ts";
@@ -30,7 +30,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         );
         const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
           cores: 6,
-          agent: () => Effect.succeed(CardAgentOutcome.Finished({ report: "done" })),
+          agent: () => Effect.succeed(CardAgentResult.Finished({ report: "done" })),
           // O1's verifier edits the checkout. The one of O2 runs beside it and ends after the edit,
           // the one of O3 ended before.
           verifyExpectedResult: ({ expectedResult, checkout }) =>
@@ -73,7 +73,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               status: "ready",
             });
             yield* workflows.move(session.id, "run");
-            yield* (yield* KanbanOrchestrator).start(session.id);
+            yield* (yield* BoardLoop).start(session.id);
             const goalInstanceId = yield* Effect.fromNullishOr(
               yield* workflows.goalInstanceId(session.id),
             );

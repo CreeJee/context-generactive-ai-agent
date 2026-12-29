@@ -1,13 +1,15 @@
 import { Schema, Struct } from "effect";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
-/**
- * Kanban lifecycle of a Plan step (a board card). `developer_decision` is stored and sent as
- * `human_decision`, the name releases know.
- */
-export const CardStatus = Schema.Union([
-  Schema.Literals(["backlog", "ready", "in_progress", "verify", "done", "blocked"]),
-  Schema.Literal("human_decision").transform("developer_decision"),
+/** Kanban lifecycle of a Plan step (a board card). */
+export const CardStatus = Schema.Literals([
+  "backlog",
+  "ready",
+  "in_progress",
+  "verify",
+  "developer_decision",
+  "done",
+  "blocked",
 ]).annotate({ identifier: "CardStatus" });
 export type CardStatus = typeof CardStatus.Type;
 
@@ -20,9 +22,7 @@ export const CardCounts = Schema.Struct({
   developer_decision: Schema.Finite,
   done: Schema.Finite,
   blocked: Schema.Finite,
-} satisfies Record<CardStatus, typeof Schema.Finite>).pipe(
-  Schema.encodeKeys({ developer_decision: "human_decision" }),
-);
+} satisfies Record<CardStatus, typeof Schema.Finite>);
 export type CardCounts = typeof CardCounts.Type;
 
 export const noCards: CardCounts = {
@@ -65,7 +65,7 @@ export const CardRisk = Schema.Literals(["low", "medium", "high"]).annotate({
 export type CardRisk = typeof CardRisk.Type;
 
 /**
- * Optional card contract. `requiredEvidence` is the evidence the orchestrator picks for the
+ * Optional card contract. `requiredEvidence` is the evidence the planner picks for the
  * card's risk; the step's `evidence` stays the evidence actually recorded.
  */
 export const cardContractFields = {
@@ -73,12 +73,6 @@ export const cardContractFields = {
   risk: Schema.optionalKey(CardRisk),
   requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
   developerDecision: Schema.optionalKey(Schema.String),
-} as const;
-
-/** Names of a card's fields that are stored and sent as releases know them. */
-export const releasedCardKeys = {
-  developerDecision: "humanDecision",
-  expectedResults: "outcomes",
 } as const;
 
 export const cardContractKeys = [
@@ -96,15 +90,16 @@ export const cardContract = <S extends Schema.Struct.Type<typeof cardContractFie
 export const BoardAuthor = JsonTaggedUnion({
   User: {},
   /**
-   * A run changed it. `toolCallId` is the call that saved the change when a workflow tool did, so
-   * the Plan version's memory node can cite that call's node.
+   * A run changed it: the planner's, or one the board started. `toolCallId` is the call that saved
+   * the change when a workflow tool did, so the Plan version's memory node can cite that call's
+   * node.
    */
-  Orchestrator: { runId: Schema.String, toolCallId: Schema.optional(Schema.String) },
+  Run: { runId: Schema.String, toolCallId: Schema.optional(Schema.String) },
 });
 export type BoardAuthor = typeof BoardAuthor.Type;
 
 /**
- * A card a person or the orchestrator put on hold: it stays in backlog while held, even once its
+ * A card a person or the planner put on hold: it stays in backlog while held, even once its
  * dependencies are done, so the loop never assigns it. Releasing it lets it follow them again.
  */
 export const CardHold = Schema.Struct({ by: BoardAuthor, at: Schema.String });

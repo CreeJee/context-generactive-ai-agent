@@ -4,7 +4,7 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { messageText } from "../../src/agent/compaction.ts";
-import { OrchestratorNotifications } from "../../src/sessions/orchestrator-notifications.ts";
+import { AppNotifications } from "../../src/sessions/app-notifications.ts";
 import { boardRunId } from "../../src/kanban/board-run.ts";
 import { Subagents } from "../../src/subagents/subagents.ts";
 import type { ScriptedInvocation, ScriptedResponse } from "../../src/testing/scripted-model.ts";
@@ -164,7 +164,7 @@ const runningRuns = (sessionId: string) =>
 
 const deliveredCompletions = (sessionId: string) =>
   count(
-    `SELECT count(*) AS count FROM orchestrator_notifications
+    `SELECT count(*) AS count FROM app_notifications
      WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
        AND json_extract(payload, '$.kind') = 'completed' AND state = 'delivered'`,
     sessionId,
@@ -251,7 +251,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         Effect.zipWith(
           children.statuses(sessionId, Option.none()),
           count(
-            `SELECT count(*) AS count FROM orchestrator_notifications
+            `SELECT count(*) AS count FROM app_notifications
              WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
                AND state = 'waiting'`,
             sessionId,
@@ -263,7 +263,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       yield* Deferred.succeed(toldGate, undefined);
       expect(yield* Fiber.join(parent)).toBe("Told while working.");
       const notices = (yield* (yield* current(RunStore)).thread(sessionId)).filter(joinedNotice);
-      expect(notices.map((message) => message.role === "user" && message.orchestrator)).toEqual([
+      expect(notices.map((message) => message.role === "user" && message.appNote)).toEqual([
         { next: "run", ended: { background: 0, subagent: 1 } },
       ]);
       // Every request of the run kept the same system prompt.
@@ -310,17 +310,13 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
               messageText(message).includes("Background work completed"),
           ),
         ).toBe(true);
-        // The orchestrator's message started the follow-up; no user statement was made up for it.
+        // The app's message started the follow-up; no user statement was made up for it.
         expect(
-          messages.filter(
-            (message) => message.role === "user" && message.orchestrator === undefined,
-          ),
+          messages.filter((message) => message.role === "user" && message.appNote === undefined),
         ).toHaveLength(2);
         expect(
           messages.flatMap((message) =>
-            message.role === "user" && message.orchestrator !== undefined
-              ? [message.orchestrator]
-              : [],
+            message.role === "user" && message.appNote !== undefined ? [message.appNote] : [],
           ),
         ).toEqual([{ next: "results", ended: { background: 0, subagent: 1 } }]);
       }),
@@ -499,7 +495,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         ),
       ).toBe(0);
       // Follow-ups start only from notifications the session does not hold; cancel holds them.
-      expect(yield* (yield* current(OrchestratorNotifications)).wakes(sessionId)).toBe(false);
+      expect(yield* (yield* current(AppNotifications)).wakes(sessionId)).toBe(false);
       expect((yield* agent.status(sessionId)).running).toBeNull();
       expect(
         yield* count("SELECT count(*) AS count FROM chat_runs WHERE thread_id = ?", sessionId),
@@ -636,14 +632,14 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
           idempotencyKey: `${sessionId}:crash-delivery`,
         });
         expect(
-          (yield* (yield* current(OrchestratorNotifications)).untoldTaskNotifications(
+          (yield* (yield* current(AppNotifications)).untoldTaskNotifications(
             sessionId,
             HashSet.empty(),
           )).map((entry) => entry.id),
         ).toContain(notificationId);
         yield* env.reopen;
         expect(
-          (yield* (yield* env.use(OrchestratorNotifications)).untoldTaskNotifications(
+          (yield* (yield* env.use(AppNotifications)).untoldTaskNotifications(
             sessionId,
             HashSet.empty(),
           )).map((entry) => entry.id),
@@ -670,10 +666,10 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         idempotencyKey: `${sessionId}:held-notification`,
       });
       expect(notificationId).not.toBeNull();
-      expect(yield* (yield* current(OrchestratorNotifications)).wakes(sessionId)).toBe(false);
+      expect(yield* (yield* current(AppNotifications)).wakes(sessionId)).toBe(false);
       yield* env.reopen;
       const reopened = yield* env.use(WorkTraceStore);
-      const told = yield* env.use(OrchestratorNotifications);
+      const told = yield* env.use(AppNotifications);
       expect(yield* reopened.parentNotificationsHeld(sessionId)).toBe(true);
       expect(yield* told.wakes(sessionId)).toBe(false);
       yield* reopened.resumeParentNotifications(sessionId);

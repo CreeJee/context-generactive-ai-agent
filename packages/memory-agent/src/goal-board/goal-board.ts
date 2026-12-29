@@ -96,7 +96,7 @@ export interface ShownDecision {
   readonly request: string;
   /** The card it is about; null when it is about the whole Goal (its merge). */
   readonly card: string | null;
-  /** What it asks, with the facts the orchestrator saw. */
+  /** What it asks, with the facts the board loop saw. */
   readonly kind: DecisionKind;
   /** The facts changed after it first asked. */
   readonly factsChanged: boolean;

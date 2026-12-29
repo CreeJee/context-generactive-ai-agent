@@ -77,10 +77,10 @@ const sameFailureRefusal = (toolName: string) =>
     `${toolName} failed the same way ${sameFailureLimit} times in a row, with whatever arguments it was given, so it was not run again. Fix what the error names, use another tool, or answer. Another refused call stops this run.`,
   );
 
-/** One call, the outcome it returned, and how many times in a row it did. */
+/** One call, the result it returned, and how many times in a row it did. */
 interface Streak {
   readonly call: string;
-  readonly outcome: string;
+  readonly result: string;
   readonly count: number;
 }
 
@@ -153,11 +153,11 @@ const beforeCall = (
       ];
 };
 
-/** The guard after a call it let through returned `outcome`, a failure when `failure` is some. */
+/** The guard after a call it let through returned `result`, a failure when `failure` is some. */
 const afterCall = (
   guard: Guard,
   id: string,
-  outcome: string,
+  result: string,
   failure: Option.Option<string>,
 ): Guard =>
   Option.match(HashMap.get(guard.pending, id), {
@@ -167,12 +167,9 @@ const afterCall = (
       pending: HashMap.remove(guard.pending, id),
       streak: Option.some({
         call,
-        outcome,
+        result,
         count: Option.match(
-          Option.filter(
-            guard.streak,
-            (streak) => streak.call === call && streak.outcome === outcome,
-          ),
+          Option.filter(guard.streak, (streak) => streak.call === call && streak.result === result),
           { onNone: () => 1, onSome: (streak) => streak.count + 1 },
         ),
       }),
@@ -199,7 +196,7 @@ const sameness = (result: JsonValue) =>
     }),
   );
 
-const outcomeOf = (answer: CallAnswer) =>
+const resultOf = (answer: CallAnswer) =>
   Match.valueTags(answer, {
     Returned: ({ result }) => `ok\n${sameness(result)}`,
     Failed: ({ failure }) => `error\n${failure.message}`,
@@ -246,7 +243,7 @@ export const repeatGuardHook = Effect.map(Ref.make(unguarded), (guard): RunHook 
     ),
   answered: (_scope, call, answer) =>
     Ref.update(guard, (current) =>
-      afterCall(current, call.id, outcomeOf(answer), failureOf(answer)),
+      afterCall(current, call.id, resultOf(answer), failureOf(answer)),
     ),
   continues: ({ runId, threadId }) =>
     Effect.flatMap(Ref.get(guard), ({ stoppedAt }) =>

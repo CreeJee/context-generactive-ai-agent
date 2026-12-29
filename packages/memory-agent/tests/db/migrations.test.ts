@@ -23,7 +23,7 @@ const expectedTables = [
   "work_tasks",
   "agent_run_attempts",
   "owner_workflow_executions",
-  "orchestrator_notifications",
+  "app_notifications",
   "queued_messages",
   "lexical_changes",
 ] as const;
@@ -184,7 +184,7 @@ testAgent({ beforeOpen: seed0017 })("upgrade from 0.0.17", (it) => {
         [sessions.waiting, sessions.interrupted].map((session) => ({
           run_id: invoking(session),
           status: "rejected",
-          reason: "run_outcome_uncertain",
+          reason: "run_end_uncertain",
         })),
       );
 

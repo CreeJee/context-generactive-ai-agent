@@ -225,14 +225,14 @@ const pilotEnabled = Effect.map(
 const runArms = Effect.forEach(
   ["auto", "auto-plus-manual"] as const,
   (variant) =>
-    Effect.flatMap(runArm(variant), (outcome) =>
+    Effect.flatMap(runArm(variant), (result) =>
       Effect.andThen(
         // Native stdout/stderr or SDK logging boundary preserves the existing output format.
-        Console.log(stringifyJson(outcome)),
+        Console.log(stringifyJson(result)),
         // A comparison of failed coding/evidence tasks is not worth another paid arm.
         Effect.when(
           Effect.die(new Error("pilot_baseline_quality_failed")),
-          Effect.succeed(!outcome.evidenceCorrect || !outcome.computationCorrect),
+          Effect.succeed(!result.evidenceCorrect || !result.computationCorrect),
         ),
       ),
     ),

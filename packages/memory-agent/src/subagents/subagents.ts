@@ -37,7 +37,7 @@ import { Attachments } from "../attachments/attachments.ts";
 import { modelImagesHook } from "../attachments/model-images.ts";
 import { ContextEngines } from "../agent/context-engine.ts";
 import { CutCallChecks } from "../agent/cut-call-check.ts";
-import { cutCallsMessage } from "../agent/orchestrator-message.ts";
+import { cutCallsMessage } from "../agent/app-message.ts";
 import type { AgUiEvent } from "../loop/chunks.ts";
 import {
   asRunFailed,
@@ -160,7 +160,7 @@ const RunSubagentInput = Schema.Struct({
   ),
   acceptanceCriteria: Schema.optionalKey(
     Schema.Array(Schema.NonEmptyString).annotate({
-      description: "Concrete outcomes and checks to report before considering the task complete.",
+      description: "Concrete results and checks to report before considering the task complete.",
     }),
   ),
 });
@@ -357,7 +357,7 @@ export type SubagentReport =
       readonly taskId: string;
       readonly reason: string;
     };
-type ChildOutcome = Extract<SubagentReport, { answer: string }>;
+type ChildReport = Extract<SubagentReport, { answer: string }>;
 
 /** A retry reruns the task in the same thread, so the child's earlier transcript is in context. */
 const retryMessage = (context: ResumeContext) =>
@@ -625,7 +625,7 @@ const make = Effect.gen(function* () {
     readonly receipt: SubagentReceipt;
     readonly handle: AttemptHandle;
     readonly controller: AbortController;
-    /** Done once the attempt ended and its outcome was recorded. */
+    /** Done once the attempt ended and its result was recorded. */
     readonly ended: Effect.Effect<void>;
     /**
      * The kanban board started it (a card agent, a verifier or a resolver); the board stops it,
@@ -1068,7 +1068,7 @@ const make = Effect.gen(function* () {
         ),
       );
 
-      // Read as the run ended: an abort that comes while its outcome is recorded does not undo
+      // Read as the run ended: an abort that comes while its result is recorded does not undo
       // an answer the child already gave.
       const stoppedForRestart = leftForRestart(binding, controller);
       const stopped = controller.signal.aborted;
@@ -1154,7 +1154,7 @@ const make = Effect.gen(function* () {
         answer,
         error: failureCode,
         memo: memoView(yield* memos.current(threadId)),
-      } satisfies ChildOutcome;
+      } satisfies ChildReport;
     });
 
   type ChildRunFailure = Effect.Error<ReturnType<typeof runChild>>;
@@ -1167,7 +1167,7 @@ const make = Effect.gen(function* () {
     handle: AttemptHandle,
     start: ChildStart = firstStart,
     onEnded: (
-      outcome: ChildOutcome | null,
+      report: ChildReport | null,
     ) => Effect.Effect<unknown, SqlError.SqlError | Schema.SchemaError> = () => Effect.void,
   ) => {
     // Stops the child: the parent's signal, `stopTask` and `stopSession` abort it, and the child's
@@ -1195,9 +1195,9 @@ const make = Effect.gen(function* () {
         boardOwned: isBoardRun(binding.runId),
       };
       // The child's run once it started. Interrupting `work` aborts `controller` instead of the
-      // run, which records its outcome before it ends. Only the service's scope interrupts it
+      // run, which records its result before it ends. Only the service's scope interrupts it
       // from outside, as it shuts down.
-      const running = yield* Ref.make(Option.none<Fiber.Fiber<ChildOutcome, ChildRunFailure>>());
+      const running = yield* Ref.make(Option.none<Fiber.Fiber<ChildReport, ChildRunFailure>>());
       const work = Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const run = yield* Effect.forkScoped(
@@ -1209,7 +1209,7 @@ const make = Effect.gen(function* () {
           );
         }),
       ).pipe(
-        // The child's runtime died before it recorded an outcome. The tag, not the cause's text,
+        // The child's runtime died before it recorded a result. The tag, not the cause's text,
         // is kept: that can hold paths or provider bodies.
         Effect.catchCauseIf(Predicate.not(Cause.hasInterrupts), () =>
           Effect.gen(function* () {
@@ -1226,9 +1226,9 @@ const make = Effect.gen(function* () {
           }),
         ),
         // Keep the named-agent permit until the child's run has stopped and recorded its
-        // outcome. Releasing on Effect interruption alone would let the next message overlap it.
+        // result. Releasing on Effect interruption alone would let the next message overlap it.
         Effect.ensuring(
-          // Waits for the run to end; its outcome was recorded by `work`.
+          // Waits for the run to end; its result was recorded by `work`.
           Effect.flatMap(
             Ref.get(running),
             Option.match({ onNone: () => Effect.void, onSome: Fiber.await }),
@@ -1249,7 +1249,7 @@ const make = Effect.gen(function* () {
         // A child still queued when the service shuts down is left for the next start too.
         Effect.onInterrupt(() => Effect.sync(() => controller.abort(serviceShutdown))),
         Effect.ensuring(
-          // Interruption aborts the child's signal; retain the service until the outcome is
+          // Interruption aborts the child's signal; retain the service until the result is
           // recorded.
           Effect.flatMap(
             Ref.get(running),
@@ -1272,7 +1272,7 @@ const make = Effect.gen(function* () {
                       .pipe(Effect.as(null)),
             }),
           ).pipe(
-            // Before whoever waits for the outcome or the page hears the child ended, so no
+            // Before whoever waits for the result or the page hears the child ended, so no
             // message is taken after that.
             Effect.ensuring(closeInbox(row.id, handle.id)),
             Effect.flatMap(onEnded),
@@ -1757,9 +1757,9 @@ const make = Effect.gen(function* () {
 
     /**
      * Runs one attempt of a named child that no parent chat run started, such as a kanban card's
-     * agent, and waits for its outcome. `register` sees the attempt before the child can call a
+     * agent, and waits for its result. `register` sees the attempt before the child can call a
      * tool; when it fails the child never starts. Interrupting the effect stops the child and
-     * waits until its outcome is recorded.
+     * waits until its result is recorded.
      */
     runAttempt: <E>(
       binding: Omit<SubagentBinding, "abortSignal">,
@@ -1775,7 +1775,7 @@ const make = Effect.gen(function* () {
       register: (handle: AttemptHandle) => Effect.Effect<void, E>,
     ) =>
       Effect.gen(function* () {
-        const childOutcome = yield* Deferred.make<ChildOutcome | null>();
+        const childReport = yield* Deferred.make<ChildReport | null>();
         const launched = yield* Ref.make(false);
         const run = Effect.gen(function* () {
           // Closing this scope aborts the signal, which stops the child.
@@ -1813,14 +1813,14 @@ const make = Effect.gen(function* () {
             continuesCut: attempt.continuesCut ?? false,
             delay: Duration.zero,
           };
-          yield* launch(owned, row, attempt.message, handle, start, (outcome) =>
-            Deferred.succeed(childOutcome, outcome),
+          yield* launch(owned, row, attempt.message, handle, start, (report) =>
+            Deferred.succeed(childReport, report),
           );
-          return yield* Deferred.await(childOutcome);
+          return yield* Deferred.await(childReport);
         });
         // A launched child always ends, also after its signal is aborted.
         return yield* Effect.scoped(run).pipe(
-          Effect.onInterrupt(() => Effect.when(Deferred.await(childOutcome), Ref.get(launched))),
+          Effect.onInterrupt(() => Effect.when(Deferred.await(childReport), Ref.get(launched))),
         );
       }),
 

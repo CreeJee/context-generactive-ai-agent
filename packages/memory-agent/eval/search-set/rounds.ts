@@ -213,7 +213,7 @@ export const writeRounds = Effect.fn("searchSet.rounds")(function* ({
       return "written" as const;
     });
 
-  const outcomes = yield* Effect.forEach(
+  const results = yield* Effect.forEach(
     pending,
     (round) =>
       model
@@ -240,8 +240,8 @@ export const writeRounds = Effect.fn("searchSet.rounds")(function* ({
         ),
     { concurrency },
   );
-  const tally = (outcome: (typeof outcomes)[number]) =>
-    Arr.countBy(outcomes, (each) => each === outcome);
+  const tally = (result: (typeof results)[number]) =>
+    Arr.countBy(results, (each) => each === result);
   yield* Console.log(
     `written ${tally("written")}; skipped ${tally("skipped")}; unanswered ${tally("unanswered")}`,
   );

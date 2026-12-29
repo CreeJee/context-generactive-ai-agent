@@ -35,7 +35,6 @@ import {
   DecisionKind,
   DeveloperDecisionPayload,
   developerDecisionWorkflow,
-  DecisionKindTag,
 } from "./developer-decision-schema.ts";
 
 export { DecisionKind } from "./developer-decision-schema.ts";
@@ -54,7 +53,7 @@ const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.ma
 });
 
 /**
- * Each choice and the card status it leads to; Goal-level choices move no card. The orchestrator
+ * Each choice and the card status it leads to; Goal-level choices move no card. The board loop
  * reads the answer itself for what to do next (for example `wait` and `proceed` both make the
  * card ready again).
  */
@@ -119,7 +118,7 @@ const occasionKey = (occasion: DecisionOccasion) =>
     ProtectedBranchMerge: ({ head }) => `protected_branch:${head}`,
     MergeConflict: ({ goalHead, targetHead }) => `merge_conflict:${goalHead}:${targetHead}`,
     FileOverlap: ({ otherGoalInstanceId }) => `file_overlap:${otherGoalInstanceId}`,
-    SpecVerificationRejected: ({ answered }) => `spec_check_rejected:${answered}`,
+    SpecVerificationRejected: ({ answered }) => `spec_verification_rejected:${answered}`,
     PreReleaseReview: ({ head, closed }) => `pre_release_review:${head}:${closed}`,
   });
 
@@ -131,7 +130,7 @@ export type DecisionAsked = {
   };
 }[DecisionKind["_tag"]];
 
-/** What the orchestrator asks. Asking the same occasion again adds changed facts to its request. */
+/** What the board loop asks. Asking the same occasion again adds changed facts to its request. */
 export type DecisionRequestInput = DecisionAsked & {
   readonly sessionId: string;
   readonly goalInstanceId: string;
@@ -179,7 +178,7 @@ export class DeveloperDecisionRefused extends Schema.TaggedError<
   ]),
 }) {}
 
-const DeveloperDecisionExecution = Workflow.make(developerDecisionWorkflow, {
+export const DeveloperDecisionExecution = Workflow.make(developerDecisionWorkflow, {
   payload: DeveloperDecisionPayload,
   success: Schema.Struct({ answer: DecisionAnswer, applied: Schema.Boolean }),
   error: WorkflowStorageError,
@@ -188,7 +187,9 @@ const DeveloperDecisionExecution = Workflow.make(developerDecisionWorkflow, {
   suspendedRetrySchedule,
 });
 
-const DecisionAnswered = DurableDeferred.make("HumanDecision/Answer", { success: DecisionAnswer });
+const DecisionAnswered = DurableDeferred.make("DeveloperDecision/Answer", {
+  success: DecisionAnswer,
+});
 
 /**
  * Moves the answered card as the user. A card that left `developer_decision`, or a Goal that was
@@ -224,7 +225,7 @@ const decisionHandler = (payload: DeveloperDecisionPayload) =>
   Effect.gen(function* () {
     const answer = yield* DurableDeferred.await(DecisionAnswered);
     const applied = yield* Activity.make({
-      name: "HumanDecision/ApplyAnswer",
+      name: "DeveloperDecision/ApplyAnswer",
       success: Schema.Boolean,
       error: WorkflowStorageError,
       execute: applyAnswer(payload, answer),
@@ -325,13 +326,13 @@ const make = Effect.gen(function* () {
       answer.exit_json -> '$.value' AS answer_json,
       closure.reason AS close_reason
     FROM owner_workflow_executions e
-    JOIN human_decision_facts facts ON facts.execution_id = e.execution_id
-      AND facts.seq = (SELECT max(latest.seq) FROM human_decision_facts latest
+    JOIN developer_decision_facts facts ON facts.execution_id = e.execution_id
+      AND facts.seq = (SELECT max(latest.seq) FROM developer_decision_facts latest
         WHERE latest.execution_id = e.execution_id)
     LEFT JOIN owner_workflow_deferreds answer ON answer.execution_id = e.execution_id
       AND answer.deferred_name = ${DecisionAnswered.name}
       AND answer.exit_json ->> '$._tag' = 'Success'
-    LEFT JOIN human_decision_closures closure ON closure.execution_id = e.execution_id
+    LEFT JOIN developer_decision_closures closure ON closure.execution_id = e.execution_id
     WHERE e.workflow_name = ${developerDecisionWorkflow}) request`;
   /** A `request` row as the `DeveloperDecisionRequest` JSON. */
   const requestJson = sql.literal(`json_object(
@@ -370,11 +371,8 @@ const make = Effect.gen(function* () {
       Goal: ({ sessionId, goalInstanceId }): Condition =>
         sql`request.session_id = ${sessionId} AND request.goal_instance_id = ${goalInstanceId}`,
     });
-  const ofKind = (kinds: EffectArray.NonEmptyReadonlyArray<DecisionKind["_tag"]>) =>
-    Schema.encodeEffect(Schema.Array(DecisionKindTag))(kinds).pipe(
-      Effect.orDie,
-      Effect.map((stored): Condition => sql`request.kind_json ->> '$.type' IN ${sql.in(stored)}`),
-    );
+  const ofKind = (kinds: EffectArray.NonEmptyReadonlyArray<DecisionKind["_tag"]>): Condition =>
+    sql`request.kind_json ->> '$.type' IN ${sql.in(kinds)}`;
 
   const requestsWhere = (conditions: ReadonlyArray<Condition>, order: Condition) =>
     sql`SELECT json_group_array(json_object('key', request.key, 'request', json(${requestJson}))
@@ -422,7 +420,7 @@ const make = Effect.gen(function* () {
       const json = yield* mapStoreFailure(encodeKind(kind));
       const now = yield* Clock.currentTimeMillis;
       const added = yield* mapStoreFailure(sql`
-        INSERT INTO human_decision_facts (execution_id, seq, kind_json, observed_at)
+        INSERT INTO developer_decision_facts (execution_id, seq, kind_json, observed_at)
         SELECT request.request_id, request.facts_seq + 1, ${json}, ${now} FROM ${decisionRequests}
         WHERE request.request_id = ${requestId} AND request.state = 'Pending'
           AND request.kind_json IS NOT ${json}
@@ -432,7 +430,7 @@ const make = Effect.gen(function* () {
   const insertFacts = (executionId: string, seq: number, json: string) =>
     Effect.flatMap(
       Clock.currentTimeMillis,
-      (now) => sql`INSERT INTO human_decision_facts (execution_id, seq, kind_json, observed_at)
+      (now) => sql`INSERT INTO developer_decision_facts (execution_id, seq, kind_json, observed_at)
         VALUES (${executionId}, ${seq}, ${json}, ${now})`,
     );
 
@@ -445,7 +443,7 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const now = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
-      yield* mapStoreFailure(sql`INSERT OR IGNORE INTO human_decision_closures
+      yield* mapStoreFailure(sql`INSERT OR IGNORE INTO developer_decision_closures
         (execution_id, reason, closed_at) VALUES (${request.requestId}, ${reason}, ${now})`);
       yield* provideEngine(DeveloperDecisionExecution.interrupt(request.requestId));
       yield* events.publishSession(request.sessionId, "run-state");
@@ -468,7 +466,7 @@ const make = Effect.gen(function* () {
   // Finish closes that a crash interrupted, and close waits whose Goal was replaced meanwhile.
   const unfinishedCloses = yield* sql`
     SELECT e.execution_id AS "requestId" FROM owner_workflow_executions e
-    JOIN human_decision_closures closure ON closure.execution_id = e.execution_id
+    JOIN developer_decision_closures closure ON closure.execution_id = e.execution_id
     WHERE e.workflow_name = ${developerDecisionWorkflow} AND e.status IN ('running', 'suspended')
     ORDER BY e.execution_id`.pipe(decoded(RequestIdRow));
   yield* Effect.forEach(
@@ -520,7 +518,7 @@ const make = Effect.gen(function* () {
                   () => DeveloperDecisionRefused.make({ reason: "card_missing" }),
                 ),
               ),
-              // The card moves first: a wait never exists for a card the orchestrator still runs.
+              // The card moves first: a wait never exists for a card the board loop still runs.
               Effect.flatMap((card) =>
                 Effect.when(
                   workflows.transitionCard(
@@ -641,12 +639,12 @@ const make = Effect.gen(function* () {
       scope: DecisionScope,
       kinds: EffectArray.NonEmptyReadonlyArray<DecisionKind["_tag"]>,
       reason: DecisionCloseReason,
-    ) => Effect.flatMap(ofKind(kinds), (kind) => closeWhere([inScope(scope), kind], reason)),
+    ) => closeWhere([inScope(scope), ofKind(kinds)], reason),
 
     /** Closes the session's open waits whose Goal is no longer the session's current one. */
     closeSuperseded,
 
-    /** A request in any state, for the orchestrator to read the answer after the card moved. */
+    /** A request in any state, for the board loop to read the answer after the card moved. */
     get: (requestId: string) =>
       Effect.map(
         read(requestId),
@@ -658,12 +656,10 @@ const make = Effect.gen(function* () {
 
     /** How many of the scope's requests of one kind stand where `state` says. */
     count: (scope: DecisionScope, kind: DecisionKind["_tag"], state: DecisionState["_tag"]) =>
-      Effect.flatMap(ofKind([kind]), (stored) =>
-        countWhere([inScope(scope), stored, sql`request.state = ${state}`]),
-      ),
+      countWhere([inScope(scope), ofKind([kind]), sql`request.state = ${state}`]),
 
     /**
-     * The Goal's answered requests whose follow-up the orchestrator loop has not done yet, oldest
+     * The Goal's answered requests whose follow-up the board loop has not done yet, oldest
      * first, with their answers.
      */
     unfollowedAnswers: (sessionId: string, goalInstanceId: string) =>
@@ -682,19 +678,15 @@ const make = Effect.gen(function* () {
      * when nobody chose yet.
      */
     overlapChoice: (scope: DecisionScope, otherGoalInstanceId: string) =>
-      Effect.flatMap(
-        ofKind(["FileOverlap"]),
-        (overlap) =>
-          sql`SELECT request.answer_json ->> '$.choice' AS choice FROM ${decisionRequests}
-            WHERE ${sql.and([
-              inScope(scope),
-              overlap,
-              answered,
-              sql`request.kind_json ->> '$.otherGoalInstanceId' = ${otherGoalInstanceId}`,
-              sql`request.answer_json ->> '$.type' = 'FileOverlap'`,
-            ])}
-            ORDER BY ${newestFirst} LIMIT 1`,
-      ).pipe(
+      sql`SELECT request.answer_json ->> '$.choice' AS choice FROM ${decisionRequests}
+        WHERE ${sql.and([
+          inScope(scope),
+          ofKind(["FileOverlap"]),
+          answered,
+          sql`request.kind_json ->> '$.otherGoalInstanceId' = ${otherGoalInstanceId}`,
+          sql`request.answer_json ->> '$.type' = 'FileOverlap'`,
+        ])}
+        ORDER BY ${newestFirst} LIMIT 1`.pipe(
         decoded(OverlapChoiceRow),
         Effect.map((rows) => Option.map(EffectArray.head(rows), (row) => row.choice)),
       ),

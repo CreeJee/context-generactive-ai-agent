@@ -42,8 +42,6 @@ export type ConversationSettingsChange = typeof ConversationSettingsChange.Type;
 /** Whether a Run may search memory beyond its own project. */
 export const RecallSettings = Schema.Struct({
   crossProjectRecall: Schema.Boolean,
-  // The 0.11.4 ACP client requires this boolean on both GET and POST.
-  externalAgentMemory: Schema.Boolean,
 });
 export type RecallSettings = typeof RecallSettings.Type;
 

@@ -20,10 +20,10 @@ describe("board agents", () => {
     });
     // Verifiers saved before each check had an agent of its own.
     expect(read("kanban:goal-1:c1:verify:x", "card-c1-verify")?.role).toBe("card_verify");
-    expect(read("kanban:goal-1:outcome:O1:verify:x", "outcome-O1-verify")).toEqual({
+    expect(read("kanban:goal-1:expected-result:O1:verify:x", "expected-result-O1-verify")).toEqual({
       goalInstanceId: "goal-1",
       cardId: null,
-      role: "outcome_verify",
+      role: "expected_result_verify",
     });
     expect(read(`kanban:goal-1:goal:verify:${run}`, `goal-verify-${run}`)?.role).toBe(
       "goal_verify",

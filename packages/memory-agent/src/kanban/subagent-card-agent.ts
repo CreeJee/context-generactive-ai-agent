@@ -38,7 +38,7 @@ import { projectWorkflowRules } from "../workflow/sources.ts";
 import { cardToolNames } from "../workflow/card-capabilities.ts";
 import {
   CardAgent,
-  CardAgentOutcome,
+  CardAgentResult,
   CardVerdict,
   CardVerifier,
   GoalConflictResolver,
@@ -76,7 +76,7 @@ import {
 import { cardChangesTextAt } from "./card-changes.ts";
 import { InterfaceReview, InterfaceReviewer } from "./interface-reviewer.ts";
 import {
-  BehavioralSpecOutcome,
+  BehavioralSpecResult,
   BehavioralSpecRunner,
   SpecCommand,
 } from "./behavioral-spec-runner.ts";
@@ -392,18 +392,18 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const failed = (code: AgentFailureCode): CardAgentOutcome =>
-    CardAgentOutcome.Failed({ failure: CardFailure.cases.Agent.make({ code }) });
+  const failed = (code: AgentFailureCode): CardAgentResult =>
+    CardAgentResult.Failed({ failure: CardFailure.cases.Agent.make({ code }) });
   const unavailable = <E extends { readonly _tag: string }>(error: E) =>
     Effect.as(logFailure("Kanban card agent unavailable")(error), failed("unavailable"));
   /** How a working subagent's run ended, as the board reads it. */
-  const endedAs = (outcome: Effect.Success<ReturnType<Subagents["Service"]["runAttempt"]>>) =>
-    Option.match(Option.fromNullishOr(outcome), {
+  const endedAs = (result: Effect.Success<ReturnType<Subagents["Service"]["runAttempt"]>>) =>
+    Option.match(Option.fromNullishOr(result), {
       onNone: () => failed("not_started"),
       onSome: (ended) =>
         Match.value(ended).pipe(
           Match.discriminatorsExhaustive("status")({
-            completed: ({ answer }) => CardAgentOutcome.Finished({ report: answer }),
+            completed: ({ answer }) => CardAgentResult.Finished({ report: answer }),
             failed: () => failed("failed"),
             cancelled: () => failed("cancelled"),
             interrupted: () => failed("cancelled"),
@@ -415,22 +415,22 @@ const make = Effect.gen(function* () {
    * ladder; one that went on
    * with a cut run and saved no step, and every other failure, climbs it.
    */
-  const failedRun = (stored: Option.Option<StoredRun>): CardAgentOutcome =>
+  const failedRun = (stored: Option.Option<StoredRun>): CardAgentResult =>
     stored.pipe(
       Option.filter((run) => cutOutside(run) && madeProgress(run)),
       Option.flatMap((run) => decodeRunFailureCode(run.error?.code)),
       Option.match({
         onNone: () => failed("failed"),
         onSome: (code) =>
-          CardAgentOutcome.Failed({ failure: CardFailure.cases.CutOff.make({ code }) }),
+          CardAgentResult.Failed({ failure: CardFailure.cases.CutOff.make({ code }) }),
       }),
     );
   /** How a card's working agent ended, read with the record of its run. */
   const cardEndedAs = (
-    outcome: Effect.Success<ReturnType<Subagents["Service"]["runAttempt"]>>,
+    result: Effect.Success<ReturnType<Subagents["Service"]["runAttempt"]>>,
     runId: Option.Option<string>,
   ) =>
-    outcome?.status === "failed"
+    result?.status === "failed"
       ? Effect.map(
           Option.match(runId, {
             onNone: () => Effect.succeed(Option.none<StoredRun>()),
@@ -438,7 +438,7 @@ const make = Effect.gen(function* () {
           }),
           failedRun,
         )
-      : Effect.succeed(endedAs(outcome));
+      : Effect.succeed(endedAs(result));
   /**
    * The `RUN_ERROR` code a verifier's last try ended with: why it did not finish, such as a spent
    * account limit or a refused login, so the board and the planner can say who has to act.
@@ -582,7 +582,7 @@ const make = Effect.gen(function* () {
               .join("\n\n");
             const origin = yield* planOrigin(run.sessionId);
             const yielded = yield* yieldRecorder;
-            const outcome = yield* subagents.runAttempt(
+            const result = yield* subagents.runAttempt(
               {
                 project,
                 sessionId: run.sessionId,
@@ -636,8 +636,8 @@ const make = Effect.gen(function* () {
             );
             // A yield stands before any other ending: the card stops without failing.
             return yield* Option.match(yield* yielded.reason, {
-              onSome: (reason) => Effect.succeed(CardAgentOutcome.Yielded({ reason })),
-              onNone: () => Effect.flatMap(Ref.get(ranId), (id) => cardEndedAs(outcome, id)),
+              onSome: (reason) => Effect.succeed(CardAgentResult.Yielded({ reason })),
+              onNone: () => Effect.flatMap(Ref.get(ranId), (id) => cardEndedAs(result, id)),
             });
           });
         return yield* Option.match(selection, {
@@ -733,7 +733,7 @@ const make = Effect.gen(function* () {
                 ...workTools(project, input.projectId, input.sessionId, mcp, skills),
                 recorder.runTool,
               ];
-              const outcome = yield* subagents.runAttempt(
+              const result = yield* subagents.runAttempt(
                 {
                   project,
                   sessionId: input.sessionId,
@@ -759,12 +759,12 @@ const make = Effect.gen(function* () {
               const verdict = yield* recorder.verdict;
               const handle = yield* Ref.get(ran);
               return {
-                ended: { outcome, verdict, handle },
+                ended: { result, verdict, handle },
                 ran: handle,
                 recorded: Option.isSome(verdict),
               };
             });
-          const { outcome, verdict, handle } = yield* whileCutOff(
+          const { result, verdict, handle } = yield* whileCutOff(
             attempt,
             stillWanted(input.sessionId, input.goalInstanceId),
           );
@@ -779,7 +779,7 @@ const make = Effect.gen(function* () {
             ? rejected(VerdictFailure.cases.ChangedWork.make({ files: changed }))
             : Option.isSome(verdict)
               ? verdict.value
-              : outcome?.status === "completed"
+              : result?.status === "completed"
                 ? rejected(VerdictFailure.cases.NoVerdict.make({}))
                 : rejected(
                     VerdictFailure.cases.NotFinished.make(
@@ -935,8 +935,8 @@ const make = Effect.gen(function* () {
     Option.match(view, {
       onNone: () => Effect.succeed(Option.none<CardVerdict>()),
       onSome: (found) =>
-        Effect.map(specRunner.run({ checkout: input.checkout.toolRoot, view: found }), (outcome) =>
-          BehavioralSpecOutcome.$match(outcome, {
+        Effect.map(specRunner.run({ checkout: input.checkout.toolRoot, view: found }), (result) =>
+          BehavioralSpecResult.$match(result, {
             Passed: () => Option.none<CardVerdict>(),
             Rejected: ({ specVerification }) =>
               Option.some(
@@ -982,8 +982,13 @@ const make = Effect.gen(function* () {
         projectId: input.projectId,
         goalInstanceId: input.goalInstanceId,
         worktree: input.checkout,
-        runPrefix: boardRunId(input.goalInstanceId, "outcome", input.expectedResult.id, "verify"),
-        agent: `outcome-${input.expectedResult.id}-verify`,
+        runPrefix: boardRunId(
+          input.goalInstanceId,
+          "expected-result",
+          input.expectedResult.id,
+          "verify",
+        ),
+        agent: `expected-result-${input.expectedResult.id}-verify`,
         message: [
           `Goal: ${input.goal.statement}`,
           `Expected result to check: ${input.expectedResult.id}: ${input.expectedResult.text}`,
@@ -1018,7 +1023,7 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const id = yield* crypto.uuidV7();
               const ran = yield* Ref.make(Option.none<AttemptHandle>());
-              const outcome = yield* subagents.runAttempt(
+              const result = yield* subagents.runAttempt(
                 {
                   project,
                   sessionId: input.sessionId,
@@ -1046,7 +1051,7 @@ const make = Effect.gen(function* () {
                 },
                 (handle) => Ref.set(ran, Option.some(handle)),
               );
-              return { ended: outcome, ran: yield* Ref.get(ran), recorded: false };
+              return { ended: result, ran: yield* Ref.get(ran), recorded: false };
             });
           return endedAs(
             yield* whileCutOff(attempt, stillWanted(input.sessionId, input.goalInstanceId)),

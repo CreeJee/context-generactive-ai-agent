@@ -1,12 +1,9 @@
 import { Effect, HashSet } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
-import { OrchestratorNotifications, Sessions } from "memory-agent";
+import { AppNotifications, Sessions } from "memory-agent";
 import type { NotificationDelivery } from "../../src/agent/notification-delivery.ts";
-import {
-  boardCallWrites,
-  taskStatusWrites,
-} from "../../src/sessions/orchestrator-notifications.ts";
+import { boardCallWrites, taskStatusWrites } from "../../src/sessions/app-notifications.ts";
 import type { TaskStatusChange } from "../../src/work-trace/task-status.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
 import { sqlGet, sqlRun } from "../support/sql.ts";
@@ -44,7 +41,7 @@ const target = Effect.gen(function* () {
       }),
       idOf(name),
     );
-  const notifications = env.use(OrchestratorNotifications);
+  const notifications = env.use(AppNotifications);
   return {
     env,
     to,
@@ -70,7 +67,7 @@ const target = Effect.gen(function* () {
 const idsOf = (rows: ReadonlyArray<{ readonly id: string }>) => rows.map((row) => row.id);
 
 const stateOf = (id: string) =>
-  sqlGet("SELECT state, delivered_run_id FROM orchestrator_notifications WHERE id = ?", id);
+  sqlGet("SELECT state, delivered_run_id FROM app_notifications WHERE id = ?", id);
 
 testAgent()(function (it) {
   it.effect("a task's rows wait, oldest first, until the conversation tells them", () =>
@@ -92,7 +89,7 @@ testAgent()(function (it) {
     Effect.gen(function* () {
       const { to, idOf, untold } = yield* target;
       yield* sqlRun(
-        `INSERT INTO orchestrator_notifications (id, session_id, sender, delivery, payload, state,
+        `INSERT INTO app_notifications (id, session_id, sender, delivery, payload, state,
           created_at)
         VALUES (?, ?, 'task', 'wake', ?, 'waiting', '2026-11-01T00:00:00.000Z')`,
         idOf("shell"),
@@ -183,7 +180,7 @@ testAgent()(function (it) {
     Effect.gen(function* () {
       const { env, to, notifications, idOf, untold } = yield* target;
       yield* sqlRun(
-        `INSERT INTO orchestrator_notifications (id, session_id, sender, delivery, payload, state,
+        `INSERT INTO app_notifications (id, session_id, sender, delivery, payload, state,
           created_at)
         VALUES (?, ?, 'conversation', 'wake', '{}', 'waiting', '2026-11-01T00:00:00.000Z')`,
         idOf("dispatch"),
@@ -271,7 +268,7 @@ testAgent()(function (it) {
 
       // A call that cannot be read stops only its own Goal.
       yield* sqlRun(
-        `UPDATE orchestrator_notifications SET payload = json_set(payload, '$.reasons', 'unknown')
+        `UPDATE app_notifications SET payload = json_set(payload, '$.reasons', 'unknown')
          WHERE id = ?`,
         idOf("c-4"),
       );

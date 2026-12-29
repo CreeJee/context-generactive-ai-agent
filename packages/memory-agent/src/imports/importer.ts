@@ -247,12 +247,12 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
         current.run.pipe(
           Stream.runFoldEffect(
             () => Option.none<PassProgress>(),
-            (outcome, event) =>
+            (result, event) =>
               PassEvent.match(event, {
                 Progress: (progress) =>
                   Effect.as(
                     showActivity(ImportActivity.running({ startedAt, ...progressOf(progress) })),
-                    outcome,
+                    result,
                   ),
                 Finished: (finished) =>
                   Effect.as(
@@ -402,7 +402,7 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
       Effect.forkIn(
         Deferred.await(done).pipe(
           Effect.flatMap((written) => (written > 0 ? indexWritten : Effect.void)),
-          // The pass already recorded its outcome; settings shows it.
+          // The pass already recorded its result; settings shows it.
           ignoreLogged("import_pass_failed"),
         ),
         layerScope,

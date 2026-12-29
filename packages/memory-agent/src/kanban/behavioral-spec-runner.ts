@@ -89,11 +89,11 @@ export class SpecCommand extends Context.Service<
   );
 }
 
-export type BehavioralSpecOutcome = Data.TaggedEnum<{
+export type BehavioralSpecResult = Data.TaggedEnum<{
   Passed: {};
   Rejected: { readonly specVerification: SpecVerificationDetail };
 }>;
-export const BehavioralSpecOutcome = Data.taggedEnum<BehavioralSpecOutcome>();
+export const BehavioralSpecResult = Data.taggedEnum<BehavioralSpecResult>();
 
 /** A spec reference split into its file and optional 1-based line. */
 const parseSpecRef = (specRef: string) => {
@@ -179,9 +179,9 @@ const make = Effect.gen(function* () {
   const rejected = (
     anchor: SpecAnchor,
     rejectionReason: string,
-  ): Effect.Effect<BehavioralSpecOutcome> =>
-    Effect.succeed<BehavioralSpecOutcome>(
-      BehavioralSpecOutcome.Rejected({
+  ): Effect.Effect<BehavioralSpecResult> =>
+    Effect.succeed<BehavioralSpecResult>(
+      BehavioralSpecResult.Rejected({
         specVerification: {
           verification: "behavioral_spec",
           specSummary: `${anchor.specKind} ${anchor.specRef}`,
@@ -285,7 +285,7 @@ const make = Effect.gen(function* () {
             }),
             ({ exitCode, output }) =>
               exitCode === 0
-                ? Effect.succeed<BehavioralSpecOutcome>(BehavioralSpecOutcome.Passed())
+                ? Effect.succeed<BehavioralSpecResult>(BehavioralSpecResult.Passed())
                 : rejected(
                     anchor,
                     `command \`${shown}\` ${exitCode === null ? "timed out after 10 minutes (exit code null)" : `exited with code ${exitCode}`}\n${tail(output)}`,
@@ -301,10 +301,10 @@ const make = Effect.gen(function* () {
   }) {
     return yield* Effect.reduce(
       specAnchorsOf(input.view),
-      (): BehavioralSpecOutcome => BehavioralSpecOutcome.Passed(),
-      (outcome, anchor) =>
-        BehavioralSpecOutcome.$is("Rejected")(outcome)
-          ? Effect.succeed(outcome)
+      (): BehavioralSpecResult => BehavioralSpecResult.Passed(),
+      (result, anchor) =>
+        BehavioralSpecResult.$is("Rejected")(result)
+          ? Effect.succeed(result)
           : runOne(input.checkout, anchor),
     );
   });

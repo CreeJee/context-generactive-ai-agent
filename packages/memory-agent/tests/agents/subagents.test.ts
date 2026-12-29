@@ -464,7 +464,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
           // The parent is not asked or told; the child hears of the call that may have run.
           expect(
             yield* sqlGet(
-              `SELECT count(*) AS told FROM orchestrator_notifications
+              `SELECT count(*) AS told FROM app_notifications
              WHERE json_extract(payload, '$.taskId') = ?
                AND json_extract(payload, '$.kind') = 'interrupted'`,
               ids.task_id,
@@ -525,7 +525,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
       Effect.gen(function* () {
         const env = yield* TestEnv;
         const { sessionId } = yield* parentSession();
-        yield* delegate(sessionId, 'call run_subagent {"task":"check an outcome"}');
+        yield* delegate(sessionId, 'call run_subagent {"task":"verify an expected result"}');
         const ids = yield* latestAttempt(sessionId);
         // The board's verifier stopped mid tool call, as a restart once left one blocked for good.
         yield* sqlTransaction(
@@ -537,7 +537,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
             );
             yield* sqlRun(
               `UPDATE work_tasks SET status = 'running', active_attempt_id = ?,
-              parent_run_id = 'kanban:goal:outcome:O1:verify:run' WHERE id = ?`,
+              parent_run_id = 'kanban:goal:expected-result:O1:verify:run' WHERE id = ?`,
               ids.attempt_id,
               ids.task_id,
             );
@@ -652,7 +652,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
           });
           expect(
             yield* sqlGet(
-              `SELECT count(*) AS told FROM orchestrator_notifications
+              `SELECT count(*) AS told FROM app_notifications
              WHERE json_extract(payload, '$.taskId') = ?
                AND json_extract(payload, '$.kind') = 'interrupted'`,
               ids.task_id,

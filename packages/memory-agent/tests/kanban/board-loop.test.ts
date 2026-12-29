@@ -22,7 +22,7 @@ import { Database } from "../../src/db/database.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { AppEvents } from "../../src/events/app-events.ts";
 import {
-  attemptOutcome,
+  attemptResult,
   card,
   executingBoard,
   executingPlan,
@@ -46,13 +46,13 @@ import {
   KanbanBoardActions,
 } from "../../src/kanban/board-actions.ts";
 import {
-  CardAgentOutcome,
+  CardAgentResult,
   CardVerdict,
   CardVerifier,
   type CardAgentRun,
   type CardVerification,
 } from "../../src/kanban/card-agent.ts";
-import { CardAttemptOutcome, CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { CardAttemptResult, CardAttempts } from "../../src/kanban/card-attempts.ts";
 import { CardRuns, handleCardRun } from "../../src/kanban/card-queue.ts";
 import { CardFailure, CardHoldReason, VerdictFailure } from "../../src/kanban/failures.ts";
 import { GoalSchedules } from "../../src/kanban/goal-schedules.ts";
@@ -69,19 +69,19 @@ import {
   type DeveloperDecisionRequest,
 } from "../../src/kanban/developer-decision.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
-import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
+import { BoardLoop } from "../../src/kanban/board-loop.ts";
 import { CardWorktrees } from "../../src/kanban/worktree.ts";
 
 type Owner = Layer.Success<ReturnType<typeof kanbanBoardOwner>>;
 
-const orchestrator = BoardAuthor.cases.Orchestrator.make({ runId: "test-model" });
+const plannerRun = BoardAuthor.cases.Run.make({ runId: "test-model" });
 const user = BoardAuthor.cases.User.make({});
-const finished: CardAgentOutcome = CardAgentOutcome.Finished({ report: "done" });
+const finished: CardAgentResult = CardAgentResult.Finished({ report: "done" });
 
-/** Opens an owner with the orchestrator loop over the fixture; closing the scope stops it. */
+/** Opens an owner with the board loop over the fixture; closing the scope stops it. */
 const openOwner = (
   fixture: KanbanFixture,
-  agent: (run: CardAgentRun) => Effect.Effect<CardAgentOutcome>,
+  agent: (run: CardAgentRun) => Effect.Effect<CardAgentResult>,
   scope: Scope.Scope,
   options: {
     readonly verify?: (input: CardVerification) => Effect.Effect<void>;
@@ -134,7 +134,7 @@ const startBoard = Effect.fn("startBoard")(function* (
   steps: Parameters<typeof executingPlan>[1],
 ) {
   const board = yield* executingPlan(fixture, steps);
-  yield* (yield* KanbanOrchestrator).start(board.sessionId);
+  yield* (yield* BoardLoop).start(board.sessionId);
   return board;
 });
 
@@ -151,7 +151,7 @@ const answer = Effect.fn("answer")(function* (
   decided: DecisionAnswer,
 ) {
   const answered = yield* (yield* DeveloperDecisions).answer({ ...request, answer: decided });
-  yield* (yield* KanbanOrchestrator).poke(request.goalInstanceId);
+  yield* (yield* BoardLoop).poke(request.goalInstanceId);
   return answered;
 });
 
@@ -231,8 +231,8 @@ const cutDeliveredAgain = (registers: boolean) =>
           cardId: "a",
           attemptNo: 1,
         });
-        expect(Option.getOrNull(stalled)?.outcome).toEqual(
-          CardAttemptOutcome.cases.Failed.make({
+        expect(Option.getOrNull(stalled)?.result).toEqual(
+          CardAttemptResult.cases.Failed.make({
             failure: CardFailure.cases.Agent.make({ code: "not_started" }),
           }),
         );
@@ -371,7 +371,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                   .pipe(Effect.orDie);
                 yield* Deferred.succeed(bStarted, undefined);
                 yield* Deferred.await(aIntegrated);
-                return CardAgentOutcome.Failed({
+                return CardAgentResult.Failed({
                   failure: CardFailure.cases.Agent.make({ code: "failed" }),
                 });
               }
@@ -559,7 +559,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             Effect.gen(function* () {
               yield* Ref.update(calls, Num.increment);
               return (yield* Ref.get(failing))
-                ? CardAgentOutcome.Failed({ failure: boom })
+                ? CardAgentResult.Failed({ failure: boom })
                 : finished;
             }),
           yield* Effect.scope,
@@ -577,7 +577,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* (yield* KanbanBoardActions).moveCard(
               board.sessionId,
               { cardId: "a", from: "blocked", to: "ready" },
-              orchestrator,
+              plannerRun,
             );
             yield* waitForCards(
               board.sessionId,
@@ -600,7 +600,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             // handled: it is the same occasion, so nobody is asked twice.
             const last = { goalInstanceId: board.goalInstanceId, cardId: "a", attemptNo: 6 };
             yield* sqlRun("UPDATE kanban_card_attempts SET handled = 0 WHERE attempt_no = 6");
-            yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
+            yield* (yield* BoardLoop).poke(board.goalInstanceId);
             yield* eventually(
               attempts.attempt(last),
               Option.exists((found) => found.handled),
@@ -719,7 +719,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               title: "Orders",
               summary: "How an order is placed.",
             });
-            const kanban = yield* KanbanOrchestrator;
+            const kanban = yield* BoardLoop;
             expect(yield* Effect.flip(kanban.start(board.sessionId))).toMatchObject({
               _tag: "KanbanStartRefused",
               reason: "spec_not_approved",
@@ -756,7 +756,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           fixture,
           () =>
             Effect.map(Ref.updateAndGet(calls, Num.increment), (count) =>
-              count <= 3 ? CardAgentOutcome.Failed({ failure: cut }) : finished,
+              count <= 3 ? CardAgentResult.Failed({ failure: cut }) : finished,
             ),
           yield* Effect.scope,
         );
@@ -1168,7 +1168,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 board.sessionId,
                 rejected,
                 ChangeDecision.cases.Reject.make({ reason: "out of scope" }),
-                orchestrator,
+                plannerRun,
               ),
             ).toEqual({ status: "rejected" });
             expect(yield* requestStatus(rejected)).toEqual({
@@ -1181,7 +1181,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               board.sessionId,
               applied,
               ChangeDecision.cases.Apply.make({}),
-              orchestrator,
+              plannerRun,
             );
             const second = yield* Queue.take(runs);
             expect(second).toMatchObject({
@@ -1198,7 +1198,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               board.sessionId,
               reassigned,
               ChangeDecision.cases.Reassign.make({}),
-              orchestrator,
+              plannerRun,
             );
             expect(yield* Queue.take(runs)).toMatchObject({
               attemptNo: 3,
@@ -1252,12 +1252,12 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               .pipe(Effect.repeat({ until: Option.exists((goal) => goal.hold !== null) }));
             // a finishes against the earlier Goal; it waits for the verdicts, and nothing else starts.
             yield* Deferred.succeed(releaseA, undefined);
-            yield* attemptOutcome({
+            yield* attemptResult({
               goalInstanceId: board.goalInstanceId,
               cardId: "a",
               attemptNo: 1,
             });
-            yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
+            yield* (yield* BoardLoop).poke(board.goalInstanceId);
             expect(status(yield* waitForCards(board.sessionId, () => true), "a")).toBe(
               "in_progress",
             );
@@ -1277,7 +1277,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                   },
                 }),
               ],
-              orchestrator,
+              plannerRun,
             );
             const cards = yield* waitForCards(
               board.sessionId,
@@ -1349,7 +1349,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                   question: "Does the new Goal still need this?",
                 }),
               ),
-              orchestrator,
+              plannerRun,
             );
             const cards = yield* waitForCards(board.sessionId, () => true);
             expect(cards.map((step) => step.status)).toEqual([
@@ -1380,7 +1380,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* actions.applyGoalChange(
               board.sessionId,
               [GoalChangeVerdict.cases.Stop.make({ cardId: "b", reason: "no longer wanted" })],
-              orchestrator,
+              plannerRun,
             );
             const b = yield* requestOf("b");
             expect(b.state).toEqual(DecisionState.Closed({ reason: "card_stopped" }));
@@ -1395,7 +1395,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const worktrees = yield* CardWorktrees;
             expect((yield* worktrees.goalFolder(board.goalInstanceId)).cardIds).toContain("b");
             yield* replaceGoal(board.sessionId);
-            yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
+            yield* (yield* BoardLoop).poke(board.goalInstanceId);
             const c = yield* eventually(
               requestOf("c"),
               (request) => !DecisionState.$is("Pending")(request.state),
@@ -1449,7 +1449,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               BoardEdit.cases.ClosePlan.make({ planVersion }),
               user,
             );
-            yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
+            yield* (yield* BoardLoop).poke(board.goalInstanceId);
 
             yield* Deferred.await(stopped);
             yield* eventually(
@@ -1500,7 +1500,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               { ...card("b"), dependsOn: ["a"] },
             ]);
             const workflows = yield* Workflows;
-            const orchestrator = yield* KanbanOrchestrator;
+            const boardLoop = yield* BoardLoop;
             yield* Deferred.await(started);
             yield* workflows.controlGoal(board.sessionId, "pause");
             // The running card finishes; the card it unblocks waits for the Goal to resume.
@@ -1511,7 +1511,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               ),
               (found) => found === "done",
             );
-            yield* orchestrator.poke(board.goalInstanceId);
+            yield* boardLoop.poke(board.goalInstanceId);
             yield* Effect.sleep("300 millis");
             expect(yield* Ref.get(ran)).toEqual(["a"]);
             expect(status((yield* workflows.get(board.sessionId)).plan?.steps ?? [], "b")).toBe(
@@ -1519,7 +1519,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             );
 
             yield* workflows.controlGoal(board.sessionId, "stop");
-            yield* orchestrator.poke(board.goalInstanceId);
+            yield* boardLoop.poke(board.goalInstanceId);
             yield* eventually(
               (yield* CardAttempts).goal(board.goalInstanceId),
               Option.exists((goal) => !goal.active),
@@ -1554,29 +1554,29 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* startBoard(fixture, [card("a")]);
             const workflows = yield* Workflows;
-            const orchestrator = yield* KanbanOrchestrator;
+            const boardLoop = yield* BoardLoop;
             const attempts = yield* CardAttempts;
             yield* Deferred.await(started);
             const { running } = yield* CardRuns;
             yield* eventually(FiberMap.has(running, `${board.goalInstanceId}:a`), Boolean);
             yield* workflows.controlGoal(board.sessionId, "pause");
-            yield* orchestrator.stopCards(board.sessionId);
+            yield* boardLoop.stopCards(board.sessionId);
 
             expect(status((yield* workflows.get(board.sessionId)).plan?.steps ?? [], "a")).toBe(
               "ready",
             );
             const stopped = yield* eventually(
               attempts.attempt({ goalInstanceId: board.goalInstanceId, cardId: "a", attemptNo: 1 }),
-              Option.exists((attempt) => attempt.outcome !== null),
+              Option.exists((attempt) => attempt.result !== null),
             );
-            expect(Option.getOrNull(stopped)?.outcome?._tag).toBe("Stopped");
+            expect(Option.getOrNull(stopped)?.result?._tag).toBe("Stopped");
             expect((yield* attempts.ladder(board.goalInstanceId, "a")).failureStreak).toBe(0);
-            yield* orchestrator.poke(board.goalInstanceId);
+            yield* boardLoop.poke(board.goalInstanceId);
             yield* Effect.sleep("300 millis");
             expect(yield* Ref.get(ran)).toEqual(["a"]);
 
             yield* workflows.controlGoal(board.sessionId, "resume");
-            yield* orchestrator.poke(board.goalInstanceId);
+            yield* boardLoop.poke(board.goalInstanceId);
             yield* eventually(Ref.get(ran), (calls) => calls.length === 2);
             expect(yield* Ref.get(ran)).toEqual(["a", "a"]);
           }),
@@ -1612,7 +1612,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const state = yield* workflows.get(board.sessionId);
             expect(status(state.plan?.steps ?? [], "a")).toBe("in_progress");
             // A second delivery of the card, as one waiting in the queue would be taken.
-            const outcome = yield* handleCardRun({
+            const result = yield* handleCardRun({
               sessionId: board.sessionId,
               goalInstanceId: board.goalInstanceId,
               cardId: "a",
@@ -1621,8 +1621,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               planVersion: state.plan?.version ?? 0,
               notes: [],
             });
-            expect(outcome).toEqual(
-              CardAttemptOutcome.cases.Stopped.make({ cardStatus: "in_progress" }),
+            expect(result).toEqual(
+              CardAttemptResult.cases.Stopped.make({ cardStatus: "in_progress" }),
             );
             expect(yield* Ref.get(ran)).toEqual(["a"]);
             yield* Deferred.succeed(release, undefined);
@@ -1656,7 +1656,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* eventually(FiberMap.has(running, `${board.goalInstanceId}:a`), Boolean);
 
             // A deleted conversation's records go right after this; nothing may still run then.
-            yield* (yield* KanbanOrchestrator).stopSession(board.sessionId);
+            yield* (yield* BoardLoop).stopSession(board.sessionId);
             expect(yield* Deferred.isDone(stopped)).toBe(true);
             const attempts = yield* CardAttempts;
             expect(
@@ -1665,7 +1665,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             // It keeps what is on disk, also once the stopped card's delivery ended.
             yield* eventually(
               attempts.attempt({ goalInstanceId: board.goalInstanceId, cardId: "a", attemptNo: 1 }),
-              Option.exists((attempt) => attempt.outcome !== null),
+              Option.exists((attempt) => attempt.result !== null),
             );
             expect(
               (yield* (yield* CardWorktrees).goalFolder(board.goalInstanceId)).cardIds,
@@ -1779,7 +1779,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               [card("a"), { ...card("b"), dependsOn: ["a"] }],
               { a: ["shared/"], b: ["shared/"] },
             );
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* Deferred.await(aVerifying);
             yield* waitForCards(board.sessionId, (cards) => status(cards, "b") === "verify");
             yield* Deferred.succeed(releaseA, undefined);

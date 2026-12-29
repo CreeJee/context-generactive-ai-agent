@@ -61,7 +61,7 @@ it("uses the actual additive native primitive for exact results, shared cancella
         }),
       );
     const result = yield* request("success", 2000);
-    expect(result).toMatchObject({ outcome: "success" });
+    expect(result).toMatchObject({ status: "success" });
     if (
       !OwnerReply.guards["vector-hits"](legacy) ||
       !OwnerReply.guards["controlled-result"](result)
@@ -75,10 +75,10 @@ it("uses the actual additive native primitive for exact results, shared cancella
     yield* Deferred.succeed(release, undefined);
     const cancelled = yield* Fiber.join(pending);
     expect(OwnerReply.guards["controlled-result"](cancelled)).toBe(true);
-    expect(cancelled).toMatchObject({ outcome: "cancelled", ids: [] });
+    expect(cancelled).toMatchObject({ status: "cancelled", ids: [] });
     const exceeded = yield* request("budget", 1);
     expect(OwnerReply.guards["controlled-result"](exceeded)).toBe(true);
-    expect(exceeded).toMatchObject({ outcome: "budget-exceeded", ids: [] });
+    expect(exceeded).toMatchObject({ status: "budget-exceeded", ids: [] });
     expect(
       OwnerReply.guards.ack(
         yield* owner.execute(
@@ -165,7 +165,7 @@ it("waits past a budgeted search's budget for its own budget-exceeded reply", ()
       }),
     );
     expect(OwnerReply.guards["controlled-result"](late)).toBe(true);
-    expect(late).toMatchObject({ outcome: "budget-exceeded" });
+    expect(late).toMatchObject({ status: "budget-exceeded" });
   }).pipe(withTestPlatform, Effect.scoped, Effect.timeout("8 seconds"), Effect.runPromise));
 
 it(
@@ -216,7 +216,7 @@ it(
         }),
       );
       expect(OwnerReply.guards.ack(added)).toBe(true);
-      expect(yield* Fiber.join(slow)).toMatchObject({ outcome: "budget-exceeded" });
+      expect(yield* Fiber.join(slow)).toMatchObject({ status: "budget-exceeded" });
     }).pipe(withTestPlatform, Effect.scoped, Effect.timeout("8 seconds"), Effect.runPromise),
   10_000,
 );

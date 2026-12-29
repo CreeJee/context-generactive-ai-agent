@@ -69,7 +69,7 @@ import { CallOutput, callOutputEvent } from "../loop/call-output.ts";
 import { EventsGroup } from "../api/app-api/events.ts";
 import type { AppEventFrame } from "../events/contracts.ts";
 import { attachmentUrl } from "../attachments/urls.ts";
-import { AgUiEvent, RunOutcome } from "../loop/chunks.ts";
+import { AgUiEvent, RunResult } from "../loop/chunks.ts";
 import {
   AppRequestFailed,
   AppRequestReason,
@@ -77,7 +77,6 @@ import {
   ModelSelectionInput,
   requestFailure,
   type AppApi,
-  ListedRequester,
   type RunSummary,
   type SessionModel,
   type SessionSummary,
@@ -497,7 +496,7 @@ const appFailure = <E>(error: E) =>
 const waitingFor = (event: AgUiEvent): Result.Result<PendingInterrupts, AgUiEvent> =>
   AgUiEvent.guards.RUN_FINISHED(event) &&
   event.outcome !== undefined &&
-  RunOutcome.guards.interrupt(event.outcome)
+  RunResult.guards.interrupt(event.outcome)
     ? Result.succeed({ runId: event.runId, pending: event.outcome.interrupts })
     : Result.fail(event);
 
@@ -892,12 +891,12 @@ const stagedText = (argument: string) =>
   );
 
 /** What a command comes to: words for the editor, or a message the model answers. */
-type CommandOutcome = Data.TaggedEnum<{
+type CommandReply = Data.TaggedEnum<{
   Said: { readonly text: string };
   Sent: { readonly message: string };
 }>;
-const CommandOutcome = Data.taggedEnum<CommandOutcome>();
-const said = (text: string): CommandOutcome => CommandOutcome.Said({ text });
+const CommandReply = Data.taggedEnum<CommandReply>();
+const said = (text: string): CommandReply => CommandReply.Said({ text });
 
 /**
  * A conversation's Goal as an editor's goal line shows it: what it is after and how it stands.
@@ -1023,11 +1022,7 @@ const requesterLabel = ({ name }: { readonly name: string | null }) =>
 const approvalTitle = (call: AskedCall, view: ToolView) =>
   Option.match(Option.fromNullishOr(call.requester), {
     onNone: () => view.title,
-    onSome: (requester) =>
-      `${ListedRequester.match(requester, {
-        subagent: requesterLabel,
-        external_agent: ({ agent }) => agent,
-      })}: ${view.title}`,
+    onSome: (requester) => `${requesterLabel(requester)}: ${view.title}`,
   });
 
 /** What each agent a Goal's board starts does, as the editor's list of agents at work names it. */
@@ -1037,7 +1032,7 @@ const boardAgentRoles = {
     message: "카드 검증",
     comment: "An agent at work checking a card's work",
   }),
-  outcome_verify: msg({
+  expected_result_verify: msg({
     message: "기대 결과 검증",
     comment: "An agent at work verifying one of the Goal's expected results",
   }),
@@ -2084,7 +2079,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       ),
       resume: change({ _tag: "Control", workflowAction: "resume" }, msg`Goal을 다시 시작했습니다.`),
       clear: change({ _tag: "Control", workflowAction: "stop" }, msg`Goal을 중지했습니다.`),
-    } satisfies Record<string, Effect.Effect<CommandOutcome, AppRequestFailed>>;
+    } satisfies Record<string, Effect.Effect<CommandReply, AppRequestFailed>>;
     const isGoalWord = (word: string): word is keyof typeof goalWords =>
       Object.hasOwn(goalWords, word);
     /** `/goal <what to achieve>`: a conversation already on a Goal keeps its phase. */
@@ -2094,7 +2089,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
         const { workflow } = yield* api.sessionState(sessionId);
         if (workflow.phase === "chat")
           yield* api.changeWorkflow(sessionId, SessionChange.cases.Move.make({ move: "goal" }));
-        return CommandOutcome.Sent({ message });
+        return CommandReply.Sent({ message });
       });
     /**
      * `/goal --stage [text]`: the Goal stops at a ready Plan for review. In chat or planning it
@@ -2110,12 +2105,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           );
         return text === ""
           ? said(i18n._(msg`Goal 모드로 바꿨습니다. 이루려는 것을 적어 주십시오.`))
-          : CommandOutcome.Sent({ message: text });
+          : CommandReply.Sent({ message: text });
       });
     const commands: Readonly<
       Record<
         CommandName,
-        (argument: string) => Effect.Effect<CommandOutcome, AppRequestFailed | Cause.UnknownError>
+        (argument: string) => Effect.Effect<CommandReply, AppRequestFailed | Cause.UnknownError>
       >
     > = {
       goal: (argument) =>
@@ -2176,8 +2171,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           return said(text);
         }),
     };
-    const outcome = commands[command.name](command.argument);
-    return yield* outcome.pipe(
+    return yield* commands[command.name](command.argument).pipe(
       Effect.catchTag("AppRequestFailed", ({ code }) =>
         Effect.gen(function* () {
           const refusal = i18n._(msg`요청이 거절됐습니다: ${{ code }}`);
@@ -2745,21 +2739,21 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             }
             if (yield* Ref.get(turn.cancelled))
               return { stopReason: "cancelled" as const satisfies StopReason };
-            const outcome: CommandOutcome = yield* Option.match(command, {
-              onNone: () => Effect.succeed(CommandOutcome.Sent({ message: text })),
+            const reply: CommandReply = yield* Option.match(command, {
+              onNone: () => Effect.succeed(CommandReply.Sent({ message: text })),
               onSome: (named) => runCommand(session, turn, named),
             });
             // A command the editor stopped (`/image` waiting for its picture) ends as stopped.
             if (yield* Ref.get(turn.cancelled))
               return { stopReason: "cancelled" as const satisfies StopReason };
-            if (CommandOutcome.$is("Said")(outcome)) {
+            if (CommandReply.$is("Said")(reply)) {
               yield* notify(turn, session.id, {
                 sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: outcome.text },
+                content: { type: "text", text: reply.text },
               });
               return { stopReason: "end_turn" as const satisfies StopReason };
             }
-            const message = outcome.message;
+            const message = reply.message;
             /**
              * Sends the message as a run of this prompt. A run the app started by itself that
              * waits for approvals keeps every new turn out (`approval_pending`): the prompt asks

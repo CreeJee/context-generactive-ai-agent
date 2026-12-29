@@ -223,7 +223,7 @@ const conversationRows = Effect.fnUntraced(function* (sessionId: string) {
       sessionId,
     ),
     summary: yield* rows(
-      `SELECT text, next_turn, next_turn_node_id, next_call_id FROM session_summaries
+      `SELECT text, next_statement, next_statement_node_id, next_call_id FROM session_summaries
        WHERE session_id = ?`,
       sessionId,
     ),
@@ -253,7 +253,7 @@ const conversationRows = Effect.fnUntraced(function* (sessionId: string) {
          json_extract(payload, '$.parentRunId') AS parent_run_id,
          json_extract(payload, '$.kind') AS kind, json_extract(payload, '$.summary') AS summary,
          json_extract(payload, '$.detail') AS payload, delivered_run_id AS delivered_to_run_id
-       FROM orchestrator_notifications
+       FROM app_notifications
        WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
        ORDER BY rowid`,
       sessionId,

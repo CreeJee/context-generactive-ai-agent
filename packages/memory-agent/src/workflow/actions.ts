@@ -50,8 +50,10 @@ function evaluateWorkflowActionBody(
   )
     return { allowed: false, reason: "run_in_progress" };
   const goalState = goalStateOf(standingOf(state));
-  const decided = (outcome: Transition<WorkflowActionReason>): WorkflowActionDecision =>
-    outcome._tag === "Refused" ? { allowed: false, reason: outcome.reason } : { allowed: true };
+  const decided = (transition: Transition<WorkflowActionReason>): WorkflowActionDecision =>
+    transition._tag === "Refused"
+      ? { allowed: false, reason: transition.reason }
+      : { allowed: true };
   return WorkflowActionRequest.$match(request, {
     move: ({ move }): WorkflowActionDecision => {
       if (move !== "run")

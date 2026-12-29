@@ -97,9 +97,9 @@ const delegatedWorkEnded = (sessionId: string) =>
          WHERE t.origin_session_id = ${sessionId}
            AND a.status IN ('queued', 'running', 'waiting', 'blocked'))
         + (SELECT count(*) FROM chat_runs WHERE thread_id = ${sessionId} AND status = 'running')
-        + (SELECT count(*) FROM orchestrator_notifications n
+        + (SELECT count(*) FROM app_notifications n
            WHERE n.session_id = ${sessionId} AND n.sender = 'task'
-             AND json_extract(n.payload, '$._tag') = 'TaskStatus' AND n.state = 'waiting') AS busy`.pipe(
+             AND json_extract(n.payload, '$.type') = 'TaskStatus' AND n.state = 'waiting') AS busy`.pipe(
       Effect.flatMap((rows) => Schema.decodeUnknownEffect(Busy)(rows[0])),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), while: ({ busy }) => busy > 0 }),
     ),

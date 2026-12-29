@@ -31,7 +31,7 @@ export type CallReply = typeof CallReply.Type;
 const logFields = { logs: Schema.Array(Schema.String), dropped: Schema.Finite };
 
 /** How a program ended. */
-export const Outcome = Schema.TaggedUnion({
+export const ProgramResult = Schema.TaggedUnion({
   /** `value` is the JSON text of what it returned; absent when it returned nothing. */
   Returned: { value: Schema.optionalKey(Schema.String), ...logFields },
   /** It threw, or its code does not parse. `line` is the line of the program's code, when known. */
@@ -44,12 +44,12 @@ export const Outcome = Schema.TaggedUnion({
   /** It was still running, or still waiting on a call, when its time ran out. */
   TimedOut: logFields,
 });
-export type Outcome = typeof Outcome.Type;
+export type ProgramResult = typeof ProgramResult.Type;
 
 /** What a run streams: a `Call` for each function call the program makes, then one `Finished`. */
 export const RunEvent = Schema.TaggedUnion({
   Call: { id: Schema.Finite, name: Schema.String, args: Schema.String },
-  Finished: { outcome: Outcome },
+  Finished: { result: ProgramResult },
 });
 export type RunEvent = typeof RunEvent.Type;
 

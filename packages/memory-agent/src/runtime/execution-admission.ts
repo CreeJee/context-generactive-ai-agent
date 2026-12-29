@@ -193,7 +193,6 @@ const make = Effect.fnUntraced(function* (limits: ExecutionAdmissionLimits) {
               active: state.active,
               queued: state.queued,
               capacity: state.activeLimit + state.queueCapacity,
-              outcome: "saturated",
             }),
           ),
         ),

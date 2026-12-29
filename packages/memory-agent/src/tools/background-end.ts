@@ -10,7 +10,7 @@ const BackgroundKind = Schema.Literals(["shell", "external_agent"]);
 /** How a background task ended. A command that exited non-zero still completed, with its output. */
 const BackgroundEndedStatus = Schema.Literals(["completed", "failed", "cancelled", "interrupted"]);
 
-/** A background task's end, as the orchestrator's notifications keep it until a run tells the model. */
+/** A background task's end, as the app's notifications keep it until a run tells the model. */
 export const BackgroundTaskEnd = Schema.TaggedStruct("BackgroundEnd", {
   taskId: Schema.String,
   /** The run that started the task: a chat run, or one of the kanban board's (`isBoardRun`). */

@@ -7,7 +7,7 @@ import { koreanLocalTime } from "../shared/local-time";
 import type { ReportRequestFailed } from "./report-client";
 
 /** The send so far: nothing yet, under way, the server's `ReportDeliveryResult`, or a failure. */
-export type DeliveryOutcome = Data.TaggedEnum<{
+export type DeliveryState = Data.TaggedEnum<{
   idle: {};
   sending: {};
   delivered: { readonly messageId: string; readonly deliveredAt: string };
@@ -15,7 +15,7 @@ export type DeliveryOutcome = Data.TaggedEnum<{
   uncertain_duplicate: { readonly attemptedAt: string };
   failed: { readonly reason: ReportDeliveryFailure | "request_failed" };
 }>;
-export const DeliveryOutcome = Data.taggedEnum<DeliveryOutcome>();
+export const DeliveryState = Data.taggedEnum<DeliveryState>();
 
 /** What the page knows of the server's webhook settings. */
 export type WebhookSettings = Data.TaggedEnum<{
@@ -38,7 +38,7 @@ export function deliveryFailure(
   });
 }
 
-/** Why the send failed, completing the failed outcome's sentence. */
+/** Why the send failed, completing the failed delivery's sentence. */
 const deliveryFailureReason = {
   not_configured: msg`이 서버에 개발자 웹훅이 설정되지 않았습니다`,
   invalid_webhook_url: msg`서버에 설정된 웹훅 주소가 Discord 웹훅 형식이 아닙니다`,
@@ -52,21 +52,20 @@ const deliveryFailureReason = {
   request_failed: msg`로컬 서버 요청이 실패했습니다`,
 } satisfies { [Reason in ReportDeliveryFailure | "request_failed"]: MessageDescriptor };
 
-export const deliveryOutcomeText: (outcome: DeliveryOutcome) => string | null =
-  DeliveryOutcome.$match({
-    idle: () => null,
-    sending: () => t`Discord로 보내는 중입니다.`,
-    delivered: ({ messageId }) => t`개발자 Discord 채널로 보냈습니다 (메시지 ${messageId}).`,
-    duplicate: (outcome) => {
-      const deliveredAt = koreanLocalTime(outcome.deliveredAt);
-      return t`이 문안은 ${deliveredAt}에 이미 보냈습니다.`;
-    },
-    uncertain_duplicate: (outcome) => {
-      const attemptedAt = koreanLocalTime(outcome.attemptedAt);
-      return t`이 문안의 이전 전송(${attemptedAt})은 확인되지 않았습니다. 채널을 확인한 뒤 필요하면 다시 보내 주십시오.`;
-    },
-    failed: (outcome) => {
-      const reason = i18n._(deliveryFailureReason[outcome.reason]);
-      return t`보내지 못했습니다: ${reason}. 위의 복사·텍스트 파일 저장으로 직접 게시할 수 있습니다.`;
-    },
-  });
+export const deliveryStateText: (delivery: DeliveryState) => string | null = DeliveryState.$match({
+  idle: () => null,
+  sending: () => t`Discord로 보내는 중입니다.`,
+  delivered: ({ messageId }) => t`개발자 Discord 채널로 보냈습니다 (메시지 ${messageId}).`,
+  duplicate: (delivery) => {
+    const deliveredAt = koreanLocalTime(delivery.deliveredAt);
+    return t`이 문안은 ${deliveredAt}에 이미 보냈습니다.`;
+  },
+  uncertain_duplicate: (delivery) => {
+    const attemptedAt = koreanLocalTime(delivery.attemptedAt);
+    return t`이 문안의 이전 전송(${attemptedAt})은 확인되지 않았습니다. 채널을 확인한 뒤 필요하면 다시 보내 주십시오.`;
+  },
+  failed: (delivery) => {
+    const reason = i18n._(deliveryFailureReason[delivery.reason]);
+    return t`보내지 못했습니다: ${reason}. 위의 복사·텍스트 파일 저장으로 직접 게시할 수 있습니다.`;
+  },
+});

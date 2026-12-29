@@ -5,7 +5,7 @@ import {
   CodeSandbox,
   ProgramCallFailed,
   type ProgramFunction,
-  type ProgramOutcome,
+  type ProgramResult,
 } from "../src/code/sandbox.ts";
 import type { JsonValue } from "../src/json.ts";
 
@@ -21,16 +21,16 @@ const run = (
   });
 
 const decodeValue = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-/** The value a program returned; any other outcome comes back whole, so a failed match shows it. */
-const valueOf = (outcome: ProgramOutcome) =>
-  outcome._tag === "Returned" && outcome.value !== undefined
-    ? decodeValue(outcome.value)
-    : Effect.succeed(outcome);
+/** The value a program returned; any other result comes back whole, so a failed match shows it. */
+const valueOf = (result: ProgramResult) =>
+  result._tag === "Returned" && result.value !== undefined
+    ? decodeValue(result.value)
+    : Effect.succeed(result);
 
 layer(CodeSandbox.layer, { excludeTestServices: true })("code sandbox", (it) => {
   it.effect("runs TypeScript that calls its functions at once and returns a value", () =>
     Effect.gen(function* () {
-      const outcome = yield* run(
+      const result = yield* run(
         `
           type Point = { x: number };
           const points: Point[] = await Promise.all(
@@ -49,18 +49,18 @@ layer(CodeSandbox.layer, { excludeTestServices: true })("code sandbox", (it) => 
         Duration.seconds(10),
         { xs: [1, 2, 3] },
       );
-      expect(yield* valueOf(outcome)).toEqual([2, 4, 6]);
-      expect(outcome.logs).toEqual(["points 3"]);
+      expect(yield* valueOf(result)).toEqual([2, 4, 6]);
+      expect(result.logs).toEqual(["points 3"]);
     }),
   );
 
   it.effect("reaches no files, network, processes or timers", () =>
     Effect.gen(function* () {
-      const outcome = yield* run(
+      const result = yield* run(
         `return [typeof require, typeof process, typeof fetch, typeof setTimeout, typeof import.meta]`,
       );
       // `import.meta` is not valid in a script, so the program does not even parse.
-      expect(outcome._tag).toBe("Threw");
+      expect(result._tag).toBe("Threw");
       const globals = yield* run(
         `return [typeof require, typeof process, typeof fetch, typeof setTimeout, typeof globalThis.Deno]`,
       );
@@ -80,15 +80,15 @@ layer(CodeSandbox.layer, { excludeTestServices: true })("code sandbox", (it) => 
       // A timer on this thread still fires while the program spins in its worker.
       yield* Effect.sleep(Duration.millis(100));
       expect(program.pollUnsafe()).toBeUndefined();
-      const outcome = yield* Fiber.join(program);
-      expect(outcome._tag).toBe("Threw");
-      expect(outcome._tag === "Threw" && outcome.message).toBe("interrupted");
+      const result = yield* Fiber.join(program);
+      expect(result._tag).toBe("Threw");
+      expect(result._tag === "Threw" && result.message).toBe("interrupted");
     }),
   );
 
   it.effect("a failed call throws in the program, where it can be caught", () =>
     Effect.gen(function* () {
-      const outcome = yield* run(
+      const result = yield* run(
         `
           const caught = await external_read({}).catch((error) => error.message);
           let missing = "";
@@ -101,7 +101,7 @@ layer(CodeSandbox.layer, { excludeTestServices: true })("code sandbox", (it) => 
         `,
         { read: () => Effect.fail(ProgramCallFailed.make({ message: "not_found: a.txt" })) },
       );
-      expect(yield* valueOf(outcome)).toEqual({
+      expect(yield* valueOf(result)).toEqual({
         caught: "not_found: a.txt",
         missing: "'external_gone' is not defined",
       });
@@ -123,10 +123,10 @@ layer(CodeSandbox.layer, { excludeTestServices: true })("code sandbox", (it) => 
 
   it.effect("deep recursion fails the program, not the server", () =>
     Effect.gen(function* () {
-      const outcome = yield* run(
+      const result = yield* run(
         `function f(n: number): number { return f(n + 1) + 1 }\nreturn f(0)`,
       );
-      expect(outcome._tag === "Threw" && outcome.message).toBe("stack overflow");
+      expect(result._tag === "Threw" && result.message).toBe("stack overflow");
       expect(yield* valueOf(yield* run(`return 1 + 1`))).toBe(2);
     }),
   );

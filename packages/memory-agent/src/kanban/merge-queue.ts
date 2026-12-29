@@ -81,7 +81,7 @@ import { preReleaseBriefing, type PreReleaseBriefingView } from "../questions/br
 
 /** The decisions the merge queue asks under its own name. */
 const queueAuthor = (goalInstanceId: string): BoardAuthor =>
-  BoardAuthor.cases.Orchestrator.make({ runId: `kanban-merge:${goalInstanceId}` });
+  BoardAuthor.cases.Run.make({ runId: `kanban-merge:${goalInstanceId}` });
 
 /** How many times the user's branch may move under one merge before the next look tries again. */
 const mergeRounds = 3;
@@ -103,7 +103,7 @@ const checkoutEdited = Match.typeTags<CardVerdict>()({
 
 /**
  * How many runs the conflict resolver gets in one checkout before a person is asked; the same as a
- * card's conflict rounds (`conflictRoundsBeforePerson` in the orchestrator).
+ * card's conflict rounds (`conflictRoundsBeforePerson` in the board loop).
  */
 const conflictTries = 3;
 
@@ -313,8 +313,8 @@ const make = Effect.gen(function* () {
               checkout,
               notes,
             }),
-            (outcome) =>
-              Match.valueTags(outcome, {
+            (result) =>
+              Match.valueTags(result, {
                 Failed: () =>
                   Effect.succeed([
                     GoalMergeResolution.Unresolved({ files: conflict.files }),

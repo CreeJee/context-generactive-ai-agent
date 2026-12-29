@@ -36,16 +36,16 @@ const RelayedApprovalPayload = Schema.Struct({
 });
 type RelayedApprovalPayload = typeof RelayedApprovalPayload.Type;
 
-const RelayedApprovalOutcome = JsonTaggedUnion({
+const RelayedApprovalResult = JsonTaggedUnion({
   Answered: { approved: Schema.Boolean },
   TimedOut: {},
 });
-type RelayedApprovalOutcome = typeof RelayedApprovalOutcome.Type;
+type RelayedApprovalResult = typeof RelayedApprovalResult.Type;
 
 const relayedApprovalWorkflow = "RelayedApprovalExecution";
 const RelayedApprovalExecution = Workflow.make(relayedApprovalWorkflow, {
   payload: RelayedApprovalPayload,
-  success: RelayedApprovalOutcome,
+  success: RelayedApprovalResult,
   idempotencyKey: ({ sessionId, runId, approvalId }) =>
     `${sessionId}\u0000${runId}\u0000${approvalId}`,
   suspendedRetrySchedule,
@@ -58,17 +58,17 @@ const RelayedApprovalDecision = DurableDeferred.make("RelayedApproval/Decision",
 const approvalHandler = (payload: RelayedApprovalPayload) =>
   DurableDeferred.raceAll({
     name: "RelayedApproval/DecisionOrTimeout",
-    success: RelayedApprovalOutcome,
+    success: RelayedApprovalResult,
     error: Schema.Never,
     effects: [
       DurableDeferred.await(RelayedApprovalDecision).pipe(
-        Effect.map((approved) => RelayedApprovalOutcome.cases.Answered.make({ approved })),
+        Effect.map((approved) => RelayedApprovalResult.cases.Answered.make({ approved })),
       ),
       DurableClock.sleep({
         name: "RelayedApproval/Timeout",
         duration: Duration.millis(payload.timeoutMs),
         inMemoryThreshold: Duration.zero,
-      }).pipe(Effect.as(RelayedApprovalOutcome.cases.TimedOut.make({}))),
+      }).pipe(Effect.as(RelayedApprovalResult.cases.TimedOut.make({}))),
     ],
   });
 
@@ -134,7 +134,7 @@ const make = (timeoutMs: number) =>
                 yield* Effect.orDie(subjects.record(executionId, { sessionId, runId: null }));
                 const execute = provideEngine(RelayedApprovalExecution.execute(payload)).pipe(
                   Effect.map(
-                    RelayedApprovalOutcome.match({
+                    RelayedApprovalResult.match({
                       Answered: ({ approved }) => approved,
                       TimedOut: () => false,
                     }),

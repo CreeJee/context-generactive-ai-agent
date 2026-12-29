@@ -1,4 +1,4 @@
-import { Effect, Schema, Struct } from "effect";
+import { Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { Boards } from "../../src/workflow/board.ts";
 import { migrateBoardChanges } from "../../src/workflow/board-changes-migration.ts";
@@ -43,34 +43,27 @@ const plan = {
   status: "ready" as const,
 };
 
-const orchestrator = BoardAuthor.cases.Orchestrator.make({ runId: "run-1" });
+const plannerRun = BoardAuthor.cases.Run.make({ runId: "run-1" });
 const user = BoardAuthor.cases.User.make({});
 
 testAgent()("kanban board", (it) => {
   it.effect("reads Plans saved before cards as cards without rewriting them", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
-      const releasedKeys = { expectedResults: "outcomes" } as const;
-      const legacyStep = (cardId: string, dependsOn: readonly string[] = []) =>
-        Struct.renameKeys(step(cardId, dependsOn), releasedKeys);
       const legacy = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
         phase: "execute",
-        goal: {
-          ...Struct.renameKeys(goal, releasedKeys),
-          version: 1,
-          updatedAt: "2026-01-01T00:00:00.000Z",
-        },
+        goal: { ...goal, version: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
         plan: {
           version: 1,
           goalVersion: 1,
           summary: "Legacy",
           steps: [
-            { ...legacyStep("a"), status: "pending" },
-            { ...legacyStep("b", ["a"]), status: "pending" },
-            { ...legacyStep("c"), status: "completed", evidence: ["done"] },
-            { ...legacyStep("d", ["c"]), status: "pending" },
-            { ...legacyStep("e"), status: "in_progress" },
-            { ...legacyStep("f"), status: "blocked" },
+            { ...step("a"), status: "pending" },
+            { ...step("b", ["a"]), status: "pending" },
+            { ...step("c"), status: "completed", evidence: ["done"] },
+            { ...step("d", ["c"]), status: "pending" },
+            { ...step("e"), status: "in_progress" },
+            { ...step("f"), status: "blocked" },
           ],
           risks: [],
           openQuestions: [],
@@ -105,7 +98,7 @@ testAgent()("kanban board", (it) => {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.updateGoal(id, goal);
-      yield* workflows.updatePlan(id, plan, orchestrator);
+      yield* workflows.updatePlan(id, plan, plannerRun);
       yield* workflows.editBoard(
         id,
         BoardEdit.cases.EditCard.make({
@@ -124,7 +117,7 @@ testAgent()("kanban board", (it) => {
         ),
       ).toEqual([
         { tag: null, run: null },
-        { tag: "Orchestrator", run: "run-1" },
+        { tag: "Run", run: "run-1" },
         { tag: "User", run: null },
       ]);
       const view = yield* (yield* Boards).view(id);
@@ -138,10 +131,10 @@ testAgent()("kanban board", (it) => {
       );
       expect(view.history.map((revision) => [revision.author, revision.cardIds])).toEqual([
         [user, ["b"]],
-        [orchestrator, ["a", "b"]],
+        [plannerRun, ["a", "b"]],
       ]);
       expect(view.cards.map(({ card, lastChange }) => [card.title, lastChange?.author])).toEqual([
-        ["Card a", orchestrator],
+        ["Card a", plannerRun],
         ["Renamed", user],
       ]);
     }),
@@ -152,13 +145,13 @@ testAgent()("kanban board", (it) => {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.updateGoal(id, goal);
-      yield* workflows.updatePlan(id, plan, orchestrator);
+      yield* workflows.updatePlan(id, plan, plannerRun);
       yield* workflows.editBoard(
         id,
         BoardEdit.cases.EditCard.make({ planVersion: 1, cardId: "a", patch: { title: "First" } }),
         user,
       );
-      yield* workflows.updatePlan(id, { ...plan, steps: [step("a")] }, orchestrator);
+      yield* workflows.updatePlan(id, { ...plan, steps: [step("a")] }, plannerRun);
       const boards = yield* Boards;
       const recorded = yield* boards.view(id);
       expect(recorded.history.map((revision) => revision.cardIds)).toEqual([
@@ -183,7 +176,7 @@ testAgent()("kanban board", (it) => {
       const executing = yield* workflows.transitionCard(
         id,
         { cardId: "a", from: "ready", to: "in_progress" },
-        orchestrator,
+        plannerRun,
       );
 
       const edit = yield* workflows.editBoard(
@@ -210,9 +203,9 @@ testAgent()("kanban board", (it) => {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.updateGoal(id, goal);
-      yield* workflows.updatePlan(id, plan, orchestrator);
+      yield* workflows.updatePlan(id, plan, plannerRun);
       const move = (cardId: string, from: CardStatus, to: CardStatus) =>
-        workflows.transitionCard(id, { cardId, from, to }, orchestrator);
+        workflows.transitionCard(id, { cardId, from, to }, plannerRun);
 
       yield* move("a", "ready", "in_progress");
       yield* move("a", "in_progress", "verify");
@@ -246,7 +239,7 @@ testAgent()("kanban board", (it) => {
       );
       const view = yield* (yield* Boards).view(id);
       expect(view.cards.map(({ card, lastChange }) => [card.status, lastChange?.author])).toEqual([
-        ["done", orchestrator],
+        ["done", plannerRun],
         ["developer_decision", user],
       ]);
     }),
@@ -311,7 +304,7 @@ testAgent()("kanban board", (it) => {
       // A person closes an executing Plan: done cards stay, the rest are blocked and released.
       const executing = yield* freshSession;
       yield* workflows.updateGoal(executing, goal);
-      yield* workflows.updatePlan(executing, plan, orchestrator);
+      yield* workflows.updatePlan(executing, plan, plannerRun);
       yield* workflows.move(executing, "run");
       yield* Effect.forEach(
         [
@@ -319,8 +312,7 @@ testAgent()("kanban board", (it) => {
           ["in_progress", "verify"],
           ["verify", "done"],
         ] as const,
-        ([from, to]) =>
-          workflows.transitionCard(executing, { cardId: "a", from, to }, orchestrator),
+        ([from, to]) => workflows.transitionCard(executing, { cardId: "a", from, to }, plannerRun),
         { discard: true, concurrency: 1 },
       );
       yield* workflows.holdCard(executing, { cardId: "b", hold: true }, user);
@@ -345,12 +337,8 @@ testAgent()("kanban board", (it) => {
       // The model closes a Plan still being prepared, giving its reason.
       const ready = yield* freshSession;
       yield* workflows.updateGoal(ready, goal);
-      yield* workflows.updatePlan(ready, plan, orchestrator);
-      const byModel = yield* workflows.closePlan(
-        ready,
-        "done in another conversation",
-        orchestrator,
-      );
+      yield* workflows.updatePlan(ready, plan, plannerRun);
+      const byModel = yield* workflows.closePlan(ready, "done in another conversation", plannerRun);
       expect(byModel.plan?.status).toBe("closed");
       expect(byModel.ledger.at(-1)).toMatchObject({
         kind: "plan_closed",
@@ -373,7 +361,7 @@ testAgent()("kanban board", (it) => {
       ]);
 
       // A closed Plan can still be replanned.
-      const replanned = yield* workflows.updatePlan(ready, plan, orchestrator);
+      const replanned = yield* workflows.updatePlan(ready, plan, plannerRun);
       expect(replanned.plan).toMatchObject({ status: "ready", version: 2 });
     }),
   );
@@ -383,17 +371,17 @@ testAgent()("kanban board", (it) => {
       const workflows = yield* Workflows;
       const withPlan = yield* freshSession;
       yield* workflows.updateGoal(withPlan, goal);
-      yield* workflows.updatePlan(withPlan, plan, orchestrator);
+      yield* workflows.updatePlan(withPlan, plan, plannerRun);
       yield* workflows.transitionCard(
         withPlan,
         { cardId: "a", from: "ready", to: "in_progress" },
-        orchestrator,
+        plannerRun,
       );
       const withoutPlan = yield* freshSession;
       yield* workflows.updateGoal(withoutPlan, goal);
       const archived = yield* freshSession;
       yield* workflows.updateGoal(archived, goal);
-      yield* workflows.updatePlan(archived, plan, orchestrator);
+      yield* workflows.updatePlan(archived, plan, plannerRun);
       yield* sqlRun(
         "UPDATE sessions SET archived_at = ? WHERE id = ?",
         "2026-01-01T00:00:00.000Z",

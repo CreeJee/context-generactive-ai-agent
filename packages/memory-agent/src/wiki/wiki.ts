@@ -300,7 +300,7 @@ const make = Effect.gen(function* () {
         domainPages: readDomainPages(entries),
         knowledgeArticles: readEntriesOfKind(entries, "knowledge_article", KnowledgeArticle),
         adrs: readEntriesOfKind(entries, "adr", Adr),
-        vocabularyTerms: readEntriesOfKind(entries, "glossary_term", VocabularyTerm),
+        vocabularyTerms: readEntriesOfKind(entries, "vocabulary_term", VocabularyTerm),
       },
       { concurrency: 1 },
     );
@@ -401,7 +401,7 @@ const make = Effect.gen(function* () {
       sql`
         SELECT entry AS value, from_overlay AS "fromOverlay"
         FROM (${effectiveEntries(projectId, overlay)})
-        WHERE kind = 'glossary_term'
+        WHERE kind = 'vocabulary_term'
           AND (instr(lower(json_extract(entry, '$.domainTerm')), lower(${query})) > 0
             OR instr(lower(json_extract(entry, '$.codeTerm')), lower(${query})) > 0)
         ORDER BY entry_key`,
@@ -426,7 +426,7 @@ const make = Effect.gen(function* () {
             json_extract(entry, '$.codeTerm') AS code_term,
             json_extract(entry, '$.meaning') AS meaning,
             json_extract(entry, '$.forbiddenSynonyms') AS forbidden_synonyms
-          FROM (${effectiveEntries(projectId, overlay)}) WHERE kind = 'glossary_term'),
+          FROM (${effectiveEntries(projectId, overlay)}) WHERE kind = 'vocabulary_term'),
         saved AS (
           SELECT rowid AS saved_order, term, meaning, forbidden_synonyms
           FROM project_terms WHERE project_id = ${projectId})
@@ -511,7 +511,7 @@ const make = Effect.gen(function* () {
             sql`'adrId', entry_key, 'title', json_extract(entry, '$.title'),
               'status', json_extract(entry, '$.status.type')`,
           )},
-          'vocabularyTermCount', (SELECT count(*) FROM (${entries}) WHERE kind = 'glossary_term')
+          'vocabularyTermCount', (SELECT count(*) FROM (${entries}) WHERE kind = 'vocabulary_term')
         ) AS value`,
       WikiIndex,
     );
@@ -530,7 +530,7 @@ const make = Effect.gen(function* () {
         WITH cited AS (
           SELECT DISTINCT json_extract(entry, '$.provenance.nodeId') AS node_id
           FROM (${effectiveEntries(projectId, overlay)})
-          WHERE kind IN ('domain_rule', 'knowledge_article', 'glossary_term')
+          WHERE kind IN ('domain_rule', 'knowledge_article', 'vocabulary_term')
             AND coalesce(json_extract(entry, '$.provenance.nodeId'), '') <> ''),
         challenge AS (
           SELECT interpretation.id, interpretation.target_id, interpretation.node_id,
@@ -570,8 +570,8 @@ const make = Effect.gen(function* () {
           'ruleKeys', ${keysOf("domain_rule", "entry_key")},
           'knowledgeSlugs', ${keysOf("knowledge_article", "entry_key")},
           'adrIds', ${keysOf("adr", "entry_key")},
-          'domainTerms', ${keysOf("glossary_term", "entry_key")},
-          'codeTerms', ${keysOf("glossary_term", "lower(json_extract(entry, '$.codeTerm'))")}
+          'domainTerms', ${keysOf("vocabulary_term", "entry_key")},
+          'codeTerms', ${keysOf("vocabulary_term", "lower(json_extract(entry, '$.codeTerm'))")}
         ) AS value`,
       BaseKeys,
     );
@@ -626,7 +626,7 @@ const make = Effect.gen(function* () {
             'modified', ${entriesOf("adr", "modified")},
             'removed', ${entriesOf("adr", "removed")},
             'superseded', ${entriesOf("adr", "superseded")}),
-          'glossaryTerms', ${changesOf("glossary_term")}
+          'vocabularyTerms', ${changesOf("vocabulary_term")}
         ) AS value`,
       OverlayChanges,
     );
@@ -743,7 +743,7 @@ const make = Effect.gen(function* () {
             AND changed.goal_instance_id = other.goal_instance_id
         WHERE other.project_id = ${projectId} AND other.goal_instance_id <> ${goalInstanceId}
           AND other.origin = 'goal' AND other.status IN ('draft', 'approved'))
-      WHERE kind = 'glossary_term' AND entry_key <> ${key}
+      WHERE kind = 'vocabulary_term' AND entry_key <> ${key}
         AND lower(json_extract(entry, '$.codeTerm')) = lower(${entry.codeTerm})
       LIMIT 1`;
     if (holdersOfCodeTerm.length > 0) {
@@ -752,7 +752,7 @@ const make = Effect.gen(function* () {
     yield* putEntry(
       projectId,
       goalInstanceId,
-      "glossary_term",
+      "vocabulary_term",
       key,
       yield* encodeJson(VocabularyTerm)(entry),
     );
@@ -801,7 +801,7 @@ const make = Effect.gen(function* () {
   );
   const deleteVocabularyTerm = Effect.fn("Wiki.deleteVocabularyTerm")(
     (projectId: string, goalInstanceId: string, domainTerm: string) =>
-      deleteEntry(projectId, goalInstanceId, "glossary_term", vocabularyTermKey({ domainTerm })),
+      deleteEntry(projectId, goalInstanceId, "vocabulary_term", vocabularyTermKey({ domainTerm })),
   );
 
   /** The Overlay's page heads, rules and articles it sets, the entries a layer boundary binds. */
@@ -829,7 +829,7 @@ const make = Effect.gen(function* () {
           AND base.entry_key = overlay_entry.entry_key
       WHERE overlay_entry.project_id = ${projectId}
         AND overlay_entry.goal_instance_id = ${goalInstanceId}
-        AND overlay_entry.kind <> 'glossary_term'
+        AND overlay_entry.kind <> 'vocabulary_term'
         AND coalesce(overlay_entry.entry, base.entry) IS NOT NULL`,
   });
 
@@ -947,13 +947,13 @@ const make = Effect.gen(function* () {
         WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`;
     const appliedEntries = sql`
         SELECT kind, entry_key, entry FROM (${ownEntries}) own
-        WHERE kind <> 'glossary_term' OR NOT EXISTS (
+        WHERE kind <> 'vocabulary_term' OR NOT EXISTS (
           SELECT 1 FROM wiki_base_entries held
-          WHERE held.project_id = ${projectId} AND held.kind = 'glossary_term'
+          WHERE held.project_id = ${projectId} AND held.kind = 'vocabulary_term'
             AND lower(json_extract(held.entry, '$.codeTerm')) =
               lower(json_extract(own.entry, '$.codeTerm'))
             AND held.entry_key NOT IN (
-              SELECT entry_key FROM (${ownEntries}) WHERE kind = 'glossary_term'))`;
+              SELECT entry_key FROM (${ownEntries}) WHERE kind = 'vocabulary_term'))`;
     // Every key the Overlay changes leaves Base first, so moving a codeTerm between domainTerms
     // in one Overlay never trips the code term's unique index.
     yield* sql`
@@ -1008,7 +1008,7 @@ const make = Effect.gen(function* () {
       UNION ALL
       SELECT goal_instance_id, status, base_revision_at_open, promoted_revision, kind,
         'codeTerm:' || lower(json_extract(entry, '$.codeTerm'))
-      FROM overlay_key WHERE kind = 'glossary_term' AND entry IS NOT NULL),
+      FROM overlay_key WHERE kind = 'vocabulary_term' AND entry IS NOT NULL),
     own AS (
       SELECT DISTINCT goal_instance_id, base_revision_at_open, kind, key FROM changed
       WHERE status IN ('draft', 'approved'))

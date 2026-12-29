@@ -4,7 +4,7 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { ModelUnavailable } from "../../src/providers/contracts.ts";
 import { QueueEdit } from "../../src/queue/queue-state.ts";
 import { MessageQueue } from "../../src/queue/queue.ts";
-import { OrchestratorNotifications } from "../../src/sessions/orchestrator-notifications.ts";
+import { AppNotifications } from "../../src/sessions/app-notifications.ts";
 import {
   scriptedModel,
   scriptedSource,
@@ -51,7 +51,7 @@ testAgent({
         // An automatic run starts only after the conversation's last run completed.
         yield* send(sessionId, "hello");
         MutableRef.set(modelGone, true);
-        const notifications = yield* OrchestratorNotifications;
+        const notifications = yield* AppNotifications;
         const ended = yield* leaveTaskEnd(sessionId, "Task ended");
         // Taking a message out of the queue makes the server look at the session again, as the end of
         // a subagent does.
@@ -63,7 +63,7 @@ testAgent({
           "the automatic run to be refused its model",
         );
         yield* until(notifications.wakes(sessionId), "the end to still wake the session");
-        const state = sqlGet("SELECT state FROM orchestrator_notifications WHERE id = ?", ended);
+        const state = sqlGet("SELECT state FROM app_notifications WHERE id = ?", ended);
         expect(yield* state).toEqual({ state: "waiting" });
         MutableRef.set(modelGone, false);
         yield* send(sessionId, "next");

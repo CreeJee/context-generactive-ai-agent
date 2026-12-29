@@ -13,7 +13,6 @@ import {
   OverlayStatus,
   OverlaySummary,
   ProjectVocabularyEntry,
-  releasedVocabularyKeys,
   WikiConflict,
   WikiView,
 } from "../../wiki/contracts.ts";
@@ -123,7 +122,7 @@ const ProjectWikiView = Schema.Struct({
   openBundles: Schema.Array(ProjectQuestionBundle),
   openAllCopyText: Schema.String,
   markdownFiles: Schema.Record(Schema.String, Schema.String),
-}).pipe(Schema.encodeKeys({ vocabulary: "glossary" }));
+});
 type ProjectWikiView = typeof ProjectWikiView.Type;
 
 export const ProjectMemoryKindFilter = Schema.Literals([
@@ -239,7 +238,7 @@ export const WikiCompileAdded = Schema.Struct({
   knowledgeArticles: Schema.Int,
   adrs: Schema.Int,
   vocabularyTerms: Schema.Int,
-}).pipe(Schema.encodeKeys(releasedVocabularyKeys));
+});
 export type WikiCompileAdded = typeof WikiCompileAdded.Type;
 
 export const WikiCompileState = JsonTaggedUnion({
@@ -373,12 +372,12 @@ const UnknownProject = appRefusal(404, ["project_not_found"]);
 /** The wiki proposal to approve or discard is not waiting for a decision. */
 const WikiProposalNotPending = appRefusal(409, ["wiki_proposal_not_pending"]);
 
-/** The user's change to the vocabulary does not fit what it now holds; codes as releases know them. */
+/** The user's change to the vocabulary does not fit what it now holds. */
 const VocabularyChangeRefused = appRefusal(409, [
-  "glossary_word_not_found",
-  "glossary_word_taken",
-  "glossary_word_changed",
-  "glossary_full",
+  "vocabulary_term_not_found",
+  "vocabulary_term_taken",
+  "vocabulary_term_changed",
+  "vocabulary_full",
 ]);
 
 /** The requested memory node does not exist or is outside the caller's recall scope. */
@@ -479,10 +478,9 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
     }),
     /**
      * The vocabulary of the project `folder` belongs to, as the text an agent outside the engine
-     * puts in its prompt. Empty when the folder is in no project. The path, like the command's
-     * below, is the one releases ask for.
+     * puts in its prompt. Empty when the folder is in no project.
      */
-    HttpApiEndpoint.get("vocabulary", "/api/projects/glossary", {
+    HttpApiEndpoint.get("vocabulary", "/api/projects/vocabulary", {
       query: { folder: Schema.NonEmptyString },
       success: Schema.Struct({ prompt: Schema.String }),
     }),
@@ -524,7 +522,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       error: [UnknownProject, KanbanStorageFailed],
     }),
     /** Adds, changes or removes one word of the project's vocabulary; answers it as it is then. */
-    HttpApiEndpoint.post("vocabularyAction", "/api/projects/:project/glossary", {
+    HttpApiEndpoint.post("vocabularyAction", "/api/projects/:project/vocabulary", {
       params: project,
       payload: ProjectVocabularyCommand,
       success: Schema.Array(ProjectVocabularyEntry),

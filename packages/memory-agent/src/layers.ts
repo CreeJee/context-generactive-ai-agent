@@ -41,7 +41,7 @@ import {
   cardQueueWorkerLayer,
   CardRuns,
 } from "./kanban/card-queue.ts";
-import { KanbanOrchestrator } from "./kanban/orchestrator.ts";
+import { BoardLoop } from "./kanban/board-loop.ts";
 import { CardApprovalReviewer } from "./kanban/card-approval.ts";
 import { CardWorkspaceJanitor } from "./kanban/workspace-janitor.ts";
 import { subagentCardAgentsLayer } from "./kanban/subagent-card-agent.ts";
@@ -110,7 +110,7 @@ import { ImageGenerationSettings } from "./config/image-generation-settings.ts";
 import { ImageGeneration } from "./providers/image-generation.ts";
 import { QueueDelivery } from "./queue/delivery.ts";
 import { MessageQueue } from "./queue/queue.ts";
-import { OrchestratorNotifications } from "./sessions/orchestrator-notifications.ts";
+import { AppNotifications } from "./sessions/app-notifications.ts";
 import { Sessions } from "./sessions/sessions.ts";
 import { SessionForks } from "./sessions/fork.ts";
 import { ApprovedTools } from "./tools/approved.ts";
@@ -284,7 +284,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     FreePages.layer,
     PlannerStatistics.layer,
     MessageQueue.layer,
-    OrchestratorNotifications.layer,
+    AppNotifications.layer,
     Interpretations.layer,
     RelayedApprovals.layer,
     BulkNodes.layer,
@@ -356,7 +356,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
   // Kanban boards run their cards as session subagents, so they sit above the tools.
   const kanbanRuntime = KanbanTools.layer.pipe(
     Layer.provideMerge(KanbanBoardActions.layer),
-    Layer.provideMerge(KanbanOrchestrator.layer()),
+    Layer.provideMerge(BoardLoop.layer()),
     Layer.provideMerge(CardApprovalReviewer.layer),
     Layer.provideMerge(GoalMerges.layer),
     Layer.provideMerge(BoardHealth.layer),

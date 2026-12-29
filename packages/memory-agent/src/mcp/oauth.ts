@@ -99,18 +99,18 @@ export class McpLoginFailed extends Schema.TaggedError<
 }
 
 /** How a login ended. */
-export type McpLoginOutcome = Data.TaggedEnum<{
+export type McpLoginResult = Data.TaggedEnum<{
   succeeded: {};
   cancelled: {};
   failed: { readonly failure: ShownFailure<McpLoginFailureCode> };
 }>;
-export const McpLoginOutcome = Data.taggedEnum<McpLoginOutcome>();
+export const McpLoginResult = Data.taggedEnum<McpLoginResult>();
 
 export interface McpLoginAttempt {
   /** Where the person logs in; the browser comes back to the loopback listener. */
   readonly authorizationUrl: string;
   /** How the login ended; it ends whether or not anything waits for it. */
-  readonly outcome: Effect.Effect<McpLoginOutcome>;
+  readonly result: Effect.Effect<McpLoginResult>;
   readonly cancel: Effect.Effect<void>;
 }
 
@@ -348,7 +348,7 @@ const clientCredentialsRequest = (scope?: string) =>
   new URLSearchParams({ grant_type: "client_credentials", ...optionalProperty("scope", scope) });
 
 const failedLogin = (failure: ShownFailure<McpLoginFailureCode>) =>
-  McpLoginOutcome.failed({ failure });
+  McpLoginResult.failed({ failure });
 
 type UnauthorizedContext = Parameters<NonNullable<AuthProvider["onUnauthorized"]>>[0];
 
@@ -781,11 +781,11 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
       );
       const authorizeAt = yield* Deferred.await(authorizationUrl);
 
-      const outcome = yield* Deferred.make<McpLoginOutcome>();
+      const reported = yield* Deferred.make<McpLoginResult>();
       const finished = yield* Ref.make(false);
       const claimed = yield* Ref.make(false);
-      /** Finishes once: the listener closes, then the outcome is reported. */
-      const finish = (result: McpLoginOutcome): Effect.Effect<void> =>
+      /** Finishes once: the listener closes, then the result is reported. */
+      const finish = (result: McpLoginResult): Effect.Effect<void> =>
         Effect.gen(function* () {
           if (yield* Ref.getAndSet(finished, true)) return;
           yield* Ref.set(verifier, Option.none());
@@ -793,7 +793,7 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
             Effect.gen(function* () {
               yield* Fiber.interrupt(timer);
               yield* closeListener;
-              yield* Deferred.succeed(outcome, result);
+              yield* Deferred.succeed(reported, result);
             }),
           );
         });
@@ -803,7 +803,7 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
       );
       // The request Scope closes after its response is written, so finishing from its finalizer
       // never interrupts the callback that is answering.
-      const finalizeResponse = (result: McpLoginOutcome) =>
+      const finalizeResponse = (result: McpLoginResult) =>
         Effect.addFinalizer(() => Effect.asVoid(Effect.forkDetach(finish(result))));
       const respond = (text: string, status: number) =>
         HttpServerResponse.text(text, {
@@ -819,7 +819,7 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
           ),
         ).pipe(
           Effect.mapError(loginFailureOf),
-          Effect.match({ onSuccess: () => McpLoginOutcome.succeeded(), onFailure: failedLogin }),
+          Effect.match({ onSuccess: () => McpLoginResult.succeeded(), onFailure: failedLogin }),
         );
       const onCallback = Effect.fn("McpOAuth.loginCallback")(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
@@ -838,7 +838,7 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
             ? yield* completed(callback.searchParams)
             : failedLogin({ code: "login_failed", detail: "state mismatch" });
         yield* finalizeResponse(result);
-        return McpLoginOutcome.$match(result, {
+        return McpLoginResult.$match(result, {
           succeeded: () =>
             respond(i18n._(msg`로그인했습니다. 이 창을 닫고 앱으로 돌아가 주십시오.`), 200),
           cancelled: () => respond(i18n._(msg`로그인을 취소했습니다.`), 410),
@@ -852,8 +852,8 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
       );
       return {
         authorizationUrl: authorizeAt.href,
-        outcome: Deferred.await(outcome),
-        cancel: finish(McpLoginOutcome.cancelled()),
+        result: Deferred.await(reported),
+        cancel: finish(McpLoginResult.cancelled()),
       };
     }).pipe(
       // A login that does not start leaves no listener behind, also when it is interrupted.

@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { jsonLabeled } from "../json-tagged-union.ts";
 
-/** Why the orchestrator model is needed on a board. */
+/** Why the planner is needed on a board. */
 export const KanbanAttentionReason = Schema.Literals([
   "goal_changed",
   "replan_requested",
@@ -19,22 +19,13 @@ export const KanbanAttentionReason = Schema.Literals([
 ]);
 export type KanbanAttentionReason = typeof KanbanAttentionReason.Type;
 
-/** Reasons as they are stored: a renamed one keeps the name it was first stored with. */
-export const StoredAttentionReasons = Schema.Array(
-  Schema.Union([
-    Schema.Literal("outcomes_open").transform("expected_results_open"),
-    Schema.Literal("checks_unjudged").transform("verifications_unjudged"),
-    KanbanAttentionReason,
-  ]),
-);
-
 /**
- * The board's call: the reasons a Goal's loop needs its conversation's model for. The
- * orchestrator's notifications keep it until the model answers the message that tells it.
+ * The board's call: the reasons a Goal's loop needs its conversation's model for. The app's
+ * notifications keep it until the model answers the message that tells it.
  */
 export const BoardCall = Schema.TaggedStruct("BoardCall", {
   goalInstanceId: Schema.String,
-  reasons: StoredAttentionReasons,
+  reasons: Schema.Array(KanbanAttentionReason),
 }).pipe(jsonLabeled);
 export type BoardCall = typeof BoardCall.Type;
 

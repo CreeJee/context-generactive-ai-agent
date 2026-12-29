@@ -1778,7 +1778,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
             ? Promise.resolve(
                 Response.json({
                   cleared: 1,
-                  summarizedTurns: 0,
+                  summarizedStatements: 0,
                   summaryFailed: true,
                   tokensBefore: 900,
                   tokensAfter: 700,
@@ -2009,7 +2009,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           workflows.transitionCard(
             sessionId,
             { cardId: "a", from: "ready", to: "in_progress", detail: "an agent took it" },
-            BoardAuthor.cases.Orchestrator.make({ runId: "run-board-test" }),
+            BoardAuthor.cases.Run.make({ runId: "run-board-test" }),
           ),
         ),
       );
@@ -2062,7 +2062,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           return text().slice(before);
         });
 
-      // The orchestrator gave up on card `a` after three attempts and asks the user.
+      // The board loop gave up on card `a` after three attempts and asks the user.
       const asked = yield* current(
         Effect.flatMap(DeveloperDecisions, (decisions) =>
           decisions.request({
@@ -2071,7 +2071,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
             cardId: "a",
             occasion: DecisionOccasion.RetryExhausted({ attemptNo: 3 }),
             kind: DecisionKind.cases.RetryExhausted.make({ attempts: 3 }),
-            author: BoardAuthor.cases.Orchestrator.make({ runId: "run-board-test" }),
+            author: BoardAuthor.cases.Run.make({ runId: "run-board-test" }),
           }),
         ),
       );
@@ -2117,7 +2117,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         { type: "RestartLoop" },
         { type: "Retarget" },
         { type: "Start" },
-        { type: "RecheckOutcomes" },
+        { type: "RerunUnjudgedVerifications" },
       ]);
 
       // On a running board: a held card, another Goal to wait for, a target it cannot move.

@@ -3,7 +3,7 @@ import { AiError } from "effect/ai";
 import type { ScriptedInvocation, ScriptedResponse } from "memory-agent/testing";
 import { expect } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAgent, CardAgentOutcome, type CardAgentRun } from "../../src/kanban/card-agent.ts";
+import { CardAgent, CardAgentResult, type CardAgentRun } from "../../src/kanban/card-agent.ts";
 import { CardFailure } from "../../src/kanban/failures.ts";
 import { card } from "../../src/testing/kanban.ts";
 import type { PlanStep } from "../../src/workflow/contracts.ts";
@@ -91,7 +91,7 @@ const deliveries = Effect.fnUntraced(function* (id: string) {
   return { deliver, lastRun };
 });
 
-const failedWith = (failure: CardFailure) => CardAgentOutcome.Failed({ failure });
+const failedWith = (failure: CardFailure) => CardAgentResult.Failed({ failure });
 const agentFailed = failedWith(CardFailure.cases.Agent.make({ code: "failed" }));
 const cutOff = failedWith(CardFailure.cases.CutOff.make({ code: "provider_failed" }));
 

@@ -260,7 +260,7 @@ testAgent()("engine MCP endpoint", (it) => {
           Effect.succeed([
             {
               id: "approval-1",
-              requester: { _tag: "subagent" as const, subagentId: "sub-1", name: "helper" },
+              requester: { name: "helper" },
               toolName: "write_file",
               argumentsJson: '{"path":"a.ts"}',
             },
@@ -379,7 +379,7 @@ testAgent()("engine MCP endpoint", (it) => {
         approvals: [
           {
             id: "approval-1",
-            requester: { kind: "subagent", subagentId: "sub-1", name: "helper" },
+            requester: { kind: "subagent", name: "helper" },
             toolName: "write_file",
             argumentsJson: '{"path":"a.ts"}',
           },
@@ -666,7 +666,7 @@ testAgent()("engine MCP endpoint", (it) => {
               cardId: "a",
               occasion: DecisionOccasion.RetryExhausted({ attemptNo: 3 }),
               kind: DecisionKind.cases.RetryExhausted.make({ attempts: 3 }),
-              author: BoardAuthor.cases.Orchestrator.make({ runId: "run-mcp-test" }),
+              author: BoardAuthor.cases.Run.make({ runId: "run-mcp-test" }),
             }),
           ),
         );
@@ -830,7 +830,7 @@ testAgent()("engine MCP endpoint", (it) => {
         expect(yield* lastCall).toMatchObject({ workflowAction: "resume" });
 
         const decisions = yield* current(DeveloperDecisions);
-        const author = BoardAuthor.cases.Orchestrator.make({ runId: "run-mcp-test" });
+        const author = BoardAuthor.cases.Run.make({ runId: "run-mcp-test" });
         const retryExhausted = (cardId: string) =>
           decisions.request({
             sessionId,
@@ -1680,10 +1680,7 @@ testAgent()("engine MCP endpoint", (it) => {
           contextEngine: "summary",
           summaryStartPercent: 20,
         });
-        const recallRef = yield* Ref.make({
-          crossProjectRecall: false,
-          externalAgentMemory: false,
-        });
+        const recallRef = yield* Ref.make({ crossProjectRecall: false });
         const embeddingRef = yield* Ref.make<EmbeddingChoice>("auto");
         const importsRef = yield* Ref.make({ enabled: false, interpret: false });
         const initialPairs: Readonly<Record<string, "disabled" | "ask" | "always">> = {};
@@ -1805,7 +1802,6 @@ testAgent()("engine MCP endpoint", (it) => {
                 )(parsed);
                 yield* Ref.update(recallRef, (prev) => ({
                   crossProjectRecall: patch.crossProjectRecall ?? prev.crossProjectRecall,
-                  externalAgentMemory: false,
                 }));
               }
               return Response.json(yield* Ref.get(recallRef));

@@ -139,7 +139,7 @@ const scripts = {
   ],
   // Steering cuts this answer; the queued messages start the next runs.
   steer: [{ text: "never shown", waitFor: Effect.never }],
-  // The command still runs when the agent restarts, so its outcome is unknown.
+  // The command still runs when the agent restarts, so its result is unknown.
   "goal-restart": [
     { toolCalls: [runShell("goal-run", "sleep 3; printf slept")] },
     { text: "never reached" },

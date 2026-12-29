@@ -22,7 +22,7 @@ import {
   kanbanTestLayer,
   openKanbanOwner,
 } from "../../src/testing/kanban.ts";
-import { CardAgentOutcome, type CardAgentRun } from "../../src/kanban/card-agent.ts";
+import { CardAgentResult, type CardAgentRun } from "../../src/kanban/card-agent.ts";
 import {
   GoalMergeState,
   GoalScheduleRefused,
@@ -33,10 +33,10 @@ import {
   DecisionKind,
   DeveloperDecisions,
 } from "../../src/kanban/developer-decision.ts";
-import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
+import { BoardLoop } from "../../src/kanban/board-loop.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
 
-const finished: CardAgentOutcome = CardAgentOutcome.Finished({ report: "done" });
+const finished: CardAgentResult = CardAgentResult.Finished({ report: "done" });
 
 const eventually = <A, E, R>(check: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
   check.pipe(
@@ -89,17 +89,17 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
       });
       yield* run(
         Effect.gen(function* () {
-          const orchestrator = yield* KanbanOrchestrator;
+          const boardLoop = yield* BoardLoop;
           const scheduler = yield* ProjectScheduler;
           const first = yield* executingPlan(fixture, [card("a1"), card("a2"), card("a3")]);
-          yield* orchestrator.start(first.sessionId);
+          yield* boardLoop.start(first.sessionId);
           yield* eventually(Ref.get(started), (list) => list.length === 2);
           const second = yield* executingSession(first.projectId, [
             card("b1"),
             card("b2"),
             card("b3"),
           ]);
-          yield* orchestrator.start(second.sessionId);
+          yield* boardLoop.start(second.sessionId);
           // Nobody placed the Goals: the older one comes first. A person then puts the new Goal on
           // top, and each freed slot goes to its cards until it has none left to start.
           yield* scheduler.moveGoal(first.projectId, second.sessionId, first.sessionId);
@@ -144,7 +144,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
       });
       yield* run(
         Effect.gen(function* () {
-          const orchestrator = yield* KanbanOrchestrator;
+          const boardLoop = yield* BoardLoop;
           const schedules = yield* GoalSchedules;
           const scheduler = yield* ProjectScheduler;
           const goalA = yield* executingPlan(fixture, [card("a1")]);
@@ -159,7 +159,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               ),
           );
           yield* schedules.setProtectedBranches(goalA.projectId, []);
-          yield* orchestrator.start(goalA.sessionId);
+          yield* boardLoop.start(goalA.sessionId);
           yield* eventually(Ref.get(seen), HashMap.has("a1"));
 
           // B is told to wait for A before its board starts; C waits for A too.
@@ -173,7 +173,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 targetBranch: "main",
               });
               yield* scheduler.setDependencies(goal.goalInstanceId, [goalA.goalInstanceId]);
-              yield* orchestrator.start(goal.sessionId);
+              yield* boardLoop.start(goal.sessionId);
             }),
             { discard: true, concurrency: 1 },
           );
@@ -258,10 +258,10 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* run(
           Effect.gen(function* () {
-            const orchestrator = yield* KanbanOrchestrator;
+            const boardLoop = yield* BoardLoop;
             const scheduler = yield* ProjectScheduler;
             const goalA = yield* executingPlan(fixture, [card("a1")], { a1: ["src/shared.ts"] });
-            yield* orchestrator.start(goalA.sessionId);
+            yield* boardLoop.start(goalA.sessionId);
             yield* eventually(Ref.get(started), (list) => list.includes("a1"));
             // Goal B's conversation runs in a linked worktree: another folder, the same files.
             const goalB = yield* executingSession(
@@ -270,7 +270,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               { b1: ["src/shared.ts"] },
               thread,
             );
-            yield* orchestrator.start(goalB.sessionId);
+            yield* boardLoop.start(goalB.sessionId);
             const notice = `${goalB.goalInstanceId}/b1~${goalA.goalInstanceId}/a1`;
             yield* eventually(scheduler.notices(goalB.goalInstanceId), (keys) =>
               keys.includes(notice),
@@ -300,16 +300,16 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* run(
           Effect.gen(function* () {
-            const orchestrator = yield* KanbanOrchestrator;
+            const boardLoop = yield* BoardLoop;
             const scheduler = yield* ProjectScheduler;
             const decisions = yield* DeveloperDecisions;
             const goalA = yield* executingPlan(fixture, [card("a1")], { a1: ["src/shared.ts"] });
-            yield* orchestrator.start(goalA.sessionId);
+            yield* boardLoop.start(goalA.sessionId);
             yield* eventually(Ref.get(started), (list) => list.includes("a1"));
             const goalB = yield* executingSession(goalA.projectId, [card("b1")], {
               b1: ["src/shared.ts"],
             });
-            yield* orchestrator.start(goalB.sessionId);
+            yield* boardLoop.start(goalB.sessionId);
 
             // A's card runs: B's card waits, and both boards hold the notice.
             const notice = `${goalB.goalInstanceId}/b1~${goalA.goalInstanceId}/a1`;
@@ -336,7 +336,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               ...request,
               answer: DecisionAnswer.cases.FileOverlap.make({ choice: "proceed" }),
             });
-            yield* orchestrator.poke(goalB.goalInstanceId);
+            yield* boardLoop.poke(goalB.goalInstanceId);
             yield* eventually(Ref.get(started), (list) => list.includes("b1"));
           }),
         );

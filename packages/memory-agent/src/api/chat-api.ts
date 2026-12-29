@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import {
   ImagePart,
-  OrchestratorNote,
+  AppMessageNote,
   StoredInterruptPayload,
   StoredUserMessage,
   TextPart,
@@ -46,7 +46,7 @@ const Conflict = chatRefusal(409, [
   "owner_mismatch",
   "automatic_goal_admission_unavailable",
   "queued_message_not_next",
-  "no_user_turn",
+  "no_user_statement",
   "model_unavailable_for_account",
   "notification_followup_deferred",
   "approval_not_pending",
@@ -165,8 +165,8 @@ export type MessagePart = typeof MessagePart.Type;
 
 /**
  * A message of the conversation. An assistant message holds one run's text and tool calls. The
- * orchestrator's message started a run in the user's stead, or told the run in progress how its
- * tasks went; its parts are what the model read.
+ * app's own message started a run in the user's stead, or told the run in progress how its tasks
+ * went; its parts are what the model read.
  */
 export const ChatMessage = Schema.Union([
   Schema.Struct({
@@ -176,8 +176,8 @@ export const ChatMessage = Schema.Union([
   }),
   Schema.Struct({
     id: Schema.String,
-    role: Schema.Literal("orchestrator"),
-    note: OrchestratorNote,
+    role: Schema.Literal("app"),
+    note: AppMessageNote,
     parts: Schema.Array(MessagePart),
   }),
 ]);

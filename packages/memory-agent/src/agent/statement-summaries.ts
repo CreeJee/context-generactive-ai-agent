@@ -18,7 +18,7 @@ import {
   summarizeEarlierConversation,
   summaryWriter,
   type CompactionSources,
-  type SummaryOutcome,
+  type SummaryResult,
 } from "./compaction.ts";
 import { sessionSummarizer } from "./session-summary.ts";
 
@@ -61,7 +61,7 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
     sessionId: string,
     whole: boolean,
     selection: ModelSelection | null,
-  ): Effect.Effect<SummaryOutcome> =>
+  ): Effect.Effect<SummaryResult> =>
     Effect.gen(function* () {
       if (!isTruthy(selection)) return "unavailable" as const;
       const auth = yield* active.auth(selection);

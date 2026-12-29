@@ -118,7 +118,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
   const profiles = (provider: OAuthProvider) =>
     Effect.all({ profiles: store.list(provider), login: state(provider) }, { concurrency: 1 });
 
-  /** The started login's outcome, published as an account; the attempt ends either way. */
+  /** The started login's result, published as an account; the attempt ends either way. */
   const complete = (provider: OAuthProvider, attempt: Attempt, login: CallbackLoginAttempt) =>
     login.completed.pipe(
       Effect.flatMap((connection) =>
@@ -142,7 +142,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
           yield* recordResult(provider, AccountLoginState.completed());
         }),
       ),
-      // A cancelled attempt leaves the login idle; any other failed completion is its outcome,
+      // A cancelled attempt leaves the login idle; any other failed completion is its result,
       // shown as login_failed.
       Effect.catch(() =>
         Effect.flatMap(store.list(provider), (listed) =>

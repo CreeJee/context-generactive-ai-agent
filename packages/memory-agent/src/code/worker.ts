@@ -39,7 +39,7 @@ import {
   CallReply,
   CodeEngineFailed,
   CodeRpcs,
-  Outcome,
+  ProgramResult,
   type Program,
   RunEvent,
 } from "./protocol.ts";
@@ -103,16 +103,16 @@ const SyntaxProblem = Schema.Struct({
   message: Schema.String,
   loc: Schema.Struct({ line: Schema.Finite }),
 });
-const syntaxOutcome = <C>(cause: C, logs: LogBook) =>
+const syntaxResult = <C>(cause: C, logs: LogBook) =>
   Option.match(Schema.decodeUnknownOption(SyntaxProblem)(cause), {
     onNone: () =>
-      Outcome.cases.Threw.make({
+      ProgramResult.cases.Threw.make({
         name: "SyntaxError",
         message: "The code does not parse.",
         ...logs.read(),
       }),
     onSome: ({ message, loc }) =>
-      Outcome.cases.Threw.make({
+      ProgramResult.cases.Threw.make({
         name: "SyntaxError",
         message: message.replace(
           /\((\d+):(\d+)\)$/,
@@ -136,12 +136,16 @@ const textOf = (vm: QuickJSContext, handle: QuickJSHandle) =>
     : Option.getOrElse(jsonText(vm.dump(handle)), () => vm.typeof(handle));
 
 /** The program threw `thrown`: an error, or any other value (`throw "x"`). */
-const threwOutcome = (vm: QuickJSContext, thrown: QuickJSHandle, logs: LogBook) =>
+const threwResult = (vm: QuickJSContext, thrown: QuickJSHandle, logs: LogBook) =>
   Option.match(decodeDumpedError(vm.dump(thrown)), {
     onNone: () =>
-      Outcome.cases.Threw.make({ name: "Error", message: textOf(vm, thrown), ...logs.read() }),
+      ProgramResult.cases.Threw.make({
+        name: "Error",
+        message: textOf(vm, thrown),
+        ...logs.read(),
+      }),
     onSome: (error) =>
-      Outcome.cases.Threw.make({
+      ProgramResult.cases.Threw.make({
         name: error.name ?? "Error",
         message: error.message ?? "",
         ...Option.match(lineOf(error.stack), { onNone: () => ({}), onSome: (line) => ({ line }) }),
@@ -150,8 +154,8 @@ const threwOutcome = (vm: QuickJSContext, thrown: QuickJSHandle, logs: LogBook) 
   });
 
 /** QuickJS itself failed under the program (a lost handle, an aborted module). */
-const engineOutcome = () =>
-  Outcome.cases.Threw.make({
+const engineResult = () =>
+  ProgramResult.cases.Threw.make({
     name: "InternalError",
     message: "The sandbox's engine failed while the program ran.",
     logs: [],
@@ -229,16 +233,16 @@ const evaluationResult = (result: DisposableResult<QuickJSHandle, QuickJSHandle>
   result.error === undefined ? Result.succeed(result.value) : Result.fail(result.error);
 
 /** The program returned: its wrapper hands back JSON text, or nothing for `undefined`. */
-const returnedOutcome = (vm: QuickJSContext, returned: QuickJSHandle, logs: LogBook) => {
-  if (vm.typeof(returned) !== "string") return Outcome.cases.Returned.make(logs.read());
+const returnedResult = (vm: QuickJSContext, returned: QuickJSHandle, logs: LogBook) => {
+  if (vm.typeof(returned) !== "string") return ProgramResult.cases.Returned.make(logs.read());
   const value = vm.getString(returned);
   return value.length > maxValueCharacters
-    ? Outcome.cases.Threw.make({
+    ? ProgramResult.cases.Threw.make({
         name: "RangeError",
         message: `The returned value is ${value.length} characters as JSON, more than the ${maxValueCharacters} a program may return. Return less: filter, count or summarize in the program.`,
         ...logs.read(),
       })
-    : Outcome.cases.Returned.make({ value, ...logs.read() });
+    : ProgramResult.cases.Returned.make({ value, ...logs.read() });
 };
 
 type RunQueue = Queue.Queue<RunEvent, CodeEngineFailed | Cause.Done>;
@@ -313,17 +317,17 @@ const handlers = CodeRpcs.toLayer(
               Effect.timeoutOption(Duration.millis(Math.max(0, remaining))),
             );
             return Option.match(done, {
-              onNone: () => Outcome.cases.TimedOut.make(logs.read()),
+              onNone: () => ProgramResult.cases.TimedOut.make(logs.read()),
               onSome: (result) =>
                 Result.match(evaluationResult(result), {
-                  onSuccess: (value) => returnedOutcome(vm, value, logs),
-                  onFailure: (error) => threwOutcome(vm, error, logs),
+                  onSuccess: (value) => returnedResult(vm, value, logs),
+                  onFailure: (error) => threwResult(vm, error, logs),
                 }),
             });
           }).pipe(Effect.ensuring(Ref.set(ended, true)));
         return yield* Result.match(evaluationResult(vm.evalCode(script, programFile)), {
           onSuccess: awaitProgram,
-          onFailure: (error) => Effect.succeed(threwOutcome(vm, error, logs)),
+          onFailure: (error) => Effect.succeed(threwResult(vm, error, logs)),
         });
       });
 
@@ -331,7 +335,7 @@ const handlers = CodeRpcs.toLayer(
       const logs = logBook();
       return Result.match(scriptOf(program), {
         onSuccess: (script) => execute(script, program, queue, logs),
-        onFailure: (cause) => Effect.succeed(syntaxOutcome(cause, logs)),
+        onFailure: (cause) => Effect.succeed(syntaxResult(cause, logs)),
       });
     };
 
@@ -341,10 +345,10 @@ const handlers = CodeRpcs.toLayer(
           run(program, queue).pipe(
             // The engine's own failures end the program too; the cause stays in this worker's log.
             Effect.catchDefect((defect) =>
-              Effect.as(Effect.logError("Code engine failed", defect), engineOutcome()),
+              Effect.as(Effect.logError("Code engine failed", defect), engineResult()),
             ),
-            Effect.flatMap((outcome) =>
-              Queue.offer(queue, RunEvent.cases.Finished.make({ outcome })),
+            Effect.flatMap((result) =>
+              Queue.offer(queue, RunEvent.cases.Finished.make({ result })),
             ),
             Effect.andThen(Queue.end(queue)),
             Effect.catch((error) => Queue.fail(queue, error)),

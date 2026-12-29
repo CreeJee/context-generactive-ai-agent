@@ -55,10 +55,10 @@ const make = Effect.gen(function* () {
   /** The node of the call that saved the revision, when a run's workflow tool did. */
   const authoringCall = (
     sessionId: string,
-    run: Option.Option<typeof BoardAuthor.cases.Orchestrator.Type>,
+    run: Option.Option<typeof BoardAuthor.cases.Run.Type>,
   ) =>
     Option.match(
-      Option.flatMap(run, (orchestrator) => Option.fromUndefinedOr(orchestrator.toolCallId)),
+      Option.flatMap(run, ({ toolCallId }) => Option.fromUndefinedOr(toolCallId)),
       {
         onNone: () => Effect.succeed(Option.none<string>()),
         onSome: (toolCallId) =>
@@ -74,7 +74,7 @@ const make = Effect.gen(function* () {
     revision: typeof RevisionRow.Type,
   ) {
     // The run that saved the revision; none when the user did, from the board.
-    const run = Option.filter(decodeAuthor(revision.author_json), BoardAuthor.guards.Orchestrator);
+    const run = Option.filter(decodeAuthor(revision.author_json), BoardAuthor.guards.Run);
     const call = yield* authoringCall(sessionId, run);
     return yield* nodes.append({
       projectId: revision.project_id,

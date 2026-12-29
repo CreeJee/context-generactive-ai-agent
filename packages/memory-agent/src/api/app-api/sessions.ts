@@ -11,7 +11,6 @@ import {
   KanbanBoardView,
   KanbanStarted,
   KanbanStartRefusalReason,
-  releasedKanbanKeys,
 } from "../../kanban/contracts.ts";
 import { EditorMcpServer, EditorMcpServerView } from "../../mcp/contracts.ts";
 import { PermissionMode } from "../../projects/contracts.ts";
@@ -59,7 +58,7 @@ import {
   ProviderUnavailable,
   SelectedProviderUnavailable,
 } from "./providers.ts";
-import { jsonTagged, JsonTaggedUnion, releasedTag } from "../../json-tagged-union.ts";
+import { jsonTagged, JsonTaggedUnion } from "../../json-tagged-union.ts";
 import { PreReleaseBriefingView, WikiDiff } from "../../questions/briefing.ts";
 import { QuestionAnswer, DomainQuestion } from "../../questions/contracts.ts";
 import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
@@ -166,18 +165,14 @@ export const KanbanCommand = Schema.Union([
   /** Targets the branch checked out in the project now, before the Goal has work of its own. */
   Schema.TaggedStruct("Retarget", {}).pipe(jsonTagged),
   /** Runs again the card, expected result and Goal verifications that ended without a verdict. */
-  Schema.Struct({
-    _tag: releasedTag({ tag: "RerunUnjudgedVerifications", released: "RecheckOutcomes" }),
-  }).pipe(Schema.encodeKeys({ _tag: "type" })),
+  Schema.TaggedStruct("RerunUnjudgedVerifications", {}).pipe(jsonTagged),
 ]).pipe(Schema.toTaggedUnion("_tag"));
 export type KanbanCommand = typeof KanbanCommand.Type;
 
 /** Whether the session's Goal runs as a kanban board, and what its loop knows about the cards. */
 const KanbanView = Schema.Union([
   Schema.Struct({ active: Schema.Literal(false) }),
-  Schema.Struct({ active: Schema.Literal(true), ...KanbanBoardView.fields }).pipe(
-    Schema.encodeKeys(releasedKanbanKeys),
-  ),
+  Schema.Struct({ active: Schema.Literal(true), ...KanbanBoardView.fields }),
 ]);
 type KanbanView = typeof KanbanView.Type;
 
@@ -185,9 +180,7 @@ type KanbanView = typeof KanbanView.Type;
 export const KanbanLoopRestarted = Schema.Struct({ restarted: Schema.Literal(true) });
 
 /** The board runs its unjudged verifications again. */
-export const UnjudgedVerificationsRerun = Schema.Struct({ rerun: Schema.Literal(true) }).pipe(
-  Schema.encodeKeys({ rerun: "rechecked" }),
-);
+export const UnjudgedVerificationsRerun = Schema.Struct({ rerun: Schema.Literal(true) });
 
 /** The Goals the board's Goal now waits for. */
 export const GoalDependencies = Schema.Struct({ dependsOn: Schema.Array(Schema.String) });
@@ -272,7 +265,7 @@ const PlanDependenciesRejected = refusalWith({ issues: Schema.NonEmptyArray(Plan
 /** The change names Goal expected results that do not exist; `unknown` lists each card and id. */
 const PlanExpectedResultsRejected = refusalWith({
   unknown: Schema.NonEmptyArray(UnknownStepExpectedResult),
-})(422, ["plan_outcomes_rejected"]);
+})(422, ["plan_expected_results_rejected"]);
 
 const KanbanActionRefused = appRefusal(409, KanbanActionRefusalReason.literals);
 const KanbanStartRefused = appRefusal(409, KanbanStartRefusalReason.literals);
@@ -463,7 +456,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: PreReleaseBriefingView,
       error: [UnknownSession, GoalMissing, SessionStorageFailed],
     }),
-    /** The Plan as cards, who changed them, and the changes waiting for the orchestrator. */
+    /** The Plan as cards, who changed them, and the changes waiting for the planner. */
     HttpApiEndpoint.get("board", "/api/sessions/:session/board", {
       params: session,
       success: BoardView,

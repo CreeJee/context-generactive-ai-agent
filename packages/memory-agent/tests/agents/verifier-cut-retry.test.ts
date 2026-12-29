@@ -4,7 +4,7 @@ import type { ScriptedInvocation, ScriptedResponse } from "memory-agent/testing"
 import { expect } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
 import {
-  CardAgentOutcome,
+  CardAgentResult,
   CardVerdict,
   CardVerifier,
   GoalConflictResolver,
@@ -141,7 +141,7 @@ const verification = Effect.fnUntraced(function* (id: string, goalInstanceId?: s
 /** One conflict resolution whose Goal names the script `key`, and the runs it started. */
 const resolution = Effect.fnUntraced(function* (key: string) {
   const session = yield* goalSession;
-  const outcome = yield* current(
+  const result = yield* current(
     Effect.flatMap(GoalConflictResolver, (resolver) =>
       resolver.resolve({
         sessionId: session.sessionId,
@@ -156,7 +156,7 @@ const resolution = Effect.fnUntraced(function* (key: string) {
     ),
   );
   return {
-    outcome,
+    result,
     runs: yield* runsUnder(boardRunId(session.goalInstanceId, "goal", "merge")),
   };
 });
@@ -238,8 +238,8 @@ testAgent({ testProvider: { responder } })("verifier and resolver cut from outsi
     "a conflict resolver cut off from outside runs again",
     () =>
       Effect.gen(function* () {
-        const { outcome, runs } = yield* resolution("r-outage-answer");
-        expect(outcome).toEqual(CardAgentOutcome.Finished({ report: "checked" }));
+        const { result, runs } = yield* resolution("r-outage-answer");
+        expect(result).toEqual(CardAgentResult.Finished({ report: "checked" }));
         expect(runs.map((run) => run.continues_cut)).toEqual([0, 1]);
       }),
     20_000,
@@ -249,9 +249,9 @@ testAgent({ testProvider: { responder } })("verifier and resolver cut from outsi
     "a conflict resolver cut off again without saving a step fails",
     () =>
       Effect.gen(function* () {
-        const { outcome, runs } = yield* resolution("r-all-down");
-        expect(outcome).toEqual(
-          CardAgentOutcome.Failed({ failure: CardFailure.cases.Agent.make({ code: "failed" }) }),
+        const { result, runs } = yield* resolution("r-all-down");
+        expect(result).toEqual(
+          CardAgentResult.Failed({ failure: CardFailure.cases.Agent.make({ code: "failed" }) }),
         );
         expect(runs).toEqual([
           { continues_cut: 0, saved_steps: 0 },

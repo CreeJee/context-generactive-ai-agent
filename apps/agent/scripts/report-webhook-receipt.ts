@@ -7,7 +7,7 @@ import { parseCommandLine } from "../server/command-line.ts";
 
 // One real delivery through the app's report path, to confirm the developer channel receives it.
 // The webhook comes from `DISCORD_WEBHOOK_URL` in the env files of `--env-dir`, loaded the way the
-// React Router dev server loads them. Prints only the outcome: never the URL or its token.
+// React Router dev server loads them. Prints only the result: never the URL or its token.
 //
 //   node scripts/report-webhook-receipt.ts --env-dir <folder with the app's env file>
 

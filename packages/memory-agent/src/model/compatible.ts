@@ -1283,7 +1283,7 @@ export const compatibleModel = Effect.fnUntraced(function* (options: CompatibleM
                   Ref.get(dropped).pipe(
                     Effect.flatMap((codes) => Effect.fromResult(finished(codes)(state))),
                     Effect.tap(([done]) =>
-                      // One provider response's outcome as counts only: no prompt, reply, model, endpoint or key.
+                      // One provider response's result as counts only: no prompt, reply, model, endpoint or key.
                       Effect.logInfo("Compatible model response finished", {
                         finishReason: responseFinishReason(done),
                         toolDefinitions: payload.tools?.length ?? 0,

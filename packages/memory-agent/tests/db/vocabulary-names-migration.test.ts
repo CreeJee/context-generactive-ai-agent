@@ -1,0 +1,234 @@
+import { NodeFileSystem, NodePath } from "@effect/platform-node";
+import { it } from "@effect/vitest";
+import { Context, Effect, Exit, FileSystem, Layer, Path, Schema, Scope } from "effect";
+import { DatabaseSync } from "node:sqlite";
+import { SqlClient } from "effect/sql";
+import { describe, expect } from "vite-plus/test";
+import { fingerprint, modelHandoffNamespace } from "../../src/agent/handoff-state.ts";
+import { Database } from "../../src/db/database.ts";
+import { migrations, vocabularyNamesMigration } from "../../src/db/migrations.ts";
+import type { JsonValue } from "../../src/json.ts";
+import { DeveloperDecisionExecution } from "../../src/kanban/developer-decision.ts";
+import {
+  DecisionKind,
+  developerDecisionWorkflow,
+} from "../../src/kanban/developer-decision-schema.ts";
+import { GoalArtifact, PlanStep } from "../../src/workflow/contracts.ts";
+import {
+  OwnerWorkflowStorage,
+  ownerWorkflowStorageLayer,
+} from "../../src/workflow/owner-workflow-storage.ts";
+import { sqlAll } from "../support/sql.ts";
+
+const tempFile = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return path.join(yield* fs.makeTempDirectoryScoped({ prefix: "vocabulary-names-" }), "owner.db");
+}).pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer]));
+
+const json = (value: JsonValue) => JSON.stringify(value);
+const success = (value: JsonValue) => json({ _tag: "Success", value });
+
+const request = { sessionId: "s", goalInstanceId: "g", cardId: "__goal__" };
+const rejection = {
+  rejections: 2,
+  specSummary: "The outcomes hold.",
+  extractedSignature: "",
+  rejectionReason: "No check covers it.",
+};
+const goal = {
+  version: 1,
+  statement: "Ship the outcomes",
+  constraints: [],
+  nonGoals: [],
+  assumptions: [],
+  openQuestions: [],
+  updatedAt: "old",
+  status: "active",
+};
+const step = {
+  id: "S1",
+  title: "outcomes",
+  description: "",
+  dependsOn: [],
+  acceptanceCriteria: [],
+  ruleRefs: [],
+};
+const sent = { id: "m", role: "user", parts: [{ type: "text", content: "Board" }] };
+const note = { type: "BoardAttention" };
+
+/** Rows as 0.11.4 stored them. Words in what people and models wrote are not names. */
+const seed = `
+  INSERT INTO projects (id, root, name, created_at) VALUES ('p', '/tmp/p', 'p', 'old');
+  INSERT INTO sessions (id, project_id, created_at) VALUES ('s', 'p', 'old');
+  INSERT INTO workflow_goal_instances VALUES ('g', 's', 'old');
+  INSERT INTO workflow_state_revisions
+    (session_id, provenance, created_at, author_json, goal_json, plan_json)
+  VALUES ('s', 'recorded', 'old', '${json({ type: "Orchestrator", runId: "r" })}', '${json({
+    ...goal,
+    outcomes: ["one"],
+  })}', '${json({
+    steps: [{ ...step, outcomes: ["O1"], status: "human_decision", humanDecision: "Which?" }],
+  })}');
+  INSERT INTO owner_workflow_executions (execution_id, workflow_name, payload_json, status) VALUES
+    ('waiting', 'HumanDecisionExecution', '${json({
+      ...request,
+      key: "spec_check_rejected:1",
+    })}', 'suspended'),
+    ('unreadable', 'HumanDecisionExecution', '${json({ sessionId: "s" })}', 'interrupted');
+  INSERT INTO owner_workflow_deferreds VALUES ('waiting', 'HumanDecision/Answer',
+    'HumanDecisionExecution', '${success({ type: "SpecCheckRejected", choice: "revise" })}');
+  INSERT INTO owner_workflow_activities VALUES ('waiting', 'HumanDecision/ApplyAnswer', 0, 'true');
+  INSERT INTO human_decision_facts VALUES ('waiting', 1, '${json({
+    type: "SpecCheckRejected",
+    check: "interface",
+    ...rejection,
+  })}', 0);
+  INSERT INTO human_decision_closures VALUES ('unreadable', 'orchestrator_cancelled', 'old');
+  INSERT INTO kanban_goal_schedules (goal_instance_id, merge_json, created_at, updated_at)
+  VALUES ('g', '${json({ type: "AwaitingDecision", requestId: "waiting" })}', 0, 0);
+  INSERT INTO kanban_goals (goal_instance_id, project_root, mode, goal_version, status, created_at,
+    updated_at, planner_situation)
+  VALUES ('g', '/tmp/p', 'worktree', 1, 'active', 0, 0, 'outcomes_open|outcome:O1');
+  INSERT INTO kanban_card_attempts (goal_instance_id, card_id, attempt_no, goal_version,
+    plan_version, outcome_json, created_at, updated_at)
+  VALUES ('g', 'S1', 1, 1, 1, '${json({ type: "Superseded" })}', 0, 0);
+  INSERT INTO queued_messages (id, session_id, seq, text, state, delivered_via, created_at, updated_at)
+  VALUES ('q', 's', 1, 'next_turn', 'delivered', 'next_turn', 0, 0);
+  INSERT INTO wiki_base_entries VALUES ('p', 'glossary_term', 'glossary_term', '{}', 1);
+  INSERT INTO subagents (id, session_id, name, status, parent_run_id, last_task, created_at,
+    updated_at)
+  VALUES ('board', 's', 'outcome-O1-verify-1', 'completed', 'kanban:g', '', 0, 0),
+    ('user', 's', 'outcome-O2-verify-1', 'completed', 'run', '', 0, 0);
+  INSERT INTO chat_threads (thread_id, updated_at) VALUES ('s', 0);
+  INSERT INTO chat_thread_messages VALUES ('s', 0, '${json({ ...sent, orchestrator: note })}');
+  INSERT INTO chat_metadata VALUES ('${modelHandoffNamespace}', 's', '${json({
+    type: "handoff",
+    target: "t",
+    through: 1,
+    anchor: fingerprint({ ...sent, orchestrator: note }),
+  })}');
+`;
+
+describe("what 0.11.4 stored", () => {
+  it.effect("has the vocabulary's names, and a decision a board waits for is found again", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* tempFile;
+        const before = migrations.indexOf(vocabularyNamesMigration);
+        yield* Effect.acquireUseRelease(
+          Effect.sync(() => new DatabaseSync(file)),
+          (sqlite) =>
+            Effect.sync(() => {
+              migrations.slice(0, before).forEach((sql) => sqlite.exec(sql));
+              sqlite.exec(`PRAGMA user_version = ${before}`);
+              sqlite.exec(seed);
+            }),
+          (sqlite) => Effect.sync(() => sqlite.close()),
+        );
+
+        const scope = yield* Scope.make();
+        const context = yield* Layer.build(
+          ownerWorkflowStorageLayer.pipe(Layer.provideMerge(Database.layer(file))),
+        ).pipe(Effect.provideService(Scope.Scope, scope));
+        const storage = Context.get(context, OwnerWorkflowStorage);
+        yield* Effect.gen(function* () {
+          const [revision] = yield* sqlAll(
+            `SELECT author_json, goal_json, plan_json -> '$.steps[0]' AS step
+             FROM workflow_state_revisions`,
+          );
+          expect(revision?.author_json).toBe(json({ type: "Run", runId: "r" }));
+          expect(
+            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(GoalArtifact))(
+              revision?.goal_json,
+            ),
+          ).toMatchObject({ ...goal, expectedResults: [{ id: "O1", text: "one" }] });
+          expect(
+            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanStep))(revision?.step),
+          ).toMatchObject({
+            ...step,
+            expectedResults: ["O1"],
+            status: "developer_decision",
+            developerDecision: "Which?",
+          });
+
+          const payload = { ...request, key: "spec_verification_rejected:1" };
+          const requestId = yield* DeveloperDecisionExecution.executionId(payload);
+          expect(
+            yield* storage.admit({
+              workflowName: developerDecisionWorkflow,
+              executionId: requestId,
+              payload,
+            }),
+          ).toMatchObject({ executionId: requestId, status: "suspended" });
+          expect(yield* sqlAll("SELECT * FROM owner_workflow_deferreds")).toEqual([
+            {
+              execution_id: requestId,
+              deferred_name: "DeveloperDecision/Answer",
+              workflow_name: developerDecisionWorkflow,
+              exit_json: success({ type: "SpecVerificationRejected", choice: "revise" }),
+            },
+          ]);
+          expect(
+            yield* sqlAll("SELECT execution_id, activity_name FROM owner_workflow_activities"),
+          ).toEqual([{ execution_id: requestId, activity_name: "DeveloperDecision/ApplyAnswer" }]);
+          const [facts] = yield* sqlAll(
+            "SELECT execution_id, kind_json FROM developer_decision_facts",
+          );
+          expect(facts?.execution_id).toBe(requestId);
+          expect(
+            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(DecisionKind))(
+              facts?.kind_json,
+            ),
+          ).toEqual(
+            DecisionKind.cases.SpecVerificationRejected.make({
+              verification: "interface",
+              ...rejection,
+            }),
+          );
+          expect(
+            yield* sqlAll("SELECT execution_id, reason FROM developer_decision_closures"),
+          ).toEqual([{ execution_id: "unreadable", reason: "planner_cancelled" }]);
+          expect(yield* sqlAll("SELECT merge_json FROM kanban_goal_schedules")).toEqual([
+            { merge_json: json({ type: "AwaitingDecision", requestId }) },
+          ]);
+
+          expect(yield* sqlAll("SELECT planner_situation FROM kanban_goals")).toEqual([
+            { planner_situation: "expected_results_open|expected_result:O1" },
+          ]);
+          expect(yield* sqlAll("SELECT result_json FROM kanban_card_attempts")).toEqual([
+            { result_json: json({ type: "Superseded" }) },
+          ]);
+          expect(yield* sqlAll("SELECT text, delivered_via FROM queued_messages")).toEqual([
+            { text: "next_turn", delivered_via: "next_run" },
+          ]);
+          expect(yield* sqlAll("SELECT kind, entry_key FROM wiki_base_entries")).toEqual([
+            { kind: "vocabulary_term", entry_key: "glossary_term" },
+          ]);
+          expect(yield* sqlAll("SELECT id, name FROM subagents ORDER BY id")).toEqual([
+            { id: "board", name: "expected-result-O1-verify-1" },
+            { id: "user", name: "outcome-O2-verify-1" },
+          ]);
+
+          const message = { ...sent, appNote: note };
+          expect(yield* sqlAll("SELECT message FROM chat_thread_messages")).toEqual([
+            { message: json(message) },
+          ]);
+          expect(yield* sqlAll("SELECT value ->> '$.anchor' AS anchor FROM chat_metadata")).toEqual(
+            [{ anchor: fingerprint(message) }],
+          );
+
+          // Revisions are immutable again once the step is done.
+          expect(
+            Exit.isFailure(
+              yield* Effect.exit(sqlAll("UPDATE workflow_state_revisions SET author_json = '{}'")),
+            ),
+          ).toBe(true);
+        }).pipe(
+          Effect.provideService(SqlClient.SqlClient, Context.get(context, SqlClient.SqlClient)),
+        );
+        yield* Scope.close(scope, Exit.void);
+      }),
+    ),
+  );
+});

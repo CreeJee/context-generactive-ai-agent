@@ -10,15 +10,13 @@ import {
   migrations,
   uncertainCardDecisionsMigration,
 } from "../../src/db/migrations.ts";
-import { CardAttemptOutcome, KanbanStorageFailed } from "../../src/kanban/card-attempts.ts";
+import { CardAttemptResult, KanbanStorageFailed } from "../../src/kanban/card-attempts.ts";
 import { CardFailure } from "../../src/kanban/failures.ts";
+import { DeveloperDecisionExecution } from "../../src/kanban/developer-decision.ts";
 import {
-  DecisionKind,
   DeveloperDecisionPayload,
+  developerDecisionWorkflow,
 } from "../../src/kanban/developer-decision-schema.ts";
-import { DeliveryVia } from "../../src/queue/queue-state.ts";
-import { WikiEntryKind } from "../../src/wiki/contracts.ts";
-import { PlanStep } from "../../src/workflow/contracts.ts";
 import {
   OwnerWorkflowStorage,
   ownerWorkflowStorageLayer,
@@ -48,58 +46,12 @@ const tempFile = Effect.gen(function* () {
   );
 }).pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer]));
 
-/** The attempt's outcome as the engine stores it: an Exit of the workflow's own codec. */
+/** The attempt's result as the engine stores it: an Exit of the workflow's own codec. */
 const AttemptExit = Schema.toCodecJson(
-  Schema.Exit(CardAttemptOutcome, KanbanStorageFailed, Schema.Defect()),
+  Schema.Exit(CardAttemptResult, KanbanStorageFailed, Schema.Defect()),
 );
 /** The execution's result: that Exit inside the storage's `Complete`. */
 const StoredResult = Schema.fromJsonString(Schema.TaggedStruct("Complete", { exit: AttemptExit }));
-
-describe("JSON as 0.11.4 stores and sends it", () => {
-  /** Reads `released` and writes it back, which must give the same names. */
-  const readBack = <T, E>(schema: Schema.Codec<T, E>, released: E) =>
-    Effect.gen(function* () {
-      const read = yield* Schema.decodeEffect(schema)(released);
-      expect(yield* Schema.encodeEffect(schema)(read)).toEqual(released);
-      return read;
-    });
-
-  it.effect("is read by the names the code uses and written back unchanged", () =>
-    Effect.gen(function* () {
-      const step = yield* readBack(PlanStep, {
-        id: "a",
-        title: "Card",
-        description: "",
-        dependsOn: [],
-        acceptanceCriteria: ["done"],
-        outcomes: [],
-        ruleRefs: [],
-        status: "human_decision",
-        evidence: [],
-        humanDecision: "Which one?",
-      });
-      expect(step).toMatchObject({
-        status: "developer_decision",
-        developerDecision: "Which one?",
-      });
-      expect(
-        yield* readBack(DecisionKind, {
-          type: "PreReleaseReview",
-          targetBranch: "main",
-          protectedBranch: true,
-          prAvailable: false,
-          domainChanges: 0,
-          adrChanges: 0,
-          glossaryChanges: 2,
-          unansweredDefaults: 0,
-          assumptions: 0,
-        }),
-      ).toMatchObject({ _tag: "PreReleaseReview", vocabularyChanges: 2 });
-      expect(yield* readBack(WikiEntryKind, "glossary_term")).toBe("vocabulary_term");
-      expect(yield* readBack(DeliveryVia, "next_turn")).toBe("next_run");
-    }),
-  );
-});
 
 describe("developer decision rows from 0.0.17", () => {
   it.effect("move their facts out of the payload and keep their identity", () =>
@@ -151,50 +103,36 @@ describe("developer decision rows from 0.0.17", () => {
         yield* Effect.gen(function* () {
           expect(
             yield* sqlAll(
-              "SELECT execution_id, payload_json, created_at FROM owner_workflow_executions ORDER BY execution_id",
+              "SELECT payload_json, created_at FROM owner_workflow_executions ORDER BY payload_json ->> '$.cardId'",
             ),
           ).toEqual([
-            {
-              execution_id: "answered",
-              payload_json: yield* encodePayload(identity("b")),
-              created_at: 2_000,
-            },
-            {
-              execution_id: "closed",
-              payload_json: yield* encodePayload(identity("c")),
-              created_at: 3_000,
-            },
-            { execution_id: "unreadable", payload_json: rows[3]?.payload, created_at: null },
-            {
-              execution_id: "waiting",
-              payload_json: yield* encodePayload(identity("a")),
-              created_at: 1_000,
-            },
+            { payload_json: yield* encodePayload(identity("a")), created_at: 1_000 },
+            { payload_json: yield* encodePayload(identity("b")), created_at: 2_000 },
+            { payload_json: yield* encodePayload(identity("c")), created_at: 3_000 },
+            { payload_json: rows[3]?.payload, created_at: null },
           ]);
           expect(
             yield* sqlAll(
-              "SELECT execution_id, seq, kind_json, observed_at FROM human_decision_facts ORDER BY execution_id",
+              `SELECT e.payload_json ->> '$.cardId' AS card, f.seq, f.kind_json, f.observed_at
+               FROM developer_decision_facts f JOIN owner_workflow_executions e USING (execution_id)
+               ORDER BY card`,
             ),
           ).toEqual(
             [
-              ["answered", 2_000],
-              ["closed", 3_000],
-              ["waiting", 1_000],
-            ].map(([id, at]) => ({
-              execution_id: id,
-              seq: 1,
-              kind_json: kindJson,
-              observed_at: at,
-            })),
+              ["a", 1_000],
+              ["b", 2_000],
+              ["c", 3_000],
+            ].map(([card, at]) => ({ card, seq: 1, kind_json: kindJson, observed_at: at })),
           );
           // Asking the same occasion again is the same request, not a conflicting one.
+          const executionId = yield* DeveloperDecisionExecution.executionId(identity("a"));
           expect(
             yield* storage.admit({
-              workflowName: "HumanDecisionExecution",
-              executionId: "waiting",
+              workflowName: developerDecisionWorkflow,
+              executionId,
               payload: identity("a"),
             }),
-          ).toMatchObject({ executionId: "waiting", status: "suspended" });
+          ).toMatchObject({ executionId, status: "suspended" });
         }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
         yield* Scope.close(scope, Exit.void);
       }),
@@ -294,6 +232,15 @@ describe("card decisions about a run whose effects are unknown", () => {
     `SELECT c.revision_id, c.card_ids_json, r.goal_instance_id, r.author_json
      FROM workflow_board_changes c JOIN workflow_state_revisions r ON r.id = c.revision_id`,
   );
+  /** The requests `table` holds rows of, by their occasion: a later step gives them new ids. */
+  const requestsIn = (table: string) =>
+    Effect.map(
+      sqlAll(
+        `SELECT DISTINCT e.payload_json ->> '$.key' AS key
+         FROM ${table} t LEFT JOIN owner_workflow_executions e USING (execution_id) ORDER BY key`,
+      ),
+      (rows) => rows.map(({ key }) => key),
+    );
 
   it.effect("go, and a card that waited on one is ready again", () =>
     Effect.scoped(
@@ -337,33 +284,18 @@ describe("card decisions about a run whose effects are unknown", () => {
               ('g', 'b', 1, 1, 1, '{"_tag":"Superseded"}', 1, 0, 0);
           `,
           check: Effect.gen(function* () {
-            expect(
-              yield* sqlAll(
-                "SELECT execution_id FROM owner_workflow_executions ORDER BY execution_id",
-              ),
-            ).toEqual([{ execution_id: "other-retry" }, { execution_id: "retry" }]);
-            for (const table of [
-              "human_decision_facts",
-              "owner_workflow_deferreds",
-              "owner_workflow_activities",
-            ]) {
-              expect(
-                yield* sqlAll(`SELECT DISTINCT execution_id FROM ${table} ORDER BY 1`),
-              ).toEqual(
-                table === "human_decision_facts"
-                  ? [{ execution_id: "other-retry" }, { execution_id: "retry" }]
-                  : [],
-              );
-            }
+            const left = ["key:other-retry", "key:retry"];
+            expect(yield* requestsIn("owner_workflow_executions")).toEqual(left);
+            expect(yield* requestsIn("developer_decision_facts")).toEqual(left);
+            expect(yield* requestsIn("owner_workflow_deferreds")).toEqual([]);
+            expect(yield* requestsIn("owner_workflow_activities")).toEqual([]);
             expect(yield* sqlAll("SELECT request_id FROM kanban_decision_followups")).toEqual([]);
-            expect(yield* sqlAll("SELECT execution_id FROM workflow_execution_subjects")).toEqual([
-              { execution_id: "retry" },
-            ]);
+            expect(yield* requestsIn("workflow_execution_subjects")).toEqual(["key:retry"]);
             // a waited only on the request that went; c still waits on another one.
             expect(yield* board).toEqual([
               { id: "a", status: "ready" },
-              { id: "b", status: "human_decision" },
-              { id: "c", status: "human_decision" },
+              { id: "b", status: "developer_decision" },
+              { id: "c", status: "developer_decision" },
               { id: "d", status: "in_progress" },
             ]);
             expect(yield* boardChanges).toEqual([
@@ -377,14 +309,14 @@ describe("card decisions about a run whose effects are unknown", () => {
             ]);
             expect(
               yield* sqlAll(
-                "SELECT card_id, outcome_json FROM kanban_card_attempts ORDER BY card_id",
+                "SELECT card_id, result_json FROM kanban_card_attempts ORDER BY card_id",
               ),
             ).toEqual([
               {
                 card_id: "a",
-                outcome_json: '{"type":"Failed","failure":{"type":"Agent","code":"not_started"}}',
+                result_json: '{"type":"Failed","failure":{"type":"Agent","code":"not_started"}}',
               },
-              { card_id: "b", outcome_json: '{"type":"Superseded"}' },
+              { card_id: "b", result_json: '{"type":"Superseded"}' },
             ]);
           }),
         });
@@ -423,7 +355,7 @@ describe("card decisions about a run whose effects are unknown", () => {
             expect(yield* board).toEqual([
               { id: "e", status: "ready" },
               { id: "f", status: "blocked" },
-              { id: "g", status: "human_decision" },
+              { id: "g", status: "developer_decision" },
             ]);
             expect(yield* boardChanges).toEqual([
               {
@@ -433,14 +365,8 @@ describe("card decisions about a run whose effects are unknown", () => {
                 author_json: null,
               },
             ]);
-            expect(
-              yield* sqlAll(
-                "SELECT execution_id FROM owner_workflow_executions ORDER BY execution_id",
-              ),
-            ).toEqual([{ execution_id: "g-retry" }]);
-            expect(yield* sqlAll("SELECT execution_id FROM owner_workflow_deferreds")).toEqual([
-              { execution_id: "g-retry" },
-            ]);
+            expect(yield* requestsIn("owner_workflow_executions")).toEqual(["key:g-retry"]);
+            expect(yield* requestsIn("owner_workflow_deferreds")).toEqual(["key:g-retry"]);
           }),
         });
       }),
@@ -450,7 +376,7 @@ describe("card decisions about a run whose effects are unknown", () => {
 
 describe("card attempt workflows that ended Fenced", () => {
   const notStarted = Exit.succeed(
-    CardAttemptOutcome.cases.Failed.make({
+    CardAttemptResult.cases.Failed.make({
       failure: CardFailure.cases.Agent.make({ code: "not_started" }),
     }),
   );

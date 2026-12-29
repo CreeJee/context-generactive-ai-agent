@@ -60,7 +60,7 @@ import { GoalMergeState, ProtectedBranches } from "../kanban/contracts.ts";
 import { CardHoldReason, VerdictFailure } from "../kanban/failures.ts";
 import { KanbanBoardActions } from "../kanban/board-actions.ts";
 import { approveSpec } from "../kanban/merge-queue.ts";
-import { KanbanOrchestrator } from "../kanban/orchestrator.ts";
+import { BoardLoop } from "../kanban/board-loop.ts";
 import {
   DownloadPurpose,
   EmbeddingOverview,
@@ -111,7 +111,7 @@ type MemoryReads = MemorySearch | Nodes | Graph | Interpretations;
 type WikiUses = Wiki | ProjectVocabulary | SqlClient.SqlClient;
 
 /** What the question, briefing and Overlay tools use besides the wiki's. */
-type FactoryUses = GoalQuestions | KanbanBoardActions | KanbanOrchestrator | AppEvents;
+type FactoryUses = GoalQuestions | KanbanBoardActions | BoardLoop | AppEvents;
 
 type ToolAnswer = Effect.Effect<
   CallToolResult,
@@ -692,10 +692,10 @@ const adrView = (adr: Adr) => ({
   }),
 });
 
-/** A call waiting for approval as the model reads it: who asks under `requester.kind`, no `_tag`. */
+/** A call waiting for approval as the model reads it: only a subagent's call waits here. */
 const approvalView = (approval: PendingApproval) => ({
   id: approval.id,
-  requester: { kind: approval.requester._tag, ...Struct.omit(approval.requester, ["_tag"]) },
+  requester: { kind: "subagent", ...approval.requester },
   toolName: approval.toolName,
   argumentsJson: approval.argumentsJson,
 });
@@ -1548,13 +1548,13 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       Effect.gen(function* () {
         const wiki = yield* Wiki;
         const events = yield* AppEvents;
-        const orchestrator = yield* KanbanOrchestrator;
+        const boardLoop = yield* BoardLoop;
         /** The Overlay's status after the change, with the board told and its loop woken. */
         const changed = Effect.gen(function* () {
           const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
           const status = Option.getOrNull(Option.map(overlay, (found) => found.status));
           yield* events.publishSession(conversation, "run-state");
-          yield* orchestrator.poke(goalInstanceId);
+          yield* boardLoop.poke(goalInstanceId);
           return yield* answered({ action, goalInstanceId, overlayStatus: status });
         });
         return yield* Match.value(action).pipe(
@@ -2457,7 +2457,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           const resolved = resolveSubagentId(statuses, subagent);
           if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
           const sent = yield* api.messageSubagent(conversation, resolved.success, text);
-          const outcome = Match.value(sent).pipe(
+          const delivered = Match.value(sent).pipe(
             Match.tag("Queued", ({ message }) => ({
               delivery: "queued",
               messageId: message.id,
@@ -2474,7 +2474,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             })),
             Match.exhaustive,
           );
-          return yield* answered({ conversation, subagentId: resolved.success, ...outcome });
+          return yield* answered({ conversation, subagentId: resolved.success, ...delivered });
         }),
       ),
       Match.when({ action: "enqueue_message" }, ({ text, delivery }) => {

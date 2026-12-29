@@ -136,7 +136,6 @@ const make = Effect.gen(function* () {
             value: GoalExecutionSuccess.make({
               executionId,
               runId: payload.identity.runId,
-              outcome: "completed",
             }),
           }),
         );

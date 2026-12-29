@@ -86,7 +86,7 @@ import {
   loginBinding,
   loginSlot,
   openMcpCredentials,
-  McpLoginOutcome,
+  McpLoginResult,
   needsLogin,
   type McpCredentials,
   type McpLoginAttempt,
@@ -1158,8 +1158,8 @@ const make = Effect.gen(function* () {
           : current,
       );
     return Effect.flatMap(
-      attempt.outcome,
-      McpLoginOutcome.$match({
+      attempt.result,
+      McpLoginResult.$match({
         succeeded: () =>
           recordLoginState(Option.none()).pipe(
             Effect.andThen(closeWhere(usesLogin(project, server))),

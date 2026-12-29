@@ -83,7 +83,6 @@ describe("GoalExecution workflow", () => {
           GoalExecutionSuccess.make({
             executionId,
             runId: payload.identity.runId,
-            outcome: "completed",
           }),
         );
         expect(MutableRef.get(binds)).toBe(1);

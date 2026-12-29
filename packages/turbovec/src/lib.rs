@@ -236,8 +236,8 @@ impl VectorIndex {
         allowed_ids: Option<Vec<String>>,
     ) -> ControlledSearchResult {
         let Ok(vectors) = self.read() else {
-            return search_control::outcome(
-                search_control::Outcome::IndexFailed,
+            return search_control::empty_result(
+                search_control::SearchStatus::IndexFailed,
                 std::time::Instant::now(),
             );
         };

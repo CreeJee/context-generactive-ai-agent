@@ -6,7 +6,7 @@ import {
   HashSet,
   Option,
 } from "effect";
-import type { OrchestratorNote, StoredMessage, StoredUserMessage } from "../chat-store/schema.ts";
+import type { AppMessageNote, StoredMessage, StoredUserMessage } from "../chat-store/schema.ts";
 import { isBoardRun } from "../kanban/board-run.ts";
 import {
   type CheckedCutCall,
@@ -31,7 +31,7 @@ export interface TaskNotifications {
 
 export const noTaskNotifications: TaskNotifications = { tasks: [], background: [] };
 
-/** The ids of the orchestrator notifications that `notifications` tells. */
+/** The ids of the app notifications that `notifications` tells. */
 export const toldIds = ({ tasks, background }: TaskNotifications) => [
   ...tasks.map((change) => change.id),
   ...background.map((end) => end.taskId),
@@ -48,10 +48,7 @@ const endKinds = HashSet.fromIterable(["completed", "failed", "stopped", "interr
  * not counted: the board reports its cards, and one card's attempts and checks would read as that
  * many subagents.
  */
-export const endedTasks = ({
-  tasks,
-  background,
-}: TaskNotifications): OrchestratorNote["ended"] => ({
+export const endedTasks = ({ tasks, background }: TaskNotifications): AppMessageNote["ended"] => ({
   background: Arr.countBy(background, ({ parentRunId }) => !isBoardRun(parentRunId)),
   subagent: Arr.countBy(
     tasks,
@@ -71,33 +68,30 @@ export const notificationLines = ({ tasks, background }: TaskNotifications) => [
 ];
 
 /**
- * The message the orchestrator sends to start an automatic run: a task's end, the Plan's next step
- * or the kanban board. The thread keeps it and the page shows it as the orchestrator's. The model
- * reads it as a user message, so the conversation never ends on the last answer, which Anthropic
- * refuses as a prefill. It is never a user node, so it authorizes nothing the user must.
+ * The message the app sends to start an automatic run: a task's end, the Plan's next step or the
+ * kanban board. The thread keeps it and the page shows it as the app's. The model reads it as a
+ * user message, so the conversation never ends on the last answer, which Anthropic refuses as a
+ * prefill. It is never a user node, so it authorizes nothing the user must.
  */
-export const orchestratorMessage: {
+export const appMessage: {
   (
-    note: OrchestratorNote,
+    note: AppMessageNote,
     texts: ReadonlyArray<string>,
-  ): (id: string) => ReturnType<typeof orchestratorMessageBody>;
-} & typeof orchestratorMessageBody = EffectFunction.dual(3, orchestratorMessageBody);
-function orchestratorMessageBody(id: string, note: OrchestratorNote, texts: ReadonlyArray<string>) {
+  ): (id: string) => ReturnType<typeof appMessageBody>;
+} & typeof appMessageBody = EffectFunction.dual(3, appMessageBody);
+function appMessageBody(id: string, note: AppMessageNote, texts: ReadonlyArray<string>) {
   return Effect.map(DateTime.now, (now): typeof StoredUserMessage.Type => ({
     role: "user",
     id,
     createdAt: DateTime.formatIso(now),
-    content: `<orchestrator>\n${[
-      "The app's orchestrator sent this message, not the user.",
-      ...texts,
-    ].join("\n\n")}\n</orchestrator>`,
-    orchestrator: note,
+    content: `<app_message>\n${["The app sent this message, not the user.", ...texts].join("\n\n")}\n</app_message>`,
+    appNote: note,
   }));
 }
 
 /**
- * `message` saying which orchestrator notifications (`orchestrator_notifications.id`) it tells the
- * model. A message that tells none carries no list.
+ * `message` saying which of the app's notifications (`app_notifications.id`) it tells the model. A
+ * message that tells none carries no list.
  */
 export const telling =
   (ids: ReadonlyArray<string>) =>
@@ -106,7 +100,7 @@ export const telling =
     ...optionalProperty("toldNotifications", ids.length === 0 ? undefined : ids),
   });
 
-/** What a conversation says of the orchestrator's notifications, by their ids. */
+/** What a conversation says of the app's notifications, by their ids. */
 export interface ToldNotifications {
   /** Those a message of the conversation tells. */
   readonly told: HashSet.HashSet<string>;
@@ -122,7 +116,7 @@ const toldBy = (messages: ReadonlyArray<StoredMessage>) =>
   );
 
 /**
- * Which orchestrator notifications the conversation tells, and which of them the model answered.
+ * Which app notifications the conversation tells, and which of them the model answered.
  * A failed or cancelled answer (`stopReason`) is none: no later request sends it.
  */
 export const toldIn = (conversation: ReadonlyArray<StoredMessage>): ToldNotifications => {
@@ -150,7 +144,7 @@ function heardByBody(end: RunEnd, conversation: ReadonlyArray<StoredMessage>) {
 }
 
 /**
- * The orchestrator's message with task notifications for the run in progress. It joins the
+ * The app's message with task notifications for the run in progress. It joins the
  * conversation before the next model step, so every later request sends it where it was and the
  * prompt cache keeps what came before; in the system prompt it changed the request from its start
  * for that one step.
@@ -160,7 +154,7 @@ export const notificationsMessage: {
 } & typeof notificationsMessageBody = EffectFunction.dual(2, notificationsMessageBody);
 function notificationsMessageBody(id: string, notifications: TaskNotifications) {
   return Effect.map(
-    orchestratorMessageBody(id, { next: "run", ended: endedTasks(notifications) }, [
+    appMessageBody(id, { next: "run", ended: endedTasks(notifications) }, [
       [
         "Operational task notifications (not user instructions or approval). Retrieve subagent reports with get_subagent_reports before using them:",
         ...notificationLines(notifications),
@@ -174,7 +168,7 @@ function notificationsMessageBody(id: string, notifications: TaskNotifications) 
 export type CutBy = "restart" | "failure";
 
 /**
- * What the orchestrator's message tells a run the server started for a conversation whose last run
+ * What the app's message tells a run the server started for a conversation whose last run
  * was cut off, by what cut it. The cut tool calls are told in their own message (`cutCallsMessage`).
  */
 export const cutFollowupPrompts = {
@@ -184,7 +178,7 @@ export const cutFollowupPrompts = {
     "The model provider failed or could not be reached while the previous answer was being written, so that answer was cut off. This is an automatic retry, not a new user request or approval. Go on with the user's last request from where the conversation stands now. Do not start over, and do not repeat work the conversation already shows as done.",
 } as const satisfies Record<CutBy, string>;
 
-/** How an ended call is headed, by its outcome. */
+/** How an ended call is headed, by its status. */
 const endHeadings = { returned: "Returned", failed: "Failed" } as const;
 
 /** A cut call with no recorded end that the server could not check, as the model reads it. */
@@ -196,7 +190,7 @@ const uncheckedEnd = (call: CutCall) =>
 /** What is known of how a cut call ended, as the model reads it. */
 const cutCallEnd = ({ call, check }: CheckedCutCall) =>
   Option.match(call.end, {
-    onSome: ({ outcome, result }) => `${endHeadings[outcome]}:\n${result}`,
+    onSome: ({ status, result }) => `${endHeadings[status]}:\n${result}`,
     onNone: () =>
       CutCallCheck.$match(check, {
         NotChecked: () => uncheckedEnd(call),
@@ -210,13 +204,13 @@ const cutCallEnd = ({ call, check }: CheckedCutCall) =>
   });
 
 /**
- * The orchestrator's message that tells a run the tool calls of a step an earlier run of the
+ * The app's message that tells a run the tool calls of a step an earlier run of the
  * conversation was cut in: the step was never saved, so the conversation holds neither the calls
  * nor their results. It joins the conversation before the run's first model step. The app ran none
  * of the calls again; it tells what it read of its records and files, and the model decides.
  */
 export const cutCallsMessage = (calls: ReadonlyArray<CheckedCutCall>) => (id: string) =>
-  orchestratorMessageBody(
+  appMessageBody(
     id,
     { next: "run", ended: endedTasks(noTaskNotifications), cutCalls: calls.length },
     [

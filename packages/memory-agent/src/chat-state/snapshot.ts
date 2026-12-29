@@ -90,9 +90,9 @@ const shownMessage = ({
   const [first] = messages;
   const parts = messages.reduce(partsAfter, []);
   if (first.role !== "user") return { id, role: "assistant", parts };
-  return first.orchestrator === undefined
+  return first.appNote === undefined
     ? { id, role: "user", parts }
-    : { id, role: "orchestrator", note: first.orchestrator, parts };
+    : { id, role: "app", note: first.appNote, parts };
 };
 
 const noMessages: Pick<ChatSnapshot, "messages" | "older"> = { messages: [], older: null };

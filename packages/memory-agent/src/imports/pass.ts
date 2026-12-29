@@ -548,11 +548,11 @@ const make = (home: string) =>
                     },
                   ),
                 ),
-                Effect.map((outcome): PassProgress => ({
+                Effect.map((result): PassProgress => ({
                   checked: before.checked + 1,
                   total: before.total,
-                  written: before.written + outcome.written,
-                  failed: before.failed + outcome.failed,
+                  written: before.written + result.written,
+                  failed: before.failed + result.failed,
                 })),
                 Effect.tap(onProgress),
               ),

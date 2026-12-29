@@ -50,7 +50,7 @@
   "queue": [
     {
       "attachment_ids": [],
-      "delivered_via": "next_turn",
+      "delivered_via": "next_run",
       "delivery": "interrupt",
       "failure": null,
       "run_id": "<id-7>",
@@ -59,7 +59,7 @@
     },
     {
       "attachment_ids": [],
-      "delivered_via": "next_turn",
+      "delivered_via": "next_run",
       "delivery": "interrupt",
       "failure": null,
       "run_id": "<id-8>",

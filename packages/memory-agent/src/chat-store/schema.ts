@@ -48,8 +48,8 @@ export const MessageSource = Schema.Struct({
   model: Schema.String,
 });
 
-/** Why the app's orchestrator, not the user, sent a message: to start a run, or into one. */
-export const OrchestratorNote = Schema.Struct({
+/** Why the app, not the user, sent a message: to start a run, or into one. */
+export const AppMessageNote = Schema.Struct({
   /**
    * What the run goes on with: the ended tasks' results, the approved Plan, the kanban board, or
    * the user's request a restart cut off (`restarted`), for a message that starts a run; its own
@@ -66,18 +66,18 @@ export const OrchestratorNote = Schema.Struct({
   /** How many tool calls of a cut step the message tells; absent on a message that tells none. */
   cutCalls: Schema.optionalKey(Schema.Int),
 });
-export type OrchestratorNote = typeof OrchestratorNote.Type;
+export type AppMessageNote = typeof AppMessageNote.Type;
 
 export const StoredUserMessage = Schema.Struct({
   role: Schema.Literal("user"),
   id: Schema.optionalKey(Schema.String),
   createdAt: Schema.optionalKey(IsoTime),
   content: Content,
-  /** The orchestrator sent it. The model still reads it as a user message; the page shows who sent it. */
-  orchestrator: Schema.optionalKey(OrchestratorNote),
+  /** The app sent it. The model still reads it as a user message; the page shows who sent it. */
+  appNote: Schema.optionalKey(AppMessageNote),
   /**
-   * The orchestrator notifications (`orchestrator_notifications.id`) the message tells the model.
-   * Absent on a message that tells none.
+   * The app's notifications (`app_notifications.id`) the message tells the model. Absent on a
+   * message that tells none.
    */
   toldNotifications: Schema.optionalKey(Schema.Array(Schema.String)),
 });

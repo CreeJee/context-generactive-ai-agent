@@ -64,7 +64,7 @@ export {
   DeveloperDecisions,
   DecisionScope,
 } from "./kanban/developer-decision.ts";
-export { KanbanOrchestrator, KanbanStartRefused } from "./kanban/orchestrator.ts";
+export { BoardLoop, KanbanStartRefused } from "./kanban/board-loop.ts";
 export { CardWorktreeFailed } from "./kanban/worktree.ts";
 export { PersistedQueueItemsFailed } from "./kanban/persisted-queue-store.ts";
 export { KanbanActionRefused, KanbanBoardActions } from "./kanban/board-actions.ts";
@@ -77,7 +77,7 @@ export { PlanExpectedResultsRejected } from "./workflow/step-expected-results.ts
 export { Importer } from "./imports/importer.ts";
 export { ContextEngines } from "./agent/context-engine.ts";
 export { StatementSummaries } from "./agent/statement-summaries.ts";
-export { OrchestratorNotifications } from "./sessions/orchestrator-notifications.ts";
+export { AppNotifications } from "./sessions/app-notifications.ts";
 export { NodeKind, Nodes } from "./memory/nodes.ts";
 export { Graph } from "./memory/graph.ts";
 export { MemorySearch } from "./memory/search.ts";

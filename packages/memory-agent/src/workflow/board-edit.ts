@@ -90,11 +90,11 @@ export const closedPlan = (plan: PlanArtifact): PlanArtifact => ({
   ),
 });
 
-/** Executing cards are the orchestrator's; a user change to one waits as a request. */
-const waitsForOrchestrator = (author: BoardAuthor, status: CardStatus) =>
+/** Executing cards are the planner's; a user change to one waits as a request. */
+const waitsForPlanner = (author: BoardAuthor, status: CardStatus) =>
   BoardAuthor.match(author, {
     User: () => status === "in_progress",
-    Orchestrator: () => false,
+    Run: () => false,
   });
 
 /** A patched contract field: absent keeps it, null clears it. */
@@ -206,8 +206,8 @@ export const planBoardEdit = Effect.fnUntraced(function* (
     const card = plan.steps.find((step) => step.id === cardId);
     if (card === undefined) return yield* BoardEditRefused.make({ reason: "card_missing" });
     if (card.status === "done") return yield* BoardEditRefused.make({ reason: "card_finished" });
-    if (waitsForOrchestrator(author, card.status)) {
-      // A request is checked now, so the orchestrator never receives a change it cannot apply.
+    if (waitsForPlanner(author, card.status)) {
+      // A request is checked now, so the planner never receives a change it cannot apply.
       yield* UserChange.match(change, {
         Edit: ({ patch }) =>
           patchedExpectedResults(card, patch).pipe(

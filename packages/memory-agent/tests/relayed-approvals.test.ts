@@ -18,9 +18,7 @@ import { describe, expect } from "vite-plus/test";
 import { RelayedApprovals, type RelayedRequest } from "../src/approvals/relayed.ts";
 import { ApprovalRequester } from "../src/approvals/relayed-state.ts";
 import { Database } from "../src/db/database.ts";
-import { migrationClient } from "../src/db/migration-client.ts";
 import { migrations } from "../src/db/migrations.ts";
-import { migrateTypeKeys } from "../src/db/type-key-migration.ts";
 import { runCancellation } from "./support/run-cancellation.ts";
 import { sqlGet, sqlRun } from "./support/sql.ts";
 
@@ -195,26 +193,26 @@ describe("durable relayed approvals", () => {
           step.includes("relayed approval's requester names its case"),
         );
         expect(requesterMigration).toBeGreaterThanOrEqual(0);
+        const older = path.join(directory, "0.0.17.db");
         yield* Effect.acquireUseRelease(
-          Effect.sync(() => new DatabaseSync(file)),
+          Effect.sync(() => new DatabaseSync(older)),
           (sqlite) =>
-            Effect.gen(function* () {
-              // The payload as 0.0.17 wrote it, with the requester's case under kind.
-              sqlite.exec(`UPDATE owner_workflow_executions
-                SET payload_json = json_set(payload_json, '$.requester',
-                  json_object('kind', 'subagent', 'subagentId', 'child', 'name', NULL))
-                WHERE workflow_name = 'RelayedApprovalExecution'`);
-              // Only the steps that move the requester's key run again: replaying every later
-              // step would recreate their tables.
-              sqlite.exec(migrations[requesterMigration]);
-              yield* migrateTypeKeys().pipe(
-                Effect.provideServiceEffect(SqlClient.SqlClient, migrationClient(sqlite)),
-              );
+            Effect.sync(() => {
+              migrations.slice(0, requesterMigration).forEach((step) => sqlite.exec(step));
+              // The wait as 0.0.17 stored it, with the requester's case under kind.
+              sqlite.exec(`PRAGMA user_version = ${requesterMigration};
+                ATTACH '${file}' AS written;
+                INSERT INTO owner_workflow_executions
+                    (execution_id, workflow_name, payload_json, status)
+                  SELECT execution_id, workflow_name, json_set(payload_json, '$.requester',
+                    json_object('kind', 'subagent', 'subagentId', 'child', 'name', NULL)), status
+                  FROM written.owner_workflow_executions;
+                INSERT INTO owner_workflow_clocks SELECT * FROM written.owner_workflow_clocks;`);
             }),
           (sqlite) => Effect.sync(() => sqlite.close()),
         );
 
-        const reopened = yield* openRelay(file);
+        const reopened = yield* openRelay(older);
         expect(yield* reopened.relay.pending("s")).toMatchObject([
           {
             id: approval.id,

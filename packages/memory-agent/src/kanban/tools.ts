@@ -35,9 +35,9 @@ import type { KanbanAttentionReason } from "./attention.ts";
 import type { QuestionAnswerRefused, QuestionNotFound } from "../questions/contracts.ts";
 
 /**
- * The orchestrator model's kanban tools. The loop runs
- * the cards; the model answers what the loop cannot decide: replanning, users' change requests
- * and a changed Goal. Each change is saved with the calling run as its `Orchestrator` author.
+ * The planner's kanban tools. The board loop runs the cards; the planner answers what the loop
+ * cannot decide: replanning, users' change requests and a changed Goal. Each change is saved with
+ * the calling run as its author.
  */
 
 const CardId = Schema.String.annotate({
@@ -190,7 +190,7 @@ const editBoard = {
   - requeue: put a blocked card the queue dead-lettered back on the queue. It continues in its worktree.
   - resolve_change_request: resolve a user's pending change to a running card. decision apply continues the card with the change at once, reassign applies it and restarts the card in a fresh agent conversation, reject keeps the card as it is and records your reason for the user.
   - apply_goal_change: after the Goal changed, give one verdict per card goalChange.cards names (a card without one continues): continue, amend (change the card and tell its agent), stop (block it with a reason), replace (a new card takes its place) or needs_decision (a person decides). Only cards serving a changed or dropped expected result are held, or every unfinished card when the statement, constraints or non-goals changed; the others keep running. The held cards resume once this is saved.
-  - reverify: run again the verifications that ended without a verdict: the cards in unjudgedCards, the expected results in unjudgedExpectedResults and the Goal in unjudgedGoal whose needsUser is false. Refused with needs_user when every such verification waits for the user (no verifier model chosen, its account's limit spent or its login refused), or nothing_to_recheck.
+  - reverify: run again the verifications that ended without a verdict: the cards in unjudgedCards, the expected results in unjudgedExpectedResults and the Goal in unjudgedGoal whose needsUser is false. Refused with needs_user when every such verification waits for the user (no verifier model chosen, its account's limit spent or its login refused), or nothing_to_reverify.
   - retarget: make the branch checked out in the project now the Goal's target (the board's schedule.targetBranch) and restart the Goal branch from it, so new cards start from that branch. Only before the Goal has work of its own; refused with not_worktree, merge_started, detached_head, goal_has_work (the Goal branch has commits neither branch holds) or cards_started (branches ctx/card/<goalInstanceId>/* exist, cancelled cards' included).
   A new or changed card names in expectedResults the ids of the current Goal's expected results it serves; an id the Goal does not have refuses the change with plan_expected_results_rejected.`,
   parameters: EditBoardInput,
@@ -223,7 +223,7 @@ const make = Effect.gen(function* () {
 
   /** The tools' calls in `sessionId`, each change saved as the run `runId`'s. */
   const callsFor = (sessionId: string, runId: string) => {
-    const author: BoardAuthor = BoardAuthor.cases.Orchestrator.make({ runId });
+    const author: BoardAuthor = BoardAuthor.cases.Run.make({ runId });
     /**
      * Runs a board change and tells pages the board moved. A refusal changed nothing: it is the
      * call's answer and tells no one.

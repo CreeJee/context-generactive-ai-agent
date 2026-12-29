@@ -9,7 +9,7 @@
 //! Block-WAND pruning barely cut the many-term unions the reads send, and full scoring stays
 //! exact whatever the filter drops.
 use crate::ms;
-use crate::search_control::Outcome;
+use crate::search_control::SearchStatus;
 use lindera::dictionary::load_dictionary;
 use lindera::mode::Mode;
 use lindera::segmenter::Segmenter;
@@ -562,13 +562,13 @@ fn each_match(
     searcher: &Searcher,
     weight: &dyn Weight,
     scope: &Scope,
-    check: &dyn Fn() -> std::result::Result<(), Outcome>,
+    check: &dyn Fn() -> std::result::Result<(), SearchStatus>,
     mut visit: impl FnMut(u64, Score),
-) -> std::result::Result<(), Outcome> {
+) -> std::result::Result<(), SearchStatus> {
     for segment in searcher.segment_readers() {
         let fast = segment.fast_fields();
-        let seqs = fast.u64("seq").map_err(|_| Outcome::ReadFailed)?;
-        let Some(project) = fast.str("project").map_err(|_| Outcome::ReadFailed)? else {
+        let seqs = fast.u64("seq").map_err(|_| SearchStatus::ReadFailed)?;
+        let Some(project) = fast.str("project").map_err(|_| SearchStatus::ReadFailed)? else {
             continue;
         };
         // Each segment numbers its own project strings.
@@ -583,7 +583,7 @@ fn each_match(
         let alive = segment.alive_bitset();
         let mut scorer = weight
             .scorer(segment, 1.0)
-            .map_err(|_| Outcome::ReadFailed)?;
+            .map_err(|_| SearchStatus::ReadFailed)?;
         let mut doc = scorer.doc();
         let mut seen = 0u32;
         while doc != TERMINATED {
@@ -631,11 +631,11 @@ fn ranked(
     query: &dyn Query,
     k: usize,
     scope: &Scope,
-    check: &dyn Fn() -> std::result::Result<(), Outcome>,
-) -> std::result::Result<Vec<u64>, Outcome> {
+    check: &dyn Fn() -> std::result::Result<(), SearchStatus>,
+) -> std::result::Result<Vec<u64>, SearchStatus> {
     let weight = query
         .weight(EnableScoring::enabled_from_searcher(searcher))
-        .map_err(|_| Outcome::ReadFailed)?;
+        .map_err(|_| SearchStatus::ReadFailed)?;
     let mut best = Best::new(k);
     each_match(searcher, weight.as_ref(), scope, check, |seq, score| {
         best.offer(seq, score)
@@ -657,8 +657,8 @@ impl LexicalSearch<'_> {
         terms: &[String],
         k: usize,
         scope: &Scope,
-        check: &dyn Fn() -> std::result::Result<(), Outcome>,
-    ) -> std::result::Result<Vec<u64>, Outcome> {
+        check: &dyn Fn() -> std::result::Result<(), SearchStatus>,
+    ) -> std::result::Result<Vec<u64>, SearchStatus> {
         let mut trigrams = trigram_analyzer();
         let clauses: Vec<Box<dyn Query>> = terms
             .iter()
@@ -679,8 +679,8 @@ impl LexicalSearch<'_> {
         terms: &[String],
         k: usize,
         scope: &Scope,
-        check: &dyn Fn() -> std::result::Result<(), Outcome>,
-    ) -> std::result::Result<Vec<Vec<u64>>, Outcome> {
+        check: &dyn Fn() -> std::result::Result<(), SearchStatus>,
+    ) -> std::result::Result<Vec<Vec<u64>>, SearchStatus> {
         let scoring = EnableScoring::disabled_from_searcher(&self.searcher);
         terms
             .iter()
@@ -688,8 +688,8 @@ impl LexicalSearch<'_> {
                 let term = regex::escape(&term.to_lowercase());
                 let query =
                     RegexQuery::from_pattern(&format!("(?s:{term}.|.{term})"), self.lexical.fields.ngram)
-                        .map_err(|_| Outcome::InvalidInput)?;
-                let weight = query.weight(scoring).map_err(|_| Outcome::ReadFailed)?;
+                        .map_err(|_| SearchStatus::InvalidInput)?;
+                let weight = query.weight(scoring).map_err(|_| SearchStatus::ReadFailed)?;
                 // Newest first: the heap keeps the highest seqs.
                 let mut newest = BinaryHeap::new();
                 each_match(&self.searcher, weight.as_ref(), scope, check, |seq, _| {
@@ -713,14 +713,14 @@ impl LexicalSearch<'_> {
         text: &str,
         k: usize,
         scope: &Scope,
-        check: &dyn Fn() -> std::result::Result<(), Outcome>,
-    ) -> std::result::Result<Vec<u64>, Outcome> {
+        check: &dyn Fn() -> std::result::Result<(), SearchStatus>,
+    ) -> std::result::Result<Vec<u64>, SearchStatus> {
         let mut words = words_analyzer();
         let terms = self
             .lexical
             .morphology
             .terms(text)
-            .map_err(|_| Outcome::ReadFailed)?;
+            .map_err(|_| SearchStatus::ReadFailed)?;
         let clauses: Vec<Box<dyn Query>> = dedupe(terms.iter().flat_map(|term| tokens(&mut words, term)))
             .into_iter()
             .map(|term| {
@@ -899,7 +899,7 @@ mod tests {
         }
     }
 
-    fn ok() -> std::result::Result<(), Outcome> {
+    fn ok() -> std::result::Result<(), SearchStatus> {
         Ok(())
     }
 

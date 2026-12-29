@@ -471,7 +471,7 @@ const ownerWorker = Effect.fnUntraced(function* (
             return OwnerReply.cases["controlled-result"].make({
               requestId: command.requestId,
               epoch: setup.epoch,
-              outcome: result.kind,
+              status: result.kind,
               ids: result.ids,
               scores: result.scores,
               nativeMs: result.nativeMs,

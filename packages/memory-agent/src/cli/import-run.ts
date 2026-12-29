@@ -33,7 +33,7 @@ const followPass = Effect.gen(function* () {
     last = line;
     yield* Console.error(line);
   }).pipe(
-    // The pass owns the outcome; a failed peek at its progress must not end the import.
+    // The pass owns the result; a failed peek at its progress must not end the import.
     Effect.ignore,
     Effect.repeat(Schedule.spaced(Duration.seconds(1))),
   );

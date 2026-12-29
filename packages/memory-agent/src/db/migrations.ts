@@ -1714,6 +1714,178 @@ export const externalAgentsDropMigration = `
 `;
 
 /**
+ * The step that gives what is stored the vocabulary's names. What SQL cannot reach (names inside
+ * JSON, and the execution ids that hash a workflow's name) moves in `migrateVocabularyNames`, which
+ * startup runs with this step (`db/database.ts`).
+ */
+export const vocabularyNamesMigration = `
+  -- decisions.md "저장하고 주고받는 이름도 어휘를 따른다": tables, columns and stored values said
+  -- outcome, human decision, glossary, turn and orchestrator for what the vocabulary calls expected
+  -- result, developer decision, vocabulary, run or statement, and the app or the planner. Text
+  -- people and models wrote, and the ids of runs that ended, stay as they are.
+  ALTER TABLE human_decision_facts RENAME TO developer_decision_facts;
+  ALTER TABLE workflow_outcome_verdicts RENAME TO workflow_expected_result_verdicts;
+  ALTER TABLE workflow_expected_result_verdicts RENAME COLUMN outcome_id TO expected_result_id;
+  ALTER TABLE workflow_expected_result_verdicts RENAME COLUMN outcome_text TO expected_result_text;
+  DROP INDEX workflow_outcome_verdicts_outcome;
+  CREATE INDEX workflow_expected_result_verdicts_result
+    ON workflow_expected_result_verdicts(goal_instance_id, expected_result_id, id);
+  ALTER TABLE orchestrator_notifications RENAME TO app_notifications;
+  DROP INDEX orchestrator_notifications_waiting;
+  CREATE INDEX app_notifications_waiting ON app_notifications(session_id, state, created_at);
+  ALTER TABLE kanban_card_attempts RENAME COLUMN outcome_json TO result_json;
+  ALTER TABLE run_tool_calls RENAME COLUMN outcome TO end_status;
+  ALTER TABLE workflow_new_goal_requests RENAME COLUMN settled_at TO resolved_at;
+  ALTER TABLE session_summaries RENAME COLUMN next_turn TO next_statement;
+  ALTER TABLE session_summaries RENAME COLUMN next_turn_node_id TO next_statement_node_id;
+  DROP INDEX persisted_queue_items_settled;
+  CREATE INDEX persisted_queue_items_ended
+    ON persisted_queue_items (state, updated_at) WHERE state != 'pending';
+
+  -- SQLite cannot change a CHECK, so a table that checks a renamed value is made again with its rows.
+  CREATE TABLE developer_decision_closures (
+    execution_id TEXT PRIMARY KEY,
+    reason TEXT NOT NULL
+      CHECK (reason IN ('planner_cancelled', 'goal_replaced', 'card_stopped')),
+    closed_at TEXT NOT NULL
+  );
+  INSERT INTO developer_decision_closures (execution_id, reason, closed_at)
+  SELECT execution_id,
+    CASE reason WHEN 'orchestrator_cancelled' THEN 'planner_cancelled' ELSE reason END, closed_at
+  FROM human_decision_closures;
+  DROP TABLE human_decision_closures;
+
+  -- Its rowids stay: secret_sweep_changes names rows by them.
+  CREATE TABLE queued_messages_v4 (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    seq INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'editing', 'held', 'delivered', 'failed')),
+    draft TEXT,
+    delivered_via TEXT CHECK (delivered_via IN ('tool_boundary', 'next_run')),
+    run_id TEXT,
+    failure TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    delivery TEXT NOT NULL DEFAULT 'wake' CHECK (delivery IN ('interrupt', 'wake')),
+    CHECK ((state = 'delivered') = (delivered_via IS NOT NULL))
+  );
+  INSERT INTO queued_messages_v4 (rowid, id, session_id, seq, text, state, draft, delivered_via,
+    run_id, failure, created_at, updated_at, delivery)
+  SELECT rowid, id, session_id, seq, text, state, draft,
+    CASE delivered_via WHEN 'next_turn' THEN 'next_run' ELSE delivered_via END,
+    run_id, failure, created_at, updated_at, delivery
+  FROM queued_messages ORDER BY rowid;
+  DROP TABLE queued_messages;
+  ALTER TABLE queued_messages_v4 RENAME TO queued_messages;
+  CREATE INDEX queued_messages_session ON queued_messages(session_id, seq);
+  CREATE TRIGGER secret_sweep_queued_messages_insert AFTER INSERT ON queued_messages BEGIN
+    INSERT INTO secret_sweep_changes VALUES ('queued_messages', NEW.rowid, 1)
+      ON CONFLICT DO UPDATE SET writes = writes + 1;
+  END;
+  CREATE TRIGGER secret_sweep_queued_messages_update
+  AFTER UPDATE OF text, draft ON queued_messages BEGIN
+    INSERT INTO secret_sweep_changes VALUES ('queued_messages', NEW.rowid, 1)
+      ON CONFLICT DO UPDATE SET writes = writes + 1;
+  END;
+
+  CREATE TABLE wiki_base_entries_v2 (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('domain_page', 'domain_rule', 'adr', 'vocabulary_term', 'knowledge_article')),
+    entry_key TEXT NOT NULL,
+    entry TEXT NOT NULL CHECK (json_valid(entry)),
+    changed_revision INTEGER NOT NULL,
+    PRIMARY KEY (project_id, kind, entry_key)
+  );
+  INSERT INTO wiki_base_entries_v2 (project_id, kind, entry_key, entry, changed_revision)
+  SELECT project_id, CASE kind WHEN 'glossary_term' THEN 'vocabulary_term' ELSE kind END,
+    entry_key, entry, changed_revision
+  FROM wiki_base_entries;
+  DROP TABLE wiki_base_entries;
+  ALTER TABLE wiki_base_entries_v2 RENAME TO wiki_base_entries;
+  CREATE UNIQUE INDEX wiki_base_entries_code_term
+    ON wiki_base_entries (project_id, lower(json_extract(entry, '$.codeTerm')))
+    WHERE kind = 'vocabulary_term';
+
+  -- Its triggers go with the old table, so the promoted rows move before the new ones close them.
+  CREATE TABLE wiki_overlay_entries_v3 (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal_instance_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('domain_page', 'domain_rule', 'adr', 'vocabulary_term', 'knowledge_article')),
+    entry_key TEXT NOT NULL,
+    entry TEXT,
+    saved_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, goal_instance_id, kind, entry_key)
+  );
+  INSERT INTO wiki_overlay_entries_v3
+    (project_id, goal_instance_id, kind, entry_key, entry, saved_at)
+  SELECT project_id, goal_instance_id,
+    CASE kind WHEN 'glossary_term' THEN 'vocabulary_term' ELSE kind END, entry_key, entry, saved_at
+  FROM wiki_overlay_entries;
+  DROP TABLE wiki_overlay_entries;
+  ALTER TABLE wiki_overlay_entries_v3 RENAME TO wiki_overlay_entries;
+  CREATE INDEX wiki_overlay_entries_key ON wiki_overlay_entries (project_id, kind, entry_key);
+  CREATE TRIGGER wiki_history_entries_no_insert BEFORE INSERT ON wiki_overlay_entries
+  WHEN EXISTS (
+    SELECT 1 FROM wiki_overlays overlay
+    WHERE overlay.project_id = new.project_id AND overlay.goal_instance_id = new.goal_instance_id
+      AND overlay.status = 'promoted'
+  )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_entries_no_update BEFORE UPDATE ON wiki_overlay_entries
+  WHEN EXISTS (
+    SELECT 1 FROM wiki_overlays overlay
+    WHERE overlay.project_id = old.project_id AND overlay.goal_instance_id = old.goal_instance_id
+      AND overlay.status = 'promoted'
+  )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_entries_no_delete BEFORE DELETE ON wiki_overlay_entries
+  WHEN EXISTS (SELECT 1 FROM projects project WHERE project.id = old.project_id)
+    AND EXISTS (
+      SELECT 1 FROM wiki_overlays overlay
+      WHERE overlay.project_id = old.project_id AND overlay.goal_instance_id = old.goal_instance_id
+        AND overlay.status = 'promoted'
+    )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+
+  UPDATE workflow_new_goal_requests SET reason = 'run_end_uncertain'
+  WHERE reason = 'run_outcome_uncertain';
+  -- The board's agents that verify one expected result, as the board names and finds them.
+  UPDATE subagents SET name = 'expected-result-' || substr(name, length('outcome-') + 1)
+  WHERE name GLOB 'outcome-*-verify*' AND parent_run_id GLOB 'kanban:*';
+  UPDATE work_tasks SET agent_name = 'expected-result-' || substr(agent_name, length('outcome-') + 1)
+  WHERE agent_name GLOB 'outcome-*-verify*' AND parent_run_id GLOB 'kanban:*';
+  -- What a board already told its planner, so an unchanged board stays quiet.
+  UPDATE kanban_goals SET planner_situation = replace(replace(replace(replace(planner_situation,
+    'outcomes_open', 'expected_results_open'), 'checks_unjudged', 'verifications_unjudged'),
+    '|outcome:', '|expected_result:'), ',outcome:', ',expected_result:')
+  WHERE planner_situation IS NOT NULL;
+  UPDATE app_notifications SET payload = replace(replace(payload,
+    '"outcomes_open"', '"expected_results_open"'), '"checks_unjudged"', '"verifications_unjudged"')
+  WHERE sender = 'board';
+  UPDATE chat_metadata
+  SET value = replace(value, '"summarizedTurns":', '"summarizedStatements":')
+  WHERE namespace = 'memory-agent/manual-compaction';
+
+  -- A decision a board waits for goes on waiting: its workflow, answer and activity keep their rows.
+  UPDATE owner_workflow_executions
+  SET payload_json = json_set(payload_json, '$.key', 'spec_verification_rejected:'
+    || substr(payload_json ->> '$.key', length('spec_check_rejected:') + 1))
+  WHERE workflow_name = 'HumanDecisionExecution'
+    AND payload_json ->> '$.key' GLOB 'spec_check_rejected:*';
+  UPDATE owner_workflow_executions SET workflow_name = 'DeveloperDecisionExecution'
+  WHERE workflow_name = 'HumanDecisionExecution';
+  UPDATE owner_workflow_deferreds
+  SET workflow_name = 'DeveloperDecisionExecution',
+    deferred_name = replace(deferred_name, 'HumanDecision/', 'DeveloperDecision/')
+  WHERE workflow_name = 'HumanDecisionExecution';
+  UPDATE owner_workflow_activities
+  SET activity_name = replace(activity_name, 'HumanDecision/', 'DeveloperDecision/')
+  WHERE activity_name GLOB 'HumanDecision/*';
+`;
+
+/**
  * Ordered schema steps. `PRAGMA user_version` records how many have been applied.
  * Append new steps; never edit an applied one.
  */
@@ -4077,6 +4249,7 @@ export const migrations: readonly string[] = [
   userEditOriginMigration,
   boardRunNodesMigration,
   externalAgentsDropMigration,
+  vocabularyNamesMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

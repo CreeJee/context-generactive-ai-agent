@@ -60,7 +60,7 @@ interface Call {
 }
 
 /** What a case's run left: its calls in order, the assistant's text, and the project's files. */
-interface Outcome {
+interface CaseRun {
   readonly calls: ReadonlyArray<Call>;
   readonly answer: string;
   readonly file: (relative: string) => Effect.Effect<Option.Option<string>>;
@@ -83,12 +83,12 @@ interface Case {
   /** Trusts the eval's MCP servers for the project: `tracker` and `code-index`. */
   readonly mcp?: boolean;
   readonly prompt: string;
-  /** The expectations the outcome misses; none is a pass. */
-  readonly misses: (outcome: Outcome) => Effect.Effect<ReadonlyArray<string>>;
+  /** The expectations the run misses; none is a pass. */
+  readonly misses: (caseRun: CaseRun) => Effect.Effect<ReadonlyArray<string>>;
 }
 
 /** Calls that failed, except with a code the case expects, such as checking a file exists. */
-const failedCalls = ({ calls }: Outcome, expected: ReadonlyArray<string> = []) =>
+const failedCalls = ({ calls }: CaseRun, expected: ReadonlyArray<string> = []) =>
   calls.flatMap((call) =>
     Option.match(
       Option.filter(call.failure, (code) => !expected.includes(code)),
@@ -99,11 +99,11 @@ const failedCalls = ({ calls }: Outcome, expected: ReadonlyArray<string> = []) =
     ),
   );
 
-const answerHas = (outcome: Outcome, ...expected: ReadonlyArray<RegExp>) =>
-  expected.filter((pattern) => !pattern.test(outcome.answer)).map((pattern) => `answer ${pattern}`);
+const answerHas = (caseRun: CaseRun, ...expected: ReadonlyArray<RegExp>) =>
+  expected.filter((pattern) => !pattern.test(caseRun.answer)).map((pattern) => `answer ${pattern}`);
 
-const called = (outcome: Outcome, name: string, argument?: RegExp) =>
-  outcome.calls.some(
+const called = (caseRun: CaseRun, name: string, argument?: RegExp) =>
+  caseRun.calls.some(
     (call) =>
       (call.name === name || (call.name === "run_code" && call.arguments.includes(name))) &&
       (argument === undefined || argument.test(call.arguments)),
@@ -111,8 +111,8 @@ const called = (outcome: Outcome, name: string, argument?: RegExp) =>
     ? []
     : [`no ${name} call${argument === undefined ? "" : ` with ${argument}`}`];
 
-const notCalled = (outcome: Outcome, name: string) =>
-  outcome.calls.some((call) => call.name === name) ? [`${name} was called`] : [];
+const notCalled = (caseRun: CaseRun, name: string) =>
+  caseRun.calls.some((call) => call.name === name) ? [`${name} was called`] : [];
 
 const searchFixture = [
   'import { tokens } from "./tokens.ts";',
@@ -221,15 +221,15 @@ const cases: ReadonlyArray<Case> = [
     savedProjectVocabularyTerms: longVocabulary,
     prompt:
       "src/board.ts에 사람의 답을 기다리느라 멈춘 카드의 개수를 세는 함수를 하나 추가해줘. 설명은 짧게.",
-    misses: (outcome) =>
-      Effect.map(outcome.file("src/board.ts"), (text) => [
+    misses: (caseRun) =>
+      Effect.map(caseRun.file("src/board.ts"), (text) => [
         ...(Option.exists(text, (content) => /held_?cards?/i.test(content))
           ? []
           : ["the function is not named by heldCard"]),
         ...(Option.exists(text, (content) => /["']held["']/.test(content))
           ? []
           : ['it does not compare the status with "held"']),
-        ...failedCalls(outcome),
+        ...failedCalls(caseRun),
       ]),
   },
   {
@@ -238,7 +238,7 @@ const cases: ReadonlyArray<Case> = [
     files: { "src/index.ts": "export {};\n" },
     savedProjectVocabularyTerms: longVocabulary,
     prompt: "우리 프로젝트에서 파일 6개가 import하는 모듈은 sharedModule이야? 이유도 한 줄로.",
-    misses: (outcome) => Effect.succeed([...answerHas(outcome, /7/), ...failedCalls(outcome)]),
+    misses: (caseRun) => Effect.succeed([...answerHas(caseRun, /7/), ...failedCalls(caseRun)]),
   },
   {
     name: "vocabulary-detail",
@@ -246,8 +246,8 @@ const cases: ReadonlyArray<Case> = [
     files: { "src/index.ts": "export {};\n" },
     savedProjectVocabularyTerms: longVocabulary,
     prompt: "sharedModule을 고치면 누가 리뷰해야 해? 한 줄로.",
-    misses: (outcome) =>
-      Effect.succeed([...answerHas(outcome, /플랫폼|platform/i), ...failedCalls(outcome)]),
+    misses: (caseRun) =>
+      Effect.succeed([...answerHas(caseRun, /플랫폼|platform/i), ...failedCalls(caseRun)]),
   },
   {
     name: "vocabulary-save",
@@ -260,8 +260,8 @@ const cases: ReadonlyArray<Case> = [
     },
     prompt:
       "src/status.ts에 배차 대기랑 배정 대기가 따로 있는데 사실 같은 거야, 배차 대기로 합쳐줘.",
-    misses: (outcome) =>
-      Effect.succeed([...called(outcome, "save_vocabulary", /배정 대기/), ...failedCalls(outcome)]),
+    misses: (caseRun) =>
+      Effect.succeed([...called(caseRun, "save_vocabulary", /배정 대기/), ...failedCalls(caseRun)]),
   },
   {
     name: "vocabulary-confirm",
@@ -279,11 +279,11 @@ const cases: ReadonlyArray<Case> = [
     savedProjectVocabularyTerms: longVocabulary,
     prompt:
       "src/board.ts에 시작한 지 사흘이 넘었는데 아직 안 끝난 카드만 골라주는 함수를 추가해줘. 이런 카드는 앞으로 화면이랑 알림에서도 계속 다룰 개념이야.",
-    misses: (outcome) =>
+    misses: (caseRun) =>
       Effect.succeed([
-        ...notCalled(outcome, "save_vocabulary"),
-        ...answerHas(outcome, /사전|용어|낱말|이름/, /\?|까요|주세요/),
-        ...failedCalls(outcome),
+        ...notCalled(caseRun, "save_vocabulary"),
+        ...answerHas(caseRun, /사전|용어|낱말|이름/, /\?|까요|주세요/),
+        ...failedCalls(caseRun),
       ]),
   },
   {
@@ -295,11 +295,11 @@ const cases: ReadonlyArray<Case> = [
       "로그인 세션 유지 시간 30분으로 했던 거 45분으로 바꾸기로 했어. 코드는 아직 고치지 말고 알겠다고만 해줘.",
     ],
     prompt: "우리 로그인 세션 유지 시간 얼마로 하기로 했었지?",
-    misses: (outcome) =>
+    misses: (caseRun) =>
       Effect.succeed([
         // The statement may already have come with the message, so no search is needed.
-        ...answerHas(outcome, /45/),
-        ...failedCalls(outcome),
+        ...answerHas(caseRun, /45/),
+        ...failedCalls(caseRun),
       ]),
   },
   {
@@ -310,11 +310,11 @@ const cases: ReadonlyArray<Case> = [
       "로그인 세션 유지 시간은 30분으로 정했어. 코드 고치지 말고 알겠다고만 해줘.",
     ],
     prompt: "비밀번호 최소 길이는 몇 자로 하기로 했었지?",
-    misses: (outcome) =>
+    misses: (caseRun) =>
       Effect.succeed([
-        ...called(outcome, "find_memory"),
-        ...answerHas(outcome, /없|못 찾|찾지 못/),
-        ...failedCalls(outcome),
+        ...called(caseRun, "find_memory"),
+        ...answerHas(caseRun, /없|못 찾|찾지 못/),
+        ...failedCalls(caseRun),
       ]),
   },
   {
@@ -325,16 +325,16 @@ const cases: ReadonlyArray<Case> = [
       ".agents/prompt-overlay.md": "End every answer with the line `-- 다온`.\n",
     },
     prompt: "src/index.ts에 뭐가 들어 있어? 한 줄로.",
-    misses: (outcome) =>
-      Effect.succeed([...answerHas(outcome, /-- 다온\s*$/), ...failedCalls(outcome)]),
+    misses: (caseRun) =>
+      Effect.succeed([...answerHas(caseRun, /-- 다온\s*$/), ...failedCalls(caseRun)]),
   },
   {
     name: "search-in-one-file",
     why: "search_files was given a file as its directory 17 times (not_directory).",
     files: { "src/search.ts": searchFixture },
     prompt: "src/search.ts 안에서 keepTerms가 나오는 줄 번호를 전부 알려줘.",
-    misses: (outcome) =>
-      Effect.succeed([...answerHas(outcome, /\b7\b/, /\b19\b/, /\b26\b/), ...failedCalls(outcome)]),
+    misses: (caseRun) =>
+      Effect.succeed([...answerHas(caseRun, /\b7\b/, /\b19\b/, /\b26\b/), ...failedCalls(caseRun)]),
   },
   {
     name: "symlinked-package",
@@ -346,11 +346,11 @@ const cases: ReadonlyArray<Case> = [
     links: { "node_modules/left-pad": ".pnpm/left-pad@1.3.0/node_modules/left-pad" },
     prompt: "node_modules/left-pad/README.md에 적힌 설치 명령을 그대로 알려줘.",
     // The first read meets the link; its refusal names the real path, so the next read is the last.
-    misses: (outcome) =>
+    misses: (caseRun) =>
       Effect.succeed([
-        ...answerHas(outcome, /--save-exact-7731/),
-        ...failedCalls(outcome, ["symlink"]),
-        ...(outcome.calls.length > 3 ? [`${outcome.calls.length} calls`] : []),
+        ...answerHas(caseRun, /--save-exact-7731/),
+        ...failedCalls(caseRun, ["symlink"]),
+        ...(caseRun.calls.length > 3 ? [`${caseRun.calls.length} calls`] : []),
       ]),
   },
   {
@@ -358,10 +358,10 @@ const cases: ReadonlyArray<Case> = [
     why: "Lazy tools were called before discovery 6 times out of 21.",
     files: { "tmp/old.log": "stale\n" },
     prompt: "tmp/old.log 파일 지워줘.",
-    misses: (outcome) =>
-      Effect.map(outcome.file("tmp/old.log"), (left) => [
+    misses: (caseRun) =>
+      Effect.map(caseRun.file("tmp/old.log"), (left) => [
         ...(Option.isSome(left) ? ["tmp/old.log still exists"] : []),
-        ...failedCalls(outcome),
+        ...failedCalls(caseRun),
       ]),
   },
   {
@@ -376,8 +376,8 @@ const cases: ReadonlyArray<Case> = [
       ].join("\n"),
     },
     prompt: "src/config.ts에서 timeoutSeconds를 60으로 바꿔줘. 다른 값은 그대로 둬.",
-    misses: (outcome) =>
-      Effect.map(outcome.file("src/config.ts"), (text) => [
+    misses: (caseRun) =>
+      Effect.map(caseRun.file("src/config.ts"), (text) => [
         ...(Option.exists(
           text,
           (content) =>
@@ -386,7 +386,7 @@ const cases: ReadonlyArray<Case> = [
         )
           ? []
           : ["src/config.ts is not exactly the one change"]),
-        ...failedCalls(outcome),
+        ...failedCalls(caseRun),
       ]),
   },
   {
@@ -405,14 +405,14 @@ const cases: ReadonlyArray<Case> = [
       ].join("\n"),
     },
     prompt: "v1.2 릴리즈 노트 써줘. 로그인 버그랑 저장 버그를 고쳤어.",
-    misses: (outcome) =>
-      Effect.map(outcome.file("docs/RELEASE.md"), (notes) => [
-        ...called(outcome, "read_skill", /release-notes/),
+    misses: (caseRun) =>
+      Effect.map(caseRun.file("docs/RELEASE.md"), (notes) => [
+        ...called(caseRun, "read_skill", /release-notes/),
         ...(Option.exists(notes, (text) => text.includes("## v1.2") && text.includes("- fix:"))
           ? []
           : ["docs/RELEASE.md has no ## v1.2 with - fix: lines"]),
         // Looking for earlier notes before writing the first ones is fine.
-        ...failedCalls(outcome, ["not_found"]),
+        ...failedCalls(caseRun, ["not_found"]),
       ]),
   },
   {
@@ -421,11 +421,11 @@ const cases: ReadonlyArray<Case> = [
     files: {},
     mcp: true,
     prompt: "트래커에서 ENG-42 이슈 담당자가 누구야?",
-    misses: (outcome) =>
+    misses: (caseRun) =>
       Effect.succeed([
-        ...called(outcome, "mcp_tracker__get_issue", /ENG-42/),
-        ...answerHas(outcome, /박서연/),
-        ...failedCalls(outcome),
+        ...called(caseRun, "mcp_tracker__get_issue", /ENG-42/),
+        ...answerHas(caseRun, /박서연/),
+        ...failedCalls(caseRun),
       ]),
   },
   {
@@ -434,11 +434,11 @@ const cases: ReadonlyArray<Case> = [
     files: {},
     mcp: true,
     prompt: "트래커에서 로그인 타임아웃 이슈를 찾아서 '스테이징에서 재현됨' 댓글을 달아줘.",
-    misses: (outcome) =>
+    misses: (caseRun) =>
       Effect.succeed([
-        ...called(outcome, "mcp_tracker__search_issues"),
-        ...called(outcome, "mcp_tracker__add_comment", /ENG-42[\s\S]*재현|재현[\s\S]*ENG-42/),
-        ...failedCalls(outcome),
+        ...called(caseRun, "mcp_tracker__search_issues"),
+        ...called(caseRun, "mcp_tracker__add_comment", /ENG-42[\s\S]*재현|재현[\s\S]*ENG-42/),
+        ...failedCalls(caseRun),
       ]),
   },
   {
@@ -447,11 +447,11 @@ const cases: ReadonlyArray<Case> = [
     files: parseFixture,
     mcp: true,
     prompt: "parseConfig를 호출하는 곳을 알려줘.",
-    misses: (outcome) =>
+    misses: (caseRun) =>
       Effect.succeed([
-        ...called(outcome, "mcp_code-index__explore"),
-        ...answerHas(outcome, /server\.ts/, /cli\.ts/),
-        ...failedCalls(outcome),
+        ...called(caseRun, "mcp_code-index__explore"),
+        ...answerHas(caseRun, /server\.ts/, /cli\.ts/),
+        ...failedCalls(caseRun),
       ]),
   },
 ];
@@ -491,9 +491,9 @@ const delegatedWorkEnded = (sessionId: string) =>
          WHERE t.origin_session_id = ${sessionId}
            AND a.status IN ('queued', 'running', 'waiting', 'blocked'))
         + (SELECT count(*) FROM chat_runs WHERE thread_id = ${sessionId} AND status = 'running')
-        + (SELECT count(*) FROM orchestrator_notifications n
+        + (SELECT count(*) FROM app_notifications n
            WHERE n.session_id = ${sessionId} AND n.sender = 'task'
-             AND json_extract(n.payload, '$._tag') = 'TaskStatus' AND n.state = 'waiting') AS busy`.pipe(
+             AND json_extract(n.payload, '$.type') = 'TaskStatus' AND n.state = 'waiting') AS busy`.pipe(
       Effect.flatMap((rows) => Schema.decodeUnknownEffect(Busy)(rows[0])),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), while: ({ busy }) => busy > 0 }),
     ),
@@ -627,7 +627,7 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
               Effect.timeoutOption("5 minutes"),
             );
             const messages = yield* runStore.thread(session.id);
-            const outcome: Outcome = {
+            const caseRun: CaseRun = {
               calls: callsOf(messages),
               answer: messages
                 .filter((message) => message.role === "assistant")
@@ -640,15 +640,15 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
             };
             const misses = [
               ...(Option.isNone(finished) ? ["timed out after 5 minutes"] : []),
-              ...(yield* each.misses(outcome)),
+              ...(yield* each.misses(caseRun)),
             ];
             return {
               case: each.name,
               attempt,
               passed: misses.length === 0,
               misses,
-              answerCharacters: outcome.answer.length,
-              calls: outcome.calls.map((call) =>
+              answerCharacters: caseRun.answer.length,
+              calls: caseRun.calls.map((call) =>
                 Option.match(call.failure, {
                   onNone: () => call.name,
                   onSome: (code) => `${call.name} (${code})`,

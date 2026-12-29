@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
-import { taskStatusWrites } from "../../src/sessions/orchestrator-notifications.ts";
+import { taskStatusWrites } from "../../src/sessions/app-notifications.ts";
 
 /**
  * Leaves the end of a task the conversation started in its notifications, waking the conversation.

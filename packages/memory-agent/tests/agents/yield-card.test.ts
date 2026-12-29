@@ -2,7 +2,7 @@ import { Effect, MutableHashMap, Option } from "effect";
 import type { ScriptedInvocation } from "memory-agent/testing";
 import { expect } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAgent, CardAgentOutcome, CardVerifier } from "../../src/kanban/card-agent.ts";
+import { CardAgent, CardAgentResult, CardVerifier } from "../../src/kanban/card-agent.ts";
 import { CardYieldReason } from "../../src/kanban/failures.ts";
 import { Subagents } from "../../src/subagents/subagents.ts";
 import { card } from "../../src/testing/kanban.ts";
@@ -50,7 +50,7 @@ testAgent({ testProvider: { responder } })("yield_card", (it) => {
       const { project, sessionId } = yield* freshProject();
       const step = { ...card("y1"), status: "ready" as const, evidence: [] };
       const worktree = { toolRoot: project.root, deniedRoots: [] };
-      const outcome = yield* (yield* current(CardAgent)).run({
+      const result = yield* (yield* current(CardAgent)).run({
         sessionId,
         projectId: project.id,
         goalInstanceId: "goal-1",
@@ -63,8 +63,8 @@ testAgent({ testProvider: { responder } })("yield_card", (it) => {
         generation: 1,
         register: () => Effect.void,
       });
-      expect(outcome).toEqual(
-        CardAgentOutcome.Yielded({
+      expect(result).toEqual(
+        CardAgentResult.Yielded({
           reason: CardYieldReason.cases.MissingPrerequisite.make({
             note: "needs the schema first",
           }),

@@ -57,7 +57,7 @@ import { logFailure } from "../runtime/logged-failures.ts";
  * branches are created by ref and the squash is written with `commit-tree`/`update-ref`.
  *
  * Every git call runs once. A call whose result cannot be known (interrupted mid-write) is not
- * repeated here; ref updates run uninterruptibly so their outcome is always observed.
+ * repeated here; ref updates run uninterruptibly so their result is always observed.
  */
 
 /**

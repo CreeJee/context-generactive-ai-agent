@@ -21,7 +21,7 @@ import { AiError } from "effect/ai";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vite-plus/test";
 
-import { cutCallsMessage } from "../../src/agent/orchestrator-message.ts";
+import { cutCallsMessage } from "../../src/agent/app-message.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { connectionContext } from "../../src/db/database.ts";
 import { migrations } from "../../src/db/migrations.ts";
@@ -183,9 +183,9 @@ const write = { id: "w1", name: "write_file", arguments: '{"path":"a"}' };
 const read = { id: "r1", name: "read_file", arguments: '{"path":"b"}' };
 const runs = rows("SELECT run_id, status, error FROM chat_runs ORDER BY rowid");
 const recordedCalls = rows(
-  "SELECT tool_call_id, run_id, name, arguments, outcome, result FROM run_tool_calls ORDER BY tool_call_id",
+  "SELECT tool_call_id, run_id, name, arguments, end_status, result FROM run_tool_calls ORDER BY tool_call_id",
 );
-/** The orchestrator's messages of a conversation that tell cut calls, as their text. */
+/** The app's messages of a conversation that tell cut calls, as their text. */
 const cutCallTexts = (conversation: ReadonlyArray<StoredMessage>) =>
   conversation.flatMap((message) =>
     message.role === "user" &&
@@ -467,7 +467,7 @@ describe("run loop", () => {
             run_id: "run-1",
             name: "read_file",
             arguments: '{"path":"b"}',
-            outcome: "returned",
+            end_status: "returned",
             result: '{"read":"b"}',
           },
           {
@@ -475,7 +475,7 @@ describe("run loop", () => {
             run_id: "run-1",
             name: "write_file",
             arguments: '{"path":"project/a"}',
-            outcome: null,
+            end_status: null,
             result: null,
           },
         ]);
@@ -497,9 +497,9 @@ describe("run loop", () => {
         expect(cutCallTexts(saved)).toHaveLength(1);
         expect(
           saved.find(
-            (message) => message.role === "user" && Predicate.hasProperty(message, "orchestrator"),
+            (message) => message.role === "user" && Predicate.hasProperty(message, "appNote"),
           ),
-        ).toMatchObject({ orchestrator: { next: "run", cutCalls: 2 } });
+        ).toMatchObject({ appNote: { next: "run", cutCalls: 2 } });
 
         yield* run("run-3", [...saved, user]);
         expect(cutCallTexts(yield* store.thread("thread"))).toHaveLength(1);
@@ -533,7 +533,7 @@ describe("run loop", () => {
         yield* store.callEnded({
           threadId: "thread",
           toolCallId: "ended",
-          outcome: "returned",
+          status: "returned",
           result: "written",
         });
         const checked = yield* Ref.make<ReadonlyArray<string>>([]);

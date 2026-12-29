@@ -25,7 +25,7 @@ import * as Num from "effect/Number";
 import { DatabaseSync } from "node:sqlite";
 import { getHeapStatistics } from "node:v8";
 
-import { cutCallsMessage } from "../src/agent/orchestrator-message.ts";
+import { cutCallsMessage } from "../src/agent/app-message.ts";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
 import { connectionContext } from "../src/db/database.ts";
 import { migrations } from "../src/db/migrations.ts";

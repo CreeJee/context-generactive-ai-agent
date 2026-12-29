@@ -22,12 +22,12 @@ import {
 } from "../../src/testing/kanban.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { KanbanBoardActions } from "../../src/kanban/board-actions.ts";
-import { CardAgentOutcome, CardVerdict, type CardAgentRun } from "../../src/kanban/card-agent.ts";
+import { CardAgentResult, CardVerdict, type CardAgentRun } from "../../src/kanban/card-agent.ts";
 import { CardRuns } from "../../src/kanban/card-queue.ts";
 import { VerdictFailure } from "../../src/kanban/failures.ts";
-import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
+import { BoardLoop } from "../../src/kanban/board-loop.ts";
 
-const finished: CardAgentOutcome = CardAgentOutcome.Finished({ report: "done" });
+const finished: CardAgentResult = CardAgentResult.Finished({ report: "done" });
 const passed: CardVerdict = CardVerdict.Passed({ evidence: ["checked"] });
 const rejected: CardVerdict = CardVerdict.Failed({
   failure: VerdictFailure.cases.Rejected.make({ note: "add.js is missing" }),
@@ -54,7 +54,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) =>
             Effect.gen(function* () {
               const file = (name: string) => path.join(agent.worktree.toolRoot, name);
-              const report = CardAgentOutcome.Finished({ report: `attempt ${agent.attemptNo}` });
+              const report = CardAgentResult.Finished({ report: `attempt ${agent.attemptNo}` });
               yield* fs.writeFileString(file("work.txt"), `attempt ${agent.attemptNo}\n`);
               if (agent.attemptNo === 1) return report;
               yield* fs.writeFileString(file("added.txt"), "added\n");
@@ -81,7 +81,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* Deferred.await(verifying);
             yield* (yield* KanbanBoardActions).reopenForMessage(
               board.sessionId,
@@ -138,7 +138,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* (yield* BoardLoop).start(board.sessionId);
             yield* Deferred.await(secondStarted);
             // The board can stop the agent once its run is kept with the card.
             const cardRuns = yield* CardRuns;

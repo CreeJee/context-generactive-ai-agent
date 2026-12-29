@@ -31,7 +31,6 @@ export type GoalExecutionPayload = typeof GoalExecutionPayload.Type;
 export const GoalExecutionSuccess = Schema.TaggedStruct("GoalExecutionSuccess", {
   executionId: ExecutionId,
   runId: Identifier,
-  outcome: Schema.Literal("completed"),
 }).pipe(jsonLabeled);
 export type GoalExecutionSuccess = typeof GoalExecutionSuccess.Type;
 

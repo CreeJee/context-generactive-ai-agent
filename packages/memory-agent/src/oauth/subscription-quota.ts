@@ -76,7 +76,7 @@ export class SubscriptionUsage extends Context.Service<
 
 type ObservedQuota = typeof SubscriptionQuotaStatus.cases.observed.Type;
 
-/** A provider lookup's outcome and how long it is kept before the provider is asked again. */
+/** A provider lookup's result and how long it is kept before the provider is asked again. */
 interface Lookup {
   readonly windows: Result.Result<
     readonly SubscriptionQuotaWindow[],

@@ -1,4 +1,4 @@
-import { Data, Effect, Match, Schema, Struct } from "effect";
+import { Data, Effect, Match, Schema } from "effect";
 import { BoardEdit } from "../../src/workflow/board-edit.ts";
 import { expect } from "vite-plus/test";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -57,7 +57,7 @@ const closeGoal = Effect.fnUntraced(function* (session: string) {
     yield* workflows.completeFromExpectedResults(
       session,
       { goalVersion: 1, planVersion: 1, met: [{ expectedResultId: "O1", summary: "old proof" }] },
-      BoardAuthor.cases.Orchestrator.make({ runId: "test" }),
+      BoardAuthor.cases.Run.make({ runId: "test" }),
     ),
   ).toBe(true);
 });
@@ -424,7 +424,7 @@ testAgent()("explicit new Goal transition", (it) => {
         yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
           phase: "goal",
           goal: {
-            ...Struct.renameKeys(goal, { expectedResults: "outcomes" }),
+            ...goal,
             version: 4,
             evidence: ["legacy"],
             verification: {
@@ -476,7 +476,7 @@ testAgent()("deferred new Goal request", (it) => {
         expect(result).toEqual(
           status === "interrupted"
             ? NewGoalResolution.accepted()
-            : NewGoalResolution.rejected({ reason: "run_outcome_uncertain" }),
+            : NewGoalResolution.rejected({ reason: "run_end_uncertain" }),
         );
         expect(yield* f.resolve()).toEqual(result);
         expect(yield* identity(f.session)).toBe(f.old);
@@ -509,7 +509,7 @@ testAgent()("deferred new Goal request", (it) => {
       yield* setRun(other, "completed");
       expect(yield* f.request()).toMatchObject({ status: "accepted" });
       expect(yield* Effect.flip(f.request(other))).toMatchObject({
-        reason: "run_outcome_uncertain",
+        reason: "run_end_uncertain",
       });
       const competing = `${f.session}:competing`;
       yield* startRun(f.session, competing, "running");
@@ -662,16 +662,16 @@ testAgent()("new Goal transition across reopening", (it) => {
         const before = yield* rows("revisions", f.session);
         yield* env.reopen;
         const workflows = yield* env.use(Workflows);
-        // Startup resolves orphaned running chat runs; it cannot infer a successful outcome.
+        // Startup resolves orphaned running chat runs; it cannot infer a successful result.
         expect(
           yield* sqlGet("SELECT status FROM chat_runs WHERE run_id = ?", f.invoking),
         ).not.toEqual({ status: "completed" });
         // The startup check resolves it before any run asks again.
         expect(yield* rows("requests", f.session)).toMatchObject([
-          { status: "rejected", reason: "run_outcome_uncertain" },
+          { status: "rejected", reason: "run_end_uncertain" },
         ]);
         const result = yield* workflows.resolveNewGoalRequest(f.session, f.invoking);
-        expect(result).toEqual(NewGoalResolution.rejected({ reason: "run_outcome_uncertain" }));
+        expect(result).toEqual(NewGoalResolution.rejected({ reason: "run_end_uncertain" }));
         expect(yield* workflows.resolveNewGoalRequest(f.session, f.invoking)).toEqual(result);
         expect(yield* identity(f.session)).toBe(f.old);
         expect(yield* rows("goalInstances", f.session)).toHaveLength(1);
@@ -707,7 +707,7 @@ testAgent()("new Goal transition across reopening", (it) => {
       const sorted = yield* workflows.cardsReclassified(
         session,
         edited.goal?.version ?? 0,
-        BoardAuthor.cases.Orchestrator.make({ runId: "kanban-loop" }),
+        BoardAuthor.cases.Run.make({ runId: "kanban-loop" }),
       );
       expect(sorted.phase).toBe("running");
       expect(sorted.plan?.goalVersion).toBe(edited.goal?.version);

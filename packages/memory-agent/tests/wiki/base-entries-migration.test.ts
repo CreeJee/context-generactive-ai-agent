@@ -3,7 +3,7 @@ import { Effect, Layer, Schema } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
 import { Database, migrateDatabase } from "../../src/db/database.ts";
-import { wikiBaseEntriesMigration } from "../../src/db/migrations.ts";
+import { migrations, wikiBaseEntriesMigration } from "../../src/db/migrations.ts";
 import {
   Adr,
   AdrStatus,
@@ -56,20 +56,11 @@ const toJson = <S extends Schema.Top & { readonly EncodingServices: never }>(
 const migratedFromPerKindTables = Effect.acquireRelease(
   Effect.gen(function* () {
     const sqlite = new DatabaseSync(":memory:");
-    yield* migrateDatabase(sqlite);
-    sqlite.exec(`
-      DROP TABLE wiki_base_entries;
+    const before = migrations.indexOf(wikiBaseEntriesMigration);
+    migrations.slice(0, before).forEach((step) => sqlite.exec(step));
+    sqlite.exec(`PRAGMA user_version = ${before};
       INSERT INTO projects (id, root, name, created_at) VALUES ('project', '/test', 'test', 'now');
       INSERT INTO wiki_base_revisions (project_id, base_revision) VALUES ('project', 1);
-      CREATE TABLE wiki_domain_pages (project_id TEXT, slug TEXT, title TEXT, summary TEXT,
-        changed_revision INTEGER);
-      CREATE TABLE wiki_domain_rules (project_id TEXT, slug TEXT, rule_id TEXT, rule TEXT,
-        changed_revision INTEGER);
-      CREATE TABLE wiki_knowledge (project_id TEXT, slug TEXT, article TEXT,
-        changed_revision INTEGER);
-      CREATE TABLE wiki_adrs (project_id TEXT, adr_id TEXT, adr TEXT, changed_revision INTEGER);
-      CREATE TABLE wiki_glossary (project_id TEXT, domain_term TEXT, code_term TEXT, meaning TEXT,
-        forbidden_synonyms TEXT, provenance TEXT, changed_revision INTEGER);
       INSERT INTO wiki_domain_pages VALUES ('project', 'order', '주문', '주문 요약', 1);`);
     const ruleJson = yield* toJson(DomainRule, rule);
     const articleJson = yield* toJson(KnowledgeArticle, article);
@@ -86,7 +77,7 @@ const migratedFromPerKindTables = Effect.acquireRelease(
     sqlite
       .prepare("INSERT INTO wiki_glossary VALUES ('project', 'Order', 'Order', '주문', ?, ?, 1)")
       .run(synonymsJson, provenanceJson);
-    sqlite.exec(wikiBaseEntriesMigration);
+    yield* migrateDatabase(sqlite);
     return sqlite;
   }),
   (sqlite) => Effect.sync(() => sqlite.close()),

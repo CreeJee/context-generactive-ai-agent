@@ -271,7 +271,7 @@ export interface GoalRefusals {
 }
 export type GoalRefusal = GoalRefusals[keyof GoalRefusals];
 
-/** An event's outcome: the standing it moves to, or why it was refused. */
+/** An event's result: the standing it moves to, or why it was refused. */
 export type Transition<Reason> = Moved | ([Reason] extends [never] ? never : Refused<Reason>);
 interface Moved {
   readonly _tag: "Moved";

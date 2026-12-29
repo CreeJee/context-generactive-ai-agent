@@ -37,7 +37,7 @@ const plan = (ids: readonly string[]) => ({
   status: "ready" as const,
 });
 
-const orchestrator = BoardAuthor.cases.Orchestrator.make({ runId: "run-1" });
+const plannerRun = BoardAuthor.cases.Run.make({ runId: "run-1" });
 const user = BoardAuthor.cases.User.make({});
 
 testAgent()("priority tree of a project's Goals", (it) => {
@@ -52,9 +52,9 @@ testAgent()("priority tree of a project's Goals", (it) => {
       const second = yield* freshSession;
       const projectId = (yield* sessions.get(first)).projectId;
       yield* workflows.updateGoal(first, goal);
-      yield* workflows.updatePlan(first, plan(["a", "b"]), orchestrator);
+      yield* workflows.updatePlan(first, plan(["a", "b"]), plannerRun);
       yield* workflows.updateGoal(second, goal);
-      yield* workflows.updatePlan(second, plan(["x"]), orchestrator);
+      yield* workflows.updatePlan(second, plan(["x"]), plannerRun);
       const ranks = Effect.map(boards.list(projectId), (rows) =>
         Object.fromEntries(rows.map((row) => [row.sessionId, row.rank])),
       );

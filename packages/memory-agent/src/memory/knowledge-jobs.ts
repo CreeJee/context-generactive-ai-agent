@@ -781,21 +781,21 @@ const make = Effect.gen(function* () {
         if (pendingStatements > 0) {
           yield* Effect.repeat(
             Effect.gen(function* () {
-              const outcome = yield* interpreter
+              const result = yield* interpreter
                 .runOneProjectBatch(projectId, selection)
                 .pipe(asJobFailure("storage"));
               const { modelFailuresInARow } = yield* Ref.updateAndGet(progressRef, (progress) => ({
-                processed: progress.processed + outcome.interpreted + outcome.failed,
-                topicsAdded: progress.topicsAdded + outcome.topicsAdded,
-                correctionsAdded: progress.correctionsAdded + outcome.correctionsAdded,
-                failedInRun: progress.failedInRun + outcome.failed,
-                modelFailuresInARow: outcome.modelFailed ? progress.modelFailuresInARow + 1 : 0,
+                processed: progress.processed + result.interpreted + result.failed,
+                topicsAdded: progress.topicsAdded + result.topicsAdded,
+                correctionsAdded: progress.correctionsAdded + result.correctionsAdded,
+                failedInRun: progress.failedInRun + result.failed,
+                modelFailuresInARow: result.modelFailed ? progress.modelFailuresInARow + 1 : 0,
               }));
               if (modelFailuresInARow >= maxModelFailuresInARow) {
                 return yield* KnowledgeJobError.make({ reason: "model_unreachable" });
               }
               yield* reportInterpreting(pendingStatements);
-              return outcome.hasMore;
+              return result.hasMore;
             }),
             { while: (hasMore) => hasMore },
           );

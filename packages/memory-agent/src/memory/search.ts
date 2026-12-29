@@ -722,7 +722,7 @@ const make = (tuning: SearchTuning) =>
       const { result } = yield* vectors.backend.read(input);
       // Where the read's time went, kept on a failed read too: the stage it stopped in is timed
       // up to the failure.
-      // A failed read's outcome and the stage it stopped in, as one flag such as
+      // A failed read's result and the stage it stopped in, as one flag such as
       // `failure.budget-exceeded.morph`: span attributes keep only numbers and flags. First, so a
       // capped attribute list keeps it.
       const failure =

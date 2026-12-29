@@ -20,7 +20,7 @@ export const SpecVerificationDetail = Schema.Struct({
   specSummary: Schema.String,
   extractedSignature: Schema.String,
   rejectionReason: Schema.String,
-}).pipe(Schema.encodeKeys({ verification: "check" }));
+});
 export type SpecVerificationDetail = typeof SpecVerificationDetail.Type;
 
 /** Why a verifier did not pass a card or a Goal branch. Only `Rejected` carries its own words. */
@@ -29,7 +29,7 @@ export const VerdictFailure = Schema.Union([
   Schema.TaggedStruct("Rejected", {
     note: Schema.String,
     specVerification: Schema.optionalKey(SpecVerificationDetail),
-  }).pipe(Schema.encodeKeys({ _tag: "type", specVerification: "specCheck" })),
+  }).pipe(jsonTagged),
   /** The verifier finished without recording a verdict. */
   Schema.TaggedStruct("NoVerdict", {}).pipe(jsonTagged),
   /**
@@ -152,7 +152,7 @@ export type CardYieldReason = typeof CardYieldReason.Type;
 export const CardHoldReason = JsonTaggedUnion({
   RetryBackoff: { failure: CardFailure },
   /**
-   * The orchestrator model replaces the card; no failure when a person asked for it. `awaitingUser`
+   * The planner replaces the card; no failure when a person asked for it. `awaitingUser`
    * once a planner run told about it ended and left the card blocked: it waits for the user.
    */
   ReplanRequested: {
@@ -166,7 +166,7 @@ export const CardHoldReason = JsonTaggedUnion({
    * version dead-lettered after three deliveries keep it too.
    */
   DeadLettered: {},
-  /** The orchestrator model stopped the card or asks a person about it after a Goal change. */
+  /** The planner stopped the card or asks a person about it after a Goal change. */
   GoalChanged: { note: Schema.String },
   UpstreamRegressed: { verdict: VerdictFailure },
   /** The card agent stopped the card with yield_card; no failure penalty. */

@@ -37,7 +37,7 @@ import {
   type DecisionCloseReason,
 } from "./developer-decision.ts";
 import { boardAllHeld } from "./all-held.ts";
-import { KanbanOrchestrator } from "./orchestrator.ts";
+import { BoardLoop } from "./board-loop.ts";
 import {
   cardBranchName,
   cardWorkspace,
@@ -65,10 +65,9 @@ import {
 } from "./contracts.ts";
 
 /**
- * What the orchestrator model does on a kanban board:
- * split, merge, cancel and move cards, resolve users' change requests to
- * executing cards, and apply its classification of cards against a changed Goal. Every change is
- * saved with the `Orchestrator` author of the calling run. The deterministic loop picks the board
+ * What the planner does on a kanban board: split, merge, cancel and move cards, resolve users'
+ * change requests to executing cards, and apply its classification of cards against a changed
+ * Goal. Every change is saved with the calling run as its author. The board loop picks the board
  * up from there.
  */
 
@@ -79,7 +78,7 @@ export class KanbanActionRefused extends Schema.TaggedError<
   reason: KanbanActionRefusalReason,
 }) {}
 
-/** How the orchestrator resolves a user's change to an executing card. */
+/** How the planner resolves a user's change to an executing card. */
 export const ChangeDecision = Schema.TaggedUnion({
   /** Apply it now; a running attempt stops and the card continues with the change at once. */
   Apply: {},
@@ -89,7 +88,7 @@ export const ChangeDecision = Schema.TaggedUnion({
 });
 export type ChangeDecision = typeof ChangeDecision.Type;
 
-/** The orchestrator's judgement of one card against a changed Goal. */
+/** The planner's judgement of one card against a changed Goal. */
 export const GoalChangeVerdict = Schema.TaggedUnion({
   Continue: { cardId: Schema.String },
   Amend: {
@@ -146,7 +145,7 @@ const make = Effect.gen(function* () {
   const workflows = yield* Workflows;
   const ops = boardOps(workflows);
   const attempts = yield* CardAttempts;
-  const orchestrator = yield* KanbanOrchestrator;
+  const boardLoop = yield* BoardLoop;
   const worktrees = yield* CardWorktrees;
   const decisions = yield* DeveloperDecisions;
   const schedules = yield* GoalSchedules;
@@ -197,7 +196,7 @@ const make = Effect.gen(function* () {
       // the Goal branch again after the cards added since.
       merge:
         Predicate.isTagged(schedule.merge, "VerifyFailed") &&
-        Option.isNone(yield* orchestrator.goalVerificationFailure(goal, schedule.merge))
+        Option.isNone(yield* boardLoop.goalVerificationFailure(goal, schedule.merge))
           ? null
           : schedule.merge,
       upstreamPending: schedule.upstreamPending,
@@ -278,7 +277,7 @@ const make = Effect.gen(function* () {
       { cardId: card.id, from: card.status, to, detail },
       author,
     );
-    yield* orchestrator.stopAttempt(goal.goalInstanceId, card.id);
+    yield* boardLoop.stopAttempt(goal.goalInstanceId, card.id);
   });
   const note = (goal: KanbanGoal, cardId: string, text: string, generation = 0) =>
     attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
@@ -354,7 +353,7 @@ const make = Effect.gen(function* () {
     const held = (yield* attempts.ladder(goal.goalInstanceId, move.cardId)).reason;
     // Moving a waiting card decides for the person; their wait ends unanswered.
     if (card.status === "developer_decision" && move.to !== "developer_decision")
-      yield* closeDecisions(goal, [card.id], "orchestrator_cancelled");
+      yield* closeDecisions(goal, [card.id], "planner_cancelled");
     const resumed = move.to === "ready" || move.to === "backlog";
     const allowed: readonly CardStatus[] = cardTransitions[move.from];
     // Restart before the move: once the card is in backlog/ready the loop may start it in its old
@@ -380,7 +379,7 @@ const make = Effect.gen(function* () {
         replans: current.replans + (Predicate.isTagged(current.reason, "ReplanRequested") ? 1 : 0),
         reason: null,
       }));
-    yield* orchestrator.poke(goal.goalInstanceId);
+    yield* boardLoop.poke(goal.goalInstanceId);
   });
 
   return {
@@ -412,7 +411,7 @@ const make = Effect.gen(function* () {
       );
       yield* ops.replaceCards(sessionId, [cardId], added, author);
       yield* retire(goal, [cardId]);
-      yield* orchestrator.poke(goal.goalInstanceId);
+      yield* boardLoop.poke(goal.goalInstanceId);
       return { cardIds: added };
     }),
 
@@ -436,7 +435,7 @@ const make = Effect.gen(function* () {
       const added = Option.map(saved, (card) => card.id);
       yield* ops.replaceCards(sessionId, cardIds, Option.toArray(added), author);
       yield* retire(goal, cardIds);
-      yield* orchestrator.poke(goal.goalInstanceId);
+      yield* boardLoop.poke(goal.goalInstanceId);
       return { cardId: Option.getOrNull(added) };
     }),
 
@@ -500,8 +499,8 @@ const make = Effect.gen(function* () {
         return addedId;
       });
       // Hold looks until the prerequisite is wired and every yielded card is back in backlog.
-      const added = yield* orchestrator.betweenLooks(applyPrerequisite);
-      yield* orchestrator.poke(goal.goalInstanceId);
+      const added = yield* boardLoop.betweenLooks(applyPrerequisite);
+      yield* boardLoop.poke(goal.goalInstanceId);
       return { cardId: Option.getOrNull(added) };
     }),
 
@@ -517,9 +516,9 @@ const make = Effect.gen(function* () {
       yield* closeDecisions(goal, [cardId], "card_stopped");
       // A running attempt ends as Stopped and the loop then cleans up the worktree.
       yield* running(card)
-        ? orchestrator.stopAttempt(goal.goalInstanceId, cardId)
+        ? boardLoop.stopAttempt(goal.goalInstanceId, cardId)
         : retire(goal, [cardId]);
-      yield* orchestrator.poke(goal.goalInstanceId);
+      yield* boardLoop.poke(goal.goalInstanceId);
     }),
 
     moveCard,
@@ -584,7 +583,7 @@ const make = Effect.gen(function* () {
         Match.when("ready", () => restart),
         Match.orElse(() => Effect.void),
       );
-      yield* orchestrator.poke(goal.value.goalInstanceId);
+      yield* boardLoop.poke(goal.value.goalInstanceId);
       return Option.some((yield* cardOf(sessionId, reopen.cardId)).status);
     }),
 
@@ -604,7 +603,7 @@ const make = Effect.gen(function* () {
       const kanban = yield* kanbanOf(sessionId);
       const poke = Option.match(kanban, {
         onNone: () => Effect.void,
-        onSome: (goal) => orchestrator.poke(goal.goalInstanceId),
+        onSome: (goal) => boardLoop.poke(goal.goalInstanceId),
       });
       const applied = Effect.map(workflows.get(sessionId), (state): BoardEditResult =>
         BoardEditResult.Applied({ state }),
@@ -676,7 +675,7 @@ const make = Effect.gen(function* () {
         const targetKanban = yield* kanbanOf(toSessionId);
         yield* Option.match(targetKanban, {
           onNone: () => Effect.void,
-          onSome: (goal) => orchestrator.poke(goal.goalInstanceId),
+          onSome: (goal) => boardLoop.poke(goal.goalInstanceId),
         });
         return yield* applied;
       });
@@ -710,7 +709,7 @@ const make = Effect.gen(function* () {
           // starts a new failure streak from ready.
           yield* Effect.when(
             moveCard(sessionId, { cardId: card.id, from: "blocked", to: "ready" }, author),
-            Effect.map(orchestrator.requeue(sessionId, card.id, author), (requeued) => !requeued),
+            Effect.map(boardLoop.requeue(sessionId, card.id, author), (requeued) => !requeued),
           );
           return yield* applied;
         }),
@@ -781,7 +780,7 @@ const make = Effect.gen(function* () {
                   yield* ops.cancelCard(sessionId, card.id, author);
                   yield* closeDecisions(goal, [card.id], "card_stopped");
                   yield* running(card)
-                    ? orchestrator.stopAttempt(goal.goalInstanceId, card.id)
+                    ? boardLoop.stopAttempt(goal.goalInstanceId, card.id)
                     : retire(goal, [card.id]);
                 }),
           Edit: ({ patch }) =>
@@ -797,7 +796,7 @@ const make = Effect.gen(function* () {
             ),
         });
         yield* recordResolution(fresh ? "reassigned" : "applied", null);
-        yield* orchestrator.poke(goal.goalInstanceId);
+        yield* boardLoop.poke(goal.goalInstanceId);
         return { status: fresh ? ("reassigned" as const) : ("applied" as const) };
       });
       return yield* Match.valueTags(decision, {
@@ -809,8 +808,8 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Applies the orchestrator's verdicts on every card against the changed Goal, then lets cards
-     * be assigned again. A card without a verdict continues.
+     * Applies the planner's verdicts on every card against the changed Goal, then lets cards be
+     * assigned again. A card without a verdict continues.
      */
     applyGoalChange: Effect.fn("KanbanBoardActions.applyGoalChange")(function* (
       sessionId: string,
@@ -867,7 +866,7 @@ const make = Effect.gen(function* () {
                 );
                 // The replaced card's branch stays for the new card to consult.
                 yield* running(card)
-                  ? orchestrator.stopAttempt(goal.goalInstanceId, card.id)
+                  ? boardLoop.stopAttempt(goal.goalInstanceId, card.id)
                   : retire(goal, [card.id]);
               }),
             NeedsDecision: ({ question }) =>
@@ -894,7 +893,7 @@ const make = Effect.gen(function* () {
                   author,
                 });
                 yield* Effect.when(
-                  orchestrator.stopAttempt(goal.goalInstanceId, card.id),
+                  boardLoop.stopAttempt(goal.goalInstanceId, card.id),
                   Effect.succeed(running(card)),
                 );
               }),
@@ -903,7 +902,7 @@ const make = Effect.gen(function* () {
         { discard: true, concurrency: 1 },
       );
       yield* attempts.setHold(goal.goalInstanceId, null, hold.toVersion);
-      yield* orchestrator.poke(goal.goalInstanceId);
+      yield* boardLoop.poke(goal.goalInstanceId);
       return { goalVersion: hold.toVersion };
     }),
 
@@ -957,11 +956,11 @@ const make = Effect.gen(function* () {
         plannerStalled: plannerStalled(goal.value.planner),
         goalPaused,
         allHeld,
-        unjudgedCards: (yield* orchestrator.unjudgedCards(goalInstanceId)).map((unjudged) => ({
+        unjudgedCards: (yield* boardLoop.unjudgedCards(goalInstanceId)).map((unjudged) => ({
           ...unjudged,
           needsUser: verdictNeedsUser(unjudged.failure),
         })),
-        unjudgedExpectedResults: (yield* orchestrator.unjudgedExpectedResults(goalInstanceId)).map(
+        unjudgedExpectedResults: (yield* boardLoop.unjudgedExpectedResults(goalInstanceId)).map(
           (unjudged) => ({ ...unjudged, needsUser: verdictNeedsUser(unjudged.failure) }),
         ),
         unjudgedGoal:
@@ -1043,7 +1042,7 @@ const make = Effect.gen(function* () {
           ),
         );
       yield* schedules.setTargetBranch(goal.goalInstanceId, branch);
-      yield* orchestrator.poke(goal.goalInstanceId);
+      yield* boardLoop.poke(goal.goalInstanceId);
       return { targetBranch: branch, goalHead };
     }),
 
@@ -1055,19 +1054,19 @@ const make = Effect.gen(function* () {
     rerunUnjudgedVerifications: Effect.fn("KanbanBoardActions.rerunUnjudgedVerifications")(
       function* (sessionId: string) {
         yield* board(sessionId);
-        const { rerun, left } = yield* orchestrator.rerunUnjudgedVerifications(
+        const { rerun, left } = yield* boardLoop.rerunUnjudgedVerifications(
           sessionId,
           (failure) => !verdictNeedsUser(failure),
         );
         if (rerun > 0) return { rerun };
-        return yield* refuse(left > 0 ? "needs_user" : "nothing_to_recheck");
+        return yield* refuse(left > 0 ? "needs_user" : "nothing_to_reverify");
       },
     ),
 
     /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
     restartLoop: Effect.fn("KanbanBoardActions.restartLoop")(function* (sessionId: string) {
       const goal = yield* board(sessionId);
-      yield* orchestrator.restart({ sessionId, goalInstanceId: goal.goalInstanceId });
+      yield* boardLoop.restart({ sessionId, goalInstanceId: goal.goalInstanceId });
     }),
 
     /**
@@ -1190,17 +1189,17 @@ const make = Effect.gen(function* () {
       );
       // A stopped card frees a slot. A look in between would give it to a card not held yet, which
       // would work on the old answer.
-      yield* orchestrator.betweenLooks(Effect.andThen(holdCards, stopRunningCards));
+      yield* boardLoop.betweenLooks(Effect.andThen(holdCards, stopRunningCards));
       // The Goal's merge reviews were about work the answer changes.
       yield* decisions.closeKinds(
         DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId }),
         ["PreReleaseReview", "ProtectedBranchMerge"],
-        "orchestrator_cancelled",
+        "planner_cancelled",
       );
       yield* schedules.setVerifiedHead(goalInstanceId, null);
       if (merge !== null && GoalMergeState.guards.AwaitingDecision(merge))
         yield* schedules.setMerge(goalInstanceId, null);
-      yield* orchestrator.poke(goalInstanceId);
+      yield* boardLoop.poke(goalInstanceId);
       return saved;
     }),
 
@@ -1282,17 +1281,17 @@ const make = Effect.gen(function* () {
         }),
         { discard: true, concurrency: 1 },
       );
-      yield* orchestrator.poke(goalInstanceId);
+      yield* boardLoop.poke(goalInstanceId);
       return { reconciledQuestionIds: reconciling.map((question) => question.questionId) };
     }),
 
     /** Puts a dead-lettered card back on the queue. */
     requeueCard: (sessionId: string, cardId: string, author: BoardAuthor) =>
-      orchestrator.requeue(sessionId, cardId, author),
+      boardLoop.requeue(sessionId, cardId, author),
   };
 });
 
-/** Board actions of the kanban orchestrator. */
+/** The planner's and the user's actions on a kanban board. */
 export class KanbanBoardActions extends Context.Service<
   KanbanBoardActions,
   Effect.Success<typeof make>

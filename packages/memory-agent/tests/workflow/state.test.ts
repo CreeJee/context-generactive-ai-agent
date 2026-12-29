@@ -62,25 +62,25 @@ const executing = Effect.fnUntraced(function* (sessionId: string) {
   return yield* workflows.move(sessionId, "run");
 });
 
-const orchestrator = BoardAuthor.cases.Orchestrator.make({ runId: "test" });
+const plannerRun = BoardAuthor.cases.Run.make({ runId: "test" });
 
-/** Moves the card through the board to done, as the orchestrator does. */
+/** Moves the card through the board to done, as the board loop does. */
 const finishCard = Effect.fnUntraced(function* (sessionId: string, cardId: string) {
   const workflows = yield* Workflows;
   yield* workflows.transitionCard(
     sessionId,
     { cardId, from: "ready", to: "in_progress" },
-    orchestrator,
+    plannerRun,
   );
   yield* workflows.transitionCard(
     sessionId,
     { cardId, from: "in_progress", to: "verify" },
-    orchestrator,
+    plannerRun,
   );
   return yield* workflows.transitionCard(
     sessionId,
     { cardId, from: "verify", to: "done" },
-    orchestrator,
+    plannerRun,
   );
 });
 
@@ -136,7 +136,10 @@ testAgent()("Workflows", (it) => {
       const saved = yield* storedState(yield* workflows.get(id));
       yield* storeWorkflowState(
         id,
-        yield* stateJson({ ...saved, goal: { ...saved.goal, outcomes: ["first", "second"] } }),
+        yield* stateJson({
+          ...saved,
+          goal: { ...saved.goal, expectedResults: ["first", "second"] },
+        }),
       );
       expect((yield* workflows.get(id)).goal?.expectedResults).toEqual([
         { id: "O1", text: "first" },
@@ -208,7 +211,7 @@ testAgent()("Workflows", (it) => {
         workflows.editPlan(
           id,
           { planVersion: 1, edits: [{ action: "add", step: added }] },
-          BoardAuthor.cases.Orchestrator.make({ runId }),
+          BoardAuthor.cases.Run.make({ runId }),
         ),
       );
       expect(refused).toMatchObject({
@@ -218,7 +221,7 @@ testAgent()("Workflows", (it) => {
       yield* workflows.editPlan(
         id,
         { planVersion: 1, edits: [{ action: "add", step: { ...added, expectedResults: ["O1"] } }] },
-        BoardAuthor.cases.Orchestrator.make({ runId }),
+        BoardAuthor.cases.Run.make({ runId }),
       );
 
       // Once the Goal drops O1, its cards still take edits that do not name expected results.
@@ -229,7 +232,7 @@ testAgent()("Workflows", (it) => {
       const edited = yield* workflows.editPlan(
         id,
         { planVersion: 2, edits: [{ action: "edit", stepId: "expose", patch: { title: "Show" } }] },
-        BoardAuthor.cases.Orchestrator.make({ runId }),
+        BoardAuthor.cases.Run.make({ runId }),
       );
       expect(edited.plan?.steps[1]).toMatchObject({
         id: "expose",
@@ -251,7 +254,7 @@ testAgent()("Workflows", (it) => {
           ...saved,
           plan: {
             ...saved.plan,
-            steps: saved.plan?.steps.map((step) => Struct.omit(step, ["outcomes"])),
+            steps: saved.plan?.steps.map((step) => Struct.omit(step, ["expectedResults"])),
           },
         }),
       );
@@ -544,7 +547,7 @@ testAgent()("Workflows", (it) => {
       yield* workflows.transitionCard(
         id,
         { cardId: "store", from: "ready", to: "in_progress" },
-        orchestrator,
+        plannerRun,
       );
       // A method-only Plan revision and a Goal revision both keep the Goal identity.
       yield* workflows.updatePlan(id, { ...plan, summary: "Another method" });
@@ -568,7 +571,7 @@ testAgent()("Workflows", (it) => {
       const latest = yield* decode(String(rows.at(-1)?.state_json));
       expect(latest.goal).toMatchObject({
         version: 2,
-        outcomes: [{ id: "O1", text: "New expected result" }],
+        expectedResults: [{ id: "O1", text: "New expected result" }],
         evidence: [],
       });
       expect(latest.plan).toMatchObject({ version: 3, goalVersion: 2 });
@@ -861,7 +864,7 @@ testAgent()("Workflows snapshot failure", (it) => {
 const RevisionState = Schema.Struct({
   goal: Schema.Struct({
     version: Schema.Finite,
-    outcomes: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String })),
+    expectedResults: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String })),
     evidence: Schema.Array(Schema.String),
   }),
   plan: Schema.Struct({ version: Schema.Finite, goalVersion: Schema.Finite }),

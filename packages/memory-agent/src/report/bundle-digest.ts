@@ -36,7 +36,7 @@ const clip = (text: string, limit: number) =>
 
 const shown = (text: BundleText) => (text.cut ? reportPrompts.digest.cut(text.text) : text.text);
 
-const callOutcome = (ok: boolean | null | undefined) =>
+const callStatus = (ok: boolean | null | undefined) =>
   Match.value(ok).pipe(
     Match.when(true, () => "ok"),
     Match.when(false, () => "FAILED"),
@@ -47,7 +47,7 @@ const callOutcome = (ok: boolean | null | undefined) =>
 
 const eventLine = BundleEvent.match({
   Message: (event) => `${event.role}: ${clip(event.text.text.replace(/\s+/g, " "), 120)}`,
-  ToolCall: (event) => `call-${event.seq} ${event.name ?? "?"} → ${callOutcome(event.result?.ok)}`,
+  ToolCall: (event) => `call-${event.seq} ${event.name ?? "?"} → ${callStatus(event.result?.ok)}`,
   Approval: (event) =>
     `approval ${event.tool ?? "?"} ${event.status}${event.approved === null ? "" : event.approved ? " approved" : " denied"}`,
   Trace: (event) =>

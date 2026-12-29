@@ -8,4 +8,3 @@ Goal 보드를 글로 보여 주고 고치는 한 벌의 구현이다. 에디터
 - `requeue`는 열린 결정이 있으면 그 결정에 답하는 것이 된다. `start`는 Plan이 준비 상태면 승인까지 한다.
 - 실행 루프가 멈춘 보드에서 `requeue`나 `start`를 하면 루프도 다시 시작한다.
 - API가 거절한 것(`BoardChangeRefused`)과 API에 닿지 못한 것(`AppRequestFailed`)을 구분한다. 닿지 못했을 때는 바뀌었는지 알 수 없다.
-- 판정 없이 끝난 검증을 다시 하는 요청은 코드에서 `RerunUnjudgedVerifications`이고, 통신에서는 0.11.4의 이름 `RecheckOutcomes`로 오간다.

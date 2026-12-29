@@ -110,7 +110,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
               OR thread_id IN (SELECT 'subagent-' || id FROM subagents WHERE session_id = ?)))
            + (SELECT count(*) FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
               WHERE t.origin_session_id = ? AND a.status IN ('queued', 'running', 'waiting', 'blocked'))
-           + (SELECT count(*) FROM orchestrator_notifications n
+           + (SELECT count(*) FROM app_notifications n
               WHERE n.session_id = ? AND n.sender = 'task'
                 AND json_extract(n.payload, '$.type') = 'TaskStatus' AND n.state = 'waiting')
            + (SELECT count(*) FROM queued_messages

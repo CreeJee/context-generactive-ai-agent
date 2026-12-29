@@ -39,7 +39,7 @@ import {
   ProviderStreamFailed,
   providerProtocols,
   RequestNotSent,
-  RequestOutcomeUnknown,
+  RequestResultUnknown,
   ResponseInterrupted,
   type OAuthProvider,
   type ProviderProtocol,
@@ -1069,7 +1069,7 @@ describe("provider wire contracts", () => {
         expect(yield* failureOf(rejectsWith("ENOTFOUND"))).toEqual(
           RequestNotSent.make({ stage: "dns" }),
         );
-        expect(yield* failureOf(rejectsWith("ECONNRESET"))).toEqual(RequestOutcomeUnknown.make({}));
+        expect(yield* failureOf(rejectsWith("ECONNRESET"))).toEqual(RequestResultUnknown.make({}));
         expect(
           yield* failureOf(() =>
             Promise.resolve(

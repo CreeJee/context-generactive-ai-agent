@@ -55,7 +55,7 @@ import {
   type DeveloperDecisionRefused,
   DeveloperDecisions,
 } from "../../src/kanban/developer-decision.ts";
-import { KanbanOrchestrator, type KanbanStartRefused } from "../../src/kanban/orchestrator.ts";
+import { BoardLoop, type KanbanStartRefused } from "../../src/kanban/board-loop.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
 import { Boards } from "../../src/workflow/board.ts";
 import { BoardEditRefused } from "../../src/workflow/board-edit.ts";
@@ -219,7 +219,7 @@ const goalOf = Effect.fnUntraced(function* (sessionId: string) {
 const editRefusals = {
   BoardEditRefused: ({ reason }: BoardEditRefused) => Effect.fail({ error: reason }),
   PlanDependenciesRejected: () => Effect.fail({ error: "plan_dependencies_rejected" }),
-  PlanExpectedResultsRejected: () => Effect.fail({ error: "plan_outcomes_rejected" }),
+  PlanExpectedResultsRejected: () => Effect.fail({ error: "plan_expected_results_rejected" }),
 };
 
 /** A dragged card's intent or a board command refused as the app answers it. */
@@ -627,7 +627,7 @@ const route = Effect.fnUntraced(function* (
               }),
             ),
           );
-        const orchestrator = yield* KanbanOrchestrator;
+        const boardLoop = yield* BoardLoop;
         const changed = Effect.tap(() => events.publishSession(sessionId, "run-state"));
         const intent = (sent: BoardIntent) =>
           actions.applyIntent(sessionId, sent, BoardAuthor.cases.User.make({})).pipe(changed);
@@ -636,11 +636,11 @@ const route = Effect.fnUntraced(function* (
         return yield* answeredAt(
           "POST /api/sessions/:session/kanban",
           Match.valueTags(kanbanRequest, {
-            Start: () => orchestrator.start(sessionId).pipe(changed),
+            Start: () => boardLoop.start(sessionId).pipe(changed),
             RestartLoop: () =>
               Effect.as(actions.restartLoop(sessionId), { restarted: true } as const),
             RerunUnjudgedVerifications: () =>
-              Effect.as(orchestrator.rerunUnjudgedVerifications(sessionId), {
+              Effect.as(boardLoop.rerunUnjudgedVerifications(sessionId), {
                 rerun: true,
               } as const),
             SetDependencies: ({ dependsOn }) =>
@@ -678,9 +678,7 @@ const route = Effect.fnUntraced(function* (
           "POST /api/sessions/:session/decisions/:decision",
           decisions.answer({ ...input, sessionId: sessionId, requestId: itemId }).pipe(
             Effect.tap((done) =>
-              Effect.flatMap(KanbanOrchestrator, (orchestrator) =>
-                orchestrator.poke(done.goalInstanceId),
-              ),
+              Effect.flatMap(BoardLoop, (boardLoop) => boardLoop.poke(done.goalInstanceId)),
             ),
             Effect.catchTag("DeveloperDecisionRefused", ({ reason }: DeveloperDecisionRefused) =>
               Effect.fail({ error: reason }),
@@ -719,7 +717,7 @@ const route = Effect.fnUntraced(function* (
             });
             const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
             yield* events.publishSession(sessionId, "run-state");
-            yield* (yield* KanbanOrchestrator).poke(goalInstanceId);
+            yield* (yield* BoardLoop).poke(goalInstanceId);
             return { overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)) };
           }).pipe(
             Effect.catchTags({
@@ -839,7 +837,7 @@ export const appFetch = Effect.gen(function* () {
     | Boards
     | DeveloperDecisions
     | KanbanBoardActions
-    | KanbanOrchestrator
+    | BoardLoop
     | FileSystem.FileSystem
     | GoalOrder
     | GoalSchedules

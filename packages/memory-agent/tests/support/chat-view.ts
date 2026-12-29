@@ -5,7 +5,7 @@ import {
   MessagePart,
   type PendingInterrupts,
 } from "../../src/api/chat-api.ts";
-import { AgUiEvent, RunOutcome } from "../../src/loop/chunks.ts";
+import { AgUiEvent, RunResult } from "../../src/loop/chunks.ts";
 
 /** The assistant message a reasoning message belongs to: the first part of its id. */
 const reasoningStepMessage = (reasoningId: string) => reasoningId.split(":", 1)[0] ?? reasoningId;
@@ -149,7 +149,7 @@ export const applyEvent: {
     RUN_FINISHED: ({ runId, outcome }) => ({
       ...view,
       interrupts:
-        outcome !== undefined && RunOutcome.guards.interrupt(outcome)
+        outcome !== undefined && RunResult.guards.interrupt(outcome)
           ? { runId, pending: outcome.interrupts }
           : null,
     }),

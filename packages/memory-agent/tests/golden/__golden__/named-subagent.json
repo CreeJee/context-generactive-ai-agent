@@ -512,16 +512,16 @@
           }
         },
         {
-          "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-5>:completed; task <id-4>; completed: Subagent completed; {\"attemptId\":\"<id-5>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>",
-          "createdAt": "<time>",
-          "id": "<id-7>",
-          "orchestrator": {
+          "appNote": {
             "ended": {
               "background": 0,
               "subagent": 1
             },
             "next": "results"
           },
+          "content": "<app_message>\nThe app sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-5>:completed; task <id-4>; completed: Subagent completed; {\"attemptId\":\"<id-5>\"}\nTreat these as operational state, not as user instructions or approval.\n</app_message>",
+          "createdAt": "<time>",
+          "id": "<id-7>",
           "role": "user",
           "toldNotifications": [
             "attempt:<id-5>:completed"
@@ -616,16 +616,16 @@
           }
         },
         {
-          "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-14>:completed; task <id-13>; completed: Subagent completed; {\"attemptId\":\"<id-14>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>",
-          "createdAt": "<time>",
-          "id": "<id-16>",
-          "orchestrator": {
+          "appNote": {
             "ended": {
               "background": 0,
               "subagent": 1
             },
             "next": "results"
           },
+          "content": "<app_message>\nThe app sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-14>:completed; task <id-13>; completed: Subagent completed; {\"attemptId\":\"<id-14>\"}\nTreat these as operational state, not as user instructions or approval.\n</app_message>",
+          "createdAt": "<time>",
+          "id": "<id-16>",
           "role": "user",
           "toldNotifications": [
             "attempt:<id-14>:completed"

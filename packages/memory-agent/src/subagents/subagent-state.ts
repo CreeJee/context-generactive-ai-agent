@@ -14,14 +14,14 @@ export const SubagentStatus = Schema.Literals([
 export type SubagentStatus = typeof SubagentStatus.Type;
 
 /**
- * What a board agent does for its Goal: works on a card, checks a card, checks the Goal branch,
- * checks one Goal outcome, or resolves the Goal branch's conflicts with the user's branch.
+ * What a board agent does for its Goal: works on a card, verifies a card, verifies the Goal branch,
+ * verifies one expected result, or resolves the Goal branch's conflicts with the user's branch.
  */
 export const BoardAgentRole = Schema.Literals([
   "card",
   "card_verify",
   "goal_verify",
-  "outcome_verify",
+  "expected_result_verify",
   "goal_merge",
 ]);
 export type BoardAgentRole = typeof BoardAgentRole.Type;

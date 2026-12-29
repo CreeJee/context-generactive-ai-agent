@@ -80,7 +80,7 @@ const NotificationRow = Schema.Struct({ kind: Schema.String });
 const toldOf = (sessionId: string) =>
   Effect.flatMap(
     sqlAll(
-      `SELECT json_extract(payload, '$.kind') AS kind FROM orchestrator_notifications
+      `SELECT json_extract(payload, '$.kind') AS kind FROM app_notifications
        WHERE session_id = ? AND sender = 'task' ORDER BY rowid`,
       sessionId,
     ),

@@ -29,7 +29,6 @@ const keychainFailed = ({ operation }: { readonly operation: string }) =>
 
 const recallView = (settings: { readonly crossProjectRecall?: boolean }) => ({
   crossProjectRecall: settings.crossProjectRecall === true,
-  externalAgentMemory: false,
 });
 
 /** The settings group of `AppApi` (`/api/settings/*`). */
