@@ -70,7 +70,7 @@ import { type LinkedSession, LinkedSessions, readableSessions } from "../memory/
 import { ProgressMemos } from "../memory/progress-memo.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { ProjectVocabulary } from "../projects/project-vocabulary.ts";
-import { saveVocabularySpec } from "../projects/vocabulary-terms.ts";
+import { saveVocabularySpec } from "../projects/vocabulary-entries.ts";
 import { userAnswersEveryCall } from "../projects/contracts.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";

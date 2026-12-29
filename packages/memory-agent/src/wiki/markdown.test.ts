@@ -63,12 +63,12 @@ const view: WikiView = {
       },
     },
   ],
-  vocabularyTerms: [
+  vocabularyEntries: [
     {
       fromOverlay: false,
       value: {
-        domainTerm: "카드",
-        codeTerm: "card",
+        koreanName: "카드",
+        englishName: "card",
         meaning: "m",
         forbiddenSynonyms: [],
         provenance,
@@ -77,8 +77,8 @@ const view: WikiView = {
     {
       fromOverlay: false,
       value: {
-        domainTerm: "계획자",
-        codeTerm: "planner",
+        koreanName: "계획자",
+        englishName: "planner",
         meaning: "m",
         forbiddenSynonyms: [],
         provenance,
@@ -97,7 +97,7 @@ const reversed: WikiView = {
     .toReversed(),
   adrs: [...view.adrs].toReversed(),
   knowledgeArticles: [...view.knowledgeArticles].toReversed(),
-  vocabularyTerms: [...view.vocabularyTerms].toReversed(),
+  vocabularyEntries: [...view.vocabularyEntries].toReversed(),
 };
 
 describe("renderWikiMarkdown", () => {

@@ -62,15 +62,15 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
       const { api, id, project, goalId } = yield* withGoal;
       const wiki = yield* Wiki;
       // A vocabulary alone is no spec to lock.
-      yield* wiki.putVocabularyTerm(project, goalId, {
-        domainTerm: "환불",
-        codeTerm: "Refund",
+      yield* wiki.overlay.putVocabularyEntry(project, goalId, {
+        koreanName: "환불",
+        englishName: "Refund",
         meaning: "환불 뜻",
         forbiddenSynonyms: [],
         provenance: { source: "user", quote: "said so" },
       });
       expect(yield* refusedCode(api.changeWiki(id, { _tag: "ApproveOverlay" }))).toBe("spec_empty");
-      yield* wiki.putDomainPage(project, goalId, {
+      yield* wiki.overlay.putDomainPage(project, goalId, {
         slug: "refund",
         title: "환불",
         summary: "환불 요약",
@@ -88,7 +88,7 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
       expect(yield* api.changeWiki(id, { _tag: "ReopenOverlay" })).toEqual({
         overlayStatus: "draft",
       });
-      yield* wiki.putDomainRule(project, goalId, {
+      yield* wiki.overlay.putDomainRule(project, goalId, {
         slug: "refund",
         ruleId: "r1",
         body: "환불은 refund.ts 가 처리한다",

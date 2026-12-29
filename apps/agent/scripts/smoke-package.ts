@@ -217,9 +217,18 @@ const program = Effect.gen(function* () {
     `${vocabulary.prompt.length} characters`,
   );
 
-  const word = { term: "Card", codeTerm: null, meaning: "One step.", forbiddenSynonyms: [] };
-  const changed = yield* post(`/api/projects/${projectId}/vocabulary`, { type: "put", ...word });
-  yield* check("vocabulary term added by the user", changed.status === 200, String(changed.status));
+  const card = {
+    koreanName: "Card",
+    englishName: null,
+    meaning: "One step.",
+    forbiddenSynonyms: [],
+  };
+  const changed = yield* post(`/api/projects/${projectId}/vocabulary`, { type: "put", ...card });
+  yield* check(
+    "vocabulary entry added by the user",
+    changed.status === 200,
+    String(changed.status),
+  );
 
   const initialize = yield* Schema.encodeEffect(
     Schema.fromJsonString(

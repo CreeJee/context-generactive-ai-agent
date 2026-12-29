@@ -7,9 +7,9 @@ import {
   type VocabularyConversation,
 } from "../src/projects/project-vocabulary.ts";
 import { Projects } from "../src/projects/projects.ts";
-import { ProjectVocabularyTerms } from "../src/projects/vocabulary-terms.ts";
+import { VocabularyEntriesWithoutEnglishName } from "../src/projects/vocabulary-entries.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
-import type { VocabularyTerm } from "../src/wiki/contracts.ts";
+import type { WikiVocabularyEntry } from "../src/wiki/contracts.ts";
 import { Wiki } from "../src/wiki/wiki.ts";
 import { sqlAll, sqlExec } from "./support/sql.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
@@ -30,32 +30,35 @@ const newConversation = Effect.gen(function* () {
   return { projectId: project.id, sessionId: session.id } satisfies VocabularyConversation;
 });
 
-const savedTerm = (term: string, meaning: string) => ({
-  term,
+const savedEntry = (koreanName: string, meaning: string) => ({
+  koreanName,
   meaning,
   forbiddenSynonyms: [],
   source: "user" as const,
   reference: "the user said so",
 });
 
-const order: VocabularyTerm = {
-  domainTerm: "주문",
-  codeTerm: "order",
+const order: WikiVocabularyEntry = {
+  koreanName: "주문",
+  englishName: "order",
   meaning: "The wiki's meaning of an order.",
   forbiddenSynonyms: ["purchase"],
   provenance: { source: "user", quote: "said so" },
 };
 
-/** The words the saved terms keep, without the wiki's. */
-const savedTermsOf = (projectId: string) =>
-  sqlAll("SELECT term FROM vocabulary_terms WHERE project_id = ?", projectId);
+/** The entries kept outside the wiki, by name. */
+const namesOutsideWiki = (projectId: string) =>
+  sqlAll(
+    "SELECT korean_name FROM vocabulary_entries_without_english_name WHERE project_id = ?",
+    projectId,
+  );
 
 /** What the vocabulary adds to a run's system prompts. */
 const vocabularyPromptFor = Effect.fnUntraced(function* (
   conversation: VocabularyConversation,
-  canSaveTerms: boolean,
+  canSaveEntries: boolean,
 ) {
-  const hook = yield* (yield* ProjectVocabulary).hookFor(conversation, canSaveTerms);
+  const hook = yield* (yield* ProjectVocabulary).hookFor(conversation, canSaveEntries);
   const request = yield* hook.request(scope, { system: ["BASE"], history: [], tools: [] });
   return request.system.slice(1);
 });
@@ -73,16 +76,16 @@ testAgent()("project vocabulary", (it) => {
       }),
   );
 
-  it.effect("a run reads saved terms and the wiki's as one list, a shared word once", () =>
+  it.effect("a run reads both stores as one vocabulary, a word they share once", () =>
     Effect.gen(function* () {
       const conversation = yield* newConversation;
       const wiki = yield* Wiki;
-      yield* wiki.putVocabularyTerm(conversation.projectId, "seed", order);
+      yield* wiki.overlay.putVocabularyEntry(conversation.projectId, "seed", order);
       yield* wiki.promoteOverlay("seed");
-      yield* (yield* ProjectVocabularyTerms).change(conversation.projectId, {
-        terms: [
-          savedTerm("Card", "One step of a Plan."),
-          { ...savedTerm("Order", "What the user corrected it to."), forbiddenSynonyms: ["buy"] },
+      yield* (yield* VocabularyEntriesWithoutEnglishName).change(conversation.projectId, {
+        entries: [
+          savedEntry("Card", "One step of a Plan."),
+          { ...savedEntry("Order", "What the user corrected it to."), forbiddenSynonyms: ["buy"] },
         ],
       });
       const [added] = yield* vocabularyPromptFor(conversation, false);
@@ -97,10 +100,10 @@ testAgent()("project vocabulary", (it) => {
         `INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at)
          VALUES ('${conversation.sessionId}', 'goal', 'now')`,
       );
-      yield* wiki.putVocabularyTerm(conversation.projectId, "goal", {
+      yield* wiki.overlay.putVocabularyEntry(conversation.projectId, "goal", {
         ...order,
-        domainTerm: "배송",
-        codeTerm: "shipment",
+        koreanName: "배송",
+        englishName: "shipment",
         forbiddenSynonyms: [],
       });
       expect((yield* vocabularyPromptFor(conversation, false))[0]).toContain(
@@ -117,55 +120,57 @@ testAgent()("project vocabulary", (it) => {
       const { projectId } = yield* newConversation;
       const vocabulary = yield* ProjectVocabulary;
       const wiki = yield* Wiki;
-      const terms = yield* ProjectVocabularyTerms;
+      const entriesWithoutEnglishName = yield* VocabularyEntriesWithoutEnglishName;
       const { put: Put, remove: Remove } = ProjectVocabularyCommand.cases;
-      const card = { term: "Card", meaning: "One step.", forbiddenSynonyms: ["ticket"] };
+      const card = { koreanName: "Card", meaning: "One step.", forbiddenSynonyms: ["ticket"] };
 
-      // A word without a name in code is a saved term; the wiki does not change.
-      expect(yield* vocabulary.edit(projectId, Put.make({ ...card, codeTerm: null }))).toEqual([
-        { ...card, codeTerm: null },
+      // A word without an English name stays out of the wiki, which does not change.
+      expect(yield* vocabulary.edit(projectId, Put.make({ ...card, englishName: null }))).toEqual([
+        { ...card, englishName: null },
       ]);
       expect(yield* wiki.readBaseRevision(projectId)).toBe(0);
 
       // Given one, it moves to the wiki under its new name.
-      const named = { ...card, term: "카드", codeTerm: "Card" };
+      const named = { ...card, koreanName: "카드", englishName: "Card" };
       expect(yield* vocabulary.edit(projectId, Put.make({ ...named, replaces: "Card" }))).toEqual([
         named,
       ]);
-      expect(yield* savedTermsOf(projectId)).toEqual([]);
+      expect(yield* namesOutsideWiki(projectId)).toEqual([]);
       expect(yield* wiki.listOverlays(projectId)).toMatchObject([
         { origin: "user_edit", status: "promoted", promotedRevision: 1, entryCount: 1 },
       ]);
 
       // A meaning a conversation saved for the same word goes with the change that replaces it.
-      yield* terms.change(projectId, { terms: [savedTerm("card", "A saved meaning.")] });
+      yield* entriesWithoutEnglishName.change(projectId, {
+        entries: [savedEntry("card", "A saved meaning.")],
+      });
       const corrected = { ...named, meaning: "The user's meaning." };
       expect(
         yield* vocabulary.edit(projectId, Put.make({ ...corrected, replaces: "카드" })),
       ).toEqual([corrected]);
-      expect(yield* savedTermsOf(projectId)).toEqual([]);
+      expect(yield* namesOutsideWiki(projectId)).toEqual([]);
 
       const taken = yield* Effect.flip(
-        vocabulary.edit(projectId, Put.make({ ...card, term: "CARD", codeTerm: null })),
+        vocabulary.edit(projectId, Put.make({ ...card, koreanName: "CARD", englishName: null })),
       );
-      expect(taken._tag).toBe("VocabularyEntryTaken");
+      expect(taken._tag).toBe("VocabularyNameTaken");
       const gone = yield* Effect.flip(
         vocabulary.edit(projectId, Put.make({ ...named, replaces: "Card" })),
       );
       expect(gone._tag).toBe("VocabularyEntryNotFound");
 
       // A change begun from a word that is another by now writes over nothing.
-      const stale = { term: "카드", asRead: named };
+      const stale = { koreanName: "카드", asRead: named };
       const changed = yield* Effect.flip(vocabulary.edit(projectId, Remove.make(stale)));
       expect(changed._tag).toBe("VocabularyEntryChanged");
       expect(yield* vocabulary.read(projectId)).toEqual([corrected]);
 
       yield* vocabulary.edit(
         projectId,
-        Put.make({ ...card, codeTerm: null, replaces: "카드", asRead: corrected }),
+        Put.make({ ...card, englishName: null, replaces: "카드", asRead: corrected }),
       );
-      expect((yield* wiki.readBase(projectId)).vocabularyTerms).toEqual([]);
-      expect(yield* vocabulary.edit(projectId, Remove.make({ term: "Card" }))).toEqual([]);
+      expect((yield* wiki.readBase(projectId)).vocabularyEntries).toEqual([]);
+      expect(yield* vocabulary.edit(projectId, Remove.make({ koreanName: "Card" }))).toEqual([]);
     }),
   );
 });

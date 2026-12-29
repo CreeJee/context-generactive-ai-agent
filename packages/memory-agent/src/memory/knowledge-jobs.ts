@@ -37,7 +37,7 @@ import {
   type Adr,
   AdrStatus,
   type DomainRule,
-  type VocabularyTerm,
+  type WikiVocabularyEntry,
   type KnowledgeArticle,
   RejectedAlternative,
 } from "../wiki/contracts.ts";
@@ -109,9 +109,9 @@ const AdrCandidate = Schema.Struct({
   nodeId: Schema.optional(Schema.String),
   quote: Schema.optional(Schema.String),
 });
-const VocabularyTermCandidate = Schema.Struct({
-  domainTerm: Schema.String,
-  codeTerm: Schema.String,
+const VocabularyEntryCandidate = Schema.Struct({
+  koreanName: Schema.String,
+  englishName: Schema.String,
   meaning: Schema.String,
   forbiddenSynonyms: listOrEmpty(Schema.String),
   nodeId: Schema.String,
@@ -123,7 +123,7 @@ const WikiCandidates = Schema.Struct({
   domainRules: listOrEmpty(JsonValue),
   knowledgeArticles: listOrEmpty(JsonValue),
   adrs: listOrEmpty(JsonValue),
-  vocabularyTerms: listOrEmpty(JsonValue),
+  vocabularyEntries: listOrEmpty(JsonValue),
 });
 
 const decodeWikiCandidates = Schema.decodeUnknownOption(Schema.fromJsonString(WikiCandidates));
@@ -160,7 +160,7 @@ const emptyAdded: WikiCompileAdded = {
   domainRules: 0,
   knowledgeArticles: 0,
   adrs: 0,
-  vocabularyTerms: 0,
+  vocabularyEntries: 0,
 };
 
 const normalizeSlug = (text: string): string =>
@@ -229,7 +229,7 @@ interface ProposedEntries {
   readonly domainRules: ReadonlyArray<DomainRule>;
   readonly knowledgeArticles: ReadonlyArray<KnowledgeArticle>;
   readonly adrs: ReadonlyArray<Adr>;
-  readonly vocabularyTerms: ReadonlyArray<VocabularyTerm>;
+  readonly vocabularyEntries: ReadonlyArray<WikiVocabularyEntry>;
 }
 
 interface UsedWikiKeys {
@@ -237,8 +237,8 @@ interface UsedWikiKeys {
   readonly ruleKeys: HashSet.HashSet<string>;
   readonly knowledgeSlugs: HashSet.HashSet<string>;
   readonly adrIds: HashSet.HashSet<string>;
-  readonly domainTerms: HashSet.HashSet<string>;
-  readonly codeTerms: HashSet.HashSet<string>;
+  readonly koreanNames: HashSet.HashSet<string>;
+  readonly englishNames: HashSet.HashSet<string>;
 }
 
 interface ProposalProgress {
@@ -253,7 +253,7 @@ const countProposedEntries = (proposed: ProposedEntries) =>
   proposed.domainRules.length +
   proposed.knowledgeArticles.length +
   proposed.adrs.length +
-  proposed.vocabularyTerms.length;
+  proposed.vocabularyEntries.length;
 
 const ruleKeyOf = (slug: string, ruleId: string) => `${slug}/${ruleId}`;
 
@@ -386,35 +386,37 @@ const proposeAdr = (
     };
   });
 
-const proposeVocabularyTerm = (
-  vocabularyTermCandidate: typeof VocabularyTermCandidate.Type,
+const proposeVocabularyEntry = (
+  vocabularyEntryCandidate: typeof VocabularyEntryCandidate.Type,
   evidenceNodesById: EvidenceNodesById,
   usedKeys: UsedWikiKeys,
-): Result.Result<VocabularyTerm, SkipReason> =>
+): Result.Result<WikiVocabularyEntry, SkipReason> =>
   Result.gen(function* () {
-    const domainTerm = yield* requireNonEmpty(
-      vocabularyTermCandidate.domainTerm.trim().slice(0, 100),
+    const koreanName = yield* requireNonEmpty(
+      vocabularyEntryCandidate.koreanName.trim().slice(0, 100),
     );
-    const codeTerm = yield* requireNonEmpty(vocabularyTermCandidate.codeTerm.trim().slice(0, 100));
-    const meaning = yield* requireNonEmpty(vocabularyTermCandidate.meaning.trim().slice(0, 600));
+    const englishName = yield* requireNonEmpty(
+      vocabularyEntryCandidate.englishName.trim().slice(0, 100),
+    );
+    const meaning = yield* requireNonEmpty(vocabularyEntryCandidate.meaning.trim().slice(0, 600));
     const evidenceNode = yield* requireEvidenceNode(
       evidenceNodesById,
-      vocabularyTermCandidate.nodeId,
+      vocabularyEntryCandidate.nodeId,
     );
     yield* requireUserStatement(evidenceNode);
-    yield* requireUnusedKey(usedKeys.domainTerms, domainTerm.toLowerCase());
-    yield* requireUnusedKey(usedKeys.codeTerms, codeTerm.toLowerCase());
+    yield* requireUnusedKey(usedKeys.koreanNames, koreanName.toLowerCase());
+    yield* requireUnusedKey(usedKeys.englishNames, englishName.toLowerCase());
     return {
-      domainTerm,
-      codeTerm,
+      koreanName,
+      englishName,
       meaning,
-      forbiddenSynonyms: mapNonEmptyStrings(vocabularyTermCandidate.forbiddenSynonyms, (text) =>
+      forbiddenSynonyms: mapNonEmptyStrings(vocabularyEntryCandidate.forbiddenSynonyms, (text) =>
         text.trim(),
       ),
       provenance: {
         source: "memory",
-        quote: verifiedQuote(vocabularyTermCandidate.quote, evidenceNode.text),
-        nodeId: vocabularyTermCandidate.nodeId,
+        quote: verifiedQuote(vocabularyEntryCandidate.quote, evidenceNode.text),
+        nodeId: vocabularyEntryCandidate.nodeId,
       },
     };
   });
@@ -503,17 +505,23 @@ const collectPayloadProposals = (
       }),
     ),
     collectProposals(
-      payload.vocabularyTerms,
-      VocabularyTermCandidate,
-      (vocabularyTermCandidate, usedKeys) =>
-        proposeVocabularyTerm(vocabularyTermCandidate, evidenceNodesById, usedKeys),
-      ({ proposed, usedKeys, ...rest }, vocabularyTerm) => ({
+      payload.vocabularyEntries,
+      VocabularyEntryCandidate,
+      (vocabularyEntryCandidate, usedKeys) =>
+        proposeVocabularyEntry(vocabularyEntryCandidate, evidenceNodesById, usedKeys),
+      ({ proposed, usedKeys, ...rest }, vocabularyEntry) => ({
         ...rest,
-        proposed: { ...proposed, vocabularyTerms: [...proposed.vocabularyTerms, vocabularyTerm] },
+        proposed: {
+          ...proposed,
+          vocabularyEntries: [...proposed.vocabularyEntries, vocabularyEntry],
+        },
         usedKeys: {
           ...usedKeys,
-          domainTerms: HashSet.add(usedKeys.domainTerms, vocabularyTerm.domainTerm.toLowerCase()),
-          codeTerms: HashSet.add(usedKeys.codeTerms, vocabularyTerm.codeTerm.toLowerCase()),
+          koreanNames: HashSet.add(usedKeys.koreanNames, vocabularyEntry.koreanName.toLowerCase()),
+          englishNames: HashSet.add(
+            usedKeys.englishNames,
+            vocabularyEntry.englishName.toLowerCase(),
+          ),
         },
       }),
     ),
@@ -881,7 +889,7 @@ const make = Effect.gen(function* () {
     readonly domainSlugs: ReadonlyArray<string>;
     readonly knowledgeSlugs: ReadonlyArray<string>;
     readonly adrIds: ReadonlyArray<string>;
-    readonly vocabularyTerms: ReadonlyArray<string>;
+    readonly vocabularyEntries: ReadonlyArray<string>;
   }
 
   const askModelForWikiCandidates = (
@@ -954,15 +962,15 @@ const make = Effect.gen(function* () {
             domainRules: [],
             knowledgeArticles: [],
             adrs: [],
-            vocabularyTerms: [],
+            vocabularyEntries: [],
           },
           usedKeys: {
             pageSlugs: HashSet.fromIterable(baseKeys.pageSlugs),
             ruleKeys: HashSet.fromIterable(baseKeys.ruleKeys),
             knowledgeSlugs: HashSet.fromIterable(baseKeys.knowledgeSlugs),
             adrIds: HashSet.fromIterable(baseKeys.adrIds),
-            domainTerms: HashSet.fromIterable(baseKeys.domainTerms),
-            codeTerms: HashSet.fromIterable(baseKeys.codeTerms),
+            koreanNames: HashSet.fromIterable(baseKeys.koreanNames),
+            englishNames: HashSet.fromIterable(baseKeys.englishNames),
           },
           skipped: {
             unusable: 0,
@@ -990,7 +998,7 @@ const make = Effect.gen(function* () {
                 domainSlugs: Arr.take(Arr.fromIterable(progress.usedKeys.pageSlugs), 40),
                 knowledgeSlugs: Arr.take(Arr.fromIterable(progress.usedKeys.knowledgeSlugs), 40),
                 adrIds: Arr.take(Arr.fromIterable(progress.usedKeys.adrIds), 40),
-                vocabularyTerms: Arr.take(Arr.fromIterable(progress.usedKeys.domainTerms), 60),
+                vocabularyEntries: Arr.take(Arr.fromIterable(progress.usedKeys.koreanNames), 60),
               };
               const progressAfterCluster = yield* askModelForWikiCandidates(
                 runtime,
@@ -1042,35 +1050,35 @@ const make = Effect.gen(function* () {
 
         const proposalId = yield* crypto.uuidV4();
         const writeInOrder = { concurrency: 1, discard: true } as const;
-        const vocabularyTermsWritten = yield* Effect.gen(function* () {
+        const vocabularyEntriesWritten = yield* Effect.gen(function* () {
           yield* wiki.discardPendingWikiProposals(projectId);
           yield* wiki.openWikiProposal(projectId, proposalId);
           yield* Effect.forEach(
             proposed.domainPages,
-            (page) => wiki.putDomainPage(projectId, proposalId, page),
+            (page) => wiki.overlay.putDomainPage(projectId, proposalId, page),
             writeInOrder,
           );
           yield* Effect.forEach(
             proposed.domainRules,
-            (rule) => wiki.putDomainRule(projectId, proposalId, rule),
+            (rule) => wiki.overlay.putDomainRule(projectId, proposalId, rule),
             writeInOrder,
           );
           yield* Effect.forEach(
             proposed.knowledgeArticles,
-            (article) => wiki.putKnowledgeArticle(projectId, proposalId, article),
+            (article) => wiki.overlay.putKnowledgeArticle(projectId, proposalId, article),
             writeInOrder,
           );
           yield* Effect.forEach(
             proposed.adrs,
-            (adr) => wiki.putAdr(projectId, proposalId, adr),
+            (adr) => wiki.overlay.putAdr(projectId, proposalId, adr),
             writeInOrder,
           );
           const vocabularyWrites = yield* Effect.forEach(
-            proposed.vocabularyTerms,
-            (vocabularyTerm) =>
-              wiki.putVocabularyTerm(projectId, proposalId, vocabularyTerm).pipe(
+            proposed.vocabularyEntries,
+            (vocabularyEntry) =>
+              wiki.overlay.putVocabularyEntry(projectId, proposalId, vocabularyEntry).pipe(
                 Effect.as(true),
-                Effect.catchTag("VocabularyTermTaken", () => Effect.succeed(false)),
+                Effect.catchTag("EnglishNameTaken", () => Effect.succeed(false)),
               ),
             { concurrency: 1 },
           );
@@ -1085,7 +1093,7 @@ const make = Effect.gen(function* () {
           domainRules: proposed.domainRules.length,
           knowledgeArticles: proposed.knowledgeArticles.length,
           adrs: proposed.adrs.length,
-          vocabularyTerms: vocabularyTermsWritten,
+          vocabularyEntries: vocabularyEntriesWritten,
         };
         return { clustersProcessed, added, skipped };
       });

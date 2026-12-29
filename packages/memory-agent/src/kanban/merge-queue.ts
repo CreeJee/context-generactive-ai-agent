@@ -134,7 +134,7 @@ const changeCount = (changes: Changes) =>
 const briefingCounts = ({ wikiDiff, questions, assumptions }: PreReleaseBriefingView) => ({
   domainChanges: changeCount(wikiDiff.domainPages) + changeCount(wikiDiff.domainRules),
   adrChanges: changeCount(wikiDiff.adrs) + wikiDiff.adrs.superseded.length,
-  vocabularyChanges: changeCount(wikiDiff.vocabularyTerms),
+  vocabularyChanges: changeCount(wikiDiff.vocabularyEntries),
   unansweredDefaults: questions.implementedDefaults.length,
   assumptions: assumptions.length,
 });

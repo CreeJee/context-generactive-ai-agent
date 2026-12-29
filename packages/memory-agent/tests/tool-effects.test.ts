@@ -55,7 +55,7 @@ testAgent()("builtin tool effects", (it) => {
         const kanban = (yield* KanbanTools).toolsFor(session.id, binding.runId);
         const memos = (yield* ProgressMemos).toolFor(binding);
         const commands = (yield* ProjectCommands).toolFor(project.id);
-        const terms = (yield* ProjectVocabulary).toolFor(project.id);
+        const saveVocabulary = (yield* ProjectVocabulary).toolFor(project.id);
         const children = yield* (yield* Subagents).toolsFor({
           project,
           sessionId: session.id,
@@ -82,7 +82,7 @@ testAgent()("builtin tool effects", (it) => {
           ...kanban.map((entry) => entry.tool.name),
           memos.tool.name,
           commands.tool.name,
-          terms.tool.name,
+          saveVocabulary.tool.name,
           ...children.tools.map((entry) => entry.tool.name),
           programs.runCode.tool.name,
           "kagi_search",

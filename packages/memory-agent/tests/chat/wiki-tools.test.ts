@@ -171,8 +171,8 @@ describe("wiki tools", () => {
       const tools = session({ version: 2, status: "active" });
       const approve = tools.editWikiOverlay({ edit: { action: "approve" } });
       const page = (summary: string) =>
-        wiki.putDomainPage("project", "g1", { slug: "refund", title: "환불", summary });
-      yield* wiki.deleteDomainPage("project", "g1", "refund");
+        wiki.overlay.putDomainPage("project", "g1", { slug: "refund", title: "환불", summary });
+      yield* wiki.overlay.deleteDomainPage("project", "g1", "refund");
       expect(yield* approve).toEqual({ error: "spec_empty" });
       // The tool refuses impure text, so it is written beneath it.
       yield* page("src/refund.ts 에서 처리");

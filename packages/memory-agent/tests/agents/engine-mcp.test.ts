@@ -899,7 +899,7 @@ testAgent()("engine MCP endpoint", (it) => {
       yield* current(
         Effect.gen(function* () {
           const wiki = yield* Wiki;
-          yield* wiki.putAdr(project.id, "goal-adr-seed", {
+          yield* wiki.overlay.putAdr(project.id, "goal-adr-seed", {
             adrId: "adr-old",
             title: "Old choice",
             status: AdrStatus.cases.superseded.make({ supersededBy: "adr-new" }),
@@ -937,17 +937,17 @@ testAgent()("engine MCP endpoint", (it) => {
         const { project } = yield* freshProject();
         const { handle, token } = yield* endpoint;
         const client = yield* connected(handle, token);
-        const terms = [
+        const entries = [
           {
-            term: "주문",
+            koreanName: "주문",
             meaning: "What a customer asked for.",
             source: "user",
             reference: "said so",
           },
         ];
         expect(
-          (yield* called(client, "save_vocabulary", { folder: project.root, terms })).value,
-        ).toEqual({ savedTerms: ["주문"], totalTerms: 1 });
+          (yield* called(client, "save_vocabulary", { folder: project.root, entries })).value,
+        ).toEqual({ savedEntries: ["주문"], totalEntries: 1 });
         const prompt = yield* current(
           Effect.flatMap(ProjectVocabulary, (vocabulary) =>
             vocabulary.promptForExternalAgent(project.id),
@@ -962,8 +962,8 @@ testAgent()("engine MCP endpoint", (it) => {
       const { project, sessionId } = yield* freshProject();
       const goalInstanceId = yield* goalWithCards(sessionId);
       const entry = {
-        domainTerm: "주문",
-        codeTerm: "order",
+        koreanName: "주문",
+        englishName: "order",
         meaning: "m",
         forbiddenSynonyms: [],
         provenance: { source: "user" as const, quote: "q" },
@@ -971,10 +971,10 @@ testAgent()("engine MCP endpoint", (it) => {
       yield* current(
         Effect.gen(function* () {
           const wiki = yield* Wiki;
-          yield* wiki.putVocabularyTerm(project.id, goalInstanceId, entry);
-          yield* wiki.putVocabularyTerm(project.id, "goal-other", {
+          yield* wiki.overlay.putVocabularyEntry(project.id, goalInstanceId, entry);
+          yield* wiki.overlay.putVocabularyEntry(project.id, "goal-other", {
             ...entry,
-            codeTerm: "purchase",
+            englishName: "purchase",
           });
         }),
       );
@@ -1007,7 +1007,7 @@ testAgent()("engine MCP endpoint", (it) => {
             yield* sql`INSERT INTO interpretations (node_id, kind, target_id, status, reason, model, created_at)
               VALUES ('fix-n2', 'corrects', 'src-n1', 'applied', '정책 변경', 'test', '2026-01-02T00:00:00Z')`;
             const wiki = yield* Wiki;
-            yield* wiki.putKnowledgeArticle(project.id, "goal-k1", {
+            yield* wiki.overlay.putKnowledgeArticle(project.id, "goal-k1", {
               slug: "card-settlement",
               title: "카드 정산 배경",
               summary: "정산 주기 개요",
@@ -1059,7 +1059,7 @@ testAgent()("engine MCP endpoint", (it) => {
             affectedRuleIds: [],
             affectedCardIds: [],
           });
-          yield* (yield* Wiki).putDomainPage(project.id, goalInstanceId, {
+          yield* (yield* Wiki).overlay.putDomainPage(project.id, goalInstanceId, {
             slug: "orders",
             title: "주문",
             summary: "주문을 받는다",

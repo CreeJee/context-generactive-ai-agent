@@ -1,4 +1,4 @@
-import type { VocabularyTerm } from "../wiki/contracts.ts";
+import type { WikiVocabularyEntry } from "../wiki/contracts.ts";
 import type {
   CanonicalExport,
   ForbiddenExport,
@@ -21,15 +21,15 @@ const containsRun = (haystack: ReadonlyArray<string>, needle: ReadonlyArray<stri
 
 /**
  * Sorts the export identifiers of changed files against the vocabulary: forbidden when a
- * forbidden synonym's tokens appear as a contiguous run, canonical when a codeTerm's tokens do,
- * unmapped when neither does. Pure.
+ * forbidden synonym's tokens appear as a contiguous run, canonical when an English name's tokens
+ * do, unmapped when neither does. Pure.
  */
 export const checkVocabularyExports = (input: {
   readonly files: ReadonlyArray<{
     readonly path: string;
     readonly exports: ReadonlyArray<string>;
   }>;
-  readonly vocabularyTerms: ReadonlyArray<VocabularyTerm>;
+  readonly vocabularyEntries: ReadonlyArray<WikiVocabularyEntry>;
 }): VocabularyExportCheck => {
   const symbols = input.files.flatMap((file) =>
     file.exports.map((symbol) => ({
@@ -39,22 +39,27 @@ export const checkVocabularyExports = (input: {
     })),
   );
   const forbidden: ReadonlyArray<ForbiddenExport> = symbols.flatMap(({ path, symbol, tokens }) =>
-    input.vocabularyTerms.flatMap((entry) =>
+    input.vocabularyEntries.flatMap((entry) =>
       entry.forbiddenSynonyms
         .filter((synonym) => containsRun(tokens, identifierTokens(synonym)))
         .map((synonym) => ({
           path,
           symbol,
           matchedForbidden: synonym,
-          domainTerm: entry.domainTerm,
-          canonicalCodeTerm: entry.codeTerm,
+          koreanName: entry.koreanName,
+          englishName: entry.englishName,
         })),
     ),
   );
   const canonical: ReadonlyArray<CanonicalExport> = symbols.flatMap(({ path, symbol, tokens }) =>
-    input.vocabularyTerms
-      .filter((entry) => containsRun(tokens, identifierTokens(entry.codeTerm)))
-      .map((entry) => ({ path, symbol, codeTerm: entry.codeTerm, domainTerm: entry.domainTerm })),
+    input.vocabularyEntries
+      .filter((entry) => containsRun(tokens, identifierTokens(entry.englishName)))
+      .map((entry) => ({
+        path,
+        symbol,
+        englishName: entry.englishName,
+        koreanName: entry.koreanName,
+      })),
   );
   const mapped = (path: string, symbol: string) =>
     forbidden.some((hit) => hit.path === path && hit.symbol === symbol) ||

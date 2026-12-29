@@ -1,27 +1,27 @@
 import { Schema } from "effect";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
-import { ProjectVocabularyEntry } from "../wiki/contracts.ts";
+import { VocabularyEntry } from "../wiki/contracts.ts";
 import { oneLine } from "./one-line.ts";
 
 /**
  * What the user changes in a project's vocabulary by hand.
  *
- * - `put` { term, codeTerm, meaning, forbiddenSynonyms, replaces?, asRead? }: adds a word, or
- *   writes over the one now called `replaces`.
- * - `remove` { term, asRead? }: takes a word off the vocabulary.
+ * - `put` { koreanName, englishName, meaning, forbiddenSynonyms, replaces?, asRead? }: adds an
+ *   entry, or writes over the one whose koreanName is now `replaces`.
+ * - `remove` { koreanName, asRead? }: takes an entry out of the vocabulary.
  *
- * `asRead` is the word as the user saw it when they began the change. The change is refused when
- * the word is another by now, so it never writes over what they did not see.
+ * `asRead` is the entry as the user saw it when they began the change. The change is refused when
+ * the entry is another by now, so it never writes over what they did not see.
  */
 export const ProjectVocabularyCommand = JsonTaggedUnion({
   put: {
-    term: oneLine(80),
-    codeTerm: Schema.NullOr(oneLine(80)),
+    koreanName: oneLine(80),
+    englishName: Schema.NullOr(oneLine(80)),
     meaning: oneLine(400),
     forbiddenSynonyms: Schema.Array(oneLine(80)).check(Schema.isMaxLength(10)),
     replaces: Schema.optionalKey(Schema.String),
-    asRead: Schema.optionalKey(ProjectVocabularyEntry),
+    asRead: Schema.optionalKey(VocabularyEntry),
   },
-  remove: { term: Schema.String, asRead: Schema.optionalKey(ProjectVocabularyEntry) },
+  remove: { koreanName: Schema.String, asRead: Schema.optionalKey(VocabularyEntry) },
 });
 export type ProjectVocabularyCommand = typeof ProjectVocabularyCommand.Type;

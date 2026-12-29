@@ -97,7 +97,7 @@ import { WorkCheckpoints } from "./checkpoints/work-checkpoints.ts";
 import { PermissionReviews } from "./permissions/reviews.ts";
 import { ProjectCommands } from "./projects/commands.ts";
 import { ProjectVocabulary } from "./projects/project-vocabulary.ts";
-import { ProjectVocabularyTerms } from "./projects/vocabulary-terms.ts";
+import { VocabularyEntriesWithoutEnglishName } from "./projects/vocabulary-entries.ts";
 import { Projects } from "./projects/projects.ts";
 import { ActiveProvider } from "./providers/active-provider.ts";
 import { ProviderRegistry } from "./providers/registry.ts";
@@ -275,7 +275,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     ApiUsage.layer,
     Projects.layer,
     ProjectCommands.layer,
-    ProjectVocabularyTerms.layer,
+    VocabularyEntriesWithoutEnglishName.layer,
     Wiki.layer,
     GoalQuestions.layer,
     Nodes.layer,

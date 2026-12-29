@@ -88,17 +88,17 @@ export const ForbiddenExport = Schema.Struct({
   path: Schema.String,
   symbol: Schema.String,
   matchedForbidden: Schema.String,
-  domainTerm: Schema.String,
-  canonicalCodeTerm: Schema.String,
+  koreanName: Schema.String,
+  englishName: Schema.String,
 });
 export type ForbiddenExport = typeof ForbiddenExport.Type;
 
-/** An export identifier that contains a vocabulary codeTerm. */
+/** An export identifier that contains a vocabulary entry's English name. */
 export const CanonicalExport = Schema.Struct({
   path: Schema.String,
   symbol: Schema.String,
-  codeTerm: Schema.String,
-  domainTerm: Schema.String,
+  englishName: Schema.String,
+  koreanName: Schema.String,
 });
 export type CanonicalExport = typeof CanonicalExport.Type;
 

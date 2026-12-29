@@ -263,10 +263,10 @@ const EditSubject = Schema.Struct({
   rule: Schema.optionalKey(Schema.Struct({ slug: Schema.String })),
   article: Schema.optionalKey(Schema.Struct({ slug: Schema.String })),
   adr: Schema.optionalKey(Schema.Struct({ adrId: Schema.String })),
-  term: Schema.optionalKey(Schema.Struct({ domainTerm: Schema.String })),
+  entry: Schema.optionalKey(Schema.Struct({ koreanName: Schema.String })),
   slug: text,
   adrId: text,
-  domainTerm: text,
+  koreanName: text,
 });
 const editSubject = (edit: typeof EditSubject.Type) =>
   [
@@ -284,10 +284,10 @@ const editSubject = (edit: typeof EditSubject.Type) =>
       edit.questionId ??
       (edit.page ?? edit.rule ?? edit.article)?.slug ??
       edit.adr?.adrId ??
-      edit.term?.domainTerm ??
+      edit.entry?.koreanName ??
       edit.slug ??
       edit.adrId ??
-      edit.domainTerm,
+      edit.koreanName,
   ]
     .filter(Predicate.isNotUndefined)
     .join(" ");
@@ -319,10 +319,13 @@ const taskSubjects = subjectsOf(Schema.Struct({ taskId: Schema.String }), ({ tas
 const removed = (entry: string) => `-${entry}`;
 const vocabularySubjects = subjectsOf(
   Schema.Struct({
-    terms: Schema.optionalKey(Schema.Array(Schema.Struct({ term: Schema.String }))),
+    entries: Schema.optionalKey(Schema.Array(Schema.Struct({ koreanName: Schema.String }))),
     remove: texts,
   }),
-  ({ terms = [], remove = [] }) => [...terms.map(({ term }) => term), ...remove.map(removed)],
+  ({ entries = [], remove = [] }) => [
+    ...entries.map(({ koreanName }) => koreanName),
+    ...remove.map(removed),
+  ],
 );
 
 /** What a call is about, by tool, for the tools whose title keeps their name beside it. */

@@ -3,7 +3,7 @@ import {
   AdrStatus,
   type DomainPage,
   type DomainRule,
-  type VocabularyTerm,
+  type WikiVocabularyEntry,
   type KnowledgeArticle,
   type Provenance,
   type WikiView,
@@ -98,8 +98,11 @@ const adrText = (adr: Adr, fromOverlay: boolean): string =>
     ),
   ].join("\n");
 
-const vocabularyLines = (entry: VocabularyTerm, fromOverlay: boolean): ReadonlyArray<string> => [
-  `## ${entry.domainTerm} — \`${entry.codeTerm}\``,
+const vocabularyLines = (
+  entry: WikiVocabularyEntry,
+  fromOverlay: boolean,
+): ReadonlyArray<string> => [
+  `## ${entry.koreanName} — \`${entry.englishName}\``,
   "",
   ...overlayMark(fromOverlay),
   entry.meaning,
@@ -146,7 +149,7 @@ export const renderWikiMarkdown = (view: WikiView): Readonly<Record<string, stri
   const vocabulary = [
     "# Vocabulary",
     "",
-    ...sorted(view.vocabularyTerms, (entry) => entry.value.domainTerm.toLowerCase()).flatMap(
+    ...sorted(view.vocabularyEntries, (entry) => entry.value.koreanName.toLowerCase()).flatMap(
       ({ value, fromOverlay }) => vocabularyLines(value, fromOverlay),
     ),
   ].join("\n");

@@ -810,11 +810,11 @@ const make = Effect.gen(function* () {
   const forbiddenExports = (input: CardVerification, view: Option.Option<WikiView>) =>
     Option.match(view, {
       onNone: () => Effect.succeed([]),
-      onSome: ({ vocabularyTerms }) =>
+      onSome: ({ vocabularyEntries }) =>
         forbiddenExportsAt(
           input.worktree.toolRoot,
           input.goalInstanceId,
-          vocabularyTerms.map(({ value }) => value),
+          vocabularyEntries.map(({ value }) => value),
         ).pipe(
           Effect.provideContext(checkContext),
           Effect.catch((error) =>

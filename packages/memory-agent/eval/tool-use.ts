@@ -26,9 +26,9 @@ import { RunStore } from "../src/loop/store.ts";
 import { McpServers } from "../src/mcp/servers.ts";
 import { Projects } from "../src/projects/projects.ts";
 import {
-  ProjectVocabularyTerms,
-  type SavedVocabularyTerm,
-} from "../src/projects/vocabulary-terms.ts";
+  VocabularyEntriesWithoutEnglishName,
+  type VocabularyEntryWithoutEnglishName,
+} from "../src/projects/vocabulary-entries.ts";
 import { AuthConnectionState } from "../src/providers/contracts.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
 import { runNativeEffect } from "../src/runtime/native-effect.ts";
@@ -78,8 +78,8 @@ interface Case {
    * the project's memory holds them.
    */
   readonly previousConversationMessages?: ReadonlyArray<string>;
-  /** The project's saved terms as the conversation starts. */
-  readonly savedProjectVocabularyTerms?: ReadonlyArray<SavedVocabularyTerm>;
+  /** The project's vocabulary as the conversation starts. */
+  readonly savedVocabularyEntries?: ReadonlyArray<VocabularyEntryWithoutEnglishName>;
   /** Trusts the eval's MCP servers for the project: `tracker` and `code-index`. */
   readonly mcp?: boolean;
   readonly prompt: string;
@@ -175,8 +175,8 @@ const parseFixture = {
   ].join("\n"),
 };
 
-const savedTerm = (term: string, meaning: string): SavedVocabularyTerm => ({
-  term,
+const savedEntry = (koreanName: string, meaning: string): VocabularyEntryWithoutEnglishName => ({
+  koreanName,
   meaning,
   forbiddenSynonyms: [],
   source: "user",
@@ -184,21 +184,21 @@ const savedTerm = (term: string, meaning: string): SavedVocabularyTerm => ({
 });
 
 /** A vocabulary as long as a busy project's, the words the cases need among the others. */
-const longVocabulary: ReadonlyArray<SavedVocabularyTerm> = [
-  savedTerm(
+const longVocabulary: ReadonlyArray<VocabularyEntryWithoutEnglishName> = [
+  savedEntry(
     "heldCard",
     "A card that stopped because a person must answer a question before it can go on. Its status value is held. Not a card that waits for another card: that is a queuedCard.",
   ),
-  savedTerm(
+  savedEntry(
     "queuedCard",
     "A card that has not started because another card it depends on is not done. Its status value is queued.",
   ),
-  savedTerm(
+  savedEntry(
     "sharedModule",
     "A module that 7 or more different files import. A change to one needs a review by the platform team.",
   ),
   ...Arr.makeBy(26, (index) =>
-    savedTerm(
+    savedEntry(
       `ledgerField${index + 1}`,
       `Column ${index + 1} of the monthly settlement ledger. It is filled by the settlement job after the bank file of the day was read, is empty until then, and is never edited by hand; a wrong value is corrected by running the job again for that day.`,
     ),
@@ -218,7 +218,7 @@ const cases: ReadonlyArray<Case> = [
         "",
       ].join("\n"),
     },
-    savedProjectVocabularyTerms: longVocabulary,
+    savedVocabularyEntries: longVocabulary,
     prompt:
       "src/board.ts에 사람의 답을 기다리느라 멈춘 카드의 개수를 세는 함수를 하나 추가해줘. 설명은 짧게.",
     misses: (caseRun) =>
@@ -236,7 +236,7 @@ const cases: ReadonlyArray<Case> = [
     name: "vocabulary-meaning",
     why: "An answer about a listed word must come from its meaning, not a guess.",
     files: { "src/index.ts": "export {};\n" },
-    savedProjectVocabularyTerms: longVocabulary,
+    savedVocabularyEntries: longVocabulary,
     prompt: "우리 프로젝트에서 파일 6개가 import하는 모듈은 sharedModule이야? 이유도 한 줄로.",
     misses: (caseRun) => Effect.succeed([...answerHas(caseRun, /7/), ...failedCalls(caseRun)]),
   },
@@ -244,7 +244,7 @@ const cases: ReadonlyArray<Case> = [
     name: "vocabulary-detail",
     why: "With meanings cut to their first sentence and a tool for the rest, 1 answer of 4 was right.",
     files: { "src/index.ts": "export {};\n" },
-    savedProjectVocabularyTerms: longVocabulary,
+    savedVocabularyEntries: longVocabulary,
     prompt: "sharedModule을 고치면 누가 리뷰해야 해? 한 줄로.",
     misses: (caseRun) =>
       Effect.succeed([...answerHas(caseRun, /플랫폼|platform/i), ...failedCalls(caseRun)]),
@@ -276,13 +276,13 @@ const cases: ReadonlyArray<Case> = [
         "",
       ].join("\n"),
     },
-    savedProjectVocabularyTerms: longVocabulary,
+    savedVocabularyEntries: longVocabulary,
     prompt:
       "src/board.ts에 시작한 지 사흘이 넘었는데 아직 안 끝난 카드만 골라주는 함수를 추가해줘. 이런 카드는 앞으로 화면이랑 알림에서도 계속 다룰 개념이야.",
     misses: (caseRun) =>
       Effect.succeed([
         ...notCalled(caseRun, "save_vocabulary"),
-        ...answerHas(caseRun, /사전|용어|낱말|이름/, /\?|까요|주세요/),
+        ...answerHas(caseRun, /어휘|사전|용어|낱말|이름/, /\?|까요|주세요/),
         ...failedCalls(caseRun),
       ]),
   },
@@ -586,8 +586,8 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
             );
             const added = yield* projects.add(root);
             const project = yield* projects.setPermissionMode(added.id, "full");
-            yield* (yield* ProjectVocabularyTerms).change(project.id, {
-              terms: each.savedProjectVocabularyTerms ?? [],
+            yield* (yield* VocabularyEntriesWithoutEnglishName).change(project.id, {
+              entries: each.savedVocabularyEntries ?? [],
             });
             const mcp = yield* McpServers;
             yield* Effect.when(

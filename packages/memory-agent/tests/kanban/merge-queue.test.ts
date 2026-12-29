@@ -105,7 +105,11 @@ const ownWiki = Effect.map(Layer.build(Wiki.layer), (context) => Context.get(con
 const openOverlay = (projectId: string, goalInstanceId: string) =>
   Effect.scoped(
     Effect.flatMap(ownWiki, (wiki) =>
-      wiki.putDomainPage(projectId, goalInstanceId, { slug: "order", title: "주문", summary: "" }),
+      wiki.overlay.putDomainPage(projectId, goalInstanceId, {
+        slug: "order",
+        title: "주문",
+        summary: "",
+      }),
     ),
   );
 
@@ -1230,7 +1234,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               Effect.flatMap(ownWiki, (wiki) =>
                 Effect.andThen(
                   wiki.reopenOverlay(goal),
-                  wiki.deleteDomainPage(board.projectId, goal, "order"),
+                  wiki.overlay.deleteDomainPage(board.projectId, goal, "order"),
                 ),
               ),
             );

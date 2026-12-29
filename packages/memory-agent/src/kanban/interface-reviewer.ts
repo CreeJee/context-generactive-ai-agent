@@ -55,7 +55,7 @@ const decodeAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewAnsw
 const reviewTimeoutMs = 5 * 60 * 1000;
 
 const interfaceReviewInstructions = `You review the public interface of a change against a project's domain wiki. You see only declaration signatures, never implementation code.
-Check that the exported names and signatures fit the vocabulary's terms, the domain rules and the accepted architecture decisions. Judge only what the signatures show.
+Check that the exported names and signatures fit the vocabulary, the domain rules and the accepted architecture decisions. Judge only what the signatures show.
 Answer with JSON alone: {"passed": boolean, "summary": string, "issues": [{"path": string, "symbol": string, "reason": string}]}.`;
 
 const signatureOf = (files: ReadonlyArray<FileDeclaration>) =>
@@ -79,8 +79,8 @@ const interfaceReviewPrompt = (
   view: WikiView,
   unmapped: ReadonlyArray<{ readonly path: string; readonly symbol: string }>,
 ) => {
-  const mapping = view.vocabularyTerms.map(
-    ({ value: entry }) => `- ${entry.codeTerm} -> ${entry.domainTerm}: ${entry.meaning}`,
+  const mapping = view.vocabularyEntries.map(
+    ({ value: entry }) => `- ${entry.englishName} -> ${entry.koreanName}: ${entry.meaning}`,
   );
   const pages = view.domainPages.map(({ value: page }) =>
     [
@@ -97,8 +97,8 @@ const interfaceReviewPrompt = (
     );
   return [
     `# Declarations\n${signatureOf(files)}`,
-    `# Vocabulary (codeTerm -> domainTerm: meaning)\n${mapping.join("\n") || "(none)"}`,
-    `# Added exports with no vocabulary term\n${unmapped.map(({ path, symbol }) => `- ${path}: ${symbol}`).join("\n") || "(none)"}`,
+    `# Vocabulary (English name -> Korean name: meaning)\n${mapping.join("\n") || "(none)"}`,
+    `# Added exports with no vocabulary entry\n${unmapped.map(({ path, symbol }) => `- ${path}: ${symbol}`).join("\n") || "(none)"}`,
     `# Domain pages and rules\n${pages.join("\n\n") || "(none)"}`,
     `# Accepted ADRs\n${adrs.join("\n\n") || "(none)"}`,
   ].join("\n\n");
@@ -116,12 +116,12 @@ export const reviewDeclarations = Effect.fn("InterfaceReviewer.reviewDeclaration
   const exporting = input.files.filter((file) => file.exports.length > 0);
   const check = checkVocabularyExports({
     files: exporting.map(({ path, addedExports }) => ({ path, exports: addedExports })),
-    vocabularyTerms: input.view.vocabularyTerms.map(({ value }) => value),
+    vocabularyEntries: input.view.vocabularyEntries.map(({ value }) => value),
   });
   const wikiEmpty =
     input.view.domainPages.length === 0 &&
     !input.view.adrs.some(({ value }) => isAccepted(value.status)) &&
-    input.view.vocabularyTerms.length === 0;
+    input.view.vocabularyEntries.length === 0;
   if (check.forbidden.length > 0) {
     const offending = exporting.filter((file) =>
       check.forbidden.some((hit) => hit.path === file.path),
@@ -133,7 +133,7 @@ export const reviewDeclarations = Effect.fn("InterfaceReviewer.reviewDeclaration
       rejectionReason: check.forbidden
         .map(
           (hit) =>
-            `${hit.symbol} (${hit.path}) uses "${hit.matchedForbidden}"; the vocabulary term for ${hit.domainTerm} is ${hit.canonicalCodeTerm}.`,
+            `${hit.symbol} (${hit.path}) uses "${hit.matchedForbidden}"; the vocabulary's English name for ${hit.koreanName} is ${hit.englishName}.`,
         )
         .join("\n"),
     });

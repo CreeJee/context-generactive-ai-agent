@@ -54,7 +54,7 @@ export const builtinToolEffects = {
   record_card_verdict: "effectful",
   // Changes the project's command list, which later runs read.
   save_project_commands: "effectful",
-  // Changes the project's term list, which later runs and cards read.
+  // Changes the project's vocabulary, which later runs and cards read.
   save_vocabulary: "effectful",
   yield_card: "effectful",
   read_goal_questions: "read",

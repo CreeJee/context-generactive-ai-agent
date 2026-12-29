@@ -57,9 +57,9 @@ const withWiki = <A, E, R>(effect: Effect.Effect<A, E, R | Wiki>) =>
   Effect.flatMap(Layer.build(Wiki.layer), (context) => Effect.provideContext(effect, context));
 
 const page = { slug: "refund", title: "환불", summary: "환불 요약" };
-const term = {
-  domainTerm: "환불",
-  codeTerm: "Refund",
+const vocabularyEntry = {
+  koreanName: "환불",
+  englishName: "Refund",
   meaning: "환불 뜻",
   forbiddenSynonyms: [],
   provenance: { source: "user" as const, quote: "said so" },
@@ -69,7 +69,9 @@ testAgent()("Workflows spec lock", (it) => {
   it.effect("approves a draft spec on run and reopens it when going back to goal", () =>
     Effect.gen(function* () {
       const { id, project, goalId } = yield* planned;
-      yield* withWiki(Effect.flatMap(Wiki, (wiki) => wiki.putDomainPage(project, goalId, page)));
+      yield* withWiki(
+        Effect.flatMap(Wiki, (wiki) => wiki.overlay.putDomainPage(project, goalId, page)),
+      );
       const workflows = yield* Workflows;
       expect((yield* workflows.move(id, "run")).phase).toBe("running");
       expect(yield* overlayStatus(goalId)).toBe("approved");
@@ -82,7 +84,9 @@ testAgent()("Workflows spec lock", (it) => {
     Effect.gen(function* () {
       const { id, project, goalId } = yield* planned;
       yield* withWiki(
-        Effect.flatMap(Wiki, (wiki) => wiki.putVocabularyTerm(project, goalId, term)),
+        Effect.flatMap(Wiki, (wiki) =>
+          wiki.overlay.putVocabularyEntry(project, goalId, vocabularyEntry),
+        ),
       );
       const workflows = yield* Workflows;
       const refused = yield* Effect.flip(workflows.move(id, "run"));
@@ -97,7 +101,7 @@ testAgent()("Workflows spec lock", (it) => {
       const { id, project, goalId } = yield* planned;
       yield* withWiki(
         Effect.flatMap(Wiki, (wiki) =>
-          wiki.putDomainRule(project, goalId, {
+          wiki.overlay.putDomainRule(project, goalId, {
             slug: "refund",
             ruleId: "r1",
             body: "환불은 src/refund.ts 가 처리한다",

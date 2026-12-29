@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { checkVocabularyExports } from "./vocabulary-exports.ts";
 
-const vocabularyTerms = [
+const vocabularyEntries = [
   {
-    domainTerm: "어휘",
-    codeTerm: "Vocabulary",
+    koreanName: "어휘",
+    englishName: "Vocabulary",
     meaning: "bilingual terms",
     forbiddenSynonyms: ["term list", "Dictionary"],
     provenance: { source: "user" as const, quote: "q" },
@@ -14,7 +14,7 @@ const vocabularyTerms = [
 describe("checkVocabularyExports", () => {
   it("sorts exports into forbidden, canonical and unmapped", () => {
     const result = checkVocabularyExports({
-      vocabularyTerms,
+      vocabularyEntries,
       files: [
         {
           path: "src/a.ts",
@@ -23,7 +23,7 @@ describe("checkVocabularyExports", () => {
       ],
     });
     expect(
-      result.forbidden.map((hit) => [hit.symbol, hit.matchedForbidden, hit.canonicalCodeTerm]),
+      result.forbidden.map((hit) => [hit.symbol, hit.matchedForbidden, hit.englishName]),
     ).toEqual([
       ["loadTermList", "term list", "Vocabulary"],
       ["user_dictionary_store", "Dictionary", "Vocabulary"],

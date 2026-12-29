@@ -16,8 +16,8 @@ import {
   ChallengedProvenanceNode,
   DomainPageHeader,
   DomainRule,
-  VocabularyTerm,
-  VocabularyTermTaken,
+  WikiVocabularyEntry,
+  EnglishNameTaken,
   KnowledgeArticle,
   DomainLayerImpure,
   DomainPage,
@@ -30,7 +30,7 @@ import {
   OverlayChanges,
   OverlayStatus,
   OverlaySummary,
-  ProjectVocabularyEntry,
+  VocabularyEntry,
   WikiConflict,
   WikiEntryKind,
   WikiIndex,
@@ -68,8 +68,8 @@ type StoredEntryKind = typeof WikiEntryKind.Encoded;
 
 const ruleKey = (rule: { readonly slug: string; readonly ruleId: string }) =>
   `${rule.slug}/${rule.ruleId}`;
-const vocabularyTermKey = (entry: { readonly domainTerm: string }) =>
-  entry.domainTerm.toLowerCase();
+const vocabularyEntryKey = (entry: { readonly koreanName: string }) =>
+  entry.koreanName.toLowerCase();
 
 /** A row of the view: the entry's JSON value, and 1 when the Goal's Overlay changed it. */
 const ViewedRow = <S extends Schema.Top & { readonly DecodingServices: never }>(value: S) =>
@@ -300,7 +300,7 @@ const make = Effect.gen(function* () {
         domainPages: readDomainPages(entries),
         knowledgeArticles: readEntriesOfKind(entries, "knowledge_article", KnowledgeArticle),
         adrs: readEntriesOfKind(entries, "adr", Adr),
-        vocabularyTerms: readEntriesOfKind(entries, "vocabulary_term", VocabularyTerm),
+        vocabularyEntries: readEntriesOfKind(entries, "vocabulary_entry", WikiVocabularyEntry),
       },
       { concurrency: 1 },
     );
@@ -389,10 +389,10 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The vocabulary terms whose domainTerm or codeTerm contains `query`, case aside (SQLite folds
-   * ASCII letters only), by key; an empty query keeps them all.
+   * The vocabulary entries whose koreanName or englishName contains `query`, case aside (SQLite
+   * folds ASCII letters only), by key; an empty query keeps them all.
    */
-  const readVocabularyTerms = Effect.fn("Wiki.readVocabularyTerms")(function* (
+  const readVocabularyEntries = Effect.fn("Wiki.readVocabularyEntries")(function* (
     projectId: string,
     overlay: Option.Option<Overlay>,
     query: string,
@@ -401,19 +401,19 @@ const make = Effect.gen(function* () {
       sql`
         SELECT entry AS value, from_overlay AS "fromOverlay"
         FROM (${effectiveEntries(projectId, overlay)})
-        WHERE kind = 'vocabulary_term'
-          AND (instr(lower(json_extract(entry, '$.domainTerm')), lower(${query})) > 0
-            OR instr(lower(json_extract(entry, '$.codeTerm')), lower(${query})) > 0)
+        WHERE kind = 'vocabulary_entry'
+          AND (instr(lower(json_extract(entry, '$.koreanName')), lower(${query})) > 0
+            OR instr(lower(json_extract(entry, '$.englishName')), lower(${query})) > 0)
         ORDER BY entry_key`,
-      Schema.decodeUnknownEffect(ViewedRow(VocabularyTerm)),
+      Schema.decodeUnknownEffect(ViewedRow(WikiVocabularyEntry)),
     );
   });
 
   /**
-   * The project's saved terms, in the order they were saved, and then its wiki terms by key. A
-   * word both keep, as the domainTerm or the codeTerm, is one entry with the saved meaning, which
-   * the user can correct at any time, and the forbidden synonyms of both. Letter case makes no
-   * other word (SQLite folds ASCII letters only).
+   * The project's entries without an English name, in the order they were saved, and then its wiki
+   * entries by key. A word both keep, by its koreanName or its englishName, is one entry with the
+   * saved meaning, which the user can correct at any time, and the forbidden synonyms of both.
+   * Letter case makes no other word (SQLite folds ASCII letters only).
    */
   const readProjectVocabulary = Effect.fn("Wiki.readProjectVocabulary")(function* (
     projectId: string,
@@ -421,41 +421,41 @@ const make = Effect.gen(function* () {
   ) {
     return yield* Effect.flatMap(
       sql`
-        WITH vocabulary AS (
-          SELECT entry_key, json_extract(entry, '$.domainTerm') AS domain_term,
-            json_extract(entry, '$.codeTerm') AS code_term,
+        WITH named AS (
+          SELECT entry_key, json_extract(entry, '$.koreanName') AS korean_name,
+            json_extract(entry, '$.englishName') AS english_name,
             json_extract(entry, '$.meaning') AS meaning,
             json_extract(entry, '$.forbiddenSynonyms') AS forbidden_synonyms
-          FROM (${effectiveEntries(projectId, overlay)}) WHERE kind = 'vocabulary_term'),
-        saved AS (
-          SELECT rowid AS saved_order, term, meaning, forbidden_synonyms
-          FROM vocabulary_terms WHERE project_id = ${projectId})
-        SELECT term, codeTerm AS "codeTerm", meaning, forbiddenSynonyms AS "forbiddenSynonyms"
+          FROM (${effectiveEntries(projectId, overlay)}) WHERE kind = 'vocabulary_entry'),
+        unnamed AS (
+          SELECT rowid AS saved_order, korean_name, meaning, forbidden_synonyms
+          FROM vocabulary_entries_without_english_name WHERE project_id = ${projectId})
+        SELECT korean_name AS "koreanName", english_name AS "englishName", meaning,
+          forbidden_synonyms AS "forbiddenSynonyms"
         FROM (
-          SELECT 0 AS from_wiki, saved_order, '' AS entry_key, term, NULL AS codeTerm, meaning,
-            forbidden_synonyms AS forbiddenSynonyms
-          FROM saved
+          SELECT 0 AS from_wiki, saved_order, '' AS entry_key, korean_name, NULL AS english_name,
+            meaning, forbidden_synonyms
+          FROM unnamed
           WHERE NOT EXISTS (
-            SELECT 1 FROM vocabulary
-            WHERE saved.term = vocabulary.domain_term OR saved.term = vocabulary.code_term)
+            SELECT 1 FROM named WHERE unnamed.korean_name IN (named.korean_name, named.english_name))
           UNION ALL
-          SELECT 1, 0, entry_key, domain_term, code_term, coalesce(same.meaning, vocabulary.meaning),
+          SELECT 1, 0, entry_key, named.korean_name, english_name,
+            coalesce(same.meaning, named.meaning),
             (SELECT json_group_array(value) FROM (
-              SELECT value FROM json_each(vocabulary.forbidden_synonyms)
+              SELECT value FROM json_each(named.forbidden_synonyms)
               UNION
               SELECT value FROM json_each(coalesce(same.forbidden_synonyms, '[]'))))
-          FROM vocabulary LEFT JOIN saved same ON same.saved_order = (
-            SELECT saved_order FROM saved
-            WHERE saved.term = vocabulary.domain_term OR saved.term = vocabulary.code_term
-            ORDER BY saved.term = vocabulary.domain_term DESC LIMIT 1))
+          FROM named LEFT JOIN unnamed same ON same.saved_order = (
+            SELECT saved_order FROM unnamed
+            WHERE unnamed.korean_name = named.korean_name
+              OR unnamed.korean_name = named.english_name
+            ORDER BY unnamed.korean_name = named.korean_name DESC LIMIT 1))
         ORDER BY from_wiki, saved_order, entry_key`,
       Schema.decodeUnknownEffect(
         Schema.Array(
           Schema.Struct({
-            ...ProjectVocabularyEntry.fields,
-            forbiddenSynonyms: Schema.fromJsonString(
-              ProjectVocabularyEntry.fields.forbiddenSynonyms,
-            ),
+            ...VocabularyEntry.fields,
+            forbiddenSynonyms: Schema.fromJsonString(VocabularyEntry.fields.forbiddenSynonyms),
           }),
         ),
       ),
@@ -511,14 +511,15 @@ const make = Effect.gen(function* () {
             sql`'adrId', entry_key, 'title', json_extract(entry, '$.title'),
               'status', json_extract(entry, '$.status.type')`,
           )},
-          'vocabularyTermCount', (SELECT count(*) FROM (${entries}) WHERE kind = 'vocabulary_term')
+          'vocabularyEntryCount', (
+            SELECT count(*) FROM (${entries}) WHERE kind = 'vocabulary_entry')
         ) AS value`,
       WikiIndex,
     );
   });
 
   /**
-   * The memory nodes the view's rules, knowledge articles and vocabulary terms cite as provenance
+   * The memory nodes the view's rules, knowledge articles and vocabulary entries cite as provenance
    * that a later memory corrects or retracts, the most recently challenged first.
    */
   const listChallengedProvenance = Effect.fn("Wiki.listChallengedProvenance")(function* (
@@ -530,7 +531,7 @@ const make = Effect.gen(function* () {
         WITH cited AS (
           SELECT DISTINCT json_extract(entry, '$.provenance.nodeId') AS node_id
           FROM (${effectiveEntries(projectId, overlay)})
-          WHERE kind IN ('domain_rule', 'knowledge_article', 'vocabulary_term')
+          WHERE kind IN ('domain_rule', 'knowledge_article', 'vocabulary_entry')
             AND coalesce(json_extract(entry, '$.provenance.nodeId'), '') <> ''),
         challenge AS (
           SELECT interpretation.id, interpretation.target_id, interpretation.node_id,
@@ -570,8 +571,8 @@ const make = Effect.gen(function* () {
           'ruleKeys', ${keysOf("domain_rule", "entry_key")},
           'knowledgeSlugs', ${keysOf("knowledge_article", "entry_key")},
           'adrIds', ${keysOf("adr", "entry_key")},
-          'domainTerms', ${keysOf("vocabulary_term", "entry_key")},
-          'codeTerms', ${keysOf("vocabulary_term", "lower(json_extract(entry, '$.codeTerm'))")}
+          'koreanNames', ${keysOf("vocabulary_entry", "entry_key")},
+          'englishNames', ${keysOf("vocabulary_entry", "lower(json_extract(entry, '$.englishName'))")}
         ) AS value`,
       BaseKeys,
     );
@@ -626,7 +627,7 @@ const make = Effect.gen(function* () {
             'modified', ${entriesOf("adr", "modified")},
             'removed', ${entriesOf("adr", "removed")},
             'superseded', ${entriesOf("adr", "superseded")}),
-          'vocabularyTerms', ${changesOf("vocabulary_term")}
+          'vocabularyEntries', ${changesOf("vocabulary_entry")}
         ) AS value`,
       OverlayChanges,
     );
@@ -665,7 +666,7 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.asVoid);
 
   /** Puts a domain page's title and summary in the Goal's Overlay; its rules are put one by one. */
-  const putDomainPage = Effect.fn("Wiki.putDomainPage")(function* (
+  const putDomainPage = Effect.fn("Wiki.overlay.putDomainPage")(function* (
     projectId: string,
     goalInstanceId: string,
     page: DomainPageHeader,
@@ -681,7 +682,7 @@ const make = Effect.gen(function* () {
     );
   }, sql.withTransaction);
 
-  const putDomainRule = Effect.fn("Wiki.putDomainRule")(function* (
+  const putDomainRule = Effect.fn("Wiki.overlay.putDomainRule")(function* (
     projectId: string,
     goalInstanceId: string,
     rule: DomainRule,
@@ -696,7 +697,7 @@ const make = Effect.gen(function* () {
     );
   }, sql.withTransaction);
 
-  const putKnowledgeArticle = Effect.fn("Wiki.putKnowledgeArticle")(function* (
+  const putKnowledgeArticle = Effect.fn("Wiki.overlay.putKnowledgeArticle")(function* (
     projectId: string,
     goalInstanceId: string,
     article: KnowledgeArticle,
@@ -711,7 +712,7 @@ const make = Effect.gen(function* () {
     );
   }, sql.withTransaction);
 
-  const putAdr = Effect.fn("Wiki.putAdr")(function* (
+  const putAdr = Effect.fn("Wiki.overlay.putAdr")(function* (
     projectId: string,
     goalInstanceId: string,
     adr: Adr,
@@ -721,19 +722,19 @@ const make = Effect.gen(function* () {
   }, sql.withTransaction);
 
   /**
-   * Puts a vocabulary term in the Goal's Overlay, replacing the one with the same domainTerm (case
-   * aside). A codeTerm another term holds, case aside, is refused, be it in the Goal's effective
-   * view or in the active Overlay of another Goal, whose term Base gets when that Goal merges. A
+   * Puts a vocabulary entry in the Goal's Overlay, replacing the one with the same koreanName (case
+   * aside). An englishName another entry has, case aside, is refused, be it in the Goal's effective
+   * view or in the active Overlay of another Goal, whose entry Base gets when that Goal merges. A
    * wiki proposal holds no name: the user has not approved it.
    */
-  const putVocabularyTerm = Effect.fn("Wiki.putVocabularyTerm")(function* (
+  const putVocabularyEntry = Effect.fn("Wiki.overlay.putVocabularyEntry")(function* (
     projectId: string,
     goalInstanceId: string,
-    entry: VocabularyTerm,
+    entry: WikiVocabularyEntry,
   ) {
     const overlay = yield* writableOverlay(projectId, goalInstanceId);
-    const key = vocabularyTermKey(entry);
-    const holdersOfCodeTerm = yield* sql`
+    const key = vocabularyEntryKey(entry);
+    const holdersOfEnglishName = yield* sql`
       SELECT entry_key FROM (
         SELECT kind, entry_key, entry FROM (${effectiveEntries(projectId, Option.some(overlay))})
         UNION ALL
@@ -743,18 +744,18 @@ const make = Effect.gen(function* () {
             AND changed.goal_instance_id = other.goal_instance_id
         WHERE other.project_id = ${projectId} AND other.goal_instance_id <> ${goalInstanceId}
           AND other.origin = 'goal' AND other.status IN ('draft', 'approved'))
-      WHERE kind = 'vocabulary_term' AND entry_key <> ${key}
-        AND lower(json_extract(entry, '$.codeTerm')) = lower(${entry.codeTerm})
+      WHERE kind = 'vocabulary_entry' AND entry_key <> ${key}
+        AND lower(json_extract(entry, '$.englishName')) = lower(${entry.englishName})
       LIMIT 1`;
-    if (holdersOfCodeTerm.length > 0) {
-      return yield* VocabularyTermTaken.make({ field: "codeTerm", term: entry.codeTerm });
+    if (holdersOfEnglishName.length > 0) {
+      return yield* EnglishNameTaken.make({ englishName: entry.englishName });
     }
     yield* putEntry(
       projectId,
       goalInstanceId,
-      "vocabulary_term",
+      "vocabulary_entry",
       key,
-      yield* encodeJson(VocabularyTerm)(entry),
+      yield* encodeJson(WikiVocabularyEntry)(entry),
     );
   }, sql.withTransaction);
 
@@ -770,7 +771,7 @@ const make = Effect.gen(function* () {
       putEntry(projectId, goalInstanceId, kind, key, null),
     ).pipe(sql.withTransaction);
 
-  const deleteDomainPage = Effect.fn("Wiki.deleteDomainPage")(
+  const deleteDomainPage = Effect.fn("Wiki.overlay.deleteDomainPage")(
     (projectId: string, goalInstanceId: string, slug: string) =>
       Effect.gen(function* () {
         const overlay = yield* writableOverlay(projectId, goalInstanceId);
@@ -787,21 +788,26 @@ const make = Effect.gen(function* () {
             SET entry = excluded.entry, saved_at = excluded.saved_at`;
       }).pipe(sql.withTransaction),
   );
-  const deleteDomainRule = Effect.fn("Wiki.deleteDomainRule")(
+  const deleteDomainRule = Effect.fn("Wiki.overlay.deleteDomainRule")(
     (projectId: string, goalInstanceId: string, slug: string, ruleId: string) =>
       deleteEntry(projectId, goalInstanceId, "domain_rule", ruleKey({ slug, ruleId })),
   );
-  const deleteKnowledgeArticle = Effect.fn("Wiki.deleteKnowledgeArticle")(
+  const deleteKnowledgeArticle = Effect.fn("Wiki.overlay.deleteKnowledgeArticle")(
     (projectId: string, goalInstanceId: string, slug: string) =>
       deleteEntry(projectId, goalInstanceId, "knowledge_article", slug),
   );
-  const deleteAdr = Effect.fn("Wiki.deleteAdr")(
+  const deleteAdr = Effect.fn("Wiki.overlay.deleteAdr")(
     (projectId: string, goalInstanceId: string, adrId: string) =>
       deleteEntry(projectId, goalInstanceId, "adr", adrId),
   );
-  const deleteVocabularyTerm = Effect.fn("Wiki.deleteVocabularyTerm")(
-    (projectId: string, goalInstanceId: string, domainTerm: string) =>
-      deleteEntry(projectId, goalInstanceId, "vocabulary_term", vocabularyTermKey({ domainTerm })),
+  const deleteVocabularyEntry = Effect.fn("Wiki.overlay.deleteVocabularyEntry")(
+    (projectId: string, goalInstanceId: string, koreanName: string) =>
+      deleteEntry(
+        projectId,
+        goalInstanceId,
+        "vocabulary_entry",
+        vocabularyEntryKey({ koreanName }),
+      ),
   );
 
   /** The Overlay's page heads, rules and articles it sets, the entries a layer boundary binds. */
@@ -829,7 +835,7 @@ const make = Effect.gen(function* () {
           AND base.entry_key = overlay_entry.entry_key
       WHERE overlay_entry.project_id = ${projectId}
         AND overlay_entry.goal_instance_id = ${goalInstanceId}
-        AND overlay_entry.kind <> 'vocabulary_term'
+        AND overlay_entry.kind <> 'vocabulary_entry'
         AND coalesce(overlay_entry.entry, base.entry) IS NOT NULL`,
   });
 
@@ -936,8 +942,8 @@ const make = Effect.gen(function* () {
    * In one transaction, applies the Goal's active Overlay to Base, raises the project's
    * base_revision by one and marks the Overlay promoted. Gives the new base_revision. Fails with
    * `OverlayNotFound` for a Goal that never wrote to the wiki and `OverlayNotActive` for a closed
-   * Overlay. A term whose codeTerm Base gave another term since it was written stays out of Base,
-   * and the rest is applied.
+   * Overlay. A vocabulary entry whose englishName Base gave another entry since it was written stays
+   * out of Base, and the rest is applied.
    */
   const promoteOverlay = Effect.fn("Wiki.promoteOverlay")(function* (goalInstanceId: string) {
     const { projectId } = yield* requireActiveOverlay(goalInstanceId);
@@ -947,15 +953,15 @@ const make = Effect.gen(function* () {
         WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`;
     const appliedEntries = sql`
         SELECT kind, entry_key, entry FROM (${ownEntries}) own
-        WHERE kind <> 'vocabulary_term' OR NOT EXISTS (
+        WHERE kind <> 'vocabulary_entry' OR NOT EXISTS (
           SELECT 1 FROM wiki_base_entries held
-          WHERE held.project_id = ${projectId} AND held.kind = 'vocabulary_term'
-            AND lower(json_extract(held.entry, '$.codeTerm')) =
-              lower(json_extract(own.entry, '$.codeTerm'))
+          WHERE held.project_id = ${projectId} AND held.kind = 'vocabulary_entry'
+            AND lower(json_extract(held.entry, '$.englishName')) =
+              lower(json_extract(own.entry, '$.englishName'))
             AND held.entry_key NOT IN (
-              SELECT entry_key FROM (${ownEntries}) WHERE kind = 'vocabulary_term'))`;
-    // Every key the Overlay changes leaves Base first, so moving a codeTerm between domainTerms
-    // in one Overlay never trips the code term's unique index.
+              SELECT entry_key FROM (${ownEntries}) WHERE kind = 'vocabulary_entry'))`;
+    // Every key the Overlay changes leaves Base first, so moving an englishName between entries
+    // in one Overlay never trips its unique index.
     yield* sql`
         DELETE FROM wiki_base_entries
         WHERE project_id = ${projectId}
@@ -988,8 +994,8 @@ const make = Effect.gen(function* () {
    * (`goal_instance_id`): a key it changes that another active Overlay also changes, or that Base
    * changed after it opened, at the latest such revision. Every Base change comes from a promoted
    * Overlay, whose entries stay with its promoted_revision, so the promoted Overlays' keys are the
-   * Base change history, deletions too. A vocabulary term also holds its codeTerm, so it gives a
-   * second key for it, `codeTerm:` and the lowercased codeTerm.
+   * Base change history, deletions too. A vocabulary entry also holds its englishName, so it gives a
+   * second key for it, `englishName:` and the lowercased englishName.
    */
   const overlayConflictsOf = (projectId: string) => sql`
     WITH overlay_key AS (
@@ -1007,8 +1013,8 @@ const make = Effect.gen(function* () {
       FROM overlay_key
       UNION ALL
       SELECT goal_instance_id, status, base_revision_at_open, promoted_revision, kind,
-        'codeTerm:' || lower(json_extract(entry, '$.codeTerm'))
-      FROM overlay_key WHERE kind = 'vocabulary_term' AND entry IS NOT NULL),
+        'englishName:' || lower(json_extract(entry, '$.englishName'))
+      FROM overlay_key WHERE kind = 'vocabulary_entry' AND entry IS NOT NULL),
     own AS (
       SELECT DISTINCT goal_instance_id, base_revision_at_open, kind, key FROM changed
       WHERE status IN ('draft', 'approved'))
@@ -1130,16 +1136,22 @@ const make = Effect.gen(function* () {
     listOverlays,
     listPendingWikiProposals,
     findPendingWikiProposal,
-    putDomainPage,
-    putDomainRule,
-    putKnowledgeArticle,
-    putAdr,
-    putVocabularyTerm,
-    deleteDomainPage,
-    deleteDomainRule,
-    deleteKnowledgeArticle,
-    deleteAdr,
-    deleteVocabularyTerm,
+    /**
+     * Writes to a draft Overlay, a Goal's, a wiki proposal's or a user edit's, by its id. Base
+     * changes when the Overlay is promoted (`promoteOverlay`).
+     */
+    overlay: {
+      putDomainPage,
+      putDomainRule,
+      putKnowledgeArticle,
+      putAdr,
+      putVocabularyEntry,
+      deleteDomainPage,
+      deleteDomainRule,
+      deleteKnowledgeArticle,
+      deleteAdr,
+      deleteVocabularyEntry,
+    },
     countSpecEntries,
     approveOverlay,
     reopenOverlay,
@@ -1150,7 +1162,7 @@ const make = Effect.gen(function* () {
     findDomainPage,
     findKnowledgeArticle,
     findAdr,
-    readVocabularyTerms,
+    readVocabularyEntries,
     readProjectVocabulary,
     listAcceptedAdrs,
     readWikiIndex,

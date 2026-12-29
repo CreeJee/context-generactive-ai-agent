@@ -12,7 +12,7 @@ import {
   ChallengedProvenanceNode,
   OverlayStatus,
   OverlaySummary,
-  ProjectVocabularyEntry,
+  VocabularyEntry,
   WikiConflict,
   WikiView,
 } from "../../wiki/contracts.ts";
@@ -111,8 +111,8 @@ const ProjectWikiView = Schema.Struct({
   selectedGoalInstanceId: Schema.NullOr(Schema.String),
   overlayStatus: Schema.NullOr(OverlayStatus),
   view: WikiView,
-  /** The words the project's runs read: the wiki's vocabulary terms and the saved terms, as one list. */
-  vocabulary: Schema.Array(ProjectVocabularyEntry),
+  /** The vocabulary the project's runs read: the wiki's entries and those without an English name. */
+  vocabulary: Schema.Array(VocabularyEntry),
   diff: Schema.NullOr(WikiDiff),
   conflicts: Schema.Array(WikiConflict),
   overlays: Schema.Array(OverlaySummary),
@@ -237,7 +237,7 @@ export const WikiCompileAdded = Schema.Struct({
   domainRules: Schema.Int,
   knowledgeArticles: Schema.Int,
   adrs: Schema.Int,
-  vocabularyTerms: Schema.Int,
+  vocabularyEntries: Schema.Int,
 });
 export type WikiCompileAdded = typeof WikiCompileAdded.Type;
 
@@ -374,9 +374,9 @@ const WikiProposalNotPending = appRefusal(409, ["wiki_proposal_not_pending"]);
 
 /** The user's change to the vocabulary does not fit what it now holds. */
 const VocabularyChangeRefused = appRefusal(409, [
-  "vocabulary_term_not_found",
-  "vocabulary_term_taken",
-  "vocabulary_term_changed",
+  "vocabulary_entry_not_found",
+  "vocabulary_name_taken",
+  "vocabulary_entry_changed",
   "vocabulary_full",
 ]);
 
@@ -525,7 +525,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
     HttpApiEndpoint.post("vocabularyAction", "/api/projects/:project/vocabulary", {
       params: project,
       payload: ProjectVocabularyCommand,
-      success: Schema.Array(ProjectVocabularyEntry),
+      success: Schema.Array(VocabularyEntry),
       error: [UnknownProject, VocabularyChangeRefused, KanbanStorageFailed],
     }),
     /**

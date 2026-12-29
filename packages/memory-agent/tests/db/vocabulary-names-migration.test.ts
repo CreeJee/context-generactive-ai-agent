@@ -13,6 +13,7 @@ import {
   DecisionKind,
   developerDecisionWorkflow,
 } from "../../src/kanban/developer-decision-schema.ts";
+import { WikiVocabularyEntry } from "../../src/wiki/contracts.ts";
 import { GoalArtifact, PlanStep } from "../../src/workflow/contracts.ts";
 import {
   OwnerWorkflowStorage,
@@ -53,6 +54,11 @@ const step = {
   dependsOn: [],
   acceptanceCriteria: [],
   ruleRefs: [],
+};
+const entryDetails = {
+  meaning: "What a customer asked for.",
+  forbiddenSynonyms: ["codeTerm"],
+  provenance: { source: "user", quote: "domainTerm" },
 };
 const executionSuccess = { type: "GoalExecutionSuccess", executionId: "done", runId: "r" };
 const sent = (text: string) => ({ id: "m", role: "user", content: text });
@@ -117,7 +123,21 @@ const seed = `
   VALUES ('g', 'S1', 1, 1, 1, '${json({ type: "Stopped", cardStatus: "human_decision" })}', 0, 0);
   INSERT INTO queued_messages (id, session_id, seq, text, state, delivered_via, created_at, updated_at)
   VALUES ('q', 's', 1, 'next_turn', 'delivered', 'next_turn', 0, 0);
-  INSERT INTO wiki_base_entries VALUES ('p', 'glossary_term', 'glossary_term', '{}', 1);
+  INSERT INTO project_terms (project_id, term, meaning, source, reference, saved_at)
+  VALUES ('p', 'codeTerm', '', 'user', '', 'old');
+  INSERT INTO wiki_base_entries VALUES
+    ('p', 'glossary_term', '주문', '${json({
+      domainTerm: "주문",
+      codeTerm: "Order",
+      ...entryDetails,
+    })}', 1),
+    ('p', 'adr', 'codeTerm', '${json({ codeTerm: "not an entry" })}', 1);
+  INSERT INTO wiki_overlay_entries VALUES ('p', 'g', 'glossary_term', '주문', NULL, 'old'),
+    ('p', 'g', 'glossary_term', '발주', '${json({
+      domainTerm: "발주",
+      codeTerm: "Order",
+      ...entryDetails,
+    })}', 'old');
   INSERT INTO subagents (id, session_id, name, status, parent_run_id, last_task, created_at,
     updated_at)
   VALUES ('board', 's', 'outcome-O1-verify', 'completed', 'kanban:g', '', 0, 0),
@@ -256,9 +276,31 @@ describe("what 0.11.4 stored", () => {
           expect(yield* sqlAll("SELECT text, delivered_via FROM queued_messages")).toEqual([
             { text: "next_turn", delivered_via: "next_run" },
           ]);
-          expect(yield* sqlAll("SELECT kind, entry_key FROM wiki_base_entries")).toEqual([
-            { kind: "vocabulary_term", entry_key: "glossary_term" },
-          ]);
+          expect(
+            yield* sqlAll("SELECT korean_name FROM vocabulary_entries_without_english_name"),
+          ).toEqual([{ korean_name: "codeTerm" }]);
+          const decodeEntry = Schema.decodeUnknownEffect(
+            Schema.fromJsonString(WikiVocabularyEntry),
+          );
+          const [adr, inBase] = yield* sqlAll(
+            "SELECT kind, entry_key, entry FROM wiki_base_entries ORDER BY kind",
+          );
+          expect(adr).toEqual({
+            kind: "adr",
+            entry_key: "codeTerm",
+            entry: json({ codeTerm: "not an entry" }),
+          });
+          expect(inBase).toMatchObject({ kind: "vocabulary_entry", entry_key: "주문" });
+          expect(yield* decodeEntry(inBase?.entry)).toEqual({
+            koreanName: "주문",
+            englishName: "Order",
+            ...entryDetails,
+          });
+          const [added, removed] = yield* sqlAll(
+            "SELECT kind, entry FROM wiki_overlay_entries ORDER BY entry_key",
+          );
+          expect(yield* decodeEntry(added?.entry)).toMatchObject({ koreanName: "발주" });
+          expect(removed).toEqual({ kind: "vocabulary_entry", entry: null });
           expect(yield* sqlAll("SELECT id, name FROM subagents ORDER BY id")).toEqual([
             { id: "board", name: "expected-result-O1-verify" },
             { id: "board-taken", name: "expected-result-O2-verify-board-taken" },

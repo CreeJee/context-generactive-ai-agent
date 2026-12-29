@@ -23,11 +23,11 @@ const view: WikiView = {
   ],
   adrs: [],
   knowledgeArticles: [],
-  vocabularyTerms: [
+  vocabularyEntries: [
     {
       value: {
-        domainTerm: "어휘",
-        codeTerm: "Vocabulary",
+        koreanName: "어휘",
+        englishName: "Vocabulary",
         meaning: "bilingual terms",
         forbiddenSynonyms: ["Dictionary"],
         provenance,
@@ -36,7 +36,7 @@ const view: WikiView = {
     },
   ],
 };
-const emptyView: WikiView = { ...view, domainPages: [], vocabularyTerms: [] };
+const emptyView: WikiView = { ...view, domainPages: [], vocabularyEntries: [] };
 const file = (exports: ReadonlyArray<string>, addedExports = exports) => ({
   path: "src/vocabulary.ts",
   declaration: `export declare const ${exports[0] ?? "x"}: () => number;`,

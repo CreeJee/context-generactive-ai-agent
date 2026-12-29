@@ -8,7 +8,7 @@ import {
   Adr,
   AdrStatus,
   DomainRule,
-  VocabularyTerm,
+  WikiVocabularyEntry,
   KnowledgeArticle,
   Provenance,
 } from "../../src/wiki/contracts.ts";
@@ -39,9 +39,9 @@ const adr: Adr = {
   relatedDomainSlugs: [],
   modulePaths: [],
 };
-const term: VocabularyTerm = {
-  domainTerm: "Order",
-  codeTerm: "Order",
+const vocabularyEntry: WikiVocabularyEntry = {
+  koreanName: "Order",
+  englishName: "Order",
   meaning: "주문",
   forbiddenSynonyms: ["Purchase"],
   provenance: { source: "user", quote: "주문" },
@@ -65,8 +65,11 @@ const migratedFromPerKindTables = Effect.acquireRelease(
     const ruleJson = yield* toJson(DomainRule, rule);
     const articleJson = yield* toJson(KnowledgeArticle, article);
     const adrJson = yield* toJson(Adr, adr);
-    const synonymsJson = yield* toJson(Schema.Array(Schema.String), term.forbiddenSynonyms);
-    const provenanceJson = yield* toJson(Provenance, term.provenance);
+    const synonymsJson = yield* toJson(
+      Schema.Array(Schema.String),
+      vocabularyEntry.forbiddenSynonyms,
+    );
+    const provenanceJson = yield* toJson(Provenance, vocabularyEntry.provenance);
     sqlite
       .prepare("INSERT INTO wiki_domain_rules VALUES ('project', 'order', 'paid-once', ?, 1)")
       .run(ruleJson);
@@ -99,12 +102,15 @@ describe("wikiBaseEntriesMigration", () => {
       ]);
       expect(view.knowledgeArticles).toEqual([{ value: article, fromOverlay: false }]);
       expect(view.adrs).toEqual([{ value: adr, fromOverlay: false }]);
-      expect(view.vocabularyTerms).toEqual([{ value: term, fromOverlay: false }]);
+      expect(view.vocabularyEntries).toEqual([{ value: vocabularyEntry, fromOverlay: false }]);
 
-      const takenCodeTerm = yield* Effect.flip(
-        wiki.putVocabularyTerm("project", "goal", { ...term, domainTerm: "구매" }),
+      const takenEnglishName = yield* Effect.flip(
+        wiki.overlay.putVocabularyEntry("project", "goal", {
+          ...vocabularyEntry,
+          koreanName: "구매",
+        }),
       );
-      expect(takenCodeTerm._tag).toBe("VocabularyTermTaken");
+      expect(takenEnglishName._tag).toBe("EnglishNameTaken");
     }).pipe((program) =>
       Effect.flatMap(Layer.build(testLayer), (context) => Effect.provideContext(program, context)),
     ),

@@ -36,9 +36,9 @@ import { viewProjectMemory } from "../project-memory.ts";
 
 const projectNotFound = () => Effect.fail({ error: "project_not_found" } as const);
 const wikiProposalNotPending = () => Effect.fail({ error: "wiki_proposal_not_pending" } as const);
-const vocabularyEntryNotFound = () => Effect.fail({ error: "vocabulary_term_not_found" } as const);
-const vocabularyEntryChanged = () => Effect.fail({ error: "vocabulary_term_changed" } as const);
-const vocabularyEntryTaken = () => Effect.fail({ error: "vocabulary_term_taken" } as const);
+const vocabularyEntryNotFound = () => Effect.fail({ error: "vocabulary_entry_not_found" } as const);
+const vocabularyEntryChanged = () => Effect.fail({ error: "vocabulary_entry_changed" } as const);
+const vocabularyNameTaken = () => Effect.fail({ error: "vocabulary_name_taken" } as const);
 const memoryNodeNotFound = () => Effect.fail({ error: "memory_node_not_found" } as const);
 
 /** The projects group of `AppApi` (`/api/projects/*`). */
@@ -291,7 +291,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
             {
               ProjectNotFound: projectNotFound,
               VocabularyEntryNotFound: vocabularyEntryNotFound,
-              VocabularyEntryTaken: vocabularyEntryTaken,
+              VocabularyNameTaken: vocabularyNameTaken,
               VocabularyEntryChanged: vocabularyEntryChanged,
               // The one refusal of a change that has no error of its own: the list is at its limit.
               ToolFailed: () => Effect.fail({ error: "vocabulary_full" } as const),

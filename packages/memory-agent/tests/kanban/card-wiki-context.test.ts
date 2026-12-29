@@ -9,12 +9,12 @@ import {
   questionContextText,
   wikiContextText,
 } from "../../src/kanban/card-wiki.ts";
-import type { VocabularyTerm, WikiView } from "../../src/wiki/contracts.ts";
+import type { WikiVocabularyEntry, WikiView } from "../../src/wiki/contracts.ts";
 
 const provenance = { source: "user", quote: "said so" } as const;
-const entry: VocabularyTerm = {
-  domainTerm: "주문",
-  codeTerm: "order",
+const entry: WikiVocabularyEntry = {
+  koreanName: "주문",
+  englishName: "order",
   meaning: "a purchase",
   forbiddenSynonyms: ["purchase"],
   provenance,
@@ -24,7 +24,7 @@ const emptyView: WikiView = {
   domainPages: [],
   knowledgeArticles: [],
   adrs: [],
-  vocabularyTerms: [],
+  vocabularyEntries: [],
 };
 
 describe("questionContextText", () => {
@@ -90,7 +90,7 @@ describe("wikiContextText", () => {
           },
         },
       ],
-      vocabularyTerms: [{ fromOverlay: false, value: entry }],
+      vocabularyEntries: [{ fromOverlay: false, value: entry }],
     });
     expect(text).toContain("R1: 주문은 취소할 수 있다");
     expect(text).toContain("Use SQLite");

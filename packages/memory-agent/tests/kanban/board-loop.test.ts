@@ -714,7 +714,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
-            yield* wiki.putDomainPage(board.projectId, board.goalInstanceId, {
+            yield* wiki.overlay.putDomainPage(board.projectId, board.goalInstanceId, {
               slug: "orders",
               title: "Orders",
               summary: "How an order is placed.",

@@ -32,12 +32,12 @@ describe("Wiki.detectOverlayConflicts", () => {
   it.effect("finds the same key in another active Overlay, in the same order each call", () =>
     Effect.gen(function* () {
       const wiki = yield* seeded;
-      yield* wiki.putDomainPage("project", "goal", page("refund", "환불"));
-      yield* wiki.putDomainPage("project", "goal", page("order", "주문"));
-      yield* wiki.putDomainPage("project", "zeta", page("refund", "환불2"));
-      yield* wiki.putDomainPage("project", "alpha", page("refund", "환불3"));
-      yield* wiki.putDomainPage("project", "alpha", page("order", "주문3"));
-      yield* wiki.putDomainPage("project", "alpha", page("other", "기타"));
+      yield* wiki.overlay.putDomainPage("project", "goal", page("refund", "환불"));
+      yield* wiki.overlay.putDomainPage("project", "goal", page("order", "주문"));
+      yield* wiki.overlay.putDomainPage("project", "zeta", page("refund", "환불2"));
+      yield* wiki.overlay.putDomainPage("project", "alpha", page("refund", "환불3"));
+      yield* wiki.overlay.putDomainPage("project", "alpha", page("order", "주문3"));
+      yield* wiki.overlay.putDomainPage("project", "alpha", page("other", "기타"));
 
       const first = yield* wiki.detectOverlayConflicts("project", "goal");
       expect(
@@ -58,11 +58,11 @@ describe("Wiki.detectOverlayConflicts", () => {
   it.effect("finds a key Base changed after the Overlay opened and ignores closed Overlays", () =>
     Effect.gen(function* () {
       const wiki = yield* seeded;
-      yield* wiki.putDomainPage("project", "early", page("order", "주문0"));
+      yield* wiki.overlay.putDomainPage("project", "early", page("order", "주문0"));
       yield* wiki.promoteOverlay("early");
-      yield* wiki.putDomainPage("project", "goal", page("order", "주문"));
-      yield* wiki.putDomainPage("project", "promoted", page("order", "주문2"));
-      yield* wiki.putDomainPage("project", "dropped", page("order", "주문3"));
+      yield* wiki.overlay.putDomainPage("project", "goal", page("order", "주문"));
+      yield* wiki.overlay.putDomainPage("project", "promoted", page("order", "주문2"));
+      yield* wiki.overlay.putDomainPage("project", "dropped", page("order", "주문3"));
       yield* wiki.discardOverlay("dropped");
       expect(yield* wiki.detectOverlayConflicts("project", "goal")).toEqual([
         {

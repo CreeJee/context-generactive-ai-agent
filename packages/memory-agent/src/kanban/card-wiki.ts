@@ -5,7 +5,7 @@ import { checkVocabularyExports } from "../resolver/vocabulary-exports.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
 import { questionStatusText } from "../questions/markdown.ts";
 import { nulSeparated, runProcess } from "../runtime/run-process.ts";
-import { AdrStatus, type VocabularyTerm, type WikiView } from "../wiki/contracts.ts";
+import { AdrStatus, type WikiVocabularyEntry, type WikiView } from "../wiki/contracts.ts";
 import { goalBranchName } from "./worktree.ts";
 
 /**
@@ -70,9 +70,11 @@ export const questionContextText = (questions: ReadonlyArray<DomainQuestion>): s
 export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(function* (
   root: string,
   goalInstanceId: string,
-  vocabularyTerms: ReadonlyArray<VocabularyTerm>,
+  vocabularyEntries: ReadonlyArray<WikiVocabularyEntry>,
 ) {
-  if (vocabularyTerms.every((vocabularyTerm) => vocabularyTerm.forbiddenSynonyms.length === 0)) {
+  if (
+    vocabularyEntries.every((vocabularyEntry) => vocabularyEntry.forbiddenSynonyms.length === 0)
+  ) {
     return [];
   }
   const fs = yield* FileSystem.FileSystem;
@@ -103,15 +105,15 @@ export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(functio
       }),
     { concurrency: 1 },
   );
-  return checkVocabularyExports({ files: files.flat(), vocabularyTerms }).forbidden;
+  return checkVocabularyExports({ files: files.flat(), vocabularyEntries }).forbidden;
 });
 
 /** The verifier's reason for forbidden exports. */
 export const forbiddenExportsNote = (forbidden: ReadonlyArray<ForbiddenExport>): string =>
   [
-    "Exports use a vocabulary term's forbidden synonym; rename them to the code term:",
+    "Exports use a vocabulary entry's forbidden synonym; rename them to follow the entry's English name:",
     ...forbidden.map(
       (hit) =>
-        `- ${hit.path}: ${hit.symbol} uses "${hit.matchedForbidden}"; use codeTerm "${hit.canonicalCodeTerm}" (${hit.domainTerm})`,
+        `- ${hit.path}: ${hit.symbol} uses "${hit.matchedForbidden}"; use "${hit.englishName}" (${hit.koreanName})`,
     ),
   ].join("\n");

@@ -89,7 +89,7 @@ import {
 } from "../projects/contracts.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
 import { ProjectVocabulary } from "../projects/project-vocabulary.ts";
-import { SaveVocabularyInput, saveVocabularySpec } from "../projects/vocabulary-terms.ts";
+import { SaveVocabularyInput, saveVocabularySpec } from "../projects/vocabulary-entries.ts";
 import { preReleaseBriefing } from "../questions/briefing.ts";
 import { sessionProjectFinder } from "../sessions/session-project.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
@@ -286,7 +286,7 @@ const ReadVocabularyInput = Schema.Struct({
   folder: Folder,
   query: Schema.optionalKey(
     Schema.String.annotate({
-      description: "Part of a domainTerm or codeTerm, case aside; every entry when left out.",
+      description: "Part of a koreanName or englishName, case aside; every entry when left out.",
     }),
   ),
   conversation: WikiConversation,
@@ -1257,7 +1257,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           domainPages: index.domainPages,
           knowledgeArticles: index.knowledgeArticles,
           adrs: index.adrs,
-          vocabularyTermCount: index.vocabularyTermCount,
+          vocabularyEntryCount: index.vocabularyEntryCount,
           challengedProvenance: challenged.map(({ nodeId }) => nodeId),
         });
       }),
@@ -1304,21 +1304,24 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     conversation,
   }: typeof ReadVocabularyInput.Type) {
     return yield* wikiRead(folder, conversation, ({ wiki, projectId, baseRevision, overlay }) =>
-      Effect.map(wiki.readVocabularyTerms(projectId, overlay, (query ?? "").trim()), (terms) => ({
-        baseRevision,
-        goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
-        entries: terms.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
-      })).pipe(Effect.flatMap(answered)),
+      Effect.map(
+        wiki.readVocabularyEntries(projectId, overlay, (query ?? "").trim()),
+        (entries) => ({
+          baseRevision,
+          goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
+          entries: entries.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
+        }),
+      ).pipe(Effect.flatMap(answered)),
     );
   });
 
   const saveVocabulary = Effect.fn("EngineMcp.saveVocabulary")(function* ({
     folder,
-    ...terms
+    ...changes
   }: typeof SaveVocabularyToolInput.Type) {
     const project = yield* projectAt(yield* api.projects, folder);
     if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
-    return yield* (yield* ProjectVocabulary).save(project.value.id, terms).pipe(
+    return yield* (yield* ProjectVocabulary).save(project.value.id, changes).pipe(
       Effect.flatMap(answered),
       Effect.catchTag("ToolFailed", ({ code, detail }) => refused({ error: code, detail })),
     );
@@ -2703,7 +2706,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
         input: ListWikiInput,
         annotations: readOnlyTool,
         description:
-          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, `ruleCount`), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), `vocabularyTermCount`, and any memory nodeIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
+          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, `ruleCount`), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), `vocabularyEntryCount`, and any memory nodeIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
       },
       listWiki,
     ),
@@ -2723,7 +2726,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
         input: ReadVocabularyInput,
         annotations: readOnlyTool,
         description:
-          "Read the folder's project vocabulary: each Korean domainTerm with its English codeTerm, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose domainTerm or codeTerm contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
+          "Read the folder's project vocabulary: each entry's koreanName, the englishName code uses, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose koreanName or englishName contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
       },
       readVocabulary,
     ),

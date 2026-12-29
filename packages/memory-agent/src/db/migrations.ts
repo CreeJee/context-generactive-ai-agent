@@ -1713,6 +1713,11 @@ export const externalAgentsDropMigration = `
   DROP TABLE agent_trust;
 `;
 
+/** An entry's two names under their new keys. A removal has no entry and stays NULL. */
+const renamedVocabularyEntrySql = `json_remove(
+      json_set(entry, '$.koreanName', entry ->> '$.domainTerm', '$.englishName', entry ->> '$.codeTerm'),
+      '$.domainTerm', '$.codeTerm')`;
+
 /**
  * The step that gives what is stored the vocabulary's names. What SQL cannot reach (names inside
  * JSON, and the execution ids that hash a workflow's name) moves in `migrateVocabularyNames`, which
@@ -1720,9 +1725,9 @@ export const externalAgentsDropMigration = `
  */
 export const vocabularyNamesMigration = `
   -- decisions.md "저장하고 주고받는 이름도 어휘를 따른다": tables, columns and stored values said
-  -- outcome, human decision, glossary, turn and orchestrator for what the vocabulary calls expected
-  -- result, developer decision, vocabulary, run or statement, and the app or the planner. Text
-  -- people and models wrote stays as it is.
+  -- outcome, human decision, glossary term, turn and orchestrator for what the vocabulary calls
+  -- expected result, developer decision, vocabulary entry, run or statement, and the app or the
+  -- planner. Text people and models wrote stays as it is.
   ALTER TABLE human_decision_facts RENAME TO developer_decision_facts;
   ALTER TABLE workflow_outcome_verdicts RENAME TO workflow_expected_result_verdicts;
   ALTER TABLE workflow_expected_result_verdicts RENAME COLUMN outcome_id TO expected_result_id;
@@ -1741,7 +1746,8 @@ export const vocabularyNamesMigration = `
   ALTER TABLE workflow_new_goal_requests RENAME COLUMN settled_at TO resolved_at;
   ALTER TABLE session_summaries RENAME COLUMN next_turn TO next_statement;
   ALTER TABLE session_summaries RENAME COLUMN next_turn_node_id TO next_statement_node_id;
-  ALTER TABLE project_terms RENAME TO vocabulary_terms;
+  ALTER TABLE project_terms RENAME TO vocabulary_entries_without_english_name;
+  ALTER TABLE vocabulary_entries_without_english_name RENAME COLUMN term TO korean_name;
   DROP INDEX persisted_queue_items_settled;
   CREATE INDEX persisted_queue_items_ended
     ON persisted_queue_items (state, updated_at) WHERE state != 'pending';
@@ -1796,27 +1802,27 @@ export const vocabularyNamesMigration = `
 
   CREATE TABLE wiki_base_entries_v2 (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('domain_page', 'domain_rule', 'adr', 'vocabulary_term', 'knowledge_article')),
+    kind TEXT NOT NULL CHECK (kind IN ('domain_page', 'domain_rule', 'adr', 'vocabulary_entry', 'knowledge_article')),
     entry_key TEXT NOT NULL,
     entry TEXT NOT NULL CHECK (json_valid(entry)),
     changed_revision INTEGER NOT NULL,
     PRIMARY KEY (project_id, kind, entry_key)
   );
   INSERT INTO wiki_base_entries_v2 (project_id, kind, entry_key, entry, changed_revision)
-  SELECT project_id, CASE kind WHEN 'glossary_term' THEN 'vocabulary_term' ELSE kind END,
-    entry_key, entry, changed_revision
+  SELECT project_id, CASE kind WHEN 'glossary_term' THEN 'vocabulary_entry' ELSE kind END, entry_key,
+    CASE kind WHEN 'glossary_term' THEN ${renamedVocabularyEntrySql} ELSE entry END, changed_revision
   FROM wiki_base_entries;
   DROP TABLE wiki_base_entries;
   ALTER TABLE wiki_base_entries_v2 RENAME TO wiki_base_entries;
-  CREATE UNIQUE INDEX wiki_base_entries_code_term
-    ON wiki_base_entries (project_id, lower(json_extract(entry, '$.codeTerm')))
-    WHERE kind = 'vocabulary_term';
+  CREATE UNIQUE INDEX wiki_base_entries_english_name
+    ON wiki_base_entries (project_id, lower(json_extract(entry, '$.englishName')))
+    WHERE kind = 'vocabulary_entry';
 
   -- Its triggers go with the old table, so the promoted rows move before the new ones close them.
   CREATE TABLE wiki_overlay_entries_v3 (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     goal_instance_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('domain_page', 'domain_rule', 'adr', 'vocabulary_term', 'knowledge_article')),
+    kind TEXT NOT NULL CHECK (kind IN ('domain_page', 'domain_rule', 'adr', 'vocabulary_entry', 'knowledge_article')),
     entry_key TEXT NOT NULL,
     entry TEXT,
     saved_at TEXT NOT NULL,
@@ -1825,7 +1831,8 @@ export const vocabularyNamesMigration = `
   INSERT INTO wiki_overlay_entries_v3
     (project_id, goal_instance_id, kind, entry_key, entry, saved_at)
   SELECT project_id, goal_instance_id,
-    CASE kind WHEN 'glossary_term' THEN 'vocabulary_term' ELSE kind END, entry_key, entry, saved_at
+    CASE kind WHEN 'glossary_term' THEN 'vocabulary_entry' ELSE kind END, entry_key,
+    CASE kind WHEN 'glossary_term' THEN ${renamedVocabularyEntrySql} ELSE entry END, saved_at
   FROM wiki_overlay_entries;
   DROP TABLE wiki_overlay_entries;
   ALTER TABLE wiki_overlay_entries_v3 RENAME TO wiki_overlay_entries;
