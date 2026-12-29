@@ -1345,13 +1345,13 @@ const make = Effect.gen(function* () {
       ),
 
     /**
-     * The tools of the cards, verifiers and conflict resolver of this conversation's Goal: the
+     * The tools of the Goal tasks, verifiers and conflict resolver of this conversation's Goal: the
      * project's read-only tools, and every tool of the servers an editor attached to the
      * conversation. Those are the editor's own tools for this very work, such as showing a preview,
-     * so a card gets them whole (decided 2026-12-06). A server's `readOnly` hint is its own claim,
+     * so a Goal task gets them whole (decided 2026-12-06). A server's `readOnly` hint is its own claim,
      * and the user's is a judgement, so each call still goes through the permission mode.
      */
-    cardRunTools: (project: Project, sessionId: string) =>
+    goalTaskRunTools: (project: Project, sessionId: string) =>
       Effect.map(discoveredFor(project, Option.some(sessionId)), (found) =>
         runToolsOf([...readOnlyOf(found.configured), ...found.editor]),
       ),

@@ -67,7 +67,7 @@ export type CatalogTarget =
 
 /**
  * The parts a Goal's work is split into: the planner keeps the Goal and writes Plans, the executor
- * works one card, the verifier judges one.
+ * works one Goal task, the verifier judges one.
  */
 export const AgentRole = Schema.Literals(["planner", "executor", "verifier"]);
 export type AgentRole = typeof AgentRole.Type;

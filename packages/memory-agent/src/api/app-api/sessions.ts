@@ -3,7 +3,7 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { CancelResult, CompactResult, SessionRunState } from "../../agent/run-state.ts";
 import { RelayedApprovalView } from "../../approvals/relayed-state.ts";
 import {
-  CardFolderView,
+  GoalTaskFolderView,
   DecisionAnswer,
   DeveloperDecisionRequest,
   GoalScheduleRefusalReason,
@@ -41,8 +41,8 @@ import {
   WorkflowState,
 } from "../../workflow/contracts.ts";
 import { LifecycleResult } from "../../work-trace/contracts.ts";
-import { PlanDependencyIssue } from "../../workflow/plan-schedule.ts";
-import { UnknownCardExpectedResult } from "../../workflow/card-expected-results.ts";
+import { PlanDependencyIssue } from "../../workflow/goal-task-dependencies.ts";
+import { UnknownGoalTaskExpectedResult } from "../../workflow/goal-task-expected-results.ts";
 import { ChatMessage, ChatSnapshot, PageSize, RunEvents } from "../chat-api.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import {
@@ -87,7 +87,7 @@ type CreateSession = typeof CreateSession.Type;
 
 /**
  * A new conversation with this one's messages through a chosen message: the run that message
- * belongs to, to its end. Its Goal, cards and queue stay with this conversation.
+ * belongs to, to its end. Its Goal, Goal tasks and queue stay with this conversation.
  */
 export const ForkSession = Schema.Struct({
   /** A message of the conversation, by id; left out, the whole conversation is copied. */
@@ -100,10 +100,10 @@ export const ForkSession = Schema.Struct({
 });
 export type ForkSession = typeof ForkSession.Type;
 
-/** A person's answer to a card's decision, for the facts they saw. */
+/** A person's answer to a Goal task's decision, for the facts they saw. */
 export const DecisionAnswerInput = Schema.Struct({
   goalInstanceId: Schema.String,
-  cardId: Schema.String,
+  goalTaskId: Schema.String,
   /** The facts the person saw; the request's latest are answered only. */
   factsSeq: Schema.Int,
   answer: DecisionAnswer,
@@ -152,7 +152,7 @@ export const QuestionAnswerRequest = Schema.Struct({
 });
 export type QuestionAnswerRequest = typeof QuestionAnswerRequest.Type;
 
-/** The board's own commands; a `BoardIntent` is what a person meant by dragging a card. */
+/** The board's own commands; a `BoardIntent` is what a person meant by dragging a Goal task. */
 export const RunningBoardCommand = Schema.Union([
   /** Runs the executing Plan as a Goal board. */
   Schema.TaggedStruct("Start", {}).pipe(jsonTagged),
@@ -164,12 +164,12 @@ export const RunningBoardCommand = Schema.Union([
   ),
   /** Targets the branch checked out in the project now, before the Goal has work of its own. */
   Schema.TaggedStruct("Retarget", {}).pipe(jsonTagged),
-  /** Runs again the card, expected result and Goal verifications that ended without a verdict. */
+  /** Runs again the Goal task, expected result and Goal verifications that ended without a verdict. */
   Schema.TaggedStruct("RerunUnjudgedVerifications", {}).pipe(jsonTagged),
 ]).pipe(Schema.toTaggedUnion("_tag"));
 export type RunningBoardCommand = typeof RunningBoardCommand.Type;
 
-/** Whether the session's Goal runs as a Goal board, and what its orchestration knows about the cards. */
+/** Whether the session's Goal runs as a Goal board, and what its orchestration knows about the Goal tasks. */
 const RunningBoardState = Schema.Union([
   Schema.Struct({ active: Schema.Literal(false) }),
   Schema.Struct({ active: Schema.Literal(true), ...RunningBoardView.fields }),
@@ -239,14 +239,14 @@ const WorktreeRejected = appRefusal(422, ["worktree_rejected"]);
 const ForkPointMissing = appRefusal(404, ["fork_point_missing"]);
 
 /**
- * A decision answer refused with its reason: the request is unknown or another card's (404), the
- * answer does not fit the question (400), or the request, card or facts moved on (409).
+ * A decision answer refused with its reason: the request is unknown or another Goal task's (404), the
+ * answer does not fit the question (400), or the request, Goal task or facts moved on (409).
  */
 const DecisionRefusals = [
   appRefusal(404, ["request_missing", "request_mismatch"]),
   appRefusal(400, ["answer_invalid"]),
   appRefusal(409, [
-    "card_missing",
+    "goal_task_missing",
     "goal_superseded",
     "request_closed",
     "answer_conflict",
@@ -262,9 +262,9 @@ const PlanDependenciesRejected = refusalWith({ issues: Schema.NonEmptyArray(Plan
   ["plan_dependencies_rejected"],
 );
 
-/** The change names Goal expected results that do not exist; `unknown` lists each card and id. */
+/** The change names Goal expected results that do not exist; `unknown` lists each Goal task and id. */
 const PlanExpectedResultsRejected = refusalWith({
-  unknown: Schema.NonEmptyArray(UnknownCardExpectedResult),
+  unknown: Schema.NonEmptyArray(UnknownGoalTaskExpectedResult),
 })(422, ["plan_expected_results_rejected"]);
 
 const BoardActionRefused = appRefusal(409, BoardActionRefusalReason.literals);
@@ -274,7 +274,7 @@ const GoalScheduleRefused = appRefusal(409, GoalScheduleRefusalReason.literals);
 /** A branch name the scheduler refuses. */
 const InvalidBoardSettings = appRefusal(400, ["invalid_board_settings"]);
 
-/** The dead-lettered card was requeued or finished meanwhile, or its worktree is in use. */
+/** The dead-lettered Goal task was requeued or finished meanwhile, or its worktree is in use. */
 const BoardStateChanged = appRefusal(409, ["queue_item_changed", "worktree_in_use"]);
 
 /** An empty message, or one with an attachment the server does not have. */
@@ -312,7 +312,7 @@ const UnknownSubagentRun = appRefusal(404, ["subagent_not_found", "run_not_found
 /** The offset is not one of the run's log. */
 const InvalidStreamOffset = appRefusal(400, ["invalid_stream_offset"]);
 
-/** The subagent ended, and a message wakes only a card's working agent, not a check or a merge. */
+/** The subagent ended, and a message wakes only a Goal task's working agent, not a check or a merge. */
 const SubagentFinished = appRefusal(409, ["agent_finished"]);
 
 /** The approval is unknown, another session's, timed out, or answered the other way. */
@@ -409,14 +409,14 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: Session.pipe(HttpApiSchema.status(201)),
       error: [UnknownSession, ForkPointMissing, WorktreeRejected],
     }),
-    /** The board's cards waiting for a person's decision. */
+    /** The board's Goal tasks waiting for a person's decision. */
     HttpApiEndpoint.get("decisions", "/api/sessions/:session/decisions", {
       params: session,
       success: Schema.Array(DeveloperDecisionRequest),
       error: [UnknownSession, SessionStorageFailed],
     }),
     /**
-     * A person answers a card's decision. The same answer again is accepted.
+     * A person answers a Goal task's decision. The same answer again is accepted.
      */
     HttpApiEndpoint.post("answerDecision", "/api/sessions/:session/decisions/:decision", {
       params: { ...session, decision: Schema.String },
@@ -456,15 +456,15 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: PreReleaseBriefingView,
       error: [UnknownSession, GoalMissing, SessionStorageFailed],
     }),
-    /** The Plan as cards, who changed them, and the changes waiting for the planner. */
+    /** The Plan as Goal tasks, who changed them, and the changes waiting for the planner. */
     HttpApiEndpoint.get("board", "/api/sessions/:session/board", {
       params: session,
       success: BoardView,
       error: [UnknownSession, SessionStorageFailed],
     }),
     /**
-     * The user adds, edits, moves or cancels a card, or closes the Plan. A change to an executing
-     * card is stored as a request (202) instead.
+     * The user adds, edits, moves or cancels a Goal task, or closes the Plan. A change to an executing
+     * Goal task is stored as a request (202) instead.
      */
     HttpApiEndpoint.post("editBoard", "/api/sessions/:session/board", {
       params: session,
@@ -478,22 +478,26 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
         SessionStorageFailed,
       ],
     }),
-    /** Whether the Goal runs as a Goal board, and why its cards stopped. */
+    /** Whether the Goal runs as a Goal board, and why its Goal tasks stopped. */
     HttpApiEndpoint.get("runningBoard", "/api/sessions/:session/running-board", {
       params: session,
       success: RunningBoardState,
       error: [UnknownSession, SessionStorageFailed],
     }),
-    /** Where a card's work is on disk; null when the card has no folder now. */
-    HttpApiEndpoint.get("cardFolder", "/api/sessions/:session/board/cards/:card/folder", {
-      params: { ...session, card: Schema.String },
-      success: Schema.NullOr(CardFolderView),
-      error: [UnknownSession, SessionStorageFailed],
-    }),
+    /** Where a Goal task's work is on disk; null when the Goal task has no folder now. */
+    HttpApiEndpoint.get(
+      "goalTaskFolder",
+      "/api/sessions/:session/board/goal-tasks/:goalTask/folder",
+      {
+        params: { ...session, goalTask: Schema.String },
+        success: Schema.NullOr(GoalTaskFolderView),
+        error: [UnknownSession, SessionStorageFailed],
+      },
+    ),
     /**
      * Starts the board, restarts its orchestration, sets the Goals it waits for or its target branch, or
-     * carries out what a person meant by dragging a card. The owner decides the card's status and
-     * refuses an intent the card's state does not fit; a change request to an executing card is
+     * carries out what a person meant by dragging a Goal task. The owner decides the Goal task's status and
+     * refuses an intent the Goal task's state does not fit; a change request to an executing Goal task is
      * stored (202).
      */
     HttpApiEndpoint.post("runningBoardAction", "/api/sessions/:session/running-board", {
@@ -549,8 +553,8 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     /**
      * Where the session's subagents stand, oldest first, without their tasks and answers: a screen
      * reads this on every change and an agent's conversation on its own. `id`, repeated, keeps only
-     * those agents; one the session does not have is left out. A board agent carries its card's
-     * title while the card is the conversation's current Goal's.
+     * those agents; one the session does not have is left out. A board agent carries its Goal task's
+     * title while the Goal task is the conversation's current Goal's.
      */
     HttpApiEndpoint.get("subagentStatus", "/api/sessions/:session/subagents/status", {
       params: session,
@@ -560,9 +564,9 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     }),
     /**
      * A person's message to one subagent. A running one reads it when one of its tool calls
-     * returns (201, `Queued`); one that ends first fails it. A card's working agent that ended is
-     * woken: its card reopens and goes on in that agent's conversation from the message (202,
-     * `CardReopened`), or, when the card is done or off a running board, the message goes to the
+     * returns (201, `Queued`); one that ends first fails it. A Goal task's working agent that ended is
+     * woken: its Goal task reopens and goes on in that agent's conversation from the message (202,
+     * `GoalTaskReopened`), or, when the Goal task is done or off a running board, the message goes to the
      * conversation's planner (202, `SentToPlanner`). Any other agent that ended refuses it with
      * 409 `agent_finished`.
      */
@@ -571,7 +575,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       payload: Schema.Struct({ text: Schema.String }),
       success: [
         SubagentMessageSent.cases.Queued.pipe(HttpApiSchema.status(201)),
-        SubagentMessageSent.cases.CardReopened.pipe(HttpApiSchema.status(202)),
+        SubagentMessageSent.cases.GoalTaskReopened.pipe(HttpApiSchema.status(202)),
         SubagentMessageSent.cases.SentToPlanner.pipe(HttpApiSchema.status(202)),
       ],
       error: [UnknownSubagent, SubagentFinished, InvalidQueuedMessage],
@@ -642,7 +646,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     /**
      * Gives the conversation a permission mode of its own, or with null lets it follow its
      * project's again. Calls asked from then on are judged under it, also in a run in progress
-     * that has not built its tools yet; a Goal's cards read it on the board's next look.
+     * that has not built its tools yet; a Goal's Goal tasks read it on the board's next look.
      */
     HttpApiEndpoint.post("setPermissionMode", "/api/sessions/:session/permission-mode", {
       params: session,
@@ -652,7 +656,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     }),
     /**
      * Replaces the MCP servers an editor attached to the conversation; an empty list clears them.
-     * Its runs, subagents and Goal cards get their tools from the next run on, without the
+     * Its runs, subagents and Goal tasks get their tools from the next run on, without the
      * project's trust step. They are kept in memory only, and the answer names each kept server
      * and its transport, never its command, URL, environment or headers.
      */
@@ -673,7 +677,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     }),
     /**
      * Replaces the skills the conversation's editor turned off; an empty list turns none off. Its
-     * runs, subagents and Goal cards leave them out from their next skill lookup. A name matches a
+     * runs, subagents and Goal tasks leave them out from their next skill lookup. A name matches a
      * skill whatever its case. Answers the names as kept.
      */
     HttpApiEndpoint.post("setDisabledSkills", "/api/sessions/:session/disabled-skills", {

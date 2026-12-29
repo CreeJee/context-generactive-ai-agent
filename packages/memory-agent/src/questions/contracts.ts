@@ -39,7 +39,7 @@ export const QuestionAnswer = Schema.Struct({
   resolution: AnswerResolution,
   suggestedGoal: Schema.optional(SuggestedGoal),
   answeredAt: Schema.String,
-  reconciledCardIds: Schema.optional(Schema.Array(Schema.String)),
+  reconciledGoalTaskIds: Schema.optional(Schema.Array(Schema.String)),
 });
 export type QuestionAnswer = typeof QuestionAnswer.Type;
 
@@ -54,7 +54,7 @@ export const DomainQuestionInput = Schema.Struct({
   defaultChoiceId: Schema.String,
   defaultRationale: Schema.String,
   affectedRuleIds: Schema.Array(Schema.String),
-  affectedCardIds: Schema.Array(Schema.String),
+  affectedGoalTaskIds: Schema.Array(Schema.String),
 });
 export type DomainQuestionInput = typeof DomainQuestionInput.Type;
 
@@ -66,14 +66,14 @@ export const DomainQuestion = Schema.Struct({
 });
 export type DomainQuestion = typeof DomainQuestion.Type;
 
-const AssumptionRecorder = Schema.Literals(["planner", "card_agent"]);
+const AssumptionRecorder = Schema.Literals(["planner", "goal_task_agent"]);
 type AssumptionRecorder = typeof AssumptionRecorder.Type;
 
 export const AgentAssumption = Schema.Struct({
   assumptionId: Schema.String,
   summary: Schema.String,
   rationale: Schema.String,
-  cardId: Schema.NullOr(Schema.String),
+  goalTaskId: Schema.NullOr(Schema.String),
   recordedBy: AssumptionRecorder,
   createdAt: Schema.String,
 });

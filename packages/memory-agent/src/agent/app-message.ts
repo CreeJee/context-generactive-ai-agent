@@ -44,8 +44,8 @@ export const hasTaskNotifications = ({ tasks, background }: TaskNotifications) =
 const endKinds = HashSet.fromIterable(["completed", "failed", "stopped", "interrupted"]);
 
 /**
- * How many background tasks and subagents ended. The Goal board's card agents and verifiers are
- * not counted: the board reports its cards, and one card's attempts and checks would read as that
+ * How many background tasks and subagents ended. The Goal board's Goal task agents and verifiers are
+ * not counted: the board reports its Goal tasks, and one Goal task's attempts and checks would read as that
  * many subagents.
  */
 export const endedTasks = ({ tasks, background }: TaskNotifications): AppMessageNote["ended"] => ({

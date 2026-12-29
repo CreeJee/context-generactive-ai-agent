@@ -1,6 +1,6 @@
 import { SqlError } from "effect/sql";
 import { describe, expect, it } from "vite-plus/test";
-import { CardWorktreeFailed, CardWorktreeFailedReason } from "../goal-board/worktree.ts";
+import { GoalTaskWorktreeFailed, GoalTaskWorktreeFailedReason } from "../goal-board/worktree.ts";
 import { IndexingError } from "../memory/embedding/indexer.ts";
 import { VectorIndexError } from "../memory/embedding/vector-index.ts";
 import { causeTagsOf, errorCodesOf, failureNameOf, withErrorCodes } from "./failure-tag.ts";
@@ -22,12 +22,12 @@ describe("causeTagsOf", () => {
   it("starts after the failure's own reason, but keeps a cause that is not its reason", () => {
     expect(failureNameOf(locked)).toBe("SqlError:LockTimeoutError");
     expect(causeTagsOf(locked)).toEqual([]);
-    const failed = CardWorktreeFailed.make({
+    const failed = GoalTaskWorktreeFailed.make({
       operation: "checkout",
-      reason: CardWorktreeFailedReason.cases.GitFailed.make({ exitCode: 128 }),
+      reason: GoalTaskWorktreeFailedReason.cases.GitFailed.make({ exitCode: 128 }),
       cause: locked,
     });
-    expect(failureNameOf(failed)).toBe("CardWorktreeFailed:GitFailed");
+    expect(failureNameOf(failed)).toBe("GoalTaskWorktreeFailed:GitFailed");
     expect(causeTagsOf(failed)).toEqual(["SqlError:LockTimeoutError"]);
   });
 });

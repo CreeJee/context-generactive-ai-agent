@@ -5,7 +5,7 @@ import { GoalOrder } from "../../src/goal-board/goal-order.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { Boards } from "../../src/workflow/board.ts";
 import { BoardIntent } from "../../src/workflow/board-edit.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { freshSession, testAgent } from "../support/test-env.ts";
 
@@ -19,9 +19,9 @@ const goal = {
   status: "active" as const,
 };
 
-const card = (id: string) => ({
+const goalTask = (id: string) => ({
   id,
-  title: `Card ${id}`,
+  title: `Goal task ${id}`,
   description: id,
   dependsOn: [],
   acceptanceCriteria: [`${id} done`],
@@ -31,7 +31,7 @@ const card = (id: string) => ({
 
 const plan = (ids: readonly string[]) => ({
   summary: "Board",
-  cards: ids.map(card),
+  goalTasks: ids.map(goalTask),
   risks: [],
   openQuestions: [],
   status: "ready" as const,
@@ -69,11 +69,11 @@ testAgent()("priority tree of a project's Goals", (it) => {
       expect(yield* order.moveGoal(projectId, second, null)).toEqual([first, second]);
       expect(yield* ranks).toEqual({ [first]: 0, [second]: 1 });
 
-      // Cards are ordered inside their own Plan only: another Plan's card is no place.
+      // Goal tasks are ordered inside their own Plan only: another Plan's Goal task is no place.
       const refused = yield* actions
-        .applyIntent(first, BoardIntent.cases.Reorder.make({ cardId: "a", at: "x" }), user)
+        .applyIntent(first, BoardIntent.cases.Reorder.make({ goalTaskId: "a", at: "x" }), user)
         .pipe(Effect.flip);
-      expect(refused).toMatchObject({ _tag: "BoardActionRefused", reason: "card_missing" });
+      expect(refused).toMatchObject({ _tag: "BoardActionRefused", reason: "goal_task_missing" });
     }),
   );
 });

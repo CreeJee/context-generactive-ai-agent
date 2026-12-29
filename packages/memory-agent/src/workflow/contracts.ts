@@ -1,12 +1,12 @@
 import { Effect, HashSet, Iterable, Match, Predicate, Schema, SchemaTransformation } from "effect";
 import {
   BoardAuthor,
-  CardCounts,
-  CardRisk,
-  CardStatus,
-  cardContractFields,
-  cardHoldFields,
-} from "./card.ts";
+  GoalTaskCounts,
+  GoalTaskRisk,
+  GoalTaskStatus,
+  goalTaskContractFields,
+  goalTaskSuspensionFields,
+} from "./goal-task.ts";
 import { jsonTagged, JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
@@ -25,7 +25,7 @@ export const PlanStatus = Schema.Literals([
 ]);
 export type PlanStatus = typeof PlanStatus.Type;
 
-/** A Plan without its cards, as boards show it. */
+/** A Plan without its Goal tasks, as boards show it. */
 const PlanSummary = Schema.Struct({
   version: Schema.Int,
   status: PlanStatus,
@@ -33,21 +33,23 @@ const PlanSummary = Schema.Struct({
 });
 type PlanSummary = typeof PlanSummary.Type;
 
-/** `GET /api/projects/:project/boards`: one conversation's Plan as a board, without its cards. */
+/** `GET /api/projects/:project/boards`: one conversation's Plan as a board, without its Goal tasks. */
 export const ProjectBoard = Schema.Struct({
   sessionId: Schema.String,
   sessionTitle: Schema.NullOr(Schema.String),
   plan: PlanSummary,
-  /** Cards in each column. */
-  counts: CardCounts,
+  /** Goal tasks in each column. */
+  counts: GoalTaskCounts,
   /** Whether the session's current Goal runs as an active Goal board. */
   boardRunning: Schema.Boolean,
   /** When the Plan was last saved. */
   updatedAt: Schema.String,
   /** The conversation's place among the project's Goals in the priority tree, from 0. */
   rank: Schema.Finite,
-  /** The cards of a running board that wait for the user's approval, in Plan order. */
-  awaitingApproval: Schema.Array(Schema.Struct({ cardId: Schema.String, title: Schema.String })),
+  /** The Goal tasks of a running board that wait for the user's approval, in Plan order. */
+  awaitingApproval: Schema.Array(
+    Schema.Struct({ goalTaskId: Schema.String, title: Schema.String }),
+  ),
 });
 export type ProjectBoard = typeof ProjectBoard.Type;
 
@@ -115,13 +117,13 @@ export type ExpectedResult = typeof ExpectedResult.Type;
 
 /** Where an expected result of the current Goal stands. */
 export const ExpectedResultStatus = JsonTaggedUnion({
-  /** No card serves the expected result. */
+  /** No Goal task serves the expected result. */
   Unplanned: {},
-  /** Cards serving the expected result are not done yet. */
+  /** Goal tasks serving the expected result are not done yet. */
   InProgress: { pending: Schema.Array(Schema.String) },
   /**
-   * Every card serving the expected result is done and no verdict holds for it. `stale` when an
-   * earlier verdict judged another text of the expected result or other card work.
+   * Every Goal task serving the expected result is done and no verdict holds for it. `stale` when an
+   * earlier verdict judged another text of the expected result or other Goal task work.
    */
   AwaitingVerification: { stale: Schema.Boolean },
   Met: { summary: Schema.String },
@@ -185,8 +187,8 @@ export const GoalArtifact = Schema.Struct({
 });
 export type GoalArtifact = typeof GoalArtifact.Type;
 
-/** A card's work: what a replan must leave alone for the card to keep its progress. */
-const cardWorkFields = {
+/** A Goal task's work: what a replan must leave alone for the Goal task to keep its progress. */
+const goalTaskWorkFields = {
   id: Schema.String,
   title: Schema.String,
   description: Schema.String,
@@ -194,13 +196,13 @@ const cardWorkFields = {
   acceptanceCriteria: Schema.Array(Schema.String),
   ruleRefs: Schema.Array(Schema.String),
 } as const;
-export const CardWork = Schema.Struct(cardWorkFields);
-export type CardWork = typeof CardWork.Type;
+export const GoalTaskWork = Schema.Struct(goalTaskWorkFields);
+export type GoalTaskWork = typeof GoalTaskWork.Type;
 
-export const cardFields = {
-  ...cardWorkFields,
+export const goalTaskFields = {
+  ...goalTaskWorkFields,
   expectedResults: Schema.Array(ExpectedResultId).annotate({
-    description: "Ids of the current Goal expected results this card serves.",
+    description: "Ids of the current Goal expected results this Goal task serves.",
   }),
 } as const;
 
@@ -208,29 +210,29 @@ const recordedEvidence = Schema.Array(Schema.String).pipe(
   Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
 );
 
-/** A card as a Plan keeps it. */
-export const keptCardFields = {
-  ...cardFields,
-  // Cards saved before cards named their expected results serve none.
+/** A Goal task as a Plan keeps it. */
+export const keptGoalTaskFields = {
+  ...goalTaskFields,
+  // Goal tasks saved before Goal tasks named their expected results serve none.
   expectedResults: Schema.Array(ExpectedResultId).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
   ),
-  ...cardContractFields,
-  ...cardHoldFields,
-  status: CardStatus,
+  ...goalTaskContractFields,
+  ...goalTaskSuspensionFields,
+  status: GoalTaskStatus,
   evidence: recordedEvidence,
-  /** How many splits the card came from; absent means 0. Only the owner sets it. */
+  /** How many splits the Goal task came from; absent means 0. Only the owner sets it. */
   splitDepth: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 }))),
 } as const;
 
-export const Card = Schema.Struct(keptCardFields);
-export type Card = typeof Card.Type;
+export const GoalTask = Schema.Struct(keptGoalTaskFields);
+export type GoalTask = typeof GoalTask.Type;
 
 const planFields = {
   version: Schema.Int,
   goalVersion: Schema.Int,
   summary: Schema.String,
-  cards: Schema.Array(Card),
+  goalTasks: Schema.Array(GoalTask),
   risks: Schema.Array(Schema.String),
   openQuestions: Schema.Array(Schema.String),
   evidence: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
@@ -301,103 +303,111 @@ export const WorkflowState = StoredWorkflowState.pipe(
 );
 export type WorkflowState = typeof WorkflowState.Type;
 
-const CardText = Schema.String.pipe(
+const GoalTaskText = Schema.String.pipe(
   Schema.check(Schema.isTrimmed(), Schema.isMinLength(1)),
-).annotate({ identifier: "CardText" });
+).annotate({ identifier: "GoalTaskText" });
 
-/** A card the user adds; the owner gives it its id and status. */
-export const CardDraft = Schema.Struct({
-  title: CardText,
+/** A Goal task the user adds; the owner gives it its id and status. */
+export const GoalTaskDraft = Schema.Struct({
+  title: GoalTaskText,
   description: Schema.String,
   dependsOn: Schema.Array(Schema.String),
   acceptanceCriteria: Schema.Array(Schema.String),
   ruleRefs: Schema.optionalKey(Schema.Array(Schema.String)),
   expectedResults: Schema.optionalKey(Schema.Array(ExpectedResultId)),
   boundaries: Schema.optionalKey(Schema.Array(Schema.String)),
-  risk: Schema.optionalKey(CardRisk),
+  risk: Schema.optionalKey(GoalTaskRisk),
   requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
   developerDecision: Schema.optionalKey(Schema.String),
-  // A tool that takes several cards states the shape once, as a JSON Schema definition.
-}).annotate({ identifier: "CardDraft" });
-export type CardDraft = typeof CardDraft.Type;
+  // A tool that takes several Goal tasks states the shape once, as a JSON Schema definition.
+}).annotate({ identifier: "GoalTaskDraft" });
+export type GoalTaskDraft = typeof GoalTaskDraft.Type;
 
-/** Fields the user changes on a card. An absent key keeps the value; null clears a contract field. */
-export const CardPatch = Schema.Struct({
-  title: Schema.optionalKey(CardText),
+/** Fields the user changes on a Goal task. An absent key keeps the value; null clears a contract field. */
+export const GoalTaskPatch = Schema.Struct({
+  title: Schema.optionalKey(GoalTaskText),
   description: Schema.optionalKey(Schema.String),
   dependsOn: Schema.optionalKey(Schema.Array(Schema.String)),
   acceptanceCriteria: Schema.optionalKey(Schema.Array(Schema.String)),
   ruleRefs: Schema.optionalKey(Schema.Array(Schema.String)),
   expectedResults: Schema.optionalKey(Schema.Array(ExpectedResultId)),
   boundaries: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
-  risk: Schema.optionalKey(Schema.NullOr(CardRisk)),
+  risk: Schema.optionalKey(Schema.NullOr(GoalTaskRisk)),
   requiredEvidence: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
   developerDecision: Schema.optionalKey(Schema.NullOr(Schema.String)),
-}).annotate({ identifier: "CardPatch" });
-export type CardPatch = typeof CardPatch.Type;
+}).annotate({ identifier: "GoalTaskPatch" });
+export type GoalTaskPatch = typeof GoalTaskPatch.Type;
 
 const Index = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)));
 
 /** A user's board change. `planVersion` is the Plan the user saw; a newer one refuses it. */
 export const BoardEdit = JsonTaggedUnion({
-  AddCard: {
+  AddGoalTask: {
     planVersion: Schema.Int,
-    card: CardDraft,
+    goalTask: GoalTaskDraft,
     index: Schema.optionalKey(Index),
   },
-  EditCard: {
+  EditGoalTask: {
     planVersion: Schema.Int,
-    cardId: Schema.String,
-    patch: CardPatch,
+    goalTaskId: Schema.String,
+    patch: GoalTaskPatch,
   },
-  MoveCard: { planVersion: Schema.Int, cardId: Schema.String, index: Index },
-  CancelCard: { planVersion: Schema.Int, cardId: Schema.String },
+  MoveGoalTask: { planVersion: Schema.Int, goalTaskId: Schema.String, index: Index },
+  CancelGoalTask: { planVersion: Schema.Int, goalTaskId: Schema.String },
   /** Ends the Plan without completing it, for work that was finished elsewhere or is no longer wanted. */
   ClosePlan: { planVersion: Schema.Int },
 });
 export type BoardEdit = typeof BoardEdit.Type;
 
-const CardPosition = Index.annotate({
-  identifier: "CardPosition",
-  description: "0-based position in the Plan's card list.",
+const GoalTaskPosition = Index.annotate({
+  identifier: "GoalTaskPosition",
+  description: "0-based position in the Plan's Goal task list.",
 });
 
-/** List fields of a card that patch_items can append to or remove from. */
-export const CardList = Schema.Literals([
+/** List fields of a Goal task that patch_items can append to or remove from. */
+export const GoalTaskList = Schema.Literals([
   "dependsOn",
   "acceptanceCriteria",
   "ruleRefs",
   "expectedResults",
   "boundaries",
   "requiredEvidence",
-]).annotate({ identifier: "CardList" });
-export type CardList = typeof CardList.Type;
+]).annotate({ identifier: "GoalTaskList" });
+export type GoalTaskList = typeof GoalTaskList.Type;
 
-/** One change the model makes to the current Plan's cards; `action` picks it. */
+/** One change the model makes to the current Plan's Goal tasks; `action` picks it. */
 export const PlanEdit = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("add"),
-    // The model names the id so dependencies and later edits can refer to the new card.
-    card: Schema.Struct(cardFields),
-    index: Schema.optionalKey(CardPosition),
+    // The model names the id so dependencies and later edits can refer to the new Goal task.
+    goalTask: Schema.Struct(goalTaskFields),
+    index: Schema.optionalKey(GoalTaskPosition),
   }),
-  Schema.Struct({ action: Schema.Literal("edit"), cardId: Schema.String, patch: CardPatch }),
+  Schema.Struct({
+    action: Schema.Literal("edit"),
+    goalTaskId: Schema.String,
+    patch: GoalTaskPatch,
+  }),
   Schema.Struct({
     action: Schema.Literal("patch_items"),
-    cardId: Schema.String,
-    list: CardList,
-    add: Schema.optionalKey(Schema.Array(CardText)),
-    remove: Schema.optionalKey(Schema.Array(CardText)),
+    goalTaskId: Schema.String,
+    list: GoalTaskList,
+    add: Schema.optionalKey(Schema.Array(GoalTaskText)),
+    remove: Schema.optionalKey(Schema.Array(GoalTaskText)),
   }),
-  Schema.Struct({ action: Schema.Literal("move"), cardId: Schema.String, index: CardPosition }),
-  Schema.Struct({ action: Schema.Literal("remove"), cardId: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("move"),
+    goalTaskId: Schema.String,
+    index: GoalTaskPosition,
+  }),
+  Schema.Struct({ action: Schema.Literal("remove"), goalTaskId: Schema.String }),
 ]);
 export type PlanEdit = typeof PlanEdit.Type;
 
 /** Changes to the Plan version the model read, applied in order and saved as its next version. */
 export const EditPlan = Schema.Struct({
   planVersion: Schema.Int,
-  summary: Schema.optionalKey(CardText),
+  summary: Schema.optionalKey(GoalTaskText),
   status: Schema.optionalKey(Schema.Literals(["draft", "ready"])),
   risks: Schema.optionalKey(Schema.Array(Schema.String)),
   openQuestions: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -405,9 +415,9 @@ export const EditPlan = Schema.Struct({
 });
 export type EditPlan = typeof EditPlan.Type;
 
-/** What a user asked of an executing card; the planner resolves it. */
+/** What a user asked of an executing Goal task; the planner resolves it. */
 export const UserChange = JsonTaggedUnion({
-  Edit: { patch: CardPatch },
+  Edit: { patch: GoalTaskPatch },
   Cancel: {},
 });
 export type UserChange = typeof UserChange.Type;
@@ -421,7 +431,7 @@ export const UserChangeRequestStatus = Schema.Literals([
 
 export const UserChangeRequest = Schema.Struct({
   id: Schema.Int,
-  cardId: Schema.String,
+  goalTaskId: Schema.String,
   planVersion: Schema.Int,
   change: UserChange,
   status: UserChangeRequestStatus,
@@ -431,54 +441,58 @@ export const UserChangeRequest = Schema.Struct({
 export type UserChangeRequest = typeof UserChangeRequest.Type;
 
 /**
- * What a person means by dragging a card on the board. The board turns a drop into one of these;
- * the owner decides the card's status from it.
+ * What a person means by dragging a Goal task on the board. The board turns a drop into one of these;
+ * the owner decides the Goal task's status from it.
  */
 export const BoardIntent = JsonTaggedUnion({
-  /** Same column: the card takes the place of `at`, which ranks it in its Goal's queue. */
-  Reorder: { cardId: Schema.String, at: Schema.String },
-  /** A blocked card goes back on the queue with a fresh attempt record. */
-  Requeue: { cardId: Schema.String },
-  Hold: { cardId: Schema.String },
-  Release: { cardId: Schema.String },
-  /** A card the planner added, waiting for approval, may run; refusing it is `Cancel`. */
-  Approve: { cardId: Schema.String },
-  /** A change to an executing card, which the planner resolves. */
-  ChangeRequest: { cardId: Schema.String, patch: CardPatch },
-  Cancel: { cardId: Schema.String },
+  /** Same column: the Goal task takes the place of `at`, which ranks it in its Goal's queue. */
+  Reorder: { goalTaskId: Schema.String, at: Schema.String },
+  /** A blocked Goal task goes back on the queue with a fresh attempt record. */
+  Requeue: { goalTaskId: Schema.String },
+  Suspend: { goalTaskId: Schema.String },
+  Resume: { goalTaskId: Schema.String },
+  /** A Goal task the planner added, waiting for approval, may run; refusing it is `Cancel`. */
+  Approve: { goalTaskId: Schema.String },
+  /** A change to an executing Goal task, which the planner resolves. */
+  ChangeRequest: { goalTaskId: Schema.String, patch: GoalTaskPatch },
+  Cancel: { goalTaskId: Schema.String },
   /**
-   * The card leaves this Plan for another conversation's Plan of the same project, placed before
+   * The Goal task leaves this Plan for another conversation's Plan of the same project, placed before
    * `at` there (or last). It keeps its contract, loses its dependencies and starts over there.
    */
-  Transfer: { cardId: Schema.String, toSessionId: Schema.String, at: Schema.NullOr(Schema.String) },
+  Transfer: {
+    goalTaskId: Schema.String,
+    toSessionId: Schema.String,
+    at: Schema.NullOr(Schema.String),
+  },
 });
 export type BoardIntent = typeof BoardIntent.Type;
 
-/** A card with the author of the latest revision that changed it, when one is recorded. */
-export const BoardCard = Schema.Struct({
-  card: Card,
+/** A Goal task with the author of the latest revision that changed it, when one is recorded. */
+export const BoardGoalTask = Schema.Struct({
+  goalTask: GoalTask,
   lastChange: Schema.NullOr(
     Schema.Struct({ author: Schema.NullOr(BoardAuthor), at: Schema.String }),
   ),
 });
-export type BoardCard = typeof BoardCard.Type;
+export type BoardGoalTask = typeof BoardGoalTask.Type;
 
-/** One saved revision that changed cards, newest first in the view. */
+/** One saved revision that changed Goal tasks, newest first in the view. */
 export const BoardRevision = Schema.Struct({
   revisionId: Schema.Int,
   at: Schema.String,
   /** Null for revisions saved before authors were recorded, or by phase and lifecycle saves. */
   author: Schema.NullOr(BoardAuthor),
   detail: Schema.String,
-  cardIds: Schema.Array(Schema.String),
+  goalTaskIds: Schema.Array(Schema.String),
 });
 export type BoardRevision = typeof BoardRevision.Type;
 
 /** `GET /api/sessions/:session/board`: the Plan as a board and how it got there. */
 export const BoardView = Schema.Struct({
   plan: Schema.NullOr(PlanSummary),
-  cards: Schema.Array(BoardCard),
-  /** The current Goal's expected results, which cards name by id, each with where it stands. */
+  goalTasks: Schema.Array(BoardGoalTask),
+  /** The current Goal's expected results, which Goal tasks name by id, each with where it stands. */
   expectedResults: Schema.Array(BoardExpectedResult),
   history: Schema.Array(BoardRevision),
   pendingChanges: Schema.Array(UserChangeRequest),
@@ -490,28 +504,28 @@ export const BoardEditApplied = Schema.TaggedStruct("Applied", { state: Workflow
   jsonTagged,
 );
 
-/** A change to an executing card, stored as a request the planner resolves. */
+/** A change to an executing Goal task, stored as a request the planner resolves. */
 export const BoardEditRequested = Schema.TaggedStruct("Requested", {
   request: UserChangeRequest,
 }).pipe(jsonTagged);
 
 export const BoardEditResultCases = Schema.Union([BoardEditApplied, BoardEditRequested]);
-/** Answer to a board change: the saved state, or the request stored for an executing card. */
+/** Answer to a board change: the saved state, or the request stored for an executing Goal task. */
 export type BoardEditResultCases = typeof BoardEditResultCases.Type;
 
-/** Why a board change is refused: the Plan or the card moved on. */
+/** Why a board change is refused: the Plan or the Goal task moved on. */
 export const BoardEditRefusalReason = Schema.Literals([
   "plan_missing",
   "plan_closed",
   "plan_version_conflict",
-  "card_missing",
-  "card_finished",
-  "card_status_changed",
-  "card_transition_invalid",
-  "card_not_waiting",
-  "card_held",
-  "card_not_held",
-  "card_not_pending",
+  "goal_task_missing",
+  "goal_task_finished",
+  "goal_task_status_changed",
+  "goal_task_transition_invalid",
+  "goal_task_not_waiting",
+  "goal_task_suspended",
+  "goal_task_not_suspended",
+  "goal_task_not_pending",
 ]);
 
 const blockerFields = {
@@ -573,7 +587,7 @@ export const WorkflowExecutionState = JsonTaggedUnion({
 export type WorkflowExecutionState = typeof WorkflowExecutionState.Type;
 
 /** A note the page shows beside the workflow state; see `Workflows.display`. */
-export const WorkflowDisplay = Schema.Literal("card_reclassifying");
+export const WorkflowDisplay = Schema.Literal("goal_task_reclassifying");
 export type WorkflowDisplay = typeof WorkflowDisplay.Type;
 
 export const WorkflowActionReason = Schema.Literals([

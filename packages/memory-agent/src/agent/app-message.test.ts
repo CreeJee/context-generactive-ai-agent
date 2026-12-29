@@ -20,7 +20,7 @@ const notification = (
 });
 
 describe("endedTasks", () => {
-  it("counts the tasks the chat started, not the board's card attempts and checks", () => {
+  it("counts the tasks the chat started, not the board's Goal task attempts and checks", () => {
     expect(
       endedTasks({
         tasks: [

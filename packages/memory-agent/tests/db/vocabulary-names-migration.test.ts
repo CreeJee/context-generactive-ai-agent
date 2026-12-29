@@ -11,15 +11,19 @@ import { migrations, vocabularyNamesMigration } from "../../src/db/migrations.ts
 import { RelayedApprovalExecution } from "../../src/approvals/relayed.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { boardRunId } from "../../src/goal-board/board-run.ts";
-import { BoardStorageFailed } from "../../src/goal-board/card-attempts.ts";
-import { CardAttemptExecution, cardQueueName } from "../../src/goal-board/card-queue.ts";
+import { GoalChange } from "../../src/goal-board/contracts.ts";
 import { DeveloperDecisionExecution } from "../../src/goal-board/developer-decision.ts";
 import {
   DecisionKind,
   developerDecisionWorkflow,
 } from "../../src/goal-board/developer-decision-schema.ts";
+import { BoardStorageFailed } from "../../src/goal-board/goal-task-attempts.ts";
+import {
+  GoalTaskAttemptExecution,
+  goalTaskQueueName,
+} from "../../src/goal-board/goal-task-queue.ts";
 import { WikiVocabularyEntry } from "../../src/wiki/contracts.ts";
-import { GoalArtifact, Card } from "../../src/workflow/contracts.ts";
+import { GoalArtifact, GoalTask } from "../../src/workflow/contracts.ts";
 import {
   OwnerWorkflowStorage,
   ownerWorkflowStorageLayer,
@@ -35,7 +39,7 @@ const tempFile = Effect.gen(function* () {
 const json = (value: JsonValue) => JSON.stringify(value);
 const success = (value: JsonValue) => json({ _tag: "Success", value });
 
-const request = { sessionId: "s", goalInstanceId: "g", cardId: "__goal__" };
+const request = { sessionId: "s", goalInstanceId: "g" };
 const rejection = {
   rejections: 2,
   specSummary: "The outcomes hold.",
@@ -111,7 +115,7 @@ const calls: ReadonlyArray<{
     before: ["update_plan", { steps: [{ id: "S1", outcomes: ["O1"], humanDecision: "steps" }] }],
     after: [
       "write_plan",
-      { cards: [{ id: "S1", expectedResults: ["O1"], developerDecision: "steps" }] },
+      { goalTasks: [{ id: "S1", expectedResults: ["O1"], developerDecision: "steps" }] },
     ],
   },
   {
@@ -128,8 +132,8 @@ const calls: ReadonlyArray<{
       "edit_plan",
       {
         edits: [
-          { action: "add", card: { id: "S2" } },
-          { action: "patch_items", cardId: "S1", list: "expectedResults", add: ["outcomes"] },
+          { action: "add", goalTask: { id: "S2" } },
+          { action: "patch_items", goalTaskId: "S1", list: "expectedResults", add: ["outcomes"] },
         ],
       },
     ],
@@ -149,8 +153,18 @@ const calls: ReadonlyArray<{
     after: ["edit_goal_board", { edit: { action: "reverify" } }],
   },
   {
-    before: ["edit_goal_questions", { edit: { action: "record_assumption", summary: "" } }],
-    after: ["edit_domain_questions", { edit: { action: "record_agent_assumption", summary: "" } }],
+    before: ["yield_card", { reason: { type: "TooLarge", report: "yield_card" } }],
+    after: ["request_goal_task_decision", { reason: { type: "TooLarge", report: "yield_card" } }],
+  },
+  {
+    before: [
+      "edit_goal_questions",
+      { edit: { action: "record_assumption", summary: "card", cardId: "S1" } },
+    ],
+    after: [
+      "edit_domain_questions",
+      { edit: { action: "record_agent_assumption", summary: "card", goalTaskId: "S1" } },
+    ],
   },
   {
     before: [
@@ -178,16 +192,12 @@ const calling = (when: "before" | "after") => ({
   })),
 });
 
-/** A card attempt with the ids 0.11.4 gave it and its queue item. */
-const attempt = {
-  sessionId: "s",
-  goalInstanceId: "e7f9af2d-5c21-48d6-9385-e6b43d117e4e",
-  cardId: "C1-status-mapping",
-  attemptNo: 1,
-  goalVersion: 1,
-  planVersion: 1,
-  notes: [],
-};
+/** A Goal task attempt as the board makes it now, and as 0.11.4 stored it. */
+const attemptOf = { sessionId: "s", goalInstanceId: "e7f9af2d-5c21-48d6-9385-e6b43d117e4e" };
+const attemptVersions = { attemptNo: 1, goalVersion: 1, planVersion: 1, notes: [] };
+const attempt = { ...attemptOf, goalTaskId: "C1-status-mapping", ...attemptVersions };
+const attemptBefore = { ...attemptOf, cardId: attempt.goalTaskId, ...attemptVersions };
+/** The ids 0.11.4 gave it and its queue item. */
 const attemptIds = {
   execution: "ce7927758745bf71192e14d056012b65",
   item: "007e87e76b7119d823fc7bf3fa1ede25",
@@ -198,12 +208,15 @@ const attemptToken = DurableDeferred.TokenParsed.make({
   deferredName: `DurableQueue/KanbanCard/${attemptIds.item}`,
 }).asToken;
 const verifierRun = "kanban:g:outcome:O2:verify:x";
-/** What a card's agent asked in a run, stored with its fields in the schema's order. */
-const approval = (runId: string): typeof RelayedApprovalExecution.payloadSchema.Encoded => ({
+/** What a Goal task's agent asked in a run, stored with its fields in the schema's order. */
+const approval = (
+  runId: string,
+  name: string,
+): typeof RelayedApprovalExecution.payloadSchema.Encoded => ({
   approvalId: "a",
   sessionId: "s",
   runId,
-  requester: { type: "subagent", subagentId: "board", name: null },
+  requester: { type: "subagent", subagentId: "worker", name },
   toolName: "run_command",
   argumentsJson: "{}",
   reason: "",
@@ -213,10 +226,10 @@ const approval = (runId: string): typeof RelayedApprovalExecution.payloadSchema.
 });
 const storageFailure = {
   _tag: "KanbanStorageFailed",
-  operation: "attempt",
+  operation: "card",
   reason: { type: "Missing" },
 };
-/** Run ids of cards named outcome beside the one of a run that verifies an expected result. */
+/** Run ids of Goal tasks named outcome beside the one of a run that verifies an expected result. */
 const runIds = [
   { before: "kanban:g:outcome:1", after: boardRunId("g", "outcome", 1) },
   { before: "kanban:g:outcome:verify:x", after: boardRunId("g", "outcome", "verify", "x") },
@@ -237,22 +250,33 @@ const seed = `
       outcomes: ["one"],
     },
   )}', '${json({
-    steps: [{ ...step, outcomes: ["O1"], status: "human_decision", humanDecision: "Which?" }],
+    steps: [
+      {
+        ...step,
+        outcomes: ["O1"],
+        status: "human_decision",
+        humanDecision: "Which?",
+        hold: { by: { type: "User" }, at: "old" },
+      },
+    ],
   })}');
   INSERT INTO owner_workflow_executions (execution_id, workflow_name, payload_json, status) VALUES
     ('waiting', 'HumanDecisionExecution', '${json({
       ...request,
+      cardId: "__goal__",
       key: "spec_check_rejected:1",
     })}', 'suspended'),
     ('unreadable', 'HumanDecisionExecution', '${json({ sessionId: "s" })}', 'interrupted'),
-    ('${attemptIds.execution}', 'KanbanCardAttempt', '${json(attempt)}', 'suspended'),
-    ('approval', 'RelayedApprovalExecution', '${json(approval("kanban:g:S1:1"))}', 'suspended');
+    ('stopped', 'HumanDecisionExecution', '${json({ sessionId: "s" })}', 'interrupted'),
+    ('${attemptIds.execution}', 'KanbanCardAttempt', '${json(attemptBefore)}', 'suspended'),
+    ('approval', 'RelayedApprovalExecution',
+      '${json(approval("kanban:g:S1:1", "card-S1-g1"))}', 'suspended');
   INSERT INTO owner_workflow_clocks
   VALUES ('approval', 'c', 'RelayedApprovalExecution', 'd', 1, 'scheduled');
   INSERT INTO persisted_queue_items (queue_name, id, element_json, state, visible_at, created_at,
     updated_at)
   VALUES ('DurableQueue/KanbanCard', '${attemptIds.item}',
-    '${json({ token: attemptToken, payload: attempt })}', 'pending', 0, 0, 0);
+    '${json({ token: attemptToken, payload: attemptBefore })}', 'pending', 0, 0, 0);
   INSERT INTO owner_workflow_executions
     (execution_id, workflow_name, payload_json, status, result_json)
   VALUES ('done', 'GoalExecution', '{}', 'completed', '${json({
@@ -275,18 +299,22 @@ const seed = `
     check: "interface",
     ...rejection,
   })}', 0);
-  INSERT INTO human_decision_closures VALUES ('unreadable', 'orchestrator_cancelled', 'old');
+  INSERT INTO human_decision_closures VALUES ('stopped', 'card_stopped', 'old'),
+    ('unreadable', 'orchestrator_cancelled', 'old');
+  INSERT INTO goal_assumptions VALUES ('p', 'g', 'A1', 'card', '', 'S1', 'card_agent', 'old');
   INSERT INTO kanban_goal_schedules (goal_instance_id, merge_json, created_at, updated_at)
   VALUES ('g', '${json({ type: "AwaitingDecision", requestId: "waiting" })}', 0, 0);
   INSERT INTO kanban_goals (goal_instance_id, project_root, mode, goal_version, status, created_at,
-    updated_at, planner_situation)
-  VALUES ('g', '/tmp/p', 'worktree', 1, 'active', 0, 0, 'outcomes_open|outcome:O1');
+    updated_at, planner_situation, hold_json)
+  VALUES ('g', '/tmp/p', 'worktree', 1, 'active', 0, 0, 'outcomes_open|card_yielded|outcome:O1',
+    '${json({ _tag: "GoalChanged", fromVersion: 1, toVersion: 2, cards: ["S1"] })}');
   INSERT INTO kanban_card_attempts (goal_instance_id, card_id, attempt_no, goal_version,
     plan_version, outcome_json, created_at, updated_at)
-  VALUES ('g', 'S1', 1, 1, 1, '${json({ type: "Stopped", cardStatus: "human_decision" })}', 0, 0);
+  VALUES ('g', 'S1', 1, 1, 1, '${json({ type: "Stopped", cardStatus: "human_decision" })}', 0, 0),
+    ('g', 'S1', 2, 1, 1, '${json({ type: "Yielded", reason: { type: "TooLarge" } })}', 0, 0);
   INSERT INTO kanban_card_attempts (goal_instance_id, card_id, attempt_no, goal_version,
     plan_version, queue_item_id, created_at, updated_at)
-  VALUES ('${attempt.goalInstanceId}', '${attempt.cardId}', 1, 1, 1, '${attemptIds.item}', 0, 0);
+  VALUES ('${attempt.goalInstanceId}', '${attempt.goalTaskId}', 1, 1, 1, '${attemptIds.item}', 0, 0);
   INSERT INTO queued_messages (id, session_id, seq, text, state, delivered_via, created_at, updated_at)
   VALUES ('q', 's', 1, 'next_turn', 'delivered', 'next_turn', 0, 0);
   INSERT INTO project_terms (project_id, term, meaning, source, reference, saved_at)
@@ -309,7 +337,10 @@ const seed = `
   VALUES ('board', 's', 'outcome-O1-verify', 'completed', 'kanban:g', '', 0, 0),
     ('board-taken', 's', 'outcome-O2-verify', 'completed', 'kanban:g', '', 0, 0),
     ('user', 's', 'outcome-O3-verify', 'completed', 'run', '', 0, 0),
-    ('user-taking', 's', 'expected-result-O2-verify', 'completed', 'run', '', 0, 0);
+    ('user-taking', 's', 'expected-result-O2-verify', 'completed', 'run', '', 0, 0),
+    ('user-worker', 's', 'card-S2-g1', 'completed', 'run', '', 0, 0),
+    ('verifier', 's', 'card-S1-verify-2', 'completed', 'kanban:g', '', 0, 0),
+    ('worker', 's', 'card-S1-g1', 'completed', 'kanban:g', '', 0, 0);
   INSERT INTO work_tasks (id, project_id, parent_run_id, parent_tool_call_id, agent_id, agent_name,
     status, title, request, created_at, updated_at)
   VALUES ('task', 'p', '${verifierRun}', '${verifierRun}', 'board-taken', 'outcome-O2-verify',
@@ -363,7 +394,7 @@ describe("what 0.11.4 stored", () => {
         const storage = Context.get(context, OwnerWorkflowStorage);
         yield* Effect.gen(function* () {
           const [revision] = yield* sqlAll(
-            `SELECT author_json, goal_json, plan_json -> '$.cards[0]' AS card
+            `SELECT author_json, goal_json, plan_json -> '$.goalTasks[0]' AS goalTask
              FROM workflow_state_revisions`,
           );
           expect(revision?.author_json).toBe(json({ type: "Run", runId: "board-merge:g" }));
@@ -373,15 +404,20 @@ describe("what 0.11.4 stored", () => {
             ),
           ).toMatchObject({ ...goal, expectedResults: [{ id: "O1", text: "one" }] });
           expect(
-            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Card))(revision?.card),
+            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(GoalTask))(revision?.goalTask),
           ).toMatchObject({
             ...step,
             expectedResults: ["O1"],
             status: "developer_decision",
             developerDecision: "Which?",
+            suspended: { at: "old" },
           });
 
-          const payload = { ...request, key: "spec_verification_rejected:1" };
+          const payload = {
+            ...request,
+            goalTaskId: "__goal__",
+            key: "spec_verification_rejected:1",
+          };
           const requestId = yield* DeveloperDecisionExecution.executionId(payload);
           expect(
             yield* storage.admit({
@@ -443,50 +479,78 @@ describe("what 0.11.4 stored", () => {
             }),
           );
           expect(
-            yield* sqlAll("SELECT execution_id, reason FROM developer_decision_closures"),
-          ).toEqual([{ execution_id: "unreadable", reason: "planner_cancelled" }]);
+            yield* sqlAll(
+              "SELECT execution_id, reason FROM developer_decision_closures ORDER BY execution_id",
+            ),
+          ).toEqual([
+            { execution_id: "stopped", reason: "goal_task_stopped" },
+            { execution_id: "unreadable", reason: "planner_cancelled" },
+          ]);
+          expect(
+            yield* sqlAll("SELECT summary, goal_task_id, recorded_by FROM agent_assumptions"),
+          ).toEqual([{ summary: "card", goal_task_id: "S1", recorded_by: "goal_task_agent" }]);
           expect(yield* sqlAll("SELECT merge_json FROM goal_schedules")).toEqual([
             { merge_json: json({ type: "AwaitingDecision", requestId }) },
           ]);
 
           // An attempt at work goes on: the board finds it, and the queue's answer reaches it.
-          const executionId = yield* CardAttemptExecution.executionId(attempt);
+          const executionId = yield* GoalTaskAttemptExecution.executionId(attempt);
           expect(
             yield* storage.admit({
-              workflowName: CardAttemptExecution._tag,
+              workflowName: GoalTaskAttemptExecution._tag,
               executionId,
               payload: attempt,
             }),
           ).toMatchObject({ executionId, status: "suspended" });
           const queueItemId = yield* Activity.idempotencyKey(
-            `${cardQueueName}/${attempt.goalInstanceId}:${attempt.cardId}:1`,
+            `${goalTaskQueueName}/${attempt.goalInstanceId}:${attempt.goalTaskId}:1`,
           ).pipe(
             Effect.provideService(
               WorkflowEngine.WorkflowInstance,
-              WorkflowEngine.WorkflowInstance.initial(CardAttemptExecution, executionId),
+              WorkflowEngine.WorkflowInstance.initial(GoalTaskAttemptExecution, executionId),
             ),
           );
           const [item] = yield* sqlAll(
-            "SELECT id, queue_name, element_json ->> '$.token' AS token FROM persisted_queue_items",
+            `SELECT id, queue_name, element_json ->> '$.token' AS token,
+               element_json -> '$.payload' AS payload FROM persisted_queue_items`,
           );
-          expect(item).toMatchObject({ id: queueItemId, queue_name: cardQueueName });
+          expect(item).toMatchObject({
+            id: queueItemId,
+            queue_name: goalTaskQueueName,
+            payload: json(attempt),
+          });
           expect(
             yield* Schema.decodeUnknownEffect(DurableDeferred.TokenParsed.FromString)(item?.token),
           ).toMatchObject({
-            workflowName: CardAttemptExecution._tag,
+            workflowName: GoalTaskAttemptExecution._tag,
             executionId,
-            deferredName: `${cardQueueName}/${queueItemId}`,
+            deferredName: `${goalTaskQueueName}/${queueItemId}`,
           });
 
-          expect(yield* sqlAll("SELECT planner_situation FROM goal_boards")).toEqual([
-            { planner_situation: "expected_results_open|expected_result:O1" },
-          ]);
+          const [board] = yield* sqlAll(
+            "SELECT planner_situation, goal_change_json FROM goal_boards",
+          );
+          expect(board?.planner_situation).toBe(
+            "expected_results_open|goal_task_decision_requested|expected_result:O1",
+          );
           expect(
-            yield* sqlAll("SELECT result_json, queue_item_id FROM card_attempts ORDER BY card_id"),
+            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(GoalChange))(
+              board?.goal_change_json,
+            ),
+          ).toEqual(GoalChange.make({ fromVersion: 1, toVersion: 2, goalTasks: ["S1"] }));
+          expect(
+            yield* sqlAll(
+              `SELECT result_json, queue_item_id FROM goal_task_attempts
+               ORDER BY goal_task_id, attempt_no`,
+            ),
           ).toEqual([
             { result_json: null, queue_item_id: queueItemId },
             {
-              result_json: json({ type: "Stopped", cardStatus: "developer_decision" }),
+              result_json: json({ type: "Stopped", goalTaskStatus: "developer_decision" }),
+              queue_item_id: null,
+            },
+            {
+              result_json: json({ type: "DecisionRequested", reason: { type: "TooLarge" } }),
               queue_item_id: null,
             },
           ]);
@@ -518,6 +582,9 @@ describe("what 0.11.4 stored", () => {
             { id: "board-taken", name: "expected-result-O2-verify-board-taken" },
             { id: "user", name: "outcome-O3-verify" },
             { id: "user-taking", name: "expected-result-O2-verify" },
+            { id: "user-worker", name: "card-S2-g1" },
+            { id: "verifier", name: "goal-task-S1-verify-2" },
+            { id: "worker", name: "goal-task-S1-g1" },
           ]);
           expect(yield* sqlAll("SELECT agent_name FROM work_tasks")).toEqual([
             { agent_name: "expected-result-O2-verify-board-taken" },
@@ -550,7 +617,7 @@ describe("what 0.11.4 stored", () => {
 
           // An answer to the waiting request finds it by the id its run's name of now gives.
           const askedAgain = yield* Schema.decodeEffect(RelayedApprovalExecution.payloadSchema)(
-            approval(boardRunId("g", "S1", 1)),
+            approval(boardRunId("g", "S1", 1), "goal-task-S1-g1"),
           );
           const approvalId = yield* RelayedApprovalExecution.executionId(askedAgain);
           expect(

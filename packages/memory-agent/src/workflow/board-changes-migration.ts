@@ -2,26 +2,26 @@ import { Effect, MutableHashMap, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { legacyMoves, moveTagsInText } from "../db/type-key-migration.ts";
 import { planWithCurrentNames } from "../db/vocabulary-names-migration.ts";
-import { boardChange, revisionCards } from "./workflow.ts";
+import { boardChange, revisionGoalTasks } from "./workflow.ts";
 
 const SessionRow = Schema.Struct({ session_id: Schema.String });
 const RevisionRow = Schema.Struct({ id: Schema.Int, plan_json: Schema.NullOr(Schema.String) });
 
 /**
- * Revisions this step reads name a card's author under `_tag`, as releases up to 0.2.0 wrote, and
- * have names that a later step changes.
+ * Revisions this step reads name a Goal task's author under `_tag`, as releases up to 0.2.0 wrote,
+ * and have names that a later step changes, as the table it writes does.
  */
 const legacyPlan = (json: string | null) =>
   json === null ? null : planWithCurrentNames(moveTagsInText(legacyMoves.boardAuthor)(json));
 
-/** A session's revisions so far: the cards of the latest one it could read, and those it could not. */
+/** A session's revisions so far: the Goal tasks of the latest one it could read, and those it could not. */
 interface Walk {
-  readonly cards: MutableHashMap.MutableHashMap<string, string>;
+  readonly goalTasks: MutableHashMap.MutableHashMap<string, string>;
   readonly unreadable: number;
 }
 
 /**
- * Works out the cards every stored revision changed from the revision before it, session by
+ * Works out the Goal tasks every stored revision changed from the revision before it, session by
  * session in revision order, as saving a new revision does. A revision whose Plan it cannot read
  * records no change, and the next one is compared with the latest one it could read; the board
  * failed to show such a revision before as well.
@@ -52,14 +52,14 @@ export const migrateBoardChanges = Effect.fn("Workflows.migrateBoardChanges")(fu
       Effect.flatMap(revisions(session_id), (rows) =>
         Effect.reduce(
           rows,
-          (): Walk => ({ cards: MutableHashMap.empty(), unreadable: 0 }),
+          (): Walk => ({ goalTasks: MutableHashMap.empty(), unreadable: 0 }),
           (walk, row) =>
-            Effect.matchEffect(revisionCards(legacyPlan(row.plan_json)), {
+            Effect.matchEffect(revisionGoalTasks(legacyPlan(row.plan_json)), {
               onFailure: () => Effect.succeed({ ...walk, unreadable: walk.unreadable + 1 }),
-              onSuccess: (cards) =>
-                boardChange({ before: walk.cards, after: cards }).pipe(
+              onSuccess: (goalTasks) =>
+                boardChange({ before: walk.goalTasks, after: goalTasks }).pipe(
                   Effect.flatMap((change) => record(row.id, session_id, change)),
-                  Effect.as({ ...walk, cards }),
+                  Effect.as({ ...walk, goalTasks }),
                 ),
             }),
         ),

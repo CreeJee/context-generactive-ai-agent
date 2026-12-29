@@ -44,7 +44,7 @@ const RunCodeInput = Schema.Struct({
 /**
  * Whether a program may call each built-in tool, beside what the run's permission mode asks about.
  * The tools that steer the run itself (its Goal and Plan, subagents, background tasks, delegation,
- * board edits, a card's verdict) stay with the model, which decides each call.
+ * board edits, a Goal task's verdict) stay with the model, which decides each call.
  */
 const programCallable = {
   find_memory: true,
@@ -82,7 +82,7 @@ const programCallable = {
   read_wiki: false,
   resolve_plan_graph: false,
   edit_wiki_overlay: false,
-  record_card_verdict: false,
+  record_goal_task_verdict: false,
   run_code: false,
   // A note for later runs: what is worth keeping is the model's own call, not a program's.
   edit_project_commands: false,
@@ -90,8 +90,8 @@ const programCallable = {
   edit_vocabulary: false,
   // Fetching a public page changes no domain state and costs nothing, so a program may loop over pages.
   web_fetch: true,
-  yield_card: false,
-  // Domain questions and assumptions are the planner's and card agent's own judgement.
+  request_goal_task_decision: false,
+  // Domain questions and assumptions are the planner's and Goal task agent's own judgement.
   read_domain_questions: false,
   edit_domain_questions: false,
   record_agent_assumption: false,

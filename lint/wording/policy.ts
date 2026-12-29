@@ -120,13 +120,15 @@ export interface PreferredSpelling {
 export const preferredSpellings = {
   // The board's top-level unit keeps its product name, as in the board and chat code.
   goal: { use: "Goal", avoid: ["목표"] },
-  // Where a Goal's cards show, run and change; short label "보드" stays allowed.
+  // One piece of a Goal's work, run by one agent; always with "Goal" in front.
+  goalTask: { use: "Goal 태스크", avoid: ["카드"] },
+  // Where a Goal's Goal tasks show, run and change; short label "보드" stays allowed.
   goalBoard: { use: "Goal 보드", avoid: ["칸반", "kanban"] },
-  // The fixed rules that start, verify and merge a Goal's cards; no model decides them.
+  // The fixed rules that start, verify and merge a Goal's Goal tasks; no model decides them.
   goalOrchestration: { use: "Goal 오케스트레이션", avoid: ["보드 루프", "board loop"] },
   // A Goal's Plan keeps its product name too.
   plan: { use: "Plan", avoid: ["계획", "플랜"] },
-  // Who writes a Plan, what a Goal and a card must reach, and how both are judged (docs/vocabulary.md).
+  // Who writes a Plan, what a Goal and a Goal task must reach, and how both are judged (docs/vocabulary.md).
   planner: { use: "플래너", avoid: ["오케스트레이터", "계획자", "orchestrator", "planner"] },
   expectedResult: { use: "기대 결과", avoid: ["outcome", "expected result"] },
   acceptanceCriteria: { use: "완료 조건", avoid: ["acceptance criteria"] },

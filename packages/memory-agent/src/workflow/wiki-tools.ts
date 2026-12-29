@@ -2,7 +2,7 @@ import { Effect, Match, Option, Schema } from "effect";
 import { Tool } from "effect/ai";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { readCodeGraph } from "../resolver/code-graph.ts";
-import { PlanCard } from "../resolver/contracts.ts";
+import { PlanGoalTask } from "../resolver/contracts.ts";
 import { resolvePlanDependencies } from "../resolver/resolve-plan.ts";
 import {
   Adr,
@@ -30,8 +30,8 @@ export interface WikiToolSession {
   readonly projectRoot: string;
   readonly goalInstanceId: string | null;
   readonly goal: { readonly version: number; readonly status: string } | null;
-  /** The stored Plan's cards, as the resolver reads them. */
-  readonly planCards: readonly PlanCard[];
+  /** The stored Plan's Goal tasks, as the resolver reads them. */
+  readonly planGoalTasks: readonly PlanGoalTask[];
 }
 
 const SessionProjectRow = Schema.Struct({ project_id: Schema.String, root: Schema.String });
@@ -55,13 +55,13 @@ export const wikiToolSession = Effect.fn("WikiTools.session")(function* (session
     projectRoot: project.root,
     goalInstanceId,
     goal: state.goal === null ? null : { version: state.goal.version, status: state.goal.status },
-    planCards:
+    planGoalTasks:
       state.plan === null
         ? []
-        : state.plan.cards.map((card) => ({
-            id: card.id,
-            dependsOn: card.dependsOn,
-            boundaries: card.boundaries ?? [],
+        : state.plan.goalTasks.map((goalTask) => ({
+            id: goalTask.id,
+            dependsOn: goalTask.dependsOn,
+            boundaries: goalTask.boundaries ?? [],
           })),
   } satisfies WikiToolSession;
 });
@@ -112,8 +112,8 @@ export const EditWikiOverlayInput = Schema.Struct({ edit: WikiEdit });
 export type EditWikiOverlayInput = typeof EditWikiOverlayInput.Type;
 
 const ResolvePlanGraphInput = Schema.Struct({
-  cards: Schema.optional(Schema.Array(PlanCard)).annotate({
-    description: "Candidate cards to check instead of the stored Plan's cards.",
+  goalTasks: Schema.optional(Schema.Array(PlanGoalTask)).annotate({
+    description: "Candidate Goal tasks to check instead of the stored Plan's Goal tasks.",
   }),
 });
 
@@ -140,7 +140,7 @@ export const editWikiOverlay = {
 export const resolvePlanGraph = {
   name: "resolve_plan_graph",
   description:
-    "Check the Plan's cards (or candidate cards) against the Goal HEAD's import graph: missing dependsOn edges between cards whose boundaries import each other, boundary overlaps between unordered cards, budget warnings (too many files, a shared contract module changed with its consumers) and the ADRs whose modulePaths meet each card.",
+    "Check the Plan's Goal tasks (or candidate Goal tasks) against the Goal HEAD's import graph: missing dependsOn edges between Goal tasks whose boundaries import each other, boundary overlaps between unordered Goal tasks, budget warnings (too many files, a shared contract module changed with its consumers) and the ADRs whose modulePaths meet each Goal task.",
   parameters: ResolvePlanGraphInput,
 } as const;
 
@@ -359,7 +359,11 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
         Option.fromNullishOr(current.goalInstanceId),
       ).pipe(
         Effect.map((graph) =>
-          resolvePlanDependencies({ graph, cards: input.cards ?? current.planCards, adrs }),
+          resolvePlanDependencies({
+            graph,
+            goalTasks: input.goalTasks ?? current.planGoalTasks,
+            adrs,
+          }),
         ),
         Effect.catchTags({
           CodeGraphReadFailed: ({ step }) =>

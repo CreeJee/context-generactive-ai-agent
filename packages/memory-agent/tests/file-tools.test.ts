@@ -348,69 +348,81 @@ describe("read, write, edit and delete", () => {
     }).pipe(withTestPlatform),
   );
 
-  it.live("takes an absolute path inside the project, and in a card one in the user's folder", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { root, base } = yield* project(MutableHashMap.fromIterable([["notes.txt", "one\n"]]));
-      yield* fs.writeFileString(path.join(base, "outside.txt"), "outside\n");
-      const { readFile } = yield* fileTools(root);
-      expect(yield* readFile({ path: path.join(root, "notes.txt") })).toMatchObject({
-        path: "notes.txt",
-        content: "one\n",
-      });
-      expect(yield* failureCode(readFile({ path: path.join(base, "outside.txt") }))).toBe(
-        "outside_project",
-      );
+  it.live(
+    "takes an absolute path inside the project, and in a Goal task one in the user's folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, base } = yield* project(
+          MutableHashMap.fromIterable([["notes.txt", "one\n"]]),
+        );
+        yield* fs.writeFileString(path.join(base, "outside.txt"), "outside\n");
+        const { readFile } = yield* fileTools(root);
+        expect(yield* readFile({ path: path.join(root, "notes.txt") })).toMatchObject({
+          path: "notes.txt",
+          content: "one\n",
+        });
+        expect(yield* failureCode(readFile({ path: path.join(base, "outside.txt") }))).toBe(
+          "outside_project",
+        );
 
-      // The card's worktree holds its own copy of the file.
-      const card = path.join(base, "card");
-      yield* fs.makeDirectory(card);
-      yield* fs.writeFileString(path.join(card, "notes.txt"), "card\n");
-      const inCard = yield* fileTools(card, root);
-      expect(yield* inCard.readFile({ path: path.join(root, "notes.txt") })).toMatchObject({
-        path: "notes.txt",
-        content: "card\n",
-        pathMapped: expect.stringContaining("used as notes.txt"),
-      });
-      yield* inCard.writeFile({ path: path.join(root, "new.txt"), content: "new\n" });
-      expect(yield* fs.readFileString(path.join(card, "new.txt"))).toBe("new\n");
-      expect(yield* fs.exists(path.join(root, "new.txt"))).toBe(false);
-    }).pipe(withTestPlatform),
+        // The Goal task's worktree holds its own copy of the file.
+        const goalTask = path.join(base, "goalTask");
+        yield* fs.makeDirectory(goalTask);
+        yield* fs.writeFileString(path.join(goalTask, "notes.txt"), "goalTask\n");
+        const inGoalTask = yield* fileTools(goalTask, root);
+        expect(yield* inGoalTask.readFile({ path: path.join(root, "notes.txt") })).toMatchObject({
+          path: "notes.txt",
+          content: "goalTask\n",
+          pathMapped: expect.stringContaining("used as notes.txt"),
+        });
+        yield* inGoalTask.writeFile({ path: path.join(root, "new.txt"), content: "new\n" });
+        expect(yield* fs.readFileString(path.join(goalTask, "new.txt"))).toBe("new\n");
+        expect(yield* fs.exists(path.join(root, "new.txt"))).toBe(false);
+      }).pipe(withTestPlatform),
   );
 
-  it.live("in a card, reads a file only the user's folder has there, and never changes it", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      // Files git does not track, which the card's worktree never got.
-      const { root, base } = yield* project(
-        MutableHashMap.fromIterable([
-          ["local/notes.txt", "user only\n"],
-          [".env", "TOKEN=1\n"],
-        ]),
-      );
-      const card = path.join(base, "card");
-      yield* fs.makeDirectory(card);
-      const inCard = yield* fileTools(card, root);
-      const notes = path.join(root, "local", "notes.txt");
-      expect(yield* inCard.readFile({ path: notes })).toMatchObject({
-        path: "local/notes.txt",
-        content: "user only\n",
-        pathMapped: expect.stringContaining("read in the user's project folder"),
-      });
-      expect(yield* failureCode(inCard.readFile({ path: path.join(root, ".env") }))).toBe(
-        "credential",
-      );
-      expect(
-        yield* failureCode(inCard.deleteFile({ path: notes, expectedSha256: "0".repeat(64) })),
-      ).toBe("not_found");
-      yield* inCard.writeFile({ path: notes, content: "card\n" });
-      expect(yield* fs.readFileString(path.join(card, "local", "notes.txt"))).toBe("card\n");
-      expect(yield* fs.readFileString(notes)).toBe("user only\n");
-      // Once the card's copy has the file, reads use it.
-      expect(yield* inCard.readFile({ path: notes })).toMatchObject({ content: "card\n" });
-    }).pipe(withTestPlatform),
+  it.live(
+    "in a Goal task, reads a file only the user's folder has there, and never changes it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        // Files git does not track, which the Goal task's worktree never got.
+        const { root, base } = yield* project(
+          MutableHashMap.fromIterable([
+            ["local/notes.txt", "user only\n"],
+            [".env", "TOKEN=1\n"],
+          ]),
+        );
+        const goalTask = path.join(base, "goalTask");
+        yield* fs.makeDirectory(goalTask);
+        const inGoalTask = yield* fileTools(goalTask, root);
+        const notes = path.join(root, "local", "notes.txt");
+        expect(yield* inGoalTask.readFile({ path: notes })).toMatchObject({
+          path: "local/notes.txt",
+          content: "user only\n",
+          pathMapped: expect.stringContaining("read in the user's project folder"),
+        });
+        expect(yield* failureCode(inGoalTask.readFile({ path: path.join(root, ".env") }))).toBe(
+          "credential",
+        );
+        expect(
+          yield* failureCode(
+            inGoalTask.deleteFile({ path: notes, expectedSha256: "0".repeat(64) }),
+          ),
+        ).toBe("not_found");
+        yield* inGoalTask.writeFile({ path: notes, content: "goalTask\n" });
+        expect(yield* fs.readFileString(path.join(goalTask, "local", "notes.txt"))).toBe(
+          "goalTask\n",
+        );
+        expect(yield* fs.readFileString(notes)).toBe("user only\n");
+        // Once the Goal task's copy has the file, reads use it.
+        expect(yield* inGoalTask.readFile({ path: notes })).toMatchObject({
+          content: "goalTask\n",
+        });
+      }).pipe(withTestPlatform),
   );
 
   it.live("creates, replaces only the version that was read, and deletes with a sha256", () =>

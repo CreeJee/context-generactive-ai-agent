@@ -74,12 +74,12 @@ it.effect("keeps active settings when rewriting a file with retired fields", () 
   }),
 );
 
-it.effect("keeps how many cards run at once from a file that calls it kanbanConcurrency", () =>
+it.effect("keeps how many Goal tasks run at once from a file that calls it kanbanConcurrency", () =>
   Effect.gen(function* () {
     const { fs, root, configAt } = yield* fixture;
     yield* fs.writeFileString(`${root}/config.json`, '{"kanbanConcurrency":3,"kagiEnabled":true}');
     const config = yield* configAt(root);
-    expect(yield* config.read).toEqual({ cardConcurrency: 3, kagiEnabled: true });
+    expect(yield* config.read).toEqual({ goalTaskConcurrency: 3, kagiEnabled: true });
     expect(yield* fs.readFileString(`${root}/config.json`)).not.toContain("kanbanConcurrency");
   }),
 );

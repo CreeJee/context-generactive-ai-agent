@@ -198,7 +198,7 @@ describe("durable provider retry", () => {
             version: 3,
             goalVersion: 2,
             summary: "plan",
-            cards: [
+            goalTasks: [
               {
                 id: "p1",
                 title: "p1",

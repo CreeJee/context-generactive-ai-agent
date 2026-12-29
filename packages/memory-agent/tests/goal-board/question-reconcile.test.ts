@@ -3,37 +3,40 @@ import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
 import {
-  card,
+  goalTask,
   executingPlan,
   boardFixture,
   boardTestLayer,
   openBoardOwner,
-  waitForCards,
+  waitForGoalTasks,
 } from "../../src/testing/goal-board.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
 import type { DomainQuestionInput } from "../../src/questions/contracts.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
-import { Workflows, type Card } from "../../src/workflow/workflow.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
+import { Workflows, type GoalTask } from "../../src/workflow/workflow.ts";
 import { BoardActions } from "../../src/goal-board/board-actions.ts";
-import { CardAgentResult, type CardAgentRun } from "../../src/goal-board/card-agent.ts";
-import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
-import { CardHoldReason } from "../../src/goal-board/failures.ts";
+import {
+  GoalTaskAgentResult,
+  type GoalTaskAgentRun,
+} from "../../src/goal-board/goal-task-agent.ts";
+import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
+import { GoalTaskPendingReason } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { GoalMergeState, GoalSchedules } from "../../src/goal-board/goal-schedules.ts";
 import {
   DecisionKind,
   DecisionOccasion,
-  goalDecisionCardId,
+  goalWideDecisionId,
   DeveloperDecisions,
 } from "../../src/goal-board/developer-decision.ts";
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 
-const finished = CardAgentResult.Finished({ report: "done" });
+const finished = GoalTaskAgentResult.Finished({ report: "done" });
 const gitTimeout = { timeout: 30_000 };
 const planner = BoardAuthor.cases.Run.make({ runId: "planner-run" });
 
 const question = (
   questionId: string,
-  affectedCardIds: readonly string[] = [],
+  affectedGoalTaskIds: readonly string[] = [],
 ): DomainQuestionInput => ({
   questionId,
   recipientRole: "운영 담당자",
@@ -47,7 +50,7 @@ const question = (
   defaultChoiceId: "now",
   defaultRationale: "불만이 적습니다",
   affectedRuleIds: [],
-  affectedCardIds,
+  affectedGoalTaskIds,
 });
 
 /** The board owner leaves the question store out; the tests write and read it. */
@@ -58,8 +61,8 @@ const withQuestions = <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.scoped,
   );
 
-const status = (cards: ReadonlyArray<Card>, id: string) =>
-  cards.find((card) => card.id === id)?.status;
+const status = (goalTasks: ReadonlyArray<GoalTask>, id: string) =>
+  goalTasks.find((goalTask) => goalTask.id === id)?.status;
 
 const situation = (goalInstanceId: string) =>
   Effect.gen(function* () {
@@ -77,7 +80,7 @@ const answerOf = (projectId: string, goalInstanceId: string, questionId: string)
 
 layer(boardTestLayer, { excludeTestServices: true })((it) => {
   it.effect(
-    "refuses an unknown choice, keeps cards on the same choice and applies at once before the board runs",
+    "refuses an unknown choice, keeps Goal tasks on the same choice and applies at once before the board runs",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -86,7 +89,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* run(
           Effect.gen(function* () {
-            const board = yield* executingPlan(fixture, [card("a")]);
+            const board = yield* executingPlan(fixture, [goalTask("a")]);
             const store = yield* DomainQuestions;
             const actions = yield* BoardActions;
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q"));
@@ -110,10 +113,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               note: "좋아요",
               resolution: "confirmed_default",
             });
-            const cards = (yield* (yield* Workflows).get(board.sessionId)).plan!.cards;
-            expect(status(cards, "a")).toBe("ready");
+            const goalTasks = (yield* (yield* Workflows).get(board.sessionId)).plan!.goalTasks;
+            expect(status(goalTasks, "a")).toBe("ready");
 
-            // No board runs and no card started: the new choice applies at once.
+            // No board runs and no Goal task started: the new choice applies at once.
             expect(yield* answer("later")).toMatchObject({ resolution: "applied_pre_merge" });
             expect(yield* store.hasReconciling(board.goalInstanceId)).toBe(false);
           }).pipe(withQuestions),
@@ -123,19 +126,21 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "holds the affected cards while an answer is reconciled and releases them on mark_reconciled",
+    "stops the affected Goal tasks while an answer is reconciled and lets them go on after mark_reconciled",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
         const holding = yield* Deferred.make<void>();
-        const runs = yield* Ref.make<ReadonlyArray<Pick<CardAgentRun, "card" | "generation">>>([]);
-        // Default cores: one card runs at a time, so r stays ready while a runs.
+        const runs = yield* Ref.make<
+          ReadonlyArray<Pick<GoalTaskAgentRun, "goalTask" | "generation">>
+        >([]);
+        // Default cores: one Goal task runs at a time, so r stays ready while a runs.
         const run = yield* openBoardOwner(fixture, yield* Effect.scope, {
           agent: (agent) =>
             Effect.gen(function* () {
               yield* Ref.update(runs, Arr.append(agent));
               // Only a's first run waits until the answer stops it.
-              if (agent.card.id !== "a" || (yield* Deferred.isDone(holding))) return finished;
+              if (agent.goalTask.id !== "a" || (yield* Deferred.isDone(holding))) return finished;
               yield* Deferred.succeed(holding, undefined);
               return yield* Effect.never;
             }),
@@ -143,14 +148,14 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [
-              card("z"),
-              { ...card("a"), dependsOn: ["z"] },
-              { ...card("r"), dependsOn: ["z"] },
+              goalTask("z"),
+              { ...goalTask("a"), dependsOn: ["z"] },
+              { ...goalTask("r"), dependsOn: ["z"] },
             ]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
             const store = yield* DomainQuestions;
             const actions = yield* BoardActions;
-            const attempts = yield* CardAttempts;
+            const attempts = yield* GoalTaskAttempts;
             const schedules = yield* GoalSchedules;
             const decisions = yield* DeveloperDecisions;
             yield* store.saveQuestion(
@@ -160,16 +165,17 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             );
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(holding);
-            yield* waitForCards(
+            yield* waitForGoalTasks(
               board.sessionId,
-              (cards) => status(cards, "z") === "done" && status(cards, "r") === "ready",
+              (goalTasks) =>
+                status(goalTasks, "z") === "done" && status(goalTasks, "r") === "ready",
             );
-            const before = yield* attempts.ladder(board.goalInstanceId, "a");
+            const before = yield* attempts.progress(board.goalInstanceId, "a");
 
             const review = yield* decisions.request({
               sessionId: board.sessionId,
               goalInstanceId: board.goalInstanceId,
-              cardId: goalDecisionCardId,
+              goalTaskId: goalWideDecisionId,
               occasion: DecisionOccasion.PreReleaseReview({ head: "abc", closed: 0 }),
               kind: DecisionKind.cases.PreReleaseReview.make({
                 targetBranch: "main",
@@ -198,24 +204,24 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             ).toMatchObject({ resolution: "reconciling" });
             expect(yield* store.hasReconciling(board.goalInstanceId)).toBe(true);
 
-            const cards = (yield* (yield* Workflows).get(board.sessionId)).plan!.cards;
-            expect([status(cards, "z"), status(cards, "a"), status(cards, "r")]).toEqual([
-              "done",
-              "blocked",
-              "ready",
-            ]);
-            const held = yield* attempts.ladder(board.goalInstanceId, "a");
-            expect(held.reason).toEqual(
-              CardHoldReason.cases.QuestionReconciling.make({ questionIds: ["q"] }),
+            const goalTasks = (yield* (yield* Workflows).get(board.sessionId)).plan!.goalTasks;
+            expect([
+              status(goalTasks, "z"),
+              status(goalTasks, "a"),
+              status(goalTasks, "r"),
+            ]).toEqual(["done", "blocked", "ready"]);
+            const waiting = yield* attempts.progress(board.goalInstanceId, "a");
+            expect(waiting.reason).toEqual(
+              GoalTaskPendingReason.cases.QuestionReconciling.make({ questionIds: ["q"] }),
             );
-            expect([held.failureStreak, held.generation]).toEqual([
+            expect([waiting.failureStreak, waiting.generation]).toEqual([
               before.failureStreak,
               before.generation,
             ]);
-            expect((yield* attempts.ladder(board.goalInstanceId, "r")).reason).toMatchObject({
+            expect((yield* attempts.progress(board.goalInstanceId, "r")).reason).toMatchObject({
               _tag: "QuestionReconciling",
             });
-            expect((yield* attempts.ladder(board.goalInstanceId, "z")).reason).toBeNull();
+            expect((yield* attempts.progress(board.goalInstanceId, "z")).reason).toBeNull();
 
             const closed = (yield* decisions.forGoal(board.sessionId, board.goalInstanceId)).find(
               (request) => request.requestId === review.requestId,
@@ -233,24 +239,30 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               until: (text) => text.includes("question_answered"),
               schedule: Schedule.spaced("20 millis"),
             }).pipe(Effect.timeout("5 seconds"));
-            // r stays held: Goal orchestration assigns it to nobody.
+            // r keeps waiting: Goal orchestration assigns it to nobody.
             yield* Effect.sleep("300 millis");
-            expect((yield* Ref.get(runs)).map((seen) => seen.card.id)).toEqual(["z", "a"]);
+            expect((yield* Ref.get(runs)).map((seen) => seen.goalTask.id)).toEqual(["z", "a"]);
 
             expect(
               yield* actions.markReconciled(
-                { sessionId: board.sessionId, reconciledCardIds: ["a", "r"] },
+                { sessionId: board.sessionId, reconciledGoalTaskIds: ["a", "r"] },
                 planner,
               ),
             ).toEqual({ reconciledQuestionIds: ["q"] });
             expect(yield* answerOf(board.projectId, board.goalInstanceId, "q")).toMatchObject({
               resolution: "applied_pre_merge",
             });
-            const released = yield* attempts.ladder(board.goalInstanceId, "a");
-            expect([released.reason, released.failureStreak]).toEqual([null, before.failureStreak]);
+            const reconciled = yield* attempts.progress(board.goalInstanceId, "a");
+            expect([reconciled.reason, reconciled.failureStreak]).toEqual([
+              null,
+              before.failureStreak,
+            ]);
             // a went back to ready and runs again; r follows.
-            yield* waitForCards(board.sessionId, (cards) => status(cards, "r") === "done");
-            expect((yield* Ref.get(runs)).map((seen) => seen.card.id)).toContain("r");
+            yield* waitForGoalTasks(
+              board.sessionId,
+              (goalTasks) => status(goalTasks, "r") === "done",
+            );
+            expect((yield* Ref.get(runs)).map((seen) => seen.goalTask.id)).toContain("r");
           }).pipe(withQuestions),
         );
       }),
@@ -268,11 +280,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* run(
           Effect.gen(function* () {
-            const board = yield* executingPlan(fixture, [card("a")]);
+            const board = yield* executingPlan(fixture, [goalTask("a")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
             const store = yield* DomainQuestions;
             const actions = yield* BoardActions;
-            const attempts = yield* CardAttempts;
+            const attempts = yield* GoalTaskAttempts;
             const schedules = yield* GoalSchedules;
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q1"));
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q2"));
@@ -300,9 +312,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                   });
                   expect(answer.resolution).toBe("unapplied_post_merge");
                   expect(answer.suggestedGoal?.statement).toContain("다음 날");
-                  const cards = (yield* (yield* Workflows).get(board.sessionId)).plan!.cards;
-                  expect(status(cards, "a")).toBe("in_progress");
-                  expect((yield* attempts.ladder(board.goalInstanceId, "a")).reason).toBeNull();
+                  const goalTasks = (yield* (yield* Workflows).get(board.sessionId)).plan!
+                    .goalTasks;
+                  expect(status(goalTasks, "a")).toBe("in_progress");
+                  expect((yield* attempts.progress(board.goalInstanceId, "a")).reason).toBeNull();
                 }),
               { concurrency: 1 },
             );
@@ -314,7 +327,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "keeps a card held until every question holding it is reconciled, even when left out",
+    "keeps a Goal task waiting until every question it waits for is reconciled, even when left out",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -322,18 +335,18 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const run = yield* openBoardOwner(fixture, yield* Effect.scope, {
           agent: (agent) =>
             Effect.gen(function* () {
-              if (agent.card.id !== "a" || (yield* Deferred.isDone(holding))) return finished;
+              if (agent.goalTask.id !== "a" || (yield* Deferred.isDone(holding))) return finished;
               yield* Deferred.succeed(holding, undefined);
               return yield* Effect.never;
             }),
         });
         yield* run(
           Effect.gen(function* () {
-            const board = yield* executingPlan(fixture, [card("a")]);
+            const board = yield* executingPlan(fixture, [goalTask("a")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
             const store = yield* DomainQuestions;
             const actions = yield* BoardActions;
-            const attempts = yield* CardAttempts;
+            const attempts = yield* GoalTaskAttempts;
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q1", ["a"]));
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q2", ["a"]));
             yield* (yield* GoalOrchestration).start(board.sessionId);
@@ -348,8 +361,8 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 }),
               { concurrency: 1 },
             );
-            expect((yield* attempts.ladder(board.goalInstanceId, "a")).reason).toEqual(
-              CardHoldReason.cases.QuestionReconciling.make({ questionIds: ["q1", "q2"] }),
+            expect((yield* attempts.progress(board.goalInstanceId, "a")).reason).toEqual(
+              GoalTaskPendingReason.cases.QuestionReconciling.make({ questionIds: ["q1", "q2"] }),
             );
             yield* Effect.repeat(situation(board.goalInstanceId), {
               until: (text) => text.includes("question_answered"),
@@ -357,26 +370,26 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             }).pipe(Effect.timeout("5 seconds"));
 
             yield* actions.markReconciled(
-              { sessionId: board.sessionId, questionIds: ["q1"], reconciledCardIds: ["a"] },
+              { sessionId: board.sessionId, questionIds: ["q1"], reconciledGoalTaskIds: ["a"] },
               planner,
             );
-            expect((yield* attempts.ladder(board.goalInstanceId, "a")).reason).toEqual(
-              CardHoldReason.cases.QuestionReconciling.make({ questionIds: ["q2"] }),
+            expect((yield* attempts.progress(board.goalInstanceId, "a")).reason).toEqual(
+              GoalTaskPendingReason.cases.QuestionReconciling.make({ questionIds: ["q2"] }),
             );
-            const cards = (yield* (yield* Workflows).get(board.sessionId)).plan!.cards;
-            expect(status(cards, "a")).toBe("blocked");
+            const goalTasks = (yield* (yield* Workflows).get(board.sessionId)).plan!.goalTasks;
+            expect(status(goalTasks, "a")).toBe("blocked");
 
-            // The planner leaves a out: its last question is reconciled, so it is released.
+            // The planner leaves a out: its last question is reconciled, so it goes on.
             yield* actions.markReconciled(
-              { sessionId: board.sessionId, questionIds: ["q2"], reconciledCardIds: [] },
+              { sessionId: board.sessionId, questionIds: ["q2"], reconciledGoalTaskIds: [] },
               planner,
             );
             expect(yield* answerOf(board.projectId, board.goalInstanceId, "q2")).toMatchObject({
-              reconciledCardIds: [],
+              reconciledGoalTaskIds: [],
             });
-            expect((yield* attempts.ladder(board.goalInstanceId, "a")).reason).toBeNull();
-            const released = (yield* (yield* Workflows).get(board.sessionId)).plan!.cards;
-            expect(status(released, "a")).toBe("ready");
+            expect((yield* attempts.progress(board.goalInstanceId, "a")).reason).toBeNull();
+            const reconciled = (yield* (yield* Workflows).get(board.sessionId)).plan!.goalTasks;
+            expect(status(reconciled, "a")).toBe("ready");
           }).pipe(withQuestions),
         );
       }),

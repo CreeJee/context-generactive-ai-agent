@@ -279,8 +279,10 @@ export const ReportBundlePreview = memo(function ReportBundlePreview({
             {environment.provider ?? notSelected} / {environment.model ?? notSelected}
           </li>
           <li>
-            <Trans comment="Label before how many cards run at once">카드 동시 실행</Trans>{" "}
-            {environment.cardConcurrency ?? (
+            <Trans comment="Label before how many Goal tasks run at once">
+              Goal 태스크 동시 실행
+            </Trans>{" "}
+            {environment.goalTaskConcurrency ?? (
               <Trans comment="The setting is left at its default value">기본값</Trans>
             )}
           </li>
@@ -342,13 +344,14 @@ export const ReportBundlePreview = memo(function ReportBundlePreview({
                 </Trans>
               </p>
               <ul className="space-y-0.5">
-                {board.cards.map((card) => (
-                  <li key={card.card}>
-                    <Trans comment="card: card ref; failureStreak: failures in a row; replans: Plan rewrites">
-                      {ph({ card: card.card })}: 실패 {ph({ failureStreak: card.failureStreak })} ·
-                      Plan 재작성 {ph({ replans: card.replans })}
+                {board.goalTasks.map((goalTask) => (
+                  <li key={goalTask.goalTask}>
+                    <Trans comment="goal-task: Goal task ref; failureStreak: failures in a row; replans: Plan rewrites">
+                      {ph({ goalTask: goalTask.goalTask })}: 실패{" "}
+                      {ph({ failureStreak: goalTask.failureStreak })} · Plan 재작성{" "}
+                      {ph({ replans: goalTask.replans })}
                     </Trans>
-                    {card.reason === null ? "" : ` · ${card.reason}`}
+                    {goalTask.reason === null ? "" : ` · ${goalTask.reason}`}
                   </li>
                 ))}
               </ul>

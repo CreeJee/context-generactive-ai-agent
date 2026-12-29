@@ -137,9 +137,9 @@ const BundleBoard = Schema.Struct({
   status: Schema.String,
   /** Goal orchestration's `LoopHealth` tag, with its retry count or error tag. */
   health: Schema.String,
-  cards: Schema.Array(
+  goalTasks: Schema.Array(
     Schema.Struct({
-      card: Schema.String,
+      goalTask: Schema.String,
       failureStreak: Schema.Int,
       replans: Schema.Int,
       reason: Schema.NullOr(Schema.String),
@@ -172,7 +172,7 @@ export const ReportBundle = Schema.Struct({
     /** The provider and model kind in use; never credentials or endpoints. */
     provider: Schema.NullOr(Schema.String),
     model: Schema.NullOr(Schema.String),
-    cardConcurrency: Schema.NullOr(Schema.Int),
+    goalTaskConcurrency: Schema.NullOr(Schema.Int),
   }),
   session: Schema.Struct({
     ref: Schema.String,

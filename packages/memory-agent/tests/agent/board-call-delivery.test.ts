@@ -2,7 +2,7 @@ import { Effect, Option, Schedule, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { Sessions } from "memory-agent";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
+import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { goalInput } from "../../src/testing/goal-board.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
@@ -25,7 +25,7 @@ const boardSession = Effect.gen(function* () {
   const goalInstanceId = Option.getOrThrow(
     Option.fromNullishOr(yield* workflows.goalInstanceId(session.id)),
   );
-  const attempts = yield* CardAttempts;
+  const attempts = yield* GoalTaskAttempts;
   yield* attempts.registerGoal({
     goalInstanceId,
     projectRoot: project.root,

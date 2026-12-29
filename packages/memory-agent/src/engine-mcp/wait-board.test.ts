@@ -4,15 +4,15 @@ import { TestClock } from "effect/testing";
 import type { AppEventFrame } from "../events/contracts.ts";
 import { type WaitSnapshot, waitForBoard, wakeReason } from "./wait-board.ts";
 
-const card = {
+const goalTask = {
   id: "a",
   status: "ready",
   dependsOn: [],
-  held: false,
+  suspended: false,
   awaitingApproval: false,
   failures: 0,
   notBefore: null,
-  stop: null,
+  pendingReason: null,
   commitSha: null,
 };
 
@@ -20,7 +20,7 @@ const running = {
   orchestrationStopped: false,
   paused: false,
   plannerStalled: false,
-  allHeld: false,
+  allGoalTasksSuspended: false,
   merge: null,
 };
 
@@ -29,7 +29,7 @@ const quiet: WaitSnapshot = {
   stageOnly: false,
   plan: { version: 1, status: "executing" },
   running,
-  cards: [card],
+  goalTasks: [goalTask],
   decisions: [],
   approvals: [],
   overlay: { status: null, specEntries: 0 },
@@ -42,15 +42,17 @@ const changedFrame: AppEventFrame = {
 };
 
 describe("wakeReason", () => {
-  it("puts an open decision before every held card", () => {
+  it("puts an open decision before all Goal tasks being suspended", () => {
     expect(
       wakeReason({
         ...quiet,
         decisions: [{ request: "r" }],
-        running: { ...running, allHeld: true },
+        running: { ...running, allGoalTasksSuspended: true },
       }),
     ).toBe("decision");
-    expect(wakeReason({ ...quiet, running: { ...running, allHeld: true } })).toBe("all_held");
+    expect(wakeReason({ ...quiet, running: { ...running, allGoalTasksSuspended: true } })).toBe(
+      "all_goal_tasks_suspended",
+    );
   });
 
   it("counts a draft Overlay as an approval only when it has a spec entry", () => {
@@ -68,25 +70,27 @@ describe("wakeReason", () => {
     expect(wakeReason(staged)).toBeNull();
   });
 
-  it("is blocked when no card works, can run or waits out a delay", () => {
-    expect(wakeReason({ ...quiet, cards: [{ ...card, status: "blocked" }] })).toBe("blocked");
+  it("is blocked when no Goal task works, can run or waits out a delay", () => {
+    expect(wakeReason({ ...quiet, goalTasks: [{ ...goalTask, status: "blocked" }] })).toBe(
+      "blocked",
+    );
     expect(
       wakeReason({
         ...quiet,
-        cards: [
-          { ...card, status: "blocked" },
-          { ...card, id: "b" },
+        goalTasks: [
+          { ...goalTask, status: "blocked" },
+          { ...goalTask, id: "b" },
         ],
       }),
     ).toBeNull();
   });
 
-  it("counts a delay only on a card Goal orchestration starts once it ends", () => {
-    const blockedWith = (delayed: WaitSnapshot["cards"][number]) =>
-      wakeReason({ ...quiet, cards: [{ ...card, status: "blocked" }, delayed] });
-    const due = { ...card, id: "b", notBefore: 1 };
+  it("counts a delay only on a Goal task Goal orchestration starts once it ends", () => {
+    const blockedWith = (delayed: WaitSnapshot["goalTasks"][number]) =>
+      wakeReason({ ...quiet, goalTasks: [{ ...goalTask, status: "blocked" }, delayed] });
+    const due = { ...goalTask, id: "b", notBefore: 1 };
     expect(blockedWith(due)).toBeNull();
-    expect(blockedWith({ ...due, held: true })).toBe("blocked");
+    expect(blockedWith({ ...due, suspended: true })).toBe("blocked");
     expect(blockedWith({ ...due, dependsOn: ["a"] })).toBe("blocked");
   });
 
@@ -132,11 +136,11 @@ describe("waitForBoard", () => {
         waitForBoard({ ...fake, timeoutMs: 1000, waitForChange: true }),
       );
       yield* Deferred.await(fake.firstRead);
-      yield* Ref.set(fake.board, { ...quiet, cards: [{ ...card, failures: 1 }] });
+      yield* Ref.set(fake.board, { ...quiet, goalTasks: [{ ...goalTask, failures: 1 }] });
       yield* Queue.offer(fake.frames, changedFrame);
       const answer = yield* Fiber.join(fiber);
       expect(answer.reason).toBe("changed");
-      expect(answer.snapshot.cards[0]?.failures).toBe(1);
+      expect(answer.snapshot.goalTasks[0]?.failures).toBe(1);
       expect(yield* Ref.get(fake.closed)).toBe(true);
     }),
   );

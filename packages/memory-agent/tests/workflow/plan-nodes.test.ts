@@ -9,8 +9,8 @@ import { sqlRun } from "../support/sql.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 
 const goal = {
-  statement: "Keep where card instructions come from",
-  expectedResults: [{ id: "O1", text: "A card cites its Plan" }],
+  statement: "Keep where Goal task instructions come from",
+  expectedResults: [{ id: "O1", text: "A Goal task cites its Plan" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -20,11 +20,11 @@ const goal = {
 
 const plan = {
   summary: "Record Plan versions",
-  cards: [
+  goalTasks: [
     {
       id: "record",
       title: "Record the Plan version",
-      description: "Write the version a card starts from",
+      description: "Write the version a Goal task starts from",
       dependsOn: [],
       acceptanceCriteria: ["The version is in memory"],
       ruleRefs: [],
@@ -79,7 +79,7 @@ testAgent()("PlanNodes", (it) => {
         { fromId: node.id, toId: call.id, kind: "cites" },
       ]);
 
-      // Written once: a card that starts later, after cards moved, gets the same node.
+      // Written once: a Goal task that starts later, after Goal tasks moved, gets the same node.
       yield* workflows.move(id, "run");
       expect(Option.map(yield* planNodes.forVersion(id, 1), ({ id }) => id)).toEqual(
         Option.some(node.id),

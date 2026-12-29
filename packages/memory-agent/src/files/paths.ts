@@ -16,7 +16,7 @@ const { basename, dirname, isAbsolute, join, relative, resolve, sep } = path;
  * - `git_internal`: inside `.git` (R04: direct changes are excluded)
  * - `inside_project`: an outside tool was pointed at the project; use the project tools
  * - `outside_project`: a project tool was pointed outside the project; use the outside tools
- * - `outside_tool_root`: a scoped run (a card) reached a root it must not touch
+ * - `outside_tool_root`: a scoped run (a Goal task) reached a root it must not touch
  * - `symlink` / `hard_link`: a link could redirect the operation past these checks
  * - `not_found` / `not_file` / `not_directory`: the filesystem does not match the request
  */
@@ -475,19 +475,19 @@ function resolveOutsidePathBody(
 }
 
 /**
- * Roots a run's outside tools must not reach besides the project and storage roots. A card's
- * tools run with the card worktree as their project root and scope off the user's checkout and
- * every other card worktree. It only adds refusals; the outside rules above still apply first.
+ * Roots a run's outside tools must not reach besides the project and storage roots. A Goal task's
+ * tools run with the Goal task worktree as their project root and scope off the user's checkout and
+ * every other Goal task worktree. It only adds refusals; the outside rules above still apply first.
  */
 export interface ToolScope {
   readonly deniedRoots: ReadonlyArray<string>;
   /**
-   * The user's project folder when the run's root is a worktree copy of it (a card). An
+   * The user's project folder when the run's root is a worktree copy of it (a Goal task). An
    * absolute path below it means the same place below the run's root (`path-policy.ts`).
    */
   readonly userRoot?: string | undefined;
   /**
-   * The board started this run (a card's agent, a verifier, a conflict resolver): the owner
+   * The board started this run (a Goal task's agent, a verifier, a conflict resolver): the owner
    * commits and merges its work, so its commands may not change git state or name paths outside
    * its folder.
    */

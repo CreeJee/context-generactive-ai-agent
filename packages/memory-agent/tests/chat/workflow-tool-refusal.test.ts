@@ -3,7 +3,7 @@ import { expect } from "vite-plus/test";
 import type { JsonValue } from "../../src/json.ts";
 import { AgUiEvent } from "../../src/loop/chunks.ts";
 import { workflowPhaseRefusalCode } from "../../src/workflow/tool-refusal.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { sendStatement, toolResults } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -49,8 +49,8 @@ const startRunningBoard = (sessionId: string) =>
     Effect.flatMap(Workflows, (workflows) =>
       Effect.gen(function* () {
         yield* workflows.writeGoal(sessionId, {
-          statement: "Ship the change through a card",
-          expectedResults: [{ id: "O1", text: "Card completed" }],
+          statement: "Ship the change through a Goal task",
+          expectedResults: [{ id: "O1", text: "Goal task completed" }],
           constraints: [],
           nonGoals: [],
           assumptions: [],
@@ -58,15 +58,15 @@ const startRunningBoard = (sessionId: string) =>
           status: "active",
         });
         yield* workflows.writePlan(sessionId, {
-          summary: "One card",
+          summary: "One Goal task",
           status: "ready",
           risks: [],
           openQuestions: [],
-          cards: [
+          goalTasks: [
             {
               id: "p1",
               title: "Write memo",
-              description: "Write the memo from the card",
+              description: "Write the memo from the Goal task",
               dependsOn: [],
               acceptanceCriteria: ["Memo exists"],
               ruleRefs: [],
@@ -74,9 +74,9 @@ const startRunningBoard = (sessionId: string) =>
             },
           ],
         });
-        yield* workflows.holdCard(
+        yield* workflows.setGoalTaskSuspended(
           sessionId,
-          { cardId: "p1", hold: true },
+          { goalTaskId: "p1", suspended: true },
           BoardAuthor.cases.User.make({}),
         );
         yield* workflows.move(sessionId, "run");

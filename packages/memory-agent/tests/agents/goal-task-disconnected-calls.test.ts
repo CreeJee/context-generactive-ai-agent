@@ -1,9 +1,9 @@
 import { Effect, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { CardAgent, CardVerifier } from "../../src/goal-board/card-agent.ts";
+import { GoalTaskAgent, GoalTaskVerifier } from "../../src/goal-board/goal-task-agent.ts";
 import { subagentThreadId } from "../../src/subagents/subagents.ts";
-import { card } from "../../src/testing/goal-board.ts";
-import type { Card } from "../../src/workflow/contracts.ts";
+import { goalTask } from "../../src/testing/goal-board.ts";
+import type { GoalTask } from "../../src/workflow/contracts.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { current, freshProject, heldDefaultResponse } from "./agent-env.ts";
@@ -11,7 +11,7 @@ import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 
 const AgentRow = Schema.Struct({ id: Schema.String });
 
-const planCard = (id: string): Card => ({ ...card(id), status: "ready", evidence: [] });
+const planGoalTask = (id: string): GoalTask => ({ ...goalTask(id), status: "ready", evidence: [] });
 
 /** The id of the session's agent named `name`. */
 const agentNamed = (sessionId: string, name: string) =>
@@ -55,69 +55,71 @@ const callsOf = (subagentId: string) =>
     subagentThreadId(subagentId),
   );
 
-testAgent({ testProvider: { responder: heldDefaultResponse } })("card cut calls", (it) => {
-  it.effect("a card's next verifier is told the calls its earlier verifier was cut in", () =>
+testAgent({ testProvider: { responder: heldDefaultResponse } })("Goal task cut calls", (it) => {
+  it.effect("a Goal task's next verifier is told the calls its earlier verifier was cut in", () =>
     Effect.gen(function* () {
       yield* current(selectTestModel());
       const { project, sessionId } = yield* freshProject();
-      const verifier = yield* current(CardVerifier);
+      const verifier = yield* current(GoalTaskVerifier);
       const verification = (id: string) => ({
         sessionId,
         projectId: project.id,
         goalInstanceId: "goal-1",
-        card: planCard(id),
+        goalTask: planGoalTask(id),
         worktree: { toolRoot: project.root, deniedRoots: [] },
         report: "done",
       });
       yield* verifier.verify(verification("c1"));
       yield* verifier.verify(verification("c2"));
-      const first = yield* agentNamed(sessionId, "card-c1-verify-%");
-      const other = yield* agentNamed(sessionId, "card-c2-verify-%");
+      const first = yield* agentNamed(sessionId, "goal-task-c1-verify-%");
+      const other = yield* agentNamed(sessionId, "goal-task-c2-verify-%");
       yield* cutCall(first, "cut-write");
-      yield* cutCall(other, "other-card-write");
+      yield* cutCall(other, "other-goal-task-write");
 
       yield* verifier.verify(verification("c1"));
-      const next = yield* agentNamed(sessionId, "card-c1-verify-%");
+      const next = yield* agentNamed(sessionId, "goal-task-c1-verify-%");
       expect(next).not.toBe(first);
       expect(yield* told(subagentThreadId(next), "cut-write")).toBe(true);
-      expect(yield* told(subagentThreadId(next), "other-card-write")).toBe(false);
-      // The earlier thread holds nothing more; another card's verifier keeps its own.
+      expect(yield* told(subagentThreadId(next), "other-goal-task-write")).toBe(false);
+      // The earlier thread holds nothing more; another Goal task's verifier keeps its own.
       expect(yield* callsOf(first)).toEqual([]);
-      expect(yield* callsOf(other)).toEqual([{ tool_call_id: "other-card-write" }]);
+      expect(yield* callsOf(other)).toEqual([{ tool_call_id: "other-goal-task-write" }]);
     }),
   );
 
-  it.effect("a card's new generation is told the calls its earlier generation was cut in", () =>
-    Effect.gen(function* () {
-      yield* current(selectTestModel());
-      const { project, sessionId } = yield* freshProject();
-      const agent = yield* current(CardAgent);
-      const delivery = (id: string, generation: number, attemptNo: number) => ({
-        sessionId,
-        projectId: project.id,
-        goalInstanceId: "goal-1",
-        card: planCard(id),
-        attemptNo,
-        worktree: { toolRoot: project.root, deniedRoots: [] },
+  it.effect(
+    "a Goal task's new generation is told the calls its earlier generation was cut in",
+    () =>
+      Effect.gen(function* () {
+        yield* current(selectTestModel());
+        const { project, sessionId } = yield* freshProject();
+        const agent = yield* current(GoalTaskAgent);
+        const delivery = (id: string, generation: number, attemptNo: number) => ({
+          sessionId,
+          projectId: project.id,
+          goalInstanceId: "goal-1",
+          goalTask: planGoalTask(id),
+          attemptNo,
+          worktree: { toolRoot: project.root, deniedRoots: [] },
 
-        previousRun: Option.none(),
-        notes: [],
-        generation,
-        register: () => Effect.void,
-      });
-      yield* agent.run(delivery("c1", 1, 1));
-      // A card whose id starts with c1's work name is another card.
-      yield* agent.run(delivery("c1-gate", 1, 1));
-      const first = yield* agentNamed(sessionId, "card-c1-g1");
-      const other = yield* agentNamed(sessionId, "card-c1-gate-g1");
-      yield* cutCall(first, "cut-write");
-      yield* cutCall(other, "other-card-write");
+          previousRun: Option.none(),
+          notes: [],
+          generation,
+          register: () => Effect.void,
+        });
+        yield* agent.run(delivery("c1", 1, 1));
+        // A Goal task whose id starts with c1's work name is another Goal task.
+        yield* agent.run(delivery("c1-gate", 1, 1));
+        const first = yield* agentNamed(sessionId, "goal-task-c1-g1");
+        const other = yield* agentNamed(sessionId, "goal-task-c1-gate-g1");
+        yield* cutCall(first, "cut-write");
+        yield* cutCall(other, "other-goal-task-write");
 
-      yield* agent.run(delivery("c1", 2, 2));
-      const next = yield* agentNamed(sessionId, "card-c1-g2");
-      expect(yield* told(subagentThreadId(next), "cut-write")).toBe(true);
-      expect(yield* told(subagentThreadId(next), "other-card-write")).toBe(false);
-      expect(yield* callsOf(other)).toEqual([{ tool_call_id: "other-card-write" }]);
-    }),
+        yield* agent.run(delivery("c1", 2, 2));
+        const next = yield* agentNamed(sessionId, "goal-task-c1-g2");
+        expect(yield* told(subagentThreadId(next), "cut-write")).toBe(true);
+        expect(yield* told(subagentThreadId(next), "other-goal-task-write")).toBe(false);
+        expect(yield* callsOf(other)).toEqual([{ tool_call_id: "other-goal-task-write" }]);
+      }),
   );
 });

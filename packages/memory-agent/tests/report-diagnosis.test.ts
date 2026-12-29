@@ -44,7 +44,7 @@ const bundleOf = (runs: readonly BundleRun[]): ReportBundle => ({
     runtime: "node 24",
     provider: "openai",
     model: "gpt",
-    cardConcurrency: null,
+    goalTaskConcurrency: null,
   },
   session: { ref: "abc", title: null, runCount: runs.length },
   integrations: section([]),

@@ -2,14 +2,14 @@ import { Array as Arr, Deferred, Effect, FileSystem, Path, Ref, Schedule } from 
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
 import {
-  card,
+  goalTask,
   goalInput,
   boardFixture,
   boardTestLayer,
   openBoardOwner,
 } from "../../src/testing/goal-board.ts";
-import { CardAgentResult, CardVerdict } from "../../src/goal-board/card-agent.ts";
-import { VerdictFailure } from "../../src/goal-board/failures.ts";
+import { GoalTaskAgentResult, GoalTaskVerdict } from "../../src/goal-board/goal-task-agent.ts";
+import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -30,7 +30,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         );
         const run = yield* openBoardOwner(fixture, yield* Effect.scope, {
           cores: 6,
-          agent: () => Effect.succeed(CardAgentResult.Finished({ report: "done" })),
+          agent: () => Effect.succeed(GoalTaskAgentResult.Finished({ report: "done" })),
           // O1's verifier edits the checkout. The one of O2 runs beside it and ends after the edit,
           // the one of O3 ended before.
           verifyExpectedResult: ({ expectedResult, checkout }) =>
@@ -52,10 +52,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               }
               if (first && expectedResult.id === "O2") yield* Deferred.await(edited);
               return first && expectedResult.id !== "O3"
-                ? CardVerdict.Failed({
+                ? GoalTaskVerdict.Failed({
                     failure: VerdictFailure.cases.ChangedWork.make({ files: ["a.txt"] }),
                   })
-                : CardVerdict.Passed({ evidence: [`${expectedResult.id} met`] });
+                : GoalTaskVerdict.Passed({ evidence: [`${expectedResult.id} met`] });
             }).pipe(Effect.orDie),
         });
         const latest = yield* run(
@@ -66,8 +66,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const expectedResults = ["O1", "O2", "O3"].map((id) => ({ id, text: `${id} holds` }));
             yield* workflows.writeGoal(session.id, { ...goalInput, expectedResults });
             yield* workflows.writePlan(session.id, {
-              summary: "Cards",
-              cards: [{ ...card("a"), expectedResults: expectedResults.map(({ id }) => id) }],
+              summary: "Goal tasks",
+              goalTasks: [
+                { ...goalTask("a"), expectedResults: expectedResults.map(({ id }) => id) },
+              ],
               risks: [],
               openQuestions: [],
               status: "ready",

@@ -1,9 +1,9 @@
-// Memory the run loop takes while many runs go at once, as a Goal board's card agents do. Each
+// Memory the run loop takes while many runs go at once, as a Goal board's Goal task agents do. Each
 // scenario runs in a process of its own so peaks do not mix:
 //   node --expose-gc --no-warnings eval/run-memory.ts                    all scenarios
 //   node --expose-gc --no-warnings eval/run-memory.ts <runs> <messages>  one scenario
 // No model is asked: every run streams the same made-up answer and calls one made-up tool. The
-// commands cards start are processes of their own and are not measured here
+// commands Goal tasks start are processes of their own and are not measured here
 // (`tools/profile`'s `collect-memory` measures those).
 import { NodeCrypto } from "@effect/platform-node";
 import {
@@ -45,7 +45,7 @@ interface Scenario {
 }
 
 /**
- * A card agent's thread in the user's storage (2026-12-25, 1,690 threads): 165,000 characters at
+ * A Goal task agent's thread in the user's storage (2026-12-25, 1,690 threads): 165,000 characters at
  * the median, 1.3 million at p95, 21 million at most.
  */
 const scenarios: ReadonlyArray<Scenario> = [
@@ -62,7 +62,8 @@ const deltaInterval = Duration.millis(50);
 const sampleInterval = Duration.millis(100);
 const toolResultCharacters = 8_000;
 
-const paragraph = "카드의 완료 조건을 확인하려고 run_command로 테스트를 돌리고 결과를 읽었다. ";
+const paragraph =
+  "Goal 태스크의 완료 조건을 확인하려고 run_command로 테스트를 돌리고 결과를 읽었다. ";
 const messageText = paragraph.repeat(Math.ceil(1_500 / paragraph.length));
 
 /** A finished conversation: a task, then calls and their results by turns. */
@@ -142,7 +143,7 @@ const peakFootprint = Effect.gen(function* () {
   return /phys_footprint_peak: ([0-9.]+ [KMG]B)/.exec(stdout)?.[1] ?? "unknown";
 }).pipe(Effect.orElseSucceed(() => "unknown"));
 
-/** One card agent's run, its thread held from before it is read, as a child run holds it. */
+/** One Goal task agent's run, its thread held from before it is read, as a child run holds it. */
 const oneRun = Effect.fnUntraced(function* (run: number) {
   const store = yield* RunStore;
   const threadId = `thread-${run}`;
@@ -164,7 +165,7 @@ const oneRun = Effect.fnUntraced(function* (run: number) {
         runId: `run-${run}`,
         conversation: [
           ...(yield* store.thread(threadId)),
-          { role: "user", content: "Go on with the card." },
+          { role: "user", content: "Go on with the Goal task." },
         ],
         resume: [],
         cancel: Effect.never,

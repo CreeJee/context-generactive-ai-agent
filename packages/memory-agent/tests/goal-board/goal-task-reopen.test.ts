@@ -13,27 +13,27 @@ import {
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
 import {
-  card,
+  goalTask,
   executingPlan,
   boardFixture,
   boardTestLayer,
   openBoardOwner,
-  waitForCards,
+  waitForGoalTasks,
 } from "../../src/testing/goal-board.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
 import { BoardActions } from "../../src/goal-board/board-actions.ts";
 import {
-  CardAgentResult,
-  CardVerdict,
-  type CardAgentRun,
-} from "../../src/goal-board/card-agent.ts";
-import { CardRuns } from "../../src/goal-board/card-queue.ts";
-import { VerdictFailure } from "../../src/goal-board/failures.ts";
+  GoalTaskAgentResult,
+  GoalTaskVerdict,
+  type GoalTaskAgentRun,
+} from "../../src/goal-board/goal-task-agent.ts";
+import { GoalTaskRuns } from "../../src/goal-board/goal-task-queue.ts";
+import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 
-const finished: CardAgentResult = CardAgentResult.Finished({ report: "done" });
-const passed: CardVerdict = CardVerdict.Passed({ evidence: ["checked"] });
-const rejected: CardVerdict = CardVerdict.Failed({
+const finished: GoalTaskAgentResult = GoalTaskAgentResult.Finished({ report: "done" });
+const passed: GoalTaskVerdict = GoalTaskVerdict.Passed({ evidence: ["checked"] });
+const rejected: GoalTaskVerdict = GoalTaskVerdict.Failed({
   failure: VerdictFailure.cases.Rejected.make({ note: "add.js is missing" }),
 });
 const user = BoardAuthor.cases.User.make({});
@@ -43,7 +43,7 @@ const gitTimeout = { timeout: 30_000 };
 
 layer(boardTestLayer, { excludeTestServices: true })((it) => {
   it.effect(
-    "a verification that ends after its card was reopened leaves the new attempt's work alone and judges none of it",
+    "a verification that ends after its Goal task was reopened leaves the new attempt's work alone and judges none of it",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -58,7 +58,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) =>
             Effect.gen(function* () {
               const file = (name: string) => path.join(agent.worktree.toolRoot, name);
-              const report = CardAgentResult.Finished({ report: `attempt ${agent.attemptNo}` });
+              const report = GoalTaskAgentResult.Finished({ report: `attempt ${agent.attemptNo}` });
               yield* fs.writeFileString(file("work.txt"), `attempt ${agent.attemptNo}\n`);
               if (agent.attemptNo === 1) return report;
               yield* fs.writeFileString(file("added.txt"), "added\n");
@@ -84,20 +84,23 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* run(
           Effect.gen(function* () {
-            const board = yield* executingPlan(fixture, [card("a")]);
+            const board = yield* executingPlan(fixture, [goalTask("a")]);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(verifying);
             yield* (yield* BoardActions).reopenForMessage(
               board.sessionId,
               {
                 goalInstanceId: board.goalInstanceId,
-                cardId: "a",
+                goalTaskId: "a",
                 generation: 1,
                 note: "add the other file too",
               },
               user,
             );
-            yield* waitForCards(board.sessionId, (cards) => cards[0]?.status === "done");
+            yield* waitForGoalTasks(
+              board.sessionId,
+              (goalTasks) => goalTasks[0]?.status === "done",
+            );
           }),
         );
         expect(yield* Ref.get(kept)).toEqual(["attempt 2\n", "added\n"]);
@@ -107,12 +110,14 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "a card reopened for a person's message goes on in the conversation of the agent it was sent to",
+    "a Goal task reopened for a person's message goes on in the conversation of the agent it was sent to",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
         const runs = yield* Ref.make<
-          ReadonlyArray<Pick<CardAgentRun, "attemptNo" | "generation" | "notes" | "previousRun">>
+          ReadonlyArray<
+            Pick<GoalTaskAgentRun, "attemptNo" | "generation" | "notes" | "previousRun">
+          >
         >([]);
         const verdicts = yield* Ref.make(0);
         const secondStarted = yield* Deferred.make<void>();
@@ -141,26 +146,29 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* run(
           Effect.gen(function* () {
-            const board = yield* executingPlan(fixture, [card("a")]);
+            const board = yield* executingPlan(fixture, [goalTask("a")]);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(secondStarted);
-            // The board can stop the agent once its run is kept with the card.
-            const cardRuns = yield* CardRuns;
-            yield* FiberMap.has(cardRuns.running, `${board.goalInstanceId}:a`).pipe(
+            // The board can stop the agent once its run is kept with the Goal task.
+            const goalTaskRuns = yield* GoalTaskRuns;
+            yield* FiberMap.has(goalTaskRuns.running, `${board.goalInstanceId}:a`).pipe(
               Effect.repeat({ until: (has) => has, schedule: Schedule.spaced("10 millis") }),
             );
             const actions = yield* BoardActions;
             const reopen = {
               goalInstanceId: board.goalInstanceId,
-              cardId: "a",
+              goalTaskId: "a",
               generation: 1,
               note: "The user wrote to you: keep add.js",
             };
-            // The running attempt of the later conversation stops; the card waits to start again.
+            // The running attempt of the later conversation stops; the Goal task waits to start again.
             expect(yield* actions.reopenForMessage(board.sessionId, reopen, user)).toEqual(
               Option.some("ready"),
             );
-            yield* waitForCards(board.sessionId, (cards) => cards[0]?.status === "done");
+            yield* waitForGoalTasks(
+              board.sessionId,
+              (goalTasks) => goalTasks[0]?.status === "done",
+            );
             expect(yield* Ref.get(runs)).toEqual([
               { attemptNo: 1, generation: 1, notes: [], previousRun: Option.none() },
               {
@@ -185,7 +193,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 }),
               },
             ]);
-            // A card whose work joined the Goal does not reopen.
+            // A Goal task whose work joined the Goal does not reopen.
             expect(yield* actions.reopenForMessage(board.sessionId, reopen, user)).toEqual(
               Option.none(),
             );

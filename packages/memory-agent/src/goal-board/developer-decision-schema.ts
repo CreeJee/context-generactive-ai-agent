@@ -9,13 +9,13 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
 /** Which spec verification judged the Goal branch: its interface, or its behavioral spec. */
 export const SpecVerificationKind = Schema.Literals(["interface", "behavioral_spec"]);
 
-/** What a card waits on a person for. The metadata is safe to show: no provider text or paths. */
+/** What a Goal task waits on a person for. The metadata is safe to show: no provider text or paths. */
 export const DecisionKind = JsonTaggedUnion({
-  /** Integrating the card into the Goal branch conflicted in these files. */
+  /** Integrating the Goal task into the Goal branch conflicted in these files. */
   IntegrationConflict: { files: Schema.Array(Schema.String) },
-  /** A Goal change whose effect on the card the planner could not judge (NeedsDecision). */
+  /** A Goal change whose effect on the Goal task the planner could not judge (NeedsDecision). */
   ImpactUnclear: { fromGoalVersion: Schema.Int, toGoalVersion: Schema.Int },
-  /** Every attempt of the card failed. */
+  /** Every attempt of the Goal task failed. */
   RetryExhausted: { attempts: Schema.Int },
   /**
    * The Goal would merge into a protected branch, which is never automatic. A pull request is
@@ -25,12 +25,12 @@ export const DecisionKind = JsonTaggedUnion({
   /** Merging the user's branch into the Goal branch conflicted in these files. */
   MergeConflict: { targetBranch: Schema.String, files: Schema.Array(Schema.String) },
   /**
-   * The card's expected files overlap a card another Goal finished but has not merged yet; the
-   * scheduler cannot tell which Goal should go first.
+   * The Goal task's expected files overlap those of a Goal task another Goal finished but has not
+   * merged yet; the scheduler cannot tell which Goal should go first.
    */
   FileOverlap: {
     otherGoalInstanceId: Schema.String,
-    otherCardId: Schema.String,
+    otherGoalTaskId: Schema.String,
     files: Schema.Array(Schema.String),
   },
   /** The Goal branch's spec verification rejected it twice in a row; `rejections` counts them. */
@@ -62,12 +62,13 @@ export type DecisionKind = typeof DecisionKind.Type;
 export const developerDecisionWorkflow = "DeveloperDecisionExecution";
 
 /**
- * A request's identity: the same occasion of the same card is the same payload. What Goal\n * orchestration saw when it asked is kept apart, as rows of `developer_decision_facts`.
+ * A request's identity: the same occasion of the same Goal task is the same payload. What Goal
+ * orchestration saw when it asked is kept apart, as rows of `developer_decision_facts`.
  */
 export const DeveloperDecisionPayload = Schema.Struct({
   sessionId: Schema.String,
   goalInstanceId: Schema.String,
-  cardId: Schema.String,
+  goalTaskId: Schema.String,
   key: Schema.String,
 });
 export type DeveloperDecisionPayload = typeof DeveloperDecisionPayload.Type;

@@ -3,10 +3,10 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import { Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 
 /**
- * The ids that follow the names `vocabularyNamesMigration` gave two workflows, the card queue and
- * the board's runs: an execution's id hashes its workflow's name and what its key holds, and a queue
- * item's id its execution's id and the queue's name. The workflows are written here as the step names
- * them, apart from the code that runs them, which may change after it.
+ * The ids that follow the names `vocabularyNamesMigration` gave two workflows, the Goal task queue
+ * and the board's runs: an execution's id hashes its workflow's name and what its key holds, and a
+ * queue item's id its execution's id and the queue's name. The workflows are written here as the
+ * step names them, apart from the code that runs them, which may change after it.
  */
 
 const ExecutionRow = Schema.Struct({ execution_id: Schema.String, payload_json: Schema.String });
@@ -63,11 +63,11 @@ const DeveloperDecision = Workflow.make("DeveloperDecisionExecution", {
   payload: Schema.Struct({
     sessionId: Schema.String,
     goalInstanceId: Schema.String,
-    cardId: Schema.String,
+    goalTaskId: Schema.String,
     key: Schema.String,
   }),
-  idempotencyKey: ({ sessionId, goalInstanceId, cardId, key }) =>
-    [sessionId, goalInstanceId, cardId, key].join("\u0000"),
+  idempotencyKey: ({ sessionId, goalInstanceId, goalTaskId, key }) =>
+    [sessionId, goalInstanceId, goalTaskId, key].join("\u0000"),
 });
 const decisionIdColumns: ReadonlyArray<IdColumn> = [
   ...executionIdColumns,
@@ -102,66 +102,66 @@ const moveDecisions = Effect.gen(function* () {
 
 const attemptKey = (attempt: {
   readonly goalInstanceId: string;
-  readonly cardId: string;
+  readonly goalTaskId: string;
   readonly attemptNo: number;
-}) => `${attempt.goalInstanceId}:${attempt.cardId}:${attempt.attemptNo}`;
-const CardAttempt = Workflow.make("CardAttemptExecution", {
+}) => `${attempt.goalInstanceId}:${attempt.goalTaskId}:${attempt.attemptNo}`;
+const GoalTaskAttempt = Workflow.make("GoalTaskAttemptExecution", {
   payload: Schema.Struct({
     goalInstanceId: Schema.String,
-    cardId: Schema.String,
+    goalTaskId: Schema.String,
     attemptNo: Schema.Int,
   }),
   idempotencyKey: attemptKey,
 });
-const cardQueue = { before: "DurableQueue/KanbanCard", after: "DurableQueue/CardAttempt" };
+const goalTaskQueue = { before: "DurableQueue/KanbanCard", after: "DurableQueue/GoalTaskAttempt" };
 
 /** The id a queue gives the item an execution offers it. */
 const queueItemId = (queueName: string, executionId: string, key: string) =>
   Activity.idempotencyKey(`${queueName}/${key}`).pipe(
     Effect.provideService(
       WorkflowEngine.WorkflowInstance,
-      WorkflowEngine.WorkflowInstance.initial(CardAttempt, executionId),
+      WorkflowEngine.WorkflowInstance.initial(GoalTaskAttempt, executionId),
     ),
   );
 
 /**
- * Gives each card attempt, and the queue item it waits for, the ids their renamed workflow and
+ * Gives each Goal task attempt, and the queue item it waits for, the ids their renamed workflow and
  * queue give them. The board looks an attempt up by them: one it does not find it starts again,
  * though its agent may be done or still at work.
  */
-const moveCardAttempts = Effect.gen(function* () {
+const moveGoalTaskAttempts = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const attempts = yield* executionsOf(
-    CardAttempt._tag,
-    Schema.decodeOption(Schema.fromJsonString(CardAttempt.payloadSchema)),
+    GoalTaskAttempt._tag,
+    Schema.decodeOption(Schema.fromJsonString(GoalTaskAttempt.payloadSchema)),
   );
   yield* Effect.forEach(
     attempts,
     ({ before, payload }) =>
       Effect.gen(function* () {
         const key = attemptKey(payload);
-        const after = yield* CardAttempt.executionId(payload);
+        const after = yield* GoalTaskAttempt.executionId(payload);
         const item = {
-          before: yield* queueItemId(cardQueue.before, before, key),
-          after: yield* queueItemId(cardQueue.after, after, key),
+          before: yield* queueItemId(goalTaskQueue.before, before, key),
+          after: yield* queueItemId(goalTaskQueue.after, after, key),
         };
-        const answer = DurableDeferred.make(`${cardQueue.after}/${item.after}`);
+        const answer = DurableDeferred.make(`${goalTaskQueue.after}/${item.after}`);
         yield* moveId({ before, after }, executionIdColumns);
-        yield* moveId(item, [{ table: "card_attempts", column: "queue_item_id" }]);
+        yield* moveId(item, [{ table: "goal_task_attempts", column: "queue_item_id" }]);
         yield* sql`UPDATE owner_workflow_deferreds SET deferred_name = ${answer.name}
-          WHERE execution_id = ${after} AND deferred_name = ${`${cardQueue.before}/${item.before}`}`;
+          WHERE execution_id = ${after} AND deferred_name = ${`${goalTaskQueue.before}/${item.before}`}`;
         // The worker answers the execution through the token.
         yield* sql`UPDATE persisted_queue_items SET id = ${item.after}, element_json = json_set(
             element_json, '$.token', ${DurableDeferred.tokenFromExecutionId(answer, {
-              workflow: CardAttempt,
+              workflow: GoalTaskAttempt,
               executionId: after,
             })})
-          WHERE queue_name = ${cardQueue.before} AND id = ${item.before}`;
+          WHERE queue_name = ${goalTaskQueue.before} AND id = ${item.before}`;
       }),
     { discard: true, concurrency: 1 },
   );
-  yield* sql`UPDATE persisted_queue_items SET queue_name = ${cardQueue.after}
-    WHERE queue_name = ${cardQueue.before}`;
+  yield* sql`UPDATE persisted_queue_items SET queue_name = ${goalTaskQueue.after}
+    WHERE queue_name = ${goalTaskQueue.before}`;
 });
 
 const RelayedApproval = Workflow.make("RelayedApprovalExecution", {
@@ -194,7 +194,10 @@ const moveApprovals = Effect.gen(function* () {
 });
 
 /** Runs after the SQL of `vocabularyNamesMigration` named the workflows, the tables and the runs. */
-export const moveRenamedWorkflows = Effect.all([moveDecisions, moveCardAttempts, moveApprovals], {
-  discard: true,
-  concurrency: 1,
-});
+export const moveRenamedWorkflows = Effect.all(
+  [moveDecisions, moveGoalTaskAttempts, moveApprovals],
+  {
+    discard: true,
+    concurrency: 1,
+  },
+);

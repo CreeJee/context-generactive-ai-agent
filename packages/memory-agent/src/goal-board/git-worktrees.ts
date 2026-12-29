@@ -26,11 +26,11 @@ import { nulSeparated } from "../runtime/run-process.ts";
 import { requireRuntime } from "../runtime/resources.ts";
 import { path as hostPath } from "../runtime/synchronous-path.ts";
 import {
-  CardIntegration,
-  CardIntegrationConflict,
-  CardWorktreeFailed,
-  CardWorktreeFailedReason,
-  CardWorktrees,
+  GoalTaskIntegration,
+  GoalTaskIntegrationConflict,
+  GoalTaskWorktreeFailed,
+  GoalTaskWorktreeFailedReason,
+  GoalTaskWorktrees,
   DependencySeed,
   GoalMergeConflict,
   GoalMergeResolution,
@@ -39,11 +39,11 @@ import {
   TargetAdvance,
   TargetSync,
   WorktreeCleanup,
-  cardBranchFolder,
-  cardBranchName,
+  goalTaskBranchFolder,
+  goalTaskBranchName,
   goalBranchName,
-  type CardRef,
-  type CardWorktree,
+  type GoalTaskRef,
+  type GoalTaskWorktree,
   type GoalFolder,
   type GoalRef,
   type WorktreeDisposition,
@@ -51,9 +51,9 @@ import {
 import { logFailure } from "../runtime/logged-failures.ts";
 
 /**
- * {@link CardWorktrees} on git. A Goal gets the branch `ctx/goal/<goalInstanceId>` from the user's
- * current HEAD; each card gets `ctx/card/<goal>/<card>` checked out at
- * `<worktreesBase>/<goal>/<card>`. The user's work tree, index and branches are never touched:
+ * {@link GoalTaskWorktrees} on git. A Goal gets the branch `ctx/goal/<goalInstanceId>` from the user's
+ * current HEAD; each Goal task gets `ctx/goal-task/<goal>/<goalTask>` checked out at
+ * `<worktreesBase>/<goal>/<goalTask>`. The user's work tree, index and branches are never touched:
  * branches are created by ref and the squash is written with `commit-tree`/`update-ref`.
  *
  * Every git call runs once. A call whose result cannot be known (interrupted mid-write) is not
@@ -61,7 +61,7 @@ import { logFailure } from "../runtime/logged-failures.ts";
  */
 
 /**
- * Where an app's card worktrees go: beside its storage root, outside it (the storage root is a
+ * Where an app's Goal task worktrees go: beside its storage root, outside it (the storage root is a
  * credential directory), so an app with its own storage never works in another app's worktrees.
  * `~/.context-generactive-agent` keeps them in `~/.context-generactive-agent-worktrees`.
  */
@@ -74,7 +74,7 @@ export const worktreesBesideStorage = (storageRoot: string) =>
 /** Ids become path segments and branch names, so only plain names pass. */
 const WorktreeId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/));
 
-/** A card worktree as git knows it. */
+/** A Goal task worktree as git knows it. */
 interface GitWorktree {
   /** Top of the checkout the Goal started in, as git spells it. */
   readonly repository: string;
@@ -86,7 +86,7 @@ interface GitWorktree {
   readonly worktreesBase: string;
 }
 
-/** The folder, below the Goal's card worktrees, where the whole Goal branch is checked. */
+/** The folder, below the Goal's Goal task worktrees, where the whole Goal branch is checked. */
 const goalCheckoutFolder = ".goal";
 
 /**
@@ -95,9 +95,9 @@ const goalCheckoutFolder = ".goal";
  */
 const removedFolder = ".removed";
 
-type Operation = CardWorktreeFailed["operation"];
-type Reason = CardWorktreeFailed["reason"];
-const reasons = CardWorktreeFailedReason.cases;
+type Operation = GoalTaskWorktreeFailed["operation"];
+type Reason = GoalTaskWorktreeFailed["reason"];
+const reasons = GoalTaskWorktreeFailedReason.cases;
 
 interface GitOutput {
   readonly exitCode: number;
@@ -106,7 +106,16 @@ interface GitOutput {
 
 const lines = (text: string) => text.split("\n").filter((line) => line.length > 0);
 
-const cardTrailer = (goal: string, card: string) => `Ctx-Card: ${goal}/${card}`;
+const goalTaskTrailer = (goal: string, goalTask: string) => `Ctx-Goal-Task: ${goal}/${goalTask}`;
+
+/**
+ * What releases up to 0.11.4 named a Goal task's branch and trailer, when it was called a card. A
+ * Goal they started keeps its work under these names in the user's repository.
+ */
+const releasedNames = {
+  branchFolder: (goal: string) => `ctx/card/${goal}`,
+  trailer: (goal: string, goalTask: string) => `Ctx-Card: ${goal}/${goalTask}`,
+};
 
 /**
  * How a new worktree gets its JavaScript dependencies, by the lockfile at its root: from the local
@@ -146,7 +155,7 @@ const worktreeIncludeFile = ".worktreeinclude";
 /** How many included files are copied at once; each copy runs on a libuv worker thread. */
 const includeCopyConcurrency = 4;
 
-/** Longest a worktree's install may take before the card starts without it. */
+/** Longest a worktree's install may take before the Goal task starts without it. */
 const installTimeout = Duration.minutes(5);
 
 /** How much of the end of a failed install's output the warning keeps, per stream. */
@@ -183,16 +192,18 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   const leases = yield* Ref.make(HashSet.empty<string>());
   // Goal-level verifications running now; their checkout stays until their scope closes.
   const checkouts = yield* Ref.make(HashSet.empty<string>());
+  // Goals whose branches a release made have their names of now.
+  const renamedGoals = yield* Ref.make(HashSet.empty<string>());
   // A Goal's checks share one checkout folder, so one check holds it at a time.
   const checkoutHolders = yield* RcMap.make({ lookup: (_goal: string) => Semaphore.make(1) });
 
   const fail = <C = never>(operation: Operation, reason: Reason, cause?: C) =>
-    Effect.fail(CardWorktreeFailed.make({ operation, reason, cause }));
+    Effect.fail(GoalTaskWorktreeFailed.make({ operation, reason, cause }));
   /** A file system failure under the worktrees base, reported as git's. */
   const onDisk =
     (operation: Operation) =>
     <C>(cause: C) =>
-      CardWorktreeFailed.make({
+      GoalTaskWorktreeFailed.make({
         operation,
         reason: reasons.GitFailed.make({ exitCode: null }),
         cause,
@@ -234,9 +245,9 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         );
   /**
    * Installs a new worktree's dependencies (`dependencyInstalls`). Ignored folders such as
-   * `node_modules` are not in a worktree, so without them a card cannot run the project's tests or
+   * `node_modules` are not in a worktree, so without them a Goal task cannot run the project's tests or
    * builds. A missing tool, a failed install or one past `installTimeout` is logged and answered
-   * with false, and the card starts without them and reports what it could not run.
+   * with false, and the Goal task starts without them and reports what it could not run.
    */
   const installDependencies: (folder: string) => Effect.Effect<boolean> = Effect.fnUntraced(
     function* (folder: string) {
@@ -313,9 +324,9 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   };
   /**
    * Copies into a new worktree the ignored files `.worktreeinclude` names (`worktreeIncludeFile`),
-   * as they are in the user's checkout. Without them a card rebuilds them, or fails the checks that
+   * as they are in the user's checkout. Without them a Goal task rebuilds them, or fails the checks that
    * need them, in every worktree. Credential files are never copied. A copy that fails is logged,
-   * and the card starts without it.
+   * and the Goal task starts without it.
    */
   const copyIncluded = Effect.fnUntraced(
     function* (operation: Operation, repository: string, folder: string) {
@@ -414,7 +425,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     operation: Operation,
     cwd: string,
     name: string,
-    reason: CardWorktreeFailed["reason"],
+    reason: GoalTaskWorktreeFailed["reason"],
   ) =>
     Effect.flatMap(
       revision(operation, cwd, name),
@@ -439,7 +450,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       .remove(folder, { recursive: true, force: true })
       .pipe(
         Effect.catch(logFailure("Removed worktree folder was not deleted")),
-        Effect.withSpan("CardWorktrees.deleteRemoved"),
+        Effect.withSpan("GoalTaskWorktrees.deleteRemoved"),
         Effect.forkIn(layerScope),
       );
   /**
@@ -476,7 +487,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       (id) =>
         Schema.decodeEffect(WorktreeId)(id).pipe(
           Effect.mapError((cause) =>
-            CardWorktreeFailed.make({ operation, reason: reasons.InvalidId.make({}), cause }),
+            GoalTaskWorktreeFailed.make({ operation, reason: reasons.InvalidId.make({}), cause }),
           ),
         ),
       { concurrency: 1 },
@@ -509,7 +520,11 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     const base = yield* canonicalPathEffect(worktreesBase).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.mapError((cause) =>
-        CardWorktreeFailed.make({ operation, reason: reasons.UnsafeWorktreeBase.make({}), cause }),
+        GoalTaskWorktreeFailed.make({
+          operation,
+          reason: reasons.UnsafeWorktreeBase.make({}),
+          cause,
+        }),
       ),
     );
     if (pathsOverlap(base, repository) || pathsOverlap(base, storage.path))
@@ -548,10 +563,10 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     );
 
   /**
-   * The worktree as the card's tools see it, with the user's checkouts and every card worktree
+   * The worktree as the Goal task's tools see it, with the user's checkouts and every Goal task worktree
    * excluded from outside tools: the folder the Goal started in, the repository's main checkout
-   * and its other worktrees (a card must not write into another thread's folder either), and the
-   * worktrees base. The worktrees below the base, the card's own among them, are covered by the
+   * and its other worktrees (a Goal task must not write into another thread's folder either), and the
+   * worktrees base. The worktrees below the base, the Goal task's own among them, are covered by the
    * base; the exclusion never applies to the run's own root.
    */
   const toolView = Effect.fnUntraced(function* (
@@ -570,7 +585,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         worktree.worktreesBase,
         ...checkouts,
       ]),
-    } satisfies CardWorktree;
+    } satisfies GoalTaskWorktree;
   });
 
   /** The worktree ids among a folder's entries; a gone folder has none. */
@@ -583,22 +598,55 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       }),
     );
 
-  const describe = Effect.fnUntraced(function* (operation: Operation, card: CardRef) {
-    yield* checkIds(operation, [card.goalInstanceId, card.cardId]);
-    const { repository, prefix, base } = yield* repositoryOf(operation, card.projectRoot);
-    const folder = path.join(base, card.goalInstanceId, card.cardId);
+  /**
+   * Gives the Goal task branches a release made their names of now, once per Goal; git moves the
+   * worktrees that have them checked out along. It has a lock of its own, as callers hold others.
+   */
+  const renameReleasedBranches = (operation: Operation, repository: string, goal: string) =>
+    serially(
+      `released-branches:${goal}`,
+      Effect.gen(function* () {
+        if (HashSet.has(yield* Ref.get(renamedGoals), goal)) return;
+        const released = releasedNames.branchFolder(goal);
+        const branches = lines(
+          yield* expect(operation, repository, [
+            "for-each-ref",
+            "--format=%(refname:lstrip=2)",
+            `refs/heads/${released}`,
+          ]),
+        );
+        yield* Effect.forEach(
+          branches,
+          (branch) =>
+            expect(operation, repository, [
+              "branch",
+              "-m",
+              branch,
+              `${goalTaskBranchFolder(goal)}${branch.slice(released.length)}`,
+            ]).pipe(Effect.uninterruptible),
+          { concurrency: 1, discard: true },
+        );
+        yield* Ref.update(renamedGoals, HashSet.add(goal));
+      }),
+    );
+
+  const describe = Effect.fnUntraced(function* (operation: Operation, goalTask: GoalTaskRef) {
+    yield* checkIds(operation, [goalTask.goalInstanceId, goalTask.goalTaskId]);
+    const { repository, prefix, base } = yield* repositoryOf(operation, goalTask.projectRoot);
+    yield* renameReleasedBranches(operation, repository, goalTask.goalInstanceId);
+    const folder = path.join(base, goalTask.goalInstanceId, goalTask.goalTaskId);
     return {
       repository,
-      branch: cardBranchName(card.goalInstanceId, card.cardId),
+      branch: goalTaskBranchName(goalTask.goalInstanceId, goalTask.goalTaskId),
       path: folder,
       toolRoot: prefix.length === 0 ? folder : path.join(folder, prefix),
       worktreesBase: base,
     } satisfies GitWorktree;
   });
 
-  /** The card's worktree as git knows it; none when it was never made or was removed. */
-  const lookup = Effect.fnUntraced(function* (operation: Operation, card: CardRef) {
-    const worktree = yield* describe(operation, card);
+  /** The Goal task's worktree as git knows it; none when it was never made or was removed. */
+  const lookup = Effect.fnUntraced(function* (operation: Operation, goalTask: GoalTaskRef) {
+    const worktree = yield* describe(operation, goalTask);
     const entry = (yield* registered(operation, worktree.repository)).find(
       (candidate) => candidate.path === worktree.path,
     );
@@ -609,7 +657,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     );
     const present = yield* fs.exists(worktree.path).pipe(
       Effect.mapError((cause) =>
-        CardWorktreeFailed.make({
+        GoalTaskWorktreeFailed.make({
           operation,
           reason: reasons.GitFailed.make({ exitCode: null }),
           cause,
@@ -619,14 +667,14 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     return { worktree, state: present ? ("present" as const) : ("stale" as const) };
   });
 
-  const ensure = Effect.fnUntraced(function* (card: CardRef) {
-    const { worktree, state } = yield* lookup("lease", card);
+  const ensure = Effect.fnUntraced(function* (goalTask: GoalTaskRef) {
+    const { worktree, state } = yield* lookup("lease", goalTask);
     const add = Effect.gen(function* () {
       yield* Effect.when(
         fail("lease", reasons.WorktreeOccupied.make({})),
         fs.exists(worktree.path).pipe(
           Effect.mapError((cause) =>
-            CardWorktreeFailed.make({
+            GoalTaskWorktreeFailed.make({
               operation: "lease",
               reason: reasons.GitFailed.make({ exitCode: null }),
               cause,
@@ -636,14 +684,14 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       );
       yield* fs.makeDirectory(path.dirname(worktree.path), { recursive: true, mode: 0o700 }).pipe(
         Effect.mapError((cause) =>
-          CardWorktreeFailed.make({
+          GoalTaskWorktreeFailed.make({
             operation: "lease",
             reason: reasons.GitFailed.make({ exitCode: null }),
             cause,
           }),
         ),
       );
-      // The lease started the card branch before it got here (`startBranch`).
+      // The lease started the Goal task branch before it got here (`startBranch`).
       yield* expect("lease", worktree.repository, [
         "worktree",
         "add",
@@ -669,7 +717,8 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   const merging = (operation: Operation, worktree: string) =>
     Effect.map(revision(operation, worktree, "MERGE_HEAD"), Option.isSome);
 
-  const baseRefName = (goal: string, card: string) => `refs/goal-board/base/${goal}/${card}`;
+  const baseRefName = (goal: string, goalTask: string) =>
+    `refs/goal-board/base/${goal}/${goalTask}`;
   const deleteRefIfPresent = Effect.fnUntraced(function* (
     operation: Operation,
     repository: string,
@@ -691,7 +740,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   });
 
   /**
-   * Commits everything in the worktree to the card branch; none when there was nothing to commit. A
+   * Commits everything in the worktree to the Goal task branch; none when there was nothing to commit. A
    * merge in progress is committed as the merge, even when its result equals HEAD.
    */
   const commitIn = Effect.fnUntraced(function* (
@@ -710,7 +759,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       { concurrency: 2 },
     );
     if (!inMerge && noStagedDiff) return Option.none<string>();
-    // The card branch is internal; repository hooks run when the Goal reaches the user's branch.
+    // The Goal task branch is internal; repository hooks run when the Goal reaches the user's branch.
     yield* expect(operation, worktree.path, [
       "commit",
       "--no-verify",
@@ -722,19 +771,19 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   });
 
   /**
-   * Merges the Goal branch into the card. A card started on predecessors still in verify has their
+   * Merges the Goal branch into the Goal task. A Goal task started on predecessors still in verify has their
    * unfinished work below its own (`seedVerifyDependencies`), and the Goal branch now holds it in
-   * its final form. For that card the Goal branch is first put on top of the work it started on, so
-   * git takes that work as the common base and brings only the card's own edits over. HEAD keeps
-   * the card's work throughout; a conflicted merge stays in the worktree.
+   * its final form. For that Goal task the Goal branch is first put on top of the work it started on, so
+   * git takes that work as the common base and brings only the Goal task's own edits over. HEAD keeps
+   * the Goal task's work throughout; a conflicted merge stays in the worktree.
    */
   const mergeGoal = Effect.fnUntraced(function* (
     worktree: GitWorktree,
-    card: CardRef,
-  ): Effect.fn.Return<GoalSync, CardWorktreeFailed | CardIntegrationConflict> {
-    const goalBranch = goalBranchName(card.goalInstanceId);
-    const baseRef = baseRefName(card.goalInstanceId, card.cardId);
-    const head = yield* goalHead("sync", worktree.repository, card.goalInstanceId);
+    goalTask: GoalTaskRef,
+  ): Effect.fn.Return<GoalSync, GoalTaskWorktreeFailed | GoalTaskIntegrationConflict> {
+    const goalBranch = goalBranchName(goalTask.goalInstanceId);
+    const baseRef = baseRefName(goalTask.goalInstanceId, goalTask.goalTaskId);
+    const head = yield* goalHead("sync", worktree.repository, goalTask.goalInstanceId);
     const startedOn = yield* revision("sync", worktree.repository, baseRef);
     if (
       Option.isNone(startedOn) &&
@@ -752,7 +801,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
           "-p",
           head,
           "-m",
-          `${goalBranch} on what card ${card.cardId} started on`,
+          `${goalBranch} on what Goal task ${goalTask.goalTaskId} started on`,
         ]),
     });
     const merged = yield* run("sync", worktree.path, [
@@ -761,7 +810,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       "--no-edit",
       "--no-verify",
       "-m",
-      `Merge ${goalBranch} into card ${card.cardId}`,
+      `Merge ${goalBranch} into Goal task ${goalTask.goalTaskId}`,
       incoming,
     ]).pipe(Effect.uninterruptible);
     if (merged.exitCode === 0) {
@@ -782,9 +831,9 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
           fail("sync", reasons.GitFailed.make({ exitCode: merged.exitCode })),
         )
       : Effect.fail(
-          CardIntegrationConflict.make({
-            goalInstanceId: card.goalInstanceId,
-            cardId: card.cardId,
+          GoalTaskIntegrationConflict.make({
+            goalInstanceId: goalTask.goalInstanceId,
+            goalTaskId: goalTask.goalTaskId,
             files,
           }),
         );
@@ -843,22 +892,23 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     );
   });
 
-  const cardKey = (card: CardRef) => `card:${card.goalInstanceId}/${card.cardId}`;
+  const goalTaskKey = (goalTask: GoalTaskRef) =>
+    `goal-task:${goalTask.goalInstanceId}/${goalTask.goalTaskId}`;
   const goalKey = (goal: GoalRef) => `goal:${goal.goalInstanceId}`;
 
   /**
-   * Starts the card branch at the Goal's HEAD unless it exists; a redelivered card continues on its
+   * Starts the Goal task branch at the Goal's HEAD unless it exists; a redelivered Goal task continues on its
    * branch. The Goal's lock is held, so the Goal branch cannot be retargeted in between.
    */
-  const startBranch = (card: CardRef) =>
+  const startBranch = (goalTask: GoalTaskRef) =>
     serially(
-      goalKey(card),
+      goalKey(goalTask),
       serially(
-        cardKey(card),
+        goalTaskKey(goalTask),
         Effect.gen(function* () {
-          const { repository, branch } = yield* describe("lease", card);
+          const { repository, branch } = yield* describe("lease", goalTask);
           yield* Effect.when(
-            Effect.flatMap(goalHead("lease", repository, card.goalInstanceId), (head) =>
+            Effect.flatMap(goalHead("lease", repository, goalTask.goalInstanceId), (head) =>
               expect("lease", repository, ["branch", "--no-track", branch, head]).pipe(
                 Effect.uninterruptible,
               ),
@@ -869,14 +919,14 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       ),
     );
 
-  const presentWorktree = (operation: Operation, card: CardRef) =>
-    Effect.flatMap(lookup(operation, card), (found) =>
+  const presentWorktree = (operation: Operation, goalTask: GoalTaskRef) =>
+    Effect.flatMap(lookup(operation, goalTask), (found) =>
       found.state === "present"
         ? Effect.succeed(found.worktree)
         : fail(operation, reasons.WorktreeMissing.make({})),
     );
 
-  /** Whether the card's worktree has no uncommitted change and no merge waiting for its commit. */
+  /** Whether the Goal task's worktree has no uncommitted change and no merge waiting for its commit. */
   const allCommitted = (worktree: GitWorktree) =>
     Effect.map(
       Effect.all([isClean("sync", worktree.path), merging("sync", worktree.path)], {
@@ -893,21 +943,21 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     );
 
   /**
-   * Runs `change` on the card's worktree while neither the Goal branch nor the card moves, then
+   * Runs `change` on the Goal task's worktree while neither the Goal branch nor the Goal task moves, then
    * installs the dependencies again when it brought other manifests in. The install can take
-   * minutes, so only the card's lock is held for it: the Goal's other cards go on joining.
+   * minutes, so only the Goal task's lock is held for it: the Goal's other Goal tasks go on joining.
    */
-  const movingCard = Effect.fnUntraced(function* <A, E>(
-    card: CardRef,
+  const movingGoalTask = Effect.fnUntraced(function* <A, E>(
+    goalTask: GoalTaskRef,
     change: (worktree: GitWorktree) => Effect.Effect<A, E>,
   ) {
     const head = (worktree: GitWorktree) => expect("sync", worktree.path, ["rev-parse", "HEAD"]);
     const { worktree, before, after, changed } = yield* serially(
-      goalKey(card),
+      goalKey(goalTask),
       serially(
-        cardKey(card),
+        goalTaskKey(goalTask),
         Effect.gen(function* () {
-          const worktree = yield* presentWorktree("sync", card);
+          const worktree = yield* presentWorktree("sync", goalTask);
           const before = yield* head(worktree);
           const changed = yield* change(worktree);
           return { worktree, before, after: yield* head(worktree), changed };
@@ -915,7 +965,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       ),
     );
     yield* serially(
-      cardKey(card),
+      goalTaskKey(goalTask),
       reinstallIfManifestChanged("sync", worktree.path, before, after),
     );
     return changed;
@@ -1031,16 +1081,19 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
           serially(`checkout:${goal.goalInstanceId}`, openGoalCheckout(goal, head)),
           (checkout) =>
             cleanGoalCheckout(checkout.path).pipe(
-              Effect.catchTag("CardWorktreeFailed", logFailure("Goal checkout was not cleaned")),
+              Effect.catchTag(
+                "GoalTaskWorktreeFailed",
+                logFailure("Goal checkout was not cleaned"),
+              ),
               Effect.ensuring(Ref.update(checkouts, HashSet.remove(goalKey(goal)))),
             ),
         ),
       ),
     );
 
-  return CardWorktrees.of({
+  return GoalTaskWorktrees.of({
     /** Only a ref is written; the user's checkout, index and current branch stay as they are. */
-    prepareGoal: Effect.fn("CardWorktrees.prepareGoal")(function* (goal: GoalRef) {
+    prepareGoal: Effect.fn("GoalTaskWorktrees.prepareGoal")(function* (goal: GoalRef) {
       yield* checkIds("goal_branch", [goal.goalInstanceId]);
       const { repository } = yield* repositoryOf("goal_branch", goal.projectRoot);
       const branch = goalBranchName(goal.goalInstanceId);
@@ -1064,67 +1117,67 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       );
     }),
 
-    lease: (card: CardRef) =>
+    lease: (goalTask: GoalTaskRef) =>
       Effect.acquireRelease(
         Effect.andThen(
-          startBranch(card),
+          startBranch(goalTask),
           serially(
-            cardKey(card),
+            goalTaskKey(goalTask),
             Effect.gen(function* () {
-              const key = cardKey(card);
+              const key = goalTaskKey(goalTask);
               yield* Effect.when(
                 fail("lease", reasons.InUse.make({})),
                 Effect.map(Ref.get(leases), HashSet.has(key)),
               );
-              const worktree = yield* ensure(card);
+              const worktree = yield* ensure(goalTask);
               yield* Ref.update(leases, HashSet.add(key));
               return worktree;
             }),
           ),
         ),
-        () => Ref.update(leases, HashSet.remove(cardKey(card))),
+        () => Ref.update(leases, HashSet.remove(goalTaskKey(goalTask))),
       ).pipe(
-        Effect.flatMap((worktree) => toolView("lease", card.projectRoot, worktree)),
-        Effect.withSpan("CardWorktrees.lease"),
+        Effect.flatMap((worktree) => toolView("lease", goalTask.projectRoot, worktree)),
+        Effect.withSpan("GoalTaskWorktrees.lease"),
       ),
 
-    present: (card: CardRef) =>
-      Effect.flatMap(presentWorktree("lease", card), (worktree) =>
-        toolView("lease", card.projectRoot, worktree),
+    present: (goalTask: GoalTaskRef) =>
+      Effect.flatMap(presentWorktree("lease", goalTask), (worktree) =>
+        toolView("lease", goalTask.projectRoot, worktree),
       ),
 
-    cleanup: Effect.fn("CardWorktrees.cleanup")(function* (
-      card: CardRef,
+    cleanup: Effect.fn("GoalTaskWorktrees.cleanup")(function* (
+      goalTask: GoalTaskRef,
       disposition: WorktreeDisposition,
     ) {
       const retained = Effect.as(
-        checkIds("cleanup", [card.goalInstanceId, card.cardId]),
+        checkIds("cleanup", [goalTask.goalInstanceId, goalTask.goalTaskId]),
         WorktreeCleanup.Retained(),
       );
       /**
-       * `snapshotRef` names a ref outside refs/heads that keeps the card branch's last commit
+       * `snapshotRef` names a ref outside refs/heads that keeps the Goal task branch's last commit
        * before the branch goes, for a restart whose next lease starts again at the Goal HEAD.
        */
       const remove = (keepBranch: boolean, snapshotRef: Option.Option<string> = Option.none()) =>
         serially(
-          cardKey(card),
-          Effect.gen(function* (): Effect.fn.Return<WorktreeCleanup, CardWorktreeFailed> {
+          goalTaskKey(goalTask),
+          Effect.gen(function* (): Effect.fn.Return<WorktreeCleanup, GoalTaskWorktreeFailed> {
             yield* Effect.when(
               fail("cleanup", reasons.InUse.make({})),
-              Effect.map(Ref.get(leases), HashSet.has(cardKey(card))),
+              Effect.map(Ref.get(leases), HashSet.has(goalTaskKey(goalTask))),
             );
-            const { worktree, state } = yield* lookup("cleanup", card);
+            const { worktree, state } = yield* lookup("cleanup", goalTask);
             const branchKept = yield* Match.value(state).pipe(
               Match.when("present", () =>
                 Effect.gen(function* () {
-                  // A cancelled card's work is kept on its branch, and so are changes a finished
-                  // card left uncommitted.
+                  // A cancelled Goal task's work is kept on its branch, and so are changes a finished
+                  // Goal task left uncommitted.
                   const snapshot = yield* commitIn(
                     "cleanup",
                     worktree,
                     keepBranch || Option.isSome(snapshotRef)
-                      ? `Stopped card ${card.cardId} (snapshot)`
-                      : `Changes card ${card.cardId} left uncommitted (snapshot)`,
+                      ? `Stopped Goal task ${goalTask.goalTaskId} (snapshot)`
+                      : `Changes Goal task ${goalTask.goalTaskId} left uncommitted (snapshot)`,
                   );
                   yield* discard("cleanup", worktree.repository, worktree.path).pipe(
                     Effect.uninterruptible,
@@ -1160,7 +1213,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
                   deleteRefIfPresent(
                     "cleanup",
                     worktree.repository,
-                    baseRefName(card.goalInstanceId, card.cardId),
+                    baseRefName(goalTask.goalInstanceId, goalTask.goalTaskId),
                   ),
                 ),
                 Effect.uninterruptible,
@@ -1179,16 +1232,19 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
           remove(
             false,
             Option.some(
-              `refs/goal-board/snapshots/${card.goalInstanceId}/${card.cardId}/g${generation}`,
+              `refs/goal-board/snapshots/${goalTask.goalInstanceId}/${goalTask.goalTaskId}/g${generation}`,
             ),
           ),
       });
     }),
 
-    commitWork: Effect.fn("CardWorktrees.commitWork")(function* (card: CardRef, message: string) {
+    commitWork: Effect.fn("GoalTaskWorktrees.commitWork")(function* (
+      goalTask: GoalTaskRef,
+      message: string,
+    ) {
       return yield* serially(
-        cardKey(card),
-        Effect.flatMap(presentWorktree("commit", card), (worktree) =>
+        goalTaskKey(goalTask),
+        Effect.flatMap(presentWorktree("commit", goalTask), (worktree) =>
           Effect.andThen(
             Effect.when(
               fail("commit", reasons.ConflictUnresolved.make({})),
@@ -1202,18 +1258,18 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
 
     /**
      * The Goal branch comes in with a merge commit. A conflicted merge stays in the worktree for
-     * the card to resolve; one that failed otherwise is aborted.
+     * the Goal task to resolve; one that failed otherwise is aborted.
      */
-    syncWithGoal: Effect.fn("CardWorktrees.syncWithGoal")((card: CardRef) =>
-      movingCard(card, (worktree) =>
+    syncWithGoal: Effect.fn("GoalTaskWorktrees.syncWithGoal")((goalTask: GoalTaskRef) =>
+      movingGoalTask(goalTask, (worktree) =>
         requireClean("sync", worktree.path).pipe(
-          Effect.andThen(mergeGoal(worktree, card)),
+          Effect.andThen(mergeGoal(worktree, goalTask)),
           // Once resolved, the merge holds the Goal branch, and the next one starts from there.
-          Effect.tapErrorTag("CardIntegrationConflict", () =>
+          Effect.tapErrorTag("GoalTaskIntegrationConflict", () =>
             deleteRefIfPresent(
               "sync",
               worktree.repository,
-              baseRefName(card.goalInstanceId, card.cardId),
+              baseRefName(goalTask.goalInstanceId, goalTask.goalTaskId),
             ),
           ),
         ),
@@ -1222,14 +1278,14 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
 
     /**
      * Merges the Goal branch into a clean worktree not already in a merge. A conflict is aborted
-     * so the card starts cleanly and syncWithGoal reports the conflict after it finishes.
+     * so the Goal task starts cleanly and syncWithGoal reports the conflict after it finishes.
      */
-    catchUpWithGoal: Effect.fn("CardWorktrees.catchUpWithGoal")((card: CardRef) =>
-      movingCard(card, (worktree) =>
+    catchUpWithGoal: Effect.fn("GoalTaskWorktrees.catchUpWithGoal")((goalTask: GoalTaskRef) =>
+      movingGoalTask(goalTask, (worktree) =>
         Effect.flatMap(allCommitted(worktree), (committed) =>
           committed
-            ? mergeGoal(worktree, card).pipe(
-                Effect.catchTag("CardIntegrationConflict", () =>
+            ? mergeGoal(worktree, goalTask).pipe(
+                Effect.catchTag("GoalTaskIntegrationConflict", () =>
                   expect("sync", worktree.path, ["merge", "--abort"]).pipe(
                     Effect.uninterruptible,
                     Effect.as(GoalSync.UpToDate()),
@@ -1242,20 +1298,20 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     ),
 
     /**
-     * The card's tree against what it started on: the seeded predecessors' work, or the Goal branch
+     * The Goal task's tree against what it started on: the seeded predecessors' work, or the Goal branch
      * commit it last held. Its commits say nothing, because a Goal branch that moved on since the
-     * card branch was made is not the card's work.
+     * Goal task branch was made is not the Goal task's work.
      */
-    hasOwnWork: Effect.fn("CardWorktrees.hasOwnWork")(function* (card: CardRef) {
+    hasOwnWork: Effect.fn("GoalTaskWorktrees.hasOwnWork")(function* (goalTask: GoalTaskRef) {
       return yield* serially(
-        cardKey(card),
+        goalTaskKey(goalTask),
         Effect.gen(function* () {
-          const worktree = yield* presentWorktree("sync", card);
+          const worktree = yield* presentWorktree("sync", goalTask);
           if (!(yield* allCommitted(worktree))) return true;
           const seeded = yield* revision(
             "sync",
             worktree.repository,
-            baseRefName(card.goalInstanceId, card.cardId),
+            baseRefName(goalTask.goalInstanceId, goalTask.goalTaskId),
           );
           // An app stopped between recording a seed and checking it out left HEAD where it was.
           const startedOn = yield* Effect.findFirst(Option.toArray(seeded), (base) =>
@@ -1263,8 +1319,9 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
           );
           const start = yield* Option.match(startedOn, {
             onNone: () =>
-              Effect.flatMap(goalHead("sync", worktree.repository, card.goalInstanceId), (head) =>
-                expect("sync", worktree.path, ["merge-base", head, "HEAD"]),
+              Effect.flatMap(
+                goalHead("sync", worktree.repository, goalTask.goalInstanceId),
+                (head) => expect("sync", worktree.path, ["merge-base", head, "HEAD"]),
               ),
             onSome: Effect.succeed,
           });
@@ -1285,41 +1342,41 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
      * it merged. The seeded commit is kept under `refs/goal-board/base/...` before the worktree moves,
      * so a later merge of the Goal branch knows it.
      */
-    seedVerifyDependencies: Effect.fn("CardWorktrees.seedVerifyDependencies")(
-      (card: CardRef, dependencies: readonly string[]) =>
-        movingCard(card, (worktree) =>
-          Effect.gen(function* (): Effect.fn.Return<DependencySeed, CardWorktreeFailed> {
+    seedVerifyDependencies: Effect.fn("GoalTaskWorktrees.seedVerifyDependencies")(
+      (goalTask: GoalTaskRef, dependencies: readonly string[]) =>
+        movingGoalTask(goalTask, (worktree) =>
+          Effect.gen(function* (): Effect.fn.Return<DependencySeed, GoalTaskWorktreeFailed> {
             yield* requireClean("sync", worktree.path);
             const found = (yield* Effect.forEach(
               dependencies,
-              (cardId) =>
+              (goalTaskId) =>
                 Effect.map(
                   revision(
                     "sync",
                     worktree.repository,
-                    `refs/heads/${cardBranchName(card.goalInstanceId, cardId)}`,
+                    `refs/heads/${goalTaskBranchName(goalTask.goalInstanceId, goalTaskId)}`,
                   ),
-                  Option.map((commit) => ({ cardId, commit })),
+                  Option.map((commit) => ({ goalTaskId, commit })),
                 ),
               { concurrency: 1 },
             )).flatMap(Option.toArray);
             if (found.length < dependencies.length) return DependencySeed.Missing();
-            const head = yield* goalHead("sync", worktree.repository, card.goalInstanceId);
+            const head = yield* goalHead("sync", worktree.repository, goalTask.goalInstanceId);
             return yield* Effect.reduce(
               found,
               () => head,
-              (onto, { cardId, commit }) =>
+              (onto, { goalTaskId, commit }) =>
                 mergedCommit(
                   worktree.repository,
                   onto,
                   commit,
-                  `Seed verify dependency ${cardId} into card ${card.cardId}`,
+                  `Seed verify dependency ${goalTaskId} into Goal task ${goalTask.goalTaskId}`,
                 ),
             ).pipe(
               Effect.flatMap((seeded) =>
                 expect("sync", worktree.repository, [
                   "update-ref",
-                  baseRefName(card.goalInstanceId, card.cardId),
+                  baseRefName(goalTask.goalInstanceId, goalTask.goalTaskId),
                   seeded,
                 ]).pipe(
                   Effect.andThen(
@@ -1340,12 +1397,14 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
      * keeping ignored folders such as `node_modules`. A leased worktree is left alone: an attempt
      * that started while the verifier still ran has its work in it.
      */
-    cleanAfterVerify: Effect.fn("CardWorktrees.cleanAfterVerify")(function* (card: CardRef) {
+    cleanAfterVerify: Effect.fn("GoalTaskWorktrees.cleanAfterVerify")(function* (
+      goalTask: GoalTaskRef,
+    ) {
       yield* serially(
-        cardKey(card),
+        goalTaskKey(goalTask),
         Effect.gen(function* () {
-          if (HashSet.has(yield* Ref.get(leases), cardKey(card))) return;
-          const worktree = yield* presentWorktree("sync", card);
+          if (HashSet.has(yield* Ref.get(leases), goalTaskKey(goalTask))) return;
+          const worktree = yield* presentWorktree("sync", goalTask);
           if (yield* merging("sync", worktree.path)) return;
           yield* discardChanges("sync", worktree.path);
         }),
@@ -1353,33 +1412,34 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     }),
 
     /**
-     * One squash commit whose tree is the card branch's, carrying the card's trailer. The ref moves
+     * One squash commit whose tree is the Goal task branch's, carrying the Goal task's trailer. The ref moves
      * only from the HEAD that was read.
      */
-    squashIntoGoal: Effect.fn("CardWorktrees.squashIntoGoal")(function* (
-      card: CardRef,
+    squashIntoGoal: Effect.fn("GoalTaskWorktrees.squashIntoGoal")(function* (
+      goalTask: GoalTaskRef,
       title: string,
     ) {
       return yield* serially(
-        goalKey(card),
+        goalKey(goalTask),
         serially(
-          cardKey(card),
-          Effect.gen(function* (): Effect.fn.Return<CardIntegration, CardWorktreeFailed> {
-            const worktree = yield* presentWorktree("squash", card);
-            const trailer = cardTrailer(card.goalInstanceId, card.cardId);
-            const goalBranch = `refs/heads/${goalBranchName(card.goalInstanceId)}`;
-            const head = yield* goalHead("squash", worktree.repository, card.goalInstanceId);
+          goalTaskKey(goalTask),
+          Effect.gen(function* (): Effect.fn.Return<GoalTaskIntegration, GoalTaskWorktreeFailed> {
+            const worktree = yield* presentWorktree("squash", goalTask);
+            const trailer = goalTaskTrailer(goalTask.goalInstanceId, goalTask.goalTaskId);
+            const goalBranch = `refs/heads/${goalBranchName(goalTask.goalInstanceId)}`;
+            const head = yield* goalHead("squash", worktree.repository, goalTask.goalInstanceId);
             const earlier = lines(
               yield* expect("squash", worktree.repository, [
                 "log",
                 "--format=%H",
-                // Ids are plain names, so the anchored trailer is a literal line.
+                // Ids are plain names, so an anchored trailer is a literal line. Either one matches.
                 `--grep=^${trailer}$`,
+                `--grep=^${releasedNames.trailer(goalTask.goalInstanceId, goalTask.goalTaskId)}$`,
                 head,
               ]),
             )[0];
             if (earlier !== undefined)
-              return CardIntegration.AlreadyIntegrated({ commit: earlier });
+              return GoalTaskIntegration.AlreadyIntegrated({ commit: earlier });
             yield* requireClean("squash", worktree.path);
             yield* Effect.when(
               fail("squash", reasons.GoalAdvanced.make({})),
@@ -1393,7 +1453,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
               tree ===
               (yield* expect("squash", worktree.repository, ["rev-parse", `${head}^{tree}`]))
             )
-              return CardIntegration.NoChanges();
+              return GoalTaskIntegration.NoChanges();
             const commit = yield* expect("squash", worktree.repository, [
               "commit-tree",
               tree,
@@ -1407,29 +1467,29 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             yield* expect("squash", worktree.repository, [
               "update-ref",
               "-m",
-              `ctx: integrate card ${card.cardId}`,
+              `ctx: integrate Goal task ${goalTask.goalTaskId}`,
               goalBranch,
               commit,
               head,
             ]).pipe(Effect.uninterruptible);
-            return CardIntegration.Integrated({ commit });
+            return GoalTaskIntegration.Integrated({ commit });
           }),
         ),
       );
     }),
 
     /** Folders git cannot answer for are not remembered: one may become a repository later. */
-    repositoryKey: Effect.fn("CardWorktrees.repositoryKey")(function* (projectRoot: string) {
+    repositoryKey: Effect.fn("GoalTaskWorktrees.repositoryKey")(function* (projectRoot: string) {
       const known = HashMap.get(yield* Ref.get(repositoryKeys), projectRoot);
       if (Option.isSome(known)) return known.value;
       return yield* repositoryOf("goal_branch", projectRoot).pipe(
         Effect.map((found) => found.shared),
         Effect.tap((shared) => Ref.update(repositoryKeys, HashMap.set(projectRoot, shared))),
-        Effect.catchTag("CardWorktreeFailed", () => Effect.succeed(projectRoot)),
+        Effect.catchTag("GoalTaskWorktreeFailed", () => Effect.succeed(projectRoot)),
       );
     }),
 
-    currentBranch: Effect.fn("CardWorktrees.currentBranch")(function* (projectRoot: string) {
+    currentBranch: Effect.fn("GoalTaskWorktrees.currentBranch")(function* (projectRoot: string) {
       const output = yield* run("goal_branch", projectRoot, [
         "symbolic-ref",
         "--quiet",
@@ -1439,17 +1499,17 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       return output.exitCode === 0 ? Option.some(output.stdout.trim()) : Option.none<string>();
     }),
 
-    goalHead: Effect.fn("CardWorktrees.goalHead")(function* (goal: GoalRef) {
+    goalHead: Effect.fn("GoalTaskWorktrees.goalHead")(function* (goal: GoalRef) {
       yield* checkIds("goal_merge", [goal.goalInstanceId]);
       const { repository } = yield* repositoryOf("goal_merge", goal.projectRoot);
       return yield* goalHead("goal_merge", repository, goal.goalInstanceId);
     }),
 
     /**
-     * Only the Goal branch ref moves, and only from the head that was read. Card branches start
+     * Only the Goal branch ref moves, and only from the head that was read. Goal task branches start
      * under the same lock (`startBranch`), so none can start from the old head in between.
      */
-    retargetGoal: Effect.fn("CardWorktrees.retargetGoal")(function* (
+    retargetGoal: Effect.fn("GoalTaskWorktrees.retargetGoal")(function* (
       goal: GoalRef,
       from: string | null,
       to: string,
@@ -1458,15 +1518,16 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       const { repository } = yield* repositoryOf("goal_branch", goal.projectRoot);
       return yield* serially(
         goalKey(goal),
-        Effect.gen(function* (): Effect.fn.Return<GoalRetarget, CardWorktreeFailed> {
+        Effect.gen(function* (): Effect.fn.Return<GoalRetarget, GoalTaskWorktreeFailed> {
+          yield* renameReleasedBranches("goal_branch", repository, goal.goalInstanceId);
           const branches = lines(
             yield* expect("goal_branch", repository, [
               "for-each-ref",
               "--format=%(refname:short)",
-              `refs/heads/${cardBranchFolder(goal.goalInstanceId)}`,
+              `refs/heads/${goalTaskBranchFolder(goal.goalInstanceId)}`,
             ]),
           );
-          if (branches.length > 0) return GoalRetarget.CardsStarted({ branches });
+          if (branches.length > 0) return GoalRetarget.GoalTasksStarted({ branches });
           const targetHead = yield* existing(
             "goal_branch",
             repository,
@@ -1502,7 +1563,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
      * The merge commit is written by `merge-tree` and `commit-tree`, so no checkout is touched.
      * Integrations of the same Goal wait for it, and the ref moves only from the HEAD that was read.
      */
-    mergeTargetIntoGoal: Effect.fn("CardWorktrees.mergeTargetIntoGoal")(function* (
+    mergeTargetIntoGoal: Effect.fn("GoalTaskWorktrees.mergeTargetIntoGoal")(function* (
       goal: GoalRef,
       target: string,
     ) {
@@ -1512,7 +1573,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         goalKey(goal),
         Effect.gen(function* (): Effect.fn.Return<
           TargetSync,
-          CardWorktreeFailed | GoalMergeConflict
+          GoalTaskWorktreeFailed | GoalMergeConflict
         > {
           const targetHead = yield* existing(
             "goal_merge",
@@ -1590,7 +1651,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
      * while it has uncommitted changes to tracked files; git also refuses to overwrite untracked
      * ones. Elsewhere the ref moves only from the commit that was read.
      */
-    advanceTarget: Effect.fn("CardWorktrees.advanceTarget")(function* (
+    advanceTarget: Effect.fn("GoalTaskWorktrees.advanceTarget")(function* (
       goal: GoalRef,
       target: string,
       head: string,
@@ -1600,7 +1661,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         // By the shared git folder: Goals started in different checkouts of one repository move
         // the same branch, so they take the same lock.
         `target:${shared}:${target}`,
-        Effect.gen(function* (): Effect.fn.Return<TargetAdvance, CardWorktreeFailed> {
+        Effect.gen(function* (): Effect.fn.Return<TargetAdvance, GoalTaskWorktreeFailed> {
           const read = revision("goal_merge", repository, `refs/heads/${target}`);
           const before = yield* existing(
             "goal_merge",
@@ -1664,7 +1725,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
      * The merge runs in the Goal-level checkout as a person's `git merge` would; its commit moves
      * the Goal branch under the Goal's lock, only from the head the merge started at.
      */
-    conflictCheckout: Effect.fn("CardWorktrees.conflictCheckout")(function* (
+    conflictCheckout: Effect.fn("GoalTaskWorktrees.conflictCheckout")(function* (
       goal: GoalRef,
       conflict: GoalMergeConflict,
     ) {
@@ -1685,7 +1746,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       );
       const commit = serially(
         goalKey(goal),
-        Effect.gen(function* (): Effect.fn.Return<GoalMergeResolution, CardWorktreeFailed> {
+        Effect.gen(function* (): Effect.fn.Return<GoalMergeResolution, GoalTaskWorktreeFailed> {
           const files = yield* unresolved("goal_merge", checkout.path);
           if (Arr.isReadonlyArrayNonEmpty(files)) return GoalMergeResolution.Unresolved({ files });
           if (
@@ -1727,7 +1788,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     }),
 
     /** The Goal branch goes to `origin` under its own name. */
-    pushGoalBranch: Effect.fn("CardWorktrees.pushGoalBranch")(function* (goal: GoalRef) {
+    pushGoalBranch: Effect.fn("GoalTaskWorktrees.pushGoalBranch")(function* (goal: GoalRef) {
       yield* checkIds("push", [goal.goalInstanceId]);
       const { repository } = yield* repositoryOf("push", goal.projectRoot);
       const branch = goalBranchName(goal.goalInstanceId);
@@ -1738,13 +1799,15 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       return pushed.exitCode === 0 ? Option.some(branch) : Option.none<string>();
     }),
 
-    goalFolders: idsIn("list", worktreesBase).pipe(Effect.withSpan("CardWorktrees.goalFolders")),
+    goalFolders: idsIn("list", worktreesBase).pipe(
+      Effect.withSpan("GoalTaskWorktrees.goalFolders"),
+    ),
 
-    goalFolder: Effect.fn("CardWorktrees.goalFolder")(function* (goalInstanceId: string) {
+    goalFolder: Effect.fn("GoalTaskWorktrees.goalFolder")(function* (goalInstanceId: string) {
       yield* checkIds("list", [goalInstanceId]);
       const folder = path.join(worktreesBase, goalInstanceId);
       return {
-        cardIds: yield* idsIn("list", folder),
+        goalTaskIds: yield* idsIn("list", folder),
         goalCheckout: yield* fs
           .exists(path.join(folder, goalCheckoutFolder))
           .pipe(Effect.mapError(onDisk("list"))),
@@ -1752,7 +1815,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     }),
 
     /** The checkout is a detached copy of the Goal branch, so nothing is lost with it. */
-    removeGoalFolder: Effect.fn("CardWorktrees.removeGoalFolder")(function* (goal: GoalRef) {
+    removeGoalFolder: Effect.fn("GoalTaskWorktrees.removeGoalFolder")(function* (goal: GoalRef) {
       yield* checkIds("remove_goal_folder", [goal.goalInstanceId]);
       const { repository, base } = yield* repositoryOf("remove_goal_folder", goal.projectRoot);
       const folder = path.join(base, goal.goalInstanceId);
@@ -1779,7 +1842,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             Effect.mapError(onDisk("remove_goal_folder")),
           );
           if (entries === null) return true;
-          // Card worktrees still in it are cleaned up one by one; the folder waits for them.
+          // Goal task worktrees still in it are cleaned up one by one; the folder waits for them.
           if (entries.length > 0) return false;
           yield* fs
             .remove(folder, { recursive: true })
@@ -1789,7 +1852,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       );
     }),
 
-    staleWorktrees: Effect.fn("CardWorktrees.staleWorktrees")(function* (projectRoot: string) {
+    staleWorktrees: Effect.fn("GoalTaskWorktrees.staleWorktrees")(function* (projectRoot: string) {
       const { repository, base } = yield* repositoryOf("list", projectRoot);
       return yield* Effect.filter(
         (yield* registered("list", repository))
@@ -1805,12 +1868,12 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       );
     }),
 
-    prune: Effect.fn("CardWorktrees.prune")(function* (projectRoot: string) {
+    prune: Effect.fn("GoalTaskWorktrees.prune")(function* (projectRoot: string) {
       const { repository } = yield* repositoryOf("prune", projectRoot);
       yield* expect("prune", repository, ["worktree", "prune"]);
     }),
 
-    trackedChanges: Effect.fn("CardWorktrees.trackedChanges")(function* (root: string) {
+    trackedChanges: Effect.fn("GoalTaskWorktrees.trackedChanges")(function* (root: string) {
       const diff = ["diff", "HEAD", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
       const raw = (args: ReadonlyArray<string>) =>
         Effect.flatMap(run("changes", root, [...diff, ...args]), (output) =>
@@ -1832,6 +1895,6 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   });
 });
 
-/** {@link CardWorktrees} on git, with card worktrees below `worktreesBase`. */
-export const gitCardWorktreesLayer = (worktreesBase: string) =>
-  Layer.effect(CardWorktrees, make(worktreesBase));
+/** {@link GoalTaskWorktrees} on git, with Goal task worktrees below `worktreesBase`. */
+export const gitGoalTaskWorktreesLayer = (worktreesBase: string) =>
+  Layer.effect(GoalTaskWorktrees, make(worktreesBase));

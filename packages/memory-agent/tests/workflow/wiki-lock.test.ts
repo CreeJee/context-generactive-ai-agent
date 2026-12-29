@@ -16,11 +16,11 @@ const goal = {
 };
 
 const plan = {
-  summary: "Run one card",
-  cards: [
+  summary: "Run one Goal task",
+  goalTasks: [
     {
-      id: "card",
-      title: "Card",
+      id: "goalTask",
+      title: "Goal task",
       description: "Do it",
       dependsOn: [],
       acceptanceCriteria: ["Done"],

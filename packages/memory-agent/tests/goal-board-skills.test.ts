@@ -1,8 +1,12 @@
 import { Effect, FileSystem, Option, Path } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
-import { CardAgent, CardVerdict, CardVerifier } from "../src/goal-board/card-agent.ts";
-import { VerdictFailure } from "../src/goal-board/failures.ts";
+import {
+  GoalTaskAgent,
+  GoalTaskVerdict,
+  GoalTaskVerifier,
+} from "../src/goal-board/goal-task-agent.ts";
+import { VerdictFailure } from "../src/goal-board/goal-task-failure-reasons.ts";
 import type { ScriptedInvocation, ScriptedResponse } from "../src/testing/scripted-model.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
@@ -42,7 +46,7 @@ const writeReadonlySkill = Effect.fnUntraced(function* (root: string) {
   );
 });
 
-const card = {
+const goalTask = {
   id: "c1",
   title: "List the helpers",
   description: "Name each helper file",
@@ -55,7 +59,7 @@ const card = {
 } as const;
 
 /**
- * The card agent's or verifier's own subagent run, made after `before`: its thread is a
+ * The Goal task agent's or verifier's own subagent run, made after `before`: its thread is a
  * `subagent-` one, unlike the session's own run or a detached skill review.
  */
 const subagentSince = Effect.fnUntraced(function* (before: number) {
@@ -65,9 +69,9 @@ const subagentSince = Effect.fnUntraced(function* (before: number) {
     .find((invocation) => invocation.run.threadId.startsWith("subagent-"));
 });
 
-testAgent({ testProvider: {} })("card agents read project skills", (it) => {
+testAgent({ testProvider: {} })("Goal task agents read project skills", (it) => {
   it.effect(
-    "a card agent gets read_skill and the skill instructions even without project skills",
+    "a Goal task agent gets read_skill and the skill instructions even without project skills",
     () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
@@ -75,11 +79,11 @@ testAgent({ testProvider: {} })("card agents read project skills", (it) => {
         yield* selectTestModel();
         const session = (yield* (yield* Sessions).create(project.id)).id;
         const before = env.provider?.invocations.length ?? 0;
-        yield* (yield* CardAgent).run({
+        yield* (yield* GoalTaskAgent).run({
           sessionId: session,
           projectId: project.id,
           goalInstanceId: "goal-without",
-          card,
+          goalTask,
           attemptNo: 1,
           worktree: { toolRoot: project.root, deniedRoots: [] },
 
@@ -95,7 +99,7 @@ testAgent({ testProvider: {} })("card agents read project skills", (it) => {
       }),
   );
 
-  it.effect("a card agent with skills gets no listed catalog, but read_skill", () =>
+  it.effect("a Goal task agent with skills gets no listed catalog, but read_skill", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const { project, skills } = yield* freshProject;
@@ -103,11 +107,11 @@ testAgent({ testProvider: {} })("card agents read project skills", (it) => {
       yield* selectTestModel();
       const session = (yield* (yield* Sessions).create(project.id)).id;
       const before = env.provider?.invocations.length ?? 0;
-      yield* (yield* CardAgent).run({
+      yield* (yield* GoalTaskAgent).run({
         sessionId: session,
         projectId: project.id,
         goalInstanceId: "goal-with",
-        card,
+        goalTask,
         attemptNo: 1,
         worktree: { toolRoot: project.root, deniedRoots: [] },
 
@@ -125,69 +129,74 @@ testAgent({ testProvider: {} })("card agents read project skills", (it) => {
     }),
   );
 
-  it.effect("a verifier gets the card agent's tools, find_skill and record_card_verdict", () =>
-    Effect.gen(function* () {
-      const env = yield* TestEnv;
-      const run = Effect.fnUntraced(function* (skill: "none" | "sh" | "plain") {
-        const { project, skills } = yield* freshProject;
-        if (skill === "sh") yield* writeSkill(skills);
-        if (skill === "plain") yield* writeReadonlySkill(skills);
-        yield* selectTestModel();
-        const session = (yield* (yield* Sessions).create(project.id)).id;
-        const worktree = { toolRoot: project.root, deniedRoots: [] };
-        const beforeCard = env.provider?.invocations.length ?? 0;
-        yield* (yield* CardAgent).run({
-          sessionId: session,
-          projectId: project.id,
-          goalInstanceId: `goal-${skill}`,
-          card,
-          attemptNo: 1,
-          worktree,
+  it.effect(
+    "a verifier gets the Goal task agent's tools, find_skill and record_goal_task_verdict",
+    () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const run = Effect.fnUntraced(function* (skill: "none" | "sh" | "plain") {
+          const { project, skills } = yield* freshProject;
+          if (skill === "sh") yield* writeSkill(skills);
+          if (skill === "plain") yield* writeReadonlySkill(skills);
+          yield* selectTestModel();
+          const session = (yield* (yield* Sessions).create(project.id)).id;
+          const worktree = { toolRoot: project.root, deniedRoots: [] };
+          const beforeGoalTask = env.provider?.invocations.length ?? 0;
+          yield* (yield* GoalTaskAgent).run({
+            sessionId: session,
+            projectId: project.id,
+            goalInstanceId: `goal-${skill}`,
+            goalTask,
+            attemptNo: 1,
+            worktree,
 
-          previousRun: Option.none(),
-          notes: [],
-          generation: 1,
-          register: () => Effect.void,
+            previousRun: Option.none(),
+            notes: [],
+            generation: 1,
+            register: () => Effect.void,
+          });
+          const worker = yield* subagentSince(beforeGoalTask);
+          const beforeVerifier = env.provider?.invocations.length ?? 0;
+          yield* (yield* GoalTaskVerifier).verify({
+            sessionId: session,
+            projectId: project.id,
+            goalInstanceId: `goal-${skill}`,
+            goalTask,
+            worktree,
+            report: "Named every helper file.",
+          });
+          return { worker, verifier: yield* subagentSince(beforeVerifier) };
         });
-        const worker = yield* subagentSince(beforeCard);
-        const beforeVerifier = env.provider?.invocations.length ?? 0;
-        yield* (yield* CardVerifier).verify({
-          sessionId: session,
-          projectId: project.id,
-          goalInstanceId: `goal-${skill}`,
-          card,
-          worktree,
-          report: "Named every helper file.",
-        });
-        return { worker, verifier: yield* subagentSince(beforeVerifier) };
-      });
-      yield* Effect.forEach(
-        ["none", "plain", "sh"] as const,
-        (skill) =>
-          Effect.gen(function* () {
-            const { worker, verifier } = yield* run(skill);
-            const given = verifier?.toolNames ?? [];
-            expect(worker?.toolNames.length).toBeGreaterThan(0);
-            worker?.toolNames
-              .filter((tool) => tool !== "yield_card" && tool !== "record_agent_assumption")
-              .forEach((tool) => expect(given).toContain(tool));
-            expect(given).not.toContain("yield_card");
-            expect(given).not.toContain("record_agent_assumption");
-            [
-              "find_skill",
-              "run_command",
-              "edit_project_commands",
-              "write_file",
-              "edit_file",
-              "record_card_verdict",
-            ].forEach((tool) => expect(given).toContain(tool));
-            const system = verifier?.system.join("\n");
-            expect(system).not.toContain("- review (project): Review the work.");
-            expect(system).not.toContain("- vocabulary (project): Explain the project's words.");
-          }),
-        { concurrency: 1 },
-      );
-    }),
+        yield* Effect.forEach(
+          ["none", "plain", "sh"] as const,
+          (skill) =>
+            Effect.gen(function* () {
+              const { worker, verifier } = yield* run(skill);
+              const given = verifier?.toolNames ?? [];
+              expect(worker?.toolNames.length).toBeGreaterThan(0);
+              worker?.toolNames
+                .filter(
+                  (tool) =>
+                    tool !== "request_goal_task_decision" && tool !== "record_agent_assumption",
+                )
+                .forEach((tool) => expect(given).toContain(tool));
+              expect(given).not.toContain("request_goal_task_decision");
+              expect(given).not.toContain("record_agent_assumption");
+              [
+                "find_skill",
+                "run_command",
+                "edit_project_commands",
+                "write_file",
+                "edit_file",
+                "record_goal_task_verdict",
+              ].forEach((tool) => expect(given).toContain(tool));
+              const system = verifier?.system.join("\n");
+              expect(system).not.toContain("- review (project): Review the work.");
+              expect(system).not.toContain("- vocabulary (project): Explain the project's words.");
+            }),
+          { concurrency: 1 },
+        );
+      }),
   );
 });
 
@@ -196,11 +205,11 @@ const git = (cwd: string, ...args: ReadonlyArray<string>) =>
     spawner.string(ChildProcess.make("git", args, { cwd })),
   );
 
-/** A verifier that changes `tracked.txt` as it passes the card, or only passes it. */
+/** A verifier that changes `tracked.txt` as it passes the Goal task, or only passes it. */
 const verifierResponder =
   (edit: boolean) =>
   (invocation: ScriptedInvocation): ScriptedResponse => {
-    if (!invocation.system.join("\n").includes("You verify one finished card"))
+    if (!invocation.system.join("\n").includes("You verify one finished Goal task"))
       return defaultTestResponder(invocation);
     const last = invocation.history.at(-1);
     if (last?.role !== "tool")
@@ -224,11 +233,11 @@ const verifierResponder =
 
 const verdictCall = {
   id: "verdict-1",
-  name: "record_card_verdict",
+  name: "record_goal_task_verdict",
   arguments: JSON.stringify({ passed: true, evidence: ["Named every helper file."] }),
 };
 
-/** A committed repository with one tracked file, and a verifier of the card run in it. */
+/** A committed repository with one tracked file, and a verifier of the Goal task run in it. */
 const verifiedInRepository = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -249,11 +258,11 @@ const verifiedInRepository = Effect.gen(function* () {
   );
   yield* selectTestModel();
   const session = (yield* (yield* Sessions).create(project.id)).id;
-  return yield* (yield* CardVerifier).verify({
+  return yield* (yield* GoalTaskVerifier).verify({
     sessionId: session,
     projectId: project.id,
     goalInstanceId: "goal-changed",
-    card,
+    goalTask,
     worktree: { toolRoot: project.root, deniedRoots: [] },
     report: "Named every helper file.",
   });
@@ -266,7 +275,7 @@ testAgent({ testProvider: { responder: verifierResponder(true) } })(
       Effect.gen(function* () {
         const verdict = yield* verifiedInRepository;
         expect(
-          CardVerdict.$match(verdict, {
+          GoalTaskVerdict.$match(verdict, {
             Passed: () => "passed",
             Failed: ({ failure }) =>
               VerdictFailure.guards.ChangedWork(failure) ? failure.files : "other",
@@ -284,7 +293,7 @@ testAgent({ testProvider: { responder: verifierResponder(false) } })(
       Effect.gen(function* () {
         const verdict = yield* verifiedInRepository;
         expect(
-          CardVerdict.$match(verdict, { Passed: () => "passed", Failed: () => "failed" }),
+          GoalTaskVerdict.$match(verdict, { Passed: () => "passed", Failed: () => "failed" }),
         ).toBe("passed");
       }),
     );

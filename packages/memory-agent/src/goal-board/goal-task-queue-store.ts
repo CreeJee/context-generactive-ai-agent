@@ -22,13 +22,13 @@ import { tagOfUnknown } from "../runtime/failure-tag.ts";
 import { failureTags } from "../runtime/logged-failures.ts";
 
 /**
- * `PersistedQueueStore` on the owner Database connection (`persisted_queue_items`), so card runs
+ * `PersistedQueueStore` on the owner Database connection (`persisted_queue_items`), so Goal task runs
  * and the board share one SQLite file and one writer. `PersistedQueue.layerStoreSql` needs an
  * `effect/sql` driver of its own; this adapter keeps the store contract on the existing connection.
  *
  * Only the owner process builds this store. A row claimed by an earlier owner process is released
  * when the store starts: that process is gone, so its attempt stays counted and the element is
- * delivered again (at-least-once). Handlers continue the card; they never replay its effects.
+ * delivered again (at-least-once). Handlers continue the Goal task; they never replay its effects.
  */
 
 const ClaimedRow = Schema.Struct({
@@ -424,7 +424,7 @@ const make = Effect.fnUntraced(function* (options?: {
 export class PersistedQueueItems extends Context.Service<
   PersistedQueueItems,
   Effect.Success<ReturnType<typeof make>>["items"]
->()("memory-agent/goal-board/persisted-queue-store/PersistedQueueItems") {}
+>()("memory-agent/goal-board/goal-task-queue-store/PersistedQueueItems") {}
 
 /** The owner-connection store plus its item inspection; build once, in the owner process. */
 export const persistedQueueStoreLayer = (options?: Parameters<typeof make>[0]) =>

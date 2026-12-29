@@ -11,7 +11,7 @@ import type { AppEventFrame } from "../events/contracts.ts";
 const wakeReasons = [
   "decision",
   "approval",
-  "all_held",
+  "all_goal_tasks_suspended",
   "orchestration_stopped",
   "planner_stalled",
   "blocked",
@@ -31,21 +31,21 @@ export interface WaitSnapshot {
     readonly orchestrationStopped: boolean;
     readonly paused: boolean;
     readonly plannerStalled: boolean;
-    readonly allHeld: boolean;
+    readonly allGoalTasksSuspended: boolean;
     readonly merge: { readonly state: string } | null;
-    readonly unjudgedCards?: ReadonlyArray<string>;
+    readonly unjudgedGoalTasks?: ReadonlyArray<string>;
     readonly unjudgedExpectedResults?: ReadonlyArray<string>;
     readonly unjudgedGoal?: object | null;
   } | null;
-  readonly cards: ReadonlyArray<{
+  readonly goalTasks: ReadonlyArray<{
     readonly id: string;
     readonly status: string;
     readonly dependsOn?: ReadonlyArray<string>;
-    readonly held: boolean;
+    readonly suspended: boolean;
     readonly awaitingApproval: boolean;
     readonly failures: number;
     readonly notBefore: number | null;
-    readonly stop: object | null;
+    readonly pendingReason: object | null;
     readonly commitSha: string | null;
   }>;
   readonly decisions: ReadonlyArray<{ readonly request: string }>;
@@ -63,25 +63,27 @@ const completedMerges: ReadonlyArray<string> = [
   "PullRequestUncertain",
 ];
 
-/** A not-started card Goal orchestration may start once any timer ends: unheld, approved, deps done. */
-const canRunWhenDue = (snapshot: WaitSnapshot, card: WaitSnapshot["cards"][number]) =>
-  (card.status === "ready" || card.status === "backlog") &&
-  !card.held &&
-  !card.awaitingApproval &&
-  (card.dependsOn ?? []).every((id) =>
-    snapshot.cards.some((other) => other.id === id && other.status === "done"),
+/** A not-started Goal task Goal orchestration may start once any timer ends: not suspended, approved, deps done. */
+const canRunWhenDue = (snapshot: WaitSnapshot, goalTask: WaitSnapshot["goalTasks"][number]) =>
+  (goalTask.status === "ready" || goalTask.status === "backlog") &&
+  !goalTask.suspended &&
+  !goalTask.awaitingApproval &&
+  (goalTask.dependsOn ?? []).every((id) =>
+    snapshot.goalTasks.some((other) => other.id === id && other.status === "done"),
   );
 
 /**
- * A running board that cannot move without a person: a card is blocked, and none runs or can run
+ * A running board that cannot move without a person: a Goal task is blocked, and none runs or can run
  * now or once its timer ends.
  */
 const isBlocked = (snapshot: WaitSnapshot) =>
   snapshot.running !== null &&
-  snapshot.cards.some(({ status }) => status === "blocked") &&
-  !snapshot.cards.some(
-    (card) =>
-      card.status === "in_progress" || card.status === "verify" || canRunWhenDue(snapshot, card),
+  snapshot.goalTasks.some(({ status }) => status === "blocked") &&
+  !snapshot.goalTasks.some(
+    (goalTask) =>
+      goalTask.status === "in_progress" ||
+      goalTask.status === "verify" ||
+      canRunWhenDue(snapshot, goalTask),
   );
 
 /** The first 깨움 사유 the snapshot holds, in priority order, or null. */
@@ -91,9 +93,9 @@ export const wakeReason = (snapshot: WaitSnapshot): WakeReason | null => {
     decision: snapshot.decisions.length > 0,
     approval:
       snapshot.approvals.length > 0 ||
-      snapshot.cards.some(({ awaitingApproval }) => awaitingApproval) ||
+      snapshot.goalTasks.some(({ awaitingApproval }) => awaitingApproval) ||
       (snapshot.overlay.status === "draft" && snapshot.overlay.specEntries > 0),
-    all_held: running?.allHeld ?? false,
+    all_goal_tasks_suspended: running?.allGoalTasksSuspended ?? false,
     orchestration_stopped: running?.orchestrationStopped ?? false,
     planner_stalled: running?.plannerStalled ?? false,
     blocked: isBlocked(snapshot),
@@ -117,15 +119,15 @@ const boardFingerprint = (snapshot: WaitSnapshot): string =>
     plan: snapshot.plan === null ? null : [snapshot.plan.version, snapshot.plan.status],
     goal: snapshot.goal?.status ?? null,
     stageOnly: snapshot.stageOnly,
-    cards: snapshot.cards.map((card) => [
-      card.id,
-      card.status,
-      card.held,
-      card.awaitingApproval,
-      card.failures,
-      card.notBefore,
-      card.stop,
-      card.commitSha,
+    goalTasks: snapshot.goalTasks.map((goalTask) => [
+      goalTask.id,
+      goalTask.status,
+      goalTask.suspended,
+      goalTask.awaitingApproval,
+      goalTask.failures,
+      goalTask.notBefore,
+      goalTask.pendingReason,
+      goalTask.commitSha,
     ]),
     decisions: snapshot.decisions.map(({ request }) => request),
     approvals: snapshot.approvals.map(({ id }) => id),
@@ -137,9 +139,9 @@ const boardFingerprint = (snapshot: WaitSnapshot): string =>
             snapshot.running.orchestrationStopped,
             snapshot.running.paused,
             snapshot.running.plannerStalled,
-            snapshot.running.allHeld,
+            snapshot.running.allGoalTasksSuspended,
             snapshot.running.merge,
-            snapshot.running.unjudgedCards ?? [],
+            snapshot.running.unjudgedGoalTasks ?? [],
             snapshot.running.unjudgedExpectedResults ?? [],
             snapshot.running.unjudgedGoal ?? null,
           ],

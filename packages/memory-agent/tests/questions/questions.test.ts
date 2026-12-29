@@ -41,7 +41,7 @@ const question = (questionId: string, over: Partial<DomainQuestionInput> = {}) =
     defaultChoiceId: "now",
     defaultRationale: "고객 불만이 적습니다",
     affectedRuleIds: [],
-    affectedCardIds: [],
+    affectedGoalTaskIds: [],
     ...over,
   }) satisfies DomainQuestionInput;
 
@@ -118,7 +118,7 @@ describe("DomainQuestions", () => {
           assumptionId: "a1",
           summary: "기본 통화는 원화",
           rationale: "국내 결제 기준",
-          cardId: "c1",
+          goalTaskId: "c1",
           recordedBy: "planner",
         });
 

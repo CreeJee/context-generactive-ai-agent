@@ -62,7 +62,7 @@ import {
 import { ProjectScheduler } from "../../src/goal-board/scheduler.ts";
 import { Boards } from "../../src/workflow/board.ts";
 import { BoardEditRefused } from "../../src/workflow/board-edit.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
 import {
   BoardEdit,
   BoardIntent,
@@ -225,7 +225,7 @@ const editRefusals = {
   PlanExpectedResultsRejected: () => Effect.fail({ error: "plan_expected_results_rejected" }),
 };
 
-/** A dragged card's intent or a board command refused as the app answers it. */
+/** A dragged Goal task's intent or a board command refused as the app answers it. */
 const intentRefusals = {
   ...editRefusals,
   BoardActionRefused: ({ reason }: BoardActionRefused) => Effect.fail({ error: reason }),
@@ -234,7 +234,7 @@ const intentRefusals = {
     Effect.fail({ error: reason === "invalid_branch" ? "invalid_board_settings" : reason }),
 };
 
-/** What the board's running-board endpoint takes: a board command or a dragged card's intent. */
+/** What the board's running-board endpoint takes: a board command or a dragged Goal task's intent. */
 const RunningBoardRequest = Schema.Union([RunningBoardCommand, BoardIntent]);
 
 const route = Effect.fnUntraced(function* (
@@ -634,7 +634,7 @@ const route = Effect.fnUntraced(function* (
         const changed = Effect.tap(() => events.publishSession(sessionId, "run-state"));
         const intent = (sent: BoardIntent) =>
           actions.applyIntent(sessionId, sent, BoardAuthor.cases.User.make({})).pipe(changed);
-        // As the app does: a board command, or a dragged card's intent.
+        // As the app does: a board command, or a dragged Goal task's intent.
         const runningBoardRequest = yield* Schema.decodeUnknownEffect(RunningBoardRequest)(
           yield* body,
         );
@@ -656,8 +656,8 @@ const route = Effect.fnUntraced(function* (
             Retarget: () => actions.retarget(sessionId).pipe(changed),
             Reorder: intent,
             Requeue: intent,
-            Hold: intent,
-            Release: intent,
+            Suspend: intent,
+            Resume: intent,
             Approve: intent,
             ChangeRequest: intent,
             Cancel: intent,
@@ -677,7 +677,7 @@ const route = Effect.fnUntraced(function* (
             "GET /api/sessions/:session/decisions",
             decisions.pending(sessionId),
           );
-        // As the app does: the answer moves the card, and Goal orchestration looks now.
+        // As the app does: the answer moves the Goal task, and Goal orchestration looks now.
         const input = yield* Schema.decodeUnknownEffect(DecisionAnswerInput)(yield* body);
         return yield* answeredAt(
           "POST /api/sessions/:session/decisions/:decision",

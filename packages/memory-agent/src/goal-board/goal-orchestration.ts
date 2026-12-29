@@ -30,22 +30,22 @@ import { projectUnder } from "../sessions/contracts.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { DomainQuestions } from "../questions/questions.ts";
-import { CardApprovalChange, type BoardEditRefused } from "../workflow/board-edit.ts";
-import { BoardAuthor, cardWaitsForNobody, type CardStatus } from "../workflow/card.ts";
+import { GoalTaskApprovalChange, type BoardEditRefused } from "../workflow/board-edit.ts";
+import { BoardAuthor, goalTaskWaitsForNobody, type GoalTaskStatus } from "../workflow/goal-task.ts";
 import {
   dependenciesDone,
   startsEarly,
   verifyDependencies,
   waitsInVerify,
-} from "../workflow/plan-schedule.ts";
+} from "../workflow/goal-task-dependencies.ts";
 import {
   Workflows,
   type GoalArtifact,
-  type Card,
+  type GoalTask,
   type WorkflowState,
 } from "../workflow/workflow.ts";
-import { CardVerifier } from "./card-agent.ts";
-import { CardApprovalReviewer } from "./card-approval.ts";
+import { GoalTaskVerifier } from "./goal-task-agent.ts";
+import { GoalTaskApprovalReviewer } from "./goal-task-approval.ts";
 import { executionSubjects } from "../workflow/execution-subjects.ts";
 import {
   OwnerWorkflowAdmission,
@@ -53,29 +53,29 @@ import {
 } from "../workflow/owner-workflow-storage.ts";
 import { providerRetryDelay } from "../workflow/provider-retry.ts";
 import {
-  AssignmentHold,
-  CardAttempts,
+  GoalChange,
+  GoalTaskAttempts,
   BoardStorageFailed,
   BoardStorageReason,
-  type CardAttempt,
-  type CardAttemptResult,
-  type CardLadder,
+  type GoalTaskAttempt,
+  type GoalTaskAttemptResult,
+  type GoalTaskProgress,
   plannerStalled,
   type BoardGoal,
-} from "./card-attempts.ts";
+} from "./goal-task-attempts.ts";
 import {
-  CardAttemptExecution,
-  cardQueueName,
-  CardRuns,
-  type CardRunPayload,
-} from "./card-queue.ts";
-import { PersistedQueueItems } from "./persisted-queue-store.ts";
+  GoalTaskAttemptExecution,
+  goalTaskQueueName,
+  GoalTaskRuns,
+  type GoalTaskRunPayload,
+} from "./goal-task-queue.ts";
+import { PersistedQueueItems } from "./goal-task-queue-store.ts";
 import {
-  cardWorkspace,
-  CardWorktrees,
+  goalTaskWorkspace,
+  GoalTaskWorktrees,
   WorktreeDisposition,
-  type CardRef,
-  type CardWorktree,
+  type GoalTaskRef,
+  type GoalTaskWorktree,
 } from "./worktree.ts";
 import {
   DecisionScope,
@@ -93,29 +93,29 @@ import {
   ExpectedResultStatus,
 } from "../workflow/expected-result-ledger.ts";
 import {
-  CardFailure,
-  CardHoldReason,
+  GoalTaskFailure,
+  GoalTaskPendingReason,
   endedWithoutVerdict,
   failureCode,
   failureNote,
   VerdictFailure,
   verdictNeedsUser,
   worktreeFailure,
-} from "./failures.ts";
+} from "./goal-task-failure-reasons.ts";
 import { forgetUnjudgedVerifications } from "./unjudged-verifications.ts";
 import { LoopStep, loopStopped } from "../runtime/loop-health.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 import { BoardHealth, type BoardRef } from "./board-health.ts";
 import { GoalMerges } from "./merge-queue.ts";
 import { overlappingBoundaries, ProjectScheduler } from "./scheduler.ts";
-import { CardWorkspaceJanitor } from "./workspace-janitor.ts";
+import { GoalTaskWorkspaceJanitor } from "./workspace-janitor.ts";
 import { boardRunId } from "./board-run.ts";
 import { BoardAttentionReason } from "./attention.ts";
 import { BoardStartRefusalReason } from "./contracts.ts";
 
 /**
- * Runs a Goal's cards by fixed rules, without a model: it assigns Ready cards, takes up how attempts
- * ended, verifies and integrates finished cards, and climbs the failure ladder. Judgements it
+ * Runs a Goal's Goal tasks by fixed rules, without a model: it assigns Ready Goal tasks, takes up how attempts
+ * ended, verifies and integrates finished Goal tasks, and climbs the failure progress. Judgements it
  * cannot make (replanning, user change requests, a changed Goal) are raised as attention for the
  * planner, which answers with the board tools in `tools.ts`.
  *
@@ -123,9 +123,9 @@ import { BoardStartRefusalReason } from "./contracts.ts";
  * records; nothing it did is replayed.
  */
 
-/** A card the answer to a domain question holds until the planner reconciles it (4-A 재조정). */
-const reconciling = (ladder: CardLadder) =>
-  ladder.reason !== null && Predicate.isTagged(ladder.reason, "QuestionReconciling");
+/** Whether the Goal task waits for the planner to reconcile a domain question's answer (재조정). */
+const reconciling = (progress: GoalTaskProgress) =>
+  progress.reason !== null && Predicate.isTagged(progress.reason, "QuestionReconciling");
 
 /**
  * The reasons Goal orchestration's own work raises; waking the planner for one is a planner round. A user's
@@ -137,7 +137,7 @@ const plannerRoundReasons: readonly BoardAttentionReason[] = [
   "goal_unverified",
   "verifications_unjudged",
   "upstream_regressed",
-  "card_yielded",
+  "goal_task_decision_requested",
   "question_answered",
 ];
 
@@ -158,48 +158,51 @@ export class BoardStartRefused extends Schema.TaggedError<
   reason: BoardStartRefusalReason,
 }) {}
 
-/** How a repeated failure of a card is answered, by its place on the ladder. */
-type FailureStep = Data.TaggedEnum<{
+/** How a repeated failure of a Goal task is answered, by its failures in a row and replans. */
+type GoalTaskRetryStep = Data.TaggedEnum<{
   Retry: {};
   Backoff: { readonly delay: Duration.Duration };
   Replan: {};
   DeveloperDecision: {};
 }>;
-const FailureStep = Data.taggedEnum<FailureStep>();
+const GoalTaskRetryStep = Data.taggedEnum<GoalTaskRetryStep>();
 
 /**
- * Retry, then a longer backoff, then a request to replan the card, then a person. The streak
- * counts consecutive failures; a replanned card starts a new streak and goes to a person next time.
+ * Retry, then a longer backoff, then a request to replan the Goal task, then a person. The streak
+ * counts consecutive failures; a replanned Goal task starts a new streak and goes to a person next time.
  */
-const failureStep = (ladder: CardLadder, backoff: Duration.Duration): FailureStep =>
-  ladder.failureStreak <= 1
-    ? FailureStep.Retry()
-    : ladder.failureStreak === 2
-      ? FailureStep.Backoff({ delay: backoff })
-      : ladder.replans === 0
-        ? FailureStep.Replan()
-        : FailureStep.DeveloperDecision();
+const goalTaskRetryStep = (
+  progress: GoalTaskProgress,
+  backoff: Duration.Duration,
+): GoalTaskRetryStep =>
+  progress.failureStreak <= 1
+    ? GoalTaskRetryStep.Retry()
+    : progress.failureStreak === 2
+      ? GoalTaskRetryStep.Backoff({ delay: backoff })
+      : progress.replans === 0
+        ? GoalTaskRetryStep.Replan()
+        : GoalTaskRetryStep.DeveloperDecision();
 
 /**
- * Goal branch conflicts a card resolves in its own worktree in a row; the next one goes to a
+ * Goal branch conflicts a Goal task resolves in its own worktree in a row; the next one goes to a
  * person. The same count as the verification rounds of a Goal branch that keeps moving.
  */
 const conflictRoundsBeforePerson = 3;
 
-/** Two cards' expected files overlap when one boundary is the other or lies below it. */
-const boundariesOverlap = (left: Card, right: Card) =>
+/** Two Goal tasks' expected files overlap when one boundary is the other or lies below it. */
+const boundariesOverlap = (left: GoalTask, right: GoalTask) =>
   overlappingBoundaries(left, right).length > 0;
 
 export interface GoalOrchestrationOptions {
   /** Longest wait between looks at a board when nothing in this process woke it. */
   readonly pollInterval?: Duration.Input;
   /**
-   * The same wait for an idle board: none of its attempts runs and no card of it could start
+   * The same wait for an idle board: none of its attempts runs and no Goal task of it could start
    * without someone else acting first. Changes to it wake it; the interval covers a change that
    * sends no signal.
    */
   readonly idlePollInterval?: Duration.Input;
-  /** The wait before a card's second retry. */
+  /** The wait before a Goal task's second retry. */
   readonly backoff?: Duration.Input;
 }
 
@@ -213,19 +216,19 @@ const sameScope = Schema.toEquivalence(
 );
 
 /**
- * The unfinished cards a Goal change may concern: every one when the statement, constraints or
+ * The unfinished Goal tasks a Goal change may concern: every one when the statement, constraints or
  * non-goals changed or the earlier Goal is unknown; otherwise those serving an expected result
- * whose text changed or that the Goal dropped. A new expected result concerns no card; the model
- * adds cards for it.
+ * whose text changed or that the Goal dropped. A new expected result concerns no Goal task; the model
+ * adds Goal tasks for it.
  */
-const concernedCards = (
+const concernedGoalTasks = (
   before: Option.Option<GoalArtifact>,
   after: GoalArtifact,
-  cards: readonly Card[],
+  goalTasks: readonly GoalTask[],
 ) => {
-  const unfinished = cards.filter((card) => card.status !== "done");
+  const unfinished = goalTasks.filter((goalTask) => goalTask.status !== "done");
   if (Option.isNone(before) || !sameScope(before.value, after))
-    return unfinished.map((card) => card.id);
+    return unfinished.map((goalTask) => goalTask.id);
   const changed = before.value.expectedResults
     .filter(
       (expectedResult) =>
@@ -235,13 +238,14 @@ const concernedCards = (
     )
     .map((expectedResult) => expectedResult.id);
   return unfinished
-    .filter((card) => card.expectedResults.some((id) => changed.includes(id)))
-    .map((card) => card.id);
+    .filter((goalTask) => goalTask.expectedResults.some((id) => changed.includes(id)))
+    .map((goalTask) => goalTask.id);
 };
 
-/** Whether a Goal change holds the card until it is classified. */
-const holdsCard = (hold: AssignmentHold | null, cardId: string) =>
-  hold !== null && (hold.cards === undefined || hold.cards.includes(cardId));
+/** Whether the Goal task waits to be classified after the Goal changed. */
+const goalChangeConcerns = (goalChange: GoalChange | null, goalTaskId: string) =>
+  goalChange !== null &&
+  (goalChange.goalTasks === undefined || goalChange.goalTasks.includes(goalTaskId));
 
 const orchestrationAuthor = (goalInstanceId: string): BoardAuthor =>
   BoardAuthor.cases.Run.make({ runId: boardRunId(goalInstanceId) });
@@ -252,13 +256,13 @@ type Integration = Data.TaggedEnum<{
   GoalAdvanced: {};
   Synced: {};
   Conflict: { readonly files: readonly string[] };
-  Failed: { readonly failure: CardFailure };
+  Failed: { readonly failure: GoalTaskFailure };
 }>;
 const Integration = Data.taggedEnum<Integration>();
 
-interface UnjudgedCard {
+interface UnjudgedGoalTask {
   readonly goalInstanceId: string;
-  readonly cardId: string;
+  readonly goalTaskId: string;
   readonly attempt: string;
   readonly failure: VerdictFailure;
 }
@@ -266,30 +270,31 @@ interface UnjudgedCard {
 type VerifyRound = Data.TaggedEnum<{
   Done: {};
   RetrySync: {};
-  Unjudged: { readonly entry: UnjudgedCard };
+  Unjudged: { readonly entry: UnjudgedGoalTask };
 }>;
 const VerifyRound = Data.taggedEnum<VerifyRound>();
 
-const unjudgedCardKey = (goalInstanceId: string, cardId: string) => `${goalInstanceId}\n${cardId}`;
+const unjudgedGoalTaskKey = (goalInstanceId: string, goalTaskId: string) =>
+  `${goalInstanceId}\n${goalTaskId}`;
 
-const cardVerificationAttempt = (card: Card, generation: number) =>
+const goalTaskVerificationAttempt = (goalTask: GoalTask, generation: number) =>
   JSON.stringify([
-    card.id,
+    goalTask.id,
     generation,
-    card.title,
-    card.description,
-    card.acceptanceCriteria,
-    card.requiredEvidence ?? [],
-    card.ruleRefs,
+    goalTask.title,
+    goalTask.description,
+    goalTask.acceptanceCriteria,
+    goalTask.requiredEvidence ?? [],
+    goalTask.ruleRefs,
   ]);
 
 const make = (options: GoalOrchestrationOptions) =>
   Effect.gen(function* () {
-    const attempts = yield* CardAttempts;
+    const attempts = yield* GoalTaskAttempts;
     const workflows = yield* Workflows;
-    const worktrees = yield* CardWorktrees;
-    const verifier = yield* CardVerifier;
-    const runs = yield* CardRuns;
+    const worktrees = yield* GoalTaskWorktrees;
+    const verifier = yield* GoalTaskVerifier;
+    const runs = yield* GoalTaskRuns;
     const items = yield* PersistedQueueItems;
     const sessions = yield* Sessions;
     const projects = yield* Projects;
@@ -306,8 +311,8 @@ const make = (options: GoalOrchestrationOptions) =>
     const schedules = yield* GoalSchedules;
     const ledger = yield* ExpectedResultLedger;
     const health = yield* BoardHealth;
-    const janitor = yield* CardWorkspaceJanitor;
-    const reviewer = yield* CardApprovalReviewer;
+    const janitor = yield* GoalTaskWorkspaceJanitor;
+    const reviewer = yield* GoalTaskApprovalReviewer;
     const pollInterval = Duration.fromInputUnsafe(options.pollInterval ?? Duration.seconds(5));
     const idlePollInterval = Duration.fromInputUnsafe(
       options.idlePollInterval ?? Duration.minutes(1),
@@ -316,8 +321,8 @@ const make = (options: GoalOrchestrationOptions) =>
     const goalOrchestrationScope = yield* Effect.scope;
     const orchestrations = yield* FiberMap.make<string>();
     const integrations = yield* FiberMap.make<string>();
-    const unjudgedCards = yield* Ref.make(HashMap.empty<string, UnjudgedCard>());
-    // One auto mode review of a board's waiting cards at a time; it runs beside Goal orchestration.
+    const unjudgedGoalTasks = yield* Ref.make(HashMap.empty<string, UnjudgedGoalTask>());
+    // One auto mode review of a board's waiting Goal tasks at a time; it runs beside Goal orchestration.
     const approvals = yield* FiberMap.make<string>();
     const pokes = yield* PubSub.unbounded<string>();
     const attention = yield* PubSub.unbounded<BoardAttention>();
@@ -330,30 +335,30 @@ const make = (options: GoalOrchestrationOptions) =>
       Effect.forkScoped,
     );
 
-    const cardRef = (goal: BoardGoal, cardId: string): CardRef => ({
+    const goalTaskRef = (goal: BoardGoal, goalTaskId: string): GoalTaskRef => ({
       projectRoot: goal.projectRoot,
       goalInstanceId: goal.goalInstanceId,
-      cardId,
+      goalTaskId,
     });
-    const workspace = (goal: BoardGoal) => cardWorkspace(worktrees, goal.mode);
-    const cardIn = (state: WorkflowState, cardId: string) =>
-      Option.fromUndefinedOr(state.plan?.cards.find((card) => card.id === cardId));
+    const workspace = (goal: BoardGoal) => goalTaskWorkspace(worktrees, goal.mode);
+    const goalTaskIn = (state: WorkflowState, goalTaskId: string) =>
+      Option.fromUndefinedOr(state.plan?.goalTasks.find((goalTask) => goalTask.id === goalTaskId));
 
     /**
-     * Moves a card Goal orchestration saw in `from`. A card someone moved meanwhile stays where they put it;
+     * Moves a Goal task Goal orchestration saw in `from`. A Goal task someone moved meanwhile stays where they put it;
      * the next look at the board continues from there.
      */
     const move = (
       goal: BoardGoal,
-      cardId: string,
-      from: CardStatus,
-      to: CardStatus,
+      goalTaskId: string,
+      from: GoalTaskStatus,
+      to: GoalTaskStatus,
       detail: string,
     ) =>
       workflows
-        .transitionCard(
+        .transitionGoalTask(
           goal.sessionId,
-          { cardId, from, to, detail },
+          { goalTaskId, from, to, detail },
           orchestrationAuthor(goal.goalInstanceId),
         )
         .pipe(
@@ -361,22 +366,24 @@ const make = (options: GoalOrchestrationOptions) =>
           Effect.as(true),
           Effect.catchTag("BoardEditRefused", (refused: BoardEditRefused) =>
             Match.value(refused.reason).pipe(
-              Match.whenOr("card_status_changed", "card_missing", () => Effect.succeed(false)),
+              Match.whenOr("goal_task_status_changed", "goal_task_missing", () =>
+                Effect.succeed(false),
+              ),
               Match.orElse(() => Effect.fail(refused)),
             ),
           ),
         );
 
-    /** The card's latest attempt, the one whose result Goal orchestration is acting on. */
-    const latestAttempt = (goal: BoardGoal, cardId: string) =>
-      Effect.map(attempts.nextAttemptNo(goal.goalInstanceId, cardId), Num.decrement);
+    /** The Goal task's latest attempt, the one whose result Goal orchestration is acting on. */
+    const latestAttempt = (goal: BoardGoal, goalTaskId: string) =>
+      Effect.map(attempts.nextAttemptNo(goal.goalInstanceId, goalTaskId), Num.decrement);
 
-    const latestReport = Effect.fnUntraced(function* (goal: BoardGoal, cardId: string) {
-      const attemptNo = yield* latestAttempt(goal, cardId);
+    const latestReport = Effect.fnUntraced(function* (goal: BoardGoal, goalTaskId: string) {
+      const attemptNo = yield* latestAttempt(goal, goalTaskId);
       if (attemptNo < 1) return "";
       const found = yield* attempts.attempt({
         goalInstanceId: goal.goalInstanceId,
-        cardId,
+        goalTaskId,
         attemptNo,
       });
       return Option.match(
@@ -389,14 +396,14 @@ const make = (options: GoalOrchestrationOptions) =>
     });
 
     /**
-     * Asks a person about a card Goal orchestration saw in `from`; the request moves the card to
+     * Asks a person about a Goal task Goal orchestration saw in `from`; the request moves the Goal task to
      * `developer_decision`. Taking up the same occasion again returns the existing request instead of
-     * asking twice. A card someone moved meanwhile stays put.
+     * asking twice. A Goal task someone moved meanwhile stays put.
      */
     const askPerson = Effect.fnUntraced(function* (
       goal: BoardGoal,
-      cardId: string,
-      from: CardStatus,
+      goalTaskId: string,
+      from: GoalTaskStatus,
       asked: DecisionAsked,
     ) {
       yield* Effect.when(
@@ -405,76 +412,80 @@ const make = (options: GoalOrchestrationOptions) =>
             ...asked,
             sessionId: goal.sessionId,
             goalInstanceId: goal.goalInstanceId,
-            cardId,
+            goalTaskId,
             author: orchestrationAuthor(goal.goalInstanceId),
           })
           .pipe(
             Effect.catchTags({
               DeveloperDecisionRefused: (refused) =>
                 Match.value(refused.reason).pipe(
-                  Match.whenOr("goal_superseded", "card_missing", () => Effect.void),
+                  Match.whenOr("goal_superseded", "goal_task_missing", () => Effect.void),
                   Match.orElse(() => Effect.fail(refused)),
                 ),
               BoardEditRefused: (refused) =>
                 Match.value(refused.reason).pipe(
-                  Match.whenOr("card_status_changed", "card_missing", () => Effect.void),
+                  Match.whenOr("goal_task_status_changed", "goal_task_missing", () => Effect.void),
                   Match.orElse(() => Effect.fail(refused)),
                 ),
             }),
           ),
         Effect.map(workflows.get(goal.sessionId), (state) =>
           Option.exists(
-            cardIn(state, cardId),
-            (card) => card.status === from || card.status === "developer_decision",
+            goalTaskIn(state, goalTaskId),
+            (goalTask) => goalTask.status === from || goalTask.status === "developer_decision",
           ),
         ),
       );
     });
 
-    /** Offers the card's next attempt with the Goal and Plan versions it runs against. */
-    const offer = Effect.fnUntraced(function* (goal: BoardGoal, state: WorkflowState, card: Card) {
-      const attemptNo = yield* attempts.nextAttemptNo(goal.goalInstanceId, card.id);
-      const ladder = yield* attempts.updateLadder(
+    /** Offers the Goal task's next attempt with the Goal and Plan versions it runs against. */
+    const offer = Effect.fnUntraced(function* (
+      goal: BoardGoal,
+      state: WorkflowState,
+      goalTask: GoalTask,
+    ) {
+      const attemptNo = yield* attempts.nextAttemptNo(goal.goalInstanceId, goalTask.id);
+      const progress = yield* attempts.updateProgress(
         goal.goalInstanceId,
-        card.id,
+        goalTask.id,
         (current) => current,
       );
       const payload = {
         sessionId: goal.sessionId,
         goalInstanceId: goal.goalInstanceId,
-        cardId: card.id,
+        goalTaskId: goalTask.id,
         attemptNo,
         goalVersion: state.goal?.version ?? goal.goalVersion,
         planVersion: state.plan?.version ?? 0,
-        notes: ladder.notes,
+        notes: progress.notes,
       };
       yield* attempts.open(payload);
-      yield* attempts.updateLadder(goal.goalInstanceId, card.id, (current) => ({
+      yield* attempts.updateProgress(goal.goalInstanceId, goalTask.id, (current) => ({
         ...current,
         notBefore: null,
         reason: null,
       }));
-      // The notes travel in the payload and leave the ladder only once an agent run that is told
-      // them registers (`CardAttempts.registerRun`): an attempt that ends before keeps them.
+      // The notes travel in the payload and leave the stored progress only once an agent run that is told
+      // them registers (`GoalTaskAttempts.registerRun`): an attempt that ends before keeps them.
       yield* start(payload);
     });
 
     /**
      * Starts an opened attempt's workflow; one already started is not offered again. Its id is the
-     * attempt's, so a started one is found whatever notes the card holds now: offered with the
-     * card's later notes, it would be refused as another execution under the same id, and the
+     * attempt's, so a started one is found whatever notes the Goal task holds now: offered with the
+     * Goal task's later notes, it would be refused as another execution under the same id, and the
      * owner would not start. The engine resumes a started one itself.
      *
      * The execution is admitted here, with its subject, before the engine runs it: the engine
      * takes a refused admission as a defect, while here it is a storage failure of the attempt.
      */
-    const start = Effect.fnUntraced(function* (payload: CardRunPayload) {
+    const start = Effect.fnUntraced(function* (payload: GoalTaskRunPayload) {
       const notStarted = yield* Effect.gen(function* () {
-        const executionId = yield* CardAttemptExecution.executionId(payload);
+        const executionId = yield* GoalTaskAttemptExecution.executionId(payload);
         const notStarted = Option.isNone(yield* executions.execution(executionId));
         yield* admission
           .admit(
-            { workflow: CardAttemptExecution, executionId, payload },
+            { workflow: GoalTaskAttemptExecution, executionId, payload },
             subjects.record(executionId, { sessionId: payload.sessionId, runId: null }),
           )
           .pipe(Effect.when(Effect.succeed(notStarted)));
@@ -488,78 +499,101 @@ const make = (options: GoalOrchestrationOptions) =>
           }),
         ),
       );
-      yield* CardAttemptExecution.execute(payload, { discard: true }).pipe(
+      yield* GoalTaskAttemptExecution.execute(payload, { discard: true }).pipe(
         Effect.when(Effect.succeed(notStarted)),
         Effect.provideService(WorkflowEngine.WorkflowEngine, engine),
       );
     });
 
     /**
-     * A failed attempt or verification climbs the card's ladder, and the card's next attempt starts
+     * A failed attempt or verification climbs the Goal task's progress, and the Goal task's next attempt starts
      * a new agent conversation. An agent something outside cut off after it got somewhere does
-     * not: the card is delivered again after a short wait and goes on in the same conversation.
+     * not: the Goal task is delivered again after a short wait and goes on in the same conversation.
      */
-    const failCard = Effect.fnUntraced(function* (
+    const failGoalTask = Effect.fnUntraced(function* (
       goal: BoardGoal,
-      cardId: string,
-      from: CardStatus,
-      failure: CardFailure,
+      goalTaskId: string,
+      from: GoalTaskStatus,
+      failure: GoalTaskFailure,
     ) {
       const code = failureCode(failure);
-      if (CardFailure.guards.CutOff(failure)) {
+      if (GoalTaskFailure.guards.CutOff(failure)) {
         const retryAt =
           (yield* Clock.currentTimeMillis) + Duration.toMillis(yield* providerRetryDelay);
-        yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
+        yield* attempts.updateProgress(goal.goalInstanceId, goalTaskId, (current) => ({
           ...current,
           notBefore: retryAt,
-          reason: CardHoldReason.cases.RetryBackoff.make({ failure }),
+          reason: GoalTaskPendingReason.cases.RetryBackoff.make({ failure }),
         }));
         return yield* move(
           goal,
-          cardId,
+          goalTaskId,
           from,
           "ready",
-          `card ${cardId} cut off (${code}); running again`,
+          `Goal task ${goalTaskId} cut off (${code}); running again`,
         );
       }
-      // A verifier's reason goes to the card's next attempt, which otherwise would not know it.
+      // A verifier's reason goes to the Goal task's next attempt, which otherwise would not know it.
       // That attempt starts a new conversation: in the old one, a model took its own progress memo
       // for the task and kept checking it instead of doing the fix.
-      const ladder = yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
-        ...current,
-        failureStreak: current.failureStreak + 1,
-        generation: current.generation + 1,
-        notes: [...current.notes, ...failureNote(failure)],
-      }));
-      const next = failureStep(ladder, backoff);
+      const progress = yield* attempts.updateProgress(
+        goal.goalInstanceId,
+        goalTaskId,
+        (current) => ({
+          ...current,
+          failureStreak: current.failureStreak + 1,
+          generation: current.generation + 1,
+          notes: [...current.notes, ...failureNote(failure)],
+        }),
+      );
+      const next = goalTaskRetryStep(progress, backoff);
       const now = yield* Clock.currentTimeMillis;
       yield* Match.valueTags(next, {
-        Retry: () => move(goal, cardId, from, "ready", `card ${cardId} failed (${code}); retrying`),
+        Retry: () =>
+          move(
+            goal,
+            goalTaskId,
+            from,
+            "ready",
+            `Goal task ${goalTaskId} failed (${code}); retrying`,
+          ),
         Backoff: ({ delay }) =>
           Effect.andThen(
-            attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
+            attempts.updateProgress(goal.goalInstanceId, goalTaskId, (current) => ({
               ...current,
               notBefore: now + Duration.toMillis(delay),
-              reason: CardHoldReason.cases.RetryBackoff.make({ failure }),
+              reason: GoalTaskPendingReason.cases.RetryBackoff.make({ failure }),
             })),
-            move(goal, cardId, from, "ready", `card ${cardId} failed again (${code}); waiting`),
+            move(
+              goal,
+              goalTaskId,
+              from,
+              "ready",
+              `Goal task ${goalTaskId} failed again (${code}); waiting`,
+            ),
           ),
         Replan: () =>
           Effect.andThen(
-            attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
+            attempts.updateProgress(goal.goalInstanceId, goalTaskId, (current) => ({
               ...current,
-              reason: CardHoldReason.cases.ReplanRequested.make({ failure }),
+              reason: GoalTaskPendingReason.cases.ReplanRequested.make({ failure }),
             })),
-            move(goal, cardId, from, "blocked", `card ${cardId} keeps failing (${code}); replan`),
+            move(
+              goal,
+              goalTaskId,
+              from,
+              "blocked",
+              `Goal task ${goalTaskId} keeps failing (${code}); replan`,
+            ),
           ),
         DeveloperDecision: () =>
           Effect.gen(function* () {
-            yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
+            yield* attempts.updateProgress(goal.goalInstanceId, goalTaskId, (current) => ({
               ...current,
-              reason: CardHoldReason.cases.RepeatedFailure.make({ failure }),
+              reason: GoalTaskPendingReason.cases.RepeatedFailure.make({ failure }),
             }));
-            const attemptNo = yield* latestAttempt(goal, cardId);
-            yield* askPerson(goal, cardId, from, {
+            const attemptNo = yield* latestAttempt(goal, goalTaskId);
+            yield* askPerson(goal, goalTaskId, from, {
               occasion: DecisionOccasion.RetryExhausted({ attemptNo }),
               kind: DecisionKind.cases.RetryExhausted.make({ attempts: attemptNo }),
             });
@@ -567,9 +601,9 @@ const make = (options: GoalOrchestrationOptions) =>
       });
     });
 
-    const squash = (goal: BoardGoal, card: Card) =>
+    const squash = (goal: BoardGoal, goalTask: GoalTask) =>
       workspace(goal)
-        .squashIntoGoal(cardRef(goal, card.id), card.title)
+        .squashIntoGoal(goalTaskRef(goal, goalTask.id), goalTask.title)
         .pipe(
           Effect.map((result) =>
             Match.valueTags(result, {
@@ -579,7 +613,7 @@ const make = (options: GoalOrchestrationOptions) =>
             }),
           ),
           Effect.catchReason(
-            "CardWorktreeFailed",
+            "GoalTaskWorktreeFailed",
             "GoalAdvanced",
             () => Effect.succeed<Integration>(Integration.GoalAdvanced()),
             (_, failure) =>
@@ -588,111 +622,117 @@ const make = (options: GoalOrchestrationOptions) =>
               ),
           ),
         );
-    const sync = (goal: BoardGoal, card: Card) =>
+    const sync = (goal: BoardGoal, goalTask: GoalTask) =>
       workspace(goal)
-        .syncWithGoal(cardRef(goal, card.id))
+        .syncWithGoal(goalTaskRef(goal, goalTask.id))
         .pipe(
           Effect.as<Integration>(Integration.Synced()),
           Effect.catchTags({
-            CardIntegrationConflict: (conflict) =>
+            GoalTaskIntegrationConflict: (conflict) =>
               Effect.succeed<Integration>(Integration.Conflict({ files: conflict.files })),
-            CardWorktreeFailed: (failure) =>
+            GoalTaskWorktreeFailed: (failure) =>
               Effect.succeed<Integration>(
                 Integration.Failed({ failure: worktreeFailure(failure) }),
               ),
           }),
         );
 
-    /** A card that keeps conflicting goes to a person, with the last merge left in its worktree. */
+    /** A Goal task that keeps conflicting goes to a person, with the last merge left in its worktree. */
     const askAboutConflict = Effect.fnUntraced(function* (
       goal: BoardGoal,
-      card: Card,
+      goalTask: GoalTask,
       files: readonly string[],
     ) {
-      yield* attempts.updateLadder(goal.goalInstanceId, card.id, (current) => ({
+      yield* attempts.updateProgress(goal.goalInstanceId, goalTask.id, (current) => ({
         ...current,
-        reason: CardHoldReason.cases.MergeConflict.make({ files }),
+        reason: GoalTaskPendingReason.cases.MergeConflict.make({ files }),
       }));
-      const attemptNo = yield* latestAttempt(goal, card.id);
-      // A person who answered sends the card on; a conflict after that is a new occasion.
+      const attemptNo = yield* latestAttempt(goal, goalTask.id);
+      // A person who answered sends the Goal task on; a conflict after that is a new occasion.
       const answered = yield* decisions.count(
-        DecisionScope.Card({
+        DecisionScope.GoalTask({
           sessionId: goal.sessionId,
           goalInstanceId: goal.goalInstanceId,
-          cardId: card.id,
+          goalTaskId: goalTask.id,
         }),
         "IntegrationConflict",
         "Answered",
       );
-      yield* askPerson(goal, card.id, "verify", {
+      yield* askPerson(goal, goalTask.id, "verify", {
         occasion: DecisionOccasion.IntegrationConflict({ attemptNo, answered }),
         kind: DecisionKind.cases.IntegrationConflict.make({ files }),
       });
     });
 
     /**
-     * The card's next attempt resolves the merge the sync left in its worktree; a note tells its
+     * The Goal task's next attempt resolves the merge the sync left in its worktree; a note tells its
      * agent which files conflict. The owner commits the resolved merge when the attempt finishes.
      */
     const resolveInWorktree = Effect.fnUntraced(function* (
       goal: BoardGoal,
-      card: Card,
+      goalTask: GoalTask,
       files: readonly string[],
     ) {
       const listed = files.join(", ");
-      yield* attempts.updateLadder(goal.goalInstanceId, card.id, (current) => ({
+      yield* attempts.updateProgress(goal.goalInstanceId, goalTask.id, (current) => ({
         ...current,
         conflictRounds: current.conflictRounds + 1,
         notes: [
           ...current.notes,
-          `The Goal branch changed while you worked. It is now being merged into your worktree and conflicts in ${listed}. Resolve the conflict markers in those files so that both your change and the Goal branch's are kept, then check that the card's work still holds. Do not commit or abort the merge; the owner commits it.`,
+          `The Goal branch changed while you worked. It is now being merged into your worktree and conflicts in ${listed}. Resolve the conflict markers in those files so that both your change and the Goal branch's are kept, then check that the Goal task's work still holds. Do not commit or abort the merge; the owner commits it.`,
         ],
       }));
       yield* move(
         goal,
-        card.id,
+        goalTask.id,
         "verify",
         "ready",
-        `card ${card.id} conflicts with the Goal branch in ${listed}; resolving it in the card`,
+        `Goal task ${goalTask.id} conflicts with the Goal branch in ${listed}; resolving it in the Goal task`,
       );
     });
 
-    /** A conflicting card resolves the merge itself, until it has done so too often in a row. */
+    /** A conflicting Goal task resolves the merge itself, until it has done so too often in a row. */
     const resolveConflict = Effect.fnUntraced(function* (
       goal: BoardGoal,
-      card: Card,
+      goalTask: GoalTask,
       files: readonly string[],
     ) {
-      const ladder = yield* attempts.ladder(goal.goalInstanceId, card.id);
-      return yield* ladder.conflictRounds < conflictRoundsBeforePerson
-        ? resolveInWorktree(goal, card, files)
-        : askAboutConflict(goal, card, files);
+      const progress = yield* attempts.progress(goal.goalInstanceId, goalTask.id);
+      return yield* progress.conflictRounds < conflictRoundsBeforePerson
+        ? resolveInWorktree(goal, goalTask, files)
+        : askAboutConflict(goal, goalTask, files);
     });
 
-    const clearUnjudgedCard = (goalInstanceId: string, cardId: string) =>
-      Ref.update(unjudgedCards, HashMap.remove(unjudgedCardKey(goalInstanceId, cardId)));
-
-    const clearGoalUnjudgedCards = (goalInstanceId: string) =>
+    const clearUnjudgedGoalTask = (goalInstanceId: string, goalTaskId: string) =>
       Ref.update(
-        unjudgedCards,
+        unjudgedGoalTasks,
+        HashMap.remove(unjudgedGoalTaskKey(goalInstanceId, goalTaskId)),
+      );
+
+    const clearAllUnjudgedGoalTasks = (goalInstanceId: string) =>
+      Ref.update(
+        unjudgedGoalTasks,
         HashMap.filter((entry) => entry.goalInstanceId !== goalInstanceId),
       );
 
-    const pruneUnjudgedCards = (
+    const pruneUnjudgedGoalTasks = (
       goalInstanceId: string,
-      cards: readonly Card[],
-      ladderOf: (cardId: string) => CardLadder,
+      goalTasks: readonly GoalTask[],
+      progressOf: (goalTaskId: string) => GoalTaskProgress,
     ) =>
-      Ref.modify(unjudgedCards, (found) => {
-        const byId = HashMap.fromIterable(Iterable.map(cards, (card) => [card.id, card] as const));
+      Ref.modify(unjudgedGoalTasks, (found) => {
+        const byId = HashMap.fromIterable(
+          Iterable.map(goalTasks, (goalTask) => [goalTask.id, goalTask] as const),
+        );
         const next = HashMap.filter(found, (entry) =>
           entry.goalInstanceId !== goalInstanceId
             ? true
             : Option.exists(
-                HashMap.get(byId, entry.cardId),
-                (card) =>
-                  card.status === "verify" &&
-                  entry.attempt === cardVerificationAttempt(card, ladderOf(card.id).generation),
+                HashMap.get(byId, entry.goalTaskId),
+                (goalTask) =>
+                  goalTask.status === "verify" &&
+                  entry.attempt ===
+                    goalTaskVerificationAttempt(goalTask, progressOf(goalTask.id).generation),
               ),
         );
         const active = Arr.fromIterable(HashMap.values(next)).filter(
@@ -701,130 +741,143 @@ const make = (options: GoalOrchestrationOptions) =>
         return [active, next] as const;
       });
 
-    const recordUnjudgedCard = Effect.fnUntraced(function* (goal: BoardGoal, entry: UnjudgedCard) {
-      const cards = (yield* workflows.get(goal.sessionId)).plan?.cards ?? [];
-      const card = cards.find((candidate) => candidate.id === entry.cardId);
-      if (card === undefined || card.status !== "verify") return;
-      const ladder = yield* attempts.ladder(goal.goalInstanceId, entry.cardId);
-      if (cardVerificationAttempt(card, ladder.generation) !== entry.attempt) return;
+    const recordUnjudgedGoalTask = Effect.fnUntraced(function* (
+      goal: BoardGoal,
+      entry: UnjudgedGoalTask,
+    ) {
+      const goalTasks = (yield* workflows.get(goal.sessionId)).plan?.goalTasks ?? [];
+      const goalTask = goalTasks.find((candidate) => candidate.id === entry.goalTaskId);
+      if (goalTask === undefined || goalTask.status !== "verify") return;
+      const progress = yield* attempts.progress(goal.goalInstanceId, entry.goalTaskId);
+      if (goalTaskVerificationAttempt(goalTask, progress.generation) !== entry.attempt) return;
       yield* Ref.update(
-        unjudgedCards,
-        HashMap.set(unjudgedCardKey(entry.goalInstanceId, entry.cardId), entry),
+        unjudgedGoalTasks,
+        HashMap.set(unjudgedGoalTaskKey(entry.goalInstanceId, entry.goalTaskId), entry),
       );
     });
 
-    /** Verifies a finished card and puts it on the Goal branch, syncing when the Goal moved. */
+    /** Verifies a finished Goal task and puts it on the Goal branch, syncing when the Goal moved. */
     const verifyAndIntegrate = Effect.fnUntraced(function* (
       goal: BoardGoal,
-      cardId: string,
+      goalTaskId: string,
       report: string,
     ) {
-      const reportedBy = yield* latestAttempt(goal, cardId);
+      const reportedBy = yield* latestAttempt(goal, goalTaskId);
       /**
-       * The card while it is still in verify with the work of the attempt that reported, and no
-       * changed Goal holds integration. A changed Goal pauses integration at this boundary; the
-       * card is verified again after the cards are classified against it. A card that ran again
-       * meanwhile has other work, and Goal orchestration's next look verifies that.
+       * The Goal task while it is still in verify with the work of the attempt that reported, and
+       * does not wait to be classified. A changed Goal pauses integration at this boundary; the Goal
+       * task is verified again once it is classified. A Goal task that ran again meanwhile has other
+       * work, and Goal orchestration's next look verifies that.
        */
       const verifying = Effect.gen(function* () {
-        const cards = (yield* workflows.get(goal.sessionId)).plan?.cards ?? [];
-        const card = cards.find((card) => card.id === cardId);
-        const held = Option.exists(yield* attempts.goal(goal.goalInstanceId), (current) =>
-          holdsCard(current.hold, cardId),
+        const goalTasks = (yield* workflows.get(goal.sessionId)).plan?.goalTasks ?? [];
+        const goalTask = goalTasks.find((goalTask) => goalTask.id === goalTaskId);
+        const goalChangePending = Option.exists(
+          yield* attempts.goal(goal.goalInstanceId),
+          (current) => goalChangeConcerns(current.goalChange, goalTaskId),
         );
-        return card?.status === "verify" &&
-          !held &&
-          dependenciesDone(cards)(card) &&
-          (yield* latestAttempt(goal, cardId)) === reportedBy
-          ? card
+        return goalTask?.status === "verify" &&
+          !goalChangePending &&
+          dependenciesDone(goalTasks)(goalTask) &&
+          (yield* latestAttempt(goal, goalTaskId)) === reportedBy
+          ? goalTask
           : undefined;
       });
-      /** Moves an integrated card to done, cleans up its worktree and clears its failure streak. */
+      /** Moves an integrated Goal task to done, cleans up its worktree and clears its failure streak. */
       const completeIntegration = Effect.fnUntraced(function* (
         commit: string | null,
         evidence: readonly string[],
       ) {
         yield* Effect.when(
-          workspace(goal).cleanup(cardRef(goal, cardId), WorktreeDisposition.Done()),
+          workspace(goal).cleanup(goalTaskRef(goal, goalTaskId), WorktreeDisposition.Done()),
           move(
             goal,
-            cardId,
+            goalTaskId,
             "verify",
             "done",
-            `card ${cardId} integrated${commit === null ? " (no changes)" : ` as ${commit}`}; evidence: ${evidence.join("; ")}`,
+            `Goal task ${goalTaskId} integrated${commit === null ? " (no changes)" : ` as ${commit}`}; evidence: ${evidence.join("; ")}`,
           ),
         );
-        yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
+        yield* attempts.updateProgress(goal.goalInstanceId, goalTaskId, (current) => ({
           ...current,
           failureStreak: 0,
           conflictRounds: 0,
           reason: null,
           commitSha: commit ?? current.commitSha,
         }));
-        yield* clearUnjudgedCard(goal.goalInstanceId, cardId);
+        yield* clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId);
         return true;
       });
-      /** Puts a verified card on the Goal branch. True once the card ends; false asks for another round. */
-      const integrate = Effect.fnUntraced(function* (card: Card, evidence: readonly string[]) {
-        const squashed = yield* squash(goal, card);
+      /** Puts a verified Goal task on the Goal branch. True once the Goal task ends; false asks for another round. */
+      const integrate = Effect.fnUntraced(function* (
+        goalTask: GoalTask,
+        evidence: readonly string[],
+      ) {
+        const squashed = yield* squash(goal, goalTask);
         return yield* Match.valueTags(squashed, {
           Integrated: ({ commit }) => completeIntegration(commit, evidence),
           Synced: () => Effect.succeed(false),
           GoalAdvanced: () => Effect.succeed(false),
           Conflict: ({ files }) =>
             Effect.andThen(
-              clearUnjudgedCard(goal.goalInstanceId, cardId),
-              Effect.as(resolveConflict(goal, card, files), true),
+              clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId),
+              Effect.as(resolveConflict(goal, goalTask, files), true),
             ),
           Failed: ({ failure }) =>
             Effect.andThen(
-              clearUnjudgedCard(goal.goalInstanceId, cardId),
-              Effect.as(failCard(goal, cardId, "verify", failure), true),
+              clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId),
+              Effect.as(failGoalTask(goal, goalTaskId, "verify", failure), true),
             ),
         });
       });
       const finishFailure = Effect.fnUntraced(function* (failure: VerdictFailure) {
-        yield* clearUnjudgedCard(goal.goalInstanceId, cardId);
-        yield* failCard(
+        yield* clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId);
+        yield* failGoalTask(
           goal,
-          cardId,
+          goalTaskId,
           "verify",
-          CardFailure.cases.Verification.make({ verdict: failure }),
+          GoalTaskFailure.cases.Verification.make({ verdict: failure }),
         );
         return VerifyRound.Done();
       });
-      const holdUnjudgedCard = Effect.fnUntraced(function* (card: Card, failure: VerdictFailure) {
-        const ladder = yield* attempts.ladder(goal.goalInstanceId, cardId);
-        yield* Effect.logWarning("Card verification ended without a verdict").pipe(
+      const keepUnjudgedGoalTask = Effect.fnUntraced(function* (
+        goalTask: GoalTask,
+        failure: VerdictFailure,
+      ) {
+        const progress = yield* attempts.progress(goal.goalInstanceId, goalTaskId);
+        yield* Effect.logWarning("Goal task verification ended without a verdict").pipe(
           Effect.annotateLogs({
             goalInstanceId: goal.goalInstanceId,
-            cardId,
+            goalTaskId,
             failure: failure._tag,
           }),
         );
-        const entry: UnjudgedCard = {
+        const entry: UnjudgedGoalTask = {
           goalInstanceId: goal.goalInstanceId,
-          cardId,
-          attempt: cardVerificationAttempt(card, ladder.generation),
+          goalTaskId,
+          attempt: goalTaskVerificationAttempt(goalTask, progress.generation),
           failure,
         };
-        yield* recordUnjudgedCard(goal, entry);
+        yield* recordUnjudgedGoalTask(goal, entry);
         return VerifyRound.Unjudged({ entry });
       });
-      /** Syncs with the Goal branch and verifies the card once. */
-      const verifyIn = Effect.fnUntraced(function* (card: Card, worktree: CardWorktree) {
-        const synced = yield* sync(goal, card);
+      /** Syncs with the Goal branch and verifies the Goal task once. */
+      const verifyIn = Effect.fnUntraced(function* (
+        goalTask: GoalTask,
+        worktree: GoalTaskWorktree,
+      ) {
+        const synced = yield* sync(goal, goalTask);
         if (!Predicate.isTagged(synced, "Synced"))
           return yield* Match.valueTags(synced, {
             Conflict: ({ files }) =>
               Effect.andThen(
-                clearUnjudgedCard(goal.goalInstanceId, cardId),
-                Effect.as(resolveConflict(goal, card, files), VerifyRound.Done()),
+                clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId),
+                Effect.as(resolveConflict(goal, goalTask, files), VerifyRound.Done()),
               ),
             Failed: ({ failure }) =>
               Effect.andThen(
-                clearUnjudgedCard(goal.goalInstanceId, cardId),
-                Effect.as(failCard(goal, cardId, "verify", failure), VerifyRound.Done()),
+                clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId),
+                Effect.as(failGoalTask(goal, goalTaskId, "verify", failure), VerifyRound.Done()),
               ),
             Synced: () => Effect.succeed(VerifyRound.Done()),
             Integrated: () => Effect.succeed(VerifyRound.Done()),
@@ -836,21 +889,21 @@ const make = (options: GoalOrchestrationOptions) =>
           sessionId: goal.sessionId,
           projectId: goal.projectId,
           goalInstanceId: goal.goalInstanceId,
-          card: current,
+          goalTask: current,
           worktree,
           report,
         });
         yield* workspace(goal)
-          .cleanAfterVerify(cardRef(goal, cardId))
-          .pipe(Effect.catch(logFailure("Card worktree was not cleaned after verification")));
-        // A card amended or held while it was verified: the verdict is about work that no longer
-        // counts, so nothing joins the Goal branch on it.
+          .cleanAfterVerify(goalTaskRef(goal, goalTaskId))
+          .pipe(Effect.catch(logFailure("Goal task worktree was not cleaned after verification")));
+        // A Goal task amended, or waiting to be classified, since its verification started: the
+        // verdict is about work that no longer counts, so nothing joins the Goal branch on it.
         const stillVerifying = yield* verifying;
         if (stillVerifying === undefined) return VerifyRound.Done();
         return yield* Match.valueTags(verdict, {
           Failed: ({ failure }) =>
             endedWithoutVerdict(failure)
-              ? holdUnjudgedCard(stillVerifying, failure)
+              ? keepUnjudgedGoalTask(stillVerifying, failure)
               : finishFailure(failure),
           Passed: ({ evidence }) =>
             Effect.map(integrate(stillVerifying, evidence), (done) =>
@@ -858,54 +911,59 @@ const make = (options: GoalOrchestrationOptions) =>
             ),
         });
       });
-      /** One round; finishes once the card moves on, holds unjudged, or leaves verify. */
-      const round = Effect.flatMap(verifying, (card) =>
-        card === undefined
+      /** One round; finishes once the Goal task moves on, stays unjudged, or leaves verify. */
+      const round = Effect.flatMap(verifying, (goalTask) =>
+        goalTask === undefined
           ? Effect.succeed(VerifyRound.Done())
-          : // A card whose worktree is gone is not verified anywhere else; it fails, and its next
+          : // A Goal task whose worktree is gone is not verified anywhere else; it fails, and its next
             // attempt leases the worktree again.
             workspace(goal)
-              .present(cardRef(goal, cardId))
+              .present(goalTaskRef(goal, goalTaskId))
               .pipe(
                 Effect.matchEffect({
                   onFailure: (failure) =>
                     Effect.andThen(
-                      clearUnjudgedCard(goal.goalInstanceId, cardId),
+                      clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId),
                       Effect.as(
-                        failCard(goal, cardId, "verify", worktreeFailure(failure)),
+                        failGoalTask(goal, goalTaskId, "verify", worktreeFailure(failure)),
                         VerifyRound.Done(),
                       ),
                     ),
-                  onSuccess: (worktree) => verifyIn(card, worktree),
+                  onSuccess: (worktree) => verifyIn(goalTask, worktree),
                 }),
               ),
       );
-      // Each round verifies the card as it now is; a sync with a moved Goal branch needs another.
+      // Each round verifies the Goal task as it now is; a sync with a moved Goal branch needs another.
       const result = yield* round.pipe(
         Effect.repeat({ until: (result) => !VerifyRound.$is("RetrySync")(result), times: 2 }),
       );
       if (VerifyRound.$is("RetrySync")(result)) {
-        yield* clearUnjudgedCard(goal.goalInstanceId, cardId);
-        yield* failCard(goal, cardId, "verify", CardFailure.cases.GoalBranchKeptMoving.make({}));
+        yield* clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId);
+        yield* failGoalTask(
+          goal,
+          goalTaskId,
+          "verify",
+          GoalTaskFailure.cases.GoalBranchKeptMoving.make({}),
+        );
       }
       return VerifyRound.$is("Unjudged")(result) ? Option.some(result.entry) : Option.none();
     });
 
-    /** Runs a card's verification and integration once, beside Goal orchestration. */
+    /** Runs a Goal task's verification and integration once, beside Goal orchestration. */
     const startIntegration = Effect.fnUntraced(function* (
       goal: BoardGoal,
-      cardId: string,
+      goalTaskId: string,
       report: string,
     ) {
-      const key = `${goal.goalInstanceId}:${cardId}`;
+      const key = `${goal.goalInstanceId}:${goalTaskId}`;
       if (yield* FiberMap.has(integrations, key)) return;
       const fiber = yield* FiberMap.run(
         integrations,
         key,
-        verifyAndIntegrate(goal, cardId, report).pipe(
-          // The card stays in verify. A failure that outlasts the retries stops the board, and the
+        verifyAndIntegrate(goal, goalTaskId, report).pipe(
+          // The Goal task stays in verify. A failure that outlasts the retries stops the board, and the
           // look after a restart starts the integration again.
-          health.supervise(goal, "Goal board card integration stopped", { cardId }),
+          health.supervise(goal, "Goal task integration stopped", { goalTaskId }),
         ),
         { onlyIfMissing: true },
       );
@@ -926,80 +984,83 @@ const make = (options: GoalOrchestrationOptions) =>
     const takeUp = Effect.fnUntraced(function* (
       goal: BoardGoal,
       state: WorkflowState,
-      attempt: CardAttempt,
-      result: CardAttemptResult,
+      attempt: GoalTaskAttempt,
+      result: GoalTaskAttemptResult,
     ) {
-      const card = cardIn(state, attempt.cardId);
+      const goalTask = goalTaskIn(state, attempt.goalTaskId);
       return yield* Match.valueTags(result, {
         Superseded: () => Effect.succeed(true),
-        // Whoever stopped the attempt already moved the card. A card taken off the board keeps
-        // its work on the card branch.
+        // Whoever stopped the attempt already moved the Goal task. A Goal task taken off the board keeps
+        // its work on the Goal task branch.
         Stopped: () =>
           Effect.as(
-            Option.isNone(card)
+            Option.isNone(goalTask)
               ? workspace(goal).cleanup(
-                  cardRef(goal, attempt.cardId),
+                  goalTaskRef(goal, attempt.goalTaskId),
                   WorktreeDisposition.Cancelled(),
                 )
               : Effect.void,
             true,
           ),
         Failed: ({ failure }) =>
-          Effect.as(failCard(goal, attempt.cardId, "in_progress", failure), true),
+          Effect.as(failGoalTask(goal, attempt.goalTaskId, "in_progress", failure), true),
         // No failure penalty: the streak, generation and worktree stay; the planner is woken.
-        Yielded: ({ reason }) =>
+        DecisionRequested: ({ reason }) =>
           Effect.as(
             Effect.andThen(
-              attempts.updateLadder(goal.goalInstanceId, attempt.cardId, (current) => ({
+              attempts.updateProgress(goal.goalInstanceId, attempt.goalTaskId, (current) => ({
                 ...current,
-                reason: CardHoldReason.cases.Yielded.make({ reason }),
+                reason: GoalTaskPendingReason.cases.DecisionRequested.make({ reason }),
               })),
               move(
                 goal,
-                attempt.cardId,
+                attempt.goalTaskId,
                 "in_progress",
                 "blocked",
-                `card ${attempt.cardId} yielded (${reason._tag})`,
+                `Goal task ${attempt.goalTaskId} requested a decision (${reason._tag})`,
               ),
             ),
             true,
           ),
-        // The card goes back to waiting, and starts again once its dependencies are done.
+        // The Goal task goes back to waiting, and starts again once its dependencies are done.
         DependenciesUnmet: () =>
           Effect.as(
             move(
               goal,
-              attempt.cardId,
+              attempt.goalTaskId,
               "in_progress",
               "ready",
-              `card ${attempt.cardId} waits for its dependencies; their work in verify is not there to start on`,
+              `Goal task ${attempt.goalTaskId} waits for its dependencies; their work in verify is not there to start on`,
             ),
             true,
           ),
-        // Work done against an earlier Goal waits until the cards are classified against it.
+        // Work done against an earlier Goal waits until the Goal tasks are classified against it.
         Completed: ({ report }) =>
-          holdsCard(goal.hold, attempt.cardId)
+          goalChangeConcerns(goal.goalChange, attempt.goalTaskId)
             ? Effect.succeed(false)
             : Effect.gen(function* () {
                 const moved = yield* move(
                   goal,
-                  attempt.cardId,
+                  attempt.goalTaskId,
                   "in_progress",
                   "verify",
-                  `card ${attempt.cardId} finished`,
+                  `Goal task ${attempt.goalTaskId} finished`,
                 );
                 if (!moved) return true;
-                const latestCards = (yield* workflows.get(goal.sessionId)).plan?.cards ?? [];
-                const current = latestCards.find((card) => card.id === attempt.cardId);
-                if (current !== undefined && dependenciesDone(latestCards)(current))
-                  yield* startIntegration(goal, attempt.cardId, report);
+                const latestGoalTasks =
+                  (yield* workflows.get(goal.sessionId)).plan?.goalTasks ?? [];
+                const current = latestGoalTasks.find(
+                  (goalTask) => goalTask.id === attempt.goalTaskId,
+                );
+                if (current !== undefined && dependenciesDone(latestGoalTasks)(current))
+                  yield* startIntegration(goal, attempt.goalTaskId, report);
                 return true;
               }),
       });
     });
 
     /**
-     * What an answer asks beyond the card's move, which the answer already made as the user: a
+     * What an answer asks beyond the Goal task's move, which the answer already made as the user: a
      * fresh failure streak, a note for the next attempt, or a replan request.
      */
     const followAnswer = (
@@ -1008,7 +1069,7 @@ const make = (options: GoalOrchestrationOptions) =>
       answer: DecisionAnswer,
     ) => {
       const resume = (note: string | null) =>
-        attempts.updateLadder(goal.goalInstanceId, request.cardId, (current) => ({
+        attempts.updateProgress(goal.goalInstanceId, request.goalTaskId, (current) => ({
           ...current,
           reason: null,
           notes: note === null ? current.notes : [...current.notes, note],
@@ -1017,7 +1078,7 @@ const make = (options: GoalOrchestrationOptions) =>
         RetryExhausted: ({ choice }) =>
           Match.value(choice).pipe(
             Match.when("requeue", () =>
-              attempts.updateLadder(goal.goalInstanceId, request.cardId, (current) => ({
+              attempts.updateProgress(goal.goalInstanceId, request.goalTaskId, (current) => ({
                 ...current,
                 failureStreak: 0,
                 notBefore: null,
@@ -1028,36 +1089,36 @@ const make = (options: GoalOrchestrationOptions) =>
             Match.exhaustive,
           ),
         IntegrationConflict: ({ choice }) => {
-          // After a person's answer the card's next conflict is its own to resolve again.
+          // After a person's answer the Goal task's next conflict is its own to resolve again.
           const resumeConflicted = (note: string | null) =>
             Effect.andThen(
               resume(note),
-              attempts.updateLadder(goal.goalInstanceId, request.cardId, (current) => ({
+              attempts.updateProgress(goal.goalInstanceId, request.goalTaskId, (current) => ({
                 ...current,
                 conflictRounds: 0,
               })),
             );
           return Match.value(choice).pipe(
-            // The card is in verify again. The person's resolution is committed as the merge,
-            // and Goal orchestration verifies and integrates it; markers left over go back to the card.
+            // The Goal task is in verify again. The person's resolution is committed as the merge,
+            // and Goal orchestration verifies and integrates it; markers left over go back to the Goal task.
             Match.when("resolved", () =>
               Effect.andThen(
                 resumeConflicted(null),
                 workspace(goal)
                   .commitWork(
-                    cardRef(goal, request.cardId),
+                    goalTaskRef(goal, request.goalTaskId),
                     "Conflicts with the Goal branch resolved by a person",
                   )
                   .pipe(
-                    Effect.catchTag("CardWorktreeFailed", (failure) =>
-                      failCard(goal, request.cardId, "verify", worktreeFailure(failure)),
+                    Effect.catchTag("GoalTaskWorktreeFailed", (failure) =>
+                      failGoalTask(goal, request.goalTaskId, "verify", worktreeFailure(failure)),
                     ),
                   ),
               ),
             ),
             Match.when("rework", () =>
               resumeConflicted(
-                "A person asked to rework this card because it conflicted with the Goal branch. If a merge of the Goal branch is still in progress in your worktree, resolve its conflicts; otherwise re-apply the card's change on the current Goal branch.",
+                "A person asked to rework this Goal task because it conflicted with the Goal branch. If a merge of the Goal branch is still in progress in your worktree, resolve its conflicts; otherwise re-apply the Goal task's change on the current Goal branch.",
               ),
             ),
             Match.when("stop", () => Effect.void),
@@ -1067,17 +1128,17 @@ const make = (options: GoalOrchestrationOptions) =>
         ImpactUnclear: ({ choice }) =>
           Match.value(choice).pipe(
             Match.when("continue", () => resume(null)),
-            // The planner replaces the card, as for any replan request.
+            // The planner replaces the Goal task, as for any replan request.
             Match.when("replace", () =>
-              attempts.updateLadder(goal.goalInstanceId, request.cardId, (current) => ({
+              attempts.updateProgress(goal.goalInstanceId, request.goalTaskId, (current) => ({
                 ...current,
-                reason: CardHoldReason.cases.ReplanRequested.make({ failure: null }),
+                reason: GoalTaskPendingReason.cases.ReplanRequested.make({ failure: null }),
               })),
             ),
             Match.when("stop", () => Effect.void),
             Match.exhaustive,
           ),
-        // The answer moved the card back to ready; the assignment reads the choice from the request.
+        // The answer moved the Goal task back to ready; the assignment reads the choice from the request.
         FileOverlap: () => resume(null),
         // Goal-level answers are the merge queue's to follow.
         ProtectedBranchMerge: () => Effect.void,
@@ -1087,7 +1148,7 @@ const make = (options: GoalOrchestrationOptions) =>
       });
     };
 
-    /** Follows each answered request of the board once, before cards are assigned. */
+    /** Follows each answered request of the board once, before Goal tasks are assigned. */
     const followAnswers = Effect.fnUntraced(function* (goal: BoardGoal) {
       yield* Effect.forEach(
         yield* decisions.unfollowedAnswers(goal.sessionId, goal.goalInstanceId),
@@ -1100,26 +1161,26 @@ const make = (options: GoalOrchestrationOptions) =>
       );
     });
 
-    /** Turns dead-lettered attempts of the Goal into blocked cards a person or the model requeues. */
+    /** Turns dead-lettered attempts of the Goal into blocked Goal tasks a person or the model requeues. */
     const blockDeadLetters = Effect.fnUntraced(function* (goal: BoardGoal) {
-      const dead = yield* attempts.deadLetteredOfGoal(cardQueueName, goal.goalInstanceId);
+      const dead = yield* attempts.deadLetteredOfGoal(goalTaskQueueName, goal.goalInstanceId);
       yield* Effect.forEach(
         dead,
         (item) =>
           Effect.when(
             attempts
-              .updateLadder(goal.goalInstanceId, item.cardId, (current) => ({
+              .updateProgress(goal.goalInstanceId, item.goalTaskId, (current) => ({
                 ...current,
-                reason: CardHoldReason.cases.DeadLettered.make({}),
+                reason: GoalTaskPendingReason.cases.DeadLettered.make({}),
               }))
               .pipe(
                 Effect.andThen(
                   move(
                     goal,
-                    item.cardId,
+                    item.goalTaskId,
                     "in_progress",
                     "blocked",
-                    `card ${item.cardId} was dead-lettered; requeue it from the board`,
+                    `Goal task ${item.goalTaskId} was dead-lettered; requeue it from the board`,
                   ),
                 ),
                 Effect.andThen(attempts.markHandled(item)),
@@ -1134,132 +1195,136 @@ const make = (options: GoalOrchestrationOptions) =>
     });
 
     /**
-     * Stops a board: its running cards and integrations stop, the board is stopped so its orchestration
-     * ends at the next look, and its people's waits close with the cards.
+     * Stops a board: its running Goal tasks and integrations stop, the board is stopped so its orchestration
+     * ends at the next look, and its people's waits close with the Goal tasks.
      */
-    const halt = Effect.fnUntraced(function* (goal: BoardGoal, cards: readonly Card[]) {
+    const halt = Effect.fnUntraced(function* (goal: BoardGoal, goalTasks: readonly GoalTask[]) {
       const { goalInstanceId } = goal;
       yield* Effect.forEach(
-        cards,
-        (card) =>
+        goalTasks,
+        (goalTask) =>
           Effect.andThen(
-            runs.stop(goalInstanceId, card.id),
-            FiberMap.remove(integrations, `${goalInstanceId}:${card.id}`),
+            runs.stop(goalInstanceId, goalTask.id),
+            FiberMap.remove(integrations, `${goalInstanceId}:${goalTask.id}`),
           ),
         { discard: true, concurrency: 1 },
       );
-      yield* clearGoalUnjudgedCards(goalInstanceId);
+      yield* clearAllUnjudgedGoalTasks(goalInstanceId);
       yield* attempts.stopGoal(goalInstanceId);
       yield* decisions.close(
         DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId }),
-        "card_stopped",
+        "goal_task_stopped",
       );
       yield* scheduler.forget(goalInstanceId);
       yield* scheduler.clearNotices(goalInstanceId);
     });
 
     /**
-     * A Goal changed since its cards were classified holds the cards the change may concern until
-     * they are classified again. A change that concerns no card only records the new version.
+     * Records that the Goal changed since its Goal tasks were classified: those the change may concern
+     * wait until they are classified again. One that concerns no Goal task only records the version.
      */
-    const holdAssignment = Effect.fnUntraced(function* (
+    const recordGoalChange = Effect.fnUntraced(function* (
       goal: BoardGoal,
       after: GoalArtifact,
-      cards: readonly Card[],
+      goalTasks: readonly GoalTask[],
     ) {
       const before = yield* workflows.goalAt(goal.sessionId, goal.goalVersion);
-      const concerned = concernedCards(before, after, cards);
+      const concerned = concernedGoalTasks(before, after, goalTasks);
       if (concerned.length === 0) {
-        yield* attempts.setHold(goal.goalInstanceId, null, after.version);
+        yield* attempts.setGoalChange(goal.goalInstanceId, null, after.version);
         return { ...goal, goalVersion: after.version };
       }
-      const hold = AssignmentHold.make({
+      const goalChange = GoalChange.make({
         fromVersion: goal.goalVersion,
         toVersion: after.version,
-        cards: concerned,
+        goalTasks: concerned,
       });
-      yield* attempts.setHold(goal.goalInstanceId, hold, goal.goalVersion);
-      return { ...goal, hold };
+      yield* attempts.setGoalChange(goal.goalInstanceId, goalChange, goal.goalVersion);
+      return { ...goal, goalChange };
     });
 
     /**
-     * Whether a waiting card starts before its dependencies are done. One whose latest attempt
+     * Whether a waiting Goal task starts before its dependencies are done. One whose latest attempt
      * found their work not there to start on waits until they are done.
      */
-    const startingEarly = Effect.fnUntraced(function* (goal: BoardGoal, cards: readonly Card[]) {
-      const early = startsEarly(cards);
+    const startingEarly = Effect.fnUntraced(function* (
+      goal: BoardGoal,
+      goalTasks: readonly GoalTask[],
+    ) {
+      const early = startsEarly(goalTasks);
       const unmet = yield* attempts.dependenciesUnmet(goal.goalInstanceId);
-      return (card: Card) =>
-        goal.mode === "worktree" && early(card) && !HashSet.has(unmet, card.id);
+      return (goalTask: GoalTask) =>
+        goal.mode === "worktree" && early(goalTask) && !HashSet.has(unmet, goalTask.id);
     });
 
-    /** The board's cards that may start now, in the order they start. */
+    /** The board's Goal tasks that may start now, in the order they start. */
     const assignable = Effect.fnUntraced(function* (
       goal: BoardGoal,
-      cards: readonly Card[],
-      ladderOf: (cardId: string) => CardLadder,
-      early: (card: Card) => boolean,
+      goalTasks: readonly GoalTask[],
+      progressOf: (goalTaskId: string) => GoalTaskProgress,
+      early: (goalTask: GoalTask) => boolean,
     ) {
       const busy = HashSet.fromIterable(
-        Iterable.map(yield* attempts.pending(goal.goalInstanceId), (attempt) => attempt.cardId),
+        Iterable.map(yield* attempts.pending(goal.goalInstanceId), (attempt) => attempt.goalTaskId),
       );
       const now = yield* Clock.currentTimeMillis;
-      const waiting = waitsInVerify(cards);
-      const working = cards.filter(
-        (card) => HashSet.has(busy, card.id) || (card.status === "verify" && !waiting(card)),
+      const waiting = waitsInVerify(goalTasks);
+      const working = goalTasks.filter(
+        (goalTask) =>
+          HashSet.has(busy, goalTask.id) || (goalTask.status === "verify" && !waiting(goalTask)),
       );
-      // A card a person or a restart left in_progress without an attempt continues first. A card a
-      // Goal change holds waits until it is classified.
-      const orphans = cards.filter(
-        (card) =>
-          card.status === "in_progress" &&
-          !HashSet.has(busy, card.id) &&
-          !holdsCard(goal.hold, card.id) &&
-          !reconciling(ladderOf(card.id)),
+      // A Goal task a person or a restart left in_progress without an attempt continues first, unless
+      // it waits to be classified.
+      const orphans = goalTasks.filter(
+        (goalTask) =>
+          goalTask.status === "in_progress" &&
+          !HashSet.has(busy, goalTask.id) &&
+          !goalChangeConcerns(goal.goalChange, goalTask.id) &&
+          !reconciling(progressOf(goalTask.id)),
       );
-      const dependenciesInVerify = verifyDependencies(cards);
-      const ready = cards.filter(
-        (card) =>
-          (card.status === "ready" || early(card)) &&
-          !holdsCard(goal.hold, card.id) &&
-          !reconciling(ladderOf(card.id)) &&
-          !HashSet.has(busy, card.id) &&
-          (ladderOf(card.id).notBefore ?? 0) <= now,
+      const dependenciesInVerify = verifyDependencies(goalTasks);
+      const ready = goalTasks.filter(
+        (goalTask) =>
+          (goalTask.status === "ready" || early(goalTask)) &&
+          !goalChangeConcerns(goal.goalChange, goalTask.id) &&
+          !reconciling(progressOf(goalTask.id)) &&
+          !HashSet.has(busy, goalTask.id) &&
+          (progressOf(goalTask.id).notBefore ?? 0) <= now,
       );
-      // A Chunk adds a planned card without copying the ones before it.
+      // A Chunk adds a planned Goal task without copying the ones before it.
       const planned = yield* Effect.reduce(
         [...orphans, ...ready],
-        (): Chunk.Chunk<Card> => Chunk.empty(),
-        (planned, card) => {
-          const buildsOn = HashSet.fromIterable(dependenciesInVerify(card));
-          // Expected files that overlap a working card wait for it, except a dependency in verify
-          // whose committed work this card builds on.
-          const blockedByOverlap = [working, planned].some((cards) =>
+        (): Chunk.Chunk<GoalTask> => Chunk.empty(),
+        (planned, goalTask) => {
+          const buildsOn = HashSet.fromIterable(dependenciesInVerify(goalTask));
+          // Expected files that overlap a working Goal task wait for it, except a dependency in verify
+          // whose committed work this Goal task builds on.
+          const blockedByOverlap = [working, planned].some((goalTasks) =>
             Iterable.some(
-              cards,
+              goalTasks,
               (other) =>
-                other.id !== card.id &&
+                other.id !== goalTask.id &&
                 !HashSet.has(buildsOn, other.id) &&
-                boundariesOverlap(card, other),
+                boundariesOverlap(goalTask, other),
             ),
           );
           return blockedByOverlap
             ? Effect.succeed(planned)
-            : Effect.flatMap(scheduler.crossGoalOverlap(goal, card), (overlap) =>
+            : Effect.flatMap(scheduler.crossGoalOverlap(goal, goalTask), (overlap) =>
                 Match.valueTags(overlap, {
-                  None: () => Effect.succeed(Chunk.append(planned, card)),
-                  // Another Goal's running card goes first; both boards hear about it.
+                  None: () => Effect.succeed(Chunk.append(planned, goalTask)),
+                  // Another Goal's running Goal task goes first; both boards hear about it.
                   Running: (running) =>
-                    Effect.as(scheduler.notice(goal.goalInstanceId, card.id, running), planned),
+                    Effect.as(scheduler.notice(goal.goalInstanceId, goalTask.id, running), planned),
                   Waiting: () => Effect.succeed(planned),
                   // Another Goal finished these files but has not merged: a person picks the order.
-                  Unmerged: ({ otherGoalInstanceId, otherCardId, files }) =>
+                  Unmerged: ({ otherGoalInstanceId, otherGoalTaskId, files }) =>
                     Effect.as(
-                      askPerson(goal, card.id, card.status, {
+                      askPerson(goal, goalTask.id, goalTask.status, {
                         occasion: DecisionOccasion.FileOverlap({ otherGoalInstanceId }),
                         kind: DecisionKind.cases.FileOverlap.make({
                           otherGoalInstanceId,
-                          otherCardId,
+                          otherGoalTaskId,
                           files,
                         }),
                       }),
@@ -1273,54 +1338,59 @@ const make = (options: GoalOrchestrationOptions) =>
     });
 
     /**
-     * Decides the cards the planner added that wait for approval, as the project's permission mode
+     * Decides the Goal tasks the planner added that wait for approval, as the project's permission mode
      * says when the look happens: full approves them, ask leaves them to the user, auto has its
      * reviewer judge the ones not reviewed yet and leaves the rest to the user with the reason.
-     * The cards wait in backlog meanwhile; the cards already approved keep running.
+     * The Goal tasks wait in backlog meanwhile; the Goal tasks already approved keep running.
      */
     const resolveApprovals = Effect.fnUntraced(function* (goal: BoardGoal, state: WorkflowState) {
-      const waiting = (state.plan?.cards ?? []).filter(
-        (card) => card.approval !== undefined && card.approval.review === undefined,
+      const waiting = (state.plan?.goalTasks ?? []).filter(
+        (goalTask) => goalTask.approval !== undefined && goalTask.approval.review === undefined,
       );
       if (waiting.length === 0 || state.goal === null) return;
       const goalArtifact = state.goal;
-      // The Goal's conversation says under which permission mode its cards are approved.
+      // The Goal's conversation says under which permission mode its Goal tasks are approved.
       const found = yield* Effect.all(
         [projects.get(goal.projectId), sessions.get(goal.sessionId)],
         { concurrency: 1 },
       ).pipe(Effect.option);
       if (Option.isNone(found)) return;
       const project = projectUnder(...found.value);
-      // A card cancelled or approved since the read refuses the batch; the next look decides the rest.
-      const applyApproval = (change: CardApprovalChange) =>
+      // A Goal task cancelled or approved since the read refuses the batch; the next look decides the rest.
+      const applyApproval = (change: GoalTaskApprovalChange) =>
         workflows
-          .resolveCardApproval(
+          .resolveGoalTaskApproval(
             goal.sessionId,
-            waiting.map((card) => card.id),
+            waiting.map((goalTask) => goalTask.id),
             change,
             orchestrationAuthor(goal.goalInstanceId),
           )
           .pipe(Effect.catchTag("BoardEditRefused", () => Effect.void));
       yield* Match.value(project.permissionMode).pipe(
-        Match.when("full", () => applyApproval(CardApprovalChange.Approve())),
+        Match.when("full", () => applyApproval(GoalTaskApprovalChange.Approve())),
         Match.whenOr("ask", "supervised", () => Effect.void),
         Match.when("auto", () =>
           FiberMap.run(
             approvals,
             goal.goalInstanceId,
             reviewer
-              .review({ project, sessionId: goal.sessionId, goal: goalArtifact, cards: waiting })
+              .review({
+                project,
+                sessionId: goal.sessionId,
+                goal: goalArtifact,
+                goalTasks: waiting,
+              })
               .pipe(
                 Effect.flatMap(
                   Option.match({
-                    onNone: () => applyApproval(CardApprovalChange.Approve()),
-                    onSome: (review) => applyApproval(CardApprovalChange.Review({ review })),
+                    onNone: () => applyApproval(GoalTaskApprovalChange.Approve()),
+                    onSome: (review) => applyApproval(GoalTaskApprovalChange.Review({ review })),
                   }),
                 ),
                 Effect.andThen(PubSub.publish(pokes, goal.goalInstanceId)),
-                // Undecided cards are reviewed again at the next look.
+                // Undecided Goal tasks are reviewed again at the next look.
                 Effect.catchCause((cause) =>
-                  Effect.logWarning("Card approval review was not recorded", cause),
+                  Effect.logWarning("Goal task approval review was not recorded", cause),
                 ),
               ),
             { onlyIfMissing: true },
@@ -1332,7 +1402,7 @@ const make = (options: GoalOrchestrationOptions) =>
 
     /**
      * One look at a board: take up results, then assign what may run. It ends `idle` when no
-     * attempt of the board is running and no card of it could start: its cards wait for a person,
+     * attempt of the board is running and no Goal task of it could start: its Goal tasks wait for a person,
      * the planner, a check or merge beside Goal orchestration, or another Goal, and those wake it.
      */
     const tick = Effect.fnUntraced(function* (goalInstanceId: string) {
@@ -1342,7 +1412,7 @@ const make = (options: GoalOrchestrationOptions) =>
       if ((yield* workflows.goalInstanceId(stored.sessionId)) !== goalInstanceId) {
         // A new Goal took over the session; this board's items complete as Superseded and its
         // people's waits close.
-        yield* clearGoalUnjudgedCards(goalInstanceId);
+        yield* clearAllUnjudgedGoalTasks(goalInstanceId);
         yield* attempts.stopGoal(goalInstanceId);
         yield* decisions.closeSuperseded(stored.sessionId);
         yield* scheduler.forget(goalInstanceId);
@@ -1352,26 +1422,28 @@ const make = (options: GoalOrchestrationOptions) =>
       }
       const before = yield* workflows.get(stored.sessionId);
       if (before.plan?.status === "closed" || before.goal?.status === "failed") {
-        // A closed Plan, or a Goal the user stopped, runs no card again: its running cards stop,
-        // its board stops and its people's waits close with the cards.
-        yield* halt(stored, before.plan?.cards ?? []);
+        // A closed Plan, or a Goal the user stopped, runs no Goal task again: its running Goal tasks stop,
+        // its board stops and its people's waits close with the Goal tasks.
+        yield* halt(stored, before.plan?.goalTasks ?? []);
         // Not in `halt`: a conversation being deleted halts its boards too and keeps the disk.
         yield* janitor.cleanupEndedGoal(stored);
         return "stopped" as const;
       }
       const goal: BoardGoal =
-        before.goal !== null && before.goal.version > stored.goalVersion && stored.hold === null
-          ? yield* holdAssignment(stored, before.goal, before.plan?.cards ?? [])
+        before.goal !== null &&
+        before.goal.version > stored.goalVersion &&
+        stored.goalChange === null
+          ? yield* recordGoalChange(stored, before.goal, before.plan?.goalTasks ?? [])
           : stored;
-      // Cards sorted for the Goal's version, with no card held: the Plan follows that version.
+      // No Goal task waits to be classified for the Goal's version: the Plan follows that version.
       yield* Effect.when(
-        workflows.cardsReclassified(
+        workflows.goalTasksReclassified(
           goal.sessionId,
           goal.goalVersion,
           orchestrationAuthor(goal.goalInstanceId),
         ),
         Effect.succeed(
-          goal.hold === null &&
+          goal.goalChange === null &&
             before.plan !== null &&
             before.plan.goalVersion !== goal.goalVersion,
         ),
@@ -1391,90 +1463,101 @@ const make = (options: GoalOrchestrationOptions) =>
 
       yield* resolveApprovals(goal, before);
       const state = yield* workflows.get(goal.sessionId);
-      // After reading the board: an answer is stored before it moves its card, so every card an
+      // After reading the board: an answer is stored before it moves its Goal task, so every Goal task an
       // answer moved in this board is followed before it can be assigned.
       yield* followAnswers(goal);
-      const cards = state.plan?.cards ?? [];
-      const ladderOf = yield* attempts.ladders(goalInstanceId);
-      const replanning = cards
+      const goalTasks = state.plan?.goalTasks ?? [];
+      const progressOf = yield* attempts.progressByGoalTask(goalInstanceId);
+      const replanning = goalTasks
         .filter(
-          (card) =>
-            card.status === "blocked" &&
-            Predicate.isTagged(ladderOf(card.id).reason, "ReplanRequested"),
+          (goalTask) =>
+            goalTask.status === "blocked" &&
+            Predicate.isTagged(progressOf(goalTask.id).reason, "ReplanRequested"),
         )
-        .map((card) => card.id);
+        .map((goalTask) => goalTask.id);
       const requests = yield* attempts.pendingChangeRequests(goal.sessionId);
-      const allDone = cards.length > 0 && cards.every((card) => card.status === "done");
+      const allDone =
+        goalTasks.length > 0 && goalTasks.every((goalTask) => goalTask.status === "done");
       const standings = expectedResultStandings({
         expectedResults: state.goal?.expectedResults ?? [],
-        cards,
+        goalTasks,
         latest: yield* ledger.latest(goalInstanceId),
       });
-      // The Goal is reached when every card is done and the verifier judged every expected result
+      // The Goal is reached when every Goal task is done and the verifier judged every expected result
       // met.
       const reached =
         allDone && standings.every((standing) => ExpectedResultStatus.guards.Met(standing.status));
-      // An expected result has no card (a new one, or the Plan missed it) or its done cards were
-      // judged not met: the model adds cards.
+      // An expected result has no Goal task (a new one, or the Plan missed it) or its done Goal tasks were
+      // judged not met: the model adds Goal tasks.
       const expectedResultsOpen = standings.some(
         (standing) =>
           ExpectedResultStatus.guards.Unplanned(standing.status) ||
           ExpectedResultStatus.guards.NotMet(standing.status),
       );
 
-      // Cards in verify that no integration is working on (after a restart, or a person moved
+      // Goal tasks in verify that no integration is working on (after a restart, or a person moved
       // them there) are verified again, unless their last verification ended without a verdict and
-      // waits to be asked for again. A held Goal verifies none until its cards are classified: the
-      // integration would end at once and wake the board for another look, over and over.
-      const activeUnjudgedCards = yield* pruneUnjudgedCards(goalInstanceId, cards, ladderOf);
-      const unjudgedCardIds = HashSet.fromIterable(
-        Iterable.map(activeUnjudgedCards, (entry) => entry.cardId),
+      // waits to be asked for again. A changed Goal verifies none until its Goal tasks are classified:
+      // the integration would end at once and wake the board for another look, over and over.
+      const activeUnjudgedGoalTasks = yield* pruneUnjudgedGoalTasks(
+        goalInstanceId,
+        goalTasks,
+        progressOf,
       );
-      const readyToVerify = cards.filter(
-        (card) =>
-          !holdsCard(goal.hold, card.id) &&
-          !HashSet.has(unjudgedCardIds, card.id) &&
-          card.status === "verify" &&
-          dependenciesDone(cards)(card),
+      const unjudgedGoalTaskIds = HashSet.fromIterable(
+        Iterable.map(activeUnjudgedGoalTasks, (entry) => entry.goalTaskId),
+      );
+      const readyToVerify = goalTasks.filter(
+        (goalTask) =>
+          !goalChangeConcerns(goal.goalChange, goalTask.id) &&
+          !HashSet.has(unjudgedGoalTaskIds, goalTask.id) &&
+          goalTask.status === "verify" &&
+          dependenciesDone(goalTasks)(goalTask),
       );
       yield* Effect.forEach(
         readyToVerify,
-        (card) =>
+        (goalTask) =>
           Effect.gen(function* () {
-            if (yield* FiberMap.has(integrations, `${goalInstanceId}:${card.id}`)) return;
-            yield* startIntegration(goal, card.id, yield* latestReport(goal, card.id));
+            if (yield* FiberMap.has(integrations, `${goalInstanceId}:${goalTask.id}`)) return;
+            yield* startIntegration(goal, goalTask.id, yield* latestReport(goal, goalTask.id));
           }),
         { discard: true, concurrency: 1 },
       );
 
       const executing = state.phase === "running" && state.plan?.status === "executing";
-      // A paused Goal starts no card; the cards it runs finish.
+      // A paused Goal starts no Goal task; the Goal tasks it runs finish.
       const paused = state.goal?.status === "paused";
-      // A Goal waiting for another Goal's merge takes no slots; its cards stay where they are.
+      // A Goal waiting for another Goal's merge takes no slots; its Goal tasks stay where they are.
       const waitingOn = yield* scheduler.waitingOn(goalInstanceId);
       yield* scheduler.reviewNotices(goalInstanceId);
-      const early = yield* startingEarly(goal, cards);
+      const early = yield* startingEarly(goal, goalTasks);
       const planned =
         executing && !paused && waitingOn.length === 0
-          ? yield* assignable(goal, cards, ladderOf, early)
+          ? yield* assignable(goal, goalTasks, progressOf, early)
           : [];
-      // Every look reports the cards it could start; the scheduler picks the project's next ones.
+      // Every look reports the Goal tasks it could start; the scheduler picks the project's next ones.
       const granted = yield* scheduler.grant(goal, planned);
       yield* Effect.forEach(
         granted,
-        (card) =>
+        (goalTask) =>
           Effect.when(
-            offer(goal, state, card),
-            card.status === "in_progress"
+            offer(goal, state, goalTask),
+            goalTask.status === "in_progress"
               ? Effect.succeed(true)
-              : move(goal, card.id, card.status, "in_progress", `card ${card.id} assigned`),
+              : move(
+                  goal,
+                  goalTask.id,
+                  goalTask.status,
+                  "in_progress",
+                  `Goal task ${goalTask.id} assigned`,
+                ),
           ),
         { discard: true, concurrency: 1 },
       );
 
       // The Goal is reached: the merge queue takes it into its target branch.
       const schedule = yield* schedules.get(goalInstanceId);
-      const readyToMerge = executing && goal.hold === null && reached;
+      const readyToMerge = executing && goal.goalChange === null && reached;
       if (readyToMerge) yield* merges.offer(goal);
       // Its work delivered, or run in the project itself, the Goal and its Plan complete.
       const goalCompleted =
@@ -1500,13 +1583,15 @@ const make = (options: GoalOrchestrationOptions) =>
       yield* Effect.when(
         worktrees
           .removeGoalFolder(goal)
-          .pipe(Effect.catchTag("CardWorktreeFailed", logFailure("Goal folder was not removed"))),
+          .pipe(
+            Effect.catchTag("GoalTaskWorktreeFailed", logFailure("Goal folder was not removed")),
+          ),
         Effect.succeed(goalCompleted && goal.mode === "worktree"),
       );
-      // An expected result whose cards are all done is judged on the Goal's work.
+      // An expected result whose Goal tasks are all done is judged on the Goal's work.
       yield* Effect.when(
         merges.verifyExpectedResults(goal),
-        Effect.succeed(executing && goal.hold === null),
+        Effect.succeed(executing && goal.goalChange === null),
       );
       yield* Effect.when(
         merges.takeUpstream(goal),
@@ -1514,7 +1599,7 @@ const make = (options: GoalOrchestrationOptions) =>
       );
       const notices = yield* scheduler.notices(goalInstanceId);
       // The Goal-level verification counts at the Goal branch's head now; an earlier head's failure
-      // is verified again at merge, after the cards added since.
+      // is verified again at merge, after the Goal tasks added since.
       const goalFailure = yield* merges.goalVerificationFailure(
         goal,
         Option.getOrNull(Option.map(schedule, (found) => found.merge)),
@@ -1524,24 +1609,25 @@ const make = (options: GoalOrchestrationOptions) =>
         (answer) => `${answer.questionId}=${answer.choiceId}`,
       );
       const raised = {
-        goal_changed: goal.hold !== null,
+        goal_changed: goal.goalChange !== null,
         replan_requested: replanning.length > 0,
         change_requested: requests > 0,
         expected_results_open: executing && expectedResultsOpen,
         file_overlap: notices.length > 0,
         goal_unverified: Option.exists(goalFailure, VerdictFailure.guards.Rejected),
         verifications_unjudged:
-          activeUnjudgedCards.length > 0 ||
+          activeUnjudgedGoalTasks.length > 0 ||
           unjudged.length > 0 ||
           Option.exists(goalFailure, (failure) => !VerdictFailure.guards.Rejected(failure)),
-        upstream_regressed: cards.some(
-          (card) =>
-            card.status === "done" &&
-            Predicate.isTagged(ladderOf(card.id).reason, "UpstreamRegressed"),
+        upstream_regressed: goalTasks.some(
+          (goalTask) =>
+            goalTask.status === "done" &&
+            Predicate.isTagged(progressOf(goalTask.id).reason, "UpstreamRegressed"),
         ),
-        card_yielded: cards.some(
-          (card) =>
-            card.status === "blocked" && Predicate.isTagged(ladderOf(card.id).reason, "Yielded"),
+        goal_task_decision_requested: goalTasks.some(
+          (goalTask) =>
+            goalTask.status === "blocked" &&
+            Predicate.isTagged(progressOf(goalTask.id).reason, "DecisionRequested"),
         ),
         question_answered: reconcilingAnswers.length > 0,
       } as const satisfies Record<BoardAttentionReason, boolean>;
@@ -1561,8 +1647,9 @@ const make = (options: GoalOrchestrationOptions) =>
       // The model hears about a situation once; a later look finding the same one stays quiet.
       // The Goal's row keeps the situation, so a restarted owner stays quiet about it too.
       const unjudgedSummary = [
-        ...activeUnjudgedCards.map(
-          (entry) => `card:${entry.cardId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
+        ...activeUnjudgedGoalTasks.map(
+          (entry) =>
+            `goal-task:${entry.goalTaskId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
         ),
         ...unjudged.map(
           (entry) =>
@@ -1576,7 +1663,7 @@ const make = (options: GoalOrchestrationOptions) =>
       ].join(",");
       const baseSituation = [
         reasons.join(","),
-        goal.hold?.toVersion ?? "",
+        goal.goalChange?.toVersion ?? "",
         replanning.join(","),
         requests,
         notices.join(","),
@@ -1615,17 +1702,17 @@ const make = (options: GoalOrchestrationOptions) =>
         events.publishSession(goal.sessionId, "run-state"),
         Effect.succeed(plannerStalled(planner) !== plannerStalled(goal.planner)),
       );
-      // A card that waits only for a free slot, a working card or its retry delay starts without
+      // A Goal task that waits only for a free slot, a working Goal task or its retry delay starts without
       // anyone waking the board, so the board keeps looking for it.
       const startable =
         executing &&
         !paused &&
         waitingOn.length === 0 &&
-        cards.some(
-          (card) =>
-            (card.status === "ready" || card.status === "in_progress" || early(card)) &&
-            cardWaitsForNobody(card) &&
-            !holdsCard(goal.hold, card.id),
+        goalTasks.some(
+          (goalTask) =>
+            (goalTask.status === "ready" || goalTask.status === "in_progress" || early(goalTask)) &&
+            goalTaskWaitsForNobody(goalTask) &&
+            !goalChangeConcerns(goal.goalChange, goalTask.id),
         );
       return startable || pending.some((attempt) => attempt.result === null)
         ? ("running" as const)
@@ -1648,7 +1735,7 @@ const make = (options: GoalOrchestrationOptions) =>
             Stream.runForEach(() => PubSub.publish(pokes, goalInstanceId)),
             Effect.forkScoped,
           );
-          // A person or the model changed the conversation's Goal, Plan, cards or decisions.
+          // A person or the model changed the conversation's Goal, Plan, Goal tasks or decisions.
           yield* Stream.unwrap(events.sessionStream(board.sessionId)).pipe(
             Stream.filter((frame) => frame.event === "changed" && frame.data.topic === "run-state"),
             Stream.runForEach(() => PubSub.publish(pokes, goalInstanceId)),
@@ -1684,18 +1771,18 @@ const make = (options: GoalOrchestrationOptions) =>
       });
 
     /**
-     * Offers attempts whose workflow never started, with the notes the card holds; a started one
-     * is not offered again. The notes stay for the card's next attempt.
+     * Offers attempts whose workflow never started, with the notes the Goal task holds; a started one
+     * is not offered again. The notes stay for the Goal task's next attempt.
      */
     const recover = Effect.fnUntraced(function* (goal: BoardGoal) {
       yield* Effect.forEach(
         (yield* attempts.pending(goal.goalInstanceId)).filter((attempt) => attempt.result === null),
         Effect.fnUntraced(function* (attempt) {
-          const { notes } = yield* attempts.ladder(attempt.goalInstanceId, attempt.cardId);
+          const { notes } = yield* attempts.progress(attempt.goalInstanceId, attempt.goalTaskId);
           yield* start({
             sessionId: attempt.sessionId,
             goalInstanceId: attempt.goalInstanceId,
-            cardId: attempt.cardId,
+            goalTaskId: attempt.goalTaskId,
             attemptNo: attempt.attemptNo,
             goalVersion: attempt.goalVersion,
             planVersion: attempt.planVersion,
@@ -1715,7 +1802,7 @@ const make = (options: GoalOrchestrationOptions) =>
           orchestrations,
           goal.goalInstanceId,
           recover(goal).pipe(
-            health.supervise(goal, "Card attempt recovery failed", {}),
+            health.supervise(goal, "Goal task attempt recovery failed", {}),
             Effect.andThen(orchestrate(goal)),
           ),
           { onlyIfMissing: true },
@@ -1726,7 +1813,7 @@ const make = (options: GoalOrchestrationOptions) =>
     return {
       /**
        * Runs the session's current Goal as a Goal board. The Plan must be executing. A project
-       * that cannot have worktrees runs its cards one at a time in the project itself.
+       * that cannot have worktrees runs its Goal tasks one at a time in the project itself.
        */
       start: Effect.fn("GoalOrchestration.start")(function* (sessionId: string) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
@@ -1752,7 +1839,7 @@ const make = (options: GoalOrchestrationOptions) =>
           .pipe(
             Effect.as("worktree" as const),
             Effect.catchReason(
-              "CardWorktreeFailed",
+              "GoalTaskWorktreeFailed",
               "SequentialRequired",
               () => Effect.succeed("sequential" as const),
               () => Effect.fail(BoardStartRefused.make({ reason: "worktree_unavailable" })),
@@ -1765,7 +1852,7 @@ const make = (options: GoalOrchestrationOptions) =>
                 yield* worktrees
                   .currentBranch(project.root)
                   .pipe(
-                    Effect.catchTag("CardWorktreeFailed", () =>
+                    Effect.catchTag("GoalTaskWorktreeFailed", () =>
                       Effect.succeed(Option.none<string>()),
                     ),
                   ),
@@ -1818,7 +1905,7 @@ const make = (options: GoalOrchestrationOptions) =>
       }),
 
       /**
-       * A planner run told about the board's replan requests ended: a card it left blocked waits
+       * A planner run told about the board's replan requests ended: a Goal task it left blocked waits
        * for the user, and the board says so. The planner is not woken for it again until the user
        * speaks.
        */
@@ -1827,20 +1914,20 @@ const make = (options: GoalOrchestrationOptions) =>
       ) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
         if (goalInstanceId === null) return;
-        const cards = (yield* workflows.get(sessionId)).plan?.cards ?? [];
-        const ladderOf = yield* attempts.ladders(goalInstanceId);
-        const left = cards.filter((card) => {
-          const { reason } = ladderOf(card.id);
+        const goalTasks = (yield* workflows.get(sessionId)).plan?.goalTasks ?? [];
+        const progressOf = yield* attempts.progressByGoalTask(goalInstanceId);
+        const left = goalTasks.filter((goalTask) => {
+          const { reason } = progressOf(goalTask.id);
           return (
-            card.status === "blocked" &&
+            goalTask.status === "blocked" &&
             Predicate.isTagged(reason, "ReplanRequested") &&
             reason.awaitingUser !== true
           );
         });
         yield* Effect.forEach(
           left,
-          (card) =>
-            attempts.updateLadder(goalInstanceId, card.id, (current) => ({
+          (goalTask) =>
+            attempts.updateProgress(goalInstanceId, goalTask.id, (current) => ({
               ...current,
               reason: Predicate.isTagged(current.reason, "ReplanRequested")
                 ? { ...current.reason, awaitingUser: true }
@@ -1854,12 +1941,12 @@ const make = (options: GoalOrchestrationOptions) =>
         );
       }),
 
-      /** The board's cards whose last verification ended without a verdict, and why. */
-      unjudgedCards: (goalInstanceId: string) =>
-        Effect.map(Ref.get(unjudgedCards), (found) =>
+      /** The board's Goal tasks whose last verification ended without a verdict, and why. */
+      unjudgedGoalTasks: (goalInstanceId: string) =>
+        Effect.map(Ref.get(unjudgedGoalTasks), (found) =>
           Arr.fromIterable(HashMap.values(found)).flatMap((entry) =>
             entry.goalInstanceId === goalInstanceId
-              ? [{ cardId: entry.cardId, failure: entry.failure }]
+              ? [{ goalTaskId: entry.goalTaskId, failure: entry.failure }]
               : [],
           ),
         ),
@@ -1874,7 +1961,7 @@ const make = (options: GoalOrchestrationOptions) =>
       goalVerificationFailure: merges.goalVerificationFailure,
 
       /**
-       * Runs again the verifications of the session's board (of cards, expected results and the
+       * Runs again the verifications of the session's board (of Goal tasks, expected results and the
        * Goal) that ended without a verdict and that `shouldRerun` picks; the board looks now and
        * starts them. How many it runs again, and how many it left. A user leaves `shouldRerun` out:
        * they may have changed what kept a verification from a verdict, such as the verifier's model
@@ -1890,8 +1977,8 @@ const make = (options: GoalOrchestrationOptions) =>
           if (goalInstanceId === null) return none;
           const goal = yield* attempts.goal(goalInstanceId);
           if (Option.isNone(goal)) return none;
-          const cards = yield* forgetUnjudgedVerifications({
-            unjudged: unjudgedCards,
+          const goalTasks = yield* forgetUnjudgedVerifications({
+            unjudged: unjudgedGoalTasks,
             goalInstanceId,
             shouldRerun,
           });
@@ -1899,43 +1986,44 @@ const make = (options: GoalOrchestrationOptions) =>
             goal.value,
             shouldRerun,
           );
-          const rerun = cards.rerun + goalVerifications.rerun;
-          if (cards.rerun > 0) yield* events.publishSession(sessionId, "run-state");
+          const rerun = goalTasks.rerun + goalVerifications.rerun;
+          if (goalTasks.rerun > 0) yield* events.publishSession(sessionId, "run-state");
           if (rerun > 0) yield* PubSub.publish(pokes, goalInstanceId);
-          return { rerun, left: cards.left + goalVerifications.left };
+          return { rerun, left: goalTasks.left + goalVerifications.left };
         },
       ),
 
       /** Why Goals need the planner, as their orchestration finds out. */
       attention: Stream.fromPubSub(attention),
 
-      /** Stops a card's running attempt; its delivery completes as Stopped. */
-      stopAttempt: (goalInstanceId: string, cardId: string) => runs.stop(goalInstanceId, cardId),
+      /** Stops a Goal task's running attempt; its delivery completes as Stopped. */
+      stopAttempt: (goalInstanceId: string, goalTaskId: string) =>
+        runs.stop(goalInstanceId, goalTaskId),
 
-      /** Runs a change of the board while no look runs, so none starts a card in the middle of it. */
+      /** Runs a change of the board while no look runs, so none starts a Goal task in the middle of it. */
       betweenLooks: looking.withPermits(1),
 
       /**
-       * Puts the in_progress cards of the conversation's boards back to ready and stops their
+       * Puts the in_progress Goal tasks of the conversation's boards back to ready and stops their
        * agents, as the user's stop of the chat asks. Their deliveries end as Stopped, so no
        * failure is counted. Verifications go on. No look runs meanwhile.
        */
-      stopCards: Effect.fn("GoalOrchestration.stopCards")(function* (sessionId: string) {
+      stopGoalTasks: Effect.fn("GoalOrchestration.stopGoalTasks")(function* (sessionId: string) {
         const goals = yield* attempts.activeGoalsOfSession(sessionId);
-        const cards = (yield* workflows.get(sessionId)).plan?.cards ?? [];
+        const goalTasks = (yield* workflows.get(sessionId)).plan?.goalTasks ?? [];
         yield* Effect.forEach(
           goals,
           (goal) =>
             Effect.forEach(
-              cards.filter((card) => card.status === "in_progress"),
-              (card) =>
+              goalTasks.filter((goalTask) => goalTask.status === "in_progress"),
+              (goalTask) =>
                 move(
                   goal,
-                  card.id,
+                  goalTask.id,
                   "in_progress",
                   "ready",
-                  `card ${card.id} stopped by the user's stop`,
-                ).pipe(Effect.andThen(runs.stop(goal.goalInstanceId, card.id))),
+                  `Goal task ${goalTask.id} stopped by the user's stop`,
+                ).pipe(Effect.andThen(runs.stop(goal.goalInstanceId, goalTask.id))),
               { discard: true, concurrency: 1 },
             ),
           { discard: true, concurrency: 1 },
@@ -1944,47 +2032,56 @@ const make = (options: GoalOrchestrationOptions) =>
 
       /**
        * Stops the conversation's running boards before it is deleted, as a closed Plan stops them.
-       * No look runs meanwhile, so none starts a card after its board stopped.
+       * No look runs meanwhile, so none starts a Goal task after its board stopped.
        */
       stopSession: Effect.fn("GoalOrchestration.stopSession")(function* (sessionId: string) {
         const goals = yield* attempts.activeGoalsOfSession(sessionId);
-        const cards = (yield* workflows.get(sessionId)).plan?.cards ?? [];
-        yield* Effect.forEach(goals, (goal) => halt(goal, cards), {
+        const goalTasks = (yield* workflows.get(sessionId)).plan?.goalTasks ?? [];
+        yield* Effect.forEach(goals, (goal) => halt(goal, goalTasks), {
           discard: true,
           concurrency: 1,
         });
       }, looking.withPermits(1)),
 
       /**
-       * Puts a blocked card whose attempt was dead-lettered back on the queue: the same item with
-       * a fresh delivery, continuing in the card's worktree.
+       * Puts a blocked Goal task whose attempt was dead-lettered back on the queue: the same item with
+       * a fresh delivery, continuing in the Goal task's worktree.
        */
       requeue: Effect.fn("GoalOrchestration.requeue")(function* (
         sessionId: string,
-        cardId: string,
+        goalTaskId: string,
         author: BoardAuthor,
       ) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
         if (goalInstanceId === null) return false;
-        const dead = yield* attempts.lastDeadLetteredOfCard(cardQueueName, goalInstanceId, cardId);
+        const dead = yield* attempts.lastDeadLetteredOfGoalTask(
+          goalTaskQueueName,
+          goalInstanceId,
+          goalTaskId,
+        );
         if (Option.isNone(dead)) return false;
         const item = dead.value;
-        yield* attempts.updateLadder(item.goalInstanceId, cardId, (current) => ({
+        yield* attempts.updateProgress(item.goalInstanceId, goalTaskId, (current) => ({
           ...current,
           reason: null,
         }));
         yield* attempts.reopen(item);
-        yield* workflows.transitionCard(
+        yield* workflows.transitionGoalTask(
           sessionId,
-          { cardId, from: "blocked", to: "ready", detail: `card ${cardId} requeued` },
+          { goalTaskId, from: "blocked", to: "ready", detail: `Goal task ${goalTaskId} requeued` },
           author,
         );
-        yield* workflows.transitionCard(
+        yield* workflows.transitionGoalTask(
           sessionId,
-          { cardId, from: "ready", to: "in_progress", detail: `card ${cardId} continues` },
+          {
+            goalTaskId,
+            from: "ready",
+            to: "in_progress",
+            detail: `Goal task ${goalTaskId} continues`,
+          },
           author,
         );
-        yield* items.requeue(cardQueueName, item.itemId);
+        yield* items.requeue(goalTaskQueueName, item.itemId);
         yield* PubSub.publish(pokes, item.goalInstanceId);
         return true;
       }, looking.withPermits(1)),

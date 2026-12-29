@@ -150,7 +150,7 @@ const unpackTarGzip = (
 
 /**
  * The model directory, downloaded into `context-generactive-agent/wording` under the user's cache folder (`$XDG_CACHE_HOME`,
- * else `~/.cache`) on first use. Every checkout and card worktree reads that one copy, and a
+ * else `~/.cache`) on first use. Every checkout and Goal task worktree reads that one copy, and a
  * sandboxed check may write there, so a worktree without network still finds the model. The archive
  * is verified against its digest, unpacked in-process with `node:zlib` (avoiding `ChildProcess.spawn`
  * inside Oxlint worker threads), checked for safe entry paths, and published atomically under a

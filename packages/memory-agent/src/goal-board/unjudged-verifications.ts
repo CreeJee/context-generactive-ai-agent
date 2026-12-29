@@ -1,5 +1,5 @@
 import { HashMap, Ref } from "effect";
-import type { VerdictFailure } from "./failures.ts";
+import type { VerdictFailure } from "./goal-task-failure-reasons.ts";
 
 /** A verification that ended without a verdict: the Goal it belongs to and why it has none. */
 interface UnjudgedVerification {

@@ -12,7 +12,7 @@ export type NotificationDelivery = typeof NotificationDelivery.Type;
 
 /**
  * The delivery a task gets from the run that starts it. A chat run's model hears of the end only in
- * a run, so it is woken. The Goal board follows its own cards and asks the model when it needs
+ * a run, so it is woken. The Goal board follows its own Goal tasks and asks the model when it needs
  * it, so a task one of its runs started does not wake the conversation.
  */
 export const deliveryFor = (parentRunId: string): NotificationDelivery =>

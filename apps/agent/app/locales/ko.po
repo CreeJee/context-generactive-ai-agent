@@ -50,15 +50,15 @@ msgstr "(코드 없음)"
 msgid "[상한에서 잘림]"
 msgstr "[상한에서 잘림]"
 
-#. card: card ref; failureStreak: failures in a row; replans: Plan rewrites
-#: app/entry/report/report-bundle.tsx
-msgid "{card}: 실패 {failureStreak} · Plan 재작성 {replans}"
-msgstr "{card}: 실패 {failureStreak} · Plan 재작성 {replans}"
-
 #. Badge with the number of events in a run
 #: app/entry/report/report-bundle.tsx
 msgid "{eventCount}개"
 msgstr "{eventCount}개"
+
+#. goal-task: Goal task ref; failureStreak: failures in a row; replans: Plan rewrites
+#: app/entry/report/report-bundle.tsx
+msgid "{goalTask}: 실패 {failureStreak} · Plan 재작성 {replans}"
+msgstr "{goalTask}: 실패 {failureStreak} · Plan 재작성 {replans}"
 
 #: app/entry/report/report-bundle-model.ts
 msgid "{section}: 수집 실패"
@@ -160,6 +160,11 @@ msgstr "Goal 보드"
 #: app/entry/report/report-bundle.tsx
 msgid "Goal 보드 ({count})"
 msgstr "Goal 보드 ({count})"
+
+#. Label before how many Goal tasks run at once
+#: app/entry/report/report-bundle.tsx
+msgid "Goal 태스크 동시 실행"
+msgstr "Goal 태스크 동시 실행"
 
 #: app/entry/report/report-bundle-model.ts
 msgid "MCP 서버"
@@ -623,11 +628,6 @@ msgstr "최근 결함"
 #: app/entry/report/report-draft.tsx
 msgid "최종 제보 문안: 전송·복사·저장 전에 민감정보를 확인하고 편집해 주십시오."
 msgstr "최종 제보 문안: 전송·복사·저장 전에 민감정보를 확인하고 편집해 주십시오."
-
-#. Label before how many cards run at once
-#: app/entry/report/report-bundle.tsx
-msgid "카드 동시 실행"
-msgstr "카드 동시 실행"
 
 #. A run error without a code
 #: app/entry/report/report-draft-model.ts

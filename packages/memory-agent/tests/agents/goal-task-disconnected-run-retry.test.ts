@@ -3,10 +3,14 @@ import { AiError } from "effect/ai";
 import type { ScriptedInvocation, ScriptedResponse } from "memory-agent/testing";
 import { expect } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAgent, CardAgentResult, type CardAgentRun } from "../../src/goal-board/card-agent.ts";
-import { CardFailure } from "../../src/goal-board/failures.ts";
-import { card } from "../../src/testing/goal-board.ts";
-import type { Card } from "../../src/workflow/contracts.ts";
+import {
+  GoalTaskAgent,
+  GoalTaskAgentResult,
+  type GoalTaskAgentRun,
+} from "../../src/goal-board/goal-task-agent.ts";
+import { GoalTaskFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
+import { goalTask } from "../../src/testing/goal-board.ts";
+import type { GoalTask } from "../../src/workflow/contracts.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -21,9 +25,9 @@ const loginLost: ScriptedResponse = {
 const listed: ScriptedResponse = {
   toolCalls: [{ id: "call-list", name: "list_files", arguments: '{"path":"."}' }],
 };
-const answered: ScriptedResponse = { text: "card done" };
+const answered: ScriptedResponse = { text: "Goal task done" };
 
-/** What a card's agent does at each request of its thread, by the card it works on. */
+/** What a Goal task's agent does at each request of its thread, by the Goal task it works on. */
 const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedResponse>>(
   Object.entries({
     "Do outage-twice": [outage, outage, answered],
@@ -54,22 +58,30 @@ const responder = (invocation: ScriptedInvocation) => {
   });
 };
 
-const planCard = (id: string): Card => ({ ...card(id), status: "in_progress", evidence: [] });
+const planGoalTask = (id: string): GoalTask => ({
+  ...goalTask(id),
+  status: "in_progress",
+  evidence: [],
+});
 
 const RunRow = Schema.Struct({ continues_cut: Schema.Finite, saved_steps: Schema.Finite });
 
-/** Deliveries of one card to its agent, each told the run the one before it started. */
+/** Deliveries of one Goal task to its agent, each told the run the one before it started. */
 const deliveries = Effect.fnUntraced(function* (id: string) {
   yield* current(selectTestModel());
   const { project, sessionId } = yield* freshProject("full");
-  const agent = yield* current(CardAgent);
+  const agent = yield* current(GoalTaskAgent);
   const registered: Array<string> = [];
-  const deliver = (attemptNo: number, previousRun: CardAgentRun["previousRun"], generation = 1) =>
+  const deliver = (
+    attemptNo: number,
+    previousRun: GoalTaskAgentRun["previousRun"],
+    generation = 1,
+  ) =>
     agent.run({
       sessionId,
       projectId: project.id,
       goalInstanceId: "goal-1",
-      card: planCard(id),
+      goalTask: planGoalTask(id),
       attemptNo,
       worktree: { toolRoot: project.root, deniedRoots: [] },
       previousRun,
@@ -91,12 +103,12 @@ const deliveries = Effect.fnUntraced(function* (id: string) {
   return { deliver, lastRun };
 });
 
-const failedWith = (failure: CardFailure) => CardAgentResult.Failed({ failure });
-const agentFailed = failedWith(CardFailure.cases.Agent.make({ code: "failed" }));
-const cutOff = failedWith(CardFailure.cases.CutOff.make({ code: "provider_failed" }));
+const failedWith = (failure: GoalTaskFailure) => GoalTaskAgentResult.Failed({ failure });
+const agentFailed = failedWith(GoalTaskFailure.cases.Agent.make({ code: "failed" }));
+const cutOff = failedWith(GoalTaskFailure.cases.CutOff.make({ code: "provider_failed" }));
 
-testAgent({ testProvider: { responder } })("card agent cut from outside", (it) => {
-  it.effect("a card cut off again without saving a step climbs its ladder", () =>
+testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (it) => {
+  it.effect("a Goal task cut off again without saving a step counts a failure", () =>
     Effect.gen(function* () {
       const { deliver, lastRun } = yield* deliveries("outage-twice");
       expect(yield* deliver(1, Option.none())).toEqual(cutOff);
@@ -112,7 +124,7 @@ testAgent({ testProvider: { responder } })("card agent cut from outside", (it) =
     }),
   );
 
-  it.effect("a card that saved a step before it was cut again runs again", () =>
+  it.effect("a Goal task that saved a step before it was cut again runs again", () =>
     Effect.gen(function* () {
       const { deliver, lastRun } = yield* deliveries("outage-progress");
       expect(yield* deliver(1, Option.none())).toEqual(cutOff);
@@ -127,7 +139,7 @@ testAgent({ testProvider: { responder } })("card agent cut from outside", (it) =
     }),
   );
 
-  it.effect("a failure the user has to fix climbs the ladder", () =>
+  it.effect("a failure the user has to fix climbs the progress", () =>
     Effect.gen(function* () {
       const { deliver } = yield* deliveries("login-lost");
       expect(yield* deliver(1, Option.none())).toEqual(agentFailed);
@@ -135,7 +147,7 @@ testAgent({ testProvider: { responder } })("card agent cut from outside", (it) =
   );
 
   it.effect(
-    "a delivery after a restart cut off a run that went on with a cut one and saved no step climbs the ladder",
+    "a delivery after a restart cut off a run that went on with a cut one and saved no step climbs the progress",
     () =>
       Effect.gen(function* () {
         const { provider } = yield* TestEnv;
@@ -184,7 +196,7 @@ testAgent({ testProvider: { responder } })("card agent cut from outside", (it) =
       const { deliver, lastRun } = yield* deliveries("outage-twice");
       expect(yield* deliver(1, Option.none(), 1)).toEqual(cutOff);
       const first = yield* lastRun;
-      // The card was reassigned: its next run starts a new conversation, cut at its first step.
+      // The Goal task was reassigned: its next run starts a new conversation, cut at its first step.
       expect(
         yield* deliver(
           2,

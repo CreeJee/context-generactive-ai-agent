@@ -3,7 +3,11 @@ import { Effect, FileSystem, Layer, Option } from "effect";
 import { expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { GlobalConfig } from "./global-config.ts";
-import { defaultCardConcurrency, BoardSettings, BoardSettingsRefused } from "./board-settings.ts";
+import {
+  defaultGoalTaskConcurrency,
+  BoardSettings,
+  BoardSettingsRefused,
+} from "./board-settings.ts";
 import { StorageRoot } from "./storage-root.ts";
 
 /** Builds a layer in the test's scope and provides what it made. */
@@ -24,7 +28,7 @@ const withSettings = <A, E>(cores: number, program: Effect.Effect<A, E, BoardSet
   }).pipe(provideLayer(NodeFileSystem.layer), Effect.scoped);
 
 it("defaults to half the cores, between 1 and 4", () => {
-  expect([1, 2, 6, 8, 64].map(defaultCardConcurrency)).toEqual([1, 1, 3, 4, 4]);
+  expect([1, 2, 6, 8, 64].map(defaultGoalTaskConcurrency)).toEqual([1, 1, 3, 4, 4]);
 });
 
 it.effect("keeps a user value, refuses one out of range and resets to the default", () =>

@@ -448,15 +448,15 @@ testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => 
       const indexer = yield* Indexer;
       const sql = yield* SqlClient.SqlClient;
       yield* scriptedRun({
-        responses: [{ text: "intermediate card reasoning" }],
-        runId: "board:goal-1:card-1:1",
+        responses: [{ text: "intermediate Goal task reasoning" }],
+        runId: "board:goal-1:goal-task-1:1",
         conversation: [{ role: "user", content: user.text }],
         tools: [],
         hooks: [
           yield* (yield* Recorder).hookFor({
             projectId: project.id,
             sessionId: session.id,
-            runId: "board:goal-1:card-1:1",
+            runId: "board:goal-1:goal-task-1:1",
             replyTo: Effect.succeedSome(user.id),
             boardRun: true,
           }),
@@ -481,7 +481,7 @@ testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => 
         projectId: project.id,
         sessionId: "subagent-sub-1",
         kind: "assistant",
-        text: "legacy card step",
+        text: "legacy Goal task step",
       });
       expect(yield* indexer.pending).toBe(1);
       yield* Effect.acquireUseRelease(
@@ -509,12 +509,12 @@ testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => 
 
       yield* sql`INSERT INTO subagents
         (id, session_id, status, parent_run_id, last_task, created_at, updated_at)
-        VALUES ('verifier', ${session.id}, 'running', 'board:goal-1:card-1:verify:x', 'task', 1, 1)`;
+        VALUES ('verifier', ${session.id}, 'running', 'board:goal-1:goal-task-1:verify:x', 'task', 1, 1)`;
       yield* skillSearch.prepare(project, session.id);
       yield* skillSearch.find(project, session.id, "test", 5);
       expect(MutableRef.get(embedCalls)).toBe(0);
 
-      // The board now waits, for a person or its next card.
+      // The board now waits, for a person or its next Goal task.
       yield* sql`UPDATE subagents SET status = 'completed' WHERE id = 'verifier'`;
       yield* skillSearch.find(project, session.id, "test", 5);
       expect(MutableRef.get(embedCalls)).toBeGreaterThan(0);

@@ -157,7 +157,7 @@ const workNotification = "_context-agent/work";
 
 /**
  * The ACP extension notification that tells the client which of the conversation's agents are at
- * work: its Goal's cards, checks and merges, and the subagents its runs started. Each tells the
+ * work: its Goal's Goal tasks, checks and merges, and the subagents its runs started. Each tells the
  * whole list, `{ sessionId, agents: [{ id, title }] }`, and only when it changed; an empty list
  * says that none is. A client such as t3code shows them as the conversation's background agents,
  * and its stop of them reaches the bridge as a `session/cancel` with no prompt open.
@@ -243,7 +243,7 @@ interface BridgeSession {
   /** The Goal as the editor was last told, so it hears only of a change. */
   readonly goalTold: Ref.Ref<Option.Option<string>>;
   readonly planTold: Ref.Ref<Option.Option<string>>;
-  readonly planCardTold: Ref.Ref<Option.Option<string>>;
+  readonly planGoalTaskTold: Ref.Ref<Option.Option<string>>;
   readonly titleTold: Ref.Ref<Option.Option<string>>;
   /** Conversation-scoped permission grants (`allow_always`), serialized and reset on mode change. */
   readonly toolApprovals: ConversationToolApprovals;
@@ -849,8 +849,8 @@ const commandTexts = {
   chat: { description: msg`Goal 모드에서 나와 Chat 모드로 돌아갑니다.`, hint: null },
   compact: { description: msg`모델이 읽는 대화를 줄입니다. 기억은 지우지 않습니다.`, hint: null },
   board: {
-    description: msg`Goal 보드를 보고 카드, 판단, 보드를 고칩니다. 모델을 부르지 않습니다.`,
-    hint: msg`show, add, edit, move, hold, approve, cancel, answer, close… (낱말 없이 보내면 전체 목록)`,
+    description: msg`Goal 보드를 보고 Goal 태스크, 판단, 보드를 고칩니다. 모델을 부르지 않습니다.`,
+    hint: msg`show, add, edit, move, suspend, resume, approve, cancel, answer, close… (낱말 없이 보내면 전체 목록)`,
   },
   image: {
     description: msg`적은 대로 이미지를 만듭니다. 유료이며 만들기 전에 묻습니다.`,
@@ -919,7 +919,7 @@ const goalLine = ({ workflow, execution }: RunSummary) => {
   } as const;
 };
 
-/** The board column a card stands in, as an editor's plan shows a step. */
+/** The board column a Goal task stands in, as an editor's plan shows a step. */
 const planEntryStatus = (status: string): acp.PlanEntryStatus =>
   status === "done"
     ? "completed"
@@ -927,44 +927,44 @@ const planEntryStatus = (status: string): acp.PlanEntryStatus =>
       ? "pending"
       : "in_progress";
 
-/** The conversation's Plan as an editor's plan list: its cards in order; none in Chat mode. */
+/** The conversation's Plan as an editor's plan list: its Goal tasks in order; none in Chat mode. */
 const planEntries = ({ workflow }: RunSummary): ReadonlyArray<acp.PlanEntry> =>
   workflow.phase === "chat" || workflow.plan === null
     ? []
-    : workflow.plan.cards.map((card) => ({
-        content: card.title,
+    : workflow.plan.goalTasks.map((goalTask) => ({
+        content: goalTask.title,
         priority: "medium",
-        status: planEntryStatus(card.status),
+        status: planEntryStatus(goalTask.status),
       }));
 
 /** The ids the editor keeps the conversation's two plans under; a newer one replaces the older. */
-const taskListId = "context-agent/cards";
-const planCardId = "context-agent/plan";
+const taskListId = "context-agent/goal-tasks";
+const planGoalTaskId = "context-agent/plan";
 
 const bullets = (lines: ReadonlyArray<string>) => lines.map((line) => `- ${line}`).join("\n");
 
 /**
- * The Plan as a document for the editor's plan card, while it waits for the user's approval: what
- * it is for, its cards with what finishes each, its risks and open questions, and how to approve
+ * The Plan as a document for the editor's plan Goal task, while it waits for the user's approval: what
+ * it is for, its Goal tasks with what finishes each, its risks and open questions, and how to approve
  * it. None once the board runs it, and none in Chat mode.
  */
 const planDocument = ({ workflow }: RunSummary): string | null => {
   const { plan, goal } = workflow;
-  if (workflow.phase === "chat" || plan === null || plan.cards.length === 0) return null;
+  if (workflow.phase === "chat" || plan === null || plan.goalTasks.length === 0) return null;
   if (plan.status !== "draft" && plan.status !== "ready") return null;
   const title = goal?.statement.trim() ?? "";
-  const cards = plan.cards
-    .map((card, index) =>
+  const goalTasks = plan.goalTasks
+    .map((goalTask, index) =>
       [
-        `${index + 1}. **${card.title}**: ${card.description}`,
-        ...card.acceptanceCriteria.map((criterion) => `   - ${criterion}`),
+        `${index + 1}. **${goalTask.title}**: ${goalTask.description}`,
+        ...goalTask.acceptanceCriteria.map((criterion) => `   - ${criterion}`),
       ].join("\n"),
     )
     .join("\n");
   return [
     `# ${title.length > 0 ? title : i18n._(msg`Plan`)}`,
     plan.summary,
-    `## ${i18n._(msg`Card`)}\n\n${cards}`,
+    `## ${i18n._(msg`Goal task`)}\n\n${goalTasks}`,
     ...(plan.risks.length > 0 ? [`## ${i18n._(msg`위험`)}\n\n${bullets(plan.risks)}`] : []),
     ...(plan.openQuestions.length > 0
       ? [`## ${i18n._(msg`정해야 할 것`)}\n\n${bullets(plan.openQuestions)}`]
@@ -1027,10 +1027,13 @@ const approvalTitle = (call: AskedCall, view: ToolView) =>
 
 /** What each agent a Goal's board starts does, as the editor's list of agents at work names it. */
 const boardAgentRoles = {
-  card: msg({ message: "카드 작업", comment: "An agent at work on a card of the Goal's board" }),
-  card_verify: msg({
-    message: "카드 검증",
-    comment: "An agent at work checking a card's work",
+  goal_task: msg({
+    message: "Goal 태스크 작업",
+    comment: "An agent at work on a Goal task of the Goal's board",
+  }),
+  goal_task_verify: msg({
+    message: "Goal 태스크 검증",
+    comment: "An agent at work checking a Goal task's work",
   }),
   expected_result_verify: msg({
     message: "기대 결과 검증",
@@ -1048,18 +1051,18 @@ const boardAgentRoles = {
 
 /**
  * How the editor's list of agents at work names one: a board agent by its role and the title of
- * its card when it has one, any other agent as an approval it asks for names it.
+ * its Goal task when it has one, any other agent as an approval it asks for names it.
  */
 const agentAtWorkTitle = (agent: SubagentStatusView) =>
   Option.match(Option.fromNullishOr(agent.board), {
     onNone: () => requesterLabel(agent),
-    onSome: ({ role, cardTitle }) => {
+    onSome: ({ role, goalTaskTitle }) => {
       const work = i18n._(boardAgentRoles[role]);
-      return isTruthy(cardTitle)
+      return isTruthy(goalTaskTitle)
         ? i18n._(
             msg({
-              message: msg`${{ work }}: ${{ cardTitle }}`,
-              comment: "An agent at work on a card: what it does, then the card's title",
+              message: msg`${{ work }}: ${{ goalTaskTitle }}`,
+              comment: "An agent at work on a Goal task: what it does, then the Goal task's title",
             }),
           )
         : work;
@@ -1920,7 +1923,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
         sessionUpdate: "session_info_update",
         _meta: { "context-agent": { goal } },
       });
-      // The Plan's cards as the editor's task list; with no cards a shown list is taken away.
+      // The Plan's Goal tasks as the editor's task list; with no Goal tasks a shown list is taken away.
       const entries = planEntries(state);
       if (entries.length > 0 || Option.isSome(yield* Ref.get(session.planTold)))
         yield* tell(
@@ -1935,15 +1938,15 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
         );
       // The Plan as a document while it waits for approval; approving or leaving takes it away.
       const document = planDocument(state);
-      if (document !== null || Option.isSome(yield* Ref.get(session.planCardTold)))
+      if (document !== null || Option.isSome(yield* Ref.get(session.planGoalTaskTold)))
         yield* tell(
-          session.planCardTold,
+          session.planGoalTaskTold,
           document ?? "",
           document === null
-            ? { sessionUpdate: "plan_removed", planId: planCardId }
+            ? { sessionUpdate: "plan_removed", planId: planGoalTaskId }
             : {
                 sessionUpdate: "plan_update",
-                plan: { type: "markdown", planId: planCardId, content: document },
+                plan: { type: "markdown", planId: planGoalTaskId, content: document },
               },
         );
     });
@@ -2075,7 +2078,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       ),
       pause: change(
         { _tag: "Control", workflowAction: "pause" },
-        msg`Goal을 일시 중지했습니다. 돌고 있던 card는 끝까지 돕니다.`,
+        msg`Goal을 일시 중지했습니다. 실행 중이던 Goal 태스크는 끝까지 실행합니다.`,
       ),
       resume: change({ _tag: "Control", workflowAction: "resume" }, msg`Goal을 다시 시작했습니다.`),
       clear: change({ _tag: "Control", workflowAction: "stop" }, msg`Goal을 중지했습니다.`),
@@ -2123,7 +2126,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       execute: () =>
         change(
           SessionChange.cases.Move.make({ move: "run" }),
-          msg`Plan을 승인했습니다. 보드가 card를 시작합니다.`,
+          msg`Plan을 승인했습니다. 보드가 Goal 태스크를 시작합니다.`,
         ),
       chat: () =>
         change(SessionChange.cases.Move.make({ move: "chat" }), msg`Chat 모드로 돌아왔습니다.`),
@@ -2205,7 +2208,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       editorInstructions: yield* Ref.make(Option.none<string>()),
       goalTold: yield* Ref.make(Option.none<string>()),
       planTold: yield* Ref.make(Option.none<string>()),
-      planCardTold: yield* Ref.make(Option.none<string>()),
+      planGoalTaskTold: yield* Ref.make(Option.none<string>()),
       titleTold: yield* Ref.make(Option.none<string>()),
       toolApprovals: yield* createConversationToolApprovals,
       agentsTold: yield* Ref.make(stringifyJson([])),
@@ -2226,7 +2229,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
 
   /**
    * Attaches the MCP servers the editor passed to the conversation, in place of any it had: its
-   * runs, subagents and Goal cards get their tools without the project's trust step (decided
+   * runs, subagents and Goal tasks get their tools without the project's trust step (decided
    * 2026-12-06). An editor's entry carries a short-lived credential that is new each time it
    * opens the conversation, so every `session/new` and `session/load` sends the list again. A
    * failure is logged by its code only and leaves the conversation without the editor's tools.
@@ -2241,7 +2244,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
 
   /**
    * Gives the conversation the skills the editor turned off, when it named them. Its runs,
-   * subagents and Goal cards then leave them out. A failure is logged by its code only, and the
+   * subagents and Goal tasks then leave them out. A failure is logged by its code only, and the
    * conversation keeps the list it had.
    */
   const turnOffSkills = (sessionId: string, meta: NewSessionRequest["_meta"]) =>
@@ -2632,7 +2635,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
     )
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
     // A fork is a new conversation with the source's messages through the chosen turn; the
-    // source's Goal and cards stay with it, and memory reads the copied messages where the source
+    // source's Goal and Goal tasks stay with it, and memory reads the copied messages where the source
     // recorded them.
     .onRequest(acp.methods.agent.session.fork, (ctx) =>
       runNativeEffect(
@@ -2890,7 +2893,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
     )
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
     // The editor's mode picker sets the conversation's own permission mode; its next run and the
-    // calls a Goal's cards ask from then on work under it.
+    // calls a Goal's Goal tasks ask from then on work under it.
     .onRequest(acp.methods.agent.session.setMode, (ctx) =>
       runNativeEffect(
         Effect.gen(function* () {

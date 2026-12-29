@@ -21,7 +21,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
  *
  * - A candidate is a skill folder found in the user's checkout; no run sees it before a review
  *   promotes it. Older versions also saved a conversation's own candidates (`session_id`); that
- *   conversation, with its Goal's cards and verifiers, still sees the ones saved then.
+ *   conversation, with its Goal's Goal tasks and verifiers, still sees the ones saved then.
  * - A promoted skill passed a review; every run of the project sees it.
  *
  * `git clean`, a stash or a branch switch in the user's folder leaves both as they are.

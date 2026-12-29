@@ -1,30 +1,38 @@
 import { Array as Arr, Effect, Result, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { legacyMoves, moveTagsInText } from "../db/type-key-migration.ts";
-import { DecisionKind, DeveloperDecisionPayload } from "./developer-decision-schema.ts";
+import { decisionWithCurrentNames } from "../db/vocabulary-names-migration.ts";
+import { DecisionKind } from "./developer-decision-schema.ts";
 
 /** The workflow's name when this step runs; a later step renames it. */
 const workflowName = "HumanDecisionExecution";
 const ExecutionRow = Schema.Struct({ execution_id: Schema.String, payload_json: Schema.String });
+/** A request's identity as it is stored when this step runs; a later step renames `cardId`. */
+const Payload = Schema.Struct({
+  sessionId: Schema.String,
+  goalInstanceId: Schema.String,
+  cardId: Schema.String,
+  key: Schema.String,
+});
 /** The payload 0.0.17 stored, with the facts and the time it asked. */
 const LegacyPayload = Schema.Struct({
-  ...DeveloperDecisionPayload.fields,
+  ...Payload.fields,
   kind: DecisionKind,
   createdAt: Schema.Finite,
 });
 const decodeLegacyText = Schema.decodeUnknownResult(Schema.fromJsonString(LegacyPayload));
-/** The 0.0.17 payload named its kind's case under `_tag`. */
+/** The 0.0.17 payload named its kind's case under `_tag`, and has names a later step changes. */
 const decodeLegacy = (text: string) =>
-  decodeLegacyText(moveTagsInText(legacyMoves.decisionKind)(text));
-const encodePayload = Schema.encodeEffect(Schema.fromJsonString(DeveloperDecisionPayload));
+  decodeLegacyText(decisionWithCurrentNames(moveTagsInText(legacyMoves.decisionKind)(text)));
+const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Payload));
 const encodeKind = Schema.encodeEffect(Schema.fromJsonString(DecisionKind));
 
 /**
- * Moves the developer decision requests 0.0.17 stored to the split form, answered and closed ones too:
- * their history reads through the same decoder. The facts in the payload become the request's
+ * Moves the developer decision requests 0.0.17 stored to the split form, answered and closed ones
+ * too: their history reads through the same decoder. The facts in the payload become the request's
  * first `human_decision_facts` row and the time it asked its `created_at`. The payload is encoded
  * again as the app encodes it, so asking the same occasion again matches it. A row it cannot decode
- * stays as it was; the app already skips those.
+ * keeps its facts in the payload; the app already skips those.
  */
 export const migrateDeveloperDecisionRows = Effect.fn("DeveloperDecisions.migrateRows")(
   function* () {

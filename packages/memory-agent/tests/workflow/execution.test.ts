@@ -2,14 +2,14 @@ import { Cause, Deferred, Effect, Fiber, MutableHashMap, Option, Schedule, Schem
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
+import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
 import type { JsonValue as Json } from "../../src/json.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { MessageQueue } from "../../src/queue/queue.ts";
 import { QueueEdit } from "../../src/queue/queue-state.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponder, ScriptedResponse } from "../../src/testing/scripted-model.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
 import { WorkflowExecution } from "../../src/workflow/execution.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
 import { Workflows, type WriteGoal, type WritePlan } from "../../src/workflow/workflow.ts";
@@ -19,7 +19,7 @@ import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 /**
- * An approved Plan runs on a Goal board: card agents execute it and the session's chat plans.
+ * An approved Plan runs on a Goal board: Goal task agents execute it and the session's chat plans.
  * The chat never executes or continues the Plan itself.
  */
 
@@ -37,7 +37,7 @@ const plan = {
   status: "ready" as const,
   risks: [],
   openQuestions: [],
-  cards: [
+  goalTasks: [
     {
       id: "p1",
       title: "Implement",
@@ -57,7 +57,7 @@ const call = (id: string, name: string, input: Json): ScriptedResponse => ({
 /** The shared model answers each session from that session's own responses. */
 const scripts = MutableHashMap.empty<string, readonly ScriptedResponse[]>();
 /**
- * Requests of threads without responses of their own, such as a card's agent, whose history carries
+ * Requests of threads without responses of their own, such as a Goal task's agent, whose history carries
  * one of these texts: each waits until the test lets its gate go, then answers.
  */
 const heldRequests = MutableHashMap.empty<string, Deferred.Deferred<void>>();
@@ -70,7 +70,8 @@ const responder: ScriptedResponder = (invocation) =>
       : [...heldRequests].find(([text]) =>
           invocation.history.some((message) => messageText(message).includes(text)),
         );
-    if (held !== undefined) return { text: "Card work done.", waitFor: Deferred.await(held[1]) };
+    if (held !== undefined)
+      return { text: "Goal task work done.", waitFor: Deferred.await(held[1]) };
     const [response, ...rest] = Option.getOrElse(MutableHashMap.get(scripts, threadId), () => []);
     if (response === undefined)
       return yield* new Cause.UnknownError(undefined, `Unexpected model iteration in ${threadId}`);
@@ -108,7 +109,10 @@ const started = Effect.fnUntraced(function* (
       const goalInstanceId = yield* (yield* Workflows).goalInstanceId(id);
       return goalInstanceId === null
         ? Option.none()
-        : Option.filter(yield* (yield* CardAttempts).goal(goalInstanceId), (found) => found.active);
+        : Option.filter(
+            yield* (yield* GoalTaskAttempts).goal(goalInstanceId),
+            (found) => found.active,
+          );
     }),
   );
   return {
@@ -153,27 +157,27 @@ const waitForBoard = <E>(board: Effect.Effect<boolean, E>) =>
   );
 
 const Count = Schema.Struct({ count: Schema.Finite });
-/** How many attempts the card of the Goal instance got. */
-const attemptsOf = (goalInstanceId: string, cardId: string) =>
+/** How many attempts the Goal task of the Goal instance got. */
+const attemptsOf = (goalInstanceId: string, goalTaskId: string) =>
   Effect.map(
     Effect.flatMap(
       sqlGet(
-        "SELECT count(*) AS count FROM card_attempts WHERE goal_instance_id = ? AND card_id = ?",
+        "SELECT count(*) AS count FROM goal_task_attempts WHERE goal_instance_id = ? AND goal_task_id = ?",
         goalInstanceId,
-        cardId,
+        goalTaskId,
       ),
       Schema.decodeUnknownEffect(Count),
     ),
     (row) => row.count,
   );
 
-/** The card's status in the session's Plan. */
-const cardStatus = (sessionId: string, cardId: string) =>
+/** The Goal task's status in the session's Plan. */
+const goalTaskStatus = (sessionId: string, goalTaskId: string) =>
   Effect.flatMap(TestEnv, (env) =>
     env.use(
       Effect.map(
         Effect.flatMap(Workflows, (workflows) => workflows.get(sessionId)),
-        (state) => state.plan?.cards.find((card) => card.id === cardId)?.status,
+        (state) => state.plan?.goalTasks.find((goalTask) => goalTask.id === goalTaskId)?.status,
       ),
     ),
   );
@@ -186,10 +190,10 @@ const eventually = <A, E, R>(check: Effect.Effect<A, E, R>, done: (value: A) => 
   );
 
 /**
- * A running board whose card p1 has the title `marker`, stopped by the user's stop of the chat
+ * A running board whose Goal task p1 has the title `marker`, stopped by the user's stop of the chat
  * while p1's agent waits for its model. Letting `gate` go answers that agent.
  */
-const stoppedWhileCardRuns = Effect.fnUntraced(function* (marker: string) {
+const stoppedWhileGoalTaskRuns = Effect.fnUntraced(function* (marker: string) {
   const env = yield* TestEnv;
   const gate = yield* Deferred.make<void>();
   MutableHashMap.set(heldRequests, marker, gate);
@@ -201,7 +205,10 @@ const stoppedWhileCardRuns = Effect.fnUntraced(function* (marker: string) {
   );
   const session = yield* started([], {
     goal,
-    plan: { ...plan, cards: plan.cards.map((card) => ({ ...card, title: marker })) },
+    plan: {
+      ...plan,
+      goalTasks: plan.goalTasks.map((goalTask) => ({ ...goalTask, title: marker })),
+    },
   });
   yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
   yield* waitForBoard(session.board);
@@ -281,7 +288,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         const session = yield* planned([
           call("goal", "write_goal", goal),
           call("plan", "write_plan", plan),
-          { text: "The board will run the cards." },
+          { text: "The board will run the Goal tasks." },
         ]);
         yield* env.use(
           Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")),
@@ -292,7 +299,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)),
         );
         expect([state.phase, state.plan?.status]).toEqual(["running", "executing"]);
-        // The planner keeps the project's tools; only its prompt leaves the cards to the board.
+        // The planner keeps the project's tools; only its prompt leaves the Goal tasks to the board.
         const tools = session.invocations()[0]?.toolNames ?? [];
         expect(tools).toEqual(expect.arrayContaining(["write_goal", "write_plan", "write_file"]));
         expect(tools).not.toContain("update_workflow_progress");
@@ -308,7 +315,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           call("goal", "write_goal", goal),
           call("plan", "write_plan", plan),
           { text: "This is what I understood. Is it right?" },
-          { text: "The board will run the cards." },
+          { text: "The board will run the Goal tasks." },
         ],
         { goal: null, plan: null },
       );
@@ -407,12 +414,12 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const session = yield* planned([{ text: "Noted." }]);
-      // The held card keeps the board from running cards beside the planner's run.
+      // The suspended Goal task keeps the board from running Goal tasks beside the planner's run.
       yield* env.use(
         Effect.flatMap(Workflows, (workflows) =>
-          workflows.holdCard(
+          workflows.setGoalTaskSuspended(
             session.id,
-            { cardId: "p1", hold: true },
+            { goalTaskId: "p1", suspended: true },
             BoardAuthor.cases.User.make({}),
           ),
         ),
@@ -433,9 +440,9 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       const session = yield* planned([{ text: "Noted." }]);
       yield* env.use(
         Effect.flatMap(Workflows, (workflows) =>
-          workflows.holdCard(
+          workflows.setGoalTaskSuspended(
             session.id,
-            { cardId: "p1", hold: true },
+            { goalTaskId: "p1", suspended: true },
             BoardAuthor.cases.User.make({}),
           ),
         ),
@@ -460,14 +467,14 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       yield* ownerApproves;
       const session = yield* planned([
         call("plan", "write_plan", plan),
-        { text: "The board will run the cards." },
+        { text: "The board will run the Goal tasks." },
       ]);
-      // The held card keeps the board from moving cards while the planner writes the Plan.
+      // The suspended Goal task keeps the board from moving Goal tasks while the planner writes the Plan.
       yield* env.use(
         Effect.flatMap(Workflows, (workflows) =>
-          workflows.holdCard(
+          workflows.setGoalTaskSuspended(
             session.id,
-            { cardId: "p1", hold: true },
+            { goalTaskId: "p1", suspended: true },
             BoardAuthor.cases.User.make({}),
           ),
         ),
@@ -501,9 +508,9 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       ]);
       yield* env.use(
         Effect.flatMap(Workflows, (workflows) =>
-          workflows.holdCard(
+          workflows.setGoalTaskSuspended(
             session.id,
-            { cardId: "p1", hold: true },
+            { goalTaskId: "p1", suspended: true },
             BoardAuthor.cases.User.make({}),
           ),
         ),
@@ -526,22 +533,22 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
   );
 
   it.effect(
-    "the user's stop pauses the Goal its board runs and its running card waits without a failure",
+    "the user's stop pauses the Goal its board runs and its running Goal task waits without a failure",
     () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
-        const { session, goalInstanceId } = yield* stoppedWhileCardRuns(
-          "Hold the card for the stop test",
+        const { session, goalInstanceId } = yield* stoppedWhileGoalTaskRuns(
+          "Hold the Goal task for the stop test",
         );
         const state = yield* env.use(
           Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)),
         );
         expect(state.goal?.status).toBe("paused");
-        expect(yield* cardStatus(session.id, "p1")).toBe("ready");
-        const ladder = yield* env.use(
-          Effect.flatMap(CardAttempts, (attempts) => attempts.ladder(goalInstanceId, "p1")),
+        expect(yield* goalTaskStatus(session.id, "p1")).toBe("ready");
+        const progress = yield* env.use(
+          Effect.flatMap(GoalTaskAttempts, (attempts) => attempts.progress(goalInstanceId, "p1")),
         );
-        expect(ladder.failureStreak).toBe(0);
+        expect(progress.failureStreak).toBe(0);
         const attempts = yield* attemptsOf(goalInstanceId, "p1");
         yield* afterFollowup;
         expect(yield* attemptsOf(goalInstanceId, "p1")).toBe(attempts);
@@ -549,11 +556,13 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
   );
 
   it.effect(
-    "resuming the Goal after the stop runs the card again and releases held notifications",
+    "resuming the Goal after the stop runs the Goal task again and releases held notifications",
     () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
-        const { session, gate } = yield* stoppedWhileCardRuns("Hold the card for the resume test");
+        const { session, gate } = yield* stoppedWhileGoalTaskRuns(
+          "Hold the Goal task for the resume test",
+        );
         yield* Deferred.succeed(gate, undefined);
         yield* env.use(
           Effect.flatMap(AgentChat, (chat) => chat.controlWorkflow(session.id, "resume")),
@@ -564,7 +573,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           ),
         ).toBe(false);
         yield* eventually(
-          cardStatus(session.id, "p1"),
+          goalTaskStatus(session.id, "p1"),
           (status) => status === "verify" || status === "done",
         );
       }),
@@ -583,12 +592,12 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           { text: "Noted." },
           { text: "Noted." },
         ]);
-        // The held card keeps the board from running cards beside the planner's runs.
+        // The suspended Goal task keeps the board from running Goal tasks beside the planner's runs.
         yield* env.use(
           Effect.flatMap(Workflows, (workflows) =>
-            workflows.holdCard(
+            workflows.setGoalTaskSuspended(
               session.id,
-              { cardId: "p1", hold: true },
+              { goalTaskId: "p1", suspended: true },
               BoardAuthor.cases.User.make({}),
             ),
           ),
@@ -626,7 +635,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         yield* afterFollowup;
         yield* env.use(
           Effect.gen(function* () {
-            const attempts = yield* CardAttempts;
+            const attempts = yield* GoalTaskAttempts;
             const board = Option.getOrThrow(yield* attempts.goal(goalInstanceId));
             yield* attempts.recordPlanner(
               board,
@@ -686,21 +695,21 @@ const storedRun = (runId: string, threadId: string, startedAt: number, savedStep
     savedSteps,
   );
 
-/** A card agent run of the Goal instance, with its run row. */
-const cardRun = Effect.fnUntraced(function* (
+/** A Goal task agent run of the Goal instance, with its run row. */
+const goalTaskRun = Effect.fnUntraced(function* (
   runId: string,
   goalInstanceId: string,
   startedAt: number,
   savedSteps: number,
 ) {
   yield* sqlRun(
-    `INSERT INTO card_runs (run_id, goal_instance_id, card_id, attempt_no, created_at)
+    `INSERT INTO goal_task_runs (run_id, goal_instance_id, goal_task_id, attempt_no, created_at)
      VALUES (?, ?, 'c1', 1, ?)`,
     runId,
     goalInstanceId,
     startedAt,
   );
-  yield* storedRun(runId, `${runId}:card-thread`, startedAt, savedSteps);
+  yield* storedRun(runId, `${runId}:goal-task-thread`, startedAt, savedSteps);
 });
 
 const restartedAgain = (sessionId: string, goalInstanceId: string | null) =>
@@ -722,16 +731,16 @@ const stopped = { _tag: "stopped", reason: "run_failed" };
 testAgent({ testProvider: { responder } })("a retrying Goal the next start sees", (it) => {
   it.effect("progress keeps the Goal retrying and moves retryAt", () =>
     Effect.gen(function* () {
-      const byCard = yield* executionIn("retrying");
-      const goalInstanceId = `${byCard}:goal`;
-      yield* cardRun(`${byCard}:card-run`, goalInstanceId, 1000, 1);
-      const continued = yield* restartedAgain(byCard, goalInstanceId);
-      expect(continued).toMatchObject({ _tag: "retrying", runId: `${byCard}:goal-run` });
+      const byGoalTask = yield* executionIn("retrying");
+      const goalInstanceId = `${byGoalTask}:goal`;
+      yield* goalTaskRun(`${byGoalTask}:goal-task-run`, goalInstanceId, 1000, 1);
+      const continued = yield* restartedAgain(byGoalTask, goalInstanceId);
+      expect(continued).toMatchObject({ _tag: "retrying", runId: `${byGoalTask}:goal-run` });
       expect(continued._tag === "retrying" && continued.retryAt !== 1000).toBe(true);
-      expect(yield* executionOf(byCard)).toEqual(continued);
+      expect(yield* executionOf(byGoalTask)).toEqual(continued);
       // No run started since this start, so the next one stops the Goal.
-      expect(yield* restartedAgain(byCard, goalInstanceId)).toEqual(stopped);
-      expect(yield* executionOf(byCard)).toEqual(stopped);
+      expect(yield* restartedAgain(byGoalTask, goalInstanceId)).toEqual(stopped);
+      expect(yield* executionOf(byGoalTask)).toEqual(stopped);
 
       const byConversation = yield* executionIn("retrying");
       yield* storedRun(`${byConversation}:planner`, byConversation, 1000, 1);
@@ -747,7 +756,7 @@ testAgent({ testProvider: { responder } })("a retrying Goal the next start sees"
       expect(yield* executionOf(idle)).toEqual(stopped);
 
       const stepless = yield* executionIn("retrying");
-      yield* cardRun(`${stepless}:card-run`, `${stepless}:goal`, 2000, 0);
+      yield* goalTaskRun(`${stepless}:goal-task-run`, `${stepless}:goal`, 2000, 0);
       yield* storedRun(`${stepless}:planner`, stepless, 2000, 0);
       expect(yield* restartedAgain(stepless, `${stepless}:goal`)).toEqual(stopped);
     }),
@@ -756,12 +765,12 @@ testAgent({ testProvider: { responder } })("a retrying Goal the next start sees"
   it.effect("progress before retryAt is not counted", () =>
     Effect.gen(function* () {
       const earlier = yield* executionIn("retrying");
-      yield* cardRun(`${earlier}:card-run`, `${earlier}:goal`, 999, 1);
+      yield* goalTaskRun(`${earlier}:goal-task-run`, `${earlier}:goal`, 999, 1);
       yield* storedRun(`${earlier}:planner`, earlier, 999, 1);
       expect(yield* restartedAgain(earlier, `${earlier}:goal`)).toEqual(stopped);
 
       const otherGoal = yield* executionIn("retrying");
-      yield* cardRun(`${otherGoal}:card-run`, `${otherGoal}:old-goal`, 2000, 1);
+      yield* goalTaskRun(`${otherGoal}:goal-task-run`, `${otherGoal}:old-goal`, 2000, 1);
       expect(yield* restartedAgain(otherGoal, `${otherGoal}:goal`)).toEqual(stopped);
     }),
   );

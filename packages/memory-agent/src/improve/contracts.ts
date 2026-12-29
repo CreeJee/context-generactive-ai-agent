@@ -9,17 +9,20 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
 /** One thing to improve in one repository and the evidence for it. */
 export const ImprovementItem = Schema.Struct({
   /**
-   * A tool failure or card keeps its id across scans. A correction group has no fixed key: it is
+   * A tool failure or Goal task keeps its id across scans. A correction group has no fixed key: it is
    * named after its oldest correction in the lookback window, so its id changes once that
    * correction leaves the window.
    */
   id: Schema.String,
   repository: Schema.String,
-  source: Schema.Literals(["correction", "tool_failure", "card_failure"]),
+  source: Schema.Literals(["correction", "tool_failure", "goal_task_failure"]),
   title: Schema.String,
-  /** How many signals it groups; a card counts its failures and replans. */
+  /** How many signals it groups; a Goal task counts its failures and replans. */
   count: Schema.Int,
-  /** Node ids, or `goal/card` ids for cards; the newest first, at most {@link grouping.evidence}. */
+  /**
+   * Node ids, or a Goal task's id after its Goal's (`<goal>/<goalTask>`); the newest first, at most
+   * {@link grouping.evidence}.
+   */
   evidence: Schema.Array(Schema.String),
   excerpts: Schema.Array(Schema.String),
   latestAt: Schema.NullOr(Schema.String),
@@ -113,10 +116,10 @@ export const sourceLabels = {
       comment: "Kind of improvement item: the same tool call kept failing",
     }),
   ),
-  card_failure: i18n._(
+  goal_task_failure: i18n._(
     msg({
-      message: "카드 실패",
-      comment: "Kind of improvement item: a card failed or was replanned",
+      message: "Goal 태스크 실패",
+      comment: "Kind of improvement item: a Goal task failed or was replanned",
     }),
   ),
 } satisfies Record<ImprovementItem["source"], string>;

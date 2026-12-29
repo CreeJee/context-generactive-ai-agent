@@ -1,19 +1,23 @@
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
-import type { Card } from "../../src/workflow/contracts.ts";
+import type { GoalTask } from "../../src/workflow/contracts.ts";
 import {
   ExpectedResultLedger,
   expectedResultStandings,
   ExpectedResultStatus,
-  servingCardWork,
+  servingGoalTaskWork,
   type ExpectedResultVerdict,
 } from "../../src/workflow/expected-result-ledger.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { freshSession, testAgent } from "../support/test-env.ts";
 
-const card = (id: string, expectedResults: readonly string[], status: Card["status"]): Card => ({
+const goalTask = (
+  id: string,
+  expectedResults: readonly string[],
+  status: GoalTask["status"],
+): GoalTask => ({
   id,
-  title: `Card ${id}`,
+  title: `Goal task ${id}`,
   description: "",
   dependsOn: [],
   acceptanceCriteria: [`${id} works`],
@@ -30,7 +34,7 @@ const expectedResults = [
 ];
 
 const verdict = (
-  cards: readonly Card[],
+  goalTasks: readonly GoalTask[],
   expectedResultId: string,
   met: boolean,
 ): ExpectedResultVerdict => ({
@@ -41,7 +45,7 @@ const verdict = (
   met,
   summary: met ? "checked" : "missing",
   evidence: ["test run"],
-  cards: servingCardWork({ cards, expectedResultId }),
+  goalTasks: servingGoalTaskWork({ goalTasks, expectedResultId }),
   goalHead: "abc123",
   runId: null,
   at: "2026-11-09T00:00:00.000Z",
@@ -49,12 +53,12 @@ const verdict = (
 
 testAgent()("ExpectedResultLedger", (it) => {
   it.effect(
-    "an expected result stands by its cards until a verdict holds for its text and card work",
+    "an expected result stands by its Goal tasks until a verdict holds for its text and Goal task work",
     () =>
       Effect.sync(() => {
-        const cards = [card("a", ["O1"], "done"), card("b", ["O1", "O2"], "done")];
-        const judged = [verdict(cards, "O1", true), verdict(cards, "O2", false)];
-        expect(expectedResultStandings({ expectedResults, cards, latest: judged })).toEqual([
+        const goalTasks = [goalTask("a", ["O1"], "done"), goalTask("b", ["O1", "O2"], "done")];
+        const judged = [verdict(goalTasks, "O1", true), verdict(goalTasks, "O2", false)];
+        expect(expectedResultStandings({ expectedResults, goalTasks, latest: judged })).toEqual([
           {
             expectedResultId: "O1",
             expectedResultText: "Notes are saved",
@@ -68,46 +72,50 @@ testAgent()("ExpectedResultLedger", (it) => {
           {
             expectedResultId: "O3",
             expectedResultText: "Notes are searchable",
-            // No card names it and every card is done: it is judged on the whole Plan's work.
+            // No Goal task names it and every Goal task is done: it is judged on the whole Plan's work.
             status: ExpectedResultStatus.cases.AwaitingVerification.make({ stale: false }),
           },
         ]);
         expect(
           expectedResultStandings({
             expectedResults,
-            cards,
-            latest: [...judged, verdict(cards, "O3", true)],
+            goalTasks,
+            latest: [...judged, verdict(goalTasks, "O3", true)],
           })[2]?.status,
         ).toEqual(ExpectedResultStatus.cases.Met.make({ summary: "checked" }));
 
-        // A new card for O2 holds it in progress; once done, the old verdict judged other cards.
-        const added = [...cards, card("c", ["O2"], "ready")];
+        // A new Goal task for O2 holds it in progress; once done, the old verdict judged other Goal tasks.
+        const added = [...goalTasks, goalTask("c", ["O2"], "ready")];
         expect(
-          expectedResultStandings({ expectedResults, cards: added, latest: judged })[1]?.status,
+          expectedResultStandings({ expectedResults, goalTasks: added, latest: judged })[1]?.status,
         ).toEqual(ExpectedResultStatus.cases.InProgress.make({ pending: ["c"] }));
-        // While a card is left, an expected result no card names waits for the planner to give it
-        // cards.
+        // While a Goal task is left, an expected result no Goal task names waits for the planner to give it
+        // Goal tasks.
         expect(
-          expectedResultStandings({ expectedResults, cards: added, latest: judged })[2]?.status,
+          expectedResultStandings({ expectedResults, goalTasks: added, latest: judged })[2]?.status,
         ).toEqual(ExpectedResultStatus.cases.Unplanned.make({}));
-        const finished = [...cards, card("c", ["O2"], "done")];
+        const finished = [...goalTasks, goalTask("c", ["O2"], "done")];
         expect(
-          expectedResultStandings({ expectedResults, cards: finished, latest: judged })[1]?.status,
+          expectedResultStandings({ expectedResults, goalTasks: finished, latest: judged })[1]
+            ?.status,
         ).toEqual(ExpectedResultStatus.cases.AwaitingVerification.make({ stale: true }));
 
-        // Reworded expected result text, or a card whose work changed, needs a new verdict.
+        // Reworded expected result text, or a Goal task whose work changed, needs a new verdict.
         const reworded = [{ ...expectedResults[0], text: "Notes are saved twice" }];
         expect(
-          expectedResultStandings({ expectedResults: reworded, cards, latest: judged })[0]?.status,
+          expectedResultStandings({ expectedResults: reworded, goalTasks, latest: judged })[0]
+            ?.status,
         ).toEqual(ExpectedResultStatus.cases.AwaitingVerification.make({ stale: true }));
-        const rewritten = [{ ...cards[0], description: "Saved elsewhere" }, cards[1]];
+        const rewritten = [{ ...goalTasks[0], description: "Saved elsewhere" }, goalTasks[1]];
         expect(
-          expectedResultStandings({ expectedResults, cards: rewritten, latest: judged })[0]?.status,
+          expectedResultStandings({ expectedResults, goalTasks: rewritten, latest: judged })[0]
+            ?.status,
         ).toEqual(ExpectedResultStatus.cases.AwaitingVerification.make({ stale: true }));
-        // Serving another expected result as well is not a change of a card's work.
-        const retagged = [{ ...cards[0], expectedResults: ["O1", "O3"] }, cards[1]];
+        // Serving another expected result as well is not a change of a Goal task's work.
+        const retagged = [{ ...goalTasks[0], expectedResults: ["O1", "O3"] }, goalTasks[1]];
         expect(
-          expectedResultStandings({ expectedResults, cards: retagged, latest: judged })[0]?.status,
+          expectedResultStandings({ expectedResults, goalTasks: retagged, latest: judged })[0]
+            ?.status,
         ).toEqual(ExpectedResultStatus.cases.Met.make({ summary: "checked" }));
       }),
   );
@@ -128,15 +136,15 @@ testAgent()("ExpectedResultLedger", (it) => {
       const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
       if (goalInstanceId === null) return yield* Effect.die("Expected Goal identity");
       const ledger = yield* ExpectedResultLedger;
-      const cards = [card("a", ["O1"], "done"), card("b", ["O2"], "done")];
+      const goalTasks = [goalTask("a", ["O1"], "done"), goalTask("b", ["O2"], "done")];
 
-      yield* ledger.record(goalInstanceId, verdict(cards, "O1", false));
-      yield* ledger.record(goalInstanceId, verdict(cards, "O2", true));
-      yield* ledger.record(goalInstanceId, verdict(cards, "O1", true));
+      yield* ledger.record(goalInstanceId, verdict(goalTasks, "O1", false));
+      yield* ledger.record(goalInstanceId, verdict(goalTasks, "O2", true));
+      yield* ledger.record(goalInstanceId, verdict(goalTasks, "O1", true));
 
       expect(yield* ledger.latest(goalInstanceId)).toEqual([
-        verdict(cards, "O1", true),
-        verdict(cards, "O2", true),
+        verdict(goalTasks, "O1", true),
+        verdict(goalTasks, "O2", true),
       ]);
       expect(yield* ledger.latest("other-goal")).toEqual([]);
     }),

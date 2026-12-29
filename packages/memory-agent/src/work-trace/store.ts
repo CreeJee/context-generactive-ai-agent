@@ -863,11 +863,11 @@ const make = Effect.gen(function* () {
     yield* run(
       sql`DELETE FROM workflow_goal_native_artifacts WHERE goal_instance_id IN (${goals})`,
     );
-    yield* run(sql`DELETE FROM board_cards WHERE goal_instance_id IN (${goals})`);
+    yield* run(sql`DELETE FROM goal_tasks WHERE goal_instance_id IN (${goals})`);
     yield* run(sql`DELETE FROM persisted_queue_items WHERE id IN
-      (SELECT queue_item_id FROM card_attempts WHERE goal_instance_id IN (${goals}))`);
-    yield* run(sql`DELETE FROM card_attempts WHERE goal_instance_id IN (${goals})`);
-    yield* run(sql`DELETE FROM card_runs WHERE goal_instance_id IN (${goals})`);
+      (SELECT queue_item_id FROM goal_task_attempts WHERE goal_instance_id IN (${goals}))`);
+    yield* run(sql`DELETE FROM goal_task_attempts WHERE goal_instance_id IN (${goals})`);
+    yield* run(sql`DELETE FROM goal_task_runs WHERE goal_instance_id IN (${goals})`);
     yield* run(sql`DELETE FROM developer_decision_followups WHERE goal_instance_id IN (${goals})`);
     yield* run(sql`DELETE FROM goal_schedules WHERE goal_instance_id IN (${goals})`);
     yield* run(sql`DELETE FROM goal_dependencies

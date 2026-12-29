@@ -10,7 +10,7 @@ import { Workflows } from "./workflow.ts";
 
 /**
  * The planner's domain question tools (read_domain_questions, edit_domain_questions) and the
- * card agent's record_agent_assumption. Their inputs and answers are plain objects keyed by `action` and
+ * Goal task agent's record_agent_assumption. Their inputs and answers are plain objects keyed by `action` and
  * `error`, never `_tag`; a refusal answers an error code instead of failing the call.
  */
 
@@ -52,12 +52,12 @@ const QuestionEdit = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("mark_reconciled"),
     questionIds: Schema.optional(Schema.Array(Schema.String)),
-    reconciledCardIds: Schema.Array(Schema.String),
+    reconciledGoalTaskIds: Schema.Array(Schema.String),
   }),
   Schema.Struct({
     action: Schema.Literal("record_agent_assumption"),
     ...AssumptionText,
-    cardId: Schema.optional(Schema.String),
+    goalTaskId: Schema.optional(Schema.String),
   }),
   Schema.Struct({ action: Schema.Literal("delete_agent_assumption"), assumptionId: Schema.String }),
 ]);
@@ -71,7 +71,7 @@ export type RecordAgentAssumptionInput = typeof RecordAgentAssumptionInput.Type;
 export const readDomainQuestions = {
   name: "read_domain_questions",
   description:
-    "Read this Goal's domain questions (each with its number, choices, default and answer: choiceId, note and resolution confirmed_default, applied_pre_merge, reconciling or unapplied_post_merge) and the agent assumptions the planner and card agents recorded.",
+    "Read this Goal's domain questions (each with its number, choices, default and answer: choiceId, note and resolution confirmed_default, applied_pre_merge, reconciling or unapplied_post_merge) and the agent assumptions the planner and Goal task agents recorded.",
   parameters: Tool.EmptyParams,
 } as const;
 
@@ -80,8 +80,8 @@ export const editDomainQuestions = {
   description: `Change this Goal's domain questions or agent assumptions, one edit per call. Send it as edit; edit.action picks the change:
 - add: a new question (questionId not yet used); edit: replace a question with the same questionId. Write recipientRole, question, context, choices and defaultRationale for a non-developer: no code paths, wiki links or commit hashes. defaultChoiceId must name one of its choices; the work follows it until the question is answered.
 - delete: remove a question by questionId.
-- mark_reconciled: after adapting the board to domain question answers, mark those questions reconciled (questionIds; every reconciling question when omitted). The cards in reconciledCardIds lose their QuestionReconciling hold.
-- record_agent_assumption: a small non-blocking assumption the work proceeds on (summary, rationale, optional cardId); delete_agent_assumption removes one by assumptionId.
+- mark_reconciled: after adapting the board to domain question answers, mark those questions reconciled (questionIds; every reconciling question when omitted). The Goal tasks in reconciledGoalTaskIds lose their QuestionReconciling pending reason.
+- record_agent_assumption: a small non-blocking assumption the work proceeds on (summary, rationale, optional goalTaskId); delete_agent_assumption removes one by assumptionId.
 Refusals answer an error code: choice_invalid (defaultChoiceId names no choice), QuestionNotSelfContained (field and matched text), question_exists, question_not_found, assumption_not_found, goal_finished, no_goal, board_unavailable.`,
   parameters: EditDomainQuestionsInput,
 } as const;
@@ -89,11 +89,11 @@ Refusals answer an error code: choice_invalid (defaultChoiceId names no choice),
 export const recordAgentAssumption = {
   name: "record_agent_assumption",
   description:
-    "Record a small non-blocking assumption you proceed on for this card (summary, rationale), such as a naming or default the card leaves open. It does not stop the card; the person reviewing the release reads it. Use yield_card RuleUnclear instead when the card cannot proceed safely without a decision.",
+    "Record a small non-blocking assumption you proceed on for this Goal task (summary, rationale), such as a naming or default the Goal task leaves open. It does not stop the Goal task; the person reviewing the release reads it. Use request_goal_task_decision RuleUnclear instead when the Goal task cannot proceed safely without a decision.",
   parameters: RecordAgentAssumptionInput,
 } as const;
 
-/** Ends the planner's QuestionReconciling holds, as the calling session's Goal board does. */
+/** Ends the planner's QuestionReconciling pending reasons, as the calling session's Goal board does. */
 type MarkReconciled = (
   input: Omit<MarkReconciledInput, "sessionId">,
 ) => ReturnType<BoardActions["Service"]["markReconciled"]>;
@@ -103,12 +103,12 @@ const newAssumptionId = Effect.map(
   (id) => `assumption-${id}`,
 );
 
-/** Records a card agent's assumption for the card it runs. */
-export const recordCardAssumption = (
+/** Records a Goal task agent's assumption for the Goal task it runs. */
+export const recordGoalTaskAssumption = (
   input: RecordAgentAssumptionInput & {
     readonly projectId: string;
     readonly goalInstanceId: string;
-    readonly cardId: string;
+    readonly goalTaskId: string;
   },
 ) =>
   Effect.gen(function* () {
@@ -117,8 +117,8 @@ export const recordCardAssumption = (
       assumptionId: yield* newAssumptionId,
       summary: input.summary,
       rationale: input.rationale,
-      cardId: input.cardId,
-      recordedBy: "card_agent",
+      goalTaskId: input.goalTaskId,
+      recordedBy: "goal_task_agent",
     });
     return { recorded: true as const, assumptionId: saved.assumptionId };
   });
@@ -187,23 +187,23 @@ export const questionToolHandlers = <E, R>({
                 Effect.succeed({ error: "question_not_found" as const, questionId }),
               ),
             ),
-          mark_reconciled: ({ questionIds, reconciledCardIds }) =>
+          mark_reconciled: ({ questionIds, reconciledGoalTaskIds }) =>
             Option.match(markReconciled, {
               onNone: () => Effect.succeed({ error: "board_unavailable" as const }),
               onSome: (mark) =>
-                mark({ questionIds, reconciledCardIds }).pipe(
+                mark({ questionIds, reconciledGoalTaskIds }).pipe(
                   Effect.catchTag("QuestionAnswerRefused", ({ reason }) =>
                     Effect.succeed({ error: reason }),
                   ),
                 ),
             }),
-          record_agent_assumption: ({ summary, rationale, cardId }) =>
+          record_agent_assumption: ({ summary, rationale, goalTaskId }) =>
             Effect.gen(function* () {
               const saved = yield* questions.recordAgentAssumption(projectId, goal, {
                 assumptionId: yield* newAssumptionId,
                 summary,
                 rationale,
-                cardId: cardId ?? null,
+                goalTaskId: goalTaskId ?? null,
                 recordedBy: "planner",
               });
               return { recorded: true as const, assumptionId: saved.assumptionId };

@@ -43,7 +43,7 @@ const sessionFolder = (session: Pick<Session, "worktreePath" | "importedFrom">) 
 /**
  * The project as a conversation's runs see it: under the conversation's own permission mode when
  * it has one, and rooted at the conversation's folder when it has one ({@link sessionFolder}), so
- * its tools, commands, instruction files and checkpoints all work there. A Goal's cards, verifiers
+ * its tools, commands, instruction files and checkpoints all work there. A Goal's Goal tasks, verifiers
  * and Plan approval read it with the Goal's conversation. Whether the folder still exists is not
  * looked at here; a run asks `projectForRun` (`run-project.ts`).
  */

@@ -21,52 +21,56 @@ import { NodeCrypto } from "@effect/platform-node";
 import { boardCallWrites } from "../sessions/app-notifications.ts";
 import type { BoardAttentionReason } from "./attention.ts";
 import { UserChange, UserChangeRequestStatus } from "../workflow/board-edit.ts";
-import { CardStatus } from "../workflow/card.ts";
-import { CardFailure, CardHoldReason, CardYieldReason } from "./failures.ts";
-import { AssignmentHold, BoardMode } from "./contracts.ts";
+import { GoalTaskStatus } from "../workflow/goal-task.ts";
+import {
+  GoalTaskFailure,
+  GoalTaskPendingReason,
+  GoalTaskDecisionRequestReason,
+} from "./goal-task-failure-reasons.ts";
+import { GoalChange, BoardMode } from "./contracts.ts";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
-export { AssignmentHold, BoardMode } from "./contracts.ts";
+export { GoalChange, BoardMode } from "./contracts.ts";
 
 /**
  * Durable board execution records on the owner connection: which Goal instances run as a board,
- * each card attempt (one DurableQueue item) and its result, the agent runs a delivery started, and
- * the failure ladder of each card.
+ * each Goal task attempt (one DurableQueue item) and its result, the agent runs a delivery started, and
+ * the failure progress of each Goal task.
  */
 
-/** What a card attempt ended with. The queue handler records it; Goal orchestration takes it up. */
-export const CardAttemptResult = JsonTaggedUnion({
-  /** The agent finished; its work is committed to the card branch when there was any. */
+/** What a Goal task attempt ended with. The queue handler records it; Goal orchestration takes it up. */
+export const GoalTaskAttemptResult = JsonTaggedUnion({
+  /** The agent finished; its work is committed to the Goal task branch when there was any. */
   Completed: {
     report: Schema.String,
     commit: Schema.NullOr(Schema.String),
   },
-  /** The agent or the card's worktree failed. */
-  Failed: { failure: CardFailure },
+  /** The agent or the Goal task's worktree failed. */
+  Failed: { failure: GoalTaskFailure },
   /** The session moved to another Goal instance before the item ran; nothing ran. */
   Superseded: {},
-  /** The card left in_progress, or Goal orchestration stopped the attempt. */
-  Stopped: { cardStatus: Schema.NullOr(CardStatus) },
-  /** The agent stopped the card with yield_card; no failure penalty and nothing committed. */
-  Yielded: { reason: CardYieldReason },
+  /** The Goal task left in_progress, or Goal orchestration stopped the attempt. */
+  Stopped: { goalTaskStatus: Schema.NullOr(GoalTaskStatus) },
+  /** The agent stopped the Goal task with request_goal_task_decision; no failure penalty and nothing committed. */
+  DecisionRequested: { reason: GoalTaskDecisionRequestReason },
   /**
-   * The card was to start on the work of predecessors still in verify, and that work is not there
+   * The Goal task was to start on the work of predecessors still in verify, and that work is not there
    * to start on: it conflicts, or a predecessor went back to work. No agent ran.
    */
   DependenciesUnmet: {},
 });
-export type CardAttemptResult = typeof CardAttemptResult.Type;
+export type GoalTaskAttemptResult = typeof GoalTaskAttemptResult.Type;
 
 export interface BoardGoal {
   readonly goalInstanceId: string;
   readonly sessionId: string;
   readonly projectId: string;
   readonly projectRoot: string;
-  /** `sequential` when the project cannot have worktrees: one card at a time in the project. */
+  /** `sequential` when the project cannot have worktrees: one Goal task at a time in the project. */
   readonly mode: BoardMode;
   /** The Goal version the board was last classified against. */
   readonly goalVersion: number;
-  readonly hold: AssignmentHold | null;
+  readonly goalChange: GoalChange | null;
   readonly planner: PlannerRounds;
   readonly active: boolean;
 }
@@ -93,26 +97,26 @@ const maxPlannerRounds = 3;
  */
 export const plannerStalled = (planner: PlannerRounds) => planner.rounds > maxPlannerRounds;
 
-export interface CardAttemptKey {
+export interface GoalTaskAttemptKey {
   readonly goalInstanceId: string;
-  readonly cardId: string;
+  readonly goalTaskId: string;
   readonly attemptNo: number;
 }
 
-export interface CardAttempt extends CardAttemptKey {
+export interface GoalTaskAttempt extends GoalTaskAttemptKey {
   readonly sessionId: string;
   readonly goalVersion: number;
   readonly planVersion: number;
-  readonly result: CardAttemptResult | null;
+  readonly result: GoalTaskAttemptResult | null;
   readonly handled: boolean;
 }
 
 /**
- * How a card delivery that starts now follows the attempt's earlier one.
+ * How a Goal task delivery that starts now follows the attempt's earlier one.
  * Not a count: only whether the attempt was delivered before and
  * whether that delivery left a run of its agent.
  */
-type CardDelivery = Data.TaggedEnum<{
+type GoalTaskDelivery = Data.TaggedEnum<{
   /** The attempt's first delivery. */
   First: {};
   /** A delivery after the first one was cut off, or after a delivery again that left a run. */
@@ -120,29 +124,29 @@ type CardDelivery = Data.TaggedEnum<{
   /** A delivery again was cut off before it left a run of its agent: it got nowhere. */
   Stalled: {};
 }>;
-const CardDelivery = Data.taggedEnum<CardDelivery>();
+const GoalTaskDelivery = Data.taggedEnum<GoalTaskDelivery>();
 
-/** Where a card stands on its failure ladder and how its agent conversation is named. */
-export interface CardLadder {
+/** Where a Goal task stands on its failure progress and how its agent conversation is named. */
+export interface GoalTaskProgress {
   readonly failureStreak: number;
   readonly replans: number;
   readonly generation: number;
-  /** Clock milliseconds before which the card is not assigned again. */
+  /** Clock milliseconds before which the Goal task is not assigned again. */
   readonly notBefore: number | null;
-  readonly reason: CardHoldReason | null;
-  /** The Goal branch commit the card's work landed as; null before it integrates. */
+  readonly reason: GoalTaskPendingReason | null;
+  /** The Goal branch commit the Goal task's work landed as; null before it integrates. */
   readonly commitSha: string | null;
   /**
-   * Goal branch conflicts the card was sent to resolve in its worktree since it last joined the
+   * Goal branch conflicts the Goal task was sent to resolve in its worktree since it last joined the
    * Goal branch or a person answered about one.
    */
   readonly conflictRounds: number;
-  /** Changes applied to the card that its next attempt is told about. */
+  /** Changes applied to the Goal task that its next attempt is told about. */
   readonly notes: readonly string[];
 }
 
-/** A card attempt whose queue item the queue dead-lettered. */
-export interface DeadLetteredAttempt extends CardAttemptKey {
+/** A Goal task attempt whose queue item the queue dead-lettered. */
+export interface DeadLetteredAttempt extends GoalTaskAttemptKey {
   readonly itemId: string;
 }
 
@@ -164,7 +168,7 @@ export class BoardStorageFailed extends Schema.TaggedError<
     "goal",
     "attempt",
     "run",
-    "card",
+    "goal_task",
     "dead_letters",
     "change_request",
     "decision",
@@ -180,7 +184,7 @@ const GoalRow = Schema.Struct({
   project_root: Schema.String,
   mode: BoardMode,
   goal_version: Schema.Int,
-  hold_json: Schema.NullOr(Schema.fromJsonString(AssignmentHold)),
+  goal_change_json: Schema.NullOr(Schema.fromJsonString(GoalChange)),
   planner_rounds: Schema.Int,
   planner_met: Schema.Int,
   planner_situation: Schema.NullOr(Schema.String),
@@ -188,28 +192,28 @@ const GoalRow = Schema.Struct({
 });
 const StoredAttempt = Schema.Struct({
   goalInstanceId: Schema.String,
-  cardId: Schema.String,
+  goalTaskId: Schema.String,
   attemptNo: Schema.Int,
   sessionId: Schema.String,
   goalVersion: Schema.Int,
   planVersion: Schema.Int,
-  result: Schema.NullOr(Schema.fromJsonString(CardAttemptResult)),
+  result: Schema.NullOr(Schema.fromJsonString(GoalTaskAttemptResult)),
   handled: Schema.BooleanFromBit,
 });
-const StoredLadder = Schema.fromJsonString(
+const StoredProgress = Schema.fromJsonString(
   Schema.Struct({
     failureStreak: Schema.Int,
     replans: Schema.Int,
     generation: Schema.Int,
     notBefore: Schema.NullOr(Schema.Finite),
-    reason: Schema.NullOr(CardHoldReason),
+    reason: Schema.NullOr(GoalTaskPendingReason),
     commitSha: Schema.NullOr(Schema.String),
     conflictRounds: Schema.Int,
     notes: Schema.Array(Schema.String),
   }),
 );
 const NumberRow = Schema.Struct({ value: Schema.NullOr(Schema.Finite) });
-const CardRun = Schema.Struct({
+const GoalTaskRun = Schema.Struct({
   runId: Schema.String,
   attemptNo: Schema.Int,
   generation: Schema.NullOr(Schema.Int),
@@ -220,21 +224,23 @@ const DeliveryRow = Schema.Struct({
 });
 const ChangeRequestRow = Schema.Struct({
   id: Schema.Int,
-  card_id: Schema.String,
+  goal_task_id: Schema.String,
   change_json: Schema.fromJsonString(UserChange),
   status: UserChangeRequestStatus,
 });
 const DeadRow = Schema.Struct({
   itemId: Schema.String,
   goalInstanceId: Schema.String,
-  cardId: Schema.String,
+  goalTaskId: Schema.String,
   attemptNo: Schema.Int,
 });
 const ProjectRootRow = Schema.Struct({ projectRoot: Schema.String });
-const encodeResult = Schema.encodeEffect(Schema.fromJsonString(CardAttemptResult));
-const encodeHold = Schema.encodeEffect(Schema.fromJsonString(AssignmentHold));
+const encodeResult = Schema.encodeEffect(Schema.fromJsonString(GoalTaskAttemptResult));
+const encodeGoalChange = Schema.encodeEffect(Schema.fromJsonString(GoalChange));
 const encodeNotes = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
-const encodeReason = Schema.encodeEffect(Schema.NullOr(Schema.fromJsonString(CardHoldReason)));
+const encodeReason = Schema.encodeEffect(
+  Schema.NullOr(Schema.fromJsonString(GoalTaskPendingReason)),
+);
 
 const toGoal = (row: typeof GoalRow.Type): BoardGoal => ({
   goalInstanceId: row.goal_instance_id,
@@ -243,11 +249,11 @@ const toGoal = (row: typeof GoalRow.Type): BoardGoal => ({
   projectRoot: row.project_root,
   mode: row.mode,
   goalVersion: row.goal_version,
-  hold: row.hold_json,
+  goalChange: row.goal_change_json,
   planner: { rounds: row.planner_rounds, met: row.planner_met, situation: row.planner_situation },
   active: row.status === "active",
 });
-const freshLadder: CardLadder = {
+const freshProgress: GoalTaskProgress = {
   failureStreak: 0,
   replans: 0,
   generation: 1,
@@ -290,13 +296,13 @@ const make = Effect.gen(function* () {
     JOIN sessions s ON s.id = g.session_id`;
   /** Attempts `attempt` with their Goal instance's session. */
   const attempts = sql`SELECT attempt.goal_instance_id AS "goalInstanceId",
-      attempt.card_id AS "cardId", attempt.attempt_no AS "attemptNo", goal.session_id AS "sessionId",
+      attempt.goal_task_id AS "goalTaskId", attempt.attempt_no AS "attemptNo", goal.session_id AS "sessionId",
       attempt.goal_version AS "goalVersion", attempt.plan_version AS "planVersion",
       attempt.result_json AS result, attempt.handled
-    FROM card_attempts attempt
+    FROM goal_task_attempts attempt
     JOIN workflow_goal_instances goal ON goal.goal_instance_id = attempt.goal_instance_id`;
-  /** A `board_cards` row's ladder as one JSON object. */
-  const ladderObject = sql`json_object('failureStreak', failure_streak, 'replans', replans,
+  /** A `goal_tasks` row's progress as one JSON object. */
+  const progressObject = sql`json_object('failureStreak', failure_streak, 'replans', replans,
     'generation', generation, 'notBefore', not_before, 'reason', json(reason),
     'commitSha', commit_sha, 'conflictRounds', conflict_rounds, 'notes', json(notes_json))`;
   /** Boards that meet every condition, oldest first. */
@@ -312,36 +318,36 @@ const make = Effect.gen(function* () {
   const running: Statement.Fragment = sql`k.status = 'active'`;
   /** Dead-lettered items of a queue that meet every condition, oldest first. */
   const deadLettered = (queueName: string, conditions: ReadonlyArray<Statement.Fragment>) =>
-    sql`SELECT q.id AS "itemId", a.goal_instance_id AS "goalInstanceId", a.card_id AS "cardId",
+    sql`SELECT q.id AS "itemId", a.goal_instance_id AS "goalInstanceId", a.goal_task_id AS "goalTaskId",
           a.attempt_no AS "attemptNo"
-        FROM persisted_queue_items q JOIN card_attempts a ON a.queue_item_id = q.id
+        FROM persisted_queue_items q JOIN goal_task_attempts a ON a.queue_item_id = q.id
         WHERE ${sql.and([sql`q.queue_name = ${queueName}`, sql`q.state = 'failed'`, ...conditions])}
         ORDER BY q.updated_at, q.sequence`.pipe(
       rows(DeadRow),
       Effect.mapError(failed("dead_letters")),
     );
 
-  const attempt = (key: CardAttemptKey) =>
+  const attempt = (key: GoalTaskAttemptKey) =>
     sql`${attempts} WHERE attempt.goal_instance_id = ${key.goalInstanceId}
-        AND attempt.card_id = ${key.cardId} AND attempt.attempt_no = ${key.attemptNo}`.pipe(
+        AND attempt.goal_task_id = ${key.goalTaskId} AND attempt.attempt_no = ${key.attemptNo}`.pipe(
       rows(StoredAttempt),
       Effect.mapBoth({
-        onSuccess: (found): Option.Option<CardAttempt> => Option.fromUndefinedOr(found[0]),
+        onSuccess: (found): Option.Option<GoalTaskAttempt> => Option.fromUndefinedOr(found[0]),
         onFailure: failed("attempt"),
       }),
     );
 
-  const ladder = (goalInstanceId: string, cardId: string) =>
-    sql`SELECT ${ladderObject} AS ladder FROM board_cards
-        WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}`.pipe(
-      rows(Schema.Struct({ ladder: StoredLadder })),
+  const progress = (goalInstanceId: string, goalTaskId: string) =>
+    sql`SELECT ${progressObject} AS progress FROM goal_tasks
+        WHERE goal_instance_id = ${goalInstanceId} AND goal_task_id = ${goalTaskId}`.pipe(
+      rows(Schema.Struct({ progress: StoredProgress })),
       Effect.mapBoth({
-        onSuccess: (found): CardLadder =>
+        onSuccess: (found): GoalTaskProgress =>
           Option.match(Option.fromUndefinedOr(found[0]), {
-            onNone: () => freshLadder,
-            onSome: (stored) => stored.ladder,
+            onNone: () => freshProgress,
+            onSome: (stored) => stored.progress,
           }),
-        onFailure: failed("card"),
+        onFailure: failed("goal_task"),
       }),
     );
 
@@ -377,12 +383,12 @@ const make = Effect.gen(function* () {
       ),
 
     /** Starts (or restarts) running a Goal instance as a board. An existing row keeps its state. */
-    registerGoal: Effect.fn("CardAttempts.registerGoal")(function* (
-      goal: Omit<BoardGoal, "hold" | "planner" | "active" | "sessionId" | "projectId">,
+    registerGoal: Effect.fn("GoalTaskAttempts.registerGoal")(function* (
+      goal: Omit<BoardGoal, "goalChange" | "planner" | "active" | "sessionId" | "projectId">,
     ) {
       const at = yield* now;
       yield* sql`INSERT INTO goal_boards
-          (goal_instance_id, project_root, mode, goal_version, hold_json, status, created_at,
+          (goal_instance_id, project_root, mode, goal_version, goal_change_json, status, created_at,
            updated_at)
           VALUES (${goal.goalInstanceId}, ${goal.projectRoot}, ${goal.mode}, ${goal.goalVersion},
             NULL, 'active', ${at}, ${at})
@@ -397,16 +403,18 @@ const make = Effect.gen(function* () {
             WHERE goal_instance_id = ${goalInstanceId}`.pipe(Effect.mapError(failed("goal"))),
       ),
 
-    /** Holds or releases new assignments, and records the Goal version cards now follow. */
-    setHold: Effect.fn("CardAttempts.setHold")(function* (
+    /** Holds or releases new assignments, and records the Goal version Goal tasks now follow. */
+    setGoalChange: Effect.fn("GoalTaskAttempts.setGoalChange")(function* (
       goalInstanceId: string,
-      hold: AssignmentHold | null,
+      goalChange: GoalChange | null,
       goalVersion: number,
     ) {
       const at = yield* now;
       const json =
-        hold === null ? null : yield* encodeHold(hold).pipe(Effect.mapError(unencoded("goal")));
-      yield* sql`UPDATE goal_boards SET hold_json = ${json}, goal_version = ${goalVersion},
+        goalChange === null
+          ? null
+          : yield* encodeGoalChange(goalChange).pipe(Effect.mapError(unencoded("goal")));
+      yield* sql`UPDATE goal_boards SET goal_change_json = ${json}, goal_version = ${goalVersion},
             updated_at = ${at} WHERE goal_instance_id = ${goalInstanceId}`.pipe(
         Effect.mapError(failed("goal")),
       );
@@ -441,10 +449,10 @@ const make = Effect.gen(function* () {
         });
       }).pipe(sql.withTransaction, Effect.mapError(failed("goal"))),
 
-    /** The next attempt number of a card, from what is stored. */
-    nextAttemptNo: (goalInstanceId: string, cardId: string) =>
-      sql`SELECT MAX(attempt_no) AS value FROM card_attempts
-          WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}`.pipe(
+    /** The next attempt number of a Goal task, from what is stored. */
+    nextAttemptNo: (goalInstanceId: string, goalTaskId: string) =>
+      sql`SELECT MAX(attempt_no) AS value FROM goal_task_attempts
+          WHERE goal_instance_id = ${goalInstanceId} AND goal_task_id = ${goalTaskId}`.pipe(
         rows(NumberRow),
         Effect.mapBoth({
           onSuccess: (found) => (found[0]?.value ?? 0) + 1,
@@ -453,14 +461,14 @@ const make = Effect.gen(function* () {
       ),
 
     /** Stores an attempt before its queue item is offered; offering the same key again is a no-op. */
-    open: Effect.fn("CardAttempts.open")(function* (
-      attempt: Omit<CardAttempt, "result" | "handled" | "sessionId">,
+    open: Effect.fn("GoalTaskAttempts.open")(function* (
+      attempt: Omit<GoalTaskAttempt, "result" | "handled" | "sessionId">,
     ) {
       const at = yield* now;
-      yield* sql`INSERT OR IGNORE INTO card_attempts
-          (goal_instance_id, card_id, attempt_no, goal_version, plan_version, result_json,
+      yield* sql`INSERT OR IGNORE INTO goal_task_attempts
+          (goal_instance_id, goal_task_id, attempt_no, goal_version, plan_version, result_json,
            handled, created_at, updated_at)
-          VALUES (${attempt.goalInstanceId}, ${attempt.cardId}, ${attempt.attemptNo},
+          VALUES (${attempt.goalInstanceId}, ${attempt.goalTaskId}, ${attempt.attemptNo},
             ${attempt.goalVersion}, ${attempt.planVersion}, NULL, 0, ${at}, ${at})`.pipe(
         Effect.mapError(failed("attempt")),
       );
@@ -478,16 +486,16 @@ const make = Effect.gen(function* () {
     /** Attempts Goal orchestration has not taken up yet: running ones and finished ones. */
     pending: (goalInstanceId: string) =>
       sql`${attempts} WHERE attempt.goal_instance_id = ${goalInstanceId}
-          AND attempt.handled = 0 ORDER BY attempt.created_at, attempt.card_id`.pipe(
+          AND attempt.handled = 0 ORDER BY attempt.created_at, attempt.goal_task_id`.pipe(
         rows(StoredAttempt),
         Effect.mapBoth({
-          onSuccess: (found): ReadonlyArray<CardAttempt> => found,
+          onSuccess: (found): ReadonlyArray<GoalTaskAttempt> => found,
           onFailure: failed("attempt"),
         }),
       ),
 
     /** Offered attempts without a recorded result, per active Goal: the slots each one holds. */
-    outstanding: sql`SELECT a.goal_instance_id, COUNT(*) AS value FROM card_attempts a
+    outstanding: sql`SELECT a.goal_instance_id, COUNT(*) AS value FROM goal_task_attempts a
         JOIN goal_boards g ON g.goal_instance_id = a.goal_instance_id
         WHERE g.status = 'active' AND a.result_json IS NULL
         GROUP BY a.goal_instance_id`.pipe(
@@ -500,35 +508,35 @@ const make = Effect.gen(function* () {
     ),
 
     /** The handler's record of how an attempt ended. The first record stays. */
-    recordResult: Effect.fn("CardAttempts.recordResult")(function* (
-      key: CardAttemptKey,
-      result: CardAttemptResult,
+    recordResult: Effect.fn("GoalTaskAttempts.recordResult")(function* (
+      key: GoalTaskAttemptKey,
+      result: GoalTaskAttemptResult,
     ) {
       const at = yield* now;
       const json = yield* encodeResult(result).pipe(Effect.mapError(unencoded("attempt")));
-      yield* sql`UPDATE card_attempts SET result_json = ${json}, updated_at = ${at}
-          WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
+      yield* sql`UPDATE goal_task_attempts SET result_json = ${json}, updated_at = ${at}
+          WHERE goal_instance_id = ${key.goalInstanceId} AND goal_task_id = ${key.goalTaskId}
             AND attempt_no = ${key.attemptNo} AND result_json IS NULL`.pipe(
         Effect.mapError(failed("attempt")),
       );
       yield* PubSub.publish(recorded, key.goalInstanceId);
     }),
 
-    markHandled: (key: CardAttemptKey) =>
+    markHandled: (key: GoalTaskAttemptKey) =>
       Effect.flatMap(now, (at) =>
-        sql`UPDATE card_attempts SET handled = 1, updated_at = ${at}
-            WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
+        sql`UPDATE goal_task_attempts SET handled = 1, updated_at = ${at}
+            WHERE goal_instance_id = ${key.goalInstanceId} AND goal_task_id = ${key.goalTaskId}
               AND attempt_no = ${key.attemptNo}`.pipe(Effect.mapError(failed("attempt"))),
       ),
 
     /**
      * Names an agent run a delivery started, before the agent can do anything, with the
      * generation of the agent conversation it runs in. The run tells its agent the attempt's
-     * `notes`, so they leave the card with it: an attempt that ends before any agent ran loses
-     * none. Notes added to the card since the attempt was offered stay.
+     * `notes`, so they leave the Goal task with it: an attempt that ends before any agent ran loses
+     * none. Notes added to the Goal task since the attempt was offered stay.
      */
-    registerRun: Effect.fn("CardAttempts.registerRun")(function* (
-      key: CardAttemptKey,
+    registerRun: Effect.fn("GoalTaskAttempts.registerRun")(function* (
+      key: GoalTaskAttemptKey,
       generation: number,
       run: { readonly runId: string; readonly traceAttemptId: string | null },
       notes: readonly string[],
@@ -536,23 +544,23 @@ const make = Effect.gen(function* () {
       const at = yield* now;
       const told = yield* encodeNotes(notes).pipe(Effect.mapError(unencoded("run")));
       yield* Effect.gen(function* () {
-        yield* sql`INSERT OR IGNORE INTO card_runs
-            (run_id, goal_instance_id, card_id, attempt_no, generation, trace_attempt_id,
+        yield* sql`INSERT OR IGNORE INTO goal_task_runs
+            (run_id, goal_instance_id, goal_task_id, attempt_no, generation, trace_attempt_id,
               created_at)
-            VALUES (${run.runId}, ${key.goalInstanceId}, ${key.cardId}, ${key.attemptNo},
+            VALUES (${run.runId}, ${key.goalInstanceId}, ${key.goalTaskId}, ${key.attemptNo},
               ${generation}, ${run.traceAttemptId}, ${at})`;
         // The delivery's own run, so the next delivery of the attempt sees whether it left one.
-        yield* sql`UPDATE card_attempts SET delivery_run_id = ${run.runId}, updated_at = ${at}
-            WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
+        yield* sql`UPDATE goal_task_attempts SET delivery_run_id = ${run.runId}, updated_at = ${at}
+            WHERE goal_instance_id = ${key.goalInstanceId} AND goal_task_id = ${key.goalTaskId}
               AND attempt_no = ${key.attemptNo}`;
-        // Only while the card still begins with them: an attempt's second run finds them gone.
-        yield* sql`UPDATE board_cards SET notes_json = (
+        // Only while the Goal task still begins with them: an attempt's second run finds them gone.
+        yield* sql`UPDATE goal_tasks SET notes_json = (
               SELECT json_group_array(kept.value ORDER BY kept.key) FROM json_each(notes_json) kept
               WHERE kept.key >= json_array_length(${told}))
-            WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
+            WHERE goal_instance_id = ${key.goalInstanceId} AND goal_task_id = ${key.goalTaskId}
               AND NOT EXISTS (
                 SELECT 1 FROM json_each(${told}) told
-                LEFT JOIN json_each(board_cards.notes_json) kept ON kept.key = told.key
+                LEFT JOIN json_each(goal_tasks.notes_json) kept ON kept.key = told.key
                 WHERE kept.value IS NOT told.value)`;
       }).pipe(sql.withTransaction, Effect.mapError(failed("run")));
     }),
@@ -565,33 +573,33 @@ const make = Effect.gen(function* () {
      * registering its run and the run being recorded got nowhere either. A stalled delivery writes
      * nothing; it ends the attempt without running the agent.
      */
-    startDelivery: (key: CardAttemptKey) =>
+    startDelivery: (key: GoalTaskAttemptKey) =>
       Effect.gen(function* () {
         const found = yield* sql`SELECT a.delivery, r.run_id AS stored_run
-            FROM card_attempts a LEFT JOIN chat_runs r ON r.run_id = a.delivery_run_id
-            WHERE a.goal_instance_id = ${key.goalInstanceId} AND a.card_id = ${key.cardId}
+            FROM goal_task_attempts a LEFT JOIN chat_runs r ON r.run_id = a.delivery_run_id
+            WHERE a.goal_instance_id = ${key.goalInstanceId} AND a.goal_task_id = ${key.goalTaskId}
               AND a.attempt_no = ${key.attemptNo}`.pipe(rows(DeliveryRow));
         const row = found[0];
         const delivery = Match.value(row?.delivery ?? null).pipe(
-          Match.when(Match.null, () => CardDelivery.First()),
-          Match.when("first", () => CardDelivery.Again()),
+          Match.when(Match.null, () => GoalTaskDelivery.First()),
+          Match.when("first", () => GoalTaskDelivery.Again()),
           // After a delivery again, the next one goes on only when that one left a run.
           Match.orElse(() =>
             Option.match(Option.fromNullishOr(row?.stored_run), {
-              onNone: () => CardDelivery.Stalled(),
-              onSome: () => CardDelivery.Again(),
+              onNone: () => GoalTaskDelivery.Stalled(),
+              onSome: () => GoalTaskDelivery.Again(),
             }),
           ),
         );
         const mark = (value: "first" | "again") =>
           Effect.flatMap(
             now,
-            (at) => sql`UPDATE card_attempts
+            (at) => sql`UPDATE goal_task_attempts
                 SET delivery = ${value}, delivery_run_id = NULL, updated_at = ${at}
-                WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
+                WHERE goal_instance_id = ${key.goalInstanceId} AND goal_task_id = ${key.goalTaskId}
                   AND attempt_no = ${key.attemptNo}`,
           );
-        yield* CardDelivery.$match(delivery, {
+        yield* GoalTaskDelivery.$match(delivery, {
           First: () => mark("first"),
           Again: () => mark("again"),
           Stalled: () => Effect.void,
@@ -600,36 +608,36 @@ const make = Effect.gen(function* () {
       }).pipe(sql.withTransaction, Effect.mapError(failed("attempt"))),
 
     /**
-     * The Goal's cards whose latest attempt found the work it was to start on not there
+     * The Goal's Goal tasks whose latest attempt found the work it was to start on not there
      * (`DependenciesUnmet`): starting one again before its dependencies are done would end the same.
      */
     dependenciesUnmet: (goalInstanceId: string) =>
-      sql`SELECT attempt.card_id AS "cardId" FROM card_attempts attempt
+      sql`SELECT attempt.goal_task_id AS "goalTaskId" FROM goal_task_attempts attempt
           WHERE attempt.goal_instance_id = ${goalInstanceId}
             AND attempt.result_json ->> '$.type' = 'DependenciesUnmet'
-            AND attempt.attempt_no = (SELECT max(latest.attempt_no) FROM card_attempts latest
+            AND attempt.attempt_no = (SELECT max(latest.attempt_no) FROM goal_task_attempts latest
               WHERE latest.goal_instance_id = attempt.goal_instance_id
-                AND latest.card_id = attempt.card_id)`.pipe(
-        rows(Schema.Struct({ cardId: Schema.String })),
+                AND latest.goal_task_id = attempt.goal_task_id)`.pipe(
+        rows(Schema.Struct({ goalTaskId: Schema.String })),
         Effect.mapBoth({
           onSuccess: (found) =>
-            HashSet.fromIterable(Iterable.map(found, (attempt) => attempt.cardId)),
+            HashSet.fromIterable(Iterable.map(found, (attempt) => attempt.goalTaskId)),
           onFailure: failed("attempt"),
         }),
       ),
 
     /**
-     * The agent run the card's latest delivery in `generation` started, or else its latest
+     * The agent run the Goal task's latest delivery in `generation` started, or else its latest
      * delivery's, with the attempt it belongs to and the generation it ran in (null for a run
-     * registered before generations were kept). A card a person reopened for an earlier agent goes
+     * registered before generations were kept). A Goal task a person reopened for an earlier agent goes
      * back to that agent's generation, whose runs are older than the latest.
      */
-    lastRun: (goalInstanceId: string, cardId: string, generation: number) =>
-      sql`SELECT run_id AS "runId", attempt_no AS "attemptNo", generation FROM card_runs
-          WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}
+    lastRun: (goalInstanceId: string, goalTaskId: string, generation: number) =>
+      sql`SELECT run_id AS "runId", attempt_no AS "attemptNo", generation FROM goal_task_runs
+          WHERE goal_instance_id = ${goalInstanceId} AND goal_task_id = ${goalTaskId}
           ORDER BY coalesce(generation = ${generation}, 0) DESC, created_at DESC, rowid DESC
           LIMIT 1`.pipe(
-        rows(CardRun),
+        rows(GoalTaskRun),
         Effect.mapBoth({
           onSuccess: (found) => Option.fromUndefinedOr(found[0]),
           onFailure: failed("run"),
@@ -637,65 +645,65 @@ const make = Effect.gen(function* () {
       ),
 
     /** Records that Goal orchestration did an answered decision's follow-up. */
-    markDecisionFollowed: Effect.fn("CardAttempts.markDecisionFollowed")(function* (request: {
+    markDecisionFollowed: Effect.fn("GoalTaskAttempts.markDecisionFollowed")(function* (request: {
       readonly requestId: string;
       readonly goalInstanceId: string;
-      readonly cardId: string;
+      readonly goalTaskId: string;
     }) {
       const at = yield* now;
       yield* sql`INSERT OR IGNORE INTO developer_decision_followups
-          (request_id, goal_instance_id, card_id, created_at)
-          VALUES (${request.requestId}, ${request.goalInstanceId}, ${request.cardId}, ${at})`.pipe(
+          (request_id, goal_instance_id, goal_task_id, created_at)
+          VALUES (${request.requestId}, ${request.goalInstanceId}, ${request.goalTaskId}, ${at})`.pipe(
         Effect.mapError(failed("decision")),
       );
     }),
 
-    ladder,
+    progress,
 
     /**
-     * Every card's ladder of a Goal instance in one read, by card id; a card with none stored is
+     * Every Goal task's progress of a Goal instance in one read, by Goal task id; a Goal task with none stored is
      * fresh. A board's look reads them all.
      */
-    ladders: (goalInstanceId: string) =>
-      sql`SELECT card_id AS "cardId", ${ladderObject} AS ladder FROM board_cards
+    progressByGoalTask: (goalInstanceId: string) =>
+      sql`SELECT goal_task_id AS "goalTaskId", ${progressObject} AS progress FROM goal_tasks
           WHERE goal_instance_id = ${goalInstanceId}`.pipe(
-        rows(Schema.Struct({ cardId: Schema.String, ladder: StoredLadder })),
+        rows(Schema.Struct({ goalTaskId: Schema.String, progress: StoredProgress })),
         Effect.mapBoth({
           onSuccess: (found) => {
             const stored = HashMap.fromIterable(
-              Iterable.map(found, (card): readonly [string, CardLadder] => [
-                card.cardId,
-                card.ladder,
+              Iterable.map(found, (goalTask): readonly [string, GoalTaskProgress] => [
+                goalTask.goalTaskId,
+                goalTask.progress,
               ]),
             );
-            return (cardId: string) =>
-              Option.getOrElse(HashMap.get(stored, cardId), () => freshLadder);
+            return (goalTaskId: string) =>
+              Option.getOrElse(HashMap.get(stored, goalTaskId), () => freshProgress);
           },
-          onFailure: failed("card"),
+          onFailure: failed("goal_task"),
         }),
       ),
 
-    /** Saves a card's ladder position from the stored one. */
-    updateLadder: Effect.fn("CardAttempts.updateLadder")(function* (
+    /** Saves a Goal task's progress position from the stored one. */
+    updateProgress: Effect.fn("GoalTaskAttempts.updateProgress")(function* (
       goalInstanceId: string,
-      cardId: string,
-      change: (current: CardLadder) => CardLadder,
+      goalTaskId: string,
+      change: (current: GoalTaskProgress) => GoalTaskProgress,
     ) {
-      const next = change(yield* ladder(goalInstanceId, cardId));
-      const notes = yield* encodeNotes(next.notes).pipe(Effect.mapError(unencoded("card")));
-      const reason = yield* encodeReason(next.reason).pipe(Effect.mapError(unencoded("card")));
-      yield* sql`INSERT INTO board_cards
-          (goal_instance_id, card_id, failure_streak, replans, generation, not_before, reason,
+      const next = change(yield* progress(goalInstanceId, goalTaskId));
+      const notes = yield* encodeNotes(next.notes).pipe(Effect.mapError(unencoded("goal_task")));
+      const reason = yield* encodeReason(next.reason).pipe(Effect.mapError(unencoded("goal_task")));
+      yield* sql`INSERT INTO goal_tasks
+          (goal_instance_id, goal_task_id, failure_streak, replans, generation, not_before, reason,
            conflict_rounds, notes_json, commit_sha)
-          VALUES (${goalInstanceId}, ${cardId}, ${next.failureStreak}, ${next.replans},
+          VALUES (${goalInstanceId}, ${goalTaskId}, ${next.failureStreak}, ${next.replans},
             ${next.generation}, ${next.notBefore}, ${reason}, ${next.conflictRounds}, ${notes},
             ${next.commitSha})
-          ON CONFLICT(goal_instance_id, card_id) DO UPDATE SET
+          ON CONFLICT(goal_instance_id, goal_task_id) DO UPDATE SET
             failure_streak = excluded.failure_streak, replans = excluded.replans,
             generation = excluded.generation, not_before = excluded.not_before,
             reason = excluded.reason, conflict_rounds = excluded.conflict_rounds,
             notes_json = excluded.notes_json, commit_sha = excluded.commit_sha`.pipe(
-        Effect.mapError(failed("card")),
+        Effect.mapError(failed("goal_task")),
       );
       return next;
     }),
@@ -704,15 +712,15 @@ const make = Effect.gen(function* () {
      * Hands a requeued attempt back to Goal orchestration once its new result is recorded. A person
      * put it back, so its deliveries start again from the first.
      */
-    reopen: Effect.fn("CardAttempts.reopen")(function* (key: CardAttemptKey) {
+    reopen: Effect.fn("GoalTaskAttempts.reopen")(function* (key: GoalTaskAttemptKey) {
       const at = yield* now;
-      yield* sql`UPDATE card_attempts SET handled = 0, result_json = NULL,
+      yield* sql`UPDATE goal_task_attempts SET handled = 0, result_json = NULL,
           delivery = NULL, delivery_run_id = NULL, updated_at = ${at}
-          WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
+          WHERE goal_instance_id = ${key.goalInstanceId} AND goal_task_id = ${key.goalTaskId}
             AND attempt_no = ${key.attemptNo}`.pipe(Effect.mapError(failed("attempt")));
     }),
 
-    /** How many user changes to executing cards wait for the planner in a session. */
+    /** How many user changes to executing Goal tasks wait for the planner in a session. */
     pendingChangeRequests: (sessionId: string) =>
       sql`SELECT COUNT(*) AS value FROM board_change_requests
           WHERE session_id = ${sessionId} AND status = 'pending'`.pipe(
@@ -723,9 +731,9 @@ const make = Effect.gen(function* () {
         }),
       ),
 
-    /** A user's pending change to an executing card, by id within its session. */
+    /** A user's pending change to an executing Goal task, by id within its session. */
     changeRequest: (sessionId: string, requestId: number) =>
-      sql`SELECT id, card_id, change_json, status FROM board_change_requests
+      sql`SELECT id, goal_task_id, change_json, status FROM board_change_requests
           WHERE session_id = ${sessionId} AND id = ${requestId}`.pipe(
         rows(ChangeRequestRow),
         Effect.mapBoth({
@@ -735,7 +743,7 @@ const make = Effect.gen(function* () {
       ),
 
     /** Resolves a pending change request; one already resolved stays as it was. */
-    resolveChangeRequest: Effect.fn("CardAttempts.resolveChangeRequest")(function* (
+    resolveChangeRequest: Effect.fn("GoalTaskAttempts.resolveChangeRequest")(function* (
       requestId: number,
       resolution: {
         readonly status: "applied" | "reassigned" | "rejected";
@@ -752,9 +760,9 @@ const make = Effect.gen(function* () {
     }),
 
     /** Names the queue item that carries an attempt; its workflow does before offering it. */
-    recordQueueItem: (attempt: CardAttemptKey, itemId: string) =>
-      sql`UPDATE card_attempts SET queue_item_id = ${itemId}
-          WHERE goal_instance_id = ${attempt.goalInstanceId} AND card_id = ${attempt.cardId}
+    recordQueueItem: (attempt: GoalTaskAttemptKey, itemId: string) =>
+      sql`UPDATE goal_task_attempts SET queue_item_id = ${itemId}
+          WHERE goal_instance_id = ${attempt.goalInstanceId} AND goal_task_id = ${attempt.goalTaskId}
             AND attempt_no = ${attempt.attemptNo}`.pipe(
         Effect.asVoid,
         Effect.mapError(failed("attempt")),
@@ -767,12 +775,12 @@ const make = Effect.gen(function* () {
     ): Effect.Effect<ReadonlyArray<DeadLetteredAttempt>, BoardStorageFailed> =>
       deadLettered(queueName, [sql`a.goal_instance_id = ${goalInstanceId}`]),
 
-    /** The card's newest dead-lettered item of a queue; none when it has none. */
-    lastDeadLetteredOfCard: (queueName: string, goalInstanceId: string, cardId: string) =>
+    /** The Goal task's newest dead-lettered item of a queue; none when it has none. */
+    lastDeadLetteredOfGoalTask: (queueName: string, goalInstanceId: string, goalTaskId: string) =>
       Effect.map(
         deadLettered(queueName, [
           sql`a.goal_instance_id = ${goalInstanceId}`,
-          sql`a.card_id = ${cardId}`,
+          sql`a.goal_task_id = ${goalTaskId}`,
         ]),
         (found): Option.Option<DeadLetteredAttempt> => EffectArray.last(found),
       ),
@@ -780,8 +788,11 @@ const make = Effect.gen(function* () {
 });
 
 /** Board execution records. Owner process only. */
-export class CardAttempts extends Context.Service<CardAttempts, Effect.Success<typeof make>>()(
-  "memory-agent/goal-board/card-attempts/CardAttempts",
-) {
-  static readonly layer = Layer.effect(CardAttempts, make).pipe(Layer.provide(NodeCrypto.layer));
+export class GoalTaskAttempts extends Context.Service<
+  GoalTaskAttempts,
+  Effect.Success<typeof make>
+>()("memory-agent/goal-board/goal-task-attempts/GoalTaskAttempts") {
+  static readonly layer = Layer.effect(GoalTaskAttempts, make).pipe(
+    Layer.provide(NodeCrypto.layer),
+  );
 }

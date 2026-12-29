@@ -286,7 +286,7 @@ export const subagentThreadId = (subagentId: string) => `subagent-${subagentId}`
 
 /**
  * The agents of one role in a session: named `prefix` and then a rest that `rest` matches whole,
- * such as a card's generation or a run's id. A new agent of the role inherits the calls its earlier
+ * such as a Goal task's generation or a run's id. A new agent of the role inherits the calls its earlier
  * agents were cut with, so its first model step tells them.
  */
 export interface AgentRole {
@@ -315,13 +315,13 @@ export interface SubagentBinding {
   /** Tools whose calls need an approval. For children every one goes through relayed approval. */
   readonly approvalTools: HashSet.HashSet<string>;
   /**
-   * The node a child's task comes from, when that is not the parent's subagent call: a card's
+   * The node a child's task comes from, when that is not the parent's subagent call: a Goal task's
    * Plan version. The child's answers reply to it.
    */
   readonly origin?: Effect.Effect<Option.Option<string>>;
   /**
    * Parent workflow refusal checked before direct calls (`RunHook.refuse`) and `run_code` RPC
-   * dispatches; absent on board runs, which work in card worktrees.
+   * dispatches; absent on board runs, which work in Goal task worktrees.
    */
   readonly refuseToolCall?: ProgramCallRefusal;
   /** Asked after each child step whose calls were answered: `true` ends the child completed. */
@@ -628,7 +628,7 @@ const make = Effect.gen(function* () {
     /** Done once the attempt ended and its result was recorded. */
     readonly ended: Effect.Effect<void>;
     /**
-     * The Goal board started it (a card agent, a verifier or a resolver); the board stops it,
+     * The Goal board started it (a Goal task agent, a verifier or a resolver); the board stops it,
      * not the chat's stop.
      */
     readonly boardOwned: boolean;
@@ -851,7 +851,7 @@ const make = Effect.gen(function* () {
         }),
       ];
       yield* childSession(binding.sessionId, threadId);
-      // Held from before the run reads it: after a restart, all of a board's cards start at once.
+      // Held from before the run reads it: after a restart, all of a board's Goal tasks start at once.
       yield* runStore.holdThread(threadId);
       // The child has no page to ask on: its run_code waits on relayed approval, as its other
       // approval-required calls do.
@@ -864,7 +864,7 @@ const make = Effect.gen(function* () {
       const model = yield* runtime.model(binding.selection, {
         threadId,
         runId: handle.chatRunId,
-        // 5 minutes for every child, named helpers and card agents too. Its steps follow each other
+        // 5 minutes for every child, named helpers and Goal task agents too. Its steps follow each other
         // within seconds: in a week of children, 9 gaps between steps in 4,529 passed 5 minutes. A
         // 1-hour write costs twice the input price and a 5-minute one 1.25 times.
         cacheRetention: "short",
@@ -1756,7 +1756,7 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Runs one attempt of a named child that no parent chat run started, such as a card's
+     * Runs one attempt of a named child that no parent chat run started, such as a Goal task's
      * agent, and waits for its result. `register` sees the attempt before the child can call a
      * tool; when it fails the child never starts. Interrupting the effect stops the child and
      * waits until its result is recorded.

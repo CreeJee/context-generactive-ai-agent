@@ -2,12 +2,12 @@ import * as Num from "effect/Number";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber, Ref } from "effect";
 import { TestClock } from "effect/testing";
-import { BoardStorageFailed, BoardStorageReason } from "../goal-board/card-attempts.ts";
+import { BoardStorageFailed, BoardStorageReason } from "../goal-board/goal-task-attempts.ts";
 import { DefectReporter } from "./defect-reporter.ts";
 import { LoopHealth, LoopStep, superviseLoopStep } from "./loop-health.ts";
 
 const storageFailed = BoardStorageFailed.make({
-  operation: "card",
+  operation: "goal_task",
   reason: BoardStorageReason.cases.Missing.make({}),
 });
 

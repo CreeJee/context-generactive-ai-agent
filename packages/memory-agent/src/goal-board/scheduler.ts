@@ -18,21 +18,21 @@ import {
   Stream,
 } from "effect";
 import { BoardSettings } from "../config/board-settings.ts";
-import { Workflows, type Card, type WorkflowStorageError } from "../workflow/workflow.ts";
-import { cardWaitsForNobody } from "../workflow/card.ts";
-import { startsEarly, waitsInVerify } from "../workflow/plan-schedule.ts";
-import { CardAttempts, type BoardGoal, type BoardStorageFailed } from "./card-attempts.ts";
+import { Workflows, type GoalTask, type WorkflowStorageError } from "../workflow/workflow.ts";
+import { goalTaskWaitsForNobody } from "../workflow/goal-task.ts";
+import { startsEarly, waitsInVerify } from "../workflow/goal-task-dependencies.ts";
+import { GoalTaskAttempts, type BoardGoal, type BoardStorageFailed } from "./goal-task-attempts.ts";
 import { GoalOrder } from "./goal-order.ts";
 import { GoalSchedules, type GoalScheduleStorageFailed, mergeReleases } from "./goal-schedules.ts";
 import { DecisionScope, DeveloperDecisions } from "./developer-decision.ts";
-import { CardWorktrees, goalsInRepositoryOf } from "./worktree.ts";
+import { GoalTaskWorktrees, goalsInRepositoryOf } from "./worktree.ts";
 
 /**
  * The project scheduler: a deterministic
- * service, not a model, that decides which cards take the card slots. It walks the priority tree
- * (`GoalOrder`: projects, then each project's Goals, then each Plan's cards) and starts the first
- * cards that can start, keeps Goals that wait for another Goal's merge off the slots, and tells
- * boards when their cards' expected files overlap another Goal's cards.
+ * service, not a model, that decides which Goal tasks take the Goal task slots. It walks the priority tree
+ * (`GoalOrder`: projects, then each project's Goals, then each Plan's Goal tasks) and starts the first
+ * Goal tasks that can start, keeps Goals that wait for another Goal's merge off the slots, and tells
+ * boards when their Goal tasks' expected files overlap another Goal's Goal tasks.
  *
  * What each Goal could start lives in memory: after a restart the next looks report it again.
  */
@@ -56,33 +56,33 @@ export const overlappingBoundaries: {
   ),
 );
 
-/** How a card's expected files meet another Goal's cards. */
+/** How a Goal task's expected files meet another Goal's Goal tasks. */
 type CrossGoalOverlap = Data.TaggedEnum<{
   None: {};
-  /** The other card is running; this card waits until it finishes. */
+  /** The other Goal task is running; this Goal task waits until it finishes. */
   Running: {
     readonly otherGoalInstanceId: string;
-    readonly otherCardId: string;
+    readonly otherGoalTaskId: string;
   };
-  /** The other card is done but its Goal is not merged, and nobody chose an order yet. */
+  /** The other Goal task is done but its Goal is not merged, and nobody chose an order yet. */
   Unmerged: {
     readonly otherGoalInstanceId: string;
-    readonly otherCardId: string;
+    readonly otherGoalTaskId: string;
     readonly files: readonly string[];
   };
   /** A person chose to wait for the other Goal's merge. */
   Waiting: {
     readonly otherGoalInstanceId: string;
-    readonly otherCardId: string;
+    readonly otherGoalTaskId: string;
   };
 }>;
 const CrossGoalOverlap = Data.taggedEnum<CrossGoalOverlap>();
 
-/** A card a Goal could start now, with its place in the priority tree. */
+/** A Goal task a Goal could start now, with its place in the priority tree. */
 interface Candidate {
   readonly goal: BoardGoal;
-  readonly cardId: string;
-  /** Project place, Goal place in its project, card place in its Plan. */
+  readonly goalTaskId: string;
+  /** Project place, Goal place in its project, Goal task place in its Plan. */
   readonly key: readonly [number, number, number];
 }
 
@@ -122,13 +122,13 @@ const assign = (
       EffectArray.getSomes(assigned),
       (candidate) => candidate.goal.goalInstanceId,
     ),
-    (taken) => taken.map((candidate) => candidate.cardId),
+    (taken) => taken.map((candidate) => candidate.goalTaskId),
   );
 };
 
 /**
- * A card of the waiting Goal waits for a running card of the other Goal. `stale` from the start
- * of the waiting board's look until that look finds the card waiting again.
+ * A Goal task of the waiting Goal waits for a running Goal task of the other Goal. `stale` from the start
+ * of the waiting board's look until that look finds the Goal task waiting again.
  */
 interface Notice {
   readonly waiting: string;
@@ -137,15 +137,15 @@ interface Notice {
 }
 
 const make = Effect.gen(function* () {
-  const attempts = yield* CardAttempts;
-  const worktrees = yield* CardWorktrees;
+  const attempts = yield* GoalTaskAttempts;
+  const worktrees = yield* GoalTaskWorktrees;
   const schedules = yield* GoalSchedules;
   const settings = yield* BoardSettings;
   const workflows = yield* Workflows;
   const decisions = yield* DeveloperDecisions;
   const goalOrder = yield* GoalOrder;
-  // The cards each Goal's last look could start.
-  const demand = yield* Ref.make(HashMap.empty<string, readonly Card[]>());
+  // The Goal tasks each Goal's last look could start.
+  const demand = yield* Ref.make(HashMap.empty<string, readonly GoalTask[]>());
   const notices = yield* Ref.make(HashMap.empty<string, Notice>());
   const wakeups = yield* PubSub.unbounded<string>();
 
@@ -169,25 +169,25 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * What another Goal could start now: the cards its last look reported, as far as they are still
+   * What another Goal could start now: the Goal tasks its last look reported, as far as they are still
    * ready and not held (a Goal nobody heard from yet offers all of those).
    */
   const startable = Effect.fnUntraced(function* (
     goal: BoardGoal,
-    reported: readonly Card[] | undefined,
+    reported: readonly GoalTask[] | undefined,
   ) {
     const state = yield* workflows.get(goal.sessionId);
     const ids =
       reported === undefined
         ? null
-        : HashSet.fromIterable(Iterable.map(reported, (card) => card.id));
-    const cards = state.plan?.cards ?? [];
-    const early = startsEarly(cards);
-    return cards.filter(
-      (card) =>
-        (card.status === "ready" || (goal.mode === "worktree" && early(card))) &&
-        cardWaitsForNobody(card) &&
-        (ids === null || HashSet.has(ids, card.id)),
+        : HashSet.fromIterable(Iterable.map(reported, (goalTask) => goalTask.id));
+    const goalTasks = state.plan?.goalTasks ?? [];
+    const early = startsEarly(goalTasks);
+    return goalTasks.filter(
+      (goalTask) =>
+        (goalTask.status === "ready" || (goal.mode === "worktree" && early(goalTask))) &&
+        goalTaskWaitsForNobody(goalTask) &&
+        (ids === null || HashSet.has(ids, goalTask.id)),
     );
   });
 
@@ -200,14 +200,14 @@ const make = Effect.gen(function* () {
     waitingOn,
 
     /**
-     * Which of the cards the Goal could start (`planned`, in its Plan order) it may start now.
-     * Every Goal's look reports its startable cards; the free slots go to the first cards in the
+     * Which of the Goal tasks the Goal could start (`planned`, in its Plan order) it may start now.
+     * Every Goal's look reports its startable Goal tasks; the free slots go to the first Goal tasks in the
      * priority tree, so a Goal placed lower waits while a higher one can use the slots. Goals that
-     * got cards are woken to start them.
+     * got Goal tasks are woken to start them.
      */
     grant: Effect.fn("ProjectScheduler.grant")(function* (
       goal: BoardGoal,
-      planned: readonly Card[],
+      planned: readonly GoalTask[],
     ) {
       yield* Ref.update(demand, HashMap.set(goal.goalInstanceId, planned));
       const limit = (yield* settings.concurrency).effective;
@@ -231,9 +231,9 @@ const make = Effect.gen(function* () {
               ? Effect.succeed(planned)
               : startable(other, Option.getOrUndefined(HashMap.get(known, other.goalInstanceId))),
             (wanted) =>
-              wanted.map((card, index): Candidate => ({
+              wanted.map((goalTask, index): Candidate => ({
                 goal: other,
-                cardId: card.id,
+                goalTaskId: goalTask.id,
                 key: [
                   Option.getOrElse(
                     HashMap.get(projectPlace, other.projectId),
@@ -243,7 +243,7 @@ const make = Effect.gen(function* () {
                     HashMap.get(goalPlace, other.sessionId),
                     () => Number.POSITIVE_INFINITY,
                   ),
-                  card.status === "in_progress" ? -1 : index,
+                  goalTask.status === "in_progress" ? -1 : index,
                 ],
               })),
           ),
@@ -254,57 +254,60 @@ const make = Effect.gen(function* () {
       const mine = HashSet.fromIterable(
         Option.getOrElse(Record.get(assigned, goal.goalInstanceId), () => []),
       );
-      // The other Goals' cards are theirs to start: wake those Goals.
+      // The other Goals' Goal tasks are theirs to start: wake those Goals.
       yield* Effect.forEach(
         Record.keys(assigned).filter((id) => id !== goal.goalInstanceId),
         poke,
         { discard: true, concurrency: 1 },
       );
-      return planned.filter((card) => HashSet.has(mine, card.id));
+      return planned.filter((goalTask) => HashSet.has(mine, goalTask.id));
     }),
 
-    /** Forgets what a stopped Goal could start, so its cards take no slots. */
+    /** Forgets what a stopped Goal could start, so its Goal tasks take no slots. */
     forget: (goalInstanceId: string) => Ref.update(demand, HashMap.remove(goalInstanceId)),
 
     /**
-     * How the card's expected files meet the cards of the project's other unmerged Goals. A card
+     * How the Goal task's expected files meet the Goal tasks of the project's other unmerged Goals. A Goal task
      * of another Goal that runs comes first; a finished one of an unmerged Goal needs a person,
      * unless a person already chose.
      */
     crossGoalOverlap: Effect.fn("ProjectScheduler.crossGoalOverlap")(function* (
       goal: BoardGoal,
-      card: Card,
+      goalTask: GoalTask,
     ): Effect.fn.Return<
       CrossGoalOverlap,
       BoardStorageFailed | GoalScheduleStorageFailed | WorkflowStorageError
     > {
-      if ((card.boundaries ?? []).length === 0) return CrossGoalOverlap.None();
+      if ((goalTask.boundaries ?? []).length === 0) return CrossGoalOverlap.None();
       // By repository, not folder: a Goal started in another checkout of it merges the same files.
       const others = yield* goalsInRepositoryOf(
         worktrees,
         goal,
         yield* attempts.otherActiveGoals(goal.goalInstanceId),
       );
-      /** How the card meets one card of another Goal, when it does. */
+      /** How the Goal task meets one Goal task of another Goal, when it does. */
       const overlapWith = (
         other: BoardGoal,
-        otherCard: Card,
+        otherGoalTask: GoalTask,
       ): Effect.Effect<Option.Option<CrossGoalOverlap>, BoardStorageFailed> => {
-        const files = overlappingBoundaries(card, otherCard);
-        const met = { otherGoalInstanceId: other.goalInstanceId, otherCardId: otherCard.id };
+        const files = overlappingBoundaries(goalTask, otherGoalTask);
+        const met = {
+          otherGoalInstanceId: other.goalInstanceId,
+          otherGoalTaskId: otherGoalTask.id,
+        };
         return files.length === 0
           ? Effect.succeedNone
-          : Match.value(otherCard.status).pipe(
+          : Match.value(otherGoalTask.status).pipe(
               Match.when(Match.is("in_progress", "verify"), () =>
                 Effect.succeedSome(CrossGoalOverlap.Running(met)),
               ),
               Match.when("done", () =>
                 Effect.map(
                   decisions.overlapChoice(
-                    DecisionScope.Card({
+                    DecisionScope.GoalTask({
                       sessionId: goal.sessionId,
                       goalInstanceId: goal.goalInstanceId,
-                      cardId: card.id,
+                      goalTaskId: goalTask.id,
                     }),
                     other.goalInstanceId,
                   ),
@@ -323,25 +326,27 @@ const make = Effect.gen(function* () {
             );
       };
       /**
-       * The cards of a Goal that still counts: unmerged, and still the session's Goal. One that
+       * The Goal tasks of a Goal that still counts: unmerged, and still the session's Goal. One that
        * waits in verify for its own dependencies holds nothing back (`waitsInVerify`).
        */
-      const cardsOf = (other: BoardGoal) =>
+      const goalTasksOf = (other: BoardGoal) =>
         Effect.gen(function* () {
           const schedule = yield* schedules.get(other.goalInstanceId);
           if (Option.exists(schedule, (found) => mergeReleases(found.merge))) return [];
           if ((yield* workflows.goalInstanceId(other.sessionId)) !== other.goalInstanceId)
             return [];
-          const cards = (yield* workflows.get(other.sessionId)).plan?.cards ?? [];
-          return cards.filter(Predicate.not(waitsInVerify(cards)));
+          const goalTasks = (yield* workflows.get(other.sessionId)).plan?.goalTasks ?? [];
+          return goalTasks.filter(Predicate.not(waitsInVerify(goalTasks)));
         });
-      // The first card that meets this one decides; the Goals and their cards are read in order.
+      // The first Goal task that meets this one decides; the Goals and their Goal tasks are read in order.
       const first = yield* Stream.fromIterable(others).pipe(
         Stream.mapEffect((other) =>
-          Effect.map(cardsOf(other), (cards) => cards.map((card) => [other, card] as const)),
+          Effect.map(goalTasksOf(other), (goalTasks) =>
+            goalTasks.map((goalTask) => [other, goalTask] as const),
+          ),
         ),
         Stream.flattenIterable,
-        Stream.mapEffect(([other, card]) => overlapWith(other, card)),
+        Stream.mapEffect(([other, goalTask]) => overlapWith(other, goalTask)),
         Stream.filter(Option.isSome),
         Stream.runHead,
       );
@@ -349,15 +354,15 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Records that a card of `goal` waits for a running card of another Goal. A notice the board's
+     * Records that a Goal task of `goal` waits for a running Goal task of another Goal. A notice the board's
      * previous look did not record wakes the other board, so both boards hear about it.
      */
     notice: Effect.fn("ProjectScheduler.notice")(function* (
       goalInstanceId: string,
-      cardId: string,
-      other: { readonly otherGoalInstanceId: string; readonly otherCardId: string },
+      goalTaskId: string,
+      other: { readonly otherGoalInstanceId: string; readonly otherGoalTaskId: string },
     ) {
-      const key = `${goalInstanceId}/${cardId}~${other.otherGoalInstanceId}/${other.otherCardId}`;
+      const key = `${goalInstanceId}/${goalTaskId}~${other.otherGoalInstanceId}/${other.otherGoalTaskId}`;
       const notice: Notice = {
         waiting: goalInstanceId,
         running: other.otherGoalInstanceId,
@@ -386,7 +391,7 @@ const make = Effect.gen(function* () {
         ),
       ),
 
-    /** Drops the notices of cards of `goal` that waited, once its board stops. */
+    /** Drops the notices of Goal tasks of `goal` that waited, once its board stops. */
     clearNotices: (goalInstanceId: string) =>
       Ref.update(
         notices,

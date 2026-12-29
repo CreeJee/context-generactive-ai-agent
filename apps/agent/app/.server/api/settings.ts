@@ -39,7 +39,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
     const summaries = yield* StatementSummaries;
     const contextEngines = yield* ContextEngines;
     const config = yield* GlobalConfig;
-    const cardConcurrency = yield* BoardSettings;
+    const goalTaskConcurrency = yield* BoardSettings;
     const active = yield* ActiveProvider;
     const goalOrder = yield* GoalOrder;
     const projects = yield* Projects;
@@ -60,7 +60,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
     );
 
     const boardSettings = Effect.gen(function* () {
-      const concurrency = yield* cardConcurrency.concurrency;
+      const concurrency = yield* goalTaskConcurrency.concurrency;
       const projectOrder = yield* goalOrder.projects;
       const roleModels = yield* Effect.all(
         {
@@ -119,8 +119,8 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
         Match.valueTags(payload, {
           SetConcurrency: ({ concurrency }) =>
             concurrency === null
-              ? cardConcurrency.resetConcurrency
-              : cardConcurrency.setConcurrency(concurrency),
+              ? goalTaskConcurrency.resetConcurrency
+              : goalTaskConcurrency.setConcurrency(concurrency),
           MoveProject: ({ projectId, before }) =>
             Effect.gen(function* () {
               yield* projects.get(projectId);

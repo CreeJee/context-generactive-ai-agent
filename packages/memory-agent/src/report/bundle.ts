@@ -97,9 +97,9 @@ const ApprovalRow = Schema.Struct({
   approved: Schema.NullOr(Schema.Finite),
 });
 const BoardRow = Schema.Struct({ goal_instance_id: Schema.String, status: Schema.String });
-const CardRow = Schema.Struct({
+const GoalTaskRow = Schema.Struct({
   goal_instance_id: Schema.String,
-  card_id: Schema.String,
+  goal_task_id: Schema.String,
   failure_streak: Schema.Finite,
   replans: Schema.Finite,
   reason: Schema.NullOr(Schema.String),
@@ -244,7 +244,7 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
       runtime: `node ${process.versions.node}`,
       provider: selection?.provider ?? null,
       model: selection?.model ?? null,
-      cardConcurrency: settings?.cardConcurrency ?? null,
+      goalTaskConcurrency: settings?.goalTaskConcurrency ?? null,
     };
   });
 
@@ -288,30 +288,30 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
             JOIN workflow_goal_instances g ON g.goal_instance_id = k.goal_instance_id
             WHERE g.session_id = ${id} ORDER BY k.created_at`,
       })(session.id);
-      const cards = yield* SqlSchema.findAll({
+      const goalTasks = yield* SqlSchema.findAll({
         Request: Schema.String,
-        Result: CardRow,
+        Result: GoalTaskRow,
         execute: (id) =>
-          sql`SELECT c.goal_instance_id, c.card_id, c.failure_streak, c.replans, c.reason
-            FROM board_cards c JOIN goal_boards k ON k.goal_instance_id = c.goal_instance_id
+          sql`SELECT c.goal_instance_id, c.goal_task_id, c.failure_streak, c.replans, c.reason
+            FROM goal_tasks c JOIN goal_boards k ON k.goal_instance_id = c.goal_instance_id
             JOIN workflow_goal_instances g ON g.goal_instance_id = c.goal_instance_id
-            WHERE g.session_id = ${id} ORDER BY c.card_id`,
+            WHERE g.session_id = ${id} ORDER BY c.goal_task_id`,
       })(session.id);
       const reasons = yield* hideAll(
-        cards.map((card) => ({
-          text: (card.reason ?? "").slice(0, bundleLimits.textChars),
-          length: card.reason?.length ?? 0,
+        goalTasks.map((goalTask) => ({
+          text: (goalTask.reason ?? "").slice(0, bundleLimits.textChars),
+          length: goalTask.reason?.length ?? 0,
         })),
       );
-      const cardsOf = groupedBy(
-        cards.map((card, index) => ({
-          goalInstanceId: card.goal_instance_id,
-          card: card.card_id,
-          failureStreak: card.failure_streak,
-          replans: card.replans,
-          reason: card.reason === null ? null : (reasons[index]?.text ?? null),
+      const goalTasksOf = groupedBy(
+        goalTasks.map((goalTask, index) => ({
+          goalInstanceId: goalTask.goal_instance_id,
+          goalTask: goalTask.goal_task_id,
+          failureStreak: goalTask.failure_streak,
+          replans: goalTask.replans,
+          reason: goalTask.reason === null ? null : (reasons[index]?.text ?? null),
         })),
-        (card) => card.goalInstanceId,
+        (goalTask) => goalTask.goalInstanceId,
       );
       return section(
         yield* Effect.forEach(
@@ -322,11 +322,11 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
                 ref: yield* ref(row.goal_instance_id),
                 status: row.status,
                 health: loopHealthText(yield* health.get(row.goal_instance_id)),
-                cards: cardsOf(row.goal_instance_id).map((card) => ({
-                  card: card.card,
-                  failureStreak: card.failureStreak,
-                  replans: card.replans,
-                  reason: card.reason,
+                goalTasks: goalTasksOf(row.goal_instance_id).map((goalTask) => ({
+                  goalTask: goalTask.goalTask,
+                  failureStreak: goalTask.failureStreak,
+                  replans: goalTask.replans,
+                  reason: goalTask.reason,
                 })),
               };
             }),

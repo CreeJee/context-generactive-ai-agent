@@ -72,22 +72,26 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
       SchemaError: boardRefusal.SchemaError,
     };
 
-    /** Closes a stopped card's decision, or wakes the loop of a closed Plan's board. */
+    /** Closes a stopped Goal task's decision, or wakes the loop of a closed Plan's board. */
     const followEdit = (session: string, edit: BoardEdit) =>
       Effect.gen(function* () {
         const goalInstanceId = yield* workflows.goalInstanceId(session);
         if (goalInstanceId === null) return;
-        // A stopped card's decision is closed, not answered: nobody refused it.
-        if (BoardEdit.guards.CancelCard(edit))
+        // A stopped Goal task's decision is closed, not answered: nobody refused it.
+        if (BoardEdit.guards.CancelGoalTask(edit))
           yield* decisions.close(
-            DecisionScope.Card({ sessionId: session, goalInstanceId, cardId: edit.cardId }),
-            "card_stopped",
+            DecisionScope.GoalTask({
+              sessionId: session,
+              goalInstanceId,
+              goalTaskId: edit.goalTaskId,
+            }),
+            "goal_task_stopped",
           );
-        // A closed Plan's Goal orchestration stops its cards and itself on its next look; wake it now.
+        // A closed Plan's Goal orchestration stops its Goal tasks and itself on its next look; wake it now.
         if (BoardEdit.guards.ClosePlan(edit)) yield* goalOrchestration.poke(goalInstanceId);
       });
 
-    /** Carries out what a person meant by dragging a card; the board is told it changed. */
+    /** Carries out what a person meant by dragging a Goal task; the board is told it changed. */
     const applyIntent = (session: string, intent: BoardIntent) =>
       actions
         .applyIntent(session, intent, user)
@@ -164,7 +168,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         ),
       answerDecision: ({ params: { session, decision }, payload }) =>
         decisions.answer({ ...payload, sessionId: session, requestId: decision }).pipe(
-          // The answer moved the card; Goal orchestration takes it up now instead of at its next look.
+          // The answer moved the Goal task; Goal orchestration takes it up now instead of at its next look.
           Effect.tap((answered) => goalOrchestration.poke(answered.goalInstanceId)),
           Effect.catchTags({
             DeveloperDecisionRefused: boardRefusal.DeveloperDecisionRefused,
@@ -231,7 +235,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             QuestionNotFound: () => Effect.fail({ error: "question_not_found" } as const),
             BoardStorageFailed: boardRefusal.BoardStorageFailed,
             GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,
-            // Holding the affected cards moves only cards the answer found running.
+            // Holding the affected Goal tasks moves only Goal tasks the answer found running.
             BoardEditRefused: Effect.die,
           }),
         ),
@@ -294,9 +298,9 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             SchemaError: boardRefusal.SchemaError,
           }),
         ),
-      cardFolder: ({ params: { session, card } }) =>
+      goalTaskFolder: ({ params: { session, goalTask } }) =>
         sessions.get(session).pipe(
-          Effect.andThen(actions.cardFolder(session, card)),
+          Effect.andThen(actions.goalTaskFolder(session, goalTask)),
           Effect.map(Option.getOrNull),
           Effect.catchTags({
             SessionNotFound: boardRefusal.SessionNotFound,
@@ -331,12 +335,12 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
                   .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
               Reorder: (intent) => applyIntent(session, intent),
               Requeue: (intent) => applyIntent(session, intent),
-              Hold: (intent) => applyIntent(session, intent),
-              Release: (intent) => applyIntent(session, intent),
+              Suspend: (intent) => applyIntent(session, intent),
+              Resume: (intent) => applyIntent(session, intent),
               Approve: (intent) => applyIntent(session, intent),
               ChangeRequest: (intent) => applyIntent(session, intent),
               Cancel: (intent) => applyIntent(session, intent),
-              // The card lands on another conversation's board, so that board is told too.
+              // The Goal task lands on another conversation's board, so that board is told too.
               Transfer: (intent) =>
                 applyIntent(session, intent).pipe(
                   Effect.tap(() => events.publishSession(intent.toSessionId, "run-state")),
@@ -353,7 +357,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             BoardStartRefused: boardRefusal.BoardStartRefused,
             GoalScheduleRefused: boardRefusal.GoalScheduleRefused,
             PersistedQueueItemsFailed: boardRefusal.PersistedQueueItemsFailed,
-            CardWorktreeFailed: boardRefusal.CardWorktreeFailed,
+            GoalTaskWorktreeFailed: boardRefusal.GoalTaskWorktreeFailed,
             BoardStorageFailed: boardRefusal.BoardStorageFailed,
             WorkflowStorageError: boardRefusal.WorkflowStorageError,
             GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,

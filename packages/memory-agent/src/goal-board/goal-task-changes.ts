@@ -4,15 +4,15 @@ import { overlappingBoundaries } from "./scheduler.ts";
 import { goalBranchName } from "./worktree.ts";
 
 /**
- * Project-agnostic summary of a card worktree's changes against its Goal branch, injected into
- * CardVerifier's prompt so verification starts from the actual delta instead of re-running git
+ * Project-agnostic summary of a Goal task worktree's changes against its Goal branch, injected into
+ * GoalTaskVerifier's prompt so verification starts from the actual delta instead of re-running git
  * discovery commands.
  */
 
 const maxVerifierDiffChars = 24_000;
 const diffMaxBuffer = 8 * 1024 * 1024;
 const maxPathspecEntries = 128;
-/** A card that generates files can change thousands: the rest are counted instead of named. */
+/** A Goal task that generates files can change thousands: the rest are counted instead of named. */
 const maxListedFiles = 200;
 const truncationNotice = "\n... (diff truncated; read remaining files directly)";
 const tooLargeNotice = "(Diff too large to inline; read the changed files directly.)";
@@ -102,12 +102,12 @@ const listed = (title: string, items: ReadonlyArray<string>) =>
       ];
 
 /**
- * The card worktree's changed files, boundary comparison, and bounded unified diff against the
- * Goal branch commit it holds (`refs/heads/ctx/goal/<goalInstanceId>`): what other cards put on the
- * branch since is not this card's change. Returns `""` when the Goal branch ref does not exist
+ * The Goal task worktree's changed files, boundary comparison, and bounded unified diff against the
+ * Goal branch commit it holds (`refs/heads/ctx/goal/<goalInstanceId>`): what other Goal tasks put on the
+ * branch since is not this Goal task's change. Returns `""` when the Goal branch ref does not exist
  * (sequential mode or non-git folders).
  */
-export const cardChangesTextAt = Effect.fn("CardChanges.textAt")(function* (
+export const goalTaskChangesTextAt = Effect.fn("GoalTaskChanges.textAt")(function* (
   root: string,
   goalInstanceId: string,
   boundaries: ReadonlyArray<string> | undefined,

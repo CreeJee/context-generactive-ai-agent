@@ -1,7 +1,10 @@
 import { Effect, HashSet } from "effect";
 import { expect } from "vite-plus/test";
 import { BoardTools } from "../src/goal-board/tools.ts";
-import { recordCardVerdict, yieldCard } from "../src/goal-board/subagent-card-agent.ts";
+import {
+  recordGoalTaskVerdict,
+  requestGoalTaskDecision,
+} from "../src/goal-board/goal-task-agent-runner.ts";
 import { ProgressMemos } from "../src/memory/progress-memo.ts";
 import { ProjectCommands } from "../src/projects/commands.ts";
 import { ProjectVocabulary } from "../src/projects/project-vocabulary.ts";
@@ -87,8 +90,8 @@ testAgent()("builtin tool effects", (it) => {
           programs.runCode.tool.name,
           "kagi_search",
           "kagi_extract",
-          recordCardVerdict.name,
-          yieldCard.name,
+          recordGoalTaskVerdict.name,
+          requestGoalTaskDecision.name,
           recordAgentAssumption.name,
         ]);
 

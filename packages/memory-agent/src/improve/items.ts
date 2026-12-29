@@ -10,8 +10,8 @@ import { Signal } from "./signals.ts";
 export const grouping = {
   toolFailureRepeats: 3,
   correctionRepeats: 2,
-  /** Failures and replans of one card together; a single replan is ordinary planning. */
-  cardRepeats: 2,
+  /** Failures and replans of one Goal task together; a single replan is ordinary planning. */
+  goalTaskRepeats: 2,
   /** Cosine similarity of two corrections about the same thing; vectors are L2-normalized. */
   correctionSimilarity: localModel.sameMeaning,
   evidence: 20,
@@ -60,7 +60,7 @@ function clusterByVectorBody(vectors: readonly Float32Array[], threshold: number
 
 type Correction = typeof Signal.cases.correction.Type;
 type ToolFailure = typeof Signal.cases.tool_failure.Type;
-type CardFailure = typeof Signal.cases.card_failure.Type;
+type GoalTaskFailure = typeof Signal.cases.goal_task_failure.Type;
 
 const newestFirst = <A extends { readonly createdAt: string }>(signals: readonly A[]) =>
   [...signals].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -84,18 +84,22 @@ const toolFailureItems = (repository: string, failures: readonly ToolFailure[]) 
       };
     });
 
-const cardItems = (repository: string, cards: readonly CardFailure[]) =>
-  cards
-    .filter((card) => card.failureStreak + card.replans >= grouping.cardRepeats)
-    .map((card): ImprovementItem => ({
-      id: itemId(repository, "card_failure", `${card.goalInstanceId}/${card.cardId}`),
+const goalTaskItems = (repository: string, goalTasks: readonly GoalTaskFailure[]) =>
+  goalTasks
+    .filter((goalTask) => goalTask.failureStreak + goalTask.replans >= grouping.goalTaskRepeats)
+    .map((goalTask): ImprovementItem => ({
+      id: itemId(
+        repository,
+        "goal_task_failure",
+        `${goalTask.goalInstanceId}/${goalTask.goalTaskId}`,
+      ),
       repository,
-      source: "card_failure",
-      title: card.reason ?? `card ${card.cardId}`,
-      count: card.failureStreak + card.replans,
-      evidence: [`${card.goalInstanceId}/${card.cardId}`],
-      excerpts: card.reason === null ? [] : [card.reason],
-      latestAt: card.createdAt,
+      source: "goal_task_failure",
+      title: goalTask.reason ?? `Goal task ${goalTask.goalTaskId}`,
+      count: goalTask.failureStreak + goalTask.replans,
+      evidence: [`${goalTask.goalInstanceId}/${goalTask.goalTaskId}`],
+      excerpts: goalTask.reason === null ? [] : [goalTask.reason],
+      latestAt: goalTask.createdAt,
     }));
 
 /** Corrections that say the same thing, found by the meaning of what the user wrote. */
@@ -143,6 +147,6 @@ export const improvementItems = Effect.fn("Improve.improvementItems")(function* 
   return [
     ...fromCorrections,
     ...toolFailureItems(repository, signals.filter(Signal.guards.tool_failure)),
-    ...cardItems(repository, signals.filter(Signal.guards.card_failure)),
+    ...goalTaskItems(repository, signals.filter(Signal.guards.goal_task_failure)),
   ].toSorted((a, b) => b.count - a.count);
 });

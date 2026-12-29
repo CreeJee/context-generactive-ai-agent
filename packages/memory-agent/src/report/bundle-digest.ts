@@ -88,7 +88,7 @@ const environmentText = (bundle: ReportBundle) => {
   const { environment } = bundle;
   return [
     `release ${environment.release} · ${environment.platform} · ${environment.runtime}`,
-    `model ${environment.provider ?? "?"}/${environment.model ?? "?"} · card concurrency ${environment.cardConcurrency ?? "default"}`,
+    `model ${environment.provider ?? "?"}/${environment.model ?? "?"} · Goal task concurrency ${environment.goalTaskConcurrency ?? "default"}`,
     ...bundle.integrations.items.map(
       (item) =>
         `${item.kind} ${item.name} (${item.scope}): ${item.status}${item.code === null ? "" : ` ${item.code}`}`,
@@ -96,9 +96,12 @@ const environmentText = (bundle: ReportBundle) => {
     ...bundle.loops.items.map((item) => `loop ${item.loop}: ${item.health}`),
     ...bundle.boards.items.map(
       (board) =>
-        `board ${board.ref} ${board.status} orchestration=${board.health}; ${board.cards
-          .filter((card) => card.reason !== null || card.failureStreak > 0)
-          .map((card) => `${card.card} fails=${card.failureStreak} ${card.reason ?? ""}`)
+        `board ${board.ref} ${board.status} orchestration=${board.health}; ${board.goalTasks
+          .filter((goalTask) => goalTask.reason !== null || goalTask.failureStreak > 0)
+          .map(
+            (goalTask) =>
+              `${goalTask.goalTask} fails=${goalTask.failureStreak} ${goalTask.reason ?? ""}`,
+          )
           .join("; ")}`,
     ),
     ...bundle.defects.items.map(

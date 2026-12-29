@@ -1,14 +1,14 @@
 import { Schema } from "effect";
 import { LoopHealth } from "../runtime/loop-health.ts";
-import { CardStatus } from "../workflow/card.ts";
-import { CardHoldReason, VerdictFailure } from "./failures.ts";
+import { GoalTaskStatus } from "../workflow/goal-task.ts";
+import { GoalTaskPendingReason, VerdictFailure } from "./goal-task-failure-reasons.ts";
 import { DecisionKind } from "./developer-decision-schema.ts";
 import { jsonLabeled, JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * Goal boards, decisions and project board settings as the page reads and answers them. This
  * module imports no server code, so the browser bundle can use it; `developer-decision.ts`,
- * `goal-schedules.ts`, `card-attempts.ts` and `board-actions.ts` keep them.
+ * `goal-schedules.ts`, `goal-task-attempts.ts` and `board-actions.ts` keep them.
  */
 
 /** Branches a project's Goals never merge into on their own. */
@@ -47,16 +47,16 @@ export const preReleaseChoices = (facts: {
     : ["merge", "rework"];
 
 /**
- * The card id of Goal-level requests. They are about the Goal's merge into the user's branch, not
- * a card, so they move no card. A worktree card id cannot start with `@`.
+ * The Goal task id of Goal-level requests. They are about the Goal's merge into the user's branch, not
+ * a Goal task, so they move no Goal task. A worktree Goal task id cannot start with `@`.
  */
-export const goalDecisionCardId = "@goal";
+export const goalWideDecisionId = "@goal";
 
 /** Why a wait ended without an answer. A close is never an answer, and never a refusal. */
 export const DecisionCloseReason = Schema.Literals([
   "planner_cancelled",
   "goal_replaced",
-  "card_stopped",
+  "goal_task_stopped",
 ]);
 export type DecisionCloseReason = typeof DecisionCloseReason.Type;
 
@@ -71,7 +71,7 @@ export const DeveloperDecisionRequest = Schema.Struct({
   requestId: Schema.String,
   sessionId: Schema.String,
   goalInstanceId: Schema.String,
-  cardId: Schema.String,
+  goalTaskId: Schema.String,
   /** The latest facts Goal orchestration saw at the occasion. */
   kind: DecisionKind,
   /** Which facts `kind` is, counting from 1; an answer names it. */
@@ -112,49 +112,49 @@ export const GoalMergeState = JsonTaggedUnion({
 });
 export type GoalMergeState = typeof GoalMergeState.Type;
 
-/** A Goal instance stopped by Goal orchestration until its cards are classified against a new Goal. */
-export const AssignmentHold = Schema.TaggedStruct("GoalChanged", {
+/** A change of the Goal that its Goal tasks are not classified against yet. */
+export const GoalChange = Schema.TaggedStruct("GoalChanged", {
   fromVersion: Schema.Int,
   toVersion: Schema.Int,
   /**
-   * The cards the change may concern, held until they are classified; the board's other cards go
-   * on. Holds saved before cards were named hold every card.
+   * The Goal tasks the change may concern, which wait until they are classified; the board's other
+   * Goal tasks go on. A change saved without this field concerns every Goal task.
    */
-  cards: Schema.optionalKey(Schema.Array(Schema.String)),
+  goalTasks: Schema.optionalKey(Schema.Array(Schema.String)),
 }).pipe(jsonLabeled);
-export type AssignmentHold = typeof AssignmentHold.Type;
+export type GoalChange = typeof GoalChange.Type;
 
 export const BoardMode = Schema.Literals(["worktree", "sequential"]);
 export type BoardMode = typeof BoardMode.Type;
 
-/** What Goal orchestration knows about a card beyond the Plan. */
-export const RunningBoardCardView = Schema.Struct({
-  cardId: Schema.String,
-  status: CardStatus,
-  /** Why Goal orchestration stopped or delayed the card. */
-  reason: Schema.NullOr(CardHoldReason),
+/** What Goal orchestration knows about a Goal task beyond the Plan. */
+export const RunningBoardGoalTaskView = Schema.Struct({
+  goalTaskId: Schema.String,
+  status: GoalTaskStatus,
+  /** Why Goal orchestration stopped or delayed the Goal task. */
+  reason: Schema.NullOr(GoalTaskPendingReason),
   failures: Schema.Finite,
   replans: Schema.Finite,
-  /** Goal branch conflicts the card was sent to resolve since it last joined the Goal branch. */
+  /** Goal branch conflicts the Goal task was sent to resolve since it last joined the Goal branch. */
   conflictRounds: Schema.Finite,
-  /** Clock milliseconds before which the card is not assigned again. */
+  /** Clock milliseconds before which the Goal task is not assigned again. */
   notBefore: Schema.NullOr(Schema.Finite),
-  /** The Goal branch commit the card's work landed as; null before it integrates. */
+  /** The Goal branch commit the Goal task's work landed as; null before it integrates. */
   commitSha: Schema.NullOr(Schema.String),
 });
-export type RunningBoardCardView = typeof RunningBoardCardView.Type;
+export type RunningBoardGoalTaskView = typeof RunningBoardGoalTaskView.Type;
 
 /**
- * Where a card's work is on disk, for the person asked to look at it or fix it by hand. It is read
+ * Where a Goal task's work is on disk, for the person asked to look at it or fix it by hand. It is read
  * apart from the board and the decisions, so a path never rides along in them.
  */
-export const CardFolderView = Schema.Struct({
-  /** The folder the card's tools run in. */
+export const GoalTaskFolderView = Schema.Struct({
+  /** The folder the Goal task's tools run in. */
   folder: Schema.String,
-  /** The card's branch; null when the cards run in the project itself. */
+  /** The Goal task's branch; null when the Goal tasks run in the project itself. */
   branch: Schema.NullOr(Schema.String),
 });
-export type CardFolderView = typeof CardFolderView.Type;
+export type GoalTaskFolderView = typeof GoalTaskFolderView.Type;
 
 /** Another Goal of the project, as a Goal this one can wait for. */
 export const OtherGoalView = Schema.Struct({
@@ -193,8 +193,8 @@ const UnjudgedExpectedResult = Schema.Struct({
 export const RunningBoardView = Schema.Struct({
   goalInstanceId: Schema.String,
   mode: BoardMode,
-  goalChange: Schema.NullOr(AssignmentHold),
-  cards: Schema.Array(RunningBoardCardView),
+  goalChange: Schema.NullOr(GoalChange),
+  goalTasks: Schema.Array(RunningBoardGoalTaskView),
   schedule: Schema.NullOr(GoalScheduleView),
   /** How Goal orchestration stands; a stopped one waits for `restartOrchestration`. */
   orchestration: LoopHealth,
@@ -203,17 +203,21 @@ export const RunningBoardView = Schema.Struct({
    * result was met. A user statement in the conversation wakes it again.
    */
   plannerStalled: Schema.Boolean,
-  /** The user paused the Goal: the board starts no new card; cards already running finish. */
+  /** The user paused the Goal: the board starts no new Goal task; Goal tasks already running finish. */
   goalPaused: Schema.Boolean,
-  /** Every card left waits for a person's hold (`boardAllHeld`); no card moves for it. */
-  allHeld: Schema.Boolean,
+  /** A person suspended every Goal task left (areAllGoalTasksSuspended); no Goal task moves for it. */
+  allGoalTasksSuspended: Schema.Boolean,
   /**
-   * Cards whose last verification ended without a verdict, and why; they stay in verify waiting
+   * Goal tasks whose last verification ended without a verdict, and why; they stay in verify waiting
    * for a new one. `needsUser` when only a person can unblock it (`verdictNeedsUser`), so the
    * planner does not verify it again.
    */
-  unjudgedCards: Schema.Array(
-    Schema.Struct({ cardId: Schema.String, failure: VerdictFailure, needsUser: Schema.Boolean }),
+  unjudgedGoalTasks: Schema.Array(
+    Schema.Struct({
+      goalTaskId: Schema.String,
+      failure: VerdictFailure,
+      needsUser: Schema.Boolean,
+    }),
   ),
   /**
    * Expected results whose last verification ended without a verdict, and why; they wait for a new
@@ -230,7 +234,7 @@ export const RunningBoardView = Schema.Struct({
 });
 export type RunningBoardView = typeof RunningBoardView.Type;
 
-/** A Goal that started running as a Goal board, and how its cards run. */
+/** A Goal that started running as a Goal board, and how its Goal tasks run. */
 export const BoardStarted = Schema.Struct({ goalInstanceId: Schema.String, mode: BoardMode });
 export type BoardStarted = typeof BoardStarted.Type;
 
@@ -245,8 +249,8 @@ export const BoardStartRefusalReason = Schema.Literals([
 /** Why the board's state does not fit a board action. */
 export const BoardActionRefusalReason = Schema.Literals([
   "board_not_running",
-  "card_missing",
-  "card_running",
+  "goal_task_missing",
+  "goal_task_running",
   /**
    * Only the planner's tools raise these two, so no page gets them. `request_missing` is also
    * a decision's 404.
@@ -255,16 +259,16 @@ export const BoardActionRefusalReason = Schema.Literals([
   "request_resolved",
   "reassign_needs_edit",
   "no_goal_change",
-  "card_not_blocked",
-  "card_not_running",
+  "goal_task_not_blocked",
+  "goal_task_not_running",
   "reorder_across_columns",
-  /** A card waiting for a person's decision stays until it is answered or cancelled. */
-  "card_waiting",
-  /** Other cards of the Plan depend on it; they would be left waiting for nothing. */
-  "card_has_dependents",
+  /** A Goal task waiting for a person's decision stays until it is answered or cancelled. */
+  "goal_task_waiting",
+  /** Other Goal tasks of the Plan depend on it; they would be left waiting for nothing. */
+  "goal_task_has_dependents",
   /** The transfer target is this Plan, another project's conversation, or has no Plan. */
   "transfer_target_invalid",
-  /** The board runs its cards one at a time in the project; there is no Goal branch to move. */
+  /** The board runs its Goal tasks one at a time in the project; there is no Goal branch to move. */
   "not_worktree",
   /** The Goal's merge into its target has begun; it stays on the branch it is merging into. */
   "merge_started",
@@ -272,13 +276,13 @@ export const BoardActionRefusalReason = Schema.Literals([
   "detached_head",
   /** The Goal branch has commits that neither branch holds; moving it would drop them. */
   "goal_has_work",
-  /** Card branches of the Goal exist, cancelled cards' included; they started from the old head. */
-  "cards_started",
+  /** Goal task branches of the Goal exist, cancelled Goal tasks' included; they started from the old head. */
+  "goal_tasks_started",
   /** No verification of the board ended without a verdict. */
   "nothing_to_reverify",
   /** Every verification without a verdict needs a person first: a model, account limit or login. */
   "needs_user",
-  /** The card is a part of a part of a split; splitting it again would go past depth 2. */
+  /** The Goal task is a part of a part of a split; splitting it again would go past depth 2. */
   "split_too_deep",
 ]);
 

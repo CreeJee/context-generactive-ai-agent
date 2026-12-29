@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { workflowActions } from "./actions.ts";
-import { cardCapabilities } from "./card-capabilities.ts";
+import { goalTaskCapabilities } from "./goal-task-capabilities.ts";
 import { ExpectedResultStatus } from "./expected-result-ledger.ts";
 import { builtInWorkflowRules, rulePhases } from "./rules.ts";
 import { wikiGuidance, workflowInstructions } from "./tools.ts";
@@ -35,22 +35,22 @@ describe("workflowInstructions", () => {
       wikiGuidance,
     );
   });
-  test("tells every planner what card agents and verifiers can do, and no other phase", () => {
+  test("tells every planner what Goal task agents and verifiers can do, and no other phase", () => {
     const planner = (phase: WorkflowPhase) => workflowInstructions(state(phase), resolved(phase));
     for (const prompt of [planner("planning"), planner("running")]) {
-      expect(prompt).toContain(cardCapabilities);
+      expect(prompt).toContain(goalTaskCapabilities);
     }
-    expect(planner("completed")).not.toContain(cardCapabilities);
+    expect(planner("completed")).not.toContain(goalTaskCapabilities);
   });
   test("tells the planning planner its file changes are refused, and the running one its own work", () => {
     const planning = workflowInstructions(state("planning"), resolved("planning"));
     const running = workflowInstructions(state("running"), resolved("running"));
     expect(planning).toContain("every call that can change the project's files is refused");
     expect(planning).not.toContain(
-      "the user asks you for, belongs in the Plan as a card via edit_plan",
+      "the user asks you for, belongs in the Plan as a Goal task via edit_plan",
     );
     expect(running).toContain("direct file edits (write_file, edit_file, delete_file) are refused");
-    expect(running).toContain("belongs in the Plan as a card via edit_plan");
+    expect(running).toContain("belongs in the Plan as a Goal task via edit_plan");
     expect(running).not.toContain("every call that can change the project's files is refused");
   });
   test("plans a Goal by aligning first and names who approves the Plan", () => {
@@ -164,7 +164,7 @@ describe("workflowInstructions", () => {
       version: 1,
       goalVersion: 1,
       summary: "Independent research first",
-      cards: [],
+      goalTasks: [],
       risks: [],
       openQuestions: ["Later choice?"],
       status: "ready",
@@ -183,7 +183,7 @@ describe("workflowInstructions", () => {
     });
   });
 
-  test("shows a running Plan's unfinished card and the constraints that outlive a run", () => {
+  test("shows a running Plan's unfinished Goal task and the constraints that outlive a run", () => {
     const verification = {
       status: "not_run" as const,
       summary: "",
@@ -216,7 +216,7 @@ describe("workflowInstructions", () => {
         evidence: [],
         verification,
         updatedAt: "2026-10-02",
-        cards: [
+        goalTasks: [
           {
             id: "P03B2",
             title: "Integration",
@@ -243,11 +243,11 @@ describe("workflowInstructions", () => {
       "Stop after two failed approaches",
       "Do not replace the live runtime",
       "a new run does not reset limits",
-      "You do not execute cards, verify them or record their progress yourself.",
+      "You do not execute Goal tasks, verify them or record their progress yourself.",
     ].forEach((text) => {
       expect(prompt).toContain(text);
     });
     expect(prompt).not.toContain("receipt-0");
-    expect(current.plan?.cards[0]?.status).toBe("in_progress");
+    expect(current.plan?.goalTasks[0]?.status).toBe("in_progress");
   });
 });

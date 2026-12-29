@@ -50,81 +50,136 @@ const holding = ({ fields, values }: StoredNames) =>
 
 const goalNames: StoredNames = { fields: { outcomes: "expectedResults" }, values: {} };
 const authorNames: StoredNames = { fields: {}, values: { type: { Orchestrator: "Run" } } };
-const cardStatusNames = { human_decision: "developer_decision" };
-const cardNames: StoredNames = {
+const goalTaskStatusNames = { human_decision: "developer_decision" };
+/** The fields that name Goal tasks, which releases called cards, and steps inside a Plan. */
+const goalTaskIdNames: StoredNames = {
+  fields: {
+    cardId: "goalTaskId",
+    cardIds: "goalTaskIds",
+    cards: "goalTasks",
+    reconciledCardIds: "reconciledGoalTaskIds",
+  },
+  values: {},
+};
+const goalTaskNames: StoredNames = {
   fields: {
     ...goalNames.fields,
+    ...goalTaskIdNames.fields,
     humanDecision: "developerDecision",
-    steps: "cards",
-    step: "card",
-    stepId: "cardId",
+    hold: "suspended",
+    card: "goalTask",
+    steps: "goalTasks",
+    step: "goalTask",
+    stepId: "goalTaskId",
   },
-  values: { status: cardStatusNames },
+  values: { status: goalTaskStatusNames },
 };
 const planNames: StoredNames = {
-  fields: cardNames.fields,
-  values: { ...cardNames.values, ...authorNames.values },
+  fields: goalTaskNames.fields,
+  values: { ...goalTaskNames.values, ...authorNames.values },
 };
 const decisionNames: StoredNames = {
-  fields: { check: "verification", glossaryChanges: "vocabularyChanges" },
+  fields: {
+    check: "verification",
+    glossaryChanges: "vocabularyChanges",
+    otherCardId: "otherGoalTaskId",
+  },
   values: { type: { SpecCheckRejected: "SpecVerificationRejected" } },
 };
-/** A verifier's rejection, and what holds one: a card attempt also says where it left the card. */
-const verdictNames: StoredNames = {
-  fields: { specCheck: "specVerification", check: "verification" },
-  values: { cardStatus: cardStatusNames },
+/** What a Goal task attempt or the board says of a Goal task: a verdict, or why it stopped. */
+const attemptNames: StoredNames = {
+  fields: {
+    specCheck: "specVerification",
+    check: "verification",
+    cardStatus: "goalTaskStatus",
+  },
+  values: { cardStatus: goalTaskStatusNames, type: { Yielded: "DecisionRequested" } },
 };
 
-/** How a card attempt's execution ended: a verdict, or the storage failure that stopped it. */
+/** How a Goal task attempt's execution ended: a result, or the storage failure that stopped it. */
 const attemptEndNames: StoredNames = {
-  fields: verdictNames.fields,
-  values: { ...verdictNames.values, _tag: { KanbanStorageFailed: "BoardStorageFailed" } },
+  fields: attemptNames.fields,
+  values: {
+    ...attemptNames.values,
+    _tag: { KanbanStorageFailed: "BoardStorageFailed" },
+    operation: { card: "goal_task" },
+  },
 };
 
 /** A stored Plan with the names of now, for the older step that reads Plans with today's schema. */
 export const planWithCurrentNames = renameInText(planNames);
+/** The same for what a developer decision asked about, and the older step that reads it. */
+export const decisionWithCurrentNames = renameInText(decisionNames);
 
 interface NamedColumn extends StoredColumn {
   readonly names: StoredNames;
 }
 
 const decisions = { column: "workflow_name", value: "DeveloperDecisionExecution" };
-const cardAttempts = { column: "workflow_name", value: "CardAttemptExecution" };
+const goalTaskAttempts = { column: "workflow_name", value: "GoalTaskAttemptExecution" };
 const namedColumns: ReadonlyArray<NamedColumn> = [
   { table: "workflow_state_revisions", column: "goal_json", names: goalNames },
   { table: "workflow_state_revisions", column: "plan_json", names: planNames },
   { table: "workflow_state_revisions", column: "author_json", names: authorNames },
   { table: "workflow_new_goal_requests", column: "payload_json", names: goalNames },
   { table: "board_change_requests", column: "change_json", names: planNames },
+  { table: "goal_boards", column: "goal_change_json", names: goalTaskIdNames },
   { table: "developer_decision_facts", column: "kind_json", names: decisionNames },
   {
     table: "owner_workflow_executions",
-    column: "result_json",
+    column: "payload_json",
     where: decisions,
-    names: decisionNames,
+    names: goalTaskIdNames,
   },
-  {
-    table: "owner_workflow_deferreds",
-    column: "exit_json",
-    where: decisions,
-    names: decisionNames,
-  },
-  { table: "card_attempts", column: "result_json", names: verdictNames },
-  { table: "board_cards", column: "reason", names: verdictNames },
-  { table: "goal_schedules", column: "merge_json", names: verdictNames },
   {
     table: "owner_workflow_executions",
     column: "result_json",
-    where: cardAttempts,
+    where: decisions,
+    names: decisionNames,
+  },
+  {
+    table: "owner_workflow_deferreds",
+    column: "exit_json",
+    where: decisions,
+    names: decisionNames,
+  },
+  { table: "goal_task_attempts", column: "result_json", names: attemptNames },
+  { table: "goal_tasks", column: "reason", names: attemptNames },
+  { table: "goal_schedules", column: "merge_json", names: attemptNames },
+  {
+    table: "owner_workflow_executions",
+    column: "payload_json",
+    where: goalTaskAttempts,
+    names: goalTaskIdNames,
+  },
+  {
+    table: "owner_workflow_executions",
+    column: "result_json",
+    where: goalTaskAttempts,
     names: attemptEndNames,
   },
   {
     table: "owner_workflow_deferreds",
     column: "exit_json",
-    where: cardAttempts,
+    where: goalTaskAttempts,
     names: attemptEndNames,
   },
+  {
+    table: "persisted_queue_items",
+    column: "element_json",
+    where: { column: "queue_name", value: "DurableQueue/KanbanCard" },
+    names: goalTaskIdNames,
+  },
 ];
+
+/**
+ * The file of the last improvement scan with the names of now; it is no table, so each read moves
+ * one a release wrote.
+ */
+export const improvementScanWithCurrentNames = renameInText({
+  fields: {},
+  values: { source: { card_failure: "goal_task_failure" } },
+});
 
 interface RenamedTool {
   readonly before: string;
@@ -156,34 +211,37 @@ const renamedTools: ReadonlyArray<RenamedTool> = [
       },
     },
   },
-  { before: "update_plan", after: "write_plan", names: cardNames },
+  { before: "update_plan", after: "write_plan", names: goalTaskNames },
   {
     before: "edit_plan",
     after: "edit_plan",
     names: {
-      fields: cardNames.fields,
-      values: { ...cardNames.values, list: goalNames.fields },
+      fields: goalTaskNames.fields,
+      values: { ...goalTaskNames.values, list: goalNames.fields },
     },
   },
+  { before: "resolve_plan_graph", after: "resolve_plan_graph", names: goalTaskIdNames },
   { before: "read_kanban_board", after: "read_goal_board" },
   {
     before: "edit_kanban_board",
     after: "edit_goal_board",
     names: {
-      fields: cardNames.fields,
+      fields: goalTaskNames.fields,
       values: {
         action: { settle_change_request: "resolve_change_request", recheck: "reverify" },
-        from: cardStatusNames,
-        to: cardStatusNames,
+        from: goalTaskStatusNames,
+        to: goalTaskStatusNames,
       },
     },
   },
+  { before: "yield_card", after: "request_goal_task_decision" },
+  { before: "record_card_verdict", after: "record_goal_task_verdict" },
   { before: "read_goal_questions", after: "read_domain_questions" },
   {
     before: "edit_goal_questions",
     after: "edit_domain_questions",
     names: {
-      fields: {},
+      fields: goalTaskIdNames.fields,
       values: {
         action: {
           record_assumption: "record_agent_assumption",

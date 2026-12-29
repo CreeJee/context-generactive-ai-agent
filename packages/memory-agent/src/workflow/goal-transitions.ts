@@ -22,9 +22,9 @@ export interface PlanStanding {
   readonly status: PlanArtifact["status"];
   /** It was made for the Goal's current version. */
   readonly current: boolean;
-  /** Every card is done. */
+  /** Every Goal task is done. */
   readonly done: boolean;
-  /** Every card is done with evidence. */
+  /** Every Goal task is done with evidence. */
   readonly proven: boolean;
   readonly verification: VerificationStatus;
   /** Its verification has evidence. */
@@ -39,10 +39,10 @@ export interface Standing {
   readonly plan: PlanStanding | null;
 }
 
-/** Whether every card is done, and done with evidence. */
-export const progressOfCards = (cards: PlanArtifact["cards"]) => ({
-  done: cards.every((card) => card.status === "done"),
-  proven: cards.every((card) => card.status === "done" && card.evidence.length > 0),
+/** Whether every Goal task is done, and done with evidence. */
+export const progressOfGoalTasks = (goalTasks: PlanArtifact["goalTasks"]) => ({
+  done: goalTasks.every((goalTask) => goalTask.status === "done"),
+  proven: goalTasks.every((goalTask) => goalTask.status === "done" && goalTask.evidence.length > 0),
 });
 
 export const standingOf = (state: WorkflowState): Standing => ({
@@ -63,7 +63,7 @@ export const standingOf = (state: WorkflowState): Standing => ({
       : {
           status: state.plan.status,
           current: state.goal?.version === state.plan.goalVersion,
-          ...progressOfCards(state.plan.cards),
+          ...progressOfGoalTasks(state.plan.goalTasks),
           verification: state.plan.verification.status,
           evidence: state.plan.verification.evidence.length > 0,
           recoveryPhase: state.plan.verification.recoveryPhase,
@@ -81,7 +81,7 @@ export type GoalState = Data.TaggedEnum<{
   Planning: { readonly standing: Standing };
   /** An active Goal whose executing Plan was made for it. */
   Running: { readonly standing: Standing };
-  /** An executing Plan made for an earlier version of the Goal. A Goal board reclassifies its cards. */
+  /** An executing Plan made for an earlier version of the Goal. A Goal board reclassifies its Goal tasks. */
   GoalChanged: { readonly standing: Standing };
   Paused: { readonly standing: Standing };
   /** Verification found an external block, or the user stopped the Plan before reopening the Goal. */
@@ -193,7 +193,7 @@ export const goalStateOf = (standing: Standing): GoalState =>
 
 /**
  * Running stays only while an executing, stopped or finished Plan for the current Goal is there.
- * On an active Goal board (`boardRunning`) it also stays while the board sorts its cards again for a
+ * On an active Goal board (`boardRunning`) it also stays while the board sorts its Goal tasks again for a
  * changed Goal, its Plan still made for the earlier version.
  */
 export const reconciledPhase = ({
@@ -225,7 +225,7 @@ export type GoalEvent = Data.TaggedEnum<{
   GoalStopped: {};
   /** A new version of the Goal; `boardRunning` when an active board runs it. */
   GoalEdited: { readonly status: "draft" | "active"; readonly boardRunning: boolean };
-  /** A new version of the Plan, its cards not started. */
+  /** A new version of the Plan, its Goal tasks not started. */
   PlanEdited: {
     readonly status: "draft" | "ready";
     readonly done: boolean;
@@ -234,12 +234,12 @@ export type GoalEvent = Data.TaggedEnum<{
   PlanClosed: {};
   NewGoalRequested: {};
   NewGoalStarted: { readonly status: "draft" | "active" };
-  /** A board change; `closes` when it ends the Plan. The card fields describe the changed cards. */
+  /** A board change; `closes` when it ends the Plan. The Goal task fields describe the changed Goal tasks. */
   BoardEdited: { readonly closes: boolean; readonly done: boolean; readonly proven: boolean };
   /** The verifier judged every expected result of the Goal met and the owner delivered its work. */
   ExpectedResultsMet: {};
-  /** A Goal board sorted its cards for the Goal's current version; its Plan now follows it. */
-  CardsReclassified: {};
+  /** A Goal board sorted its Goal tasks for the Goal's current version; its Plan now follows it. */
+  GoalTasksReclassified: {};
 }>;
 export const GoalEvent = Data.taggedEnum<GoalEvent>();
 
@@ -261,8 +261,8 @@ export interface GoalRefusals {
     | "goal_terminal"
     | "goal_not_active"
     | "plan_not_executing"
-    | "cards_incomplete";
-  readonly CardsReclassified:
+    | "goal_tasks_incomplete";
+  readonly GoalTasksReclassified:
     | "goal_missing"
     | "goal_terminal"
     | "goal_not_active"
@@ -352,7 +352,7 @@ const stop = withGoal((standing, goal) =>
   }),
 );
 
-/** A new Goal version; a Goal board keeps executing and reclassifies its cards. */
+/** A new Goal version; a Goal board keeps executing and reclassifies its Goal tasks. */
 const editGoal =
   ({ status, boardRunning }: Event<"GoalEdited">) =>
   ({ standing }: { readonly standing: Standing }) =>
@@ -441,7 +441,7 @@ const editBoard =
 
 /**
  * The executing Plan made for an earlier version of an active Goal follows the current one, its
- * cards sorted again. A draft Goal's board waits for the Goal to become active.
+ * Goal tasks sorted again. A draft Goal's board waits for the Goal to become active.
  */
 const reclassify = ({ standing }: { readonly standing: Standing }) =>
   standing.goal?.status !== "active" || standing.plan === null
@@ -453,7 +453,7 @@ const meet = ({ standing }: { readonly standing: Standing }) =>
   standing.plan === null
     ? refused("plan_not_executing")
     : !standing.plan.done
-      ? refused("cards_incomplete")
+      ? refused("goal_tasks_incomplete")
       : moved({
           phase: "completed",
           goal: { status: "completed", passed: true, proven: true },
@@ -617,7 +617,7 @@ export const goalTransitions: GoalTransitions = {
       Stopped: terminal,
       Completed: terminal,
     }),
-  CardsReclassified: (state) =>
+  GoalTasksReclassified: (state) =>
     Match.valueTags(state, {
       NoGoal: () => refused("goal_missing"),
       GoalChanged: reclassify,
@@ -649,6 +649,6 @@ export const transition: {
     NewGoalStarted: (value) => goalTransitions.NewGoalStarted(state, value),
     BoardEdited: (value) => goalTransitions.BoardEdited(state, value),
     ExpectedResultsMet: (value) => goalTransitions.ExpectedResultsMet(state, value),
-    CardsReclassified: (value) => goalTransitions.CardsReclassified(state, value),
+    GoalTasksReclassified: (value) => goalTransitions.GoalTasksReclassified(state, value),
   }),
 );

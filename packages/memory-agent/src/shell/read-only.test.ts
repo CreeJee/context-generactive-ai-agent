@@ -137,8 +137,8 @@ describe("isReadOnlyScriptOn", () => {
 
 describe("pathsLeaving", () => {
   const options = {
-    cwd: "/w/card",
-    roots: ["/w/card", "/tmp"],
+    cwd: "/w/goal-task",
+    roots: ["/w/goal-task", "/tmp"],
     home: "/Users/u",
     rootEntries: Option.some(["Users", "tmp", "usr", "w"]),
   };

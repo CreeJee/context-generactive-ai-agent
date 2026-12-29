@@ -37,12 +37,12 @@ describe("the title of a tool that keeps its name", () => {
     ],
     [
       "edit_plan",
-      { planVersion: 3, edits: [{ action: "remove", cardId: "S7" }] },
+      { planVersion: 3, edits: [{ action: "remove", goalTaskId: "S7" }] },
       "Plan 편집 · remove S7",
     ],
     [
       "edit_goal_board",
-      { edit: { action: "move", cardId: "s6", from: "blocked", to: "ready" } },
+      { edit: { action: "move", goalTaskId: "s6", from: "blocked", to: "ready" } },
       "Goal 보드 편집 · move s6",
     ],
     [

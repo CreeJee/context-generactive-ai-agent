@@ -176,7 +176,7 @@ const nameTaken = (detail: string) =>
 /** Whose vocabulary: a project's, with what the conversation's Goal changes in the wiki. */
 export interface VocabularyConversation {
   readonly projectId: string;
-  /** The conversation; for a subagent or a card agent the one that started it. */
+  /** The conversation; for a subagent or a Goal task agent the one that started it. */
   readonly sessionId: string;
 }
 

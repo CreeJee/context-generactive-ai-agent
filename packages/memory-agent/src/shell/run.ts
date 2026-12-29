@@ -84,7 +84,7 @@ const secretVariable =
 
 /**
  * The agent's own trace export settings. A command given them sends its spans to the agent's
- * collector, so a test run from a card fills the dev span file with spans of test workers.
+ * collector, so a test run from a Goal task fills the dev span file with spans of test workers.
  * `OTEL_EXPORTER_OTLP_HEADERS` can also carry an authorization header that `secretVariable` misses.
  */
 const agentTelemetryVariable = /^OTEL_/i;

@@ -24,7 +24,7 @@ import { Sessions } from "./sessions.ts";
 /**
  * A conversation copied from another up to a chosen message.
  * Only the messages go over, with what compaction keeps of them; the
- * source's Goal, cards, queue and approvals stay with it. The copied messages are not recorded in
+ * source's Goal, Goal tasks, queue and approvals stay with it. The copied messages are not recorded in
  * memory again: the fork reads them where the source recorded them (`session_forks`).
  */
 

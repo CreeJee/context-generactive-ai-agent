@@ -2,7 +2,7 @@ import { Effect, FileSystem, Path, Schedule, Schema } from "effect";
 import { expect, vi } from "vite-plus/test";
 import { Attachments } from "../../src/attachments/attachments.ts";
 import { attachmentIdOf } from "../../src/attachments/urls.ts";
-import { CardVerifier } from "../../src/goal-board/card-agent.ts";
+import { GoalTaskVerifier } from "../../src/goal-board/goal-task-agent.ts";
 import { defaultMcpClientName, type EditorMcpServer, noMcpHints } from "../../src/mcp/contracts.ts";
 import {
   type McpRunTools,
@@ -375,7 +375,7 @@ testAgent()("MCP servers of a project", (it) => {
   );
 
   it.effect(
-    "a Goal's cards get every tool of an editor's server, and only the read-only tools of a configured one",
+    "a Goal's Goal tasks get every tool of an editor's server, and only the read-only tools of a configured one",
     () =>
       Effect.gen(function* () {
         const servers = yield* McpServers;
@@ -384,7 +384,7 @@ testAgent()("MCP servers of a project", (it) => {
         yield* servers.setTrusted(project, "project", "fake", true);
         const session = (yield* (yield* Sessions).create(project.id)).id;
         yield* servers.setEditorServers(session, [editorEntry("editor", fake)]);
-        const { tools, guides } = yield* servers.cardRunTools(project, session);
+        const { tools, guides } = yield* servers.goalTaskRunTools(project, session);
         expect(tools.map((tool) => tool.tool.name)).toEqual([
           mcpToolName("fake", "where"),
           mcpToolName("editor", "echo"),
@@ -404,7 +404,7 @@ testAgent()("MCP servers of a project", (it) => {
         yield* writeJson(fake.config, { mcpServers: { fake: fake.entry() } });
         yield* servers.setTrusted(project, "project", "fake", true);
         const session = (yield* (yield* Sessions).create(project.id)).id;
-        const readOnlyNames = Effect.map(servers.cardRunTools(project, session), ({ tools }) =>
+        const readOnlyNames = Effect.map(servers.goalTaskRunTools(project, session), ({ tools }) =>
           tools.map((tool) => tool.tool.name),
         );
         const set = (tool: string, value: boolean | null) =>
@@ -742,7 +742,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
   "MCP tool calls in a chat",
   (it) => {
     it.effect(
-      "a card verifier gets the read-only MCP tools, told they show the main folder",
+      "a Goal task verifier gets the read-only MCP tools, told they show the main folder",
       () =>
         Effect.gen(function* () {
           const env = yield* TestEnv;
@@ -751,11 +751,11 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           yield* selectTestModel();
           yield* (yield* McpServers).setTrusted(project, "project", "fake", true);
           const session = (yield* (yield* Sessions).create(project.id)).id;
-          yield* (yield* CardVerifier).verify({
+          yield* (yield* GoalTaskVerifier).verify({
             sessionId: session,
             projectId: project.id,
             goalInstanceId: "goal",
-            card: {
+            goalTask: {
               id: "c1",
               title: "Find the callers",
               description: "Look the callers up",
@@ -773,7 +773,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
             (invocation) => invocation.run.threadId !== session,
           );
           expect(verifier?.toolNames).toEqual(
-            expect.arrayContaining([discoveryToolName, "record_card_verdict"]),
+            expect.arrayContaining([discoveryToolName, "record_goal_task_verdict"]),
           );
           expect(verifier?.system.join("\n")).toContain(
             "MCP servers run for the project's main folder",
@@ -783,7 +783,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
     );
 
     it.effect(
-      "a card verifier gets the tools of the server an editor attached to its Goal's conversation",
+      "a Goal task verifier gets the tools of the server an editor attached to its Goal's conversation",
       () =>
         Effect.gen(function* () {
           const env = yield* TestEnv;
@@ -791,11 +791,11 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           yield* selectTestModel();
           const session = (yield* (yield* Sessions).create(project.id)).id;
           yield* (yield* McpServers).setEditorServers(session, [editorEntry("editor", fake)]);
-          yield* (yield* CardVerifier).verify({
+          yield* (yield* GoalTaskVerifier).verify({
             sessionId: session,
             projectId: project.id,
             goalInstanceId: "goal",
-            card: {
+            goalTask: {
               id: "c1",
               title: "Show the preview",
               description: "Open the preview",

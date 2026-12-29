@@ -9,7 +9,7 @@ import { AdrStatus, type WikiVocabularyEntry, type WikiView } from "../wiki/cont
 import { goalBranchName } from "./worktree.ts";
 
 /**
- * The wiki in a card's run: the Goal's effective view as read-only context for the card's agent
+ * The wiki in a Goal task's run: the Goal's effective view as read-only context for the Goal task's agent
  * and verifier, and the 어휘 export 검사 the verifier runs before its subagent.
  */
 
@@ -30,7 +30,7 @@ export const wikiContextText = (view: WikiView): string => {
   const knowledge = view.knowledgeArticles.map(
     ({ value: article }) => `${article.slug} ${article.title}: ${article.summary}`,
   );
-  // Superseded decisions are history, not rules a card follows.
+  // Superseded decisions are history, not rules a Goal task follows.
   const adrs = view.adrs
     .filter(({ value }) => AdrStatus.guards.accepted(value.status))
     .flatMap(({ value: adr }) => [
@@ -65,9 +65,9 @@ export const questionContextText = (questions: ReadonlyArray<DomainQuestion>): s
 /**
  * The names the change at `root` newly exports, against the Goal commit it holds (tracked changes
  * and new untracked files), that use a vocabulary entry's forbidden synonym. A name the changed files
- * already exported, or one passed on from another module, is not the card's to answer for. Reads only.
+ * already exported, or one passed on from another module, is not the Goal task's to answer for. Reads only.
  */
-export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(function* (
+export const forbiddenExportsAt = Effect.fn("GoalTaskWiki.forbiddenExports")(function* (
   root: string,
   goalInstanceId: string,
   vocabularyEntries: ReadonlyArray<WikiVocabularyEntry>,

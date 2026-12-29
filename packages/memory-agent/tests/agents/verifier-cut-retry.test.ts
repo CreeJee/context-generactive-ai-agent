@@ -4,16 +4,16 @@ import type { ScriptedInvocation, ScriptedResponse } from "memory-agent/testing"
 import { expect } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
 import {
-  CardAgentResult,
-  CardVerdict,
-  CardVerifier,
+  GoalTaskAgentResult,
+  GoalTaskVerdict,
+  GoalTaskVerifier,
   GoalConflictResolver,
-} from "../../src/goal-board/card-agent.ts";
+} from "../../src/goal-board/goal-task-agent.ts";
 import { boardRunId } from "../../src/goal-board/board-run.ts";
 import type { RunFailureCode } from "../../src/runtime/shown-failure.ts";
-import { CardFailure, VerdictFailure } from "../../src/goal-board/failures.ts";
-import { card, goalInput } from "../../src/testing/goal-board.ts";
-import type { Card } from "../../src/workflow/contracts.ts";
+import { GoalTaskFailure, VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
+import { goalTask, goalInput } from "../../src/testing/goal-board.ts";
+import type { GoalTask } from "../../src/workflow/contracts.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlAll } from "../support/sql.ts";
@@ -33,7 +33,7 @@ const verdictCall: ScriptedResponse = {
   toolCalls: [
     {
       id: "call-verdict",
-      name: "record_card_verdict",
+      name: "record_goal_task_verdict",
       arguments: '{"passed":true,"evidence":["checked"]}',
     },
   ],
@@ -78,7 +78,11 @@ const responder = (invocation: ScriptedInvocation) => {
   });
 };
 
-const planCard = (id: string): Card => ({ ...card(id), status: "in_progress", evidence: [] });
+const planGoalTask = (id: string): GoalTask => ({
+  ...goalTask(id),
+  status: "in_progress",
+  evidence: [],
+});
 
 const RunRow = Schema.Struct({
   continues_cut: Schema.NullOr(Schema.Finite),
@@ -119,17 +123,17 @@ const goalSession = Effect.gen(function* () {
   );
 });
 
-/** One card verification of the card `id`, and the runs it started. */
+/** One Goal task verification of the Goal task `id`, and the runs it started. */
 const verification = Effect.fnUntraced(function* (id: string, goalInstanceId?: string) {
   const session = yield* goalSession;
   const verifiedFor = goalInstanceId ?? session.goalInstanceId;
   const verdict = yield* current(
-    Effect.flatMap(CardVerifier, (verifier) =>
+    Effect.flatMap(GoalTaskVerifier, (verifier) =>
       verifier.verify({
         sessionId: session.sessionId,
         projectId: session.project.id,
         goalInstanceId: verifiedFor,
-        card: planCard(id),
+        goalTask: planGoalTask(id),
         worktree: { toolRoot: session.project.root, deniedRoots: [] },
         report: "done",
       }),
@@ -161,10 +165,10 @@ const resolution = Effect.fnUntraced(function* (key: string) {
   };
 });
 
-const passed = CardVerdict.Passed({ evidence: ["checked"] });
+const passed = GoalTaskVerdict.Passed({ evidence: ["checked"] });
 /** A verdict the verifier did not finish, with the code its last try's run ended with. */
 const notFinished = (code: RunFailureCode) =>
-  CardVerdict.Failed({ failure: VerdictFailure.cases.NotFinished.make({ code }) });
+  GoalTaskVerdict.Failed({ failure: VerdictFailure.cases.NotFinished.make({ code }) });
 
 testAgent({ testProvider: { responder } })("verifier and resolver cut from outside", (it) => {
   it.effect(
@@ -239,7 +243,7 @@ testAgent({ testProvider: { responder } })("verifier and resolver cut from outsi
     () =>
       Effect.gen(function* () {
         const { result, runs } = yield* resolution("r-outage-answer");
-        expect(result).toEqual(CardAgentResult.Finished({ report: "checked" }));
+        expect(result).toEqual(GoalTaskAgentResult.Finished({ report: "checked" }));
         expect(runs.map((run) => run.continues_cut)).toEqual([0, 1]);
       }),
     20_000,
@@ -251,7 +255,9 @@ testAgent({ testProvider: { responder } })("verifier and resolver cut from outsi
       Effect.gen(function* () {
         const { result, runs } = yield* resolution("r-all-down");
         expect(result).toEqual(
-          CardAgentResult.Failed({ failure: CardFailure.cases.Agent.make({ code: "failed" }) }),
+          GoalTaskAgentResult.Failed({
+            failure: GoalTaskFailure.cases.Agent.make({ code: "failed" }),
+          }),
         );
         expect(runs).toEqual([
           { continues_cut: 0, saved_steps: 0 },

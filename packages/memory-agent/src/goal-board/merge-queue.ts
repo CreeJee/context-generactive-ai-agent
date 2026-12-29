@@ -19,25 +19,25 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { AppEvents } from "../events/app-events.ts";
 import { findExecutable } from "../runtime/host.ts";
-import { BoardAuthor } from "../workflow/card.ts";
-import type { GoalArtifact, Card } from "../workflow/contracts.ts";
+import { BoardAuthor } from "../workflow/goal-task.ts";
+import type { GoalArtifact, GoalTask } from "../workflow/contracts.ts";
 import {
   ExpectedResultLedger,
   expectedResultStandings,
   ExpectedResultStatus,
-  servingCardWork,
-  servingCards,
+  servingGoalTaskWork,
+  servingGoalTasks,
 } from "../workflow/expected-result-ledger.ts";
 import { Workflows } from "../workflow/workflow.ts";
 import {
-  type CardVerdict,
-  CardVerifier,
+  type GoalTaskVerdict,
+  GoalTaskVerifier,
   GoalConflictResolver,
   GoalVerifier,
   ExpectedResultVerifier,
-} from "./card-agent.ts";
-import { CardAttempts, type BoardGoal } from "./card-attempts.ts";
-import { CardHoldReason, VerdictFailure } from "./failures.ts";
+} from "./goal-task-agent.ts";
+import { GoalTaskAttempts, type BoardGoal } from "./goal-task-attempts.ts";
+import { GoalTaskPendingReason, VerdictFailure } from "./goal-task-failure-reasons.ts";
 import { forgetUnjudgedVerifications } from "./unjudged-verifications.ts";
 import { GoalMergeState, GoalSchedules, mergeCompleted } from "./goal-schedules.ts";
 import {
@@ -45,14 +45,14 @@ import {
   type DecisionAsked,
   DecisionKind,
   DecisionOccasion,
-  goalDecisionCardId,
+  goalWideDecisionId,
   DecisionScope,
   DeveloperDecisions,
 } from "./developer-decision.ts";
 import { overlappingBoundaries, ProjectScheduler } from "./scheduler.ts";
 import {
-  type CardWorktree,
-  CardWorktrees,
+  type GoalTaskWorktree,
+  GoalTaskWorktrees,
   type GoalMergeConflict,
   GoalMergeResolution,
   type GoalRef,
@@ -66,7 +66,7 @@ import { DomainQuestions } from "../questions/questions.ts";
 import { preReleaseBriefing, type PreReleaseBriefingView } from "../questions/briefing.ts";
 
 /**
- * The merge queue of the project scheduler. A Goal whose cards are all done and whose expected
+ * The merge queue of the project scheduler. A Goal whose Goal tasks are all done and whose expected
  * results the verifier judged all met takes the user's branch in, passes the Goal-level
  * verification, and then moves the user's branch to the Goal branch. Merges into one branch run one
  * at a time, by the owner. A conflict with the user's branch is resolved by an agent on the Goal
@@ -74,7 +74,7 @@ import { preReleaseBriefing, type PreReleaseBriefingView } from "../questions/br
  * checkout with uncommitted changes is waited for, never overwritten.
  *
  * A merged Goal tells the project's other Goals with the same target, which take the change in and
- * verify again only the finished cards it touches. Every step reads the refs again, so running a
+ * verify again only the finished Goal tasks it touches. Every step reads the refs again, so running a
  * step twice is safe; the one effect that cannot be checked afterwards, a pull request, is never
  * run again on its own.
  */
@@ -90,20 +90,20 @@ const mergeRounds = 3;
 const expectedResultVerificationConcurrency = 4;
 
 /** Whether the verifier judged the expected result: met, or not met and why. */
-const expectedResultJudged = Match.typeTags<CardVerdict>()({
+const expectedResultJudged = Match.typeTags<GoalTaskVerdict>()({
   Passed: () => true,
   Failed: ({ failure }) => VerdictFailure.guards.Rejected(failure),
 });
 
 /** Whether the verdict did not count because the checkout changed while the verifier ran. */
-const checkoutEdited = Match.typeTags<CardVerdict>()({
+const checkoutEdited = Match.typeTags<GoalTaskVerdict>()({
   Passed: () => false,
   Failed: ({ failure }) => VerdictFailure.guards.ChangedWork(failure),
 });
 
 /**
  * How many runs the conflict resolver gets in one checkout before a person is asked; the same as a
- * card's conflict rounds (`conflictRoundsBeforePerson` in Goal orchestration).
+ * Goal task's conflict rounds (`conflictRoundsBeforePerson` in Goal orchestration).
  */
 const conflictTries = 3;
 
@@ -182,15 +182,15 @@ const sameSchedule = Schema.toEquivalence(
 
 const make = Effect.gen(function* () {
   const schedules = yield* GoalSchedules;
-  const worktrees = yield* CardWorktrees;
+  const worktrees = yield* GoalTaskWorktrees;
   const decisions = yield* DeveloperDecisions;
   const goalVerifier = yield* GoalVerifier;
   const conflictResolver = yield* GoalConflictResolver;
-  const cardVerifier = yield* CardVerifier;
+  const goalTaskVerifier = yield* GoalTaskVerifier;
   const expectedResultVerifier = yield* ExpectedResultVerifier;
   const ledger = yield* ExpectedResultLedger;
   const workflows = yield* Workflows;
-  const attempts = yield* CardAttempts;
+  const attempts = yield* GoalTaskAttempts;
   const scheduler = yield* ProjectScheduler;
   const health = yield* BoardHealth;
   const events = yield* AppEvents;
@@ -236,7 +236,7 @@ const make = Effect.gen(function* () {
 
   /**
    * Why the Goal-level verification failed at the Goal branch's head now. None when it did not
-   * fail, or failed at an earlier head: cards added since moved the branch, and the merge verifies
+   * fail, or failed at an earlier head: Goal tasks added since moved the branch, and the merge verifies
    * it again before it merges. A head that cannot be read keeps the failure.
    */
   const goalVerificationFailure = (goal: BoardGoal, state: GoalMergeState | null) =>
@@ -255,7 +255,7 @@ const make = Effect.gen(function* () {
       ...asked,
       sessionId: goal.sessionId,
       goalInstanceId: goal.goalInstanceId,
-      cardId: goalDecisionCardId,
+      goalTaskId: goalWideDecisionId,
       author: queueAuthor(goal.goalInstanceId),
     });
   const askGoal = Effect.fnUntraced(function* (goal: BoardGoal, asked: DecisionAsked) {
@@ -320,7 +320,7 @@ const make = Effect.gen(function* () {
                     GoalMergeResolution.Unresolved({ files: conflict.files }),
                     Option.none<readonly string[]>(),
                   ] as const),
-                Yielded: () =>
+                DecisionRequested: () =>
                   Effect.succeed([
                     GoalMergeResolution.Unresolved({ files: conflict.files }),
                     Option.none<readonly string[]>(),
@@ -385,7 +385,7 @@ const make = Effect.gen(function* () {
     yield* setMerge(goal, merge.PullRequestPending.make({}));
     const pushed = yield* worktrees
       .pushGoalBranch(goalRef(goal))
-      .pipe(Effect.catchTag("CardWorktreeFailed", () => Effect.succeedNone));
+      .pipe(Effect.catchTag("GoalTaskWorktreeFailed", () => Effect.succeedNone));
     if (Option.isNone(pushed))
       return yield* setMerge(goal, merge.PullRequestFailed.make({ stage: "push" }));
     const gh = yield* findExecutable("gh").pipe(Effect.provideService(FileSystem.FileSystem, fs));
@@ -403,7 +403,7 @@ const make = Effect.gen(function* () {
             "--title",
             statement.slice(0, 200),
             "--body",
-            `Goal ${goal.goalInstanceId}; every card and the Goal as a whole passed verification.`,
+            `Goal ${goal.goalInstanceId}; every Goal task and the Goal as a whole passed verification.`,
           ]).pipe(
             Effect.map((output) =>
               output.exitCode === 0
@@ -633,7 +633,7 @@ const make = Effect.gen(function* () {
         ? true
         : yield* Match.value(state).pipe(
             Match.tags({
-              // Only a new Goal branch commit, from cards added after the failure, is verified
+              // Only a new Goal branch commit, from Goal tasks added after the failure, is verified
               // again.
               VerifyFailed: ({ head }) =>
                 Effect.map(worktrees.goalHead(ref), (current) => current !== head),
@@ -676,7 +676,7 @@ const make = Effect.gen(function* () {
               projectId: goal.projectId,
               goalInstanceId: goal.goalInstanceId,
               goal: artifact,
-              cards: workflow.plan?.cards ?? [],
+              goalTasks: workflow.plan?.goalTasks ?? [],
               checkout,
               targetBranch: target,
             }),
@@ -779,9 +779,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Takes in the target another Goal merged into, then verifies again the finished cards whose
-   * expected files the change touched (a card without expected files counts as touched). Running
-   * cards meet the change when they join the Goal branch. A conflict waits for this Goal's own
+   * Takes in the target another Goal merged into, then verifies again the finished Goal tasks whose
+   * expected files the change touched (a Goal task without expected files counts as touched). Running
+   * Goal tasks meet the change when they join the Goal branch. A conflict waits for this Goal's own
    * merge, which asks a person.
    */
   const takeUpstream = Effect.fnUntraced(function* (goal: BoardGoal) {
@@ -798,34 +798,34 @@ const make = Effect.gen(function* () {
           );
     if (Option.isSome(sync) && Predicate.isTagged(sync.value, "Merged")) {
       const { head, files } = sync.value;
-      const cards = ((yield* workflows.get(goal.sessionId)).plan?.cards ?? []).filter(
-        (card) =>
-          card.status === "done" &&
-          ((card.boundaries ?? []).length === 0 ||
-            overlappingBoundaries(card, { boundaries: files }).length > 0),
+      const goalTasks = ((yield* workflows.get(goal.sessionId)).plan?.goalTasks ?? []).filter(
+        (goalTask) =>
+          goalTask.status === "done" &&
+          ((goalTask.boundaries ?? []).length === 0 ||
+            overlappingBoundaries(goalTask, { boundaries: files }).length > 0),
       );
       yield* Effect.when(
         Effect.scoped(
           Effect.gen(function* () {
             const checkout = yield* worktrees.goalCheckout(ref, head);
             yield* Effect.forEach(
-              cards,
-              Effect.fnUntraced(function* (card) {
-                const verdict = yield* cardVerifier.verify({
+              goalTasks,
+              Effect.fnUntraced(function* (goalTask) {
+                const verdict = yield* goalTaskVerifier.verify({
                   sessionId: goal.sessionId,
                   projectId: goal.projectId,
                   goalInstanceId: goal.goalInstanceId,
-                  card,
+                  goalTask,
                   worktree: checkout,
-                  report: `The Goal branch took in ${target ?? ""} after another Goal merged into it; these files changed: ${files.join(", ")}. Check that this finished card still holds.`,
+                  report: `The Goal branch took in ${target ?? ""} after another Goal merged into it; these files changed: ${files.join(", ")}. Check that this finished Goal task still holds.`,
                   onGoalBranch: true,
                 });
-                yield* attempts.updateLadder(goal.goalInstanceId, card.id, (current) => ({
+                yield* attempts.updateProgress(goal.goalInstanceId, goalTask.id, (current) => ({
                   ...current,
                   reason: Match.valueTags(verdict, {
-                    Failed: ({ failure }): CardHoldReason | null =>
-                      CardHoldReason.cases.UpstreamRegressed.make({ verdict: failure }),
-                    Passed: (): CardHoldReason | null =>
+                    Failed: ({ failure }): GoalTaskPendingReason | null =>
+                      GoalTaskPendingReason.cases.UpstreamRegressed.make({ verdict: failure }),
+                    Passed: (): GoalTaskPendingReason | null =>
                       Predicate.isTagged(current.reason, "UpstreamRegressed")
                         ? null
                         : current.reason,
@@ -836,7 +836,7 @@ const make = Effect.gen(function* () {
             );
           }),
         ),
-        Effect.succeed(cards.length > 0),
+        Effect.succeed(goalTasks.length > 0),
       );
     }
     yield* schedules.setUpstreamPending(goal.goalInstanceId, false);
@@ -845,8 +845,8 @@ const make = Effect.gen(function* () {
 
   interface PreparedExpectedResult {
     readonly expectedResult: { readonly id: string; readonly text: string };
-    readonly served: ReturnType<typeof servingCards>["served"];
-    readonly cards: ReturnType<typeof servingCards>["cards"];
+    readonly served: ReturnType<typeof servingGoalTasks>["served"];
+    readonly goalTasks: ReturnType<typeof servingGoalTasks>["goalTasks"];
     readonly attempt: string;
     readonly key: string;
   }
@@ -859,7 +859,7 @@ const make = Effect.gen(function* () {
     goal: BoardGoal,
     artifact: GoalArtifact,
     prepared: PreparedExpectedResult,
-    checkout: CardWorktree,
+    checkout: GoalTaskWorktree,
   ) =>
     expectedResultVerifier.verify({
       sessionId: goal.sessionId,
@@ -868,17 +868,17 @@ const make = Effect.gen(function* () {
       goal: artifact,
       expectedResult: prepared.expectedResult,
       served: prepared.served,
-      cards: prepared.cards,
+      goalTasks: prepared.goalTasks,
       checkout,
     });
 
   /** Records one expected result's verdict, or that its verification ended without one. */
   const recordExpectedResultVerdict = Effect.fnUntraced(function* (
     goal: BoardGoal,
-    cards: readonly Card[],
+    goalTasks: readonly GoalTask[],
     prepared: PreparedExpectedResult,
     head: string | null,
-    verdict: CardVerdict,
+    verdict: GoalTaskVerdict,
   ) {
     const { expectedResult, attempt, key } = prepared;
     const recorded = (met: boolean, summary: string, evidence: readonly string[]) =>
@@ -889,7 +889,7 @@ const make = Effect.gen(function* () {
           met,
           summary,
           evidence,
-          cards: servingCardWork({ cards, expectedResultId: expectedResult.id }),
+          goalTasks: servingGoalTaskWork({ goalTasks, expectedResultId: expectedResult.id }),
           goalHead: head,
           runId: null,
           at: DateTime.formatIso(yield* DateTime.now),
@@ -931,15 +931,15 @@ const make = Effect.gen(function* () {
   const verifyExpectedResultsOnce = Effect.fnUntraced(function* (goal: BoardGoal) {
     const state = yield* workflows.get(goal.sessionId);
     const artifact = state.goal;
-    const cards = state.plan?.cards ?? [];
-    const cardRunning = cards.some(
-      (card) => card.status === "in_progress" || card.status === "verify",
+    const goalTasks = state.plan?.goalTasks ?? [];
+    const goalTaskRunning = goalTasks.some(
+      (goalTask) => goalTask.status === "in_progress" || goalTask.status === "verify",
     );
-    if (artifact === null || (goal.mode === "sequential" && cardRunning))
+    if (artifact === null || (goal.mode === "sequential" && goalTaskRunning))
       return { ran: false, recorded: false };
     const awaiting = expectedResultStandings({
       expectedResults: artifact.expectedResults,
-      cards,
+      goalTasks,
       latest: yield* ledger.latest(goal.goalInstanceId),
     }).filter((standing) => ExpectedResultStatus.guards.AwaitingVerification(standing.status));
     if (awaiting.length === 0) return { ran: false, recorded: false };
@@ -947,28 +947,31 @@ const make = Effect.gen(function* () {
     const knownUnjudged = yield* Ref.get(unjudged);
     const pending: readonly PreparedExpectedResult[] = awaiting.flatMap((standing) => {
       const expectedResult = { id: standing.expectedResultId, text: standing.expectedResultText };
-      const { served, cards: serving } = servingCards({
-        cards,
+      const { served, goalTasks: serving } = servingGoalTasks({
+        goalTasks,
         expectedResultId: expectedResult.id,
       });
       const attempt = [goal.goalInstanceId, expectedResult.id, expectedResult.text, head ?? ""]
-        .concat(serving.map((card) => card.id))
+        .concat(serving.map((goalTask) => goalTask.id))
         .join("\n");
       const key = unjudgedKey(goal.goalInstanceId, expectedResult.id);
       return Option.exists(HashMap.get(knownUnjudged, key), (found) => found.attempt === attempt)
         ? []
-        : [{ expectedResult, served, cards: serving, attempt, key }];
+        : [{ expectedResult, served, goalTasks: serving, attempt, key }];
     });
     if (pending.length === 0) return { ran: false, recorded: false };
     /** Judges expected results and records each verdict at once; the ones left without one. */
-    const verifyIn = (items: readonly PreparedExpectedResult[], checkout: CardWorktree) =>
+    const verifyIn = (items: readonly PreparedExpectedResult[], checkout: GoalTaskWorktree) =>
       Effect.map(
         Effect.forEach(
           items,
           (prepared) =>
             Effect.flatMap(verifyExpectedResult(goal, artifact, prepared, checkout), (verdict) =>
               expectedResultJudged(verdict)
-                ? Effect.as(recordExpectedResultVerdict(goal, cards, prepared, head, verdict), [])
+                ? Effect.as(
+                    recordExpectedResultVerdict(goal, goalTasks, prepared, head, verdict),
+                    [],
+                  )
                 : Effect.succeed([{ prepared, verdict }]),
             ),
           { concurrency: head === null ? 1 : expectedResultVerificationConcurrency },
@@ -999,16 +1002,17 @@ const make = Effect.gen(function* () {
     const unjudgedExpectedResults = again.flat();
     yield* Effect.forEach(
       unjudgedExpectedResults,
-      ({ prepared, verdict }) => recordExpectedResultVerdict(goal, cards, prepared, head, verdict),
+      ({ prepared, verdict }) =>
+        recordExpectedResultVerdict(goal, goalTasks, prepared, head, verdict),
       { discard: true, concurrency: 1 },
     );
     return { ran: true, recorded: unjudgedExpectedResults.length < pending.length };
   });
 
   /**
-   * Judges each expected result of the Goal whose cards are all done and that no verdict holds for.
+   * Judges each expected result of the Goal whose Goal tasks are all done and that no verdict holds for.
    * A Goal with worktrees verifies them in parallel against one shared checkout at `head`; one
-   * without worktrees verifies them one at a time in the project between cards. A verdict is
+   * without worktrees verifies them one at a time in the project between Goal tasks. A verdict is
    * recorded as soon as it is given. Those asked for again meanwhile are verified before it ends.
    */
   const verifyExpectedResults = (goal: BoardGoal) => {
@@ -1025,7 +1029,7 @@ const make = Effect.gen(function* () {
    * Runs `work` for the Goal beside its orchestration, once at a time per Goal and per target. The board's
    * look is woken when the step changed the Goal's schedule or stopped. A step that changed nothing
    * (a decision still unanswered, a busy checkout, a failed head not moved) is not: the look would
-   * offer the same step again at once. An answer, a card or the poll wakes it instead.
+   * offer the same step again at once. An answer, a Goal task or the poll wakes it instead.
    */
   const runFor = <E extends { readonly _tag: string }>(
     goal: BoardGoal,
@@ -1071,7 +1075,7 @@ const make = Effect.gen(function* () {
 
   return {
     /**
-     * Starts or continues the merge of a Goal whose cards are done and expected results all met.
+     * Starts or continues the merge of a Goal whose Goal tasks are done and expected results all met.
      */
     offer: Effect.fn("GoalMerges.offer")(function* (goal: BoardGoal) {
       const schedule = yield* schedules.get(goal.goalInstanceId);
@@ -1083,7 +1087,7 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Starts judging the Goal's expected results whose cards are all done, beside its orchestration and once
+     * Starts judging the Goal's expected results whose Goal tasks are all done, beside its orchestration and once
      * at a time with its merge steps. The look is woken when a verdict was recorded.
      */
     verifyExpectedResults: (goal: BoardGoal) =>
@@ -1134,7 +1138,7 @@ const make = Effect.gen(function* () {
         shouldRerun,
       });
       const schedule = yield* schedules.get(goal.goalInstanceId);
-      // A rejected Goal verification waits for cards that fix it; one without a verdict can run
+      // A rejected Goal verification waits for Goal tasks that fix it; one without a verdict can run
       // again.
       const unjudgedGoal = Option.filter(
         yield* goalVerificationFailure(

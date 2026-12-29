@@ -8,7 +8,7 @@ import {
   forbiddenExportsNote,
   questionContextText,
   wikiContextText,
-} from "../../src/goal-board/card-wiki.ts";
+} from "../../src/goal-board/goal-task-wiki.ts";
 import type { WikiVocabularyEntry, WikiView } from "../../src/wiki/contracts.ts";
 
 const provenance = { source: "user", quote: "said so" } as const;
@@ -38,7 +38,7 @@ describe("questionContextText", () => {
     defaultChoiceId: "d7",
     defaultRationale: "",
     affectedRuleIds: [],
-    affectedCardIds: [],
+    affectedGoalTaskIds: [],
     number: 1,
     answer: null,
   } as const;
@@ -166,7 +166,7 @@ layer(NodeServices.layer)((it) => {
     }),
   );
 
-  it.effect("asks only for the names the card adds, also when it moves an old one", () =>
+  it.effect("asks only for the names the Goal task adds, also when it moves an old one", () =>
     Effect.gen(function* () {
       const root = yield* worktree({
         "base.ts": "export const purchaseNew = 2;\n",

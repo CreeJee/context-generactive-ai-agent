@@ -9,7 +9,7 @@ import {
 import type { WorkflowPhase } from "./workflow.ts";
 
 /**
- * The work a rule guides: defining the Goal, planning, executing cards or verifying them. Rule
+ * The work a rule guides: defining the Goal, planning, executing Goal tasks or verifying them. Rule
  * files name these, so they stay apart from the workflow's phases.
  */
 export const RulePhase = Schema.Literals(["goal", "plan", "execute", "verify"]);
@@ -17,7 +17,7 @@ export type RulePhase = typeof RulePhase.Type;
 
 /**
  * The rules a conversation in each phase reads: planning defines the Goal and plans; while the
- * Plan runs the conversation only revises it. A card's agent and verifier read only the rules its
+ * Plan runs the conversation only revises it. A Goal task's agent and verifier read only the rules its
  * `ruleRefs` name (`referencedRules`).
  */
 export const rulePhases = {
@@ -78,11 +78,11 @@ const builtInRuleInputs: readonly Omit<WorkflowRule, "source">[] = [
   {
     id: "workflow.plan.actionable",
     version: 1,
-    title: "Plans have executable cards",
+    title: "Plans have executable Goal tasks",
     phases: ["plan"],
     priority: "required",
     instruction:
-      "Give cards stable ids, explicit dependencies and observable acceptance criteria. Attach the ids of applicable rules rather than copying their full text.",
+      "Give Goal tasks stable ids, explicit dependencies and observable acceptance criteria. Attach the ids of applicable rules rather than copying their full text.",
     requiredEvidence: ["A saved Plan artifact tied to the current Goal version"],
   },
   {
@@ -94,7 +94,7 @@ const builtInRuleInputs: readonly Omit<WorkflowRule, "source">[] = [
     instruction:
       "Record unresolved decisions and their dependencies, complete independent read-only investigation and planning first, then ask only about decisions that actually block further progress. Non-blocking questions alone do not prevent a ready Plan; never guess an answer needed for safe execution.",
     requiredEvidence: [
-      "Independent investigation and cards were completed before a blocker was raised",
+      "Independent investigation and Goal tasks were completed before a blocker was raised",
     ],
   },
   {
@@ -104,8 +104,8 @@ const builtInRuleInputs: readonly Omit<WorkflowRule, "source">[] = [
     phases: ["execute"],
     priority: "required",
     instruction:
-      "Execute only the approved Plan tied to the current Goal. Work one active card at a time and do not claim completion from intention.",
-    requiredEvidence: ["The active card and its verification result"],
+      "Execute only the approved Plan tied to the current Goal. Work one active Goal task at a time and do not claim completion from intention.",
+    requiredEvidence: ["The active Goal task and its verification result"],
   },
   {
     id: "workflow.verify.evidence",
@@ -134,7 +134,7 @@ const builtInRuleInputs: readonly Omit<WorkflowRule, "source">[] = [
     phases: ["plan", "execute", "verify"],
     priority: "recommended",
     instruction:
-      "Name the smallest checks that prove the card, then include broader regression checks appropriate to the affected area.",
+      "Name the smallest checks that prove the Goal task, then include broader regression checks appropriate to the affected area.",
     requiredEvidence: ["Commands or observations and their actual results"],
   },
   {
@@ -183,9 +183,9 @@ function workflowRulesForBody(
 }
 
 /**
- * The rules a card's `ruleRefs` (`id@version` or `id`) name that guide `phase`, as they stand
+ * The rules a Goal task's `ruleRefs` (`id@version` or `id`) name that guide `phase`, as they stand
  * now. A ref to a rule that no longer exists, such as a skill rule of an older Plan, is left out, and
- * so is one for another phase: a planning rule says nothing to the card's agent.
+ * so is one for another phase: a planning rule says nothing to the Goal task's agent.
  */
 export const referencedRules = ({
   refs,

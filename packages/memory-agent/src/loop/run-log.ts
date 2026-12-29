@@ -89,7 +89,7 @@ const goesOn = (before: AgUiEvent, next: AgUiEvent) =>
 
 /**
  * One event of a log, or deltas in a row that wrote one message or call, joined into one event. A
- * delta kept as an event of its own took 200 to 400 bytes, and a card agent's run writes tens of
+ * delta kept as an event of its own took 200 to 400 bytes, and a Goal task agent's run writes tens of
  * thousands of them.
  */
 interface Stretch {

@@ -139,19 +139,19 @@ describe("outside tools", () => {
     }).pipe(withTestPlatform),
   );
 
-  it.live("in a card, read the user's project folder in the card's worktree", () =>
+  it.live("in a Goal task, read the user's project folder in the Goal task's worktree", () =>
     Effect.gen(function* () {
       const { base, project, storage, fs, path } = yield* layout();
-      const card = path.join(base, "worktrees", "g1", "c1");
-      yield* fs.makeDirectory(card, { recursive: true });
-      yield* fs.writeFileString(path.join(card, "app.ts"), "card copy\n");
-      const { readOutside } = yield* outsideTools(card, storage, {
+      const goalTask = path.join(base, "worktrees", "g1", "c1");
+      yield* fs.makeDirectory(goalTask, { recursive: true });
+      yield* fs.writeFileString(path.join(goalTask, "app.ts"), "Goal task copy\n");
+      const { readOutside } = yield* outsideTools(goalTask, storage, {
         deniedRoots: [project, path.join(base, "worktrees")],
         userRoot: project,
       });
       expect(yield* readOutside({ path: path.join(project, "app.ts") })).toMatchObject({
         path: "app.ts",
-        content: "card copy\n",
+        content: "Goal task copy\n",
         pathMapped: expect.stringContaining("app.ts"),
       });
     }).pipe(withTestPlatform),

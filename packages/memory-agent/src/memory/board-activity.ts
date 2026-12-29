@@ -11,7 +11,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   /**
-   * Whether a card agent, verifier or conflict resolver of any Goal's board runs now. A board that
+   * Whether a Goal task agent, verifier or conflict resolver of any Goal's board runs now. A board that
    * is paused or waits for a person has none, however long it stays that way.
    */
   const hasActiveRun: Effect.Effect<boolean> = SqlSchema.findOne({
@@ -32,7 +32,7 @@ const make = Effect.gen(function* () {
 
   /**
    * Gives the caller the function that runs its embedding work at once, or holds it back until no
-   * board run is active, so the embedding model does not take the processor from card builds and
+   * board run is active, so the embedding model does not take the processor from Goal task builds and
    * tests. Work held back is answered at once and one of it waits for all: what it does covers
    * everything left pending meanwhile. It ends with the caller's scope.
    */

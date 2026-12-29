@@ -13,11 +13,11 @@ import {
 } from "../../src/files/paths.ts";
 import { BoardTemplate, boardTestLayer } from "../../src/testing/goal-board.ts";
 import {
-  CardIntegration,
-  CardIntegrationConflict,
-  cardToolProject,
-  CardWorktreeFailedReason,
-  CardWorktrees,
+  GoalTaskIntegration,
+  GoalTaskIntegrationConflict,
+  goalTaskToolProject,
+  GoalTaskWorktreeFailedReason,
+  GoalTaskWorktrees,
   DependencySeed,
   GoalRetarget,
   goalsInRepositoryOf,
@@ -27,7 +27,7 @@ import {
   WorktreeCleanup,
 } from "../../src/goal-board/worktree.ts";
 import {
-  gitCardWorktreesLayer,
+  gitGoalTaskWorktreesLayer,
   worktreesBesideStorage,
 } from "../../src/goal-board/git-worktrees.ts";
 import { tagOf } from "../../src/runtime/failure-tag.ts";
@@ -50,7 +50,7 @@ const fixture = Effect.gen(function* () {
   const home = yield* canonicalPathEffect(yield* fs.makeTempDirectoryScoped());
   const project = path.join(home, "project");
   yield* fs.copy((yield* BoardTemplate).project, project);
-  const worktreesLayer = gitCardWorktreesLayer(path.join(home, "worktrees")).pipe(
+  const worktreesLayer = gitGoalTaskWorktreesLayer(path.join(home, "worktrees")).pipe(
     Layer.provide(
       Layer.mergeAll(
         StorageRoot.layer(path.join(home, ".context-generactive-agent")),
@@ -82,7 +82,7 @@ const standInPnpm = Effect.fnUntraced(function* (
 });
 
 /** The integration's tag, beside the failure reason's tag, in one list. */
-const integrationName = CardIntegration.$match({
+const integrationName = GoalTaskIntegration.$match({
   Integrated: () => "Integrated" as const,
   AlreadyIntegrated: () => "AlreadyIntegrated" as const,
   NoChanges: () => "NoChanges" as const,
@@ -91,7 +91,7 @@ const integrationName = CardIntegration.$match({
 const run = <A, E>(
   program: (
     setup: Effect.Success<typeof fixture>,
-  ) => Effect.Effect<A, E, CardWorktrees | NodeServices.NodeServices>,
+  ) => Effect.Effect<A, E, GoalTaskWorktrees | NodeServices.NodeServices>,
 ) =>
   Effect.gen(function* () {
     const setup = yield* fixture;
@@ -99,7 +99,7 @@ const run = <A, E>(
   });
 
 layer(boardTestLayer, { excludeTestServices: true })((it) => {
-  it("keeps an app's card worktrees beside its own storage root", () => {
+  it("keeps an app's Goal task worktrees beside its own storage root", () => {
     expect(worktreesBesideStorage("/Users/me/.context-generactive-agent")).toBe(
       "/Users/me/.context-generactive-agent-worktrees",
     );
@@ -112,23 +112,25 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
       Effect.gen(function* () {
         const plain = path.join(home, "plain");
         yield* fs.makeDirectory(plain);
-        const worktrees = yield* CardWorktrees;
+        const worktrees = yield* GoalTaskWorktrees;
         const failure = yield* Effect.flip(
           worktrees.prepareGoal({ projectRoot: plain, goalInstanceId: "g1" }),
         );
         expect(failure.reason).toEqual(
-          CardWorktreeFailedReason.cases.SequentialRequired.make({ cause: "not_git_repository" }),
+          GoalTaskWorktreeFailedReason.cases.SequentialRequired.make({
+            cause: "not_git_repository",
+          }),
         );
       }),
     ),
   );
 
   it.effect(
-    "makes Goal and card branches without touching the user's checkout, and keeps or removes worktrees by result",
+    "makes Goal and Goal task branches without touching the user's checkout, and keeps or removes worktrees by result",
     () =>
       run(({ fs, path, home, project }) =>
         Effect.gen(function* () {
-          const worktrees = yield* CardWorktrees;
+          const worktrees = yield* GoalTaskWorktrees;
           // The user is mid-edit on main; none of this may change.
           yield* fs.writeFileString(path.join(project, "a.txt"), "user edit\n");
           yield* fs.writeFileString(path.join(project, "untracked.txt"), "mine\n");
@@ -137,60 +139,61 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
 
           yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g1" });
           expect(yield* git(project, "rev-parse", "ctx/goal/g1")).toBe(userHead);
-          const card = { projectRoot: project, goalInstanceId: "g1", cardId: "c1" };
-          const cancelled = { ...card, cardId: "c2" };
+          const goalTask = { projectRoot: project, goalInstanceId: "g1", goalTaskId: "c1" };
+          const cancelled = { ...goalTask, goalTaskId: "c2" };
 
           const leased = yield* Effect.scoped(
             Effect.gen(function* () {
-              const worktree = yield* worktrees.lease(card);
+              const worktree = yield* worktrees.lease(goalTask);
               expect(worktree.toolRoot).toBe(path.join(home, "worktrees", "g1", "c1"));
               expect(yield* git(worktree.toolRoot, "branch", "--show-current")).toBe(
-                "ctx/card/g1/c1",
+                "ctx/goal-task/g1/c1",
               );
               expect(yield* fs.readFileString(path.join(worktree.toolRoot, "a.txt"))).toBe("one\n");
-              expect((yield* Effect.flip(worktrees.lease(card))).reason).toEqual(
-                CardWorktreeFailedReason.cases.InUse.make({}),
+              expect((yield* Effect.flip(worktrees.lease(goalTask))).reason).toEqual(
+                GoalTaskWorktreeFailedReason.cases.InUse.make({}),
               );
               expect(
-                (yield* Effect.flip(worktrees.cleanup(card, WorktreeDisposition.Done()))).reason,
-              ).toEqual(CardWorktreeFailedReason.cases.InUse.make({}));
+                (yield* Effect.flip(worktrees.cleanup(goalTask, WorktreeDisposition.Done())))
+                  .reason,
+              ).toEqual(GoalTaskWorktreeFailedReason.cases.InUse.make({}));
               yield* fs.writeFileString(path.join(worktree.toolRoot, "progress.txt"), "half\n");
               return worktree;
             }),
           );
 
           // Blocked keeps the worktree; the next attempt continues in it with the earlier files.
-          expect(yield* worktrees.cleanup(card, WorktreeDisposition.Blocked())).toEqual(
+          expect(yield* worktrees.cleanup(goalTask, WorktreeDisposition.Blocked())).toEqual(
             WorktreeCleanup.Retained(),
           );
-          const again = yield* Effect.scoped(worktrees.lease(card));
+          const again = yield* Effect.scoped(worktrees.lease(goalTask));
           expect(again.toolRoot).toBe(leased.toolRoot);
           expect(yield* fs.readFileString(path.join(again.toolRoot, "progress.txt"))).toBe(
             "half\n",
           );
-          // A finished card's uncommitted changes stay on its branch; a clean one's branch goes.
-          expect(yield* worktrees.cleanup(card, WorktreeDisposition.Done())).toEqual(
+          // A finished Goal task's uncommitted changes stay on its branch; a clean one's branch goes.
+          expect(yield* worktrees.cleanup(goalTask, WorktreeDisposition.Done())).toEqual(
             WorktreeCleanup.Removed({ branchKept: true }),
           );
           expect(yield* fs.exists(leased.toolRoot)).toBe(false);
-          expect(yield* git(project, "show", "ctx/card/g1/c1:progress.txt")).toBe("half");
-          const clean = { ...card, cardId: "c3" };
+          expect(yield* git(project, "show", "ctx/goal-task/g1/c1:progress.txt")).toBe("half");
+          const clean = { ...goalTask, goalTaskId: "c3" };
           yield* Effect.scoped(worktrees.lease(clean));
           expect(yield* worktrees.cleanup(clean, WorktreeDisposition.Done())).toEqual(
             WorktreeCleanup.Removed({ branchKept: false }),
           );
-          expect(yield* git(project, "branch", "--list", "ctx/card/g1/c3")).toBe("");
+          expect(yield* git(project, "branch", "--list", "ctx/goal-task/g1/c3")).toBe("");
 
-          // Cancelled work stays recoverable on the card branch.
+          // Cancelled work stays recoverable on the Goal task branch.
           const other = yield* Effect.scoped(worktrees.lease(cancelled));
           yield* fs.writeFileString(path.join(other.toolRoot, "draft.txt"), "draft\n");
           expect(yield* worktrees.cleanup(cancelled, WorktreeDisposition.Cancelled())).toEqual(
             WorktreeCleanup.Removed({ branchKept: true }),
           );
           expect(yield* fs.exists(other.toolRoot)).toBe(false);
-          expect(yield* git(project, "show", "ctx/card/g1/c2:draft.txt")).toBe("draft");
+          expect(yield* git(project, "show", "ctx/goal-task/g1/c2:draft.txt")).toBe("draft");
           expect((yield* Effect.flip(worktrees.present(cancelled))).reason).toEqual(
-            CardWorktreeFailedReason.cases.WorktreeMissing.make({}),
+            GoalTaskWorktreeFailedReason.cases.WorktreeMissing.make({}),
           );
 
           expect(yield* git(project, "status", "--porcelain")).toBe(userStatus);
@@ -200,52 +203,79 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
       ),
   );
 
-  it.effect("restarts a card at the Goal HEAD, keeping its old work under a snapshot ref", () =>
-    run(({ fs, path, project }) =>
-      Effect.gen(function* () {
-        const worktrees = yield* CardWorktrees;
-        yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g9" });
-        const card = { projectRoot: project, goalInstanceId: "g9", cardId: "c1" };
-        const first = yield* Effect.scoped(worktrees.lease(card));
-        yield* fs.writeFileString(path.join(first.toolRoot, "half.txt"), "half\n");
-        // Another card lands on the Goal meanwhile.
-        const prerequisite = { ...card, cardId: "pre" };
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const worktree = yield* worktrees.lease(prerequisite);
-            yield* fs.writeFileString(path.join(worktree.toolRoot, "pre.txt"), "pre\n");
-            yield* worktrees.commitWork(prerequisite, "prerequisite");
-          }),
-        );
-        yield* worktrees.squashIntoGoal(prerequisite, "prerequisite");
-        const goalHead = yield* git(project, "rev-parse", "ctx/goal/g9");
+  it.effect(
+    "restarts a Goal task at the Goal HEAD, keeping its old work under a snapshot ref",
+    () =>
+      run(({ fs, path, project }) =>
+        Effect.gen(function* () {
+          const worktrees = yield* GoalTaskWorktrees;
+          yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g9" });
+          const goalTask = { projectRoot: project, goalInstanceId: "g9", goalTaskId: "c1" };
+          const first = yield* Effect.scoped(worktrees.lease(goalTask));
+          yield* fs.writeFileString(path.join(first.toolRoot, "half.txt"), "half\n");
+          // Another Goal task lands on the Goal meanwhile.
+          const prerequisite = { ...goalTask, goalTaskId: "pre" };
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const worktree = yield* worktrees.lease(prerequisite);
+              yield* fs.writeFileString(path.join(worktree.toolRoot, "pre.txt"), "pre\n");
+              yield* worktrees.commitWork(prerequisite, "prerequisite");
+            }),
+          );
+          yield* worktrees.squashIntoGoal(prerequisite, "prerequisite");
+          const goalHead = yield* git(project, "rev-parse", "ctx/goal/g9");
 
-        yield* worktrees.cleanup(card, WorktreeDisposition.Restarted({ generation: 1 }));
-        const again = yield* Effect.scoped(worktrees.lease(card));
-        expect(yield* git(again.toolRoot, "rev-parse", "HEAD")).toBe(goalHead);
-        expect(yield* fs.exists(path.join(again.toolRoot, "pre.txt"))).toBe(true);
-        expect(yield* fs.exists(path.join(again.toolRoot, "half.txt"))).toBe(false);
-        expect(yield* git(project, "show", "refs/goal-board/snapshots/g9/c1/g1:half.txt")).toBe(
-          "half",
+          yield* worktrees.cleanup(goalTask, WorktreeDisposition.Restarted({ generation: 1 }));
+          const again = yield* Effect.scoped(worktrees.lease(goalTask));
+          expect(yield* git(again.toolRoot, "rev-parse", "HEAD")).toBe(goalHead);
+          expect(yield* fs.exists(path.join(again.toolRoot, "pre.txt"))).toBe(true);
+          expect(yield* fs.exists(path.join(again.toolRoot, "half.txt"))).toBe(false);
+          expect(yield* git(project, "show", "refs/goal-board/snapshots/g9/c1/g1:half.txt")).toBe(
+            "half",
+          );
+        }),
+      ),
+  );
+
+  it.effect("goes on with a Goal whose branches and commits release 0.11.4 named", () =>
+    run(({ path, home, project }) =>
+      Effect.gen(function* () {
+        const folder = path.join(home, "worktrees", "g4", "c1");
+        yield* git(project, "worktree", "add", "--quiet", "-b", "ctx/card/g4/c1", folder);
+        yield* git(folder, "commit", "--quiet", "--allow-empty", "-m", "c1\n\nCtx-Card: g4/c1");
+        yield* git(project, "branch", "ctx/goal/g4", "ctx/card/g4/c1");
+
+        const worktrees = yield* GoalTaskWorktrees;
+        const goalTask = { projectRoot: project, goalInstanceId: "g4", goalTaskId: "c1" };
+        yield* worktrees.prepareGoal(goalTask);
+        yield* Effect.scoped(worktrees.lease(goalTask));
+        expect(yield* git(folder, "branch", "--show-current")).toBe("ctx/goal-task/g4/c1");
+        expect(yield* git(project, "branch", "--list", "ctx/card/*")).toBe("");
+        expect(integrationName(yield* worktrees.squashIntoGoal(goalTask, "c1"))).toBe(
+          "AlreadyIntegrated",
         );
       }),
     ),
   );
 
   it.effect(
-    "squashes cards into the Goal one at a time, merging an advanced Goal first and stopping on conflicts",
+    "squashes Goal tasks into the Goal one at a time, merging an advanced Goal first and stopping on conflicts",
     () =>
       run(({ fs, path, project }) =>
         Effect.gen(function* () {
-          const worktrees = yield* CardWorktrees;
+          const worktrees = yield* GoalTaskWorktrees;
           yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g2" });
-          const card = (cardId: string) => ({ projectRoot: project, goalInstanceId: "g2", cardId });
-          const edit = (cardId: string, file: string, text: string) =>
+          const goalTask = (goalTaskId: string) => ({
+            projectRoot: project,
+            goalInstanceId: "g2",
+            goalTaskId,
+          });
+          const edit = (goalTaskId: string, file: string, text: string) =>
             Effect.scoped(
               Effect.gen(function* () {
-                const worktree = yield* worktrees.lease(card(cardId));
+                const worktree = yield* worktrees.lease(goalTask(goalTaskId));
                 yield* fs.writeFileString(path.join(worktree.toolRoot, file), text);
-                yield* worktrees.commitWork(card(cardId), `${cardId} work`);
+                yield* worktrees.commitWork(goalTask(goalTaskId), `${goalTaskId} work`);
               }),
             );
           yield* edit("a", "a.txt", "from a\n");
@@ -256,9 +286,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           const results = yield* Effect.forEach(
             ["a", "b"],
             (id) =>
-              worktrees.squashIntoGoal(card(id), `Card ${id}`).pipe(
+              worktrees.squashIntoGoal(goalTask(id), `Goal task ${id}`).pipe(
                 Effect.map((integration) => ({ id, integration: integrationName(integration) })),
-                Effect.catchTag("CardWorktreeFailed", (failure) =>
+                Effect.catchTag("GoalTaskWorktreeFailed", (failure) =>
                   Effect.succeed({ id, integration: tagOf(failure.reason) }),
                 ),
               ),
@@ -270,23 +300,25 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           ]);
           const behind =
             results.find(({ integration }) => integration === "GoalAdvanced")?.id ?? "";
-          expect(GoalSync.$is("Merged")(yield* worktrees.syncWithGoal(card(behind)))).toBe(true);
+          expect(GoalSync.$is("Merged")(yield* worktrees.syncWithGoal(goalTask(behind)))).toBe(
+            true,
+          );
           expect(
-            CardIntegration.$is("Integrated")(
-              yield* worktrees.squashIntoGoal(card(behind), `Card ${behind}`),
+            GoalTaskIntegration.$is("Integrated")(
+              yield* worktrees.squashIntoGoal(goalTask(behind), `Goal task ${behind}`),
             ),
           ).toBe(true);
           expect(
-            CardIntegration.$is("AlreadyIntegrated")(
-              yield* worktrees.squashIntoGoal(card("a"), "Card a"),
+            GoalTaskIntegration.$is("AlreadyIntegrated")(
+              yield* worktrees.squashIntoGoal(goalTask("a"), "Goal task a"),
             ),
           ).toBe(true);
 
-          // One squash commit per card, each with its own parent, ending in both cards' files.
+          // One squash commit per Goal task, each with its own parent, ending in both Goal tasks' files.
           const history = yield* git(
             project,
             "log",
-            "--format=%s|%(trailers:key=Ctx-Card,valueonly)",
+            "--format=%s|%(trailers:key=Ctx-Goal-Task,valueonly)",
             "main..ctx/goal/g2",
           );
           expect(
@@ -294,15 +326,15 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               .split("\n")
               .filter((line) => line.length > 0)
               .toSorted(),
-          ).toEqual(["Card a|g2/a", "Card b|g2/b"]);
+          ).toEqual(["Goal task a|g2/a", "Goal task b|g2/b"]);
           expect(yield* git(project, "show", "ctx/goal/g2:a.txt")).toBe("from a");
           expect(yield* git(project, "show", "ctx/goal/g2:b.txt")).toBe("from b");
 
-          // A conflict stays in the card's worktree as an unfinished merge for the card to resolve.
-          const conflict = yield* Effect.flip(worktrees.syncWithGoal(card("c")));
-          expect(conflict).toBeInstanceOf(CardIntegrationConflict);
+          // A conflict stays in the Goal task's worktree as an unfinished merge for the Goal task to resolve.
+          const conflict = yield* Effect.flip(worktrees.syncWithGoal(goalTask("c")));
+          expect(conflict).toBeInstanceOf(GoalTaskIntegrationConflict);
           expect(conflict).toMatchObject({ files: ["a.txt"] });
-          const cWorktree = yield* worktrees.present(card("c"));
+          const cWorktree = yield* worktrees.present(goalTask("c"));
           expect((yield* git(cWorktree.toolRoot, "status", "--porcelain")).split("\n")).toEqual([
             "UU a.txt",
             "A  b.txt",
@@ -310,16 +342,20 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           expect(yield* git(project, "branch", "--show-current")).toBe("main");
 
           // Nothing is committed while conflict markers remain; the resolved merge is committed as
-          // the merge, and the card then joins the Goal.
-          const unresolved = yield* Effect.flip(worktrees.commitWork(card("c"), "c resolves"));
+          // the merge, and the Goal task then joins the Goal.
+          const unresolved = yield* Effect.flip(worktrees.commitWork(goalTask("c"), "c resolves"));
           expect(tagOf(unresolved.reason)).toBe("ConflictUnresolved");
           yield* fs.writeFileString(path.join(cWorktree.toolRoot, "a.txt"), "from a and c\n");
-          expect(Option.isSome(yield* worktrees.commitWork(card("c"), "c resolves"))).toBe(true);
+          expect(Option.isSome(yield* worktrees.commitWork(goalTask("c"), "c resolves"))).toBe(
+            true,
+          );
           expect(
             (yield* git(cWorktree.toolRoot, "rev-list", "--parents", "-n", "1", "HEAD")).split(" "),
           ).toHaveLength(3);
           expect(
-            CardIntegration.$is("Integrated")(yield* worktrees.squashIntoGoal(card("c"), "Card c")),
+            GoalTaskIntegration.$is("Integrated")(
+              yield* worktrees.squashIntoGoal(goalTask("c"), "Goal task c"),
+            ),
           ).toBe(true);
           expect(yield* git(project, "show", "ctx/goal/g2:a.txt")).toBe("from a and c");
         }),
@@ -331,9 +367,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
     () =>
       run(({ fs, path, project }) =>
         Effect.gen(function* () {
-          const worktrees = yield* CardWorktrees;
+          const worktrees = yield* GoalTaskWorktrees;
           const goal = { projectRoot: project, goalInstanceId: "g3" };
-          const card = { ...goal, cardId: "c1" };
+          const goalTask = { ...goal, goalTaskId: "c1" };
           yield* worktrees.prepareGoal(goal);
           // After the board started, the user moved to another branch with work of its own.
           yield* git(project, "switch", "--quiet", "-c", "feature");
@@ -346,28 +382,28 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             GoalRetarget.Moved({ head: featureHead }),
           );
           expect(yield* git(project, "rev-parse", "ctx/goal/g3")).toBe(featureHead);
-          // A card started now has the new branch's work.
+          // A Goal task started now has the new branch's work.
           yield* Effect.scoped(
             Effect.gen(function* () {
-              const worktree = yield* worktrees.lease(card);
+              const worktree = yield* worktrees.lease(goalTask);
               expect(yield* fs.readFileString(path.join(worktree.toolRoot, "feature.txt"))).toBe(
                 "feature\n",
               );
-              yield* fs.writeFileString(path.join(worktree.toolRoot, "card.txt"), "card\n");
+              yield* fs.writeFileString(path.join(worktree.toolRoot, "goalTask.txt"), "goalTask\n");
             }),
           );
-          yield* worktrees.commitWork(card, "c1 work");
-          yield* worktrees.squashIntoGoal(card, "Card c1");
+          yield* worktrees.commitWork(goalTask, "c1 work");
+          yield* worktrees.squashIntoGoal(goalTask, "Goal task c1");
           const goalHead = yield* git(project, "rev-parse", "ctx/goal/g3");
 
-          // The card branch started from the Goal head this would leave behind.
+          // The Goal task branch started from the Goal head this would leave behind.
           expect(yield* worktrees.retargetGoal(goal, "feature", "main")).toEqual(
-            GoalRetarget.CardsStarted({ branches: ["ctx/card/g3/c1"] }),
+            GoalRetarget.GoalTasksStarted({ branches: ["ctx/goal-task/g3/c1"] }),
           );
-          expect(yield* worktrees.cleanup(card, WorktreeDisposition.Done())).toEqual(
+          expect(yield* worktrees.cleanup(goalTask, WorktreeDisposition.Done())).toEqual(
             WorktreeCleanup.Removed({ branchKept: false }),
           );
-          // The card's squash commit is in neither user branch.
+          // The Goal task's squash commit is in neither user branch.
           expect(yield* worktrees.retargetGoal(goal, "feature", "main")).toEqual(
             GoalRetarget.GoalHasWork(),
           );
@@ -377,23 +413,23 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "fixes a card's tools to its own worktree and refuses other worktrees, the user tree and storage",
+    "fixes a Goal task's tools to its own worktree and refuses other worktrees, the user tree and storage",
     () =>
       run(({ fs, path, home, project }) =>
         Effect.gen(function* () {
-          const worktrees = yield* CardWorktrees;
+          const worktrees = yield* GoalTaskWorktrees;
           yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g3" });
           const own = yield* worktrees.lease({
             projectRoot: project,
             goalInstanceId: "g3",
-            cardId: "own",
+            goalTaskId: "own",
           });
           const other = yield* worktrees.lease({
             projectRoot: project,
             goalInstanceId: "g3",
-            cardId: "other",
+            goalTaskId: "other",
           });
-          const tools = cardToolProject({ id: "p", root: project }, own);
+          const tools = goalTaskToolProject({ id: "p", root: project }, own);
           const storage = path.join(home, ".context-generactive-agent");
           const notes = path.join(home, "notes");
           yield* fs.makeDirectory(notes);
@@ -402,7 +438,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           expect((yield* resolveProjectPath(tools.root, "a.txt", "file")).absolute).toBe(
             path.join(own.toolRoot, "a.txt"),
           );
-          // A path in the user's checkout means the same file in the card's own worktree.
+          // A path in the user's checkout means the same file in the Goal task's own worktree.
           expect(
             (yield* resolveRootPath(tools, path.join(project, "a.txt"), "file")).absolute,
           ).toBe(path.join(own.toolRoot, "a.txt"));
@@ -436,133 +472,147 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "starts a card on its predecessors' work in verify, and later brings only the card's own edits to their final form",
+    "starts a Goal task on its predecessors' work in verify, and later brings only the Goal task's own edits to their final form",
     () =>
       run(({ fs, path, project }) =>
         Effect.gen(function* () {
-          const worktrees = yield* CardWorktrees;
+          const worktrees = yield* GoalTaskWorktrees;
           yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g1" });
-          const card = (cardId: string) => ({ projectRoot: project, goalInstanceId: "g1", cardId });
-          const edit = (cardId: string, files: Readonly<Record<string, string>>) =>
+          const goalTask = (goalTaskId: string) => ({
+            projectRoot: project,
+            goalInstanceId: "g1",
+            goalTaskId,
+          });
+          const edit = (goalTaskId: string, files: Readonly<Record<string, string>>) =>
             Effect.scoped(
               Effect.gen(function* () {
-                const worktree = yield* worktrees.lease(card(cardId));
+                const worktree = yield* worktrees.lease(goalTask(goalTaskId));
                 yield* Effect.forEach(
                   Object.entries(files),
                   ([file, text]) => fs.writeFileString(path.join(worktree.toolRoot, file), text),
                   { concurrency: 1, discard: true },
                 );
-                yield* worktrees.commitWork(card(cardId), `${cardId} work`);
+                yield* worktrees.commitWork(goalTask(goalTaskId), `${goalTaskId} work`);
               }),
             );
-          const join = (cardId: string) =>
+          const join = (goalTaskId: string) =>
             Effect.andThen(
-              worktrees.syncWithGoal(card(cardId)),
-              worktrees.squashIntoGoal(card(cardId), `Card ${cardId}`),
+              worktrees.syncWithGoal(goalTask(goalTaskId)),
+              worktrees.squashIntoGoal(goalTask(goalTaskId), `Goal task ${goalTaskId}`),
             );
           yield* edit("a", { "a.txt": "first a\n" });
           yield* edit("b", { "b.txt": "first b\n" });
           yield* edit("same-file", { "a.txt": "not a\n" });
 
-          // Work that conflicts, or that is not there, leaves the card where it was.
-          const { toolRoot } = yield* Effect.scoped(worktrees.lease(card("c")));
+          // Work that conflicts, or that is not there, leaves the Goal task where it was.
+          const { toolRoot } = yield* Effect.scoped(worktrees.lease(goalTask("c")));
           const started = yield* git(toolRoot, "rev-parse", "HEAD");
-          expect(yield* worktrees.seedVerifyDependencies(card("c"), ["a", "same-file"])).toEqual(
-            DependencySeed.Conflicted(),
-          );
-          expect(yield* worktrees.seedVerifyDependencies(card("c"), ["a", "gone"])).toEqual(
+          expect(
+            yield* worktrees.seedVerifyDependencies(goalTask("c"), ["a", "same-file"]),
+          ).toEqual(DependencySeed.Conflicted());
+          expect(yield* worktrees.seedVerifyDependencies(goalTask("c"), ["a", "gone"])).toEqual(
             DependencySeed.Missing(),
           );
           expect(yield* git(toolRoot, "rev-parse", "HEAD")).toBe(started);
           expect(yield* git(toolRoot, "status", "--porcelain")).toBe("");
 
-          expect(yield* worktrees.seedVerifyDependencies(card("c"), ["a", "b"])).toEqual(
+          expect(yield* worktrees.seedVerifyDependencies(goalTask("c"), ["a", "b"])).toEqual(
             DependencySeed.Seeded(),
           );
           expect(yield* git(toolRoot, "show", "HEAD:a.txt")).toBe("first a");
           expect(yield* git(toolRoot, "show", "HEAD:b.txt")).toBe("first b");
-          expect(yield* worktrees.hasOwnWork(card("c"))).toBe(false);
+          expect(yield* worktrees.hasOwnWork(goalTask("c"))).toBe(false);
           yield* edit("c", { "c.txt": "from c\n" });
-          expect(yield* worktrees.hasOwnWork(card("c"))).toBe(true);
+          expect(yield* worktrees.hasOwnWork(goalTask("c"))).toBe(true);
 
           // The predecessors were sent back, and joined the Goal with other work than c started on.
           yield* edit("a", { "a.txt": "final a\n" });
           yield* edit("b", { "b.txt": "final b\n" });
           yield* join("a");
           yield* join("b");
-          expect(CardIntegration.$is("Integrated")(yield* join("c"))).toBe(true);
+          expect(GoalTaskIntegration.$is("Integrated")(yield* join("c"))).toBe(true);
           expect(yield* git(project, "show", "ctx/goal/g1:a.txt")).toBe("final a");
           expect(yield* git(project, "show", "ctx/goal/g1:b.txt")).toBe("final b");
           expect(yield* git(project, "show", "ctx/goal/g1:c.txt")).toBe("from c");
           expect(yield* git(project, "show", "--format=%s", "--name-only", "ctx/goal/g1")).toBe(
-            "Card c\n\nc.txt",
+            "Goal task c\n\nc.txt",
           );
         }),
       ),
   );
 
   it.effect(
-    "keeps an early card's committed work when its own edits conflict with the final form of its predecessor's",
+    "keeps an early Goal task's committed work when its own edits conflict with the final form of its predecessor's",
     () =>
       run(({ fs, path, project }) =>
         Effect.gen(function* () {
-          const worktrees = yield* CardWorktrees;
+          const worktrees = yield* GoalTaskWorktrees;
           yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g1" });
-          const card = (cardId: string) => ({ projectRoot: project, goalInstanceId: "g1", cardId });
-          const edit = (cardId: string, text: string) =>
+          const goalTask = (goalTaskId: string) => ({
+            projectRoot: project,
+            goalInstanceId: "g1",
+            goalTaskId,
+          });
+          const edit = (goalTaskId: string, text: string) =>
             Effect.scoped(
               Effect.gen(function* () {
-                const { toolRoot } = yield* worktrees.lease(card(cardId));
+                const { toolRoot } = yield* worktrees.lease(goalTask(goalTaskId));
                 yield* fs.writeFileString(path.join(toolRoot, "a.txt"), text);
-                yield* worktrees.commitWork(card(cardId), `${cardId} work`);
+                yield* worktrees.commitWork(goalTask(goalTaskId), `${goalTaskId} work`);
               }),
             );
           yield* edit("a", "first a\n");
-          const { toolRoot } = yield* Effect.scoped(worktrees.lease(card("c")));
-          yield* worktrees.seedVerifyDependencies(card("c"), ["a"]);
+          const { toolRoot } = yield* Effect.scoped(worktrees.lease(goalTask("c")));
+          yield* worktrees.seedVerifyDependencies(goalTask("c"), ["a"]);
           yield* edit("c", "from c\n");
           yield* edit("a", "final a\n");
-          yield* worktrees.squashIntoGoal(card("a"), "Card a");
+          yield* worktrees.squashIntoGoal(goalTask("a"), "Goal task a");
 
           // Taking the Goal in before an attempt never leaves a merge behind.
-          expect(yield* worktrees.catchUpWithGoal(card("c"))).toEqual(GoalSync.UpToDate());
+          expect(yield* worktrees.catchUpWithGoal(goalTask("c"))).toEqual(GoalSync.UpToDate());
           expect(yield* git(toolRoot, "status", "--porcelain")).toBe("");
 
-          const conflict = yield* Effect.flip(worktrees.syncWithGoal(card("c")));
-          expect(conflict).toBeInstanceOf(CardIntegrationConflict);
+          const conflict = yield* Effect.flip(worktrees.syncWithGoal(goalTask("c")));
+          expect(conflict).toBeInstanceOf(GoalTaskIntegrationConflict);
           expect(conflict).toMatchObject({ files: ["a.txt"] });
           expect(yield* git(toolRoot, "show", "HEAD:a.txt")).toBe("from c");
           yield* fs.writeFileString(path.join(toolRoot, "a.txt"), "final a, and c\n");
-          yield* worktrees.commitWork(card("c"), "c resolves");
-          expect(yield* worktrees.syncWithGoal(card("c"))).toEqual(GoalSync.UpToDate());
+          yield* worktrees.commitWork(goalTask("c"), "c resolves");
+          expect(yield* worktrees.syncWithGoal(goalTask("c"))).toEqual(GoalSync.UpToDate());
           expect(
-            CardIntegration.$is("Integrated")(yield* worktrees.squashIntoGoal(card("c"), "Card c")),
+            GoalTaskIntegration.$is("Integrated")(
+              yield* worktrees.squashIntoGoal(goalTask("c"), "Goal task c"),
+            ),
           ).toBe(true);
           expect(yield* git(project, "show", "ctx/goal/g1:a.txt")).toBe("final a, and c");
         }),
       ),
   );
 
-  it.effect("does not take a Goal branch that moved on for the card's own work", () =>
+  it.effect("does not take a Goal branch that moved on for the Goal task's own work", () =>
     run(({ fs, path, project }) =>
       Effect.gen(function* () {
-        const worktrees = yield* CardWorktrees;
+        const worktrees = yield* GoalTaskWorktrees;
         yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g1" });
-        const card = (cardId: string) => ({ projectRoot: project, goalInstanceId: "g1", cardId });
-        const waiting = yield* Effect.scoped(worktrees.lease(card("c")));
+        const goalTask = (goalTaskId: string) => ({
+          projectRoot: project,
+          goalInstanceId: "g1",
+          goalTaskId,
+        });
+        const waiting = yield* Effect.scoped(worktrees.lease(goalTask("c")));
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const { toolRoot } = yield* worktrees.lease(card("a"));
+            const { toolRoot } = yield* worktrees.lease(goalTask("a"));
             yield* fs.writeFileString(path.join(toolRoot, "a.txt"), "from a\n");
-            yield* worktrees.commitWork(card("a"), "a work");
+            yield* worktrees.commitWork(goalTask("a"), "a work");
           }),
         );
-        yield* worktrees.squashIntoGoal(card("a"), "Card a");
-        expect(yield* worktrees.hasOwnWork(card("c"))).toBe(false);
-        expect(GoalSync.$is("Merged")(yield* worktrees.catchUpWithGoal(card("c")))).toBe(true);
-        expect(yield* worktrees.hasOwnWork(card("c"))).toBe(false);
+        yield* worktrees.squashIntoGoal(goalTask("a"), "Goal task a");
+        expect(yield* worktrees.hasOwnWork(goalTask("c"))).toBe(false);
+        expect(GoalSync.$is("Merged")(yield* worktrees.catchUpWithGoal(goalTask("c")))).toBe(true);
+        expect(yield* worktrees.hasOwnWork(goalTask("c"))).toBe(false);
         yield* fs.writeFileString(path.join(waiting.toolRoot, "new.txt"), "not committed yet\n");
-        expect(yield* worktrees.hasOwnWork(card("c"))).toBe(true);
+        expect(yield* worktrees.hasOwnWork(goalTask("c"))).toBe(true);
       }),
     ),
   );
@@ -582,7 +632,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         );
         yield* provideLayer(setup.worktreesLayer)(
           Effect.gen(function* () {
-            const worktrees = yield* CardWorktrees;
+            const worktrees = yield* GoalTaskWorktrees;
             const goal = { projectRoot: project, goalInstanceId: "g1" };
             yield* worktrees.prepareGoal(goal);
             const head = yield* git(project, "rev-parse", "HEAD");
@@ -600,23 +650,23 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "installs a new card worktree's dependencies from its lockfile, preferring the local cache, and leases it even when that fails",
+    "installs a new Goal task worktree's dependencies from its lockfile, preferring the local cache, and leases it even when that fails",
     () =>
       Effect.gen(function* () {
         const setup = yield* fixture;
         const { fs, path, project } = setup;
-        // It records how it was called, and fails for card c2.
+        // It records how it was called, and fails for Goal task c2.
         yield* standInPnpm(
           setup,
           'mkdir -p node_modules && echo "$*" > node_modules/.installed\ncase "$PWD" in */c2) exit 1;; esac',
         );
         yield* provideLayer(setup.worktreesLayer)(
           Effect.gen(function* () {
-            const worktrees = yield* CardWorktrees;
+            const worktrees = yield* GoalTaskWorktrees;
             yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g1" });
             const installed = yield* Effect.scoped(
               Effect.flatMap(
-                worktrees.lease({ projectRoot: project, goalInstanceId: "g1", cardId: "c1" }),
+                worktrees.lease({ projectRoot: project, goalInstanceId: "g1", goalTaskId: "c1" }),
                 (worktree) =>
                   fs.readFileString(path.join(worktree.toolRoot, "node_modules", ".installed")),
               ),
@@ -625,7 +675,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               "install --prefer-offline --frozen-lockfile --ignore-scripts",
             );
             const failed = yield* Effect.scoped(
-              worktrees.lease({ projectRoot: project, goalInstanceId: "g1", cardId: "c2" }),
+              worktrees.lease({ projectRoot: project, goalInstanceId: "g1", goalTaskId: "c2" }),
             );
             expect(yield* git(failed.toolRoot, "status", "--porcelain")).toBe("");
           }),
@@ -634,7 +684,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "copies the ignored files .worktreeinclude names into a new card worktree, never credentials",
+    "copies the ignored files .worktreeinclude names into a new Goal task worktree, never credentials",
     () =>
       run(({ fs, path, project }) =>
         Effect.gen(function* () {
@@ -655,14 +705,14 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             path.join(project, ".worktreeinclude"),
             "build/\n*.node\n.env\nnotes.txt\n",
           );
-          const worktrees = yield* CardWorktrees;
+          const worktrees = yield* GoalTaskWorktrees;
           yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g1" });
           const built = path.join(project, "build", "nested", "out.js");
           // 2020-01-01T00:00:00Z in Unix seconds.
           yield* fs.utimes(built, 1_577_836_800, 1_577_836_800);
           const [present, copy] = yield* Effect.scoped(
             Effect.flatMap(
-              worktrees.lease({ projectRoot: project, goalInstanceId: "g1", cardId: "c1" }),
+              worktrees.lease({ projectRoot: project, goalInstanceId: "g1", goalTaskId: "c1" }),
               (worktree) =>
                 Effect.all(
                   [
@@ -705,7 +755,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   it.effect("lets one check of a Goal hold the Goal checkout at a time", () =>
     run(({ fs, project }) =>
       Effect.gen(function* () {
-        const worktrees = yield* CardWorktrees;
+        const worktrees = yield* GoalTaskWorktrees;
         const goal = { projectRoot: project, goalInstanceId: "g1" };
         yield* worktrees.prepareGoal(goal);
         const head = yield* git(project, "rev-parse", "ctx/goal/g1");
@@ -742,7 +792,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
     () =>
       run(({ fs, path, home, project }) =>
         Effect.gen(function* () {
-          const worktrees = yield* CardWorktrees;
+          const worktrees = yield* GoalTaskWorktrees;
           // A thread's folder: a linked worktree on its own branch, one commit ahead of main.
           const thread = path.join(home, "thread");
           yield* git(project, "worktree", "add", "--quiet", "-b", "thread", thread);
@@ -757,17 +807,17 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           expect(yield* worktrees.goalHead(goal)).toBe(threadHead);
           expect(yield* worktrees.currentBranch(thread)).toEqual(Option.some("thread"));
 
-          const card = { ...goal, cardId: "c1" };
+          const goalTask = { ...goal, goalTaskId: "c1" };
           yield* Effect.scoped(
             Effect.gen(function* () {
-              const worktree = yield* worktrees.lease(card);
-              // The card's copy is the thread's branch, not main.
+              const worktree = yield* worktrees.lease(goalTask);
+              // The Goal task's copy is the thread's branch, not main.
               expect(yield* fs.exists(path.join(worktree.toolRoot, "thread.txt"))).toBe(true);
-              yield* fs.writeFileString(path.join(worktree.toolRoot, "card.txt"), "card\n");
-              yield* worktrees.commitWork(card, "card work");
+              yield* fs.writeFileString(path.join(worktree.toolRoot, "goalTask.txt"), "goalTask\n");
+              yield* worktrees.commitWork(goalTask, "Goal task work");
             }),
           );
-          expect(integrationName(yield* worktrees.squashIntoGoal(card, "Card c1"))).toBe(
+          expect(integrationName(yield* worktrees.squashIntoGoal(goalTask, "Goal task c1"))).toBe(
             "Integrated",
           );
           const head = yield* worktrees.goalHead(goal);
@@ -776,32 +826,32 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           ).toBe(true);
           // The thread's checkout moved with its branch; the main checkout and its branch did not.
           expect(yield* git(thread, "rev-parse", "HEAD")).toBe(head);
-          expect(yield* fs.readFileString(path.join(thread, "card.txt"))).toBe("card\n");
+          expect(yield* fs.readFileString(path.join(thread, "goalTask.txt"))).toBe("goalTask\n");
           expect(yield* git(project, "rev-parse", "HEAD")).toBe(mainHead);
-          expect(yield* fs.exists(path.join(project, "card.txt"))).toBe(false);
+          expect(yield* fs.exists(path.join(project, "goalTask.txt"))).toBe(false);
         }),
       ),
   );
 
   it.effect(
-    "keeps a card of a Goal started in a linked worktree out of every checkout of the repository",
+    "keeps a Goal task of a Goal started in a linked worktree out of every checkout of the repository",
     () =>
       run(({ fs, path, home, project }) =>
         Effect.gen(function* () {
-          const worktrees = yield* CardWorktrees;
+          const worktrees = yield* GoalTaskWorktrees;
           const thread = path.join(home, "thread");
           const elsewhere = path.join(home, "elsewhere");
           yield* git(project, "worktree", "add", "--quiet", "-b", "thread", thread);
           yield* git(project, "worktree", "add", "--quiet", "-b", "elsewhere", elsewhere);
           const goal = { projectRoot: thread, goalInstanceId: "g1" };
           yield* worktrees.prepareGoal(goal);
-          const own = yield* worktrees.lease({ ...goal, cardId: "own" });
-          const other = yield* worktrees.lease({ ...goal, cardId: "other" });
-          const tools = cardToolProject({ id: "p", root: thread }, own);
+          const own = yield* worktrees.lease({ ...goal, goalTaskId: "own" });
+          const other = yield* worktrees.lease({ ...goal, goalTaskId: "other" });
+          const tools = goalTaskToolProject({ id: "p", root: thread }, own);
           const storage = path.join(home, ".context-generactive-agent");
           const notes = path.join(home, "notes");
           yield* fs.makeDirectory(notes);
-          // A path in the thread's folder means the same file in the card's own worktree.
+          // A path in the thread's folder means the same file in the Goal task's own worktree.
           expect((yield* resolveRootPath(tools, path.join(thread, "a.txt"), "file")).absolute).toBe(
             path.join(own.toolRoot, "a.txt"),
           );
@@ -847,7 +897,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   it.effect("names a repository the same from its main checkout and from a linked worktree", () =>
     run(({ fs, path, home, project }) =>
       Effect.gen(function* () {
-        const worktrees = yield* CardWorktrees;
+        const worktrees = yield* GoalTaskWorktrees;
         // A second repository: a copy made before the first one gets its worktree.
         const another = path.join(home, "another");
         yield* fs.copy(project, another);
@@ -883,7 +933,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
     () =>
       run(({ fs, path, project }) =>
         Effect.gen(function* () {
-          const worktrees = yield* CardWorktrees;
+          const worktrees = yield* GoalTaskWorktrees;
           const goal = { projectRoot: project, goalInstanceId: "g1" };
           yield* fs.writeFileString(path.join(project, ".gitignore"), "node_modules/\n");
           yield* git(project, "add", ".gitignore");

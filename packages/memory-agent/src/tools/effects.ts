@@ -50,13 +50,13 @@ export const builtinToolEffects = {
   read_wiki: "read",
   resolve_plan_graph: "read",
   edit_wiki_overlay: "effectful",
-  // A card verifier's verdict decides whether the card is integrated.
-  record_card_verdict: "effectful",
+  // A Goal task verifier's verdict decides whether the Goal task is integrated.
+  record_goal_task_verdict: "effectful",
   // Changes the project's command list, which later runs read.
   edit_project_commands: "effectful",
-  // Changes the project's vocabulary, which later runs and cards read.
+  // Changes the project's vocabulary, which later runs and Goal tasks read.
   edit_vocabulary: "effectful",
-  yield_card: "effectful",
+  request_goal_task_decision: "effectful",
   read_domain_questions: "read",
   edit_domain_questions: "effectful",
   record_agent_assumption: "effectful",
@@ -108,10 +108,10 @@ export const builtinToolWorkFolder = {
   read_wiki: "keeps",
   resolve_plan_graph: "keeps",
   edit_wiki_overlay: "keeps",
-  record_card_verdict: "keeps",
+  record_goal_task_verdict: "keeps",
   edit_project_commands: "keeps",
   edit_vocabulary: "keeps",
-  yield_card: "keeps",
+  request_goal_task_decision: "keeps",
   read_domain_questions: "keeps",
   edit_domain_questions: "keeps",
   record_agent_assumption: "keeps",

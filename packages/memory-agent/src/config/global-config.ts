@@ -22,7 +22,7 @@ import {
   CrossProviderMediaConsentSettings,
   EmbeddingChoice,
   GpuCheck,
-  CardConcurrency,
+  GoalTaskConcurrency,
   ContextEngineId,
   SummaryStartPercent,
 } from "./contracts.ts";
@@ -64,8 +64,8 @@ const LegacyGpuCheck = Schema.Union([
 ]);
 const legacyGpuCheck = Schema.decodeUnknownOption(LegacyGpuCheck);
 
-/** `cardConcurrency` under the name releases up to 0.11.4 wrote. */
-const legacyCardConcurrency = Schema.decodeUnknownOption(
+/** `goalTaskConcurrency` under the name releases up to 0.11.4 wrote. */
+const legacyGoalTaskConcurrency = Schema.decodeUnknownOption(
   Schema.Struct({ kanbanConcurrency: Schema.Finite }),
 );
 
@@ -98,10 +98,10 @@ export const Settings = Schema.Struct({
   /** `defaultContextEngine` when unset. Read via `ContextEngines`. */
   contextEngine: Schema.optional(ContextEngineId),
   /** Half the CPU cores (1 to 4) when unset; read via `BoardSettings`. */
-  cardConcurrency: Schema.optional(CardConcurrency),
+  goalTaskConcurrency: Schema.optional(GoalTaskConcurrency),
   /** The planner's model; the selected model when unset. Read via `ActiveProvider.selectedFor`. */
   plannerModel: Schema.optional(ModelSelection),
-  /** The card executor's model; the selected model when unset. */
+  /** The Goal task executor's model; the selected model when unset. */
   executorModel: Schema.optional(ModelSelection),
   /** The verifier's model; the selected model when unset. */
   verifierModel: Schema.optional(ModelSelection),
@@ -195,10 +195,10 @@ const make = Effect.gen(function* () {
     const inFile = yield* Schema.decodeEffect(storedFile)(json).pipe(
       Effect.mapError(invalidSettings),
     );
-    const renamed = legacyCardConcurrency(inFile);
+    const renamed = legacyGoalTaskConcurrency(inFile);
     const stored = Option.match(renamed, {
       onNone: () => inFile,
-      onSome: ({ kanbanConcurrency }) => ({ cardConcurrency: kanbanConcurrency, ...inFile }),
+      onSome: ({ kanbanConcurrency }) => ({ goalTaskConcurrency: kanbanConcurrency, ...inFile }),
     });
     const migratedGpuCheck = legacyGpuCheck(inFile.gpuCheck);
     const settings = yield* Option.match(migratedGpuCheck, {

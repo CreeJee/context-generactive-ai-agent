@@ -253,7 +253,7 @@ const make = Effect.gen(function* () {
 
   /**
    * Board runs, and any run while one is active, rank skills by their words alone, so the embedding
-   * model does not take the processor from card builds and tests.
+   * model does not take the processor from Goal task builds and tests.
    */
   const skipEmbedding = (project: WithToolScope<Project>) =>
     project.toolScope?.boardRun === true ? Effect.succeed(true) : boardActivity.hasActiveRun;

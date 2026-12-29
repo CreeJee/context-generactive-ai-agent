@@ -22,7 +22,7 @@ const stateTags: ReadonlyArray<GoalState["_tag"]> = [
   "Closed",
   "Completed",
 ];
-const cards = [
+const goalTasks = [
   { done: true, proven: true },
   { done: false, proven: false },
 ] as const;
@@ -38,16 +38,16 @@ const events: ReadonlyArray<GoalEvent> = [
     [false, true].map((boardRunning) => GoalEvent.GoalEdited({ status, boardRunning })),
   ),
   ...(["draft", "ready"] as const).flatMap((status) =>
-    cards.map((card) => GoalEvent.PlanEdited({ status, ...card })),
+    goalTasks.map((goalTask) => GoalEvent.PlanEdited({ status, ...goalTask })),
   ),
   GoalEvent.PlanClosed(),
   GoalEvent.NewGoalRequested(),
   ...(["draft", "active"] as const).map((status) => GoalEvent.NewGoalStarted({ status })),
   ...[false, true].flatMap((closes) =>
-    cards.map((card) => GoalEvent.BoardEdited({ closes, ...card })),
+    goalTasks.map((goalTask) => GoalEvent.BoardEdited({ closes, ...goalTask })),
   ),
   GoalEvent.ExpectedResultsMet(),
-  GoalEvent.CardsReclassified(),
+  GoalEvent.GoalTasksReclassified(),
 ];
 
 const keyOf = ({ phase, goal, plan }: Standing) =>
@@ -174,10 +174,10 @@ const stateFor = (standing: Standing): WorkflowState => {
           version: 1,
           goalVersion: standing.plan.current ? 2 : 1,
           summary: "plan",
-          cards: [
+          goalTasks: [
             {
-              id: "card",
-              title: "card",
+              id: "goalTask",
+              title: "goalTask",
               description: "",
               dependsOn: [],
               acceptanceCriteria: [],

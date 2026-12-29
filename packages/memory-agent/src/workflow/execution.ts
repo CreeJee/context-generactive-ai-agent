@@ -133,7 +133,7 @@ const make = Effect.gen(function* () {
         SELECT 1 FROM chat_runs r
         WHERE r.started_at >= ${since} AND r.saved_steps > 0
           AND (r.thread_id = ${sessionId}
-            OR r.run_id IN (SELECT c.run_id FROM card_runs c
+            OR r.run_id IN (SELECT c.run_id FROM goal_task_runs c
               WHERE c.goal_instance_id = ${goalInstanceId}))
       ) AS value`,
   });
@@ -200,7 +200,7 @@ const make = Effect.gen(function* () {
 
     /**
      * A Goal an earlier start left retrying, seen by the next start. It went on while it got
-     * somewhere: a run of the conversation, or a card agent run of its Goal instance, that started
+     * somewhere: a run of the conversation, or a Goal task agent run of its Goal instance, that started
      * at or after `retryAt` saved a step. Then it stays retrying from this start, so the start after
      * looks only at what comes after it; otherwise it stops.
      * `goalInstanceId` is the conversation's Goal instance now.

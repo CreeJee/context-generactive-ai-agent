@@ -9,12 +9,12 @@ export const BoardAttentionReason = Schema.Literals([
   "expected_results_open",
   "file_overlap",
   "goal_unverified",
-  /** The verification of a card, an expected result or the Goal ended without a verdict. */
+  /** The verification of a Goal task, an expected result or the Goal ended without a verdict. */
   "verifications_unjudged",
   "upstream_regressed",
-  /** A card agent stopped a card with yield_card. */
-  "card_yielded",
-  /** An answer to a domain question changed a choice before the merge; its cards wait to be reconciled. */
+  /** A Goal task agent stopped a Goal task with request_goal_task_decision. */
+  "goal_task_decision_requested",
+  /** An answer to a domain question changed a choice before the merge; its Goal tasks wait to be reconciled. */
   "question_answered",
 ]);
 export type BoardAttentionReason = typeof BoardAttentionReason.Type;

@@ -21,7 +21,7 @@ const question = (
   defaultChoiceId: "now",
   defaultRationale: "불만이 적습니다",
   affectedRuleIds: [],
-  affectedCardIds: [],
+  affectedGoalTaskIds: [],
   answer,
 });
 

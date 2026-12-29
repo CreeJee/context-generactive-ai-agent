@@ -11,55 +11,60 @@ import { AppEvents } from "../events/app-events.ts";
 import { canonicalPathEffect } from "../files/paths.ts";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import {
-  CardAgent,
-  CardAgentResult,
-  CardVerdict,
-  CardVerifier,
+  GoalTaskAgent,
+  GoalTaskAgentResult,
+  GoalTaskVerdict,
+  GoalTaskVerifier,
   GoalConflictResolver,
   GoalVerifier,
   ExpectedResultVerifier,
-  type CardAgentRun,
-  type CardVerification,
+  type GoalTaskAgentRun,
+  type GoalTaskVerification,
   type GoalConflictResolution,
   type GoalVerification,
   type ExpectedResultVerification,
-} from "../goal-board/card-agent.ts";
-import { CardFailure } from "../goal-board/failures.ts";
-import { CardApprovalReviewer } from "../goal-board/card-approval.ts";
+} from "../goal-board/goal-task-agent.ts";
+import { GoalTaskFailure } from "../goal-board/goal-task-failure-reasons.ts";
+import { GoalTaskApprovalReviewer } from "../goal-board/goal-task-approval.ts";
 import { GoalOrder } from "../goal-board/goal-order.ts";
 import { GoalSchedules } from "../goal-board/goal-schedules.ts";
 import { BoardHealth } from "../goal-board/board-health.ts";
 import { GoalMerges } from "../goal-board/merge-queue.ts";
 import { ProjectScheduler } from "../goal-board/scheduler.ts";
-import { CardAttempts, type CardAttemptKey } from "../goal-board/card-attempts.ts";
+import { GoalTaskAttempts, type GoalTaskAttemptKey } from "../goal-board/goal-task-attempts.ts";
 import { executionSubjects } from "../workflow/execution-subjects.ts";
 import { ExpectedResultLedger } from "../workflow/expected-result-ledger.ts";
 import { DeveloperDecisions } from "../goal-board/developer-decision.ts";
 import {
-  cardAttemptExecutionLayer,
-  CardAttemptExecution,
-  cardQueueFactoryLayer,
-  CardQueueGate,
-  cardQueueWorkerLayer,
-  CardRuns,
-} from "../goal-board/card-queue.ts";
-import { gitCardWorktreesLayer } from "../goal-board/git-worktrees.ts";
-import { persistedQueueStoreLayer } from "../goal-board/persisted-queue-store.ts";
-import { CardWorkspaceJanitor } from "../goal-board/workspace-janitor.ts";
-import { CardWorktrees } from "../goal-board/worktree.ts";
+  goalTaskAttemptExecutionLayer,
+  GoalTaskAttemptExecution,
+  goalTaskQueueFactoryLayer,
+  GoalTaskQueueGate,
+  goalTaskQueueWorkerLayer,
+  GoalTaskRuns,
+} from "../goal-board/goal-task-queue.ts";
+import { gitGoalTaskWorktreesLayer } from "../goal-board/git-worktrees.ts";
+import { persistedQueueStoreLayer } from "../goal-board/goal-task-queue-store.ts";
+import { GoalTaskWorkspaceJanitor } from "../goal-board/workspace-janitor.ts";
+import { GoalTaskWorktrees } from "../goal-board/worktree.ts";
 import { Projects } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { ownerWorkflowEngineLayer } from "../workflow/owner-workflow-engine.ts";
 import { StartingRuns, workflowRunBindings } from "../workflow/run-bindings.ts";
-import { BoardAuthor } from "../workflow/card.ts";
-import { NewGoalResolution, Workflows, type Card, type WritePlan } from "../workflow/workflow.ts";
+import { BoardAuthor } from "../workflow/goal-task.ts";
+import {
+  NewGoalResolution,
+  Workflows,
+  type GoalTask,
+  type WritePlan,
+} from "../workflow/workflow.ts";
 import { BoardActions } from "../goal-board/board-actions.ts";
 import { GoalOrchestration } from "../goal-board/goal-orchestration.ts";
 import { boardOps } from "../goal-board/board-ops.ts";
 
 /**
- * Goal board test owners: the card queue, its workflow engine and store over one SQLite file, with
- * scripted card agents. Two owners over the same file stand for an owner before and after a crash.
+ * Goal board test owners: the Goal task queue, its workflow engine and store over one SQLite file, with
+ * scripted Goal task agents. Two owners over the same file stand for an owner before and after a crash.
  */
 
 export const git = (cwd: string, ...args: ReadonlyArray<string>) =>
@@ -86,8 +91,8 @@ export class BoardTemplate extends Context.Service<
       const database = path.join(home, "agent.db");
       yield* fs.makeDirectory(project);
       yield* git(project, "init", "--quiet", "--initial-branch=main");
-      yield* git(project, "config", "user.name", "Card Test");
-      yield* git(project, "config", "user.email", "card@test.invalid");
+      yield* git(project, "config", "user.name", "Goal task Test");
+      yield* git(project, "config", "user.email", "goal-task@test.invalid");
       yield* git(project, "config", "commit.gpgsign", "false");
       yield* fs.writeFileString(path.join(project, "a.txt"), "one\n");
       yield* git(project, "add", "a.txt");
@@ -127,14 +132,14 @@ export const boardFixture = Effect.gen(function* () {
 });
 export type BoardFixture = Effect.Success<typeof boardFixture>;
 
-export const scriptedAgent = (run: (run: CardAgentRun) => Effect.Effect<CardAgentResult>) =>
-  Layer.succeed(CardAgent, CardAgent.of({ run }));
+export const scriptedAgent = (run: (run: GoalTaskAgentRun) => Effect.Effect<GoalTaskAgentResult>) =>
+  Layer.succeed(GoalTaskAgent, GoalTaskAgent.of({ run }));
 
-/** The owner services the card queue needs, below its workers. */
-const cardQueueOwnerBase = (fixture: BoardFixture, cores: number) =>
-  cardQueueFactoryLayer.pipe(
-    Layer.provideMerge(CardQueueGate.layer),
-    Layer.provideMerge(CardWorkspaceJanitor.layer),
+/** The owner services the Goal task queue needs, below its workers. */
+const goalTaskQueueOwnerBase = (fixture: BoardFixture, cores: number) =>
+  goalTaskQueueFactoryLayer.pipe(
+    Layer.provideMerge(GoalTaskQueueGate.layer),
+    Layer.provideMerge(GoalTaskWorkspaceJanitor.layer),
     Layer.provideMerge(BoardSettings.layer(cores)),
     Layer.provideMerge(GlobalConfig.layer),
     Layer.provideMerge(ownerWorkflowEngineLayer),
@@ -143,11 +148,11 @@ const cardQueueOwnerBase = (fixture: BoardFixture, cores: number) =>
       Layer.mergeAll(
         Workflows.layer,
         DeveloperDecisions.layer,
-        CardAttempts.layer,
-        CardRuns.layer,
+        GoalTaskAttempts.layer,
+        GoalTaskRuns.layer,
         GoalOrder.layer,
         GoalSchedules.layer,
-        gitCardWorktreesLayer(fixture.worktrees),
+        gitGoalTaskWorktreesLayer(fixture.worktrees),
         Sessions.layer.pipe(Layer.provideMerge(Projects.layer)),
         AppEvents.layer,
         StartingRuns.layer,
@@ -163,7 +168,7 @@ const cardQueueOwnerBase = (fixture: BoardFixture, cores: number) =>
 const passingGoalVerifier = Layer.succeed(
   GoalVerifier,
   GoalVerifier.of({
-    verify: () => Effect.succeed(CardVerdict.Passed({ evidence: ["goal verified"] })),
+    verify: () => Effect.succeed(GoalTaskVerdict.Passed({ evidence: ["goal verified"] })),
   }),
 );
 
@@ -173,7 +178,7 @@ const passingExpectedResultVerifier = Layer.succeed(
   ExpectedResultVerifier.of({
     verify: (input) =>
       Effect.succeed(
-        CardVerdict.Passed({ evidence: [`expected result ${input.expectedResult.id} met`] }),
+        GoalTaskVerdict.Passed({ evidence: [`expected result ${input.expectedResult.id} met`] }),
       ),
   }),
 );
@@ -184,17 +189,17 @@ const unavailableConflictResolver = Layer.succeed(
   GoalConflictResolver.of({
     resolve: () =>
       Effect.succeed(
-        CardAgentResult.Failed({
-          failure: CardFailure.cases.Agent.make({ code: "model_selection_required" }),
+        GoalTaskAgentResult.Failed({
+          failure: GoalTaskFailure.cases.Agent.make({ code: "model_selection_required" }),
         }),
       ),
   }),
 );
 
-/** An auto mode reviewer that approves every card. */
-const approvingCardReviewer = Layer.succeed(
-  CardApprovalReviewer,
-  CardApprovalReviewer.of({ review: () => Effect.succeedNone }),
+/** An auto mode reviewer that approves every Goal task. */
+const approvingGoalTaskReviewer = Layer.succeed(
+  GoalTaskApprovalReviewer,
+  GoalTaskApprovalReviewer.of({ review: () => Effect.succeedNone }),
 );
 
 /**
@@ -203,19 +208,19 @@ const approvingCardReviewer = Layer.succeed(
  */
 export const boardOwner = (owner: {
   readonly fixture: BoardFixture;
-  readonly agent: Layer.Layer<CardAgent>;
-  readonly verifier: Layer.Layer<CardVerifier>;
+  readonly agent: Layer.Layer<GoalTaskAgent>;
+  readonly verifier: Layer.Layer<GoalTaskVerifier>;
   readonly goalVerifier?: Layer.Layer<GoalVerifier>;
   readonly expectedResultVerifier?: Layer.Layer<ExpectedResultVerifier>;
   readonly conflictResolver?: Layer.Layer<GoalConflictResolver>;
-  readonly cardReviewer?: Layer.Layer<CardApprovalReviewer>;
+  readonly goalTaskReviewer?: Layer.Layer<GoalTaskApprovalReviewer>;
   readonly cores?: number;
 }) =>
   BoardActions.layer.pipe(
     Layer.provideMerge(
       GoalOrchestration.layer({ pollInterval: "50 millis", backoff: "50 millis" }),
     ),
-    Layer.provideMerge(owner.cardReviewer ?? approvingCardReviewer),
+    Layer.provideMerge(owner.goalTaskReviewer ?? approvingGoalTaskReviewer),
     Layer.provideMerge(GoalMerges.layer),
     Layer.provideMerge(BoardHealth.layer),
     Layer.provideMerge(ProjectScheduler.layer),
@@ -225,7 +230,7 @@ export const boardOwner = (owner: {
     Layer.provideMerge(owner.conflictResolver ?? unavailableConflictResolver),
     Layer.provideMerge(ExpectedResultLedger.layer),
     Layer.provideMerge(DomainQuestions.layer),
-    Layer.provideMerge(cardQueueOwner(owner)),
+    Layer.provideMerge(goalTaskQueueOwner(owner)),
   );
 
 export type BoardOwner = Layer.Success<ReturnType<typeof boardOwner>>;
@@ -238,16 +243,18 @@ export const openBoardOwner = Effect.fnUntraced(function* (
   fixture: BoardFixture,
   scope: Scope.Scope,
   options: {
-    readonly agent: (run: CardAgentRun) => Effect.Effect<CardAgentResult>;
-    readonly verify?: (input: CardVerification) => Effect.Effect<CardVerdict>;
-    readonly verifyGoal?: (input: GoalVerification) => Effect.Effect<CardVerdict>;
+    readonly agent: (run: GoalTaskAgentRun) => Effect.Effect<GoalTaskAgentResult>;
+    readonly verify?: (input: GoalTaskVerification) => Effect.Effect<GoalTaskVerdict>;
+    readonly verifyGoal?: (input: GoalVerification) => Effect.Effect<GoalTaskVerdict>;
     readonly verifyExpectedResult?: (
       input: ExpectedResultVerification,
-    ) => Effect.Effect<CardVerdict>;
+    ) => Effect.Effect<GoalTaskVerdict>;
     /** Resolves a conflict with the user's branch; without it every conflict goes to a person. */
-    readonly resolveConflict?: (input: GoalConflictResolution) => Effect.Effect<CardAgentResult>;
-    /** The auto mode review of cards the planner added; approves them unless told otherwise. */
-    readonly reviewCards?: CardApprovalReviewer["Service"]["review"];
+    readonly resolveConflict?: (
+      input: GoalConflictResolution,
+    ) => Effect.Effect<GoalTaskAgentResult>;
+    /** The auto mode review of Goal tasks the planner added; approves them unless told otherwise. */
+    readonly reviewGoalTasks?: GoalTaskApprovalReviewer["Service"]["review"];
     readonly cores?: number;
   },
 ) {
@@ -257,12 +264,14 @@ export const openBoardOwner = Effect.fnUntraced(function* (
         fixture,
         agent: scriptedAgent(options.agent),
         verifier: Layer.succeed(
-          CardVerifier,
-          CardVerifier.of({
+          GoalTaskVerifier,
+          GoalTaskVerifier.of({
             verify:
               options.verify ??
               ((input) =>
-                Effect.succeed(CardVerdict.Passed({ evidence: [`verified ${input.card.id}`] }))),
+                Effect.succeed(
+                  GoalTaskVerdict.Passed({ evidence: [`verified ${input.goalTask.id}`] }),
+                )),
           }),
         ),
         goalVerifier: Layer.succeed(
@@ -270,7 +279,7 @@ export const openBoardOwner = Effect.fnUntraced(function* (
           GoalVerifier.of({
             verify:
               options.verifyGoal ??
-              (() => Effect.succeed(CardVerdict.Passed({ evidence: ["goal verified"] }))),
+              (() => Effect.succeed(GoalTaskVerdict.Passed({ evidence: ["goal verified"] }))),
           }),
         ),
         expectedResultVerifier: Layer.succeed(
@@ -280,7 +289,7 @@ export const openBoardOwner = Effect.fnUntraced(function* (
               options.verifyExpectedResult ??
               ((input) =>
                 Effect.succeed(
-                  CardVerdict.Passed({
+                  GoalTaskVerdict.Passed({
                     evidence: [`expected result ${input.expectedResult.id} met`],
                   }),
                 )),
@@ -293,9 +302,11 @@ export const openBoardOwner = Effect.fnUntraced(function* (
                 GoalConflictResolver,
                 GoalConflictResolver.of({ resolve: options.resolveConflict }),
               ),
-        cardReviewer: Layer.succeed(
-          CardApprovalReviewer,
-          CardApprovalReviewer.of({ review: options.reviewCards ?? (() => Effect.succeedNone) }),
+        goalTaskReviewer: Layer.succeed(
+          GoalTaskApprovalReviewer,
+          GoalTaskApprovalReviewer.of({
+            review: options.reviewGoalTasks ?? (() => Effect.succeedNone),
+          }),
         ),
         cores: options.cores ?? 2,
       }),
@@ -307,22 +318,22 @@ export const openBoardOwner = Effect.fnUntraced(function* (
   );
 });
 
-/** Waits until the board's cards satisfy `ready`, checking as the test's own fiber. */
-export const waitForCards = Effect.fn("waitForCards")(function* (
+/** Waits until the board's Goal tasks satisfy `ready`, checking as the test's own fiber. */
+export const waitForGoalTasks = Effect.fn("waitForGoalTasks")(function* (
   sessionId: string,
-  ready: (cards: ReadonlyArray<Card>) => boolean,
+  ready: (goalTasks: ReadonlyArray<GoalTask>) => boolean,
 ) {
   const workflows = yield* Workflows;
   return yield* workflows.get(sessionId).pipe(
-    Effect.map((state) => state.plan?.cards ?? []),
+    Effect.map((state) => state.plan?.goalTasks ?? []),
     Effect.repeat({ until: ready, schedule: Schedule.spaced("10 millis") }),
     Effect.timeout("15 seconds"),
   );
 });
 
 /** Waits until the attempt's result is stored, checking as the test's own fiber. */
-export const attemptResult = Effect.fn("attemptResult")(function* (key: CardAttemptKey) {
-  const attempts = yield* CardAttempts;
+export const attemptResult = Effect.fn("attemptResult")(function* (key: GoalTaskAttemptKey) {
+  const attempts = yield* GoalTaskAttempts;
   const result = yield* attempts
     .attempt(key)
     .pipe(
@@ -333,25 +344,25 @@ export const attemptResult = Effect.fn("attemptResult")(function* (key: CardAtte
   return Option.getOrThrow(result);
 });
 
-/** One owner process: base services, the card queue workers and the attempt workflow. */
-export const cardQueueOwner = (owner: {
+/** One owner process: base services, the Goal task queue workers and the attempt workflow. */
+export const goalTaskQueueOwner = (owner: {
   readonly fixture: BoardFixture;
-  readonly agent: Layer.Layer<CardAgent>;
-  /** Two cores make the default concurrency one card at a time. */
+  readonly agent: Layer.Layer<GoalTaskAgent>;
+  /** Two cores make the default concurrency one Goal task at a time. */
   readonly cores?: number;
 }) =>
-  Layer.mergeAll(cardQueueWorkerLayer, cardAttemptExecutionLayer).pipe(
+  Layer.mergeAll(goalTaskQueueWorkerLayer, goalTaskAttemptExecutionLayer).pipe(
     Layer.provideMerge(owner.agent),
-    Layer.provideMerge(cardQueueOwnerBase(owner.fixture, owner.cores ?? 2)),
+    Layer.provideMerge(goalTaskQueueOwnerBase(owner.fixture, owner.cores ?? 2)),
   );
 
 /**
- * A card serving the fixture Goal's one expected result: a board whose cards are done reaches its
+ * A Goal task serving the fixture Goal's one expected result: a board whose Goal tasks are done reaches its
  * Goal.
  */
-export const card = (id: string): WritePlan["cards"][number] => ({
+export const goalTask = (id: string): WritePlan["goalTasks"][number] => ({
   id,
-  title: `Card ${id}`,
+  title: `Goal task ${id}`,
   description: `Do ${id}`,
   dependsOn: [],
   acceptanceCriteria: [`${id} works`],
@@ -360,8 +371,8 @@ export const card = (id: string): WritePlan["cards"][number] => ({
 });
 
 export const goalInput = {
-  statement: "Run cards",
-  expectedResults: [{ id: "O1", text: "Cards are done" }],
+  statement: "Run Goal tasks",
+  expectedResults: [{ id: "O1", text: "Goal tasks are done" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -369,24 +380,24 @@ export const goalInput = {
   status: "active" as const,
 };
 
-/** A session of the fixture's project executing a Plan of the given cards. */
+/** A session of the fixture's project executing a Plan of the given Goal tasks. */
 export const executingPlan = Effect.fn("executingPlan")(function* (
   fixture: BoardFixture,
-  cards: WritePlan["cards"],
+  goalTasks: WritePlan["goalTasks"],
   boundaries: Readonly<Record<string, readonly string[]>> = {},
 ) {
   const project = yield* (yield* Projects).add(fixture.project);
-  return yield* executingSession(project.id, cards, boundaries);
+  return yield* executingSession(project.id, goalTasks, boundaries);
 });
 
 /**
- * Another session of an existing project executing a Plan of the given cards. `boundaries` gives
- * cards their expected files by card id. `worktreePath` starts the conversation in that linked
+ * Another session of an existing project executing a Plan of the given Goal tasks. `boundaries` gives
+ * Goal tasks their expected files by Goal task id. `worktreePath` starts the conversation in that linked
  * worktree of the project's repository instead of the project's folder.
  */
 export const executingSession = Effect.fn("executingSession")(function* (
   projectId: string,
-  cards: WritePlan["cards"],
+  goalTasks: WritePlan["goalTasks"],
   boundaries: Readonly<Record<string, readonly string[]>> = {},
   worktreePath: string | null = null,
 ) {
@@ -395,8 +406,8 @@ export const executingSession = Effect.fn("executingSession")(function* (
   const workflows = yield* Workflows;
   yield* workflows.writeGoal(session.id, goalInput);
   yield* workflows.writePlan(session.id, {
-    summary: "Cards",
-    cards,
+    summary: "Goal tasks",
+    goalTasks,
     risks: [],
     openQuestions: [],
     status: "ready",
@@ -404,8 +415,13 @@ export const executingSession = Effect.fn("executingSession")(function* (
   const ops = boardOps(workflows);
   yield* Effect.forEach(
     Object.entries(boundaries),
-    ([cardId, files]) =>
-      ops.editCard(session.id, cardId, { boundaries: files }, BoardAuthor.cases.User.make({})),
+    ([goalTaskId, files]) =>
+      ops.editGoalTask(
+        session.id,
+        goalTaskId,
+        { boundaries: files },
+        BoardAuthor.cases.User.make({}),
+      ),
     { discard: true, concurrency: 1 },
   );
   yield* workflows.move(session.id, "run");
@@ -416,16 +432,16 @@ export const executingSession = Effect.fn("executingSession")(function* (
 });
 
 /**
- * A session executing a Plan of the given cards, registered as a Goal board in worktrees
+ * A session executing a Plan of the given Goal tasks, registered as a Goal board in worktrees
  * without Goal orchestration. Returns the session and its Goal instance.
  */
 export const executingBoard = Effect.fn("executingBoard")(function* (
   fixture: BoardFixture,
-  cards: WritePlan["cards"],
+  goalTasks: WritePlan["goalTasks"],
 ) {
-  const { sessionId, projectId, goalInstanceId } = yield* executingPlan(fixture, cards);
-  yield* (yield* CardWorktrees).prepareGoal({ projectRoot: fixture.project, goalInstanceId });
-  yield* (yield* CardAttempts).registerGoal({
+  const { sessionId, projectId, goalInstanceId } = yield* executingPlan(fixture, goalTasks);
+  yield* (yield* GoalTaskWorktrees).prepareGoal({ projectRoot: fixture.project, goalInstanceId });
+  yield* (yield* GoalTaskAttempts).registerGoal({
     goalInstanceId,
     projectRoot: fixture.project,
     mode: "worktree",
@@ -434,24 +450,24 @@ export const executingBoard = Effect.fn("executingBoard")(function* (
   return { sessionId, projectId, goalInstanceId };
 });
 
-/** Moves a card to in_progress and offers its next attempt, as Goal orchestration does. */
-export const assignCard = Effect.fn("assignCard")(function* (
+/** Moves a Goal task to in_progress and offers its next attempt, as Goal orchestration does. */
+export const assignGoalTask = Effect.fn("assignGoalTask")(function* (
   board: { readonly sessionId: string; readonly goalInstanceId: string },
-  cardId: string,
+  goalTaskId: string,
   notes: readonly string[] = [],
 ) {
   const workflows = yield* Workflows;
-  const attempts = yield* CardAttempts;
-  const state = yield* workflows.transitionCard(
+  const attempts = yield* GoalTaskAttempts;
+  const state = yield* workflows.transitionGoalTask(
     board.sessionId,
-    { cardId, from: "ready", to: "in_progress" },
+    { goalTaskId, from: "ready", to: "in_progress" },
     BoardAuthor.cases.Run.make({ runId: "test" }),
   );
-  const attemptNo = yield* attempts.nextAttemptNo(board.goalInstanceId, cardId);
+  const attemptNo = yield* attempts.nextAttemptNo(board.goalInstanceId, goalTaskId);
   const payload = {
     sessionId: board.sessionId,
     goalInstanceId: board.goalInstanceId,
-    cardId,
+    goalTaskId,
     attemptNo,
     goalVersion: state.goal?.version ?? 1,
     planVersion: state.plan?.version ?? 1,
@@ -459,11 +475,11 @@ export const assignCard = Effect.fn("assignCard")(function* (
   };
   yield* attempts.open(payload);
   const subjects = yield* executionSubjects;
-  yield* subjects.record(yield* CardAttemptExecution.executionId(payload), {
+  yield* subjects.record(yield* GoalTaskAttemptExecution.executionId(payload), {
     sessionId: board.sessionId,
     runId: null,
   });
-  yield* CardAttemptExecution.execute(payload, { discard: true });
+  yield* GoalTaskAttemptExecution.execute(payload, { discard: true });
   return payload;
 });
 
@@ -486,7 +502,7 @@ export const replaceGoal = Effect.fn("replaceGoal")(function* (sessionId: string
     action: "new_independent_goal",
     previousGoalInstanceId: yield* workflows.goalInstanceId(sessionId),
     reason: "Another task",
-    goal: { ...goalInput, statement: "Run other cards" },
+    goal: { ...goalInput, statement: "Run other Goal tasks" },
   });
   yield* sql`UPDATE chat_runs SET status = 'completed' WHERE run_id = ${runId}`;
   yield* (yield* StartingRuns).leave(runId);
@@ -496,13 +512,13 @@ export const replaceGoal = Effect.fn("replaceGoal")(function* (sessionId: string
   return resolution.goalInstanceId;
 });
 
-/** Records an agent run row the way a chat run of the card would leave it. */
+/** Records an agent run row the way a chat run of the Goal task would leave it. */
 export const chatRun = Effect.fn("chatRun")(function* (
   runId: string,
   status: "running" | "failed" | "completed",
 ) {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`INSERT INTO chat_runs (run_id, thread_id, status, started_at)
-    VALUES (${runId}, 'card', ${status}, 0)
+    VALUES (${runId}, 'Goal task', ${status}, 0)
     ON CONFLICT(run_id) DO UPDATE SET status = excluded.status`;
 });

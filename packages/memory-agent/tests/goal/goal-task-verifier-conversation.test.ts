@@ -1,14 +1,14 @@
 import { Array as Arr, Effect, FileSystem, Path, Result, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { CardVerifier } from "../../src/goal-board/card-agent.ts";
+import { GoalTaskVerifier } from "../../src/goal-board/goal-task-agent.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { projectWorkflowRulesPath } from "../../src/workflow/sources.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
-testAgent({ testProvider: {} })("card verifier conversation", (it) => {
-  it.effect("each verification of a card starts a new conversation", () =>
+testAgent({ testProvider: {} })("Goal task verifier conversation", (it) => {
+  it.effect("each verification of a Goal task starts a new conversation", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
@@ -19,14 +19,14 @@ testAgent({ testProvider: {} })("card verifier conversation", (it) => {
       const session = (yield* (yield* Sessions).create(project.id)).id;
       const verify = (report: string) =>
         Effect.gen(function* () {
-          return yield* (yield* CardVerifier).verify({
+          return yield* (yield* GoalTaskVerifier).verify({
             sessionId: session,
             projectId: project.id,
             goalInstanceId: "goal",
-            card: {
+            goalTask: {
               id: "c1",
               title: "Check the source",
-              description: "Read the message the card cites",
+              description: "Read the message the Goal task cites",
               dependsOn: [],
               acceptanceCriteria: ["The cited message is read"],
               ruleRefs: [],
@@ -50,7 +50,7 @@ testAgent({ testProvider: {} })("card verifier conversation", (it) => {
     }),
   );
 
-  it.effect("a card's verifier reads the verifying rules its card refers to", () =>
+  it.effect("a Goal task's verifier reads the verifying rules its Goal task refers to", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
@@ -73,14 +73,14 @@ testAgent({ testProvider: {} })("card verifier conversation", (it) => {
       );
       yield* selectTestModel();
       const session = (yield* (yield* Sessions).create(project.id)).id;
-      yield* (yield* CardVerifier).verify({
+      yield* (yield* GoalTaskVerifier).verify({
         sessionId: session,
         projectId: project.id,
         goalInstanceId: "goal",
-        card: {
+        goalTask: {
           id: "c1",
           title: "Check the source",
-          description: "Read the message the card cites",
+          description: "Read the message the Goal task cites",
           dependsOn: [],
           acceptanceCriteria: ["The cited message is read"],
           // A planning rule, a verifying one, the project's own and a skill rule of an older Plan.
@@ -102,7 +102,7 @@ testAgent({ testProvider: {} })("card verifier conversation", (it) => {
       )
         .map(({ content }) => (Schema.is(Schema.String)(content) ? content : ""))
         .join("\n");
-      expect(sent).toContain("Workflow rules for this card");
+      expect(sent).toContain("Workflow rules for this Goal task");
       expect(sent).toContain("Plan verification with the change");
       expect(sent).toContain("Check the release notes");
       expect(sent).toContain("The release notes entry");

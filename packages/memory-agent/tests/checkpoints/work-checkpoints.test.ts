@@ -109,7 +109,7 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
           );
         });
       const copy = { deniedRoots: [], userRoot: "/elsewhere" };
-      yield* admitted({ ...copy, boardRun: true }, "card");
+      yield* admitted({ ...copy, boardRun: true }, "goalTask");
       expect(yield* checkpointRefs(repository)).toEqual([]);
       yield* admitted(copy, "thread");
       expect(yield* checkpointRefs(repository)).toEqual([

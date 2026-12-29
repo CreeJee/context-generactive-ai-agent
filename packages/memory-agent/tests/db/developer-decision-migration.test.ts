@@ -10,20 +10,30 @@ import {
   migrations,
   uncertainCardDecisionsMigration,
 } from "../../src/db/migrations.ts";
-import { CardAttemptResult, BoardStorageFailed } from "../../src/goal-board/card-attempts.ts";
-import { CardFailure } from "../../src/goal-board/failures.ts";
 import { DeveloperDecisionExecution } from "../../src/goal-board/developer-decision.ts";
 import {
   DeveloperDecisionPayload,
   developerDecisionWorkflow,
 } from "../../src/goal-board/developer-decision-schema.ts";
 import {
+  BoardStorageFailed,
+  GoalTaskAttemptResult,
+} from "../../src/goal-board/goal-task-attempts.ts";
+import { GoalTaskFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
+import {
   OwnerWorkflowStorage,
   ownerWorkflowStorageLayer,
 } from "../../src/workflow/owner-workflow-storage.ts";
 import { sqlAll } from "../support/sql.ts";
 
-const identity = (cardId: string) => ({
+const identity = (goalTaskId: string) => ({
+  sessionId: "s",
+  goalInstanceId: "g",
+  goalTaskId,
+  key: `retry_exhausted:${goalTaskId}`,
+});
+/** The same request as 0.0.17 named it: a Goal task was a card. */
+const legacyIdentity = (cardId: string) => ({
   sessionId: "s",
   goalInstanceId: "g",
   cardId,
@@ -35,7 +45,7 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(DeveloperDecisionPayload));
 /** A request as 0.0.17 stored it: the facts and the time it asked ride in the payload. */
 const legacy = (cardId: string, createdAt: number) =>
-  encodeJson({ ...identity(cardId), kind, createdAt });
+  encodeJson({ ...legacyIdentity(cardId), kind, createdAt });
 
 const tempFile = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -48,7 +58,7 @@ const tempFile = Effect.gen(function* () {
 
 /** The attempt's result as the engine stores it: an Exit of the workflow's own codec. */
 const AttemptExit = Schema.toCodecJson(
-  Schema.Exit(CardAttemptResult, BoardStorageFailed, Schema.Defect()),
+  Schema.Exit(GoalTaskAttemptResult, BoardStorageFailed, Schema.Defect()),
 );
 /** The execution's result: that Exit inside the storage's `Complete`. */
 const StoredResult = Schema.fromJsonString(Schema.TaggedStruct("Complete", { exit: AttemptExit }));
@@ -58,6 +68,7 @@ describe("developer decision rows from 0.0.17", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const file = yield* tempFile;
+        const unreadable = { kind: { _tag: "Unknown" }, createdAt: 4_000 };
         const rows = [
           { id: "waiting", status: "suspended", payload: yield* legacy("a", 1_000) },
           { id: "answered", status: "completed", payload: yield* legacy("b", 2_000) },
@@ -65,11 +76,7 @@ describe("developer decision rows from 0.0.17", () => {
           {
             id: "unreadable",
             status: "suspended",
-            payload: yield* encodeJson({
-              ...identity("d"),
-              kind: { _tag: "Unknown" },
-              createdAt: 4_000,
-            }),
+            payload: yield* encodeJson({ ...legacyIdentity("d"), ...unreadable }),
           },
         ];
         // The facts as the app stores them now, with the kind's case under type.
@@ -103,26 +110,29 @@ describe("developer decision rows from 0.0.17", () => {
         yield* Effect.gen(function* () {
           expect(
             yield* sqlAll(
-              "SELECT payload_json, created_at FROM owner_workflow_executions ORDER BY payload_json ->> '$.cardId'",
+              "SELECT payload_json, created_at FROM owner_workflow_executions ORDER BY payload_json ->> '$.goalTaskId'",
             ),
           ).toEqual([
             { payload_json: yield* encodePayload(identity("a")), created_at: 1_000 },
             { payload_json: yield* encodePayload(identity("b")), created_at: 2_000 },
             { payload_json: yield* encodePayload(identity("c")), created_at: 3_000 },
-            { payload_json: rows[3]?.payload, created_at: null },
+            {
+              payload_json: yield* encodeJson({ ...identity("d"), ...unreadable }),
+              created_at: null,
+            },
           ]);
           expect(
             yield* sqlAll(
-              `SELECT e.payload_json ->> '$.cardId' AS card, f.seq, f.kind_json, f.observed_at
+              `SELECT e.payload_json ->> '$.goalTaskId' AS goalTask, f.seq, f.kind_json, f.observed_at
                FROM developer_decision_facts f JOIN owner_workflow_executions e USING (execution_id)
-               ORDER BY card`,
+               ORDER BY goalTask`,
             ),
           ).toEqual(
             [
               ["a", 1_000],
               ["b", 2_000],
               ["c", 3_000],
-            ].map(([card, at]) => ({ card, seq: 1, kind_json: kindJson, observed_at: at })),
+            ].map(([goalTask, at]) => ({ goalTask, seq: 1, kind_json: kindJson, observed_at: at })),
           );
           // Asking the same occasion again is the same request, not a conflicting one.
           const executionId = yield* DeveloperDecisionExecution.executionId(identity("a"));
@@ -140,7 +150,7 @@ describe("developer decision rows from 0.0.17", () => {
   );
 });
 
-describe("card decisions about a run whose effects are unknown", () => {
+describe("decisions about a Goal task's run whose effects are unknown", () => {
   const plan = (statuses: ReadonlyArray<readonly [string, string]>) =>
     encodeJson({
       summary: "Board",
@@ -157,18 +167,18 @@ describe("card decisions about a run whose effects are unknown", () => {
   type Request = readonly [id: string, cardId: string, status: string, kindJson: string];
 
   /**
-   * A database one step before the migration, with session `s` on Goal `g` showing `cards`, the
-   * card requests and `fixture` SQL; then the app opens it and `check` reads what it migrated.
+   * A database one step before the migration, with session `s` on Goal `g` showing `goalTasks`,
+   * their requests and `fixture` SQL; then the app opens it and `check` reads what it migrated.
    */
   const migrated = <E>(input: {
-    readonly cards: ReadonlyArray<readonly [string, string]>;
+    readonly goalTasks: ReadonlyArray<readonly [string, string]>;
     readonly requests: ReadonlyArray<Request>;
     readonly fixture: string;
     readonly check: Effect.Effect<void, E, SqlClient.SqlClient>;
   }) =>
     Effect.gen(function* () {
       const file = yield* tempFile;
-      const before = yield* plan(input.cards);
+      const before = yield* plan(input.goalTasks);
       const payloads = yield* Effect.forEach(
         input.requests,
         ([id, cardId]) =>
@@ -225,11 +235,11 @@ describe("card decisions about a run whose effects are unknown", () => {
   const board = sqlAll(
     `SELECT c.value ->> '$.id' AS id, c.value ->> '$.status' AS status
      FROM session_workflows w JOIN workflow_state_revisions r ON r.id = w.revision_id,
-       json_each(r.plan_json, '$.cards') c
+       json_each(r.plan_json, '$.goalTasks') c
      WHERE w.session_id = 's' ORDER BY c.key`,
   );
   const boardChanges = sqlAll(
-    `SELECT c.revision_id, c.card_ids_json, r.goal_instance_id, r.author_json
+    `SELECT c.revision_id, c.goal_task_ids_json, r.goal_instance_id, r.author_json
      FROM workflow_board_changes c JOIN workflow_state_revisions r ON r.id = c.revision_id`,
   );
   /** The requests `table` holds rows of, by their occasion: a later step gives them new ids. */
@@ -242,18 +252,18 @@ describe("card decisions about a run whose effects are unknown", () => {
       (rows) => rows.map(({ key }) => key),
     );
 
-  it.effect("go, and a card that waited on one is ready again", () =>
+  it.effect("go, and a Goal task that waited on one is ready again", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const uncertainJson = yield* uncertain;
         const retryJson = yield* encodeJson(kind);
         const legacyUncertain = yield* encodeJson({
-          ...identity("d"),
+          ...legacyIdentity("d"),
           kind: { _tag: "UncertainSideEffect", runId: "run-1", toolNames: [] },
           createdAt: 1,
         });
         yield* migrated({
-          cards: [
+          goalTasks: [
             ["a", "human_decision"],
             ["b", "human_decision"],
             ["c", "human_decision"],
@@ -301,22 +311,29 @@ describe("card decisions about a run whose effects are unknown", () => {
               { id: "d", status: "in_progress" },
             ]);
             expect(yield* boardChanges).toEqual([
-              { revision_id: 2, card_ids_json: '["a"]', goal_instance_id: "g", author_json: null },
+              {
+                revision_id: 2,
+                goal_task_ids_json: '["a"]',
+                goal_instance_id: "g",
+                author_json: null,
+              },
             ]);
             expect(
-              yield* sqlAll("SELECT card_id, reason FROM board_cards ORDER BY card_id"),
+              yield* sqlAll("SELECT goal_task_id, reason FROM goal_tasks ORDER BY goal_task_id"),
             ).toEqual([
-              { card_id: "a", reason: null },
-              { card_id: "b", reason: '{"type":"DeadLettered"}' },
+              { goal_task_id: "a", reason: null },
+              { goal_task_id: "b", reason: '{"type":"DeadLettered"}' },
             ]);
             expect(
-              yield* sqlAll("SELECT card_id, result_json FROM card_attempts ORDER BY card_id"),
+              yield* sqlAll(
+                "SELECT goal_task_id, result_json FROM goal_task_attempts ORDER BY goal_task_id",
+              ),
             ).toEqual([
               {
-                card_id: "a",
+                goal_task_id: "a",
                 result_json: '{"type":"Failed","failure":{"type":"Agent","code":"not_started"}}',
               },
-              { card_id: "b", result_json: '{"type":"Superseded"}' },
+              { goal_task_id: "b", result_json: '{"type":"Superseded"}' },
             ]);
           }),
         });
@@ -324,7 +341,7 @@ describe("card decisions about a run whose effects are unknown", () => {
     ),
   );
 
-  it.effect("answered before the card moved, move the card as the answer said", () =>
+  it.effect("answered before the Goal task moved, move it as the answer said", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const uncertainJson = yield* uncertain;
@@ -338,7 +355,7 @@ describe("card decisions about a run whose effects are unknown", () => {
           { concurrency: 1 },
         );
         yield* migrated({
-          cards: [
+          goalTasks: [
             ["e", "human_decision"],
             ["f", "human_decision"],
             ["g", "human_decision"],
@@ -360,7 +377,7 @@ describe("card decisions about a run whose effects are unknown", () => {
             expect(yield* boardChanges).toEqual([
               {
                 revision_id: 2,
-                card_ids_json: '["e","f"]',
+                goal_task_ids_json: '["e","f"]',
                 goal_instance_id: "g",
                 author_json: null,
               },
@@ -374,10 +391,10 @@ describe("card decisions about a run whose effects are unknown", () => {
   );
 });
 
-describe("card attempt workflows that ended Fenced", () => {
+describe("Goal task attempt workflows that ended Fenced", () => {
   const notStarted = Exit.succeed(
-    CardAttemptResult.cases.Failed.make({
-      failure: CardFailure.cases.Agent.make({ code: "not_started" }),
+    GoalTaskAttemptResult.cases.Failed.make({
+      failure: GoalTaskFailure.cases.Agent.make({ code: "not_started" }),
     }),
   );
 

@@ -59,7 +59,7 @@ export const allCopyText = (questions: ReadonlyArray<DomainQuestion>): string =>
     .map(({ copyText }) => copyText)
     .join("\n\n---\n\n");
 
-/** A question's state in a card prompt: the default it is built with, or the answer. */
+/** A question's state in a Goal task prompt: the default it is built with, or the answer. */
 export const questionStatusText = (question: DomainQuestion): string =>
   question.answer === null
     ? `미응답 — 기본값(${question.defaultChoiceId})으로 구현`

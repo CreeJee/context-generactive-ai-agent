@@ -4,17 +4,17 @@ import {
   type ExpectedResult,
   ExpectedResultId,
   ExpectedResultStatus,
-  type Card,
-  CardWork,
+  type GoalTask,
+  GoalTaskWork,
 } from "./contracts.ts";
 
 export { ExpectedResultStatus } from "./contracts.ts";
 import { WorkflowStorageError } from "./workflow.ts";
 
 /**
- * One judgment of whether the Goal branch meets an expected result, made once every card serving it
- * was done. It holds while the expected result keeps `expectedResultText` and its cards keep the
- * work in `cards`.
+ * One judgment of whether the Goal branch meets an expected result, made once every Goal task serving it
+ * was done. It holds while the expected result keeps `expectedResultText` and its Goal tasks keep the
+ * work in `goalTasks`.
  */
 export const ExpectedResultVerdict = Schema.Struct({
   expectedResultId: ExpectedResultId,
@@ -22,7 +22,7 @@ export const ExpectedResultVerdict = Schema.Struct({
   met: Schema.Boolean,
   summary: Schema.String,
   evidence: Schema.Array(Schema.String),
-  cards: Schema.Array(CardWork),
+  goalTasks: Schema.Array(GoalTaskWork),
   /** The Goal branch commit that was checked; null when no branch was checked out. */
   goalHead: Schema.NullOr(Schema.String),
   runId: Schema.NullOr(Schema.String),
@@ -46,11 +46,11 @@ export const ExpectedResultStanding = Schema.Struct({
 });
 export type ExpectedResultStanding = typeof ExpectedResultStanding.Type;
 
-const byId = Order.mapInput(Order.String, (card: CardWork) => card.id);
-const sameWork = Schema.toEquivalence(Schema.Array(CardWork));
-const workOf = (cards: readonly CardWork[]) =>
+const byId = Order.mapInput(Order.String, (goalTask: GoalTaskWork) => goalTask.id);
+const sameWork = Schema.toEquivalence(Schema.Array(GoalTaskWork));
+const workOf = (goalTasks: readonly GoalTaskWork[]) =>
   Arr.sort(
-    cards.map(({ id, title, description, dependsOn, acceptanceCriteria, ruleRefs }) => ({
+    goalTasks.map(({ id, title, description, dependsOn, acceptanceCriteria, ruleRefs }) => ({
       id,
       title,
       description,
@@ -62,60 +62,62 @@ const workOf = (cards: readonly CardWork[]) =>
   );
 
 /**
- * Which work an expected result's verdict judges: the cards that name it, or the whole finished
+ * Which work an expected result's verdict judges: the Goal tasks that name it, or the whole finished
  * Plan.
  */
 export type ExpectedResultServed = "named" | "whole_plan";
 
 /**
- * The cards that serve an expected result: every card that names it. An expected result no card
- * names is served by the whole Plan once every card is done, and is judged on all of its work:
- * Plans saved before cards named their expected results name none, and a planner may miss one the
- * other cards reached.
+ * The Goal tasks that serve an expected result: every Goal task that names it. An expected result no Goal task
+ * names is served by the whole Plan once every Goal task is done, and is judged on all of its work:
+ * Plans saved before Goal tasks named their expected results name none, and a planner may miss one the
+ * other Goal tasks reached.
  */
-export const servingCards = (input: {
-  readonly cards: readonly Card[];
+export const servingGoalTasks = (input: {
+  readonly goalTasks: readonly GoalTask[];
   readonly expectedResultId: string;
-}): { readonly served: ExpectedResultServed; readonly cards: readonly Card[] } => {
-  const naming = input.cards.filter((card) =>
-    card.expectedResults.includes(input.expectedResultId),
+}): { readonly served: ExpectedResultServed; readonly goalTasks: readonly GoalTask[] } => {
+  const naming = input.goalTasks.filter((goalTask) =>
+    goalTask.expectedResults.includes(input.expectedResultId),
   );
   const wholePlan =
     naming.length === 0 &&
-    input.cards.length > 0 &&
-    input.cards.every((card) => card.status === "done");
+    input.goalTasks.length > 0 &&
+    input.goalTasks.every((goalTask) => goalTask.status === "done");
   return wholePlan
-    ? { served: "whole_plan", cards: input.cards }
-    : { served: "named", cards: naming };
+    ? { served: "whole_plan", goalTasks: input.goalTasks }
+    : { served: "named", goalTasks: naming };
 };
 
-/** The cards an expected result's verdict judges, by id. */
-export const servingCardWork = (input: {
-  readonly cards: readonly Card[];
+/** The Goal tasks an expected result's verdict judges, by id. */
+export const servingGoalTaskWork = (input: {
+  readonly goalTasks: readonly GoalTask[];
   readonly expectedResultId: string;
-}) => workOf(servingCards(input).cards);
+}) => workOf(servingGoalTasks(input).goalTasks);
 
 /**
- * Each expected result of the Goal with its status, from the Plan's cards and each expected
+ * Each expected result of the Goal with its status, from the Plan's Goal tasks and each expected
  * result's latest verdict.
  */
 export const expectedResultStandings = ({
   expectedResults,
-  cards,
+  goalTasks,
   latest,
 }: {
   readonly expectedResults: readonly ExpectedResult[];
-  readonly cards: readonly Card[];
+  readonly goalTasks: readonly GoalTask[];
   readonly latest: readonly ExpectedResultVerdict[];
 }): ReadonlyArray<ExpectedResultStanding> =>
   expectedResults.map(({ id, text }) => {
-    const serving = servingCards({ cards, expectedResultId: id }).cards;
-    const pending = serving.filter((card) => card.status !== "done").map((card) => card.id);
+    const serving = servingGoalTasks({ goalTasks, expectedResultId: id }).goalTasks;
+    const pending = serving
+      .filter((goalTask) => goalTask.status !== "done")
+      .map((goalTask) => goalTask.id);
     const verdict = latest.find((candidate) => candidate.expectedResultId === id);
     const holds =
       verdict !== undefined &&
       verdict.expectedResultText === text &&
-      sameWork(workOf(verdict.cards), workOf(serving));
+      sameWork(workOf(verdict.goalTasks), workOf(serving));
     const status: ExpectedResultStatus =
       serving.length === 0
         ? ExpectedResultStatus.cases.Unplanned.make({})
@@ -135,7 +137,7 @@ const StoredVerdict = Schema.Struct({
   met: Schema.BooleanFromBit,
   summary: Schema.String,
   evidence: Schema.fromJsonString(Schema.Array(Schema.String)),
-  cards: Schema.fromJsonString(Schema.Array(CardWork)),
+  goalTasks: Schema.fromJsonString(Schema.Array(GoalTaskWork)),
   goalHead: Schema.NullOr(Schema.String),
   runId: Schema.NullOr(Schema.String),
   at: Schema.String,
@@ -163,9 +165,9 @@ export class ExpectedResultLedger extends Context.Service<
         Request: Schema.Struct({ goalInstanceId: Schema.String, verdict: StoredVerdict }),
         execute: ({ goalInstanceId, verdict }) =>
           sql`INSERT INTO workflow_expected_result_verdicts (goal_instance_id, expected_result_id, expected_result_text, met,
-              summary, evidence_json, cards_json, goal_head, run_id, at)
+              summary, evidence_json, goal_tasks_json, goal_head, run_id, at)
             VALUES (${goalInstanceId}, ${verdict.expectedResultId}, ${verdict.expectedResultText}, ${verdict.met},
-              ${verdict.summary}, ${verdict.evidence}, ${verdict.cards}, ${verdict.goalHead},
+              ${verdict.summary}, ${verdict.evidence}, ${verdict.goalTasks}, ${verdict.goalHead},
               ${verdict.runId}, ${verdict.at})`,
       });
       const latest = SqlSchema.findAll({
@@ -173,7 +175,7 @@ export class ExpectedResultLedger extends Context.Service<
         Result: StoredVerdict,
         execute: (goalInstanceId) =>
           sql`SELECT expected_result_id AS "expectedResultId", expected_result_text AS "expectedResultText", met,
-              summary, evidence_json AS evidence, cards_json AS cards, goal_head AS "goalHead",
+              summary, evidence_json AS evidence, goal_tasks_json AS "goalTasks", goal_head AS "goalHead",
               run_id AS "runId", at
             FROM workflow_expected_result_verdicts verdict
             WHERE goal_instance_id = ${goalInstanceId}
@@ -185,7 +187,7 @@ export class ExpectedResultLedger extends Context.Service<
       const stored = <C>(cause: C) => WorkflowStorageError.make({ cause });
       return {
         record: (goalInstanceId, verdict) =>
-          insert({ goalInstanceId, verdict: Struct.evolve(verdict, { cards: workOf }) }).pipe(
+          insert({ goalInstanceId, verdict: Struct.evolve(verdict, { goalTasks: workOf }) }).pipe(
             Effect.mapError(stored),
           ),
         latest: (goalInstanceId) => latest(goalInstanceId).pipe(Effect.mapError(stored)),

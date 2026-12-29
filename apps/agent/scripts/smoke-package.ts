@@ -217,13 +217,16 @@ const program = Effect.gen(function* () {
     `${vocabulary.prompt.length} characters`,
   );
 
-  const card = {
-    koreanName: "Card",
+  const goalTask = {
+    koreanName: "Goal task",
     englishName: null,
     meaning: "One step.",
     forbiddenSynonyms: [],
   };
-  const changed = yield* post(`/api/projects/${projectId}/vocabulary`, { type: "save", ...card });
+  const changed = yield* post(`/api/projects/${projectId}/vocabulary`, {
+    type: "save",
+    ...goalTask,
+  });
   yield* check(
     "vocabulary entry added by the user",
     changed.status === 200,

@@ -102,7 +102,8 @@ testAgent()("compaction over recorded history", (it) => {
       const nodes = yield* Nodes;
       const lines = Array.from(
         { length: 30 },
-        (_, index) => `<frame id="1:${index}" name="${index % 10 === 3 ? "Price Card" : "Row"}" />`,
+        (_, index) =>
+          `<frame id="1:${index}" name="${index % 10 === 3 ? "Price Goal task" : "Row"}" />`,
       );
       const text = lines.join("\n");
       const own = yield* nodes.append({ ...at, kind: "tool_result", text });
@@ -110,17 +111,17 @@ testAgent()("compaction over recorded history", (it) => {
       const tools = (yield* MemoryTools).toolsFor(at, MemoryToolScope.Project());
       const search = (params: JsonValue) => callTool(tools, "read_tool_result", params);
       const offsetOf = (index: number) => text.indexOf(lines[index] ?? "");
-      expect(yield* search({ id: own.id, search: "price card" })).toEqual({
+      expect(yield* search({ id: own.id, search: "price Goal task" })).toEqual({
         id: own.id,
         kind: "tool_result",
-        query: "price card",
+        query: "price Goal task",
         matches: [3, 13, 23].map((index) => ({ offset: offsetOf(index), text: lines[index] })),
         nextOffset: null,
         length: text.length,
       });
       // From an offset on, the matches before it are passed over.
       expect(
-        yield* search({ id: own.id, search: "Price Card", offset: offsetOf(4) }),
+        yield* search({ id: own.id, search: "Price Goal task", offset: offsetOf(4) }),
       ).toMatchObject({ matches: [13, 23].map((index) => ({ offset: offsetOf(index) })) });
       // Past 20 matches, the next search starts after the last one shown.
       const rows = lines.flatMap((line, index) => (line.includes("Row") ? [index] : []));

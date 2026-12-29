@@ -8,9 +8,9 @@ import {
   WorkflowActionRequest,
   workflowActions,
 } from "../../src/workflow/actions.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
 import { WorkflowTools } from "../../src/workflow/tools.ts";
-import { PlanDependencyIssue } from "../../src/workflow/plan-schedule.ts";
+import { PlanDependencyIssue } from "../../src/workflow/goal-task-dependencies.ts";
 import { WorkflowState } from "../../src/workflow/contracts.ts";
 import { WorkflowStorageError, Workflows } from "../../src/workflow/workflow.ts";
 import type { JsonValue } from "../../src/json.ts";
@@ -33,7 +33,7 @@ const goal = {
 
 const plan = {
   summary: "Persist and expose workflow artifacts",
-  cards: [
+  goalTasks: [
     {
       id: "store",
       title: "Store artifacts",
@@ -64,22 +64,22 @@ const executing = Effect.fnUntraced(function* (sessionId: string) {
 
 const plannerRun = BoardAuthor.cases.Run.make({ runId: "test" });
 
-/** Moves the card through the board to done, as Goal orchestration does. */
-const finishCard = Effect.fnUntraced(function* (sessionId: string, cardId: string) {
+/** Moves the Goal task through the board to done, as Goal orchestration does. */
+const finishGoalTask = Effect.fnUntraced(function* (sessionId: string, goalTaskId: string) {
   const workflows = yield* Workflows;
-  yield* workflows.transitionCard(
+  yield* workflows.transitionGoalTask(
     sessionId,
-    { cardId, from: "ready", to: "in_progress" },
+    { goalTaskId, from: "ready", to: "in_progress" },
     plannerRun,
   );
-  yield* workflows.transitionCard(
+  yield* workflows.transitionGoalTask(
     sessionId,
-    { cardId, from: "in_progress", to: "verify" },
+    { goalTaskId, from: "in_progress", to: "verify" },
     plannerRun,
   );
-  return yield* workflows.transitionCard(
+  return yield* workflows.transitionGoalTask(
     sessionId,
-    { cardId, from: "verify", to: "done" },
+    { goalTaskId, from: "verify", to: "done" },
     plannerRun,
   );
 });
@@ -174,13 +174,13 @@ testAgent()("Workflows", (it) => {
       const failure = yield* Effect.flip(
         workflows.writePlan(id, {
           ...plan,
-          cards: plan.cards.map((card) => ({ ...card, dependsOn: ["missing"] })),
+          goalTasks: plan.goalTasks.map((goalTask) => ({ ...goalTask, dependsOn: ["missing"] })),
         }),
       );
       expect(failure).toMatchObject({
         issues: [
           PlanDependencyIssue.cases.UnknownDependency.make({
-            cardId: "store",
+            goalTaskId: "store",
             dependsOn: "missing",
           }),
         ],
@@ -189,18 +189,18 @@ testAgent()("Workflows", (it) => {
     }),
   );
 
-  it.effect("refuses Plan cards that name expected results the Goal does not have", () =>
+  it.effect("refuses Plan Goal tasks that name expected results the Goal does not have", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.writeGoal(id, goal);
       const writePlan = yield* workflowTool(id, "planning", "write_plan");
-      const [store] = plan.cards;
+      const [store] = plan.goalTasks;
       expect(
-        yield* writePlan({ ...plan, cards: [{ ...store, expectedResults: ["O1", "O9"] }] }),
+        yield* writePlan({ ...plan, goalTasks: [{ ...store, expectedResults: ["O1", "O9"] }] }),
       ).toEqual({
         error: "plan_expected_results_rejected",
-        issues: ["card store names expected result O9, which the current Goal does not have"],
+        issues: ["Goal task store names expected result O9, which the current Goal does not have"],
       });
       expect((yield* workflows.get(id)).plan).toBeNull();
 
@@ -210,31 +210,37 @@ testAgent()("Workflows", (it) => {
       const refused = yield* Effect.flip(
         workflows.editPlan(
           id,
-          { planVersion: 1, edits: [{ action: "add", card: added }] },
+          { planVersion: 1, edits: [{ action: "add", goalTask: added }] },
           BoardAuthor.cases.Run.make({ runId }),
         ),
       );
       expect(refused).toMatchObject({
         _tag: "PlanExpectedResultsRejected",
-        unknown: [{ cardId: "expose", expectedResultId: "O2" }],
+        unknown: [{ goalTaskId: "expose", expectedResultId: "O2" }],
       });
       yield* workflows.editPlan(
         id,
-        { planVersion: 1, edits: [{ action: "add", card: { ...added, expectedResults: ["O1"] } }] },
+        {
+          planVersion: 1,
+          edits: [{ action: "add", goalTask: { ...added, expectedResults: ["O1"] } }],
+        },
         BoardAuthor.cases.Run.make({ runId }),
       );
 
-      // Once the Goal drops O1, its cards still take edits that do not name expected results.
+      // Once the Goal drops O1, its Goal tasks still take edits that do not name expected results.
       yield* workflows.writeGoal(id, {
         ...goal,
         expectedResults: [{ id: "O2", text: "Replaced" }],
       });
       const edited = yield* workflows.editPlan(
         id,
-        { planVersion: 2, edits: [{ action: "edit", cardId: "expose", patch: { title: "Show" } }] },
+        {
+          planVersion: 2,
+          edits: [{ action: "edit", goalTaskId: "expose", patch: { title: "Show" } }],
+        },
         BoardAuthor.cases.Run.make({ runId }),
       );
-      expect(edited.plan?.cards[1]).toMatchObject({
+      expect(edited.plan?.goalTasks[1]).toMatchObject({
         id: "expose",
         title: "Show",
         expectedResults: ["O1"],
@@ -242,7 +248,7 @@ testAgent()("Workflows", (it) => {
     }),
   );
 
-  it.effect("reads cards saved before cards named expected results as serving none", () =>
+  it.effect("reads Goal tasks saved before Goal tasks named expected results as serving none", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
@@ -254,11 +260,13 @@ testAgent()("Workflows", (it) => {
           ...saved,
           plan: {
             ...saved.plan,
-            cards: saved.plan?.cards.map((card) => Struct.omit(card, ["expectedResults"])),
+            goalTasks: saved.plan?.goalTasks.map((goalTask) =>
+              Struct.omit(goalTask, ["expectedResults"]),
+            ),
           },
         }),
       );
-      expect((yield* workflows.get(id)).plan?.cards[0]?.expectedResults).toEqual([]);
+      expect((yield* workflows.get(id)).plan?.goalTasks[0]?.expectedResults).toEqual([]);
     }),
   );
 
@@ -285,7 +293,7 @@ testAgent()("Workflows", (it) => {
         version: 2,
         status: "ready",
         summary: "Revised execution scope",
-        cards: [{ status: "ready", evidence: [] }],
+        goalTasks: [{ status: "ready", evidence: [] }],
       });
       expect(state.ledger.slice(-2)).toMatchObject([
         { kind: "plan_replanned", detail: "plan v2 (ready)" },
@@ -295,53 +303,53 @@ testAgent()("Workflows", (it) => {
     }),
   );
 
-  it.effect("keeps the progress of cards a replan leaves unchanged", () =>
+  it.effect("keeps the progress of Goal tasks a replan leaves unchanged", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* executing(id);
-      yield* finishCard(id, "store");
-      const [store] = plan.cards;
+      yield* finishGoalTask(id, "store");
+      const [store] = plan.goalTasks;
       const expose = {
         ...store,
         id: "expose",
         title: "Expose artifacts",
         dependsOn: ["store"],
       };
-      const kept = yield* workflows.writePlan(id, { ...plan, cards: [store, expose] });
-      expect(kept.plan?.cards).toMatchObject([
+      const kept = yield* workflows.writePlan(id, { ...plan, goalTasks: [store, expose] });
+      expect(kept.plan?.goalTasks).toMatchObject([
         { id: "store", status: "done" },
         { id: "expose", status: "ready" },
       ]);
-      // Which expected results a card serves is not its work: naming one keeps the card's progress.
+      // Which expected results a Goal task serves is not its work: naming one keeps the Goal task's progress.
       const tagged = yield* workflows.writePlan(id, {
         ...plan,
-        cards: [{ ...store, expectedResults: ["O1"] }, expose],
+        goalTasks: [{ ...store, expectedResults: ["O1"] }, expose],
       });
-      expect(tagged.plan?.cards).toMatchObject([
+      expect(tagged.plan?.goalTasks).toMatchObject([
         { id: "store", expectedResults: ["O1"], status: "done" },
         { id: "expose", status: "ready" },
       ]);
-      // A card whose fields change starts over.
+      // A Goal task whose fields change starts over.
       const changed = yield* workflows.writePlan(id, {
         ...plan,
-        cards: [{ ...store, description: "Persist elsewhere" }, expose],
+        goalTasks: [{ ...store, description: "Persist elsewhere" }, expose],
       });
-      expect(changed.plan?.cards).toMatchObject([
+      expect(changed.plan?.goalTasks).toMatchObject([
         { id: "store", status: "ready" },
         { id: "expose", status: "backlog" },
       ]);
     }),
   );
 
-  it.effect("edits some cards through edit_plan as one next version", () =>
+  it.effect("edits some Goal tasks through edit_plan as one next version", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* executing(id);
-      yield* finishCard(id, "store");
+      yield* finishGoalTask(id, "store");
       const editPlan = yield* workflowTool(id, "running", "edit_plan");
-      const card = {
+      const goalTask = {
         title: "Expose artifacts",
         description: "Show the Plan on the page",
         dependsOn: ["store"],
@@ -354,24 +362,28 @@ testAgent()("Workflows", (it) => {
           planVersion: 1,
           summary: "Persist and expose artifacts",
           edits: [
-            { action: "add", card: { ...card, id: "expose" } },
-            { action: "add", card: { ...card, id: "docs", dependsOn: ["expose"] }, index: 0 },
-            { action: "edit", cardId: "expose", patch: { title: "Expose the Plan" } },
+            { action: "add", goalTask: { ...goalTask, id: "expose" } },
+            {
+              action: "add",
+              goalTask: { ...goalTask, id: "docs", dependsOn: ["expose"] },
+              index: 0,
+            },
+            { action: "edit", goalTaskId: "expose", patch: { title: "Expose the Plan" } },
             {
               action: "patch_items",
-              cardId: "expose",
+              goalTaskId: "expose",
               list: "acceptanceCriteria",
               add: ["Tests verify the exposed view"],
               remove: ["The page shows the Plan"],
             },
-            { action: "move", cardId: "docs", index: 2 },
+            { action: "move", goalTaskId: "docs", index: 2 },
           ],
         }),
       ).toMatchObject({
         phase: "running",
         plan: {
           version: 2,
-          cards: [
+          goalTasks: [
             { id: "store", status: "done" },
             { id: "expose", title: "Expose the Plan", status: "ready" },
             { id: "docs", status: "backlog" },
@@ -381,7 +393,7 @@ testAgent()("Workflows", (it) => {
       expect((yield* workflows.get(id)).plan).toMatchObject({
         version: 2,
         summary: "Persist and expose artifacts",
-        cards: [
+        goalTasks: [
           { id: "store" },
           { id: "expose", acceptanceCriteria: ["Tests verify the exposed view"] },
           { id: "docs" },
@@ -392,17 +404,17 @@ testAgent()("Workflows", (it) => {
         yield* editPlan({
           planVersion: 2,
           edits: [
-            { action: "remove", cardId: "docs" },
-            { action: "edit", cardId: "store", patch: { title: "Changed" } },
+            { action: "remove", goalTaskId: "docs" },
+            { action: "edit", goalTaskId: "store", patch: { title: "Changed" } },
           ],
         }),
-      ).toEqual({ error: "plan_edit_refused", reason: "card_finished" });
+      ).toEqual({ error: "plan_edit_refused", reason: "goal_task_finished" });
       expect(
-        yield* editPlan({ planVersion: 1, edits: [{ action: "remove", cardId: "docs" }] }),
+        yield* editPlan({ planVersion: 1, edits: [{ action: "remove", goalTaskId: "docs" }] }),
       ).toEqual({ error: "plan_edit_refused", reason: "plan_version_conflict" });
       expect((yield* workflows.get(id)).plan).toMatchObject({
         version: 2,
-        cards: [{ id: "store" }, { id: "expose" }, { id: "docs" }],
+        goalTasks: [{ id: "store" }, { id: "expose" }, { id: "docs" }],
       });
     }),
   );
@@ -544,9 +556,9 @@ testAgent()("Workflows", (it) => {
       const goalId = original[0]?.goal_instance_id;
       expect(goalId).toEqual(expect.any(String));
       const previous = String(original[1]?.state_json);
-      yield* workflows.transitionCard(
+      yield* workflows.transitionGoalTask(
         id,
-        { cardId: "store", from: "ready", to: "in_progress" },
+        { goalTaskId: "store", from: "ready", to: "in_progress" },
         plannerRun,
       );
       // A method-only Plan revision and a Goal revision both keep the Goal identity.

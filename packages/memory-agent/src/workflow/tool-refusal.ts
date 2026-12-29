@@ -73,7 +73,7 @@ export const goalPlanningRefusal = ToolFailed.make({
   code: workflowPhaseRefusalCode,
   tag: "WorkflowPhaseRefused",
   detail:
-    "While planning the Goal, calls that can change the project's files are refused: writing or deleting files, commands that do more than look, skills, programs, subagents and delegation. Read and search the project, run commands that only look, and put the change in the Plan as a card; card agents make it once the Plan is approved.",
+    "While planning the Goal, calls that can change the project's files are refused: writing or deleting files, commands that do more than look, skills, programs, subagents and delegation. Read and search the project, run commands that only look, and put the change in the Plan as a Goal task; Goal task agents make it once the Plan is approved.",
   refused: true,
 });
 
@@ -82,7 +82,7 @@ export const boardRunningFileRefusal = ToolFailed.make({
   code: workflowPhaseRefusalCode,
   tag: "WorkflowPhaseRefused",
   detail:
-    "While the Goal's board is running, direct file edits (write_file, edit_file, delete_file) are refused. Put the file change in the Plan as a card with edit_plan so a card agent makes and verifies it in its worktree.",
+    "While the Goal's board is running, direct file edits (write_file, edit_file, delete_file) are refused. Put the file change in the Plan as a Goal task with edit_plan so a Goal task agent makes and verifies it in its worktree.",
   refused: true,
 });
 

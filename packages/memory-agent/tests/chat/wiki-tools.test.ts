@@ -2,10 +2,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { Context, Effect, FileSystem, Layer, Option, Path, Ref, Schema } from "effect";
 import { GoalMerges } from "../../src/goal-board/merge-queue.ts";
-import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
+import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
 import { GoalSchedules } from "../../src/goal-board/goal-schedules.ts";
 import { GoalMergeState } from "../../src/goal-board/contracts.ts";
-import { VerdictFailure } from "../../src/goal-board/failures.ts";
+import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { WorkflowTools } from "../../src/workflow/tools.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { freshSession, testAgent } from "../support/test-env.ts";
@@ -59,7 +59,7 @@ const session = (goal: { version: number; status: string }, projectRoot = "/test
       projectRoot,
       goalInstanceId: "g1",
       goal,
-      planCards: [
+      planGoalTasks: [
         { id: "a", dependsOn: [], boundaries: ["a.ts"] },
         { id: "b", dependsOn: [], boundaries: ["b.ts"] },
       ],
@@ -239,7 +239,7 @@ describe("wiki tools", () => {
       const report = yield* tools.resolvePlanGraph({});
       expect(report).toMatchObject({
         missingDependencies: [{ from: "a", to: "b", fromFile: "a.ts", toFile: "b.ts" }],
-        relatedAdrs: [{ cardId: "a", adrIds: ["adr-new"] }],
+        relatedAdrs: [{ goalTaskId: "a", adrIds: ["adr-new"] }],
       });
       // read_wiki still shows the superseded one as history.
       const read = yield* tools.readWiki();
@@ -315,7 +315,7 @@ testAgent()("WorkflowTools wiki approval", (it) => {
         status: "active",
       });
       const goalId = (yield* workflows.goalInstanceId(id)) ?? "missing";
-      const attempts = yield* CardAttempts;
+      const attempts = yield* GoalTaskAttempts;
       const schedules = yield* GoalSchedules;
       yield* attempts.registerGoal({
         goalInstanceId: goalId,

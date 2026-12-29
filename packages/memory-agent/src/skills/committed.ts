@@ -7,8 +7,8 @@ const folderLimit = 10_000;
 
 /**
  * The skill folders under `<root>/.agents/skills` that the commit checked out in `root` has. A
- * card's worktree starts from a commit, so a folder only the user's copy has (saved there
- * and never committed) is not one a card can run. None when git cannot answer (git missing, not a
+ * Goal task's worktree starts from a commit, so a folder only the user's copy has (saved there
+ * and never committed) is not one a Goal task can run. None when git cannot answer (git missing, not a
  * repository, no commit yet): then every folder there counts, as nothing else can see the folder.
  */
 export const committedSkillFolders = Effect.fn("Skills.committedFolders")(function* (root: string) {

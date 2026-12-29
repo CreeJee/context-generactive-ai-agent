@@ -1,12 +1,12 @@
 import { Schema } from "effect";
 import { tagOf } from "../runtime/failure-tag.ts";
 import { RunFailureCode } from "../runtime/shown-failure.ts";
-import type { CardWorktreeFailed, CardWorktreeFailedReason } from "./worktree.ts";
+import type { GoalTaskWorktreeFailed, GoalTaskWorktreeFailedReason } from "./worktree.ts";
 import { jsonTagged, JsonTaggedUnion } from "../json-tagged-union.ts";
 import { SpecVerificationKind } from "./developer-decision-schema.ts";
 
 /**
- * Why cards fail and why Goal orchestration holds them, as closed literal sets.
+ * Why Goal tasks fail and why they wait (their pending reason), as closed literal sets.
  * Pages pick their wording from the tags; words a model wrote are
  * kept apart in `note` and never branched on. Anything not named here is a `Defect`.
  */
@@ -23,7 +23,7 @@ export const SpecVerificationDetail = Schema.Struct({
 });
 export type SpecVerificationDetail = typeof SpecVerificationDetail.Type;
 
-/** Why a verifier did not pass a card or a Goal branch. Only `Rejected` carries its own words. */
+/** Why a verifier did not pass a Goal task or a Goal branch. Only `Rejected` carries its own words. */
 export const VerdictFailure = Schema.Union([
   /** The verifier found the work short; `note` is what it wrote. */
   Schema.TaggedStruct("Rejected", {
@@ -70,7 +70,7 @@ export const endedWithoutVerdict = VerdictFailure.match({
   Unavailable: () => true,
 });
 
-/** How a card's agent run ended without finishing the card. */
+/** How a Goal task's agent run ended without finishing the Goal task. */
 export const AgentFailureCode = Schema.Literals([
   "model_selection_required",
   "not_started",
@@ -94,14 +94,14 @@ const WorktreeFailureReason = Schema.Literals([
   "ConflictUnresolved",
   "TargetMissing",
   "GitFailed",
-] as const satisfies readonly (keyof (typeof CardWorktreeFailedReason)["cases"])[]);
+] as const satisfies readonly (keyof (typeof GoalTaskWorktreeFailedReason)["cases"])[]);
 
-/** Why one attempt or verification of a card failed. */
-export const CardFailure = JsonTaggedUnion({
+/** Why one attempt or verification of a Goal task failed. */
+export const GoalTaskFailure = JsonTaggedUnion({
   Agent: { code: AgentFailureCode },
   /**
    * Something outside the run cut the agent off (`cutFromOutside`) after its run got somewhere, so
-   * the card runs again off the ladder. `code` is the run's `RUN_ERROR` code. A run that went on
+   * the Goal task runs again and no failure is counted. `code` is the run's `RUN_ERROR` code. A run that went on
    * with a cut one and saved no step is an `Agent` failure instead.
    */
   CutOff: { code: RunFailureCode },
@@ -111,76 +111,77 @@ export const CardFailure = JsonTaggedUnion({
   GoalBranchKeptMoving: {},
   Defect: {},
 });
-export type CardFailure = typeof CardFailure.Type;
+export type GoalTaskFailure = typeof GoalTaskFailure.Type;
 
 /**
- * What the card's next attempt reads about a failure it can act on: the verifier's own words, when
+ * What the Goal task's next attempt reads about a failure it can act on: the verifier's own words, when
  * it wrote why it did not pass the work (the board shows them as the verifier's opinion), the files
  * a verifier changed, or the conflict markers its last run left.
  */
-export const failureNote = (failure: CardFailure): ReadonlyArray<string> =>
-  CardFailure.guards.Verification(failure) && VerdictFailure.guards.Rejected(failure.verdict)
+export const failureNote = (failure: GoalTaskFailure): ReadonlyArray<string> =>
+  GoalTaskFailure.guards.Verification(failure) && VerdictFailure.guards.Rejected(failure.verdict)
     ? [`The verifier did not pass your last work: ${failure.verdict.note}`]
-    : CardFailure.guards.Verification(failure) && VerdictFailure.guards.ChangedWork(failure.verdict)
+    : GoalTaskFailure.guards.Verification(failure) &&
+        VerdictFailure.guards.ChangedWork(failure.verdict)
       ? [
           `A verifier changed files of your work instead of only judging it, so its verdict did not count: ${failure.verdict.files.join(", ")}. Check that each of these files still holds your work, and undo anything the verifier left in it.`,
         ]
-      : CardFailure.guards.Worktree(failure) && failure.reason === "ConflictUnresolved"
+      : GoalTaskFailure.guards.Worktree(failure) && failure.reason === "ConflictUnresolved"
         ? [
             "Your last run left conflict markers in files the Goal branch merge conflicted in, so nothing was committed. The merge is still in progress in your worktree; resolve the remaining conflicts.",
           ]
         : [];
 
-export const worktreeFailure = (failure: CardWorktreeFailed): CardFailure =>
-  CardFailure.cases.Worktree.make({ reason: tagOf(failure.reason) });
+export const worktreeFailure = (failure: GoalTaskWorktreeFailed): GoalTaskFailure =>
+  GoalTaskFailure.cases.Worktree.make({ reason: tagOf(failure.reason) });
 
 /**
- * Why a card agent stopped a card with yield_card instead of finishing it. `note` holds the
- * model's words for the planner and a person; the code never branches on it.
+ * Why a Goal task agent stopped its Goal task with request_goal_task_decision instead of finishing
+ * it. `note` has the model's words for the planner and a person; the code never branches on it.
  */
-export const CardYieldReason = JsonTaggedUnion({
+export const GoalTaskDecisionRequestReason = JsonTaggedUnion({
   /** Out-of-scope prerequisite work must be done first. */
   MissingPrerequisite: { note: Schema.String },
-  /** The card is too large and should be split. */
+  /** The Goal task is too large and should be split. */
   TooLarge: { note: Schema.String },
-  /** A rule or decision the card depends on is unclear. */
+  /** A rule or decision the Goal task depends on is unclear. */
   RuleUnclear: { note: Schema.String },
 });
-export type CardYieldReason = typeof CardYieldReason.Type;
+export type GoalTaskDecisionRequestReason = typeof GoalTaskDecisionRequestReason.Type;
 
-/** Why Goal orchestration stopped or delayed a card, as the board shows it. */
-export const CardHoldReason = JsonTaggedUnion({
-  RetryBackoff: { failure: CardFailure },
+/** Why Goal orchestration stopped or delayed a Goal task, as the board shows it. */
+export const GoalTaskPendingReason = JsonTaggedUnion({
+  RetryBackoff: { failure: GoalTaskFailure },
   /**
-   * The planner replaces the card; no failure when a person asked for it. `awaitingUser`
-   * once a planner run told about it ended and left the card blocked: it waits for the user.
+   * The planner replaces the Goal task; no failure when a person asked for it. `awaitingUser`
+   * once a planner run told about it ended and left the Goal task blocked: it waits for the user.
    */
   ReplanRequested: {
-    failure: Schema.NullOr(CardFailure),
+    failure: Schema.NullOr(GoalTaskFailure),
     awaitingUser: Schema.optionalKey(Schema.Boolean),
   },
-  RepeatedFailure: { failure: CardFailure },
+  RepeatedFailure: { failure: GoalTaskFailure },
   MergeConflict: { files: Schema.Array(Schema.String) },
   /**
-   * The queue dead-lettered the card's item: its payload could not be read. Items an earlier
+   * The queue dead-lettered the Goal task's item: its payload could not be read. Items an earlier
    * version dead-lettered after three deliveries keep it too.
    */
   DeadLettered: {},
-  /** The planner stopped the card or asks a person about it after a Goal change. */
+  /** The planner stopped the Goal task or asks a person about it after a Goal change. */
   GoalChanged: { note: Schema.String },
   UpstreamRegressed: { verdict: VerdictFailure },
-  /** The card agent stopped the card with yield_card; no failure penalty. */
-  Yielded: { reason: CardYieldReason },
+  /** The Goal task agent stopped the Goal task with request_goal_task_decision; no failure penalty. */
+  DecisionRequested: { reason: GoalTaskDecisionRequestReason },
   /**
-   * An answer to a domain question changed a choice the card was built on (4-A 재조정); the card waits
+   * An answer to a domain question changed a choice the Goal task was built on (4-A 재조정); the Goal task waits
    * without a failure penalty until the planner marks it reconciled.
    */
   QuestionReconciling: { questionIds: Schema.Array(Schema.String) },
 });
-export type CardHoldReason = typeof CardHoldReason.Type;
+export type GoalTaskPendingReason = typeof GoalTaskPendingReason.Type;
 
 /** The failure as revision details and logs name it: tags only, never a model's words. */
-export const failureCode = CardFailure.match({
+export const failureCode = GoalTaskFailure.match({
   Agent: (failure) => `agent_${failure.code}`,
   CutOff: (failure) => `cut_off_${failure.code}`,
   Worktree: (failure) => `worktree_${failure.reason}`,

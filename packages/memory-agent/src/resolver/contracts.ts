@@ -28,15 +28,15 @@ export const CodeGraph = Schema.Struct({
 });
 export type CodeGraph = typeof CodeGraph.Type;
 
-/** A card as the resolver sees it; `boundaries` are file or directory paths. */
-export const PlanCard = Schema.Struct({
+/** A Goal task as the resolver sees it; `boundaries` are file or directory paths. */
+export const PlanGoalTask = Schema.Struct({
   id: Schema.String,
   dependsOn: Schema.Array(Schema.String),
   boundaries: Schema.Array(Schema.String),
 });
-export type PlanCard = typeof PlanCard.Type;
+export type PlanGoalTask = typeof PlanGoalTask.Type;
 
-/** Card `from` uses a file inside card `to`'s boundaries but does not depend on it. */
+/** Goal task `from` uses a file inside Goal task `to`'s boundaries but does not depend on it. */
 export const MissingDependency = Schema.Struct({
   from: Schema.String,
   to: Schema.String,
@@ -47,7 +47,7 @@ export const MissingDependency = Schema.Struct({
 });
 export type MissingDependency = typeof MissingDependency.Type;
 
-/** Two cards whose boundaries cover the same files. */
+/** Two Goal tasks whose boundaries cover the same files. */
 export const BoundaryOverlap = Schema.Struct({
   left: Schema.String,
   right: Schema.String,
@@ -55,19 +55,19 @@ export const BoundaryOverlap = Schema.Struct({
 });
 export type BoundaryOverlap = typeof BoundaryOverlap.Type;
 
-/** A card covers more than the file budget (4 files). */
+/** A Goal task covers more than the file budget (4 files). */
 const TooManyFilesWarning = Schema.Struct({
   reason: Schema.Literal("too_many_files"),
-  cardId: Schema.String,
+  goalTaskId: Schema.String,
   fileCount: Schema.Finite,
   limit: Schema.Finite,
 });
 type TooManyFilesWarning = typeof TooManyFilesWarning.Type;
 
-/** A card changes a shared contract module (fanIn >= 5) together with its consumers. */
+/** A Goal task changes a shared contract module (fanIn >= 5) together with its consumers. */
 const ContractMixedWithConsumersWarning = Schema.Struct({
   reason: Schema.Literal("contract_mixed_with_consumers"),
-  cardId: Schema.String,
+  goalTaskId: Schema.String,
   contractFiles: Schema.Array(Schema.String),
   consumerFiles: Schema.Array(Schema.String),
 });
@@ -83,7 +83,7 @@ export const PlanResolution = Schema.Struct({
 });
 export type PlanResolution = typeof PlanResolution.Type;
 
-/** An export identifier that matches a vocabulary entry's forbidden synonym; fails card verification. */
+/** An export identifier that matches a vocabulary entry's forbidden synonym; fails Goal task verification. */
 export const ForbiddenExport = Schema.Struct({
   path: Schema.String,
   symbol: Schema.String,

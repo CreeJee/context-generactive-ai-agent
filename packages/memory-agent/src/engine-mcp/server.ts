@@ -37,7 +37,7 @@ import {
 import {
   CrossProviderMediaConsentMode,
   EmbeddingChoice,
-  CardConcurrency,
+  GoalTaskConcurrency,
   ContextEngineId,
   SummaryStartPercent,
 } from "../config/contracts.ts";
@@ -51,13 +51,13 @@ import {
   type GoalBoard,
   goalBoard,
   type GoalBoardApi,
-  type ShownCard,
+  type ShownGoalTask,
   type ShownDecision,
 } from "../goal-board-client/goal-board-client.ts";
 import { goalBranchOf } from "../goal-board-client/goal-branch.ts";
 import { AppEvents } from "../events/app-events.ts";
 import { GoalMergeState, ProtectedBranches } from "../goal-board/contracts.ts";
-import { CardHoldReason, VerdictFailure } from "../goal-board/failures.ts";
+import { GoalTaskPendingReason, VerdictFailure } from "../goal-board/goal-task-failure-reasons.ts";
 import { BoardActions } from "../goal-board/board-actions.ts";
 import { approveSpec } from "../goal-board/merge-queue.ts";
 import { GoalOrchestration } from "../goal-board/goal-orchestration.ts";
@@ -101,7 +101,7 @@ import { path } from "../runtime/synchronous-path.ts";
 import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
 import { type Adr, AdrStatus } from "../wiki/contracts.ts";
 import { type Overlay, Wiki } from "../wiki/wiki.ts";
-import { noCards } from "../workflow/card.ts";
+import { noGoalTasks } from "../workflow/goal-task.ts";
 import { engineMcpToken, mcpTokenFile } from "./token.ts";
 import { waitForBoard } from "./wait-board.ts";
 
@@ -194,7 +194,7 @@ export type EngineMcpApi = GoalBoardApi &
     | "subagentStatuses"
     | "subagentTranscript"
     | "messageSubagent"
-    | "cardFolder"
+    | "goalTaskFolder"
     | "answerApproval"
     | "enqueue"
     | "queue"
@@ -234,7 +234,7 @@ const ReadBoardInput = Schema.Struct({
   view: Schema.optionalKey(
     Schema.Literals(["summary", "full"]).annotate({
       description:
-        "`summary` keeps on each card only number, id, title, status, dependsOn, risk, held, awaitingApproval, failures, notBefore, stop and commitSha; `full` (the default) keeps every field.",
+        "`summary` keeps on each Goal task only number, id, title, status, dependsOn, risk, suspended, awaitingApproval, failures, notBefore, pendingReason and commitSha; `full` (the default) keeps every field.",
     }),
   ),
 });
@@ -368,7 +368,7 @@ const ReadEngineSettingsInput = Schema.Struct({
 const EngineSettingsEdit = Schema.Union([
   Schema.Struct({
     setting: Schema.Literal("concurrency"),
-    concurrency: Schema.NullOr(CardConcurrency),
+    concurrency: Schema.NullOr(GoalTaskConcurrency),
   }),
   Schema.Struct({
     setting: Schema.Literal("project_order"),
@@ -504,9 +504,9 @@ const ReadGoalAgentsInput = Schema.Struct({
         "Subagent id or unique name to read its transcript; omitted lists all subagents.",
     }),
   ),
-  card: Schema.optionalKey(
+  goalTask: Schema.optionalKey(
     Schema.NonEmptyString.annotate({
-      description: "Card id or `#number` to filter subagents and read its worktree folder.",
+      description: "Goal task id or `#number` to filter subagents and read its worktree folder.",
     }),
   ),
   limit: Schema.optionalKey(
@@ -576,9 +576,9 @@ const ManageKnowledgeJobsInput = Schema.Struct({
 const encodeKnowledgeJobsView = Schema.encodeEffect(ProjectKnowledgeJobsView);
 
 const instructions = `Tools of the context-agent engine on this computer: its Goals, their boards, and its stored memory.
-A Goal belongs to one engine conversation. Its Goal board shows the cards of its Plan; when the Plan is approved the board runs and card agents work the cards in their own git worktrees.
-Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with edit_goal_board (a card, the Plan, or the board as a whole), wait on a board without polling with wait_goal_board (it returns when the board needs you or changes), and answer a decision the board waits for with answer_developer_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
-Inspect a Goal's subagents, card worktree folder and transcript with read_goal_agents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_goal_session.
+A Goal belongs to one engine conversation. Its Goal board shows the Goal tasks of its Plan; when the Plan is approved the board runs and Goal task agents work the Goal tasks in their own git worktrees.
+Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with edit_goal_board (a Goal task, the Plan, or the board as a whole), wait on a board without polling with wait_goal_board (it returns when the board needs you or changes), and answer a decision the board waits for with answer_developer_decision. A change acts at once, as a person's change on the board does; the engine refuses what a Goal task's state does not allow and answers with a reason code.
+Inspect a Goal's subagents, Goal task worktree folder and transcript with read_goal_agents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_goal_session.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user statement it answered, with the corrections made since, with trace_evidence.
 Read the project's wiki (domain pages and rules, ADRs, vocabulary) with list_wiki, read_wiki_page and read_vocabulary; pass a conversation to see its Goal's Overlay on top of Base. Add, change or remove a word as the user confirmed it with edit_vocabulary.
 A Goal's domain questions read with read_domain_questions (copy-paste text per role) and take an answer with answer_domain_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
@@ -667,7 +667,7 @@ const goalOf = ({ workflow }: RunSummary) =>
 /** A decision as the model reads it: what it asks under `kind`, its facts apart, no `_tag`. */
 const decisionView = (decision: ShownDecision) => ({
   request: decision.request,
-  card: decision.card,
+  goalTask: decision.goalTask,
   kind: decision.kind._tag,
   facts: Struct.omit(decision.kind, ["_tag"]),
   factsChanged: decision.factsChanged,
@@ -703,7 +703,7 @@ const approvalView = (approval: PendingApproval) => ({
 
 /**
  * A tagged value as its JSON reads, with its case under `key` instead of `type`. A field
- * already named `key` (CardHoldReason.Yielded's `reason`) moves to `yield<Key>` so it is kept.
+ * already named `key` (GoalTaskPendingReason.DecisionRequested's `reason`) moves to `decisionRequest<Key>` so it is kept.
  */
 const caseUnder = <const K extends string>(
   key: K,
@@ -711,7 +711,9 @@ const caseUnder = <const K extends string>(
 ) => {
   const own = Object.entries(fields);
   const renamed = own.map(([name, value]) =>
-    name === key ? [`yield${key.charAt(0).toUpperCase()}${key.slice(1)}`, value] : [name, value],
+    name === key
+      ? [`decisionRequest${key.charAt(0).toUpperCase()}${key.slice(1)}`, value]
+      : [name, value],
   );
   return { ...Object.fromEntries(renamed), [key]: type };
 };
@@ -723,21 +725,26 @@ const encodedCase =
       Effect.orDie,
       Effect.map((encoded) => caseUnder(key, encoded)),
     );
-/** A card's stop as the model reads it: `{ reason: <case>, ...fields }` (Yielded's own reason under `yieldReason`). */
-const stopCaseUnder = encodedCase(CardHoldReason);
-export const stopCase = (stop: CardHoldReason) => stopCaseUnder("reason", stop);
+/** Why a Goal task is pending, as the model reads it: `{ reason: <case>, ...fields }` (DecisionRequested's own reason under `decisionRequestReason`). */
+const pendingReasonCaseUnder = encodedCase(GoalTaskPendingReason);
+export const pendingReasonCase = (pendingReason: GoalTaskPendingReason) =>
+  pendingReasonCaseUnder("reason", pendingReason);
 const mergeCase = encodedCase(GoalMergeState);
 const verdictCase = encodedCase(VerdictFailure);
 
-/** A card as the model reads it: why Goal orchestration stopped it as `{ reason, ...fields }`, no `_tag`. */
-const optionalCardView = (card: Option.Option<ShownCard>) =>
-  Option.match(card, { onNone: () => Effect.succeed(null), onSome: cardView });
+/** A Goal task as the model reads it: why Goal orchestration stopped it as `{ reason, ...fields }`, no `_tag`. */
+const optionalGoalTaskView = (goalTask: Option.Option<ShownGoalTask>) =>
+  Option.match(goalTask, { onNone: () => Effect.succeed(null), onSome: goalTaskView });
 
-const cardView = Effect.fnUntraced(function* (card: ShownCard) {
-  return { ...card, stop: card.stop === null ? null : yield* stopCase(card.stop) };
+const goalTaskView = Effect.fnUntraced(function* (goalTask: ShownGoalTask) {
+  return {
+    ...goalTask,
+    pendingReason:
+      goalTask.pendingReason === null ? null : yield* pendingReasonCase(goalTask.pendingReason),
+  };
 });
 
-/** The fields a card keeps in the 요약 뷰 (`view: "summary"`). */
+/** The fields a Goal task keeps in the 요약 뷰 (`view: "summary"`). */
 const summaryKeys = [
   "number",
   "id",
@@ -745,11 +752,11 @@ const summaryKeys = [
   "status",
   "dependsOn",
   "risk",
-  "held",
+  "suspended",
   "awaitingApproval",
   "failures",
   "notBefore",
-  "stop",
+  "pendingReason",
   "commitSha",
 ] as const;
 
@@ -761,7 +768,7 @@ const runningView = Effect.fnUntraced(function* (
   return {
     orchestrationStopped: running.orchestrationStopped,
     paused: running.paused,
-    unjudgedCards: running.unjudgedCards,
+    unjudgedGoalTasks: running.unjudgedGoalTasks,
     unjudgedExpectedResults: running.unjudgedExpectedResults,
     targetBranch: running.targetBranch,
     otherGoals: running.otherGoals.map((other) =>
@@ -772,7 +779,7 @@ const runningView = Effect.fnUntraced(function* (
     ...optionalProperty("goalBranch", goalBranch),
     plannerStalled: running.plannerStalled,
     waitingOn: running.waitingOn,
-    allHeld: running.allHeld,
+    allGoalTasksSuspended: running.allGoalTasksSuspended,
     merge: running.merge === null ? null : yield* mergeCase("state", running.merge),
     unjudgedGoal:
       running.unjudgedGoal === null
@@ -792,13 +799,13 @@ const boardView = Effect.fnUntraced(function* (
   board: GoalBoard,
   options: { readonly view?: "summary" | "full"; readonly goalBranch?: string | null } = {},
 ) {
-  const cards = yield* Effect.forEach(board.cards, cardView, { concurrency: 1 });
+  const goalTasks = yield* Effect.forEach(board.goalTasks, goalTaskView, { concurrency: 1 });
   return {
     plan: board.plan,
     boardRunning: board.running !== null,
     running: board.running === null ? null : yield* runningView(board.running, options.goalBranch),
-    cards: cards.map((card) =>
-      options.view === "summary" ? Struct.pick(card, summaryKeys) : card,
+    goalTasks: goalTasks.map((goalTask) =>
+      options.view === "summary" ? Struct.pick(goalTask, summaryKeys) : goalTask,
     ),
     decisions: board.decisions.map(decisionView),
   };
@@ -808,7 +815,7 @@ const boardView = Effect.fnUntraced(function* (
 const refusedChange = (failure: BoardChangeRefused) =>
   refused({
     error: failure.reason,
-    ...optionalProperty("card", failure.card),
+    ...optionalProperty("goalTask", failure.goalTask),
     ...optionalProperty("conversation", failure.conversation),
     ...optionalProperty("decision", failure.decision),
     ...optionalProperty("choices", failure.choices),
@@ -911,8 +918,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               order: listed.rank + 1,
               boardRunning: listed.boardRunning,
               counts: listed.counts,
-              awaitingApproval: listed.awaitingApproval.map(({ cardId, title }) => ({
-                card: cardId,
+              awaitingApproval: listed.awaitingApproval.map(({ goalTaskId, title }) => ({
+                goalTask: goalTaskId,
                 title,
               })),
               ...ids,
@@ -942,7 +949,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
                     plan: null,
                     order: null,
                     boardRunning: false,
-                    counts: noCards,
+                    counts: noGoalTasks,
                     awaitingApproval: [],
                     ...ids,
                   },
@@ -1066,8 +1073,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           const shown = yield* boardView(changed.board);
           return yield* answered({
             changed: change.action,
-            card: yield* optionalCardView(changed.card),
-            now: yield* optionalCardView(changed.now),
+            goalTask: yield* optionalGoalTaskView(changed.goalTask),
+            now: yield* optionalGoalTaskView(changed.now),
             requested: changed.requested,
             other: Option.getOrNull(changed.other),
             board: shown,
@@ -1089,8 +1096,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           return yield* answered({
             answered: reply.choice.trim(),
             decision: decisionView(done.decision),
-            card: yield* optionalCardView(done.card),
-            now: yield* optionalCardView(done.now),
+            goalTask: yield* optionalGoalTaskView(done.goalTask),
+            now: yield* optionalGoalTaskView(done.now),
             board: shown,
           });
         }),
@@ -2396,7 +2403,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   const readGoalAgents = Effect.fn("EngineMcp.readGoalAgents")(function* ({
     conversation,
     subagent,
-    card,
+    goalTask,
     limit,
     before,
   }: typeof ReadGoalAgentsInput.Type) {
@@ -2408,31 +2415,32 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         limit: limit ?? 50,
         ...optionalProperty("before", before),
       });
-      const cardId = page.subagent.board?.cardId ?? null;
-      const cardFolder = cardId === null ? null : yield* api.cardFolder(conversation, cardId);
+      const goalTaskId = page.subagent.board?.goalTaskId ?? null;
+      const goalTaskFolder =
+        goalTaskId === null ? null : yield* api.goalTaskFolder(conversation, goalTaskId);
       return yield* answered({
         conversation,
         subagent: page.subagent,
         messages: page.messages.flatMap(summarizeTranscriptMessage),
         older: page.older,
         activeRun: page.activeRun?.runId ?? null,
-        ...optionalProperty("cardFolder", cardId === null ? undefined : cardFolder),
+        ...optionalProperty("goalTaskFolder", goalTaskId === null ? undefined : goalTaskFolder),
       });
     }
-    if (card !== undefined) {
+    if (goalTask !== undefined) {
       const current = yield* board.read(conversation);
-      const named = card.trim();
+      const named = goalTask.trim();
       const number = /^#(\d+)$/.exec(named)?.[1];
-      const matched = current.cards.find((candidate) =>
+      const matched = current.goalTasks.find((candidate) =>
         number === undefined ? candidate.id === named : candidate.number === Number(number),
       );
-      if (matched === undefined) return yield* refused({ error: "card_not_found", card });
-      const cardFolder = yield* api.cardFolder(conversation, matched.id);
+      if (matched === undefined) return yield* refused({ error: "goal_task_not_found", goalTask });
+      const goalTaskFolder = yield* api.goalTaskFolder(conversation, matched.id);
       return yield* answered({
         conversation,
-        card: matched.id,
-        cardFolder,
-        agents: statuses.filter((agent) => agent.board?.cardId === matched.id),
+        goalTask: matched.id,
+        goalTaskFolder,
+        agents: statuses.filter((agent) => agent.board?.goalTaskId === matched.id),
       });
     }
     return yield* answered({ conversation, agents: statuses });
@@ -2466,14 +2474,14 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               delivery: "queued",
               messageId: message.id,
             })),
-            Match.tag("CardReopened", ({ cardId, cardStatus }) => ({
-              delivery: "card_reopened",
-              cardId,
-              cardStatus,
+            Match.tag("GoalTaskReopened", ({ goalTaskId, goalTaskStatus }) => ({
+              delivery: "goal_task_reopened",
+              goalTaskId,
+              goalTaskStatus,
             })),
-            Match.tag("SentToPlanner", ({ cardId, message }) => ({
+            Match.tag("SentToPlanner", ({ goalTaskId, message }) => ({
               delivery: "sent_to_planner",
-              cardId,
+              goalTaskId,
               messageId: message.id,
             })),
             Match.exhaustive,
@@ -2598,7 +2606,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         input: ListGoalsInput,
         annotations: readOnlyTool,
         description:
-          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, its place in the project's Goal order (`order`, from 1: boards take free slots in this order), how many cards stand in each column (backlog, ready, in_progress, verify, developer_decision, done, blocked), whether the board runs, and the cards waiting for approval. A conversation with a draft Goal (not completed or failed) and no Plan yet is listed too, with `plan` and `order` null, `boardRunning` false, every count 0 and `awaitingApproval` empty. Every item names its `goalInstanceId` (null before one), `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board, edit_goal_board and answer_developer_decision.",
+          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, its place in the project's Goal order (`order`, from 1: boards take free slots in this order), how many Goal tasks stand in each column (backlog, ready, in_progress, verify, developer_decision, done, blocked), whether the board runs, and the Goal tasks waiting for approval. A conversation with a draft Goal (not completed or failed) and no Plan yet is listed too, with `plan` and `order` null, `boardRunning` false, every count 0 and `awaitingApproval` empty. Every item names its `goalInstanceId` (null before one), `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board, edit_goal_board and answer_developer_decision.",
       },
       listGoals,
     ),
@@ -2618,7 +2626,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         input: ReadBoardInput,
         annotations: readOnlyTool,
         description:
-          "Read one conversation's Goal and its board: the Plan's version and status, whether the board runs, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `developerDecision`, `held` (kept in backlog until released), `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval), `failures` (failures in a row), `notBefore` (clock milliseconds before which it is not run again, or null), `stop` (why Goal orchestration stopped or delayed it, `{ reason, ...fields }`, or null; a Yielded stop keeps its own reason as `yieldReason: { type: MissingPrerequisite|TooLarge|RuleUnclear, note }`) and `commitSha` (the Goal branch commit its work landed as, or null). `view` summary keeps on each card only number, id, title, status, dependsOn, risk, held, awaitingApproval, failures, notBefore, stop and commitSha. The answer names the Goal's `goalInstanceId` (null before a Goal), its `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). `running` (null unless the board runs) says whether its orchestration stopped (`orchestrationStopped`), whether the Goal is paused, which cards ended verification without a verdict (`unjudgedCards`), which expected results ended verification without a verdict (`unjudgedExpectedResults`), its `targetBranch`, the project's other Goals (`otherGoals`, each with `waitedFor`), its `goalInstanceId`, `mode` (worktree or sequential), `goalBranch`, `plannerStalled`, `waitingOn` (Goal instances not merged yet), `allHeld` (every card left waits for a person's hold), `merge` (`{ state, ...fields }` or null) and `unjudgedGoal` (`{ failure: { reason, ...fields }, needsUser }` when the Goal-level verification ended without a verdict, or null). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null).",
+          "Read one conversation's Goal and its board: the Plan's version and status, whether the board runs, its Goal tasks in order, and the decisions it waits on a person for. Each Goal task has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (Goal task ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `developerDecision`, `suspended` (kept in backlog until resumed), `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval), `failures` (failures in a row), `notBefore` (clock milliseconds before which it is not run again, or null), `pendingReason` (why Goal orchestration stopped or delayed it, `{ reason, ...fields }`, or null; DecisionRequested keeps its own reason as `decisionRequestReason: { type: MissingPrerequisite|TooLarge|RuleUnclear, note }`) and `commitSha` (the Goal branch commit its work landed as, or null). `view` summary keeps on each Goal task only number, id, title, status, dependsOn, risk, suspended, awaitingApproval, failures, notBefore, pendingReason and commitSha. The answer names the Goal's `goalInstanceId` (null before a Goal), its `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). `running` (null unless the board runs) says whether its orchestration stopped (`orchestrationStopped`), whether the Goal is paused, which Goal tasks ended verification without a verdict (`unjudgedGoalTasks`), which expected results ended verification without a verdict (`unjudgedExpectedResults`), its `targetBranch`, the project's other Goals (`otherGoals`, each with `waitedFor`), its `goalInstanceId`, `mode` (worktree or sequential), `goalBranch`, `plannerStalled`, `waitingOn` (Goal instances not merged yet), `allGoalTasksSuspended` (a person suspended every Goal task left), `merge` (`{ state, ...fields }` or null) and `unjudgedGoal` (`{ failure: { reason, ...fields }, needsUser }` when the Goal-level verification ended without a verdict, or null). Each decision has `request`, `goalTask` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null).",
       },
       readBoard,
     ),
@@ -2626,7 +2634,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       "wait_goal_board",
       {
         description:
-          "Wait until one conversation's Goal board needs you, instead of polling read_goal_board. Answers read_goal_board's full answer plus `overlay` (`{ status, specEntries }`: the Goal's Overlay status, null without one, and how many pages, rules, knowledge articles and ADRs it sets or deletes), with `reason` and `timedOut`. `reason` is the first that holds, in this order: decision (an open decision), approval (a tool call or card waiting for approval, or a draft Overlay with `specEntries` above 0 to approve), all_held (every card left is held), orchestration_stopped, planner_stalled, blocked (the running board has no card working, runnable or delayed, and a blocked card), staged (stageOnly and a ready Plan not running yet), merged, completed, closed. With `waitForChange` false (the default) it answers at once when a reason holds, else when one comes. With `waitForChange` true it answers when the board changed since the call (its reason, or `changed`). After `timeoutMs` (default 30000, 100 to 120000) it answers `reason: \"timeout\", timedOut: true` with the board as it stands.",
+          "Wait until one conversation's Goal board needs you, instead of polling read_goal_board. Answers read_goal_board's full answer plus `overlay` (`{ status, specEntries }`: the Goal's Overlay status, null without one, and how many pages, rules, knowledge articles and ADRs it sets or deletes), with `reason` and `timedOut`. `reason` is the first that holds, in this order: decision (an open decision), approval (a tool call or Goal task waiting for approval, or a draft Overlay with `specEntries` above 0 to approve), all_goal_tasks_suspended (every Goal task left is suspended), orchestration_stopped, planner_stalled, blocked (the running board has no Goal task working, runnable or delayed, and a blocked Goal task), staged (stageOnly and a ready Plan not running yet), merged, completed, closed. With `waitForChange` false (the default) it answers at once when a reason holds, else when one comes. With `waitForChange` true it answers when the board changed since the call (its reason, or `changed`). After `timeoutMs` (default 30000, 100 to 120000) it answers `reason: \"timeout\", timedOut: true` with the board as it stands.",
         input: WaitBoardInput,
         annotations: readOnlyTool,
         stopsWithTheCall: true,
@@ -2638,26 +2646,26 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       {
         input: EditGoalBoardInput,
         annotations: destructiveTool,
-        description: `Make one change to a conversation's Goal board, as a person does on the board. The engine decides where a card lands and refuses what its state does not allow. Name a card by its id (stable) or \`#number\` from read_goal_board, and another conversation's Goal by its conversation id from list_goals (a unique start of 4 characters or more is enough). change.action:
-Cards:
-- add: a new card at the end of the Plan: \`title\`, optional \`description\`, \`acceptanceCriteria\`, \`dependsOn\` (cards), \`boundaries\`, \`risk\` (low, medium, high), \`requiredEvidence\`, \`developerDecision\`.
-- edit: change \`card\`'s fields; give only the ones to change (the same fields as add; null clears boundaries, risk, requiredEvidence or developerDecision). A card an agent is working on gets a change request the Goal's planner resolves (\`requested\`: true).
-- move: put \`card\` in the place of \`to\`, a card of the same column.
-- hold: keep a backlog or ready card from running until it is released. release: let a held card follow its dependencies again. Both work on a draft or ready Plan before the board runs.
-- requeue: put a card back on the queue: a card whose open decision is RetryExhausted gets the answer requeue; a card with another kind of open decision is refused (decision_pending); else a blocked card goes back to ready. When Goal orchestration had stopped (\`running.orchestrationStopped\`) it runs again.
-- approve: let a card the planner added while the board runs, waiting for approval, run.
-- cancel: take a card off the Plan. A card an agent is working on gets a cancel request (\`requested\`: true).
-- transfer: move a backlog, ready or blocked \`card\` to the end of \`to\`'s Plan, another conversation of the same project. It keeps its contract and loses its dependencies.
+        description: `Make one change to a conversation's Goal board, as a person does on the board. The engine decides where a Goal task lands and refuses what its state does not allow. Name a Goal task by its id (stable) or \`#number\` from read_goal_board, and another conversation's Goal by its conversation id from list_goals (a unique start of 4 characters or more is enough). change.action:
+Goal tasks:
+- add: a new Goal task at the end of the Plan: \`title\`, optional \`description\`, \`acceptanceCriteria\`, \`dependsOn\` (Goal tasks), \`boundaries\`, \`risk\` (low, medium, high), \`requiredEvidence\`, \`developerDecision\`.
+- edit: change \`goalTask\`'s fields; give only the ones to change (the same fields as add; null clears boundaries, risk, requiredEvidence or developerDecision). A Goal task an agent is working on gets a change request the Goal's planner resolves (\`requested\`: true).
+- move: put \`goalTask\` in the place of \`to\`, a Goal task of the same column.
+- suspend: keep a backlog or ready Goal task from running until it is resumed. resume: let the suspended \`goalTask\` follow its dependencies again. Both work on a draft or ready Plan before the board runs.
+- requeue: put a Goal task back on the queue: a Goal task whose open decision is RetryExhausted gets the answer requeue; a Goal task with another kind of open decision is refused (decision_pending); else a blocked Goal task goes back to ready. When Goal orchestration had stopped (\`running.orchestrationStopped\`) it runs again.
+- approve: let a Goal task the planner added while the board runs, waiting for approval, run.
+- cancel: take a Goal task off the Plan. A Goal task an agent is working on gets a cancel request (\`requested\`: true).
+- transfer: move a backlog, ready or blocked \`goalTask\` to the end of \`to\`'s Plan, another conversation of the same project. It keeps its contract and loses its dependencies.
 The Plan and its board:
-- close: end the Plan without completing it; cards not done stay blocked.
+- close: end the Plan without completing it; Goal tasks not done stay blocked.
 - start: approve a ready Plan and run its board (as Move run; clears stageOnly), or run the board of an executing Plan that does not run yet. When Goal orchestration had stopped it runs again.
-- pause / resume: pause the Goal (no new card starts; running ones finish) / resume it.
+- pause / resume: pause the Goal (no new Goal task starts; running ones finish) / resume it (resume without \`goalTask\`).
 - restart: run Goal orchestration again after it stopped (\`running.orchestrationStopped\`).
-- reverify: run again the verifications of cards, expected results and the Goal that ended without a verdict (\`running.unjudgedCards\`, \`running.unjudgedExpectedResults\`, \`running.unjudgedGoal\`).
-- retarget: make the branch checked out in the project now the Goal's target branch; only before any card branch exists.
-- wait / unwait: this Goal starts no card until \`goal\`'s Goal (one of \`running.otherGoals\`) merges / stops waiting for it.
+- reverify: run again the verifications of Goal tasks, expected results and the Goal that ended without a verdict (\`running.unjudgedGoalTasks\`, \`running.unjudgedExpectedResults\`, \`running.unjudgedGoal\`).
+- retarget: make the branch checked out in the project now the Goal's target branch; only before any Goal task branch exists.
+- wait / unwait: this Goal starts no Goal task until \`goal\`'s Goal (one of \`running.otherGoals\`) merges / stops waiting for it.
 - order: put this Goal in front of \`before\`'s Goal in the project's Goal order, or last with \`before\`: null.
-requeue (of a blocked card), approve, restart, retarget, wait and unwait need a board that runs; hold and release need it once the Plan executes. Answers the card before and after the change, the other Goal it named and the board after it, or \`{ error }\` with the refusal code (for example board_not_running, card_not_found, conversation_not_found, card_not_blocked, decision_pending, reorder_across_columns, plan_version_conflict, plan_not_executing, transfer_target_invalid, cards_started).`,
+requeue (of a blocked Goal task), approve, restart, retarget, wait and unwait need a board that runs; suspend and resume of a Goal task need it once the Plan executes. Answers the Goal task before and after the change, the other Goal it named and the board after it, or \`{ error }\` with the refusal code (for example board_not_running, goal_task_not_found, conversation_not_found, goal_task_not_blocked, decision_pending, reorder_across_columns, plan_version_conflict, plan_not_executing, transfer_target_invalid, goal_tasks_started).`,
       },
       editGoalBoard,
     ),
@@ -2666,16 +2674,16 @@ requeue (of a blocked card), approve, restart, retarget, wait and unwait need a 
       {
         input: AnswerDecisionInput,
         annotations: destructiveTool,
-        description: `Answer a decision a conversation's Goal board waits on a person for, as a person does on the board; the engine moves the card as the answer says. Name the decision by its \`request\` id from read_goal_board's \`decisions\`, by its card (\`#number\` or id), or \`goal\` for a decision about the whole Goal. \`choice\` is one of the decision's \`choices\`:
-- IntegrationConflict (the card's work conflicts with the Goal branch): resolved (a person resolved it in the card's folder; verify again), rework, stop.
-- ImpactUnclear (a Goal change may affect the card): continue, replace, stop.
+        description: `Answer a decision a conversation's Goal board waits on a person for, as a person does on the board; the engine moves the Goal task as the answer says. Name the decision by its \`request\` id from read_goal_board's \`decisions\`, by its Goal task (\`#number\` or id), or \`goal\` for a decision about the whole Goal. \`choice\` is one of the decision's \`choices\`:
+- IntegrationConflict (the Goal task's work conflicts with the Goal branch): resolved (a person resolved it in the Goal task's folder; verify again), rework, stop.
+- ImpactUnclear (a Goal change may affect the Goal task): continue, replace, stop.
 - RetryExhausted (every attempt failed): requeue, stop.
 - ProtectedBranchMerge (the Goal would merge into a protected branch): create_pr (only when available), manual_merge.
 - MergeConflict (the target branch conflicts with the Goal branch): resolved, stop.
 - FileOverlap (another Goal changed the same files and has not merged): wait, proceed.
 - SpecVerificationRejected (a decision about the whole Goal: the Goal branch's spec verification, the interface review or the behavioral specs, rejected it twice in a row; the decision shows the spec summary, the extracted signature and the rejection reason): redesign (rework the Goal's code to meet the spec), update_wiki (change the wiki spec, then verify again). No answer skips the verification.
 - PreReleaseReview (a decision about the whole Goal: it passed its verification and stops before merging so a person reviews the pre-release briefing): merge (unprotected target only), create_pr (protected target, only when available), manual_merge (protected target), rework.
-Answer only what the user decided. Answers the decision, the card before and after, and the board, or \`{ error }\`: decision_not_found, choice_invalid (with the \`choices\` it takes), facts_changed (read the board again and ask anew), answer_conflict, request_closed, goal_superseded.`,
+Answer only what the user decided. Answers the decision, the Goal task before and after, and the board, or \`{ error }\`: decision_not_found, choice_invalid (with the \`choices\` it takes), facts_changed (read the board again and ask anew), answer_conflict, request_closed, goal_superseded.`,
       },
       answerDecision,
     ),
@@ -2752,7 +2760,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
         input: QuestionsInput,
         annotations: readOnlyTool,
         description:
-          "Read domain questions for a conversation's Goal (`conversation`) or across every Goal of a project (`folder`), optionally filtered by `recipientRole` (e.g. PM, PO). Each question has `number` (from 1), questionId, recipientRole, origin, question, context, choices (id, label, experience, buildCost), defaultChoiceId and defaultRationale, `answer` (null until answered; choiceId, note, resolution, suggestedGoal), `effectiveChoiceId` (what the work follows now) and `resolution`. `reconciling` lists the questions whose answer waits for the planner to reconcile the cards. `bundles` gives one copy-paste text per recipient role (`copyText`) and `allCopyText` all of them. Read-only. Answers `{ error }`: invalid_input, conversation_not_found, project_not_found, goal_missing.",
+          "Read domain questions for a conversation's Goal (`conversation`) or across every Goal of a project (`folder`), optionally filtered by `recipientRole` (e.g. PM, PO). Each question has `number` (from 1), questionId, recipientRole, origin, question, context, choices (id, label, experience, buildCost), defaultChoiceId and defaultRationale, `answer` (null until answered; choiceId, note, resolution, suggestedGoal), `effectiveChoiceId` (what the work follows now) and `resolution`. `reconciling` lists the questions whose answer waits for the planner to reconcile the Goal tasks. `bundles` gives one copy-paste text per recipient role (`copyText`) and `allCopyText` all of them. Read-only. Answers `{ error }`: invalid_input, conversation_not_found, project_not_found, goal_missing.",
       },
       readDomainQuestions,
     ),
@@ -2762,7 +2770,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
         input: AnswerQuestionInput,
         annotations: changingTool,
         description:
-          "Record an answer to a Goal domain question, as the user relays it. Name the question by its questionId or `#number` from read_domain_questions; `choiceId` is one of its choices' ids, `note` what they added. The same choice as the one the work follows only updates the note (confirmed_default). Before the merge a different choice applies at once while no affected card started (applied_pre_merge); otherwise the affected cards stop and wait, without a failure, until the planner reconciles them (reconciling). After the merge it is kept unapplied with a suggested follow-up Goal (unapplied_post_merge); merged work is not reopened. Answer only what was decided. Answers the stored answer, or `{ error }`: conversation_not_found, project_not_found, goal_missing, question_not_found, choice_invalid (with the `choices` it takes).",
+          "Record an answer to a Goal domain question, as the user relays it. Name the question by its questionId or `#number` from read_domain_questions; `choiceId` is one of its choices' ids, `note` what they added. The same choice as the one the work follows only updates the note (confirmed_default). Before the merge a different choice applies at once while no affected Goal task started (applied_pre_merge); otherwise the affected Goal tasks stop and wait, without a failure, until the planner reconciles them (reconciling). After the merge it is kept unapplied with a suggested follow-up Goal (unapplied_post_merge); merged work is not reopened. Answer only what was decided. Answers the stored answer, or `{ error }`: conversation_not_found, project_not_found, goal_missing, question_not_found, choice_invalid (with the `choices` it takes).",
       },
       answerDomainQuestion,
     ),
@@ -2882,7 +2890,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
         input: ReadGoalAgentsInput,
         annotations: readOnlyTool,
         description:
-          "Inspect a Goal conversation's subagents, card worktree folders, and saved transcripts. Without `subagent`, lists subagent statuses (filtered to `card` with its `cardFolder` when `card` is an id or `#number`). With `subagent` (id or unique name), reads its newest `limit` messages (default 50, paged by `before`), summarized tool call states, `activeRun`, and `cardFolder` for board card agents. Read-only.",
+          "Inspect a Goal conversation's subagents, Goal task worktree folders, and saved transcripts. Without `subagent`, lists subagent statuses (filtered to `goalTask` with its `goalTaskFolder` when `goalTask` is an id or `#number`). With `subagent` (id or unique name), reads its newest `limit` messages (default 50, paged by `before`), summarized tool call states, `activeRun`, and `goalTaskFolder` for board Goal task agents. Read-only.",
       },
       readGoalAgents,
     ),

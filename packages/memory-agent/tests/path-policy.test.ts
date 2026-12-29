@@ -15,7 +15,7 @@ import {
 import type { PathRejected } from "../src/files/paths.ts";
 import { withTestPlatform } from "./support/platform.ts";
 
-/** A user's project, a card worktree copy of it, a folder outside both, and the storage root. */
+/** A user's project, a Goal task worktree copy of it, a folder outside both, and the storage root. */
 const layout = Effect.fn("pathPolicy.layout")(function* () {
   const context = yield* Layer.build(Layer.merge(NodeFileSystem.layer, NodePath.layer));
   return yield* Effect.gen(function* () {
@@ -25,23 +25,23 @@ const layout = Effect.fn("pathPolicy.layout")(function* () {
       yield* fs.makeTempDirectoryScoped({ prefix: "memory-agent-path-policy-" }),
     );
     const user = path.join(base, "user");
-    const card = path.join(base, "worktrees", "g1", "c1");
+    const goalTask = path.join(base, "worktrees", "g1", "c1");
     const outside = path.join(base, "outside");
     const storage = path.join(base, "storage");
     yield* Effect.forEach(
-      [path.join(user, "src"), path.join(card, "src"), outside, storage],
+      [path.join(user, "src"), path.join(goalTask, "src"), outside, storage],
       (directory) => fs.makeDirectory(directory, { recursive: true }),
       { discard: true, concurrency: 1 },
     );
     yield* fs.writeFileString(path.join(user, "src", "app.ts"), "user\n");
-    yield* fs.writeFileString(path.join(card, "src", "app.ts"), "card\n");
+    yield* fs.writeFileString(path.join(goalTask, "src", "app.ts"), "goalTask\n");
     yield* fs.writeFileString(path.join(outside, "notes.md"), "# notes\n");
     const project: ToolRoots = { root: user };
-    const cardRun: ToolRoots = {
-      root: card,
+    const goalTaskRun: ToolRoots = {
+      root: goalTask,
       toolScope: { deniedRoots: [user, path.join(base, "worktrees")], userRoot: user },
     };
-    return { base, user, card, outside, storage, project, cardRun, fs, path };
+    return { base, user, goalTask, outside, storage, project, goalTaskRun, fs, path };
   }).pipe(Effect.provideContext(context));
 });
 
@@ -113,28 +113,31 @@ describe("project file tool paths", () => {
       }).pipe(withTestPlatform),
   );
 
-  it.live("map a path in the user's project folder to the same place in a card's worktree", () =>
-    Effect.gen(function* () {
-      const { user, card, cardRun, path } = yield* layout();
-      const given = path.join(user, "src", "app.ts");
-      const resolved = yield* resolveRootPath(cardRun, given, "file");
-      expect(resolved).toMatchObject({
-        absolute: path.join(card, "src", "app.ts"),
-        relative: "src/app.ts",
-      });
-      expect(Option.getOrThrow(resolved.mappedNote)).toContain(`${given} is in the user's`);
-      // The card's own spelling is not a mapping.
-      expect(
-        (yield* resolveRootPath(cardRun, path.join(card, "src", "app.ts"), "file")).mappedNote,
-      ).toEqual(Option.none());
-    }).pipe(withTestPlatform),
+  it.live(
+    "map a path in the user's project folder to the same place in a Goal task's worktree",
+    () =>
+      Effect.gen(function* () {
+        const { user, goalTask, goalTaskRun, path } = yield* layout();
+        const given = path.join(user, "src", "app.ts");
+        const resolved = yield* resolveRootPath(goalTaskRun, given, "file");
+        expect(resolved).toMatchObject({
+          absolute: path.join(goalTask, "src", "app.ts"),
+          relative: "src/app.ts",
+        });
+        expect(Option.getOrThrow(resolved.mappedNote)).toContain(`${given} is in the user's`);
+        // The Goal task's own spelling is not a mapping.
+        expect(
+          (yield* resolveRootPath(goalTaskRun, path.join(goalTask, "src", "app.ts"), "file"))
+            .mappedNote,
+        ).toEqual(Option.none());
+      }).pipe(withTestPlatform),
   );
 });
 
 describe("outside tool paths", () => {
   it.live("refuse a project path with the relative path the file tools take", () =>
     Effect.gen(function* () {
-      const { user, outside, storage, project, cardRun, path } = yield* layout();
+      const { user, outside, storage, project, goalTaskRun, path } = yield* layout();
       const refusal = (roots: ToolRoots, given: string) =>
         resolveOutsideToolPath(roots, storage, given, "file").pipe(
           Effect.as({ reason: "ok", target: undefined }),
@@ -146,7 +149,7 @@ describe("outside tool paths", () => {
         reason: "inside_project",
         target: "src/app.ts",
       });
-      expect(yield* refusal(cardRun, path.join(user, "src", "app.ts"))).toEqual({
+      expect(yield* refusal(goalTaskRun, path.join(user, "src", "app.ts"))).toEqual({
         reason: "inside_project",
         target: "src/app.ts",
       });
@@ -169,12 +172,12 @@ describe("outside tool paths", () => {
 describe("run_command working directory", () => {
   it.live("takes project paths as the file tools do, temporary folders, and nothing else", () =>
     Effect.gen(function* () {
-      const { user, card, storage, project, cardRun, path } = yield* layout();
+      const { user, goalTask, storage, project, goalTaskRun, path } = yield* layout();
       expect(
         yield* resolveWorkingDirectory(project, storage, path.join(user, "src")),
       ).toMatchObject({ absolute: path.join(user, "src"), relative: "src" });
-      const mapped = yield* resolveWorkingDirectory(cardRun, storage, user);
-      expect(mapped).toMatchObject({ absolute: card, relative: "." });
+      const mapped = yield* resolveWorkingDirectory(goalTaskRun, storage, user);
+      expect(mapped).toMatchObject({ absolute: goalTask, relative: "." });
       expect(Option.isSome(mapped.mappedNote)).toBe(true);
       // A temporary folder outside the project, spelled as the host gives it.
       expect((yield* resolveWorkingDirectory(project, storage, tmpdir())).relative).not.toBe(".");
@@ -188,18 +191,18 @@ describe("run_command working directory", () => {
 describe("saved programs", () => {
   it.live("find the run's folders named by absolute path, as a whole path only", () =>
     Effect.gen(function* () {
-      const { user, card, cardRun, path } = yield* layout();
-      expect(yield* folderMentions(cardRun, `cd ${user} && pnpm test`)).toEqual([
+      const { user, goalTask, goalTaskRun, path } = yield* layout();
+      expect(yield* folderMentions(goalTaskRun, `cd ${user} && pnpm test`)).toEqual([
         { folder: "user", spelling: user },
       ]);
       expect(
-        yield* folderMentions(cardRun, `node "${path.join(card, "scripts", "a.js")}"`),
-      ).toEqual([{ folder: "root", spelling: card }]);
-      expect(yield* folderMentions(cardRun, `cd ${user}-old && ls ${user}2`)).toEqual([]);
-      expect(yield* folderMentions(cardRun, `FILE="\${1:-${user}/.env}"`)).toEqual([
+        yield* folderMentions(goalTaskRun, `node "${path.join(goalTask, "scripts", "a.js")}"`),
+      ).toEqual([{ folder: "root", spelling: goalTask }]);
+      expect(yield* folderMentions(goalTaskRun, `cd ${user}-old && ls ${user}2`)).toEqual([]);
+      expect(yield* folderMentions(goalTaskRun, `FILE="\${1:-${user}/.env}"`)).toEqual([
         { folder: "user", spelling: user },
       ]);
-      expect(yield* folderMentions(cardRun, "cd ./src && pnpm test")).toEqual([]);
+      expect(yield* folderMentions(goalTaskRun, "cd ./src && pnpm test")).toEqual([]);
     }).pipe(withTestPlatform),
   );
 
@@ -224,31 +227,33 @@ describe("saved programs", () => {
     expect(isPlainPath("/Users/me/My Projects/app")).toBe(false);
   });
 
-  it.live("in a card, keep the user's folder only for paths the card's copy does not have", () =>
-    Effect.gen(function* () {
-      const { user, card, cardRun, fs, path } = yield* layout();
-      // Not tracked by git, so the card's worktree never got them.
-      yield* fs.writeFileString(path.join(user, ".env"), "TOKEN=1\n");
-      yield* fs.makeDirectory(path.join(user, "node_modules", ".pnpm"), { recursive: true });
-      const script = [
-        `cat ${user}/src/app.ts`,
-        `FILE="\${1:-${user}/.env}"`,
-        `ls -d ${user}/node_modules/.pnpm/pkg@*/schema.graphql`,
-        `echo x > ${user}/out.txt`,
-        `cd ${user}`,
-      ].join("\n");
-      const mentions = yield* folderMentions(cardRun, script);
-      expect(yield* mapUserFolderMentions(cardRun, script, mentions, card)).toEqual({
-        text: [
-          `cat ${card}/src/app.ts`,
+  it.live(
+    "in a Goal task, keep the user's folder only for paths the Goal task's copy does not have",
+    () =>
+      Effect.gen(function* () {
+        const { user, goalTask, goalTaskRun, fs, path } = yield* layout();
+        // Not tracked by git, so the Goal task's worktree never got them.
+        yield* fs.writeFileString(path.join(user, ".env"), "TOKEN=1\n");
+        yield* fs.makeDirectory(path.join(user, "node_modules", ".pnpm"), { recursive: true });
+        const script = [
+          `cat ${user}/src/app.ts`,
           `FILE="\${1:-${user}/.env}"`,
           `ls -d ${user}/node_modules/.pnpm/pkg@*/schema.graphql`,
-          `echo x > ${card}/out.txt`,
-          `cd ${card}`,
-        ].join("\n"),
-        mapped: [`${user}/src/app.ts`, `${user}/out.txt`, user],
-        readInUserFolder: [`${user}/.env`, `${user}/node_modules/.pnpm/pkg@*/schema.graphql`],
-      });
-    }).pipe(withTestPlatform),
+          `echo x > ${user}/out.txt`,
+          `cd ${user}`,
+        ].join("\n");
+        const mentions = yield* folderMentions(goalTaskRun, script);
+        expect(yield* mapUserFolderMentions(goalTaskRun, script, mentions, goalTask)).toEqual({
+          text: [
+            `cat ${goalTask}/src/app.ts`,
+            `FILE="\${1:-${user}/.env}"`,
+            `ls -d ${user}/node_modules/.pnpm/pkg@*/schema.graphql`,
+            `echo x > ${goalTask}/out.txt`,
+            `cd ${goalTask}`,
+          ].join("\n"),
+          mapped: [`${user}/src/app.ts`, `${user}/out.txt`, user],
+          readInUserFolder: [`${user}/.env`, `${user}/node_modules/.pnpm/pkg@*/schema.graphql`],
+        });
+      }).pipe(withTestPlatform),
   );
 });

@@ -69,7 +69,7 @@ const question = (questionId: string): DomainQuestionInput => ({
   defaultChoiceId: "now",
   defaultRationale: "불만이 적습니다",
   affectedRuleIds: [],
-  affectedCardIds: [],
+  affectedGoalTaskIds: [],
 });
 
 /** Base: pages order and old, rules r1·r2, ADRs a1·a2·a3, vocabulary entries 주문·배송. */
@@ -161,8 +161,8 @@ describe("preReleaseBriefing", () => {
           assumptionId: "as1",
           summary: "요약",
           rationale: "이유",
-          cardId: "c1",
-          recordedBy: "card_agent",
+          goalTaskId: "c1",
+          recordedBy: "goal_task_agent",
         });
 
         const view = yield* preReleaseBriefing("project", "goal");
@@ -203,7 +203,11 @@ describe("preReleaseBriefing", () => {
         ]);
         expect(view.questions.reconcilingCount).toBe(1);
         expect(view.assumptions).toEqual([
-          expect.objectContaining({ assumptionId: "as1", cardId: "c1", recordedBy: "card_agent" }),
+          expect.objectContaining({
+            assumptionId: "as1",
+            goalTaskId: "c1",
+            recordedBy: "goal_task_agent",
+          }),
         ]);
         expect(view.overlayStatus).toBe("draft");
         expect(view.canRelease).toBe(false);

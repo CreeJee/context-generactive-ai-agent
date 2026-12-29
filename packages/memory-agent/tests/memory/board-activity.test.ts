@@ -13,7 +13,7 @@ const run = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>
   return yield* Effect.provideContext(effect, services);
 });
 
-const cardRun = "board:goal-1:card-1:1";
+const goalTaskRun = "board:goal-1:goal-task-1:1";
 
 /** Starts a run of an agent of its own under `parentRunId`. */
 const startRun = (id: string, parentRunId: string) =>
@@ -38,9 +38,9 @@ describe("board activity", () => {
         yield* seed;
         yield* startRun("chat-agent", "run-1");
         expect(yield* active).toBe(false);
-        yield* startRun("card-agent", cardRun);
+        yield* startRun("goal-task-agent", goalTaskRun);
         expect(yield* active).toBe(true);
-        yield* endRun("card-agent");
+        yield* endRun("goal-task-agent");
         expect(yield* active).toBe(false);
       }),
     ),
@@ -56,17 +56,17 @@ describe("board activity", () => {
         yield* afterBoardRuns(work);
         expect(yield* Ref.get(done)).toBe(1);
 
-        yield* startRun("card-agent", cardRun);
+        yield* startRun("goal-task-agent", goalTaskRun);
         yield* afterBoardRuns(work);
         yield* afterBoardRuns(work);
         yield* TestClock.adjust("10 minutes");
         expect(yield* Ref.get(done)).toBe(1);
-        yield* endRun("card-agent");
+        yield* endRun("goal-task-agent");
         yield* TestClock.adjust("1 minute");
         expect(yield* Ref.get(done)).toBe(2);
 
         // The next board run holds work back again.
-        yield* startRun("verifier", `board:goal-1:card-1:verify:x`);
+        yield* startRun("verifier", `board:goal-1:goal-task-1:verify:x`);
         yield* afterBoardRuns(work);
         expect(yield* Ref.get(done)).toBe(2);
         yield* endRun("verifier");

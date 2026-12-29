@@ -2,33 +2,33 @@ import { Effect, Exit, FileSystem, Layer, Option, Path, Scope } from "effect";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
 import {
-  card,
+  goalTask,
   executingBoard,
   executingSession,
   git,
   boardFixture,
   boardTestLayer,
-  cardQueueOwner,
+  goalTaskQueueOwner,
   scriptedAgent,
   type BoardFixture,
 } from "../../src/testing/goal-board.ts";
 import { BoardEdit } from "../../src/workflow/board-edit.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
-import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
-import { CardWorkspaceJanitor } from "../../src/goal-board/workspace-janitor.ts";
-import { CardWorktrees } from "../../src/goal-board/worktree.ts";
+import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
+import { GoalTaskWorkspaceJanitor } from "../../src/goal-board/workspace-janitor.ts";
+import { GoalTaskWorktrees } from "../../src/goal-board/worktree.ts";
 
-type Owner = Layer.Success<ReturnType<typeof cardQueueOwner>>;
+type Owner = Layer.Success<ReturnType<typeof goalTaskQueueOwner>>;
 
 // These tests run real git repositories and worktrees; beside other test files they pass 5s.
 const gitTimeout = { timeout: 30_000 };
 
-/** An owner without Goal orchestration: nothing runs a card unless a test offers one. */
+/** An owner without Goal orchestration: nothing runs a Goal task unless a test offers one. */
 const openOwner = (fixture: BoardFixture, scope: Scope.Scope) =>
   Effect.map(
     Layer.buildWithScope(
-      cardQueueOwner({ fixture, agent: scriptedAgent(() => Effect.never) }),
+      goalTaskQueueOwner({ fixture, agent: scriptedAgent(() => Effect.never) }),
       scope,
     ),
     (context) =>
@@ -46,16 +46,16 @@ const closePlan = Effect.fn("closePlan")(function* (sessionId: string) {
   );
 });
 
-const cardOf =
-  (fixture: BoardFixture, board: { readonly goalInstanceId: string }) => (cardId: string) => ({
+const goalTaskOf =
+  (fixture: BoardFixture, board: { readonly goalInstanceId: string }) => (goalTaskId: string) => ({
     projectRoot: fixture.project,
     goalInstanceId: board.goalInstanceId,
-    cardId,
+    goalTaskId,
   });
 
 layer(boardTestLayer, { excludeTestServices: true })((it) => {
   it.effect(
-    "cleans up a Goal that ended, keeping each card's work on its branch",
+    "cleans up a Goal that ended, keeping each Goal task's work on its branch",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -64,11 +64,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             const path = yield* Path.Path;
-            const worktrees = yield* CardWorktrees;
-            const attempts = yield* CardAttempts;
-            const janitor = yield* CardWorkspaceJanitor;
-            const board = yield* executingBoard(fixture, [card("a"), card("b")]);
-            const ref = cardOf(fixture, board);
+            const worktrees = yield* GoalTaskWorktrees;
+            const attempts = yield* GoalTaskAttempts;
+            const janitor = yield* GoalTaskWorkspaceJanitor;
+            const board = yield* executingBoard(fixture, [goalTask("a"), goalTask("b")]);
+            const ref = goalTaskOf(fixture, board);
             // a waits for a person with work nobody committed; b's attempt still holds its worktree.
             const a = yield* Effect.scoped(worktrees.lease(ref("a")));
             yield* fs.writeFileString(path.join(a.toolRoot, "draft.txt"), "draft\n");
@@ -81,21 +81,30 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               Option.getOrThrow(yield* attempts.goal(board.goalInstanceId)),
             );
             expect(yield* worktrees.goalFolder(board.goalInstanceId)).toEqual({
-              cardIds: ["b"],
+              goalTaskIds: ["b"],
               goalCheckout: false,
             });
             expect(
-              yield* git(fixture.project, "show", `ctx/card/${board.goalInstanceId}/a:draft.txt`),
+              yield* git(
+                fixture.project,
+                "show",
+                `ctx/goal-task/${board.goalInstanceId}/a:draft.txt`,
+              ),
             ).toBe("draft");
 
             // The attempt ends: its delivery cleans up b, and the Goal's folder goes with it.
             yield* Scope.close(attempt, Exit.void);
-            yield* janitor.cleanupDeliveredCard(board.goalInstanceId, "b");
+            yield* janitor.cleanupDeliveredGoalTask(board.goalInstanceId, "b");
             expect(yield* fs.exists(path.join(fixture.worktrees, board.goalInstanceId))).toBe(
               false,
             );
             expect(
-              yield* git(fixture.project, "branch", "--list", `ctx/card/${board.goalInstanceId}/b`),
+              yield* git(
+                fixture.project,
+                "branch",
+                "--list",
+                `ctx/goal-task/${board.goalInstanceId}/b`,
+              ),
             ).not.toBe("");
           }),
         );
@@ -113,17 +122,17 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             const path = yield* Path.Path;
-            const worktrees = yield* CardWorktrees;
-            const attempts = yield* CardAttempts;
-            const janitor = yield* CardWorkspaceJanitor;
+            const worktrees = yield* GoalTaskWorktrees;
+            const attempts = yield* GoalTaskAttempts;
+            const janitor = yield* GoalTaskWorkspaceJanitor;
             // A Goal whose Plan closed while its owner was down.
-            const ended = yield* executingBoard(fixture, [card("a")]);
-            yield* Effect.scoped(worktrees.lease(cardOf(fixture, ended)("a")));
+            const ended = yield* executingBoard(fixture, [goalTask("a")]);
+            yield* Effect.scoped(worktrees.lease(goalTaskOf(fixture, ended)("a")));
             yield* closePlan(ended.sessionId);
             yield* attempts.stopGoal(ended.goalInstanceId);
             // A running board: b is still on its Plan, `gone` was taken off it, and someone deleted
             // `lost`'s folder by hand.
-            const running = yield* executingSession(ended.projectId, [card("b")]);
+            const running = yield* executingSession(ended.projectId, [goalTask("b")]);
             yield* worktrees.prepareGoal({
               projectRoot: fixture.project,
               goalInstanceId: running.goalInstanceId,
@@ -134,13 +143,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               mode: "worktree",
               goalVersion: 1,
             });
-            const ref = cardOf(fixture, running);
+            const ref = goalTaskOf(fixture, running);
             yield* Effect.scoped(worktrees.lease(ref("b")));
             yield* Effect.scoped(worktrees.lease(ref("gone")));
             const lost = yield* Effect.scoped(worktrees.lease(ref("lost")));
             yield* fs.remove(lost.toolRoot, { recursive: true });
             // Another install shares the worktrees base.
-            yield* fs.makeDirectory(path.join(fixture.worktrees, "other-goal", "card"), {
+            yield* fs.makeDirectory(path.join(fixture.worktrees, "other-goal", "goalTask"), {
               recursive: true,
             });
 
@@ -153,7 +162,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               skipped: 4,
             });
             expect(yield* listed).toBe(before);
-            expect((yield* worktrees.goalFolder(ended.goalInstanceId)).cardIds).toEqual(["a"]);
+            expect((yield* worktrees.goalFolder(ended.goalInstanceId)).goalTaskIds).toEqual(["a"]);
 
             expect(yield* janitor.sweep("delete")).toEqual({
               found: 7,
@@ -165,14 +174,21 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               false,
             );
             expect(
-              yield* git(fixture.project, "branch", "--list", `ctx/card/${ended.goalInstanceId}/a`),
+              yield* git(
+                fixture.project,
+                "branch",
+                "--list",
+                `ctx/goal-task/${ended.goalInstanceId}/a`,
+              ),
             ).not.toBe("");
             const after = yield* listed;
             expect(after).not.toContain(ended.goalInstanceId);
             expect(after).not.toContain(`${running.goalInstanceId}/gone`);
             expect(after).not.toContain(`${running.goalInstanceId}/lost`);
-            expect((yield* worktrees.goalFolder(running.goalInstanceId)).cardIds).toEqual(["b"]);
-            expect((yield* worktrees.goalFolder("other-goal")).cardIds).toEqual(["card"]);
+            expect((yield* worktrees.goalFolder(running.goalInstanceId)).goalTaskIds).toEqual([
+              "b",
+            ]);
+            expect((yield* worktrees.goalFolder("other-goal")).goalTaskIds).toEqual(["goalTask"]);
           }),
         );
       }),

@@ -118,7 +118,7 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
         defaultChoiceId: "now",
         defaultRationale: "불만이 적습니다",
         affectedRuleIds: [],
-        affectedCardIds: [],
+        affectedGoalTaskIds: [],
       });
       const listed = yield* api.questions(id);
       expect(listed.questions.map((question) => question.questionId)).toEqual(["q"]);

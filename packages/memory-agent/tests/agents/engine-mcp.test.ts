@@ -20,15 +20,19 @@ import {
 import { EmbeddingChoice } from "../../src/config/contracts.ts";
 import { SubscriptionAccountsView } from "../../src/oauth/contracts.ts";
 import type { ModelRole, ModelSelection } from "../../src/providers/contracts.ts";
-import { type EngineMcpApi, makeEngineMcpHandler, stopCase } from "../../src/engine-mcp/server.ts";
 import {
-  CardFailure,
-  CardHoldReason,
-  CardYieldReason,
+  type EngineMcpApi,
+  makeEngineMcpHandler,
+  pendingReasonCase,
+} from "../../src/engine-mcp/server.ts";
+import {
+  GoalTaskFailure,
+  GoalTaskPendingReason,
+  GoalTaskDecisionRequestReason,
   VerdictFailure,
-} from "../../src/goal-board/failures.ts";
+} from "../../src/goal-board/goal-task-failure-reasons.ts";
 import type { JsonValue } from "../../src/json.ts";
-import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
+import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
 import { GoalMergeState } from "../../src/goal-board/contracts.ts";
 import { GoalSchedules } from "../../src/goal-board/goal-schedules.ts";
 import {
@@ -44,8 +48,8 @@ import { QueueItemState } from "../../src/queue/queue-state.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { SubagentMessageSent } from "../../src/subagents/subagent-state.ts";
-import { card, goalInput } from "../../src/testing/goal-board.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
+import { goalTask, goalInput } from "../../src/testing/goal-board.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
 import { AdrStatus } from "../../src/wiki/contracts.ts";
 import { ProjectVocabulary } from "../../src/projects/project-vocabulary.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
@@ -56,7 +60,7 @@ import {
   encodeJson,
   freshProject,
   freshSession,
-  goalWithCards,
+  goalWithGoalTasks,
   idleBoard,
   sdk,
 } from "./agent-env.ts";
@@ -149,9 +153,9 @@ const connected = (handle: (request: Request) => Promise<Response>, token: strin
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
-/** The cards' titles of a read board, in order. */
-const cardTitles = Schema.decodeUnknownEffect(
-  Schema.Struct({ cards: Schema.Array(Schema.Struct({ title: Schema.String })) }),
+/** The Goal tasks' titles of a read board, in order. */
+const goalTaskTitles = Schema.decodeUnknownEffect(
+  Schema.Struct({ goalTasks: Schema.Array(Schema.Struct({ title: Schema.String })) }),
 );
 
 /** Each listed Goal's place in its project's Goal order, by conversation. */
@@ -216,25 +220,31 @@ testAgent()("engine MCP endpoint", (it) => {
     }),
   );
 
-  it.effect("a card's stop keeps every field, Yielded's own reason under yieldReason", () =>
-    Effect.gen(function* () {
-      const yielded = yield* stopCase(
-        CardHoldReason.cases.Yielded.make({
-          reason: CardYieldReason.cases.MissingPrerequisite.make({ note: "needs s3" }),
-        }),
-      );
-      expect(yielded).toEqual({
-        reason: "Yielded",
-        yieldReason: { type: "MissingPrerequisite", note: "needs s3" },
-      });
-      const backoff = yield* stopCase(
-        CardHoldReason.cases.RetryBackoff.make({ failure: CardFailure.cases.Defect.make({}) }),
-      );
-      expect(backoff).toEqual({ reason: "RetryBackoff", failure: { type: "Defect" } });
-    }),
+  it.effect(
+    "a Goal task's stop keeps every field, DecisionRequested's own reason under decisionRequestReason",
+    () =>
+      Effect.gen(function* () {
+        const decisionRequested = yield* pendingReasonCase(
+          GoalTaskPendingReason.cases.DecisionRequested.make({
+            reason: GoalTaskDecisionRequestReason.cases.MissingPrerequisite.make({
+              note: "needs s3",
+            }),
+          }),
+        );
+        expect(decisionRequested).toEqual({
+          reason: "DecisionRequested",
+          decisionRequestReason: { type: "MissingPrerequisite", note: "needs s3" },
+        });
+        const backoff = yield* pendingReasonCase(
+          GoalTaskPendingReason.cases.RetryBackoff.make({
+            failure: GoalTaskFailure.cases.Defect.make({}),
+          }),
+        );
+        expect(backoff).toEqual({ reason: "RetryBackoff", failure: { type: "Defect" } });
+      }),
   );
 
-  it.effect("an MCP client lists the Goals, reads a board and changes its cards", () =>
+  it.effect("an MCP client lists the Goals, reads a board and changes its Goal tasks", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const sessionId = yield* freshSession;
@@ -247,8 +257,8 @@ testAgent()("engine MCP endpoint", (it) => {
           yield* workflows.move(sessionId, "goal");
           yield* workflows.writeGoal(sessionId, goalInput);
           yield* workflows.writePlan(sessionId, {
-            summary: "Cards",
-            cards: [card("a"), card("b")],
+            summary: "Goal tasks",
+            goalTasks: [goalTask("a"), goalTask("b")],
             risks: [],
             openQuestions: [],
             status: "draft",
@@ -325,7 +335,7 @@ testAgent()("engine MCP endpoint", (it) => {
               expect.objectContaining({
                 conversation: sessionId,
                 title: null,
-                goal: { statement: "Run cards", status: "active" },
+                goal: { statement: "Run Goal tasks", status: "active" },
                 plan: expect.objectContaining({ status: "draft" }),
                 boardRunning: false,
               }),
@@ -342,7 +352,7 @@ testAgent()("engine MCP endpoint", (it) => {
       expect(listedGoals).toContainEqual(
         expect.objectContaining({
           conversation: draftId,
-          goal: { statement: "Run cards", status: "active" },
+          goal: { statement: "Run Goal tasks", status: "active" },
           plan: null,
           order: null,
           boardRunning: false,
@@ -369,12 +379,12 @@ testAgent()("engine MCP endpoint", (it) => {
       const read = yield* called(client, "read_goal_board", { conversation: sessionId });
       expect(read.value).toMatchObject({
         conversation: sessionId,
-        goal: { statement: "Run cards" },
+        goal: { statement: "Run Goal tasks" },
         plan: { status: "draft" },
         boardRunning: false,
-        cards: [
-          { number: 1, id: "a", title: "Card a", held: false, awaitingApproval: false },
-          { number: 2, id: "b", title: "Card b" },
+        goalTasks: [
+          { number: 1, id: "a", title: "Goal task a", suspended: false, awaitingApproval: false },
+          { number: 2, id: "b", title: "Goal task b" },
         ],
         approvals: [
           {
@@ -391,13 +401,13 @@ testAgent()("engine MCP endpoint", (it) => {
         goalBranch: null,
         stageOnly: false,
         running: null,
-        cards: [
+        goalTasks: [
           {
             description: expect.any(String),
             acceptanceCriteria: expect.any(Array),
             failures: 0,
             notBefore: null,
-            stop: null,
+            pendingReason: null,
             commitSha: null,
           },
           { id: "b" },
@@ -406,13 +416,13 @@ testAgent()("engine MCP endpoint", (it) => {
       expect(read.value).toHaveProperty("goalInstanceId");
       expect(read.value).toHaveProperty("decisions");
       expect(read.value).toMatchObject({
-        cards: [
+        goalTasks: [
           { status: expect.any(String), dependsOn: expect.any(Array) },
           { status: expect.any(String), dependsOn: expect.any(Array) },
         ],
       });
 
-      // The 요약 뷰 keeps only the listed fields on each card.
+      // The 요약 뷰 keeps only the listed fields on each Goal task.
       const summary = yield* called(client, "read_goal_board", {
         conversation: sessionId,
         view: "summary",
@@ -424,18 +434,18 @@ testAgent()("engine MCP endpoint", (it) => {
         "status",
         "dependsOn",
         "risk",
-        "held",
+        "suspended",
         "awaitingApproval",
         "failures",
         "notBefore",
-        "stop",
+        "pendingReason",
         "commitSha",
       ];
-      const summaryCards = yield* Schema.decodeUnknownEffect(
-        Schema.Struct({ cards: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) }),
+      const summaryGoalTasks = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ goalTasks: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) }),
       )(summary.value);
-      expect(summaryCards.cards).toHaveLength(2);
-      for (const shown of summaryCards.cards) {
+      expect(summaryGoalTasks.goalTasks).toHaveLength(2);
+      for (const shown of summaryGoalTasks.goalTasks) {
         expect(Object.keys(shown).every((key) => summaryKeys.includes(key))).toBe(true);
         expect(Object.keys(shown)).toEqual(
           expect.arrayContaining(summaryKeys.filter((key) => key !== "risk")),
@@ -448,47 +458,54 @@ testAgent()("engine MCP endpoint", (it) => {
       });
       expect(added.value).toMatchObject({
         changed: "add",
-        card: null,
+        goalTask: null,
         now: { number: 3, title: "Write the docs", description: "For the page" },
         requested: false,
       });
       const moved = yield* called(client, "edit_goal_board", {
         conversation: sessionId,
-        change: { action: "move", card: "#3", to: "a" },
+        change: { action: "move", goalTask: "#3", to: "a" },
       });
-      expect(moved.value).toMatchObject({ card: { number: 3 }, now: { number: 1 } });
+      expect(moved.value).toMatchObject({ goalTask: { number: 3 }, now: { number: 1 } });
 
       // Refusals are the tool's answer, with the code; nothing changed.
-      // A draft Plan's waiting card holds before the board runs.
+      // A draft Plan's waiting Goal task can be suspended before the board runs.
       expect(
         (yield* called(client, "edit_goal_board", {
           conversation: sessionId,
-          change: { action: "hold", card: "b" },
+          change: { action: "suspend", goalTask: "b" },
         })).value,
-      ).toMatchObject({ now: { id: "b", held: true } });
+      ).toMatchObject({ now: { id: "b", suspended: true } });
       expect(
         (yield* called(client, "edit_goal_board", {
           conversation: sessionId,
-          change: { action: "release", card: "b" },
+          change: { action: "resume", goalTask: "b" },
         })).value,
-      ).toMatchObject({ now: { id: "b", held: false } });
+      ).toMatchObject({ now: { id: "b", suspended: false } });
       const missing = yield* called(client, "edit_goal_board", {
         conversation: sessionId,
-        change: { action: "cancel", card: "#9" },
+        change: { action: "cancel", goalTask: "#9" },
       });
-      expect(missing).toEqual({ refused: true, value: { error: "card_not_found", card: "#9" } });
+      expect(missing).toEqual({
+        refused: true,
+        value: { error: "goal_task_not_found", goalTask: "#9" },
+      });
       expect(
         (yield* called(client, "read_goal_board", { conversation: "no-such-conversation" })).value,
       ).toEqual({ error: "session_not_found" });
 
       const cancelled = yield* called(client, "edit_goal_board", {
         conversation: sessionId,
-        change: { action: "cancel", card: "b" },
+        change: { action: "cancel", goalTask: "b" },
       });
-      expect(cancelled.value).toMatchObject({ changed: "cancel", card: { id: "b" }, now: null });
+      expect(cancelled.value).toMatchObject({
+        changed: "cancel",
+        goalTask: { id: "b" },
+        now: null,
+      });
 
       const memory = yield* called(client, "find_memory", {
-        query: "cards",
+        query: "goalTasks",
         folder: project.root,
       });
       expect(memory.refused).toBe(false);
@@ -529,7 +546,7 @@ testAgent()("engine MCP endpoint", (it) => {
   );
 
   it.effect(
-    "edit_goal_board edits a card, transfers one, orders the Goal and closes the Plan",
+    "edit_goal_board edits a Goal task, transfers one, orders the Goal and closes the Plan",
     () =>
       Effect.gen(function* () {
         const { project, sessionId: otherId } = yield* freshProject();
@@ -538,17 +555,17 @@ testAgent()("engine MCP endpoint", (it) => {
           Effect.map(({ id }) => id),
           current,
         );
-        yield* goalWithCards(sessionId);
-        yield* goalWithCards(otherId);
+        yield* goalWithGoalTasks(sessionId);
+        yield* goalWithGoalTasks(otherId);
         const { handle, token } = yield* endpoint;
         const client = yield* connected(handle, token);
         const change = (changed: { readonly [field: string]: JsonValue }) =>
           called(client, "edit_goal_board", { conversation: sessionId, change: changed });
 
-        // Only the fields given change; card names resolve to ids; null clears a contract field.
+        // Only the fields given change; Goal task names resolve to ids; null clears a contract field.
         const edited = yield* change({
           action: "edit",
-          card: "#3",
+          goalTask: "#3",
           title: " Write the docs ",
           acceptanceCriteria: ["The docs build"],
           dependsOn: ["#1", "b"],
@@ -566,44 +583,45 @@ testAgent()("engine MCP endpoint", (it) => {
             risk: "high",
           },
         });
-        expect((yield* change({ action: "edit", card: "c", risk: null })).value).toMatchObject({
+        expect((yield* change({ action: "edit", goalTask: "c", risk: null })).value).toMatchObject({
           now: expect.not.objectContaining({ risk: expect.anything() }),
         });
-        expect(yield* change({ action: "edit", card: "c" })).toEqual({
+        expect(yield* change({ action: "edit", goalTask: "c" })).toEqual({
           refused: true,
           value: { error: "nothing_to_change" },
         });
-        expect((yield* change({ action: "edit", card: "c", dependsOn: ["#7"] })).value).toEqual({
-          error: "card_not_found",
-          card: "#7",
-        });
+        expect((yield* change({ action: "edit", goalTask: "c", dependsOn: ["#7"] })).value).toEqual(
+          {
+            error: "goal_task_not_found",
+            goalTask: "#7",
+          },
+        );
 
-        // A card nobody waits for goes to the end of another conversation's Plan of the project.
-        expect((yield* change({ action: "transfer", card: "a", to: otherId })).value).toEqual({
-          error: "card_has_dependents",
+        // A Goal task nobody waits for goes to the end of another conversation's Plan of the project.
+        expect((yield* change({ action: "transfer", goalTask: "a", to: otherId })).value).toEqual({
+          error: "goal_task_has_dependents",
         });
         const transferred = yield* change({
           action: "transfer",
-          card: "c",
+          goalTask: "c",
           to: otherId.slice(0, 6),
         });
         expect(transferred.value).toMatchObject({
           changed: "transfer",
-          card: { id: "c" },
+          goalTask: { id: "c" },
           now: null,
           other: { conversation: otherId, title: null },
         });
         const otherBoard = yield* called(client, "read_goal_board", { conversation: otherId });
-        expect((yield* cardTitles(otherBoard.value)).cards.map(({ title }) => title)).toEqual([
-          "Card a",
-          "Card b",
-          "Card c",
-          "Write the docs",
-        ]);
-        expect((yield* change({ action: "transfer", card: "b", to: "nowhere" })).value).toEqual({
-          error: "conversation_not_found",
-          conversation: "nowhere",
-        });
+        expect(
+          (yield* goalTaskTitles(otherBoard.value)).goalTasks.map(({ title }) => title),
+        ).toEqual(["Goal task a", "Goal task b", "Goal task c", "Write the docs"]);
+        expect((yield* change({ action: "transfer", goalTask: "b", to: "nowhere" })).value).toEqual(
+          {
+            error: "conversation_not_found",
+            conversation: "nowhere",
+          },
+        );
 
         // The Goal goes in front of the other in the project's order, then last.
         const orderOf = Effect.gen(function* () {
@@ -637,21 +655,21 @@ testAgent()("engine MCP endpoint", (it) => {
         });
         expect((yield* change({ action: "reverify" })).value).toMatchObject({
           changed: "reverify",
-          card: null,
+          goalTask: null,
         });
 
         expect((yield* change({ action: "close" })).value).toMatchObject({
           changed: "close",
           board: { plan: { status: "closed" } },
         });
-        expect((yield* change({ action: "edit", card: "a", title: "Later" })).value).toEqual({
+        expect((yield* change({ action: "edit", goalTask: "a", title: "Later" })).value).toEqual({
           error: "plan_closed",
         });
       }),
   );
 
   it.effect(
-    "answer_developer_decision answers a card's decision; a running board waits for a Goal",
+    "answer_developer_decision answers a Goal task's decision; a running board waits for a Goal",
     () =>
       Effect.gen(function* () {
         const { project, sessionId: otherId } = yield* freshProject();
@@ -660,14 +678,14 @@ testAgent()("engine MCP endpoint", (it) => {
           Effect.map(({ id }) => id),
           current,
         );
-        const goalInstanceId = yield* goalWithCards(sessionId);
-        const otherGoal = yield* goalWithCards(otherId);
+        const goalInstanceId = yield* goalWithGoalTasks(sessionId);
+        const otherGoal = yield* goalWithGoalTasks(otherId);
         const asked = yield* current(
           Effect.flatMap(DeveloperDecisions, (decisions) =>
             decisions.request({
               sessionId,
               goalInstanceId,
-              cardId: "a",
+              goalTaskId: "a",
               occasion: DecisionOccasion.RetryExhausted({ attemptNo: 3 }),
               kind: DecisionKind.cases.RetryExhausted.make({ attempts: 3 }),
               author: BoardAuthor.cases.Run.make({ runId: "run-mcp-test" }),
@@ -684,7 +702,7 @@ testAgent()("engine MCP endpoint", (it) => {
           decisions: [
             {
               request: asked.requestId,
-              card: "a",
+              goalTask: "a",
               kind: "RetryExhausted",
               facts: { attempts: 3 },
               factsChanged: false,
@@ -711,18 +729,18 @@ testAgent()("engine MCP endpoint", (it) => {
         expect((yield* answer(asked.requestId, "requeue")).value).toMatchObject({
           answered: "requeue",
           decision: { request: asked.requestId, kind: "RetryExhausted" },
-          card: { id: "a", status: "developer_decision" },
+          goalTask: { id: "a", status: "developer_decision" },
           now: { id: "a", status: "ready" },
           board: { decisions: [] },
         });
 
-        // A board that runs: it holds a card and waits for another Goal of the project.
+        // A board that runs: it suspends a Goal task and waits for another Goal of the project.
         yield* idleBoard({ goalInstanceId, projectRoot: project.root });
         yield* idleBoard({ goalInstanceId: otherGoal, projectRoot: project.root });
         const change = (changed: { readonly [field: string]: JsonValue }) =>
           called(client, "edit_goal_board", { conversation: sessionId, change: changed });
-        expect((yield* change({ action: "hold", card: "b" })).value).toMatchObject({
-          now: { id: "b", held: true },
+        expect((yield* change({ action: "suspend", goalTask: "b" })).value).toMatchObject({
+          now: { id: "b", suspended: true },
         });
         expect((yield* change({ action: "wait", goal: otherId.slice(0, 8) })).value).toMatchObject({
           changed: "wait",
@@ -745,7 +763,7 @@ testAgent()("engine MCP endpoint", (it) => {
           running: {
             orchestrationStopped: false,
             paused: expect.any(Boolean),
-            unjudgedCards: expect.any(Array),
+            unjudgedGoalTasks: expect.any(Array),
             unjudgedExpectedResults: expect.any(Array),
             targetBranch: null,
             otherGoals: [{ conversation: otherId, waitedFor: true }],
@@ -754,12 +772,12 @@ testAgent()("engine MCP endpoint", (it) => {
             goalBranch: null,
             plannerStalled: false,
             waitingOn: [otherGoal],
-            allHeld: expect.any(Boolean),
+            allGoalTasksSuspended: expect.any(Boolean),
             merge: null,
             unjudgedGoal: null,
           },
-          cards: expect.arrayContaining([
-            expect.objectContaining({ id: "b", held: true, failures: 0, commitSha: null }),
+          goalTasks: expect.arrayContaining([
+            expect.objectContaining({ id: "b", suspended: true, failures: 0, commitSha: null }),
           ]),
         });
         expect(yield* encodeJson(running.value)).not.toContain("_tag");
@@ -770,20 +788,20 @@ testAgent()("engine MCP endpoint", (it) => {
           error: "conversation_not_found",
           conversation: sessionId,
         });
-        // The cards run in the project's own folder one at a time: there is no branch to move.
+        // The Goal tasks run in the project's own folder one at a time: there is no branch to move.
         expect((yield* change({ action: "retarget" })).value).toEqual({ error: "not_worktree" });
       }),
   );
   it.effect(
-    "edit_goal_board holds before the board runs, starts, pauses, resumes and requeues through decisions",
+    "edit_goal_board suspends before the board runs, starts, pauses, resumes and requeues through decisions",
     () =>
       Effect.gen(function* () {
         const { project, sessionId } = yield* freshProject();
-        const goalInstanceId = yield* goalWithCards(sessionId);
+        const goalInstanceId = yield* goalWithGoalTasks(sessionId);
         const workflows = yield* current(Workflows);
         yield* workflows.writePlan(sessionId, {
-          summary: "Cards",
-          cards: [card("a"), card("b"), card("c")],
+          summary: "Goal tasks",
+          goalTasks: [goalTask("a"), goalTask("b"), goalTask("c")],
           risks: [],
           openQuestions: [],
           status: "ready",
@@ -820,13 +838,13 @@ testAgent()("engine MCP endpoint", (it) => {
           called(client, "edit_goal_board", { conversation: sessionId, change: changed });
         const lastCall = Effect.map(Ref.get(calls), (done) => done.at(-1));
 
-        // A ready Plan with no Goal board holds and releases its waiting cards.
-        expect((yield* change({ action: "hold", card: "b" })).value).toMatchObject({
+        // A ready Plan with no Goal board suspends and resumes its waiting Goal tasks.
+        expect((yield* change({ action: "suspend", goalTask: "b" })).value).toMatchObject({
           board: { boardRunning: false },
-          now: { id: "b", held: true },
+          now: { id: "b", suspended: true },
         });
-        expect((yield* change({ action: "release", card: "b" })).value).toMatchObject({
-          now: { id: "b", held: false },
+        expect((yield* change({ action: "resume", goalTask: "b" })).value).toMatchObject({
+          now: { id: "b", suspended: false },
         });
 
         // start approves a ready Plan (Move run); an executing Plan without a board starts its board.
@@ -842,11 +860,11 @@ testAgent()("engine MCP endpoint", (it) => {
 
         const decisions = yield* current(DeveloperDecisions);
         const author = BoardAuthor.cases.Run.make({ runId: "run-mcp-test" });
-        const retryExhausted = (cardId: string) =>
+        const retryExhausted = (goalTaskId: string) =>
           decisions.request({
             sessionId,
             goalInstanceId,
-            cardId,
+            goalTaskId,
             occasion: DecisionOccasion.RetryExhausted({ attemptNo: 3 }),
             kind: DecisionKind.cases.RetryExhausted.make({ attempts: 3 }),
             author,
@@ -855,30 +873,30 @@ testAgent()("engine MCP endpoint", (it) => {
         const impact = yield* decisions.request({
           sessionId,
           goalInstanceId,
-          cardId: "b",
+          goalTaskId: "b",
           occasion: DecisionOccasion.ImpactUnclear({ fromVersion: 1, toVersion: 2 }),
           kind: DecisionKind.cases.ImpactUnclear.make({ fromGoalVersion: 1, toGoalVersion: 2 }),
           author,
         });
         yield* retryExhausted("c");
-        // requeue answers a card's RetryExhausted decision with requeue.
-        expect((yield* change({ action: "requeue", card: "a" })).value).toMatchObject({
+        // requeue answers a Goal task's RetryExhausted decision with requeue.
+        expect((yield* change({ action: "requeue", goalTask: "a" })).value).toMatchObject({
           now: { id: "a", status: "ready" },
         });
-        // Another decision kind on the card waits for its own answer.
-        expect((yield* change({ action: "requeue", card: "b" })).value).toEqual({
+        // Another decision kind on the Goal task waits for its own answer.
+        expect((yield* change({ action: "requeue", goalTask: "b" })).value).toEqual({
           error: "decision_pending",
-          card: "b",
+          goalTask: "b",
           decision: impact.requestId,
         });
-        // A plain blocked card is requeued by the board; a stopped orchestration runs again after it.
-        // A card with a CardHoldReason stop answers it under plain keys, with no _tag.
-        const backoff = current(CardAttempts).pipe(
+        // A plain blocked Goal task is requeued by the board; a stopped orchestration runs again after it.
+        // A Goal task with a GoalTaskPendingReason stop answers it under plain keys, with no _tag.
+        const backoff = current(GoalTaskAttempts).pipe(
           Effect.flatMap((attempts) =>
-            attempts.updateLadder(goalInstanceId, "c", (ladder) => ({
-              ...ladder,
-              reason: CardHoldReason.cases.RetryBackoff.make({
-                failure: CardFailure.cases.Defect.make({}),
+            attempts.updateProgress(goalInstanceId, "c", (progress) => ({
+              ...progress,
+              reason: GoalTaskPendingReason.cases.RetryBackoff.make({
+                failure: GoalTaskFailure.cases.Defect.make({}),
               }),
             })),
           ),
@@ -891,13 +909,15 @@ testAgent()("engine MCP endpoint", (it) => {
           choice: "stop",
         });
         expect(yield* encodeJson(stoppedAnswer.value)).not.toContain('"_tag"');
-        expect(stoppedAnswer.value).toMatchObject({ card: { stop: { reason: "RetryBackoff" } } });
+        expect(stoppedAnswer.value).toMatchObject({
+          goalTask: { pendingReason: { reason: "RetryBackoff" } },
+        });
         yield* Ref.set(stopped, true);
         yield* backoff;
-        const requeued = yield* change({ action: "requeue", card: "c" });
+        const requeued = yield* change({ action: "requeue", goalTask: "c" });
         expect(yield* encodeJson(requeued.value)).not.toContain('"_tag"');
         expect(requeued.value).toMatchObject({
-          card: { id: "c", status: "blocked", stop: { reason: "RetryBackoff" } },
+          goalTask: { id: "c", status: "blocked", pendingReason: { reason: "RetryBackoff" } },
           now: { id: "c", status: "ready" },
         });
         expect(yield* lastCall).toBe("restartGoalOrchestration");
@@ -1025,7 +1045,7 @@ testAgent()("engine MCP endpoint", (it) => {
   it.effect("list_wiki names the Goal Overlay's status and its conflicts under plain keys", () =>
     Effect.gen(function* () {
       const { project, sessionId } = yield* freshProject();
-      const goalInstanceId = yield* goalWithCards(sessionId);
+      const goalInstanceId = yield* goalWithGoalTasks(sessionId);
       const entry = {
         koreanName: "주문",
         englishName: "order",
@@ -1073,8 +1093,8 @@ testAgent()("engine MCP endpoint", (it) => {
               VALUES ('fix-n2', 'corrects', 'src-n1', 'applied', '정책 변경', 'test', '2026-01-02T00:00:00Z')`;
             const wiki = yield* Wiki;
             yield* wiki.overlay.saveKnowledgeArticle(project.id, "goal-k1", {
-              slug: "card-settlement",
-              title: "카드 정산 배경",
+              slug: "invoice-settlement",
+              title: "Goal 태스크 정산 배경",
               summary: "정산 주기 개요",
               body: "카드사 정산은 영업일 단위로 이뤄진다.",
               provenance: { source: "memory", quote: "옛 기준", nodeId: "src-n1" },
@@ -1087,24 +1107,24 @@ testAgent()("engine MCP endpoint", (it) => {
         const client = yield* connected(handle, token);
         const listed = yield* called(client, "list_wiki", { folder: project.root });
         expect(listed.value).toMatchObject({
-          knowledgeArticles: [{ slug: "card-settlement", title: "카드 정산 배경" }],
+          knowledgeArticles: [{ slug: "invoice-settlement", title: "Goal 태스크 정산 배경" }],
           challengedProvenance: ["src-n1"],
         });
         const article = yield* called(client, "read_wiki_page", {
           folder: project.root,
           kind: "knowledge_article",
-          slug: "card-settlement",
+          slug: "invoice-settlement",
         });
         expect(article.value).toMatchObject({
           kind: "knowledge_article",
-          page: { slug: "card-settlement", title: "카드 정산 배경" },
+          page: { slug: "invoice-settlement", title: "Goal 태스크 정산 배경" },
         });
       }),
   );
   it.effect("question, briefing and Overlay tools act on a conversation's Goal", () =>
     Effect.gen(function* () {
       const { project, sessionId } = yield* freshProject();
-      const goalInstanceId = yield* goalWithCards(sessionId);
+      const goalInstanceId = yield* goalWithGoalTasks(sessionId);
       const choices = [
         { id: "email", label: "이메일", experience: "메일로 받는다", buildCost: "작다" },
         { id: "sms", label: "문자", experience: "문자로 받는다", buildCost: "크다" },
@@ -1122,7 +1142,7 @@ testAgent()("engine MCP endpoint", (it) => {
             defaultChoiceId: "email",
             defaultRationale: "가장 빨리 만든다",
             affectedRuleIds: [],
-            affectedCardIds: [],
+            affectedGoalTaskIds: [],
           });
           yield* (yield* Wiki).overlay.saveDomainPage(project.id, goalInstanceId, {
             slug: "orders",
@@ -1174,7 +1194,7 @@ testAgent()("engine MCP endpoint", (it) => {
         error: "question_not_found",
         question: "#2",
       });
-      // No card started and the board does not run: the answer applies at once.
+      // No Goal task started and the board does not run: the answer applies at once.
       expect((yield* answer("#1", "sms")).value).toMatchObject({
         question: "q-notify",
         answer: { choiceId: "sms", resolution: "applied_pre_merge" },
@@ -1254,11 +1274,11 @@ testAgent()("engine MCP endpoint", (it) => {
       });
 
       // A running Goal is refused.
-      yield* goalWithCards(sessionId);
+      yield* goalWithGoalTasks(sessionId);
       const workflows = yield* current(Workflows);
       yield* workflows.writePlan(sessionId, {
-        summary: "Cards",
-        cards: [card("a")],
+        summary: "Goal tasks",
+        goalTasks: [goalTask("a")],
         risks: [],
         openQuestions: [],
         status: "ready",
@@ -2362,8 +2382,8 @@ testAgent()("engine MCP endpoint", (it) => {
     () =>
       Effect.gen(function* () {
         const { sessionId } = yield* freshProject();
-        yield* goalWithCards(sessionId);
-        const cardId = "a";
+        yield* goalWithGoalTasks(sessionId);
+        const goalTaskId = "a";
         const fetcher = yield* appFetch;
         const real = createAppApi("http://app.test", fetcher);
         const answeredApprovals = yield* Ref.make<
@@ -2375,33 +2395,33 @@ testAgent()("engine MCP endpoint", (it) => {
             Effect.succeed([
               {
                 id: "sub-1",
-                name: "card-a-g1",
+                name: "goal-task-a-g1",
                 status: "running",
                 error: null,
                 createdAt: 100,
                 updatedAt: 200,
-                board: { goalInstanceId: "g1", cardId, role: "card", cardTitle: "a" },
+                board: { goalInstanceId: "g1", goalTaskId, role: "goal_task", goalTaskTitle: "a" },
               },
             ]),
           subagentTranscript: () =>
             Effect.succeed({
               subagent: {
                 id: "sub-1",
-                name: "card-a-g1",
+                name: "goal-task-a-g1",
                 status: "running",
                 lastTask: "work",
                 lastAnswer: null,
                 error: null,
                 createdAt: 100,
                 updatedAt: 200,
-                board: { goalInstanceId: "g1", cardId, role: "card" },
+                board: { goalInstanceId: "g1", goalTaskId, role: "goal_task" },
               },
               messages: [
                 {
                   id: "m1",
                   role: "assistant",
                   parts: [
-                    { type: "text", content: "Working on card" },
+                    { type: "text", content: "Working on Goal task" },
                     {
                       type: "tool-call",
                       id: "tc1",
@@ -2421,7 +2441,8 @@ testAgent()("engine MCP endpoint", (it) => {
               older: null,
               activeRun: { runId: "r1" },
             }),
-          cardFolder: () => Effect.succeed({ folder: "/tmp/card-wt", branch: "ctx/card/a" }),
+          goalTaskFolder: () =>
+            Effect.succeed({ folder: "/tmp/goal-task-wt", branch: "ctx/goal-task/a" }),
           messageSubagent: () =>
             Effect.succeed(
               SubagentMessageSent.cases.Queued.make({
@@ -2444,19 +2465,19 @@ testAgent()("engine MCP endpoint", (it) => {
 
         const listAgents = yield* called(client, "read_goal_agents", {
           conversation: sessionId,
-          card: "#1",
+          goalTask: "#1",
         });
         expect(listAgents.refused).toBe(false);
         expect(listAgents.value).toMatchObject({
           conversation: sessionId,
-          card: cardId,
-          cardFolder: { folder: "/tmp/card-wt", branch: "ctx/card/a" },
-          agents: [{ id: "sub-1", name: "card-a-g1" }],
+          goalTask: goalTaskId,
+          goalTaskFolder: { folder: "/tmp/goal-task-wt", branch: "ctx/goal-task/a" },
+          agents: [{ id: "sub-1", name: "goal-task-a-g1" }],
         });
 
         const transcript = yield* called(client, "read_goal_agents", {
           conversation: sessionId,
-          subagent: "card-a-g1",
+          subagent: "goal-task-a-g1",
         });
         expect(transcript.refused).toBe(false);
         const transcriptJson = yield* encodeJson(transcript.value);
@@ -2464,12 +2485,12 @@ testAgent()("engine MCP endpoint", (it) => {
         expect(transcriptJson).not.toContain("secret-huge-result");
         expect(transcript.value).toMatchObject({
           activeRun: "r1",
-          cardFolder: { folder: "/tmp/card-wt", branch: "ctx/card/a" },
+          goalTaskFolder: { folder: "/tmp/goal-task-wt", branch: "ctx/goal-task/a" },
           messages: [
             {
               id: "m1",
               role: "assistant",
-              text: "Working on card",
+              text: "Working on Goal task",
               tools: [{ id: "tc1", name: "read_file", state: "done" }],
             },
           ],
@@ -2477,7 +2498,7 @@ testAgent()("engine MCP endpoint", (it) => {
 
         const messaged = yield* called(client, "control_goal_session", {
           conversation: sessionId,
-          command: { action: "message_subagent", subagent: "card-a-g1", text: "focus" },
+          command: { action: "message_subagent", subagent: "goal-task-a-g1", text: "focus" },
         });
         expect(messaged).toEqual({
           refused: false,

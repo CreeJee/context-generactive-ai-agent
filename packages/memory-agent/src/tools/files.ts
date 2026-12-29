@@ -345,7 +345,7 @@ const make = Effect.gen(function* () {
       requireSnapshot(restart),
       Effect.map((view) => ({ view, mappedNote: Option.none<string>() })),
     );
-  /** The note a result carries when its path was read in a card's worktree instead. */
+  /** The note a result carries when its path was read in a Goal task's worktree instead. */
   const pathMapped = (note: Option.Option<string>) =>
     optionalProperty("pathMapped", Option.getOrUndefined(note));
 

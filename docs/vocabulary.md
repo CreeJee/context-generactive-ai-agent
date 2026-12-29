@@ -78,22 +78,22 @@
 
 새 코드와 리팩터링에서는 모호한 `settle` / `settled` / `settlement` 이름을 쓰지 않고, 실제 상태 전이를 드러내는 구체 동사를 씁니다.
 
-| 영역                         | 기존 표현                                                                                   | 표준 표현                                                                                       |
-| ---------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| 카드 worktree 정리           | `CardWorkspace.settle`, `WorktreeSettlement`, `settleCard`, `settleGoal`, `settleDelivered` | `cleanup`, `WorktreeCleanup`, `cleanupCardWorktree`, `cleanupEndedGoal`, `cleanupDeliveredCard` |
-| 새 Goal 전환 요청 처리       | `NewGoalSettlement`, `settleNewGoal`, `settleNewGoalRequest`                                | `NewGoalResolution`, `resolveNewGoal`                                                           |
-| 카드 변경 요청 처리          | `settleChangeRequest`, `settle_change_request`                                              | `resolveChangeRequest`, `resolve_change_request`                                                |
-| 대화 대기열·요청 후처리      | `settleQueue`, `settleQueueAfter`, `settleRequest`, `settleAfterResponse`                   | `advanceQueue`, `advanceQueueAfterRun`, `completeRequest`, `finalizeResponse`                   |
-| OAuth / MCP 로그인 완료      | `settleLogin`                                                                               | `finishLogin`                                                                                   |
-| 카드 승인·병합 완료          | `settleCardApproval`, `mergeSettled`, `settledMerge`                                        | `resolveCardApproval`, `mergeCompleted`, `completedMerge`                                       |
-| 코드 실행의 도구 호출과 결과 | `settleCall`, `settledOf`                                                                   | `answerCall`, `evaluationResult`                                                                |
-| 하위 에이전트의 끝           | `settled`, `callSettled`, `onSettled`, `subagent_settlement_not_recorded`                   | `ended`, `callFinished`, `onEnded`, `subagent_end_not_recorded`                                 |
-| 모델 응답 뒤의 도구 실행     | `settled`                                                                                   | `responseEnded`                                                                                 |
-| 계정 추가 로그인의 끝        | `settle`, `settled`                                                                         | `finishLogin`, `finished`                                                                       |
-| 발언 해석과 색인             | `settled`, `settle`                                                                         | `interpreted`, `writeResult`                                                                    |
-| 저장된 비밀 가리기           | `settle`                                                                                    | `writeHidden`                                                                                   |
-| 백그라운드 작업의 끝         | `settled`                                                                                   | `taskEnds`                                                                                      |
-| durable workflow의 한 차례   | `settledResult`                                                                             | `endOfPass`                                                                                     |
+| 영역                         | 기존 표현                                                                                   | 표준 표현                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Goal 태스크 워크트리 정리    | `CardWorkspace.settle`, `WorktreeSettlement`, `settleCard`, `settleGoal`, `settleDelivered` | `cleanup`, `WorktreeCleanup`, `cleanupGoalTaskWorktree`, `cleanupEndedGoal`, `cleanupDeliveredGoalTask` |
+| 새 Goal 전환 요청 처리       | `NewGoalSettlement`, `settleNewGoal`, `settleNewGoalRequest`                                | `NewGoalResolution`, `resolveNewGoal`                                                                   |
+| Goal 태스크 변경 요청 처리   | `settleChangeRequest`, `settle_change_request`                                              | `resolveChangeRequest`, `resolve_change_request`                                                        |
+| 대화 대기열·요청 후처리      | `settleQueue`, `settleQueueAfter`, `settleRequest`, `settleAfterResponse`                   | `advanceQueue`, `advanceQueueAfterRun`, `completeRequest`, `finalizeResponse`                           |
+| OAuth / MCP 로그인 완료      | `settleLogin`                                                                               | `finishLogin`                                                                                           |
+| Goal 태스크 승인·병합 완료   | `settleCardApproval`, `mergeSettled`, `settledMerge`                                        | `resolveGoalTaskApproval`, `mergeCompleted`, `completedMerge`                                           |
+| 코드 실행의 도구 호출과 결과 | `settleCall`, `settledOf`                                                                   | `answerCall`, `evaluationResult`                                                                        |
+| 하위 에이전트의 끝           | `settled`, `callSettled`, `onSettled`, `subagent_settlement_not_recorded`                   | `ended`, `callFinished`, `onEnded`, `subagent_end_not_recorded`                                         |
+| 모델 응답 뒤의 도구 실행     | `settled`                                                                                   | `responseEnded`                                                                                         |
+| 계정 추가 로그인의 끝        | `settle`, `settled`                                                                         | `finishLogin`, `finished`                                                                               |
+| 발언 해석과 색인             | `settled`, `settle`                                                                         | `interpreted`, `writeResult`                                                                            |
+| 저장된 비밀 가리기           | `settle`                                                                                    | `writeHidden`                                                                                           |
+| 백그라운드 작업의 끝         | `settled`                                                                                   | `taskEnds`                                                                                              |
+| durable workflow의 한 차례   | `settledResult`                                                                             | `endOfPass`                                                                                             |
 
 업스트림 T3 Code의 스레드 정리(`thread.settle`)와 JavaScript의 `Promise.allSettled`처럼 우리가 정하지 않은 이름은 그대로 둡니다. 정산을 뜻하는 업무 낱말 settlement도 이 기준과 관계없습니다.
 
@@ -102,7 +102,7 @@
 HTTP 경로·필드·값·거절 사유, DB 표·열·JSON, workflow 이름, 모델에게 보이는 도구 이름·입력·결과도 위 이름을 쓴다. 코드와 데이터의 이름이 같으므로 그 사이를 잇는 변환을 두지 않는다.
 
 - 저장된 이름을 바꿀 때는 마이그레이션으로 한 번에 옮긴다. 두 이름을 모두 읽는 코드나 SQL의 `CASE`를 두지 않는다. JSON 안의 이름은 `src/db/stored-json.ts`로 옮긴다.
-- workflow나 큐의 이름을 바꾸면 실행 id와 큐 항목 id도 바뀐다. 저장된 것을 끝난 것까지 함께 옮긴다. 옮기지 않으면 기다리던 실행이 재시작한 뒤 이어지지 않고, 이미 답한 결정을 다시 묻거나 일하던 카드를 처음부터 다시 돌린다.
+- workflow나 큐의 이름을 바꾸면 실행 id와 큐 항목 id도 바뀐다. 저장된 것을 끝난 것까지 함께 옮긴다. 옮기지 않으면 기다리던 실행이 재시작한 뒤 이어지지 않고, 이미 답한 결정을 다시 묻거나 일하던 Goal 태스크를 처음부터 다시 돌린다.
 - 주고받는 이름을 바꾸면 Context Agent 앱의 `engineRelease.ts`와 읽는 쪽을 같은 릴리스에서 함께 올린다.
 - 사람과 모델이 쓴 글, 메모리 그래프의 노드, 옛 마이그레이션이 읽는 이름은 기록이므로 그대로 둔다.
 - 밖에서 정한 이름은 그대로 둔다. AG-UI의 `RUN_FINISHED.outcome`, ACP의 `outcome`과 `turn`이 여기에 든다. ACP의 turn 하나에는 여러 `Run`이 들어갈 수 있어서 `Run`이라고 부르면 틀린 말이 된다.

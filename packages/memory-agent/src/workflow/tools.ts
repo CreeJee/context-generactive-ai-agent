@@ -8,25 +8,25 @@ import {
   WriteGoal,
   WritePlan,
   Workflows,
-  type Card,
+  type GoalTask,
   type WorkflowPhase,
   WorkflowState,
 } from "./workflow.ts";
 import { runTool, type RunTool, type ToolCall } from "../tools/run-tool.ts";
 import { RuleSource, type ResolvedRules } from "./rules.ts";
-import type { PlanDependenciesRejected } from "./plan-schedule.ts";
+import type { PlanDependenciesRejected } from "./goal-task-dependencies.ts";
 import {
   type PlanExpectedResultsRejected,
-  unknownCardExpectedResultText,
-} from "./card-expected-results.ts";
+  unknownGoalTaskExpectedResultText,
+} from "./goal-task-expected-results.ts";
 import {
   ExpectedResultStatus,
   expectedResultStatusWord,
   type ExpectedResultStanding,
 } from "./expected-result-ledger.ts";
 import { WorkflowExecution } from "./execution.ts";
-import { BoardAuthor, cardProgressStatus } from "./card.ts";
-import { cardCapabilities } from "./card-capabilities.ts";
+import { BoardAuthor, goalTaskProgressStatus } from "./goal-task.ts";
+import { goalTaskCapabilities } from "./goal-task-capabilities.ts";
 import { EditPlan, type ExpectedResult } from "./contracts.ts";
 import { EditGoal } from "./goal-edit.ts";
 import { koreanNames } from "./prompts.ts";
@@ -56,7 +56,7 @@ import {
   PlanSchedule,
   planSchedule,
   unmetDependencyText,
-} from "./plan-schedule.ts";
+} from "./goal-task-dependencies.ts";
 
 const ClosePlanInput = Schema.Struct({
   reason: Schema.String.pipe(Schema.check(Schema.isTrimmed(), Schema.isMinLength(1))).annotate({
@@ -93,26 +93,26 @@ Never call this in parallel with write_goal or edit_goal.`,
 const writePlan = {
   name: "write_plan",
   description:
-    "Write the whole canonical Plan artifact. Use to make a Plan or rewrite most of it; to change, add, move or remove a few cards use edit_plan, which does not resend the Plan. Each card needs stable unique ids, dependencies, acceptance criteria, applicable workflow rule ids and the ids of the current Goal's expected results it serves. dependsOn may name only other card ids in the same Plan and must not form a cycle, and expectedResults may name only ids of the current Goal; otherwise nothing is saved and the refusal lists each issue to fix. A card that keeps its id and its work (every field except expectedResults) keeps its progress and evidence; a changed or new card starts over. This creates the next version. Revising a Plan while it runs returns the workflow to planning.",
+    "Write the whole canonical Plan artifact. Use to make a Plan or rewrite most of it; to change, add, move or remove a few Goal tasks use edit_plan, which does not resend the Plan. Each Goal task needs stable unique ids, dependencies, acceptance criteria, applicable workflow rule ids and the ids of the current Goal's expected results it serves. dependsOn may name only other Goal task ids in the same Plan and must not form a cycle, and expectedResults may name only ids of the current Goal; otherwise nothing is saved and the refusal lists each issue to fix. A Goal task that keeps its id and its work (every field except expectedResults) keeps its progress and evidence; a changed or new Goal task starts over. This creates the next version. Revising a Plan while it runs returns the workflow to planning.",
   parameters: WritePlan,
 } as const;
 
 const editPlan = {
   name: "edit_plan",
-  description: `Change parts of the current Plan without resending the whole Plan. planVersion is the Plan version you last read; a newer Plan refuses the call with plan_version_conflict. Optional top-level summary, status (draft or ready while planning), risks and openQuestions update those Plan fields; optional edits[] apply to cards in order, and all changes save as one next version (a refused edit saves none):
-- add: a new card with its own unique id, placed at index (0-based) or at the end. Later edits and dependsOn may name its id.
-- edit: change the fields given in patch; absent fields keep their value. A done card cannot change.
+  description: `Change parts of the current Plan without resending the whole Plan. planVersion is the Plan version you last read; a newer Plan refuses the call with plan_version_conflict. Optional top-level summary, status (draft or ready while planning), risks and openQuestions update those Plan fields; optional edits[] apply to Goal tasks in order, and all changes save as one next version (a refused edit saves none):
+- add: a new Goal task with its own unique id, placed at index (0-based) or at the end. Later edits and dependsOn may name its id.
+- edit: change the fields given in patch; absent fields keep their value. A done Goal task cannot change.
 - patch_items: add and/or remove items on one list field (dependsOn, acceptanceCriteria, ruleRefs, expectedResults, boundaries, requiredEvidence) without resending the whole list.
-- move: put a card at index (0-based).
-- remove: take a card off the Plan. A done card cannot be removed.
-dependsOn and expectedResults follow the write_plan rules. Other cards keep their progress and the workflow phase stays as it is. A card added while the Plan runs on a Goal board waits for approval before it runs. Never call this in parallel with write_plan or edit_plan.`,
+- move: put a Goal task at index (0-based).
+- remove: take a Goal task off the Plan. A done Goal task cannot be removed.
+dependsOn and expectedResults follow the write_plan rules. Other Goal tasks keep their progress and the workflow phase stays as it is. A Goal task added while the Plan runs on a Goal board waits for approval before it runs. Never call this in parallel with write_plan or edit_plan.`,
   parameters: EditPlan,
 } as const;
 
 const closePlan = {
   name: "close_plan",
   description:
-    "End the current Plan without completing it when its remaining work is no longer needed: another conversation or agent already did it, it was superseded, or the user asked to drop it. A draft, ready, executing or blocked Plan can be closed; a completed or closed one cannot. Done cards keep their evidence; every other card stays as blocked and nothing runs it again, and the Plan leaves the project board. A running workflow returns to planning. Give the concrete reason. To change the remaining work instead, revise the Plan with write_plan. Never call this in parallel with write_plan or edit_plan.",
+    "End the current Plan without completing it when its remaining work is no longer needed: another conversation or agent already did it, it was superseded, or the user asked to drop it. A draft, ready, executing or blocked Plan can be closed; a completed or closed one cannot. Done Goal tasks keep their evidence; every other Goal task stays as blocked and nothing runs it again, and the Plan leaves the project board. A running workflow returns to planning. Give the concrete reason. To change the remaining work instead, revise the Plan with write_plan. Never call this in parallel with write_plan or edit_plan.",
   parameters: ClosePlanInput,
 } as const;
 
@@ -130,8 +130,8 @@ type WorkflowTool =
   | "editDomainQuestions";
 
 /**
- * What a Plan save answers: the saved version and each card's id, title, status and dependencies.
- * The cards' text is what the call itself sent, and the workflow instructions carry it in full;
+ * What a Plan save answers: the saved version and each Goal task's id, title, status and dependencies.
+ * The Goal tasks' text is what the call itself sent, and the workflow instructions carry it in full;
  * answering it again made each save tens of kilobytes that every later run read again.
  */
 const savedPlan = ({ phase, plan }: WorkflowState) => ({
@@ -143,7 +143,7 @@ const savedPlan = ({ phase, plan }: WorkflowState) => ({
           version: plan.version,
           goalVersion: plan.goalVersion,
           status: plan.status,
-          cards: plan.cards.map(({ id, title, status, dependsOn }) => ({
+          goalTasks: plan.goalTasks.map(({ id, title, status, dependsOn }) => ({
             id,
             title,
             status,
@@ -193,7 +193,7 @@ const rejectedPlan = {
   PlanExpectedResultsRejected: ({ unknown }: PlanExpectedResultsRejected) =>
     Effect.succeed({
       error: "plan_expected_results_rejected" as const,
-      issues: unknown.map(unknownCardExpectedResultText),
+      issues: unknown.map(unknownGoalTaskExpectedResultText),
     }),
 };
 
@@ -388,8 +388,8 @@ export class WorkflowTools extends Context.Service<WorkflowTools, Effect.Success
   static readonly layer = Layer.effect(WorkflowTools, make);
 }
 
-const progressStatusOf = (card: Card | undefined) =>
-  card === undefined ? "unknown" : cardProgressStatus(card.status);
+const progressStatusOf = (goalTask: GoalTask | undefined) =>
+  goalTask === undefined ? "unknown" : goalTaskProgressStatus(goalTask.status);
 
 const compactList = (items: readonly string[], limit = 6) =>
   items.length === 0
@@ -400,27 +400,27 @@ const compactList = (items: readonly string[], limit = 6) =>
         .join("\n");
 
 const dependencyIssueText = PlanDependencyIssue.match({
-  DuplicateCardId: ({ cardId }) => `card id ${cardId} is used more than once`,
-  UnknownDependency: ({ cardId, dependsOn }) =>
-    `card ${cardId} depends on ${dependsOn}, which is not a card in this Plan`,
-  SelfDependency: ({ cardId }) => `card ${cardId} depends on itself`,
+  DuplicateGoalTaskId: ({ goalTaskId }) => `Goal task id ${goalTaskId} is used more than once`,
+  UnknownDependency: ({ goalTaskId, dependsOn }) =>
+    `Goal task ${goalTaskId} depends on ${dependsOn}, which is not a Goal task in this Plan`,
+  SelfDependency: ({ goalTaskId }) => `Goal task ${goalTaskId} depends on itself`,
   DependencyCycle: ({ cycle }) => `dependency cycle ${cycle.join(" -> ")}`,
 });
 
-const scheduleText = (cards: readonly Card[]) => {
-  const issues = planDependencyIssues(cards).map(dependencyIssueText);
+const scheduleText = (goalTasks: readonly GoalTask[]) => {
+  const issues = planDependencyIssues(goalTasks).map(dependencyIssueText);
   const saved =
     issues.length === 0
       ? ""
       : `\nThis saved Plan has dependency issues; unknown and self dependencies are ignored, cycles never become ready. Fix them with write_plan:\n${compactList(issues, issues.length)}`;
-  return PlanSchedule.$match(planSchedule(cards), {
+  return PlanSchedule.$match(planSchedule(goalTasks), {
     finished: () => saved,
     runnable: ({ ready }) =>
-      `\nReady cards (pending with every dependency completed): ${ready.join(", ") || "(none)"}. Continue in_progress cards first, then start a ready card; do not start a card whose dependencies are not completed.${saved}`,
+      `\nReady Goal tasks (pending with every dependency completed): ${ready.join(", ") || "(none)"}. Continue in_progress Goal tasks first, then start a ready Goal task; do not start a Goal task whose dependencies are not completed.${saved}`,
     stalled: ({ blocked, waiting }) =>
-      `\nNo remaining card can start: every one is blocked or waits on an unfinished dependency.
-${compactList([...blocked.map((id) => `${id} [blocked]`), ...waiting.map(unmetDependencyText)], cards.length)}
-Automatic continuation stops in this state. Resolve the blocked card, or revise wrong dependsOn with write_plan.${saved}`,
+      `\nNo remaining Goal task can start: every one is blocked or waits on an unfinished dependency.
+${compactList([...blocked.map((id) => `${id} [blocked]`), ...waiting.map(unmetDependencyText)], goalTasks.length)}
+Automatic continuation stops in this state. Resolve the blocked Goal task, or revise wrong dependsOn with write_plan.${saved}`,
   });
 };
 
@@ -451,25 +451,25 @@ const expectedResultLine =
 
 /**
  * What the planner does with its own tools. It keeps plain chat's tools, so the line between its
- * work and the cards' is drawn here rather than by removing tools.
+ * work and the Goal tasks' is drawn here rather than by removing tools.
  */
 const plannerOwnWork =
-  "You keep the same tools as in plain chat, and the permission mode still controls their approvals. While the board runs, direct file edits (write_file, edit_file, delete_file) are refused: any file change, including a small one the user asks you for, belongs in the Plan as a card via edit_plan so a card agent makes and verifies it. Use your remaining tools freely to investigate, delegate research, run checks, or prepare the environment and git state so the board can succeed without doing a card's work in its place.";
+  "You keep the same tools as in plain chat, and the permission mode still controls their approvals. While the board runs, direct file edits (write_file, edit_file, delete_file) are refused: any file change, including a small one the user asks you for, belongs in the Plan as a Goal task via edit_plan so a Goal task agent makes and verifies it. Use your remaining tools freely to investigate, delegate research, run checks, or prepare the environment and git state so the board can succeed without doing a Goal task's work in its place.";
 
 /**
  * What the planner does itself while planning the Goal: it reads, and `tool-refusal.ts` refuses
  * each call that would change files, so the prompt says so instead of offering own work.
  */
 const plannerPlanningWork =
-  "You keep the same tools as in plain chat, but while planning the Goal every call that can change the project's files is refused: writing or deleting files, commands that do more than look, skills, programs, subagents and delegation. Read and search the project, run commands that only look, and look things up. A change the user asks for now, however small, goes into the Plan as a card; card agents make it once the Plan is approved.";
+  "You keep the same tools as in plain chat, but while planning the Goal every call that can change the project's files is refused: writing or deleting files, commands that do more than look, skills, programs, subagents and delegation. Read and search the project, run commands that only look, and look things up. A change the user asks for now, however small, goes into the Plan as a Goal task; Goal task agents make it once the Plan is approved.";
 
 /**
- * How a Goal is agreed with the user before any card is planned: one meaning per word, one result
+ * How a Goal is agreed with the user before any Goal task is planned: one meaning per word, one result
  * per Goal, and what the planner decided on its own said out loud.
  */
 const goalAlignment = `Before the Goal is saved, make sure you and the user mean the same thing:
 - Read first, then ask. Look in the project's files, its vocabulary ([Project vocabulary]) and memory for what the request refers to, and look up what you do not know.
-- One word, one meaning. For each word of the request that could be read two ways, that this project uses in its own sense, or that you did not know, find what it means and propose that meaning and the word's name in English to the user, with where you found them. Save it with edit_vocabulary once the user confirmed it; what the user said themselves is confirmed. Use the vocabulary's words in the Goal and in every card. A meaning you could not find is a blocking question, never a guess.
+- One word, one meaning. For each word of the request that could be read two ways, that this project uses in its own sense, or that you did not know, find what it means and propose that meaning and the word's name in English to the user, with where you found them. Save it with edit_vocabulary once the user confirmed it; what the user said themselves is confirmed. Use the vocabulary's words in the Goal and in every Goal task. A meaning you could not find is a blocking question, never a guess.
 - One Goal, one result. A Goal is a result that can be finished and checked on its own. When the request holds several such results, tell the user, shape only the first as this Goal, and name the others as non-goals that later Goals take up. Many expected results that do not depend on each other are a sign of several Goals.
 - Word each expected result as something a verifier can check by reading files or running a check, not as an intention ("works well", "is improved").
 - Record as an assumption everything you decided that the user did not say, and as a non-goal everything near the request that you leave out.`;
@@ -481,7 +481,7 @@ const goalAlignmentMessage =
 /** How the planner weighs sources, extracts specs into the Goal Overlay and checks the Plan graph. */
 export const wikiGuidance = `Authority order when sources disagree: the user's confirmation in this Goal, then past decisions in the memory graph, then the Base wiki (domain pages, developer ADRs, vocabulary), then the code.
 Extract specs on demand: a domain change gets domain pages and vocabulary entries in the Goal Overlay (edit_wiki_overlay); a non-domain change gets one developer ADR page; code behavior you have not confirmed becomes a blocking question that asks the user's intent.
-Before you mark a Plan ready, check its card dependencies and sizes with resolve_plan_graph and fix what it reports.`;
+Before you mark a Plan ready, check its Goal task dependencies and sizes with resolve_plan_graph and fix what it reports.`;
 
 /**
  * The workflow's standing instructions. `standings` are the expected result ledger's statuses of a
@@ -520,7 +520,7 @@ ${koreanNames}
 Use only the workflow artifact tools available in this phase, and update an artifact when the user's decisions materially change it.
 Never claim an artifact was stored unless its update tool completed.
 When an explicit user decision changes saved Goal constraints or non-goals, persist that decision with edit_goal (or write_goal) before proceeding; do not treat an artifact you can update as an external dependency or ask the user to use an unverified Goal editor. Do not ask again for an approval already explicitly given, and never infer permission from a generic resume request. While the Plan runs, a Goal revision returns the workflow to planning unless a Goal board runs it. Synchronize the Plan with the revised Goal and wait until running it is confirmed.
-Applicable workflow rules (reference these ids from Plan cards; do not copy their text into the artifact):
+Applicable workflow rules (reference these ids from Plan Goal tasks; do not copy their text into the artifact):
 ${applicableRules || "(none)"}${resolved.degraded.includes("source") ? "\nOne or more optional structured rule sources were invalid or unreadable and were skipped." : ""}`;
 
     const goal = isTruthy(state.goal)
@@ -550,12 +550,12 @@ ${compactList(state.goal.openQuestions.filter((question) => question.blocking).m
 The user delegated a result, not merely a request to describe a goal. You are its planner, not its executor. First agree with the user on what is wanted; the Plan comes only after that.
 ${goalAlignment}
 In the run that first saves the Goal, save it as a draft whose expected results each have a stable id, save no Plan, and end that run by telling the user ${goalAlignmentMessage}. The board never starts in that run: it starts only after the user could answer the Goal.
-When the user has answered, record the answer in the Goal with edit_goal: a confirmed assumption becomes a constraint or is removed, an answered question is removed, a confirmed word is saved with edit_vocabulary, a correction changes the expected result it is about. If the answer changed what is wanted in a way the user has not seen written, show the changed parts and ask once more. When the user agrees and no blocking question is left, make the Goal active and save a ready Plan whose cards together serve every expected result.
-Give the Plan ordered cards with stable unique ids, dependencies (dependsOn names only other card ids in this Plan, without cycles), acceptance criteria, risks, applicable rule ids and the ids of the Goal's expected results each card serves. A non-blocking open question does not by itself require a draft Plan: save a ready Plan when its cards can proceed, and leave the unresolved decision for the card it actually affects. Never assume an answer to a blocking question or mark a Plan ready if the unresolved decision prevents safe execution of its next card. Never present investigation as implementation.
-When that run ends, the project's permission mode decides who approves the Plan: in ask the user reads the Plan and approves it, in auto and full the owner approves it. The approved Plan runs on its Goal board, where card agents execute the cards and a verifier judges each expected result. Do not ask for the approval in your message and do not say the board started; say that the Plan is ready. Each card agent reads the Goal's statement, constraints, non-goals and assumptions with its card, so keep them true for every card. Do not implement the cards, verify expected results or record progress yourself.
+When the user has answered, record the answer in the Goal with edit_goal: a confirmed assumption becomes a constraint or is removed, an answered question is removed, a confirmed word is saved with edit_vocabulary, a correction changes the expected result it is about. If the answer changed what is wanted in a way the user has not seen written, show the changed parts and ask once more. When the user agrees and no blocking question is left, make the Goal active and save a ready Plan whose Goal tasks together serve every expected result.
+Give the Plan ordered Goal tasks with stable unique ids, dependencies (dependsOn names only other Goal task ids in this Plan, without cycles), acceptance criteria, risks, applicable rule ids and the ids of the Goal's expected results each Goal task serves. A non-blocking open question does not by itself require a draft Plan: save a ready Plan when its Goal tasks can proceed, and leave the unresolved decision for the Goal task it actually affects. Never assume an answer to a blocking question or mark a Plan ready if the unresolved decision prevents safe execution of its next Goal task. Never present investigation as implementation.
+When that run ends, the project's permission mode decides who approves the Plan: in ask the user reads the Plan and approves it, in auto and full the owner approves it. The approved Plan runs on its Goal board, where Goal task agents execute the Goal tasks and a verifier judges each expected result. Do not ask for the approval in your message and do not say the board started; say that the Plan is ready. Each Goal task agent reads the Goal's statement, constraints, non-goals and assumptions with its Goal task, so keep them true for every Goal task. Do not implement the Goal tasks, verify expected results or record progress yourself.
 ${plannerPlanningWork}
 ${wikiGuidance}
-${cardCapabilities}
+${goalTaskCapabilities}
 
 ${goal}
 
@@ -564,18 +564,18 @@ ${plan}`;
       Match.when(
         "running",
         () => `${common}
-The current Plan runs on its Goal board: card agents execute the cards in separate worktrees and a verifier judges each expected result of the Goal; only those verdicts complete the Goal. You do not execute cards, verify them or record their progress yourself. Answer questions about the run from the board and the expected result statuses, without claiming work you did not see done. When the user changes the scope, design or acceptance criteria, revise the Plan with edit_plan, or with write_plan, which returns the workflow to planning so the revised version can be confirmed before it runs again. Close the Plan with close_plan when its remaining work is no longer needed.
+The current Plan runs on its Goal board: Goal task agents execute the Goal tasks in separate worktrees and a verifier judges each expected result of the Goal; only those verdicts complete the Goal. You do not execute Goal tasks, verify them or record their progress yourself. Answer questions about the run from the board and the expected result statuses, without claiming work you did not see done. When the user changes the scope, design or acceptance criteria, revise the Plan with edit_plan, or with write_plan, which returns the workflow to planning so the revised version can be confirmed before it runs again. Close the Plan with close_plan when its remaining work is no longer needed.
 ${plannerOwnWork}
 ${wikiGuidance}
-${cardCapabilities}
+${goalTaskCapabilities}
 
 ${goal}
 
 ${
   isTruthy(state.plan)
     ? `Approved Plan v${state.plan.version}: ${state.plan.summary}
-Current cards:
-${state.plan.cards.map((card) => `- ${card.id} [${cardProgressStatus(card.status)}]: ${card.title}${card.status === "done" ? "" : `\n  Description: ${card.description}\n  Depends on: ${card.dependsOn.map((id) => `${id} [${progressStatusOf(state.plan?.cards.find((candidate) => candidate.id === id))}]`).join(", ") || "(none)"}\n  Acceptance criteria:\n${compactList(card.acceptanceCriteria, card.acceptanceCriteria.length)}\n  Rule refs: ${card.ruleRefs.join(", ") || "(none)"}\n  Serves expected results: ${card.expectedResults.join(", ") || "(none)"}\n  Recent evidence (historical evidence is not fresh verification):\n${compactList(card.evidence.slice(-6))}`}`).join("\n")}${scheduleText(state.plan.cards)}`
+Current Goal tasks:
+${state.plan.goalTasks.map((goalTask) => `- ${goalTask.id} [${goalTaskProgressStatus(goalTask.status)}]: ${goalTask.title}${goalTask.status === "done" ? "" : `\n  Description: ${goalTask.description}\n  Depends on: ${goalTask.dependsOn.map((id) => `${id} [${progressStatusOf(state.plan?.goalTasks.find((candidate) => candidate.id === id))}]`).join(", ") || "(none)"}\n  Acceptance criteria:\n${compactList(goalTask.acceptanceCriteria, goalTask.acceptanceCriteria.length)}\n  Rule refs: ${goalTask.ruleRefs.join(", ") || "(none)"}\n  Serves expected results: ${goalTask.expectedResults.join(", ") || "(none)"}\n  Recent evidence (historical evidence is not fresh verification):\n${compactList(goalTask.evidence.slice(-6))}`}`).join("\n")}${scheduleText(state.plan.goalTasks)}`
     : "Approved Plan: missing."
 }`,
       ),

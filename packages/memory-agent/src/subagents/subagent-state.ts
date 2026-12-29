@@ -1,7 +1,7 @@
 /** Subagent state as the app API and the editor bridge send it. */
 import { Schema } from "effect";
 import { QueuedMessage } from "../queue/queue-state.ts";
-import { CardStatus } from "../workflow/card.ts";
+import { GoalTaskStatus } from "../workflow/goal-task.ts";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 export const SubagentStatus = Schema.Literals([
@@ -14,12 +14,12 @@ export const SubagentStatus = Schema.Literals([
 export type SubagentStatus = typeof SubagentStatus.Type;
 
 /**
- * What a board agent does for its Goal: works on a card, verifies a card, verifies the Goal branch,
+ * What a board agent does for its Goal: works on a Goal task, verifies a Goal task, verifies the Goal branch,
  * verifies one expected result, or resolves the Goal branch's conflicts with the user's branch.
  */
 export const BoardAgentRole = Schema.Literals([
-  "card",
-  "card_verify",
+  "goal_task",
+  "goal_task_verify",
   "goal_verify",
   "expected_result_verify",
   "goal_merge",
@@ -29,8 +29,8 @@ export type BoardAgentRole = typeof BoardAgentRole.Type;
 /** A subagent the Goal board started for a Goal, rather than one a chat run delegated to. */
 export const BoardAgent = Schema.Struct({
   goalInstanceId: Schema.String,
-  /** The card it works on or checks; null for the Goal's own agents. */
-  cardId: Schema.NullOr(Schema.String),
+  /** The Goal task it works on or checks; null for the Goal's own agents. */
+  goalTaskId: Schema.NullOr(Schema.String),
   role: BoardAgentRole,
 });
 export type BoardAgent = typeof BoardAgent.Type;
@@ -50,14 +50,14 @@ export const SubagentView = Schema.Struct({
 });
 export type SubagentView = typeof SubagentView.Type;
 
-/** A board agent with the title of its card, so a screen names the card without reading the Plan. */
+/** A board agent with the title of its Goal task, so a screen names the Goal task without reading the Plan. */
 const TitledBoardAgent = Schema.Struct({
   ...BoardAgent.fields,
   /**
-   * The card's title in the conversation's Plan. Null for the Goal's own agents, and for a card the
+   * The Goal task's title in the conversation's Plan. Null for the Goal's own agents, and for a Goal task the
    * Plan no longer has or that belongs to an earlier Goal of the conversation.
    */
-  cardTitle: Schema.NullOr(Schema.String),
+  goalTaskTitle: Schema.NullOr(Schema.String),
 });
 type TitledBoardAgent = typeof TitledBoardAgent.Type;
 
@@ -73,7 +73,7 @@ export const SubagentStatusView = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   createdAt: Schema.Finite,
   updatedAt: Schema.Finite,
-  /** The Goal, card and role of a board agent; null for an agent a chat run started. */
+  /** The Goal, Goal task and role of a board agent; null for an agent a chat run started. */
   board: Schema.NullOr(TitledBoardAgent),
 });
 export type SubagentStatusView = typeof SubagentStatusView.Type;
@@ -83,14 +83,14 @@ export const SubagentMessageSent = JsonTaggedUnion({
   /** The agent runs: the message waits in its queue and joins when one of its tool calls returns. */
   Queued: { message: QueuedMessage },
   /**
-   * The card's agent had ended: the card reopened, and its next attempt goes on in that agent's
-   * conversation from the message. `cardStatus` is where the card is now.
+   * The Goal task's agent had ended: the Goal task reopened, and its next attempt goes on in that agent's
+   * conversation from the message. `goalTaskStatus` is where the Goal task is now.
    */
-  CardReopened: { cardId: Schema.String, cardStatus: CardStatus },
+  GoalTaskReopened: { goalTaskId: Schema.String, goalTaskStatus: GoalTaskStatus },
   /**
-   * The card cannot reopen, because its work already joined the Goal or its board no longer runs
+   * The Goal task cannot reopen, because its work already joined the Goal or its board no longer runs
    * it: the message waits in the Goal's conversation for its planner.
    */
-  SentToPlanner: { cardId: Schema.String, message: QueuedMessage },
+  SentToPlanner: { goalTaskId: Schema.String, message: QueuedMessage },
 });
 export type SubagentMessageSent = typeof SubagentMessageSent.Type;

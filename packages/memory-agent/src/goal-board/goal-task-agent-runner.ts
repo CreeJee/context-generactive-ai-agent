@@ -32,32 +32,37 @@ import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
 import { OutsideTools } from "../tools/outside.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { SkillTools, type SkillToolset } from "../tools/skills.ts";
-import type { GoalArtifact, Card } from "../workflow/workflow.ts";
+import type { GoalArtifact, GoalTask } from "../workflow/workflow.ts";
 import { referencedRules, type RulePhase, type WorkflowRule } from "../workflow/rules.ts";
 import { koreanNames } from "../workflow/prompts.ts";
 import { projectWorkflowRules } from "../workflow/sources.ts";
-import { cardToolNames } from "../workflow/card-capabilities.ts";
+import { goalTaskToolNames } from "../workflow/goal-task-capabilities.ts";
 import {
-  CardAgent,
-  CardAgentResult,
-  CardVerdict,
-  CardVerifier,
+  GoalTaskAgent,
+  GoalTaskAgentResult,
+  GoalTaskVerdict,
+  GoalTaskVerifier,
   GoalConflictResolver,
   GoalVerifier,
   ExpectedResultVerifier,
-  type CardAgentRun,
-  type CardVerification,
+  type GoalTaskAgentRun,
+  type GoalTaskVerification,
   type GoalConflictResolution,
   type GoalVerification,
   type ExpectedResultVerification,
-} from "./card-agent.ts";
-import { cardToolProject, CardWorktrees, type CardWorktree } from "./worktree.ts";
-import { CardFailure, CardYieldReason, VerdictFailure, type AgentFailureCode } from "./failures.ts";
+} from "./goal-task-agent.ts";
+import { goalTaskToolProject, GoalTaskWorktrees, type GoalTaskWorktree } from "./worktree.ts";
+import {
+  GoalTaskFailure,
+  GoalTaskDecisionRequestReason,
+  VerdictFailure,
+  type AgentFailureCode,
+} from "./goal-task-failure-reasons.ts";
 import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
 import { PlanNodes } from "../workflow/plan-nodes.ts";
 import {
   recordAgentAssumption,
-  recordCardAssumption,
+  recordGoalTaskAssumption,
   type RecordAgentAssumptionInput,
 } from "../workflow/question-tools.ts";
 import { Workflows } from "../workflow/workflow.ts";
@@ -73,8 +78,8 @@ import {
   forbiddenExportsNote,
   questionContextText,
   wikiContextText,
-} from "./card-wiki.ts";
-import { cardChangesTextAt } from "./card-changes.ts";
+} from "./goal-task-wiki.ts";
+import { goalTaskChangesTextAt } from "./goal-task-changes.ts";
 import { InterfaceReview, InterfaceReviewer } from "./interface-reviewer.ts";
 import {
   BehavioralSpecResult,
@@ -83,48 +88,48 @@ import {
 } from "./behavioral-spec-runner.ts";
 
 /**
- * Production card agents: each card attempt and each verification is a named session subagent
- * whose file tools and commands are rooted at the card worktree, or at the project itself when its
- * cards run one at a time. The owner commits and integrates a worktree card's work; a command of
+ * Production Goal task agents: each Goal task attempt and each verification is a named session subagent
+ * whose file tools and commands are rooted at the Goal task worktree, or at the project itself when its
+ * Goal tasks run one at a time. The owner commits and integrates a worktree Goal task's work; a command of
  * the agent's that would change git state is refused before it runs (`tools/approved.ts`). The
  * instructions hold for both.
  */
 
-const cardInstructions = [
-  "You carry out one card of a Goal board. Your file tools are rooted at the folder this card works in.",
-  "- Do the card's work in that folder and nowhere else. Other cards may run at the same time in folders of their own.",
+const goalTaskInstructions = [
+  "You carry out one Goal task of a Goal board. Your file tools are rooted at the folder this Goal task works in.",
+  "- Do the Goal task's work in that folder and nowhere else. Other Goal tasks may run at the same time in folders of their own.",
   "- Leave your changes in the files and do not commit, branch, merge or otherwise change git state; the owner handles that after you finish. Commands that change git state are refused here. Read-only git commands (git status, git diff, git log, git show) run at once with run_command.",
-  "- Run the checks the card needs (tests, a build, a lint) with the lines of the project's command list: run them with run_command. When the list lacks a check, find its command and add it with edit_project_commands, then run it. The card's verifier reads the same list and runs checks the same way.",
-  "- Follow the workflow rules listed with the card, and gather the evidence each one asks for.",
-  "- When the card is done, reply with a short report of what you changed and how you checked it against the acceptance criteria.",
-  "- If you cannot finish, say exactly what is missing; do not claim the card is done.",
-  "- Call yield_card instead of finishing when you should not do the card yourself: MissingPrerequisite when out-of-scope prerequisite work must be done first, TooLarge when the card should be split, RuleUnclear when a rule or decision it depends on is unclear. Put what is needed in its note; your run ends after that step.",
-  "- Call record_agent_assumption for a small non-blocking assumption you proceed on (a naming, a default the card leaves open): it is lighter than yield_card RuleUnclear and does not stop the card. Use yield_card RuleUnclear only when the card cannot proceed safely without a decision.",
+  "- Run the checks the Goal task needs (tests, a build, a lint) with the lines of the project's command list: run them with run_command. When the list lacks a check, find its command and add it with edit_project_commands, then run it. The Goal task's verifier reads the same list and runs checks the same way.",
+  "- Follow the workflow rules listed with the Goal task, and gather the evidence each one asks for.",
+  "- When the Goal task is done, reply with a short report of what you changed and how you checked it against the acceptance criteria.",
+  "- If you cannot finish, say exactly what is missing; do not claim the Goal task is done.",
+  "- Call request_goal_task_decision instead of finishing when you should not do the Goal task yourself: MissingPrerequisite when out-of-scope prerequisite work must be done first, TooLarge when the Goal task should be split, RuleUnclear when a rule or decision it depends on is unclear. Put what is needed in its note; your run ends after that step.",
+  "- Call record_agent_assumption for a small non-blocking assumption you proceed on (a naming, a default the Goal task leaves open): it is lighter than request_goal_task_decision RuleUnclear and does not stop the Goal task. Use request_goal_task_decision RuleUnclear only when the Goal task cannot proceed safely without a decision.",
   `- ${koreanNames}`,
 ].join("\n");
 
 const verifierInstructions = [
-  "You verify one finished card of a Goal board. Your tools are rooted at the folder holding the card's work; read its files and run its checks.",
-  "- When the message includes the card's changed files and diff against the Goal branch, review that diff directly instead of re-running git status or git diff, reading full files only where surrounding context or truncated parts are needed.",
+  "You verify one finished Goal task of a Goal board. Your tools are rooted at the folder holding the Goal task's work; read its files and run its checks.",
+  "- When the message includes the Goal task's changed files and diff against the Goal branch, review that diff directly instead of re-running git status or git diff, reading full files only where surrounding context or truncated parts are needed.",
   "- Check every acceptance criterion, every piece of required evidence and the evidence each listed workflow rule asks for. When a criterion depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
-  "- Call record_card_verdict exactly once with your verdict before your final message.",
+  "- Call record_goal_task_verdict exactly once with your verdict before your final message.",
   `- ${koreanNames}`,
 ].join("\n");
 
 const goalVerifierInstructions = [
-  "You verify a whole Goal branch after every card of its Goal board was integrated, before it merges into the user's branch. Your tools are rooted at a checkout of that branch; read its files and run its checks.",
-  "- Check that the cards together meet the Goal's expected results and constraints. Run the project's tests or builds with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
+  "You verify a whole Goal branch after every Goal task of its Goal board was integrated, before it merges into the user's branch. Your tools are rooted at a checkout of that branch; read its files and run its checks.",
+  "- Check that the Goal tasks together meet the Goal's expected results and constraints. Run the project's tests or builds with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
-  "- Call record_card_verdict exactly once with your verdict before your final message.",
+  "- Call record_goal_task_verdict exactly once with your verdict before your final message.",
   `- ${koreanNames}`,
 ].join("\n");
 
 const expectedResultVerifierInstructions = [
-  "You check whether one expected result of a Goal is met, now that every card serving it is done. Your tools are rooted at the Goal's work; read its files and run its checks.",
-  "- Judge the expected result itself, not only the cards' acceptance criteria: the cards are how the expected result was meant to be reached. When the expected result depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
+  "You check whether one expected result of a Goal is met, now that every Goal task serving it is done. Your tools are rooted at the Goal's work; read its files and run its checks.",
+  "- Judge the expected result itself, not only the Goal tasks' acceptance criteria: the Goal tasks are how the expected result was meant to be reached. When the expected result depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
-  "- Call record_card_verdict exactly once before your final message: passed when the expected result is met, otherwise not passed with what is missing as the reason.",
+  "- Call record_goal_task_verdict exactly once before your final message: passed when the expected result is met, otherwise not passed with what is missing as the reason.",
   `- ${koreanNames}`,
 ].join("\n");
 
@@ -137,79 +142,81 @@ const conflictResolverInstructions = [
   "- Reply with a short report of how you resolved each file. If you cannot resolve one, say why; do not claim it is resolved.",
 ].join("\n");
 
-/** Where the MCP servers a card's agent or verifier calls look, beside their own guides. */
+/** Where the MCP servers a Goal task's agent or verifier calls look, beside their own guides. */
 const mcpFolderNote =
-  "- MCP servers run for the project's main folder or the folder of the Goal's conversation, not the folder you work in: what they return shows that checkout without this card's changes. Check this card's own work with your file tools.";
+  "- MCP servers run for the project's main folder or the folder of the Goal's conversation, not the folder you work in: what they return shows that checkout without this Goal task's changes. Check this Goal task's own work with your file tools.";
 
 /**
- * The run id a verifier's or resolver's agent name ends with. Matched whole, so a card whose id
- * starts with another card's verifier name is never taken for one of its runs.
+ * The run id a verifier's or resolver's agent name ends with. Matched whole, so a Goal task whose id
+ * starts with another Goal task's verifier name is never taken for one of its runs.
  */
 const runIdRest = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 const listed = (title: string, items: readonly string[]) =>
   items.length === 0 ? [] : [`${title}:`, ...items.map((item) => `- ${item}`)];
 
-const cardText = (card: Card) =>
+const goalTaskText = (goalTask: GoalTask) =>
   [
-    `Card ${card.id}: ${card.title}`,
-    card.description,
-    ...listed("Acceptance criteria", card.acceptanceCriteria),
-    ...listed("Required evidence", card.requiredEvidence ?? []),
-    ...listed("Expected files", card.boundaries ?? []),
+    `Goal task ${goalTask.id}: ${goalTask.title}`,
+    goalTask.description,
+    ...listed("Acceptance criteria", goalTask.acceptanceCriteria),
+    ...listed("Required evidence", goalTask.requiredEvidence ?? []),
+    ...listed("Expected files", goalTask.boundaries ?? []),
   ].join("\n");
 
 /**
- * The Goal a card belongs to, as its agent and its verifier read it: the card alone does not say
- * what the whole work is for, what must hold across every card or what was left out on purpose.
+ * The Goal a Goal task belongs to, as its agent and its verifier read it: the Goal task alone does not say
+ * what the whole work is for, what must hold across every Goal task or what was left out on purpose.
  */
-const cardGoalText = (goal: GoalArtifact) =>
+const goalOfGoalTaskText = (goal: GoalArtifact) =>
   [
-    "The Goal this card is part of. It is context: do only this card's work, within these limits.",
+    "The Goal this Goal task is part of. It is context: do only this Goal task's work, within these limits.",
     `Goal: ${goal.statement}`,
     ...listed("Constraints", goal.constraints),
     ...listed("Non-goals", goal.nonGoals),
     ...listed("Assumptions", goal.assumptions),
   ].join("\n");
 
-/** The workflow rules a card refers to, with the evidence each asks for; none, nothing. */
+/** The workflow rules a Goal task refers to, with the evidence each asks for; none, nothing. */
 const rulesText = (rules: readonly WorkflowRule[]) =>
   listed(
-    "Workflow rules for this card",
+    "Workflow rules for this Goal task",
     rules.map(
       (rule) =>
         `${rule.title}: ${rule.instruction}${rule.requiredEvidence.length === 0 ? "" : ` Evidence: ${rule.requiredEvidence.join("; ")}`}`,
     ),
   ).join("\n");
 
-const CardVerdictInput = Schema.Struct({
+const GoalTaskVerdictInput = Schema.Struct({
   passed: Schema.Boolean,
   evidence: Schema.Array(Schema.String).annotate({
     description: "What you checked and what showed it, one item per criterion.",
   }),
   reason: Schema.optionalKey(
-    Schema.String.annotate({ description: "Why the card does not pass yet, when it does not." }),
+    Schema.String.annotate({
+      description: "Why the Goal task does not pass yet, when it does not.",
+    }),
   ),
 });
 
-export const recordCardVerdict = {
-  name: "record_card_verdict",
-  description: "Record whether the card meets its acceptance criteria and required evidence.",
-  parameters: CardVerdictInput,
+export const recordGoalTaskVerdict = {
+  name: "record_goal_task_verdict",
+  description: "Record whether the Goal task meets its acceptance criteria and required evidence.",
+  parameters: GoalTaskVerdictInput,
 } as const;
 
-const rejected = (failure: VerdictFailure): CardVerdict => CardVerdict.Failed({ failure });
+const rejected = (failure: VerdictFailure): GoalTaskVerdict => GoalTaskVerdict.Failed({ failure });
 
-/** record_card_verdict for one verifier run, and the verdict it recorded. */
+/** record_goal_task_verdict for one verifier run, and the verdict it recorded. */
 export const verdictRecorder = Effect.gen(function* () {
-  const verdict = yield* Ref.make(Option.none<CardVerdict>());
-  const record = (input: typeof CardVerdictInput.Type) =>
+  const verdict = yield* Ref.make(Option.none<GoalTaskVerdict>());
+  const record = (input: typeof GoalTaskVerdictInput.Type) =>
     Effect.as(
       Ref.set(
         verdict,
-        Option.some<CardVerdict>(
+        Option.some<GoalTaskVerdict>(
           input.passed
-            ? CardVerdict.Passed({ evidence: input.evidence })
+            ? GoalTaskVerdict.Passed({ evidence: input.evidence })
             : rejected(
                 VerdictFailure.cases.Rejected.make({
                   note: input.reason ?? input.evidence.join("; "),
@@ -221,14 +228,14 @@ export const verdictRecorder = Effect.gen(function* () {
     );
   return {
     verdict: Ref.get(verdict),
-    runTool: runTool({ ...recordCardVerdict, handler: record }),
+    runTool: runTool({ ...recordGoalTaskVerdict, handler: record }),
   };
 });
 
-export const yieldCard = {
-  name: "yield_card",
+export const requestGoalTaskDecision = {
+  name: "request_goal_task_decision",
   description:
-    "Stop this card without finishing it, with why: MissingPrerequisite (out-of-scope prerequisite work must be done first), TooLarge (the card should be split) or RuleUnclear (a rule or decision is unclear). Your run ends after this step.",
+    "Stop this Goal task without finishing it, with why: MissingPrerequisite (out-of-scope prerequisite work must be done first), TooLarge (the Goal task should be split) or RuleUnclear (a rule or decision is unclear). Your run ends after this step.",
   // A flat object: providers refuse a union at the top of a tool's parameters.
   parameters: Schema.Struct({
     reason: Schema.Literals(["MissingPrerequisite", "TooLarge", "RuleUnclear"]),
@@ -238,20 +245,22 @@ export const yieldCard = {
   }),
 } as const;
 
-/** yield_card for one card agent run, and the reason it recorded. */
-const yieldRecorder = Effect.gen(function* () {
-  const reason = yield* Ref.make(Option.none<CardYieldReason>());
+/** request_goal_task_decision for one Goal task agent run, and the reason it recorded. */
+const decisionRequestRecorder = Effect.gen(function* () {
+  const reason = yield* Ref.make(Option.none<GoalTaskDecisionRequestReason>());
   return {
     reason: Ref.get(reason),
     runTool: runTool({
-      ...yieldCard,
-      handler: (input: typeof yieldCard.parameters.Type) =>
+      ...requestGoalTaskDecision,
+      handler: (input: typeof requestGoalTaskDecision.parameters.Type) =>
         Effect.as(
           Ref.set(
             reason,
-            Option.some(CardYieldReason.cases[input.reason].make({ note: input.note })),
+            Option.some(
+              GoalTaskDecisionRequestReason.cases[input.reason].make({ note: input.note }),
+            ),
           ),
-          { yielded: true },
+          { requested: true },
         ),
     }),
   };
@@ -278,7 +287,7 @@ const make = Effect.gen(function* () {
   const skillTools = yield* SkillTools;
   const crypto = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
-  const worktrees = yield* CardWorktrees;
+  const worktrees = yield* GoalTaskWorktrees;
   const workflows = yield* Workflows;
   const planNodes = yield* PlanNodes;
   const workTrace = yield* WorkTraceStore;
@@ -292,44 +301,44 @@ const make = Effect.gen(function* () {
   >();
 
   /** The Goal's effective wiki view; none when it cannot be read, which the logs say. */
-  const cardWiki = (projectId: string, goalInstanceId: string) =>
+  const goalTaskWiki = (projectId: string, goalInstanceId: string) =>
     wiki.readGoalView(projectId, goalInstanceId).pipe(
       Effect.asSome,
-      Effect.catch((error) => Effect.as(logFailure("Card wiki unread")(error), Option.none())),
+      Effect.catch((error) => Effect.as(logFailure("Goal task wiki unread")(error), Option.none())),
     );
   const wikiText = Option.match({ onNone: () => "", onSome: wikiContextText });
   /** The Goal's domain questions as prompt text; "" when there are none or they cannot be read. */
-  const cardQuestions = (projectId: string, goalInstanceId: string) =>
+  const goalTaskQuestions = (projectId: string, goalInstanceId: string) =>
     domainQuestions.listQuestions(projectId, goalInstanceId).pipe(
       Effect.map(questionContextText),
-      fallbackLogged("Card questions unread", () => ""),
+      fallbackLogged("Goal task questions unread", () => ""),
     );
 
   /**
-   * The rules `card` refers to that guide `phase`. The project's rule file is read from its own
-   * folder, not the card's worktree, which lacks a file git does not track. Without them the card
+   * The rules `goalTask` refers to that guide `phase`. The project's rule file is read from its own
+   * folder, not the Goal task's worktree, which lacks a file git does not track. Without them the Goal task
    * still runs.
    */
-  const cardRules = (projectId: string, card: Card, phase: RulePhase) =>
+  const goalTaskRules = (projectId: string, goalTask: GoalTask, phase: RulePhase) =>
     projects.get(projectId).pipe(
       Effect.flatMap(projectWorkflowRules),
       Effect.provideContext(ruleContext),
       Effect.map(({ rules }) =>
-        rulesText(referencedRules({ refs: card.ruleRefs, projectRules: rules, phase })),
+        rulesText(referencedRules({ refs: goalTask.ruleRefs, projectRules: rules, phase })),
       ),
-      fallbackLogged("Card workflow rules unread", () => ""),
+      fallbackLogged("Goal task workflow rules unread", () => ""),
     );
 
   /**
-   * The memory tools of the card's project, reading tool results of the Goal's conversation and its
-   * card sessions; the name lists keep only `read_evidence` and `read_tool_result`.
+   * The memory tools of the Goal task's project, reading tool results of the Goal's conversation and its
+   * Goal task sessions; the name lists keep only `read_evidence` and `read_tool_result`.
    */
   const evidenceTools = (projectId: string, sessionId: string) =>
     memoryTools.toolsFor({ projectId, sessionId }, MemoryToolScope.Project());
 
   /**
-   * The memory node of the Plan version the session runs as an attempt starts: where a card
-   * session's work comes from. A running card cannot be edited, so it is the version the card
+   * The memory node of the Plan version the session runs as an attempt starts: where a Goal task
+   * session's work comes from. A running Goal task cannot be edited, so it is the version the Goal task
    * follows. None when there is no Plan or it could not be recorded.
    */
   const planOrigin = (sessionId: string) =>
@@ -344,25 +353,25 @@ const make = Effect.gen(function* () {
             ),
         }),
       ),
-      fallbackLogged("Card Plan version not recorded", Option.none<string>),
+      fallbackLogged("Goal task Plan version not recorded", Option.none<string>),
     );
 
-  /** The session's Goal as a card reads it; without one, or unread, the card still runs. */
-  const cardGoal = (sessionId: string) =>
+  /** The session's Goal as a Goal task reads it; without one, or unread, the Goal task still runs. */
+  const goalOfGoalTask = (sessionId: string) =>
     workflows.get(sessionId).pipe(
-      Effect.map((state) => (state.goal === null ? "" : cardGoalText(state.goal))),
-      fallbackLogged("Card Goal unread", () => ""),
+      Effect.map((state) => (state.goal === null ? "" : goalOfGoalTaskText(state.goal))),
+      fallbackLogged("Goal task Goal unread", () => ""),
     );
 
   /**
-   * The MCP tools of a card of the Goal's conversation `sessionId`: the read-only tools of the
+   * The MCP tools of a Goal task of the Goal's conversation `sessionId`: the read-only tools of the
    * project's trusted servers, and every tool of the servers an editor attached to that
    * conversation (decided 2026-12-06). Both run for `home`, the conversation's folder, not the
-   * card's. Each call asks first as the permission mode says, as in the chat
+   * Goal task's. Each call asks first as the permission mode says, as in the chat
    * (`everyCallMcpTools`). A server that fails to start is left out, as in the chat.
    */
-  const cardMcp = (home: Project, sessionId: string) =>
-    Effect.map(mcpServers.cardRunTools(home, sessionId), (mcp) => ({
+  const goalTaskMcp = (home: Project, sessionId: string) =>
+    Effect.map(mcpServers.goalTaskRunTools(home, sessionId), (mcp) => ({
       tools: mcp.tools,
       approvalTools: HashSet.union(
         approvalRequiredToolNamesFor(home.permissionMode),
@@ -374,33 +383,33 @@ const make = Effect.gen(function* () {
           : [`${mcpInstructionsForMode(home.permissionMode, mcp.guides)}\n${mcpFolderNote}`],
     }));
 
-  /** The session's project as the card's tools see it, and the model the role runs on. */
-  const cardSetting = Effect.fnUntraced(function* (
+  /** The session's project as the Goal task's tools see it, and the model the role runs on. */
+  const goalTaskSetting = Effect.fnUntraced(function* (
     sessionId: string,
     projectId: string,
-    worktree: CardWorktree,
+    worktree: GoalTaskWorktree,
     role: AgentRole,
   ) {
-    // The card works under the permission mode of the Goal's conversation, and its copy stands
+    // The Goal task works under the permission mode of the Goal's conversation, and its copy stands
     // for that conversation's folder (the scope's `userRoot`), where the Goal started.
     const session = yield* sessions.get(sessionId);
     const project = yield* sessions.projectForRun(yield* projects.get(projectId), session);
     const selection = yield* active.selectedFor(role, session.model);
-    const carded = cardToolProject(project, worktree);
-    // Skills as the chat offers them: find_skill and read_skill over the catalog of the card's folder.
-    const skills: SkillToolset = yield* skillTools.toolsFor(carded, sessionId);
+    const taskToolProject = goalTaskToolProject(project, worktree);
+    // Skills as the chat offers them: find_skill and read_skill over the catalog of the Goal task's folder.
+    const skills: SkillToolset = yield* skillTools.toolsFor(taskToolProject, sessionId);
     return {
-      project: carded,
-      mcp: yield* cardMcp(project, sessionId),
+      project: taskToolProject,
+      mcp: yield* goalTaskMcp(project, sessionId),
       skills,
       selection: Option.fromNullishOr(selection),
     };
   });
 
-  const failed = (code: AgentFailureCode): CardAgentResult =>
-    CardAgentResult.Failed({ failure: CardFailure.cases.Agent.make({ code }) });
+  const failed = (code: AgentFailureCode): GoalTaskAgentResult =>
+    GoalTaskAgentResult.Failed({ failure: GoalTaskFailure.cases.Agent.make({ code }) });
   const unavailable = <E extends { readonly _tag: string }>(error: E) =>
-    Effect.as(logFailure("Goal board card agent unavailable")(error), failed("unavailable"));
+    Effect.as(logFailure("Goal task agent unavailable")(error), failed("unavailable"));
   /** How a working subagent's run ended, as the board reads it. */
   const endedAs = (result: Effect.Success<ReturnType<Subagents["Service"]["runAttempt"]>>) =>
     Option.match(Option.fromNullishOr(result), {
@@ -408,7 +417,7 @@ const make = Effect.gen(function* () {
       onSome: (ended) =>
         Match.value(ended).pipe(
           Match.discriminatorsExhaustive("status")({
-            completed: ({ answer }) => CardAgentResult.Finished({ report: answer }),
+            completed: ({ answer }) => GoalTaskAgentResult.Finished({ report: answer }),
             failed: () => failed("failed"),
             cancelled: () => failed("cancelled"),
             interrupted: () => failed("cancelled"),
@@ -416,22 +425,22 @@ const make = Effect.gen(function* () {
         ),
     });
   /**
-   * A failed card run that something outside cut off after it got somewhere runs again off the
-   * ladder; one that went on
+   * A failed Goal task run that something outside cut off after it got somewhere runs again off the
+   * progress; one that went on
    * with a cut run and saved no step, and every other failure, climbs it.
    */
-  const failedRun = (stored: Option.Option<StoredRun>): CardAgentResult =>
+  const failedRun = (stored: Option.Option<StoredRun>): GoalTaskAgentResult =>
     stored.pipe(
       Option.filter((run) => cutOutside(run) && madeProgress(run)),
       Option.flatMap((run) => decodeRunFailureCode(run.error?.code)),
       Option.match({
         onNone: () => failed("failed"),
         onSome: (code) =>
-          CardAgentResult.Failed({ failure: CardFailure.cases.CutOff.make({ code }) }),
+          GoalTaskAgentResult.Failed({ failure: GoalTaskFailure.cases.CutOff.make({ code }) }),
       }),
     );
-  /** How a card's working agent ended, read with the record of its run. */
-  const cardEndedAs = (
+  /** How a Goal task's working agent ended, read with the record of its run. */
+  const goalTaskEndedAs = (
     result: Effect.Success<ReturnType<Subagents["Service"]["runAttempt"]>>,
     runId: Option.Option<string>,
   ) =>
@@ -512,7 +521,7 @@ const make = Effect.gen(function* () {
       });
     return go(false);
   };
-  /** The tools a card agent and a verifier get in `project`: the ones the planner was told. */
+  /** The tools a Goal task agent and a verifier get in `project`: the ones the planner was told. */
   const workTools = (
     project: Project,
     projectId: string,
@@ -520,7 +529,7 @@ const make = Effect.gen(function* () {
     mcp: { readonly tools: readonly RunTool[] },
     skills: SkillToolset,
   ) => [
-    ...allowed(cardToolNames)([
+    ...allowed(goalTaskToolNames)([
       ...fileTools.toolsFor(project),
       ...outsideTools.toolsFor(project),
       ...approvedTools.toolsFor(project, "reviewed"),
@@ -530,10 +539,10 @@ const make = Effect.gen(function* () {
     ]),
     ...mcp.tools,
   ];
-  const agent = CardAgent.of({
+  const agent = GoalTaskAgent.of({
     run: Effect.fnUntraced(
-      function* (run: CardAgentRun) {
-        const { project, mcp, skills, selection } = yield* cardSetting(
+      function* (run: GoalTaskAgentRun) {
+        const { project, mcp, skills, selection } = yield* goalTaskSetting(
           run.sessionId,
           run.projectId,
           run.worktree,
@@ -557,7 +566,7 @@ const make = Effect.gen(function* () {
                 ),
             });
             // A restart cut this attempt's earlier delivery off. One that went on with a cut run
-            // in this conversation and saved no step is not run again: the card climbs its ladder.
+            // in this conversation and saved no step is not run again: the failure counts.
             if (
               Option.exists(
                 previous,
@@ -572,39 +581,39 @@ const make = Effect.gen(function* () {
                 onNone: () => [],
                 onSome: ({ sameGeneration }) => [
                   sameGeneration
-                    ? "You worked on this card before. Your earlier changes are already in your folder: check what is there before you change anything, and do not redo work that is done."
-                    : "You worked on this card before, in an earlier conversation that is not shown here. Your earlier changes are already in your folder: read the files and the git history to see what is done before you change anything, and do not redo work that is done.",
+                    ? "You worked on this Goal task before. Your earlier changes are already in your folder: check what is there before you change anything, and do not redo work that is done."
+                    : "You worked on this Goal task before, in an earlier conversation that is not shown here. Your earlier changes are already in your folder: read the files and the git history to see what is done before you change anything, and do not redo work that is done.",
                 ],
               }),
               ...listed("Since your last run", run.notes),
-              yield* cardGoal(run.sessionId),
-              cardText(run.card),
-              yield* cardRules(run.projectId, run.card, "execute"),
-              wikiText(yield* cardWiki(run.projectId, run.goalInstanceId)),
-              yield* cardQuestions(run.projectId, run.goalInstanceId),
+              yield* goalOfGoalTask(run.sessionId),
+              goalTaskText(run.goalTask),
+              yield* goalTaskRules(run.projectId, run.goalTask, "execute"),
+              wikiText(yield* goalTaskWiki(run.projectId, run.goalInstanceId)),
+              yield* goalTaskQuestions(run.projectId, run.goalInstanceId),
             ]
               .filter((part) => part !== "")
               .join("\n\n");
             const origin = yield* planOrigin(run.sessionId);
-            const yielded = yield* yieldRecorder;
+            const decisionRequest = yield* decisionRequestRecorder;
             const result = yield* subagents.runAttempt(
               {
                 project,
                 sessionId: run.sessionId,
                 origin: Effect.succeed(origin),
-                runId: boardRunId(run.goalInstanceId, run.card.id, run.attemptNo),
+                runId: boardRunId(run.goalInstanceId, run.goalTask.id, run.attemptNo),
                 selection: chosen,
                 tools: [
                   ...workTools(project, run.projectId, run.sessionId, mcp, skills),
-                  yielded.runTool,
+                  decisionRequest.runTool,
                   runTool({
                     ...recordAgentAssumption,
                     handler: (input: RecordAgentAssumptionInput) =>
-                      recordCardAssumption({
+                      recordGoalTaskAssumption({
                         ...input,
                         projectId: run.projectId,
                         goalInstanceId: run.goalInstanceId,
-                        cardId: run.card.id,
+                        goalTaskId: run.goalTask.id,
                       }).pipe(
                         Effect.provideService(DomainQuestions, domainQuestions),
                         Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -616,15 +625,15 @@ const make = Effect.gen(function* () {
                   ...(skills.instructions === null ? [] : [skills.instructions]),
                 ],
                 approvalTools: mcp.approvalTools,
-                // The step that called yield_card is the run's last.
-                finishAfterStep: Effect.map(yielded.reason, Option.isSome),
+                // The step that called request_goal_task_decision is the run's last.
+                finishAfterStep: Effect.map(decisionRequest.reason, Option.isSome),
               },
               {
-                agent: `card-${run.card.id}-g${run.generation}`,
+                agent: `goal-task-${run.goalTask.id}-g${run.generation}`,
                 message,
-                instructions: cardInstructions,
-                // A new generation's thread tells the calls the card's earlier ones were cut with.
-                role: { prefix: `card-${run.card.id}-g`, rest: /^\d+$/u },
+                instructions: goalTaskInstructions,
+                // A new generation's thread tells the calls the Goal task's earlier ones were cut with.
+                role: { prefix: `goal-task-${run.goalTask.id}-g`, rest: /^\d+$/u },
                 // It goes on with a run a restart or a failure on the way cut off, only in the same
                 // conversation: a new generation's first run starts a new one.
                 continuesCut: Option.exists(
@@ -639,10 +648,10 @@ const make = Effect.gen(function* () {
                   run.register({ runId: handle.chatRunId, traceAttemptId: handle.id }),
                 ),
             );
-            // A yield stands before any other ending: the card stops without failing.
-            return yield* Option.match(yield* yielded.reason, {
-              onSome: (reason) => Effect.succeed(CardAgentResult.Yielded({ reason })),
-              onNone: () => Effect.flatMap(Ref.get(ranId), (id) => cardEndedAs(result, id)),
+            // A decision request stands before any other ending: the Goal task stops without failing.
+            return yield* Option.match(yield* decisionRequest.reason, {
+              onSome: (reason) => Effect.succeed(GoalTaskAgentResult.DecisionRequested({ reason })),
+              onNone: () => Effect.flatMap(Ref.get(ranId), (id) => goalTaskEndedAs(result, id)),
             });
           });
         return yield* Option.match(selection, {
@@ -653,8 +662,8 @@ const make = Effect.gen(function* () {
       },
       // A database failure is named with its kind (lock, constraint, ...), never its statement.
       Effect.catch(unavailable),
-      // The card run's tool calls join this span's trace.
-      Effect.withSpan("CardAgent.run"),
+      // The Goal task run's tool calls join this span's trace.
+      Effect.withSpan("GoalTaskAgent.run"),
     ),
   });
 
@@ -705,7 +714,7 @@ const make = Effect.gen(function* () {
       readonly projectId: string;
       /** The Goal the verification is for; a try is not run again once the session runs another. */
       readonly goalInstanceId: string;
-      readonly worktree: CardWorktree;
+      readonly worktree: GoalTaskWorktree;
       /** Each verification is its own run: Work Trace refuses a second invocation under one run. */
       readonly runPrefix: string;
       /**
@@ -717,7 +726,7 @@ const make = Effect.gen(function* () {
       readonly message: string;
       readonly instructions: string;
     }) {
-      const { project, mcp, skills, selection } = yield* cardSetting(
+      const { project, mcp, skills, selection } = yield* goalTaskSetting(
         input.sessionId,
         input.projectId,
         input.worktree,
@@ -774,7 +783,7 @@ const make = Effect.gen(function* () {
             stillWanted(input.sessionId, input.goalInstanceId),
           );
           const after = yield* trackedStateAt(project.root);
-          // The card's work was committed before this run, so what the verifier changed would not
+          // The Goal task's work was committed before this run, so what the verifier changed would not
           // be integrated: a verdict that passes it would pass something else than what merges.
           const changed = Option.match(Option.all([before, after]), {
             onNone: () => [],
@@ -800,19 +809,19 @@ const make = Effect.gen(function* () {
     },
     Effect.catch((error) =>
       Effect.as(
-        logFailure("Card verifier unavailable")(error),
+        logFailure("Goal task verifier unavailable")(error),
         rejected(VerdictFailure.cases.Unavailable.make({})),
       ),
     ),
     // The verifier run's tool calls join this span's trace.
-    Effect.withSpan("CardAgent.verify"),
+    Effect.withSpan("GoalTaskAgent.verify"),
   );
 
   /**
-   * The 어휘 export 검사: changed exports that use a forbidden synonym fail the card without a
+   * The 어휘 export 검사: changed exports that use a forbidden synonym fail the Goal task without a
    * verifier run. When git or the parser cannot tell, the logs say so and the verifier runs.
    */
-  const forbiddenExports = (input: CardVerification, view: Option.Option<WikiView>) =>
+  const forbiddenExports = (input: GoalTaskVerification, view: Option.Option<WikiView>) =>
     Option.match(view, {
       onNone: () => Effect.succeed([]),
       onSome: ({ vocabularyEntries }) =>
@@ -828,21 +837,23 @@ const make = Effect.gen(function* () {
         ),
     });
 
-  /** What the card changed; "" for a card already on the Goal branch, whose report names the cause. */
-  const cardChanges = (input: CardVerification) =>
+  /** What the Goal task changed; "" for a Goal task already on the Goal branch, whose report names the cause. */
+  const goalTaskChanges = (input: GoalTaskVerification) =>
     input.onGoalBranch === true
       ? Effect.succeed("")
-      : cardChangesTextAt(
+      : goalTaskChangesTextAt(
           input.worktree.toolRoot,
           input.goalInstanceId,
-          input.card.boundaries,
+          input.goalTask.boundaries,
         ).pipe(
           Effect.provideContext(checkContext),
-          Effect.catch((error) => Effect.as(logFailure("Card diff summary skipped")(error), "")),
+          Effect.catch((error) =>
+            Effect.as(logFailure("Goal task diff summary skipped")(error), ""),
+          ),
         );
 
-  const verifyCardWithAgent = Effect.fnUntraced(function* (
-    input: CardVerification,
+  const verifyGoalTaskWithAgent = Effect.fnUntraced(function* (
+    input: GoalTaskVerification,
     context: {
       readonly goal: string;
       readonly rules: string;
@@ -850,22 +861,22 @@ const make = Effect.gen(function* () {
       readonly questions: string;
     },
   ) {
-    const changes = yield* cardChanges(input);
+    const changes = yield* goalTaskChanges(input);
     return yield* runVerifier({
       sessionId: input.sessionId,
       projectId: input.projectId,
       goalInstanceId: input.goalInstanceId,
       worktree: input.worktree,
-      runPrefix: boardRunId(input.goalInstanceId, input.card.id, "verify"),
-      agent: `card-${input.card.id}-verify`,
+      runPrefix: boardRunId(input.goalInstanceId, input.goalTask.id, "verify"),
+      agent: `goal-task-${input.goalTask.id}-verify`,
       message: [
         context.goal,
-        cardText(input.card),
+        goalTaskText(input.goalTask),
         context.rules,
         wikiText(context.view),
         context.questions,
         changes,
-        `The card's agent reported:\n${input.report}`,
+        `The Goal task's agent reported:\n${input.report}`,
       ]
         .filter((part) => part !== "")
         .join("\n\n"),
@@ -873,14 +884,14 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const verify = (input: CardVerification) =>
+  const verify = (input: GoalTaskVerification) =>
     Effect.flatMap(
       Effect.all(
         [
-          cardGoal(input.sessionId),
-          cardRules(input.projectId, input.card, "verify"),
-          cardWiki(input.projectId, input.goalInstanceId),
-          cardQuestions(input.projectId, input.goalInstanceId),
+          goalOfGoalTask(input.sessionId),
+          goalTaskRules(input.projectId, input.goalTask, "verify"),
+          goalTaskWiki(input.projectId, input.goalInstanceId),
+          goalTaskQuestions(input.projectId, input.goalInstanceId),
         ],
         { concurrency: 1 },
       ),
@@ -892,7 +903,7 @@ const make = Effect.gen(function* () {
                   VerdictFailure.cases.Rejected.make({ note: forbiddenExportsNote(forbidden) }),
                 ),
               )
-            : verifyCardWithAgent(input, { goal, rules, view, questions }),
+            : verifyGoalTaskWithAgent(input, { goal, rules, view, questions }),
         ),
     );
 
@@ -901,7 +912,7 @@ const make = Effect.gen(function* () {
    * verifier subagent. A stage that does not pass ends the check; the later ones do not run.
    */
   const verifyGoal = (input: GoalVerification) =>
-    Effect.flatMap(cardWiki(input.projectId, input.goalInstanceId), (view) =>
+    Effect.flatMap(goalTaskWiki(input.projectId, input.goalInstanceId), (view) =>
       Effect.flatMap(reviewInterface(input, view), (reviewed) =>
         Option.match(reviewed, {
           onSome: (verdict) => Effect.succeed(verdict),
@@ -919,7 +930,7 @@ const make = Effect.gen(function* () {
   /** The interface review's failing verdict; none when it passed or has no target to compare. */
   const reviewInterface = (input: GoalVerification, view: Option.Option<WikiView>) =>
     Option.match(Option.all({ view, target: Option.fromNullishOr(input.targetBranch) }), {
-      onNone: () => Effect.succeed(Option.none<CardVerdict>()),
+      onNone: () => Effect.succeed(Option.none<GoalTaskVerdict>()),
       onSome: ({ view: found, target }) =>
         Effect.map(
           interfaceReviewer.review({
@@ -929,7 +940,7 @@ const make = Effect.gen(function* () {
           }),
           (review) =>
             InterfaceReview.$match(review, {
-              Passed: () => Option.none<CardVerdict>(),
+              Passed: () => Option.none<GoalTaskVerdict>(),
               NotPassed: ({ failure }) => Option.some(rejected(failure)),
             }),
         ),
@@ -938,11 +949,11 @@ const make = Effect.gen(function* () {
   /** The behavioral specs' failing verdict; none when every spec of the view passed. */
   const runSpecs = (input: GoalVerification, view: Option.Option<WikiView>) =>
     Option.match(view, {
-      onNone: () => Effect.succeed(Option.none<CardVerdict>()),
+      onNone: () => Effect.succeed(Option.none<GoalTaskVerdict>()),
       onSome: (found) =>
         Effect.map(specRunner.run({ checkout: input.checkout.toolRoot, view: found }), (result) =>
           BehavioralSpecResult.$match(result, {
-            Passed: () => Option.none<CardVerdict>(),
+            Passed: () => Option.none<GoalTaskVerdict>(),
             Rejected: ({ specVerification }) =>
               Option.some(
                 rejected(
@@ -972,8 +983,8 @@ const make = Effect.gen(function* () {
         ),
         ...listed("Constraints", input.goal.constraints),
         ...listed(
-          "Cards integrated into the Goal branch",
-          input.cards.map((card) => `${card.id}: ${card.title}`),
+          "Goal tasks integrated into the Goal branch",
+          input.goalTasks.map((goalTask) => `${goalTask.id}: ${goalTask.title}`),
         ),
         ...[wikiText(view)].filter((part) => part !== ""),
       ].join("\n"),
@@ -981,7 +992,7 @@ const make = Effect.gen(function* () {
     });
 
   const verifyExpectedResult = (input: ExpectedResultVerification) =>
-    Effect.flatMap(cardWiki(input.projectId, input.goalInstanceId), (view) =>
+    Effect.flatMap(goalTaskWiki(input.projectId, input.goalInstanceId), (view) =>
       runVerifier({
         sessionId: input.sessionId,
         projectId: input.projectId,
@@ -999,9 +1010,9 @@ const make = Effect.gen(function* () {
           `Expected result to check: ${input.expectedResult.id}: ${input.expectedResult.text}`,
           ...listed("Constraints", input.goal.constraints),
           input.served === "named"
-            ? "Cards that served it:"
-            : "No card named this expected result. Judge it against the work of every card of the Goal, all of them done:",
-          ...input.cards.map(cardText),
+            ? "Goal tasks that served it:"
+            : "No Goal task named this expected result. Judge it against the work of every Goal task of the Goal, all of them done:",
+          ...input.goalTasks.map(goalTaskText),
           ...[wikiText(view)].filter((part) => part !== ""),
         ].join("\n\n"),
         instructions: expectedResultVerifierInstructions,
@@ -1015,7 +1026,7 @@ const make = Effect.gen(function* () {
    */
   const resolveConflict = Effect.fnUntraced(
     function* (input: GoalConflictResolution) {
-      const { project, mcp, skills, selection } = yield* cardSetting(
+      const { project, mcp, skills, selection } = yield* goalTaskSetting(
         input.sessionId,
         input.projectId,
         input.checkout,
@@ -1069,23 +1080,23 @@ const make = Effect.gen(function* () {
     },
     Effect.catch(unavailable),
     // The resolver run's tool calls join this span's trace.
-    Effect.withSpan("CardAgent.resolveGoalConflict"),
+    Effect.withSpan("GoalTaskAgent.resolveGoalConflict"),
   );
 
   return {
     agent,
-    verifier: CardVerifier.of({ verify }),
+    verifier: GoalTaskVerifier.of({ verify }),
     goalVerifier: GoalVerifier.of({ verify: verifyGoal }),
     expectedResultVerifier: ExpectedResultVerifier.of({ verify: verifyExpectedResult }),
     conflictResolver: GoalConflictResolver.of({ resolve: resolveConflict }),
   };
 });
 
-/** Card agents and verifiers that run as session subagents in the card worktrees. */
-export const subagentCardAgentsLayer = Layer.effectContext(
+/** Goal task agents and verifiers that run as session subagents in the Goal task worktrees. */
+export const subagentGoalTaskAgentsLayer = Layer.effectContext(
   Effect.map(make, ({ agent, verifier, goalVerifier, expectedResultVerifier, conflictResolver }) =>
-    Context.make(CardAgent, agent).pipe(
-      Context.add(CardVerifier, verifier),
+    Context.make(GoalTaskAgent, agent).pipe(
+      Context.add(GoalTaskVerifier, verifier),
       Context.add(GoalVerifier, goalVerifier),
       Context.add(ExpectedResultVerifier, expectedResultVerifier),
       Context.add(GoalConflictResolver, conflictResolver),

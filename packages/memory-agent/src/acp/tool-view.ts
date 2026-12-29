@@ -247,9 +247,9 @@ const subjectsOf =
 const EditSubject = Schema.Struct({
   action: Schema.String,
   kind: text,
-  cardId: text,
-  cardIds: texts,
-  card: Schema.optionalKey(Schema.Struct({ title: Schema.String })),
+  goalTaskId: text,
+  goalTaskIds: texts,
+  goalTask: Schema.optionalKey(Schema.Struct({ title: Schema.String })),
   expectedResultId: text,
   statement: text,
   text,
@@ -271,9 +271,9 @@ const editSubject = (edit: typeof EditSubject.Type) =>
   [
     edit.action,
     edit.kind,
-    edit.cardId ??
-      edit.cardIds?.join(" ") ??
-      edit.card?.title ??
+    edit.goalTaskId ??
+      edit.goalTaskIds?.join(" ") ??
+      edit.goalTask?.title ??
       edit.expectedResultId ??
       edit.statement ??
       edit.text ??

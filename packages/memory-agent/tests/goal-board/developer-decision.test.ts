@@ -4,7 +4,7 @@ import { freshSession, TestEnv, testAgent } from "../../tests/support/test-env.t
 import { sqlAll, sqlGet } from "../../tests/support/sql.ts";
 import { replaceGoal } from "../../src/testing/goal-board.ts";
 import { Boards } from "../../src/workflow/board.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import {
   type DecisionAsked,
@@ -13,16 +13,16 @@ import {
   DecisionKind,
   DecisionOccasion,
   DecisionState,
-  goalDecisionCardId,
+  goalWideDecisionId,
   DeveloperDecisionRefused,
   DeveloperDecisions,
 } from "../../src/goal-board/developer-decision.ts";
-import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
+import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
 import { preReleaseChoices } from "../../src/goal-board/contracts.ts";
 
 const goal = {
   statement: "Run a Goal as a board",
-  expectedResults: [{ id: "O1", text: "Cards wait for people" }],
+  expectedResults: [{ id: "O1", text: "Goal tasks wait for people" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -30,9 +30,9 @@ const goal = {
   status: "active" as const,
 };
 
-const card = (id: string) => ({
+const goalTask = (id: string) => ({
   id,
-  title: `Card ${id}`,
+  title: `Goal task ${id}`,
   description: id,
   dependsOn: [],
   acceptanceCriteria: [],
@@ -46,7 +46,7 @@ const unclear: DecisionAsked = {
   kind: DecisionKind.cases.ImpactUnclear.make({ fromGoalVersion: 1, toGoalVersion: 2 }),
 };
 
-/** A session whose Goal has cards `a` and `b`, both ready. */
+/** A session whose Goal has Goal tasks `a` and `b`, both ready. */
 const boardSession = (sessionId?: string) =>
   Effect.gen(function* () {
     const id = sessionId ?? (yield* freshSession);
@@ -56,7 +56,7 @@ const boardSession = (sessionId?: string) =>
       id,
       {
         summary: "Board",
-        cards: [card("a"), card("b")],
+        goalTasks: [goalTask("a"), goalTask("b")],
         risks: [],
         openQuestions: [],
         status: "ready",
@@ -68,34 +68,34 @@ const boardSession = (sessionId?: string) =>
     return { sessionId: id, goalInstanceId };
   });
 
-const cardStatus = (sessionId: string, cardId: string) =>
+const goalTaskStatus = (sessionId: string, goalTaskId: string) =>
   Effect.map(
     Workflows.use((workflows) => workflows.get(sessionId)),
-    (state) => state.plan?.cards.find((card) => card.id === cardId)?.status,
+    (state) => state.plan?.goalTasks.find((goalTask) => goalTask.id === goalTaskId)?.status,
   );
 
 const executionStatus = (requestId: string) =>
   sqlGet("SELECT status FROM owner_workflow_executions WHERE execution_id = ?", requestId);
 
 testAgent()("developer decisions", (it) => {
-  it.effect("moves the card on request and on the answer, as the user", () =>
+  it.effect("moves the Goal task on request and on the answer, as the user", () =>
     Effect.gen(function* () {
       const decisions = yield* DeveloperDecisions;
       const { sessionId, goalInstanceId } = yield* boardSession();
       const request = yield* decisions.request({
         sessionId,
         goalInstanceId,
-        cardId: "a",
+        goalTaskId: "a",
         ...unclear,
         author: plannerRun,
       });
       expect(request.state).toEqual(DecisionState.Pending());
-      expect(yield* cardStatus(sessionId, "a")).toBe("developer_decision");
-      // The same occasion is the same request; the card is not moved again.
+      expect(yield* goalTaskStatus(sessionId, "a")).toBe("developer_decision");
+      // The same occasion is the same request; the Goal task is not moved again.
       const again = yield* decisions.request({
         sessionId,
         goalInstanceId,
-        cardId: "a",
+        goalTaskId: "a",
         ...unclear,
         author: plannerRun,
       });
@@ -107,7 +107,7 @@ testAgent()("developer decisions", (it) => {
       const answered = yield* decisions.answer({
         sessionId,
         goalInstanceId,
-        cardId: "a",
+        goalTaskId: "a",
         requestId: request.requestId,
         factsSeq: request.factsSeq,
         answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "stop" }),
@@ -117,24 +117,24 @@ testAgent()("developer decisions", (it) => {
           answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "stop" }),
         }),
       );
-      expect(yield* cardStatus(sessionId, "a")).toBe("blocked");
+      expect(yield* goalTaskStatus(sessionId, "a")).toBe("blocked");
       const board = yield* (yield* Boards).view(sessionId);
-      expect(board.cards.find(({ card }) => card.id === "a")?.lastChange?.author).toEqual(
-        BoardAuthor.cases.User.make({}),
-      );
+      expect(
+        board.goalTasks.find(({ goalTask }) => goalTask.id === "a")?.lastChange?.author,
+      ).toEqual(BoardAuthor.cases.User.make({}));
       expect(yield* decisions.pending(sessionId)).toEqual([]);
       expect(yield* executionStatus(request.requestId)).toEqual({ status: "completed" });
     }),
   );
 
-  it.effect("reads a card's and a Goal's requests apart from other cards and Goals", () =>
+  it.effect("reads a Goal task's and a Goal's requests apart from other Goal tasks and Goals", () =>
     Effect.gen(function* () {
       const decisions = yield* DeveloperDecisions;
       const first = yield* boardSession();
       const second = yield* boardSession();
-      const ask = (board: typeof first, cardId: string) =>
+      const ask = (board: typeof first, goalTaskId: string) =>
         Effect.map(
-          decisions.request({ ...board, cardId, ...unclear, author: plannerRun }),
+          decisions.request({ ...board, goalTaskId, ...unclear, author: plannerRun }),
           (request) => request.requestId,
         );
       const firstA = yield* ask(first, "a");
@@ -143,9 +143,9 @@ testAgent()("developer decisions", (it) => {
 
       const ids = (requests: ReadonlyArray<{ readonly requestId: string }>) =>
         requests.map((request) => request.requestId).toSorted();
-      expect(ids(yield* decisions.forCard(first.sessionId, first.goalInstanceId, "a"))).toEqual([
-        firstA,
-      ]);
+      expect(ids(yield* decisions.forGoalTask(first.sessionId, first.goalInstanceId, "a"))).toEqual(
+        [firstA],
+      );
       expect(ids(yield* decisions.forGoal(first.sessionId, first.goalInstanceId))).toEqual(
         [firstA, firstB].toSorted(),
       );
@@ -160,7 +160,7 @@ testAgent()("developer decisions", (it) => {
       const request = yield* decisions.request({
         sessionId,
         goalInstanceId,
-        cardId: "a",
+        goalTaskId: "a",
         occasion: DecisionOccasion.RetryExhausted({ attemptNo: 3 }),
         kind: DecisionKind.cases.RetryExhausted.make({ attempts: 3 }),
         author: plannerRun,
@@ -172,7 +172,7 @@ testAgent()("developer decisions", (it) => {
         decisions.answer({
           sessionId,
           goalInstanceId,
-          cardId: "a",
+          goalTaskId: "a",
           requestId: request.requestId,
           factsSeq: request.factsSeq,
           answer: DecisionAnswer.cases.RetryExhausted.make({ choice }),
@@ -183,7 +183,7 @@ testAgent()("developer decisions", (it) => {
         [
           answer({ sessionId: other.sessionId }),
           answer({ goalInstanceId: other.goalInstanceId }),
-          answer({ cardId: "b" }),
+          answer({ goalTaskId: "b" }),
           answer({ requestId: "missing" }),
           answer({ answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" }) }),
         ],
@@ -201,7 +201,7 @@ testAgent()("developer decisions", (it) => {
         "request_missing",
         "answer_invalid",
       ]);
-      expect(yield* cardStatus(sessionId, "a")).toBe("developer_decision");
+      expect(yield* goalTaskStatus(sessionId, "a")).toBe("developer_decision");
 
       // Two different answers race: the stored one wins and the other is a conflict.
       const raced = yield* Effect.all([answer({}, "requeue"), answer({}, "stop")], {
@@ -216,7 +216,9 @@ testAgent()("developer decisions", (it) => {
       expect((yield* answer({}, choice)).state).toEqual(
         DecisionState.Answered({ answer: DecisionAnswer.cases.RetryExhausted.make({ choice }) }),
       );
-      expect(yield* cardStatus(sessionId, "a")).toBe(choice === "requeue" ? "ready" : "blocked");
+      expect(yield* goalTaskStatus(sessionId, "a")).toBe(
+        choice === "requeue" ? "ready" : "blocked",
+      );
     }),
   );
 
@@ -224,11 +226,11 @@ testAgent()("developer decisions", (it) => {
     Effect.gen(function* () {
       const decisions = yield* DeveloperDecisions;
       const { sessionId, goalInstanceId } = yield* boardSession();
-      const request = (cardId: string) =>
+      const request = (goalTaskId: string) =>
         decisions.request({
           sessionId,
           goalInstanceId,
-          cardId,
+          goalTaskId,
           ...unclear,
           author: plannerRun,
         });
@@ -237,8 +239,8 @@ testAgent()("developer decisions", (it) => {
 
       expect(
         yield* decisions.close(
-          DecisionScope.Card({ sessionId, goalInstanceId, cardId: "a" }),
-          "card_stopped",
+          DecisionScope.GoalTask({ sessionId, goalInstanceId, goalTaskId: "a" }),
+          "goal_task_stopped",
         ),
       ).toBe(1);
       expect(
@@ -249,19 +251,19 @@ testAgent()("developer decisions", (it) => {
       ).toBe(1);
       expect(yield* decisions.pending(sessionId)).toEqual([]);
       expect(
-        (yield* decisions.forCard(sessionId, goalInstanceId, "a")).map((entry) => entry.state),
-      ).toEqual([DecisionState.Closed({ reason: "card_stopped" })]);
+        (yield* decisions.forGoalTask(sessionId, goalInstanceId, "a")).map((entry) => entry.state),
+      ).toEqual([DecisionState.Closed({ reason: "goal_task_stopped" })]);
       expect(Option.map(yield* decisions.get(cancelled.requestId), (entry) => entry.state)).toEqual(
         Option.some(DecisionState.Closed({ reason: "planner_cancelled" })),
       );
       expect(yield* executionStatus(stopped.requestId)).toEqual({ status: "interrupted" });
-      // The card keeps waiting for whoever stopped it; no answer moved it.
-      expect(yield* cardStatus(sessionId, "a")).toBe("developer_decision");
+      // The Goal task keeps waiting for whoever stopped it; no answer moved it.
+      expect(yield* goalTaskStatus(sessionId, "a")).toBe("developer_decision");
       const late = yield* Effect.flip(
         decisions.answer({
           sessionId,
           goalInstanceId,
-          cardId: "a",
+          goalTaskId: "a",
           requestId: stopped.requestId,
           factsSeq: stopped.factsSeq,
           answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" }),
@@ -275,42 +277,44 @@ testAgent()("developer decisions", (it) => {
   it.effect("counts, closes and picks out requests by kind and state in SQL", () =>
     Effect.gen(function* () {
       const decisions = yield* DeveloperDecisions;
-      const attempts = yield* CardAttempts;
+      const attempts = yield* GoalTaskAttempts;
       const board = yield* boardSession();
       const goalScope = DecisionScope.Goal(board);
-      const cardA = DecisionScope.Card({ ...board, cardId: "a" });
+      const goalTaskA = DecisionScope.GoalTask({ ...board, goalTaskId: "a" });
       const overlap = (otherGoalInstanceId: string): DecisionAsked => ({
         occasion: DecisionOccasion.FileOverlap({ otherGoalInstanceId }),
         kind: DecisionKind.cases.FileOverlap.make({
           otherGoalInstanceId,
-          otherCardId: "x",
+          otherGoalTaskId: "x",
           files: ["src/a.ts"],
         }),
       });
       const waited = yield* decisions.request({
         ...board,
-        cardId: "a",
+        goalTaskId: "a",
         ...overlap("goal-other"),
         author: plannerRun,
       });
       const unclearOnB = yield* decisions.request({
         ...board,
-        cardId: "b",
+        goalTaskId: "b",
         ...unclear,
         author: plannerRun,
       });
       expect(yield* decisions.countOpen(goalScope)).toBe(2);
-      expect(yield* decisions.overlapChoice(cardA, "goal-other")).toEqual(Option.none());
+      expect(yield* decisions.overlapChoice(goalTaskA, "goal-other")).toEqual(Option.none());
 
       yield* decisions.answer({
         ...board,
-        cardId: "a",
+        goalTaskId: "a",
         requestId: waited.requestId,
         factsSeq: waited.factsSeq,
         answer: DecisionAnswer.cases.FileOverlap.make({ choice: "proceed" }),
       });
-      expect(yield* decisions.overlapChoice(cardA, "goal-other")).toEqual(Option.some("proceed"));
-      expect(yield* decisions.overlapChoice(cardA, "goal-third")).toEqual(Option.none());
+      expect(yield* decisions.overlapChoice(goalTaskA, "goal-other")).toEqual(
+        Option.some("proceed"),
+      );
+      expect(yield* decisions.overlapChoice(goalTaskA, "goal-third")).toEqual(Option.none());
       expect(yield* decisions.count(goalScope, "FileOverlap", "Answered")).toBe(1);
       expect(yield* decisions.count(goalScope, "ImpactUnclear", "Answered")).toBe(0);
       expect(yield* decisions.countOpen(goalScope)).toBe(1);
@@ -320,7 +324,11 @@ testAgent()("developer decisions", (it) => {
       expect(unfollowed.map(({ request, answer }) => [request.requestId, answer.choice])).toEqual([
         [waited.requestId, "proceed"],
       ]);
-      yield* attempts.markDecisionFollowed({ ...board, cardId: "a", requestId: waited.requestId });
+      yield* attempts.markDecisionFollowed({
+        ...board,
+        goalTaskId: "a",
+        requestId: waited.requestId,
+      });
       expect(yield* decisions.unfollowedAnswers(board.sessionId, board.goalInstanceId)).toEqual([]);
 
       // Closing by kind leaves waits of other kinds.
@@ -345,7 +353,7 @@ testAgent()("developer decisions", (it) => {
       const request = yield* decisions.request({
         sessionId,
         goalInstanceId,
-        cardId: "a",
+        goalTaskId: "a",
         occasion: DecisionOccasion.ImpactUnclear({ fromVersion: 1, toVersion: 2 }),
         kind: DecisionKind.cases.ImpactUnclear.make({ fromGoalVersion: 1, toGoalVersion: 2 }),
         author: plannerRun,
@@ -357,7 +365,7 @@ testAgent()("developer decisions", (it) => {
         decisions.answer({
           sessionId,
           goalInstanceId,
-          cardId: "a",
+          goalTaskId: "a",
           requestId: request.requestId,
           factsSeq: request.factsSeq,
           answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" }),
@@ -379,7 +387,7 @@ testAgent()("developer decisions", (it) => {
         decisions.request({
           sessionId,
           goalInstanceId,
-          cardId: goalDecisionCardId,
+          goalTaskId: goalWideDecisionId,
           occasion: DecisionOccasion.ProtectedBranchMerge({ head: "abc" }),
           kind: DecisionKind.cases.ProtectedBranchMerge.make({ targetBranch: "main", prAvailable }),
           author: plannerRun,
@@ -406,7 +414,7 @@ testAgent()("developer decisions", (it) => {
         decisions.answer({
           sessionId,
           goalInstanceId,
-          cardId: goalDecisionCardId,
+          goalTaskId: goalWideDecisionId,
           requestId: first.requestId,
           factsSeq,
           answer: DecisionAnswer.cases.ProtectedBranchMerge.make({ choice: "create_pr" }),
@@ -441,7 +449,7 @@ testAgent()("developer decisions", (it) => {
             const asked = yield* decisions.request({
               sessionId,
               goalInstanceId,
-              cardId: goalDecisionCardId,
+              goalTaskId: goalWideDecisionId,
               occasion: DecisionOccasion.PreReleaseReview({ head: "abc", closed: 0 }),
               kind: DecisionKind.cases.PreReleaseReview.make({
                 targetBranch: "main",
@@ -459,7 +467,7 @@ testAgent()("developer decisions", (it) => {
               decisions.answer({
                 sessionId,
                 goalInstanceId,
-                cardId: goalDecisionCardId,
+                goalTaskId: goalWideDecisionId,
                 requestId: asked.requestId,
                 factsSeq: asked.factsSeq,
                 answer: DecisionAnswer.cases.PreReleaseReview.make({ choice }),
@@ -488,7 +496,7 @@ testAgent()("developer decisions across a restart", (it) => {
       const request = yield* (yield* DeveloperDecisions).request({
         sessionId,
         goalInstanceId,
-        cardId: "a",
+        goalTaskId: "a",
         occasion: DecisionOccasion.IntegrationConflict({ attemptNo: 1, answered: 0 }),
         kind: DecisionKind.cases.IntegrationConflict.make({ files: ["src/a.ts"] }),
         author: plannerRun,
@@ -502,7 +510,7 @@ testAgent()("developer decisions across a restart", (it) => {
           const answered = yield* decisions.answer({
             sessionId,
             goalInstanceId,
-            cardId: "a",
+            goalTaskId: "a",
             requestId: request.requestId,
             factsSeq: request.factsSeq,
             answer: DecisionAnswer.cases.IntegrationConflict.make({ choice: "resolved" }),
@@ -510,7 +518,7 @@ testAgent()("developer decisions across a restart", (it) => {
           return {
             pending: pending.map((entry) => entry.requestId),
             answered: DecisionState.$is("Answered")(answered.state),
-            card: yield* cardStatus(sessionId, "a"),
+            goalTask: yield* goalTaskStatus(sessionId, "a"),
             execution: yield* executionStatus(request.requestId),
           };
         }),
@@ -518,7 +526,7 @@ testAgent()("developer decisions across a restart", (it) => {
       expect(reopened).toEqual({
         pending: [request.requestId],
         answered: true,
-        card: "verify",
+        goalTask: "verify",
         execution: { status: "completed" },
       });
     }),

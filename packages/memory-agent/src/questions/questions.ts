@@ -195,11 +195,11 @@ const make = Effect.gen(function* () {
     const createdAt = yield* isoNow;
     yield* sql`
       INSERT INTO agent_assumptions (project_id, goal_instance_id, assumption_id, summary,
-        rationale, card_id, recorded_by, created_at)
+        rationale, goal_task_id, recorded_by, created_at)
       VALUES (${projectId}, ${goalInstanceId}, ${assumption.assumptionId}, ${assumption.summary},
-        ${assumption.rationale}, ${assumption.cardId}, ${assumption.recordedBy}, ${createdAt})
+        ${assumption.rationale}, ${assumption.goalTaskId}, ${assumption.recordedBy}, ${createdAt})
       ON CONFLICT (project_id, goal_instance_id, assumption_id) DO UPDATE SET
-        summary = excluded.summary, rationale = excluded.rationale, card_id = excluded.card_id,
+        summary = excluded.summary, rationale = excluded.rationale, goal_task_id = excluded.goal_task_id,
         recorded_by = excluded.recorded_by`;
     return { ...assumption, createdAt } satisfies AgentAssumption;
   });
@@ -222,7 +222,7 @@ const make = Effect.gen(function* () {
     Request: GoalKey,
     Result: AgentAssumption,
     execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT assumption_id AS "assumptionId", summary, rationale, card_id AS "cardId",
+      SELECT assumption_id AS "assumptionId", summary, rationale, goal_task_id AS "goalTaskId",
         recorded_by AS "recordedBy", created_at AS "createdAt"
       FROM agent_assumptions
       WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
@@ -297,7 +297,7 @@ const make = Effect.gen(function* () {
         goal.session_id AS "sessionId",
         session.title AS "sessionTitle",
         json_object('assumptionId', assumption.assumption_id, 'summary', assumption.summary,
-          'rationale', assumption.rationale, 'cardId', assumption.card_id,
+          'rationale', assumption.rationale, 'goalTaskId', assumption.goal_task_id,
           'recordedBy', assumption.recorded_by, 'createdAt', assumption.created_at) AS assumption
       FROM agent_assumptions assumption
       LEFT JOIN workflow_goal_instances goal ON goal.goal_instance_id = assumption.goal_instance_id

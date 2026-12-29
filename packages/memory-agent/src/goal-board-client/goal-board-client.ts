@@ -19,24 +19,36 @@ import type {
 } from "../acp/app-api.ts";
 import {
   DecisionAnswer,
-  goalDecisionCardId,
+  goalWideDecisionId,
   type DeveloperDecisionRequest,
   preReleaseChoices,
 } from "../goal-board/contracts.ts";
-import type { GoalMergeState, RunningBoardCardView, BoardMode } from "../goal-board/contracts.ts";
-import type { CardHoldReason, VerdictFailure } from "../goal-board/failures.ts";
+import type {
+  GoalMergeState,
+  RunningBoardGoalTaskView,
+  BoardMode,
+} from "../goal-board/contracts.ts";
+import type {
+  GoalTaskPendingReason,
+  VerdictFailure,
+} from "../goal-board/goal-task-failure-reasons.ts";
 import { DecisionKind } from "../goal-board/developer-decision-schema.ts";
 import { actionUnion, eachAction } from "../each-action.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { SessionChange } from "../api/app-api/sessions.ts";
 import { loopStopped } from "../runtime/loop-health.ts";
-import { CardRisk, type CardStatus } from "../workflow/card.ts";
-import { BoardEdit, BoardIntent, type CardPatch, type PlanStatus } from "../workflow/contracts.ts";
+import { GoalTaskRisk, type GoalTaskStatus } from "../workflow/goal-task.ts";
+import {
+  BoardEdit,
+  BoardIntent,
+  type GoalTaskPatch,
+  type PlanStatus,
+} from "../workflow/contracts.ts";
 
 /**
  * A Goal's board as tools outside the app's page read and change it: the ACP bridge's `/board`
  * commands and the engine's MCP endpoint. Both go through the app's HTTP API, so the app's own
- * rules (what a card's column allows, who is told the board changed) stay in one place.
+ * rules (what a Goal task's column allows, who is told the board changed) stay in one place.
  */
 
 /** The app API calls the board takes. */
@@ -60,33 +72,33 @@ export type GoalBoardApi = Pick<
   | "approvals"
 >;
 
-/** A card as the board shows it; `number` is its place in the Plan from 1. */
-export interface ShownCard {
+/** A Goal task as the board shows it; `number` is its place in the Plan from 1. */
+export interface ShownGoalTask {
   readonly number: number;
   readonly id: string;
   readonly title: string;
   readonly description: string;
-  readonly status: CardStatus;
+  readonly status: GoalTaskStatus;
   readonly dependsOn: ReadonlyArray<string>;
   readonly acceptanceCriteria: ReadonlyArray<string>;
-  /** What the card must not touch, when it says. */
+  /** What the Goal task must not touch, when it says. */
   readonly boundaries?: ReadonlyArray<string>;
-  readonly risk?: CardRisk;
+  readonly risk?: GoalTaskRisk;
   /** The evidence its check asks for, when it says. */
   readonly requiredEvidence?: ReadonlyArray<string>;
-  /** What a person decides before the card may finish, when it says. */
+  /** What a person decides before the Goal task may finish, when it says. */
   readonly developerDecision?: string;
-  /** Put on hold: it stays in backlog, and nothing runs it until it is released. */
-  readonly held: boolean;
+  /** Suspended: it stays in backlog, and nothing runs it until it is resumed. */
+  readonly suspended: boolean;
   /** Added by the Goal's planner while the board runs; it waits for approval before it may run. */
   readonly awaitingApproval: boolean;
-  /** Failures in a row (the card's failure streak); 0 while the board does not run. */
+  /** Failures in a row (the Goal task's failure streak); 0 while the board does not run. */
   readonly failures: number;
-  /** Clock milliseconds before which Goal orchestration does not assign the card again, or null. */
+  /** Clock milliseconds before which Goal orchestration does not assign the Goal task again, or null. */
   readonly notBefore: number | null;
-  /** Why Goal orchestration stopped or delayed the card, or null. */
-  readonly stop: CardHoldReason | null;
-  /** The Goal branch commit the card's work landed as; null before it integrates. */
+  /** Why Goal orchestration stopped or delayed the Goal task, or null. */
+  readonly pendingReason: GoalTaskPendingReason | null;
+  /** The Goal branch commit the Goal task's work landed as; null before it integrates. */
   readonly commitSha: string | null;
 }
 
@@ -94,8 +106,8 @@ export interface ShownCard {
 export interface ShownDecision {
   /** The request's id; an answer may name it. */
   readonly request: string;
-  /** The card it is about; null when it is about the whole Goal (its merge). */
-  readonly card: string | null;
+  /** The Goal task it is about; null when it is about the whole Goal (its merge). */
+  readonly goalTask: string | null;
   /** What it asks, with the facts Goal orchestration saw. */
   readonly kind: DecisionKind;
   /** The facts changed after it first asked. */
@@ -123,27 +135,27 @@ export interface OtherGoal extends NamedGoal {
   readonly waitedFor: boolean;
 }
 
-/** How a board that runs stands beyond its cards. */
+/** How a board that runs stands beyond its Goal tasks. */
 export interface RunningBoard {
-  /** The Goal instance the board runs, and how its cards run. */
+  /** The Goal instance the board runs, and how its Goal tasks run. */
   readonly goalInstanceId: string;
   readonly mode: BoardMode;
   /** The board stopped waking its planner until a user statement. */
   readonly plannerStalled: boolean;
   /** The Goals it waits for that have not merged yet. */
   readonly waitingOn: ReadonlyArray<string>;
-  /** Every card left waits for a person's hold. */
-  readonly allHeld: boolean;
+  /** Every Goal task left is suspended or waits for a suspended one. */
+  readonly allGoalTasksSuspended: boolean;
   /** Where the Goal's merge stands, or null. */
   readonly merge: GoalMergeState | null;
   /** The Goal-level verification that ended without a verdict, or null. */
   readonly unjudgedGoal: { readonly failure: VerdictFailure; readonly needsUser: boolean } | null;
   /** Goal orchestration stopped on exhausted retries or a defect; `restart` runs it again. */
   readonly orchestrationStopped: boolean;
-  /** The Goal is paused: no new card starts. */
+  /** The Goal is paused: no new Goal task starts. */
   readonly paused: boolean;
-  /** Cards whose last verification ended without a verdict; `reverify` verifies them again. */
-  readonly unjudgedCards: ReadonlyArray<string>;
+  /** Goal tasks whose last verification ended without a verdict; `reverify` verifies them again. */
+  readonly unjudgedGoalTasks: ReadonlyArray<string>;
   /**
    * Expected results whose last verification ended without a verdict; `reverify` verifies them
    * again.
@@ -157,7 +169,7 @@ export interface RunningBoard {
   readonly dependsOn: ReadonlyArray<string>;
 }
 
-/** A conversation's Plan as a board, and whether Goal orchestration runs the cards. */
+/** A conversation's Plan as a board, and whether Goal orchestration runs the Goal tasks. */
 export interface GoalBoard {
   readonly plan: {
     readonly version: number;
@@ -166,7 +178,7 @@ export interface GoalBoard {
   } | null;
   /** How the running board stands; null while it does not run. */
   readonly running: RunningBoard | null;
-  readonly cards: ReadonlyArray<ShownCard>;
+  readonly goalTasks: ReadonlyArray<ShownGoalTask>;
   /** The open decisions that wait for a person, oldest first. */
   readonly decisions: ReadonlyArray<ShownDecision>;
 }
@@ -189,35 +201,35 @@ export interface ProjectGoals {
   readonly goals: ReadonlyArray<ProjectGoal>;
 }
 
-const CardName = Schema.String.annotate({
-  identifier: "CardName",
-  description: "A card: its number on the board (`#2` or `2`) or its id.",
+const GoalTaskName = Schema.String.annotate({
+  identifier: "GoalTaskName",
+  description: "A Goal task: its number on the board (`#2` or `2`) or its id.",
 });
 const GoalName = Schema.String.annotate({
   identifier: "GoalName",
   description:
     "Another conversation's Goal: its conversation id, as list_goals names it. A unique start of the id (4 characters or more) is enough.",
 });
-const CardTitle = Schema.Trim.check(Schema.isMinLength(1));
+const GoalTaskTitle = Schema.Trim.check(Schema.isMinLength(1));
 const Criteria = Schema.Array(Schema.String).annotate({
-  identifier: "CardCriteria",
-  description: "What must hold for the card to be done, one item each.",
+  identifier: "GoalTaskCriteria",
+  description: "What must hold for the Goal task to be done, one item each.",
 });
-const DependsOn = Schema.Array(CardName).annotate({
-  identifier: "CardDependsOn",
-  description: "The cards of this Plan it waits for.",
+const DependsOn = Schema.Array(GoalTaskName).annotate({
+  identifier: "GoalTaskDependsOn",
+  description: "The Goal tasks of this Plan it waits for.",
 });
 const Boundaries = Schema.Array(Schema.String).annotate({
-  identifier: "CardBoundaries",
-  description: "What the card must not touch, one item each.",
+  identifier: "GoalTaskBoundaries",
+  description: "What the Goal task must not touch, one item each.",
 });
 const RequiredEvidence = Schema.Array(Schema.String).annotate({
-  identifier: "CardRequiredEvidence",
+  identifier: "GoalTaskRequiredEvidence",
   description: "The evidence its check asks for, one item each.",
 });
 const DeveloperDecisionNote = Schema.String.annotate({
-  identifier: "CardDeveloperDecision",
-  description: "What a person decides before the card may finish.",
+  identifier: "GoalTaskDeveloperDecision",
+  description: "What a person decides before the Goal task may finish.",
 });
 
 /**
@@ -226,44 +238,49 @@ const DeveloperDecisionNote = Schema.String.annotate({
  */
 export const BoardChange = actionUnion([
   eachAction({
-    actions: ["hold", "release", "requeue", "approve", "cancel"],
-    fields: { card: CardName },
+    actions: ["suspend", "requeue", "approve", "cancel"],
+    fields: { goalTask: GoalTaskName },
+  }),
+  /** Resumes a suspended Goal task, or the paused Goal when it names none. */
+  Schema.Struct({
+    action: Schema.Literal("resume"),
+    goalTask: Schema.optionalKey(GoalTaskName),
   }),
   Schema.Struct({
     action: Schema.Literal("move"),
-    card: CardName,
-    to: CardName,
+    goalTask: GoalTaskName,
+    to: GoalTaskName,
   }),
   Schema.Struct({
     action: Schema.Literal("add"),
-    title: CardTitle,
+    title: GoalTaskTitle,
     description: Schema.optionalKey(Schema.String),
     acceptanceCriteria: Schema.optionalKey(Criteria),
     dependsOn: Schema.optionalKey(DependsOn),
     boundaries: Schema.optionalKey(Boundaries),
-    risk: Schema.optionalKey(CardRisk),
+    risk: Schema.optionalKey(GoalTaskRisk),
     requiredEvidence: Schema.optionalKey(RequiredEvidence),
     developerDecision: Schema.optionalKey(DeveloperDecisionNote),
   }),
   Schema.Struct({
     action: Schema.Literal("edit"),
-    card: CardName,
-    title: Schema.optionalKey(CardTitle),
+    goalTask: GoalTaskName,
+    title: Schema.optionalKey(GoalTaskTitle),
     description: Schema.optionalKey(Schema.String),
     acceptanceCriteria: Schema.optionalKey(Criteria),
     dependsOn: Schema.optionalKey(DependsOn),
     boundaries: Schema.optionalKey(Schema.NullOr(Boundaries)),
-    risk: Schema.optionalKey(Schema.NullOr(CardRisk)),
+    risk: Schema.optionalKey(Schema.NullOr(GoalTaskRisk)),
     requiredEvidence: Schema.optionalKey(Schema.NullOr(RequiredEvidence)),
     developerDecision: Schema.optionalKey(Schema.NullOr(DeveloperDecisionNote)),
   }),
   Schema.Struct({
     action: Schema.Literal("transfer"),
-    card: CardName,
+    goalTask: GoalTaskName,
     to: GoalName,
   }),
   eachAction({
-    actions: ["close", "start", "restart", "reverify", "retarget", "pause", "resume"],
+    actions: ["close", "start", "restart", "reverify", "retarget", "pause"],
     fields: {},
   }),
   eachAction({ actions: ["wait", "unwait"], fields: { goal: GoalName } }),
@@ -278,7 +295,7 @@ export type BoardChange = typeof BoardChange.Type;
 export const DecisionReply = Schema.Struct({
   decision: Schema.String.annotate({
     description:
-      "The decision: its `request` id, the card it is about (`#2` or the card id), or `goal` for a decision about the whole Goal.",
+      "The decision: its `request` id, the Goal task it is about (`#2` or the Goal task id), or `goal` for a decision about the whole Goal.",
   }),
   choice: Schema.String.annotate({ description: "One of the decision's `choices`." }),
 });
@@ -286,7 +303,7 @@ export type DecisionReply = typeof DecisionReply.Type;
 
 /**
  * The app or the board refused a change; `reason` is the app's refusal code, or one of the board's
- * own: `card_not_found` for a card the board does not have (`card` is the name the change gave
+ * own: `goal_task_not_found` for a Goal task the board does not have (`goalTask` is the name the change gave
  * it), `conversation_not_found` for another Goal it cannot name (`conversation`),
  * `decision_not_found` for a decision that is not open (`decision`), `choice_invalid` for an
  * answer the decision does not take (`choices` are the ones it does), `nothing_to_change` for an
@@ -298,30 +315,30 @@ export class BoardChangeRefused extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("BoardChangeRefused", {
   reason: Schema.String,
-  card: Schema.optionalKey(Schema.String),
+  goalTask: Schema.optionalKey(Schema.String),
   conversation: Schema.optionalKey(Schema.String),
   decision: Schema.optionalKey(Schema.String),
   choices: Schema.optionalKey(Schema.Array(Schema.String)),
 }) {}
 
-/** What a change did: the card it named, the card now, and the board after it. */
+/** What a change did: the Goal task it named, the Goal task now, and the board after it. */
 export interface BoardChanged {
-  /** The card the change named, as the board showed it before; none for a change of no card. */
-  readonly card: Option.Option<ShownCard>;
-  /** The card after the change (the new card, for `add`); none once it left the board. */
-  readonly now: Option.Option<ShownCard>;
-  /** A change to a card an agent is working on waits as a request the Goal's planner resolves. */
+  /** The Goal task the change named, as the board showed it before; none for a change of no Goal task. */
+  readonly goalTask: Option.Option<ShownGoalTask>;
+  /** The Goal task after the change (the new Goal task, for `add`); none once it left the board. */
+  readonly now: Option.Option<ShownGoalTask>;
+  /** A change to a Goal task an agent is working on waits as a request the Goal's planner resolves. */
   readonly requested: boolean;
   /** The other conversation's Goal the change named: `transfer`, `wait`, `unwait`, `order`. */
   readonly other: Option.Option<NamedGoal>;
   readonly board: GoalBoard;
 }
 
-/** What an answer did: the decision as it was asked, its card before and after, the board. */
+/** What an answer did: the decision as it was asked, its Goal task before and after, the board. */
 export interface DecisionAnswered {
   readonly decision: ShownDecision;
-  readonly card: Option.Option<ShownCard>;
-  readonly now: Option.Option<ShownCard>;
+  readonly goalTask: Option.Option<ShownGoalTask>;
+  readonly now: Option.Option<ShownGoalTask>;
   readonly board: GoalBoard;
 }
 
@@ -345,7 +362,7 @@ const decodeAnswer = Schema.decodeUnknownOption(Schema.toType(DecisionAnswer));
 
 const shownDecision = (request: DeveloperDecisionRequest): ShownDecision => ({
   request: request.requestId,
-  card: request.cardId === goalDecisionCardId ? null : request.cardId,
+  goalTask: request.goalTaskId === goalWideDecisionId ? null : request.goalTaskId,
   kind: request.kind,
   factsChanged: request.factsChanged,
   choices: choicesOf(request.kind),
@@ -359,8 +376,8 @@ const runningBoardOf = ({
   orchestration,
   plannerStalled,
   goalPaused,
-  allHeld,
-  unjudgedCards,
+  allGoalTasksSuspended,
+  unjudgedGoalTasks,
   unjudgedExpectedResults,
   unjudgedGoal,
   schedule,
@@ -371,12 +388,12 @@ const runningBoardOf = ({
     mode,
     plannerStalled,
     waitingOn: schedule?.waitingOn ?? [],
-    allHeld,
+    allGoalTasksSuspended,
     merge: schedule?.merge ?? null,
     unjudgedGoal,
     orchestrationStopped: loopStopped(orchestration),
     paused: goalPaused,
-    unjudgedCards: unjudgedCards.map(({ cardId }) => cardId),
+    unjudgedGoalTasks: unjudgedGoalTasks.map(({ goalTaskId }) => goalTaskId),
     unjudgedExpectedResults: unjudgedExpectedResults.map(
       ({ expectedResultId }) => expectedResultId,
     ),
@@ -392,11 +409,11 @@ const runningBoardOf = ({
   };
 };
 
-/** What Goal orchestration knows about a card; none while the board does not run. */
-const orchestrationFacts = (known: RunningBoardCardView | undefined) => ({
+/** What Goal orchestration knows about a Goal task; none while the board does not run. */
+const orchestrationFacts = (known: RunningBoardGoalTaskView | undefined) => ({
   failures: known?.failures ?? 0,
   notBefore: known?.notBefore ?? null,
-  stop: known?.reason ?? null,
+  pendingReason: known?.reason ?? null,
   commitSha: known?.commitSha ?? null,
 });
 
@@ -407,23 +424,25 @@ const shownBoard = (
 ): GoalBoard => ({
   plan: view.plan,
   running: runningBoard.active ? runningBoardOf(runningBoard) : null,
-  cards: view.cards.map(({ card }, index) => ({
+  goalTasks: view.goalTasks.map(({ goalTask }, index) => ({
     ...orchestrationFacts(
-      runningBoard.active ? runningBoard.cards.find(({ cardId }) => cardId === card.id) : undefined,
+      runningBoard.active
+        ? runningBoard.goalTasks.find(({ goalTaskId }) => goalTaskId === goalTask.id)
+        : undefined,
     ),
     number: index + 1,
-    id: card.id,
-    title: card.title,
-    description: card.description,
-    status: card.status,
-    dependsOn: card.dependsOn,
-    acceptanceCriteria: card.acceptanceCriteria,
-    ...optionalProperty("boundaries", card.boundaries),
-    ...optionalProperty("risk", card.risk),
-    ...optionalProperty("requiredEvidence", card.requiredEvidence),
-    ...optionalProperty("developerDecision", card.developerDecision),
-    held: card.hold !== undefined,
-    awaitingApproval: card.approval !== undefined,
+    id: goalTask.id,
+    title: goalTask.title,
+    description: goalTask.description,
+    status: goalTask.status,
+    dependsOn: goalTask.dependsOn,
+    acceptanceCriteria: goalTask.acceptanceCriteria,
+    ...optionalProperty("boundaries", goalTask.boundaries),
+    ...optionalProperty("risk", goalTask.risk),
+    ...optionalProperty("requiredEvidence", goalTask.requiredEvidence),
+    ...optionalProperty("developerDecision", goalTask.developerDecision),
+    suspended: goalTask.suspended !== undefined,
+    awaitingApproval: goalTask.approval !== undefined,
   })),
   decisions: decisions.map(shownDecision),
 });
@@ -439,23 +458,23 @@ const projectGoal = (listed: ProjectBoardSummary): ProjectGoal => ({
 });
 
 /**
- * The card a name points at: `#2` is the second card, a card id is that card, and a bare number
- * that is no card's id is the card at that place.
+ * The Goal task a name points at: `#2` is the second Goal task, a Goal task id is that Goal task, and a bare number
+ * that is no Goal task's id is the Goal task at that place.
  */
-export const cardNamed: {
-  (name: string): (board: GoalBoard) => Option.Option<ShownCard>;
-  (board: GoalBoard, name: string): Option.Option<ShownCard>;
-} = EffectFunction.dual(2, (board: GoalBoard, name: string): Option.Option<ShownCard> => {
+export const goalTaskNamed: {
+  (name: string): (board: GoalBoard) => Option.Option<ShownGoalTask>;
+  (board: GoalBoard, name: string): Option.Option<ShownGoalTask>;
+} = EffectFunction.dual(2, (board: GoalBoard, name: string): Option.Option<ShownGoalTask> => {
   const text = name.trim();
   const atPlace = (digits: string) =>
     Option.flatMap(
       Option.liftPredicate(digits, (value) => /^\d+$/.test(value)),
-      (value) => Arr.findFirst(board.cards, (card) => card.number === Number(value)),
+      (value) => Arr.findFirst(board.goalTasks, (goalTask) => goalTask.number === Number(value)),
     );
   return text.startsWith("#")
     ? atPlace(text.slice(1))
     : Option.orElse(
-        Arr.findFirst(board.cards, (card) => card.id === text),
+        Arr.findFirst(board.goalTasks, (goalTask) => goalTask.id === text),
         () => atPlace(text),
       );
 });
@@ -480,18 +499,18 @@ const goalNamed = <A extends NamedGoal>(
 };
 
 /**
- * The open decision a name points at: its request id, the card it is about, or `goal` for the
+ * The open decision a name points at: its request id, the Goal task it is about, or `goal` for the
  * Goal's own.
  */
 const decisionNamed = (board: GoalBoard, name: string): Option.Option<ShownDecision> => {
   const text = name.trim();
-  const about = (card: string | null) =>
-    Arr.findFirst(board.decisions, (decision) => decision.card === card);
+  const about = (goalTask: string | null) =>
+    Arr.findFirst(board.decisions, (decision) => decision.goalTask === goalTask);
   return Option.orElse(
     Arr.findFirst(board.decisions, (decision) => decision.request === text),
     () =>
       Option.orElse(
-        Option.flatMap(cardNamed(board, text), (card) => about(card.id)),
+        Option.flatMap(goalTaskNamed(board, text), (goalTask) => about(goalTask.id)),
         () => (text.toLowerCase() === "goal" ? about(null) : Option.none()),
       ),
   );
@@ -505,9 +524,9 @@ const refusedByApp = (
     ? Effect.fail(BoardChangeRefused.make({ reason: failed.code }))
     : Effect.fail(failed);
 
-/** What one change sent: the card it named, whether it waits as a request, the other Goal. */
+/** What one change sent: the Goal task it named, whether it waits as a request, the other Goal. */
 interface BoardChangeResult {
-  readonly card: Option.Option<ShownCard>;
+  readonly goalTask: Option.Option<ShownGoalTask>;
   readonly requested: boolean;
   readonly other: Option.Option<NamedGoal>;
 }
@@ -558,10 +577,10 @@ export const goalBoard = (api: GoalBoardApi) => {
         BoardChangeRefused.make({ reason: "plan_missing" }),
       );
       const named = (name: string) =>
-        Effect.fromOption(cardNamed(before, name), () =>
-          BoardChangeRefused.make({ reason: "card_not_found", card: name }),
+        Effect.fromOption(goalTaskNamed(before, name), () =>
+          BoardChangeRefused.make({ reason: "goal_task_not_found", goalTask: name }),
         );
-      const cardIds = (names: ReadonlyArray<string>) =>
+      const goalTaskIds = (names: ReadonlyArray<string>) =>
         Effect.forEach(names, (name) => Effect.map(named(name), ({ id }) => id), {
           concurrency: 1,
         });
@@ -577,29 +596,29 @@ export const goalBoard = (api: GoalBoardApi) => {
         BoardChangeRefused.make({ reason: "board_not_running" }),
       );
       const sent = (
-        card: Option.Option<ShownCard>,
+        goalTask: Option.Option<ShownGoalTask>,
         answer: { readonly _tag: "Applied" | "Requested" },
       ): BoardChangeResult => ({
-        card,
+        goalTask,
         requested: answer._tag === "Requested",
         other: Option.none(),
       });
-      /** Sends what a person means by dragging the card; the app decides where it lands. */
-      const intent = (name: string, make: (cardId: string) => BoardIntent) =>
-        Effect.flatMap(named(name), (card) =>
-          Effect.map(api.boardIntent(sessionId, make(card.id)), (answer) =>
-            sent(Option.some(card), answer),
+      /** Sends what a person means by dragging the Goal task; the app decides where it lands. */
+      const intent = (name: string, make: (goalTaskId: string) => BoardIntent) =>
+        Effect.flatMap(named(name), (goalTask) =>
+          Effect.map(api.boardIntent(sessionId, make(goalTask.id)), (answer) =>
+            sent(Option.some(goalTask), answer),
           ),
         );
-      const edit = (made: BoardEdit, card: Option.Option<ShownCard>) =>
-        Effect.map(api.editBoard(sessionId, made), (answer) => sent(card, answer));
-      /** A command of the board as a whole: it names no card. */
+      const edit = (made: BoardEdit, goalTask: Option.Option<ShownGoalTask>) =>
+        Effect.map(api.editBoard(sessionId, made), (answer) => sent(goalTask, answer));
+      /** A command of the board as a whole: it names no Goal task. */
       const command = <A, E>(
         effect: Effect.Effect<A, E>,
         other: Option.Option<NamedGoal> = Option.none(),
       ) =>
         Effect.as(effect, {
-          card: Option.none(),
+          goalTask: Option.none(),
           requested: false,
           other,
         } satisfies BoardChangeResult);
@@ -619,50 +638,61 @@ export const goalBoard = (api: GoalBoardApi) => {
 
       const done = yield* Match.value(wanted).pipe(
         Match.discriminatorsExhaustive("action")({
-          hold: ({ card }) => intent(card, (cardId) => BoardIntent.cases.Hold.make({ cardId })),
-          release: ({ card }) =>
-            intent(card, (cardId) => BoardIntent.cases.Release.make({ cardId })),
-          requeue: ({ card }) =>
+          suspend: ({ goalTask }) =>
+            intent(goalTask, (goalTaskId) => BoardIntent.cases.Suspend.make({ goalTaskId })),
+          resume: ({ goalTask }) =>
+            goalTask === undefined
+              ? command(
+                  api.changeWorkflow(
+                    sessionId,
+                    SessionChange.cases.Control.make({ workflowAction: "resume" }),
+                  ),
+                )
+              : intent(goalTask, (goalTaskId) => BoardIntent.cases.Resume.make({ goalTaskId })),
+          requeue: ({ goalTask }) =>
             Effect.gen(function* () {
-              const shown = yield* named(card);
-              const waiting = Arr.findFirst(before.decisions, (open) => open.card === shown.id);
+              const shown = yield* named(goalTask);
+              const waiting = Arr.findFirst(before.decisions, (open) => open.goalTask === shown.id);
               if (Option.isNone(waiting))
-                return yield* intent(shown.id, (cardId) =>
-                  BoardIntent.cases.Requeue.make({ cardId }),
+                return yield* intent(shown.id, (goalTaskId) =>
+                  BoardIntent.cases.Requeue.make({ goalTaskId }),
                 );
               const decision = waiting.value;
               if (!DecisionKind.guards.RetryExhausted(decision.kind))
                 return yield* BoardChangeRefused.make({
                   reason: "decision_pending",
-                  card: shown.id,
+                  goalTask: shown.id,
                   decision: decision.request,
                 });
               yield* api.answerDecision(sessionId, decision.request, {
                 goalInstanceId: decision.goalInstanceId,
-                cardId: shown.id,
+                goalTaskId: shown.id,
                 factsSeq: decision.factsSeq,
                 answer: DecisionAnswer.cases.RetryExhausted.make({ choice: "requeue" }),
               });
               return {
-                card: Option.some(shown),
+                goalTask: Option.some(shown),
                 requested: false,
                 other: Option.none(),
               } satisfies BoardChangeResult;
             }),
-          approve: ({ card }) =>
-            intent(card, (cardId) => BoardIntent.cases.Approve.make({ cardId })),
-          cancel: ({ card }) => intent(card, (cardId) => BoardIntent.cases.Cancel.make({ cardId })),
-          move: ({ card, to }) =>
+          approve: ({ goalTask }) =>
+            intent(goalTask, (goalTaskId) => BoardIntent.cases.Approve.make({ goalTaskId })),
+          cancel: ({ goalTask }) =>
+            intent(goalTask, (goalTaskId) => BoardIntent.cases.Cancel.make({ goalTaskId })),
+          move: ({ goalTask, to }) =>
             Effect.flatMap(named(to), (place) =>
-              intent(card, (cardId) => BoardIntent.cases.Reorder.make({ cardId, at: place.id })),
+              intent(goalTask, (goalTaskId) =>
+                BoardIntent.cases.Reorder.make({ goalTaskId, at: place.id }),
+              ),
             ),
           add: (added) =>
-            Effect.flatMap(cardIds(added.dependsOn ?? []), (dependsOn) => {
+            Effect.flatMap(goalTaskIds(added.dependsOn ?? []), (dependsOn) => {
               const draft = Struct.omit(added, ["action", "dependsOn"]);
               return edit(
-                BoardEdit.cases.AddCard.make({
+                BoardEdit.cases.AddGoalTask.make({
                   planVersion: plan.version,
-                  card: {
+                  goalTask: {
                     ...draft,
                     description: draft.description ?? "",
                     acceptanceCriteria: draft.acceptanceCriteria ?? [],
@@ -672,15 +702,15 @@ export const goalBoard = (api: GoalBoardApi) => {
                 Option.none(),
               );
             }),
-          // A change to a card an agent works on is stored as a request, as on the page.
+          // A change to a Goal task an agent works on is stored as a request, as on the page.
           edit: (edited) =>
             Effect.gen(function* () {
-              const shown = yield* named(edited.card);
+              const shown = yield* named(edited.goalTask);
               const dependsOn = yield* Effect.transposeOption(
-                Option.map(Option.fromUndefinedOr(edited.dependsOn), cardIds),
+                Option.map(Option.fromUndefinedOr(edited.dependsOn), goalTaskIds),
               );
-              const patch: CardPatch = {
-                ...Struct.omit(edited, ["action", "card", "dependsOn"]),
+              const patch: GoalTaskPatch = {
+                ...Struct.omit(edited, ["action", "goalTask", "dependsOn"]),
                 ...optionalProperty("dependsOn", Option.getOrUndefined(dependsOn)),
               };
               yield* Effect.when(
@@ -688,20 +718,20 @@ export const goalBoard = (api: GoalBoardApi) => {
                 Effect.succeed(Object.keys(patch).length === 0),
               );
               return yield* edit(
-                BoardEdit.cases.EditCard.make({
+                BoardEdit.cases.EditGoalTask.make({
                   planVersion: plan.version,
-                  cardId: shown.id,
+                  goalTaskId: shown.id,
                   patch,
                 }),
                 Option.some(shown),
               );
             }),
-          transfer: ({ card, to }) =>
+          transfer: ({ goalTask, to }) =>
             Effect.gen(function* () {
               const target = yield* otherNamed((yield* goals(sessionId)).goals, to);
-              const moved = yield* intent(card, (cardId) =>
+              const moved = yield* intent(goalTask, (goalTaskId) =>
                 BoardIntent.cases.Transfer.make({
-                  cardId,
+                  goalTaskId,
                   toSessionId: target.conversation,
                   at: null,
                 }),
@@ -725,13 +755,6 @@ export const goalBoard = (api: GoalBoardApi) => {
               api.changeWorkflow(
                 sessionId,
                 SessionChange.cases.Control.make({ workflowAction: "pause" }),
-              ),
-            ),
-          resume: () =>
-            command(
-              api.changeWorkflow(
-                sessionId,
-                SessionChange.cases.Control.make({ workflowAction: "resume" }),
               ),
             ),
           wait: ({ goal }) => waiting(goal, (dependsOn, id) => Arr.dedupe([...dependsOn, id])),
@@ -763,16 +786,16 @@ export const goalBoard = (api: GoalBoardApi) => {
         ),
       );
       const board = yield* read(sessionId);
-      const known = HashSet.fromIterable(Iterable.map(before.cards, (card) => card.id));
-      const now = Option.match(done.card, {
+      const known = HashSet.fromIterable(Iterable.map(before.goalTasks, (goalTask) => goalTask.id));
+      const now = Option.match(done.goalTask, {
         onNone: () =>
           wanted.action === "add"
-            ? Arr.findFirst(board.cards, (card) => !HashSet.has(known, card.id))
+            ? Arr.findFirst(board.goalTasks, (goalTask) => !HashSet.has(known, goalTask.id))
             : Option.none(),
-        onSome: ({ id }) => Arr.findFirst(board.cards, (card) => card.id === id),
+        onSome: ({ id }) => Arr.findFirst(board.goalTasks, (goalTask) => goalTask.id === id),
       });
       return {
-        card: done.card,
+        goalTask: done.goalTask,
         now,
         requested: done.requested,
         other: done.other,
@@ -782,7 +805,7 @@ export const goalBoard = (api: GoalBoardApi) => {
     Effect.catchTag("AppRequestFailed", refusedByApp),
   );
 
-  /** Answers one open decision; the app moves its card as the answer says. */
+  /** Answers one open decision; the app moves its Goal task as the answer says. */
   const answer = Effect.fn("GoalBoard.answer")(
     function* (sessionId: string, reply: DecisionReply) {
       const before = yield* read(sessionId);
@@ -799,19 +822,19 @@ export const goalBoard = (api: GoalBoardApi) => {
       );
       yield* api.answerDecision(sessionId, decision.request, {
         goalInstanceId: decision.goalInstanceId,
-        cardId: decision.card ?? goalDecisionCardId,
+        goalTaskId: decision.goalTask ?? goalWideDecisionId,
         factsSeq: decision.factsSeq,
         answer: chosen,
       });
       const board = yield* read(sessionId);
-      const cardOf = (shown: GoalBoard) =>
-        Option.flatMap(Option.fromNullOr(decision.card), (id) =>
-          Arr.findFirst(shown.cards, (card) => card.id === id),
+      const goalTaskOf = (shown: GoalBoard) =>
+        Option.flatMap(Option.fromNullOr(decision.goalTask), (id) =>
+          Arr.findFirst(shown.goalTasks, (goalTask) => goalTask.id === id),
         );
       return {
         decision,
-        card: cardOf(before),
-        now: cardOf(board),
+        goalTask: goalTaskOf(before),
+        now: goalTaskOf(board),
         board,
       } satisfies DecisionAnswered;
     },

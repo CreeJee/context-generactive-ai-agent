@@ -56,7 +56,7 @@ export { projectAtFolder, projectOfFolder } from "./projects/folder-project.ts";
 export { Sessions } from "./sessions/sessions.ts";
 export { SessionForks } from "./sessions/fork.ts";
 export { Workflows } from "./workflow/workflow.ts";
-export { BoardAuthor } from "./workflow/card.ts";
+export { BoardAuthor } from "./workflow/goal-task.ts";
 export { BoardEdit, BoardEditRefused, BoardIntent } from "./workflow/board-edit.ts";
 export { Boards } from "./workflow/board.ts";
 export {
@@ -65,15 +65,15 @@ export {
   DecisionScope,
 } from "./goal-board/developer-decision.ts";
 export { GoalOrchestration, BoardStartRefused } from "./goal-board/goal-orchestration.ts";
-export { CardWorktreeFailed } from "./goal-board/worktree.ts";
-export { PersistedQueueItemsFailed } from "./goal-board/persisted-queue-store.ts";
+export { GoalTaskWorktreeFailed } from "./goal-board/worktree.ts";
+export { PersistedQueueItemsFailed } from "./goal-board/goal-task-queue-store.ts";
 export { BoardActionRefused, BoardActions } from "./goal-board/board-actions.ts";
 export { GoalScheduleRefused, GoalSchedules } from "./goal-board/goal-schedules.ts";
 export { GoalOrder } from "./goal-board/goal-order.ts";
 export { ProjectScheduler } from "./goal-board/scheduler.ts";
 export { BoardSettings } from "./config/board-settings.ts";
-export { PlanDependenciesRejected } from "./workflow/plan-schedule.ts";
-export { PlanExpectedResultsRejected } from "./workflow/card-expected-results.ts";
+export { PlanDependenciesRejected } from "./workflow/goal-task-dependencies.ts";
+export { PlanExpectedResultsRejected } from "./workflow/goal-task-expected-results.ts";
 export { Importer } from "./imports/importer.ts";
 export { ContextEngines } from "./agent/context-engine.ts";
 export { StatementSummaries } from "./agent/statement-summaries.ts";

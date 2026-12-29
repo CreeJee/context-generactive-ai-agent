@@ -4,7 +4,7 @@ import {
   CrossProviderMediaConsentMode,
   CrossProviderMediaConsentSettings,
   EmbeddingChoice,
-  CardConcurrency,
+  GoalTaskConcurrency,
   ContextEngineId,
   SummaryStartPercent,
 } from "../../config/contracts.ts";
@@ -60,11 +60,11 @@ const RoleModels = Schema.Struct({
 type RoleModels = typeof RoleModels.Type;
 
 /**
- * Cards run at once across every Goal: the user's value, if any, and the one in use; the
+ * Goal tasks run at once across every Goal: the user's value, if any, and the one in use; the
  * projects in the order the scheduler serves them; and the model each role of a Goal runs on.
  */
 export const BoardSettings = Schema.Struct({
-  configured: Schema.NullOr(CardConcurrency),
+  configured: Schema.NullOr(GoalTaskConcurrency),
   effective: Schema.Int,
   projectOrder: Schema.Array(Schema.String),
   roleModels: RoleModels,
@@ -77,7 +77,7 @@ export type SkillRouterSettings = typeof SkillRouterSettings.Type;
 
 /** A user value, or null to go back to the machine default; or a project's place in the tree. */
 export const BoardSettingsCommand = JsonTaggedUnion({
-  SetConcurrency: { concurrency: Schema.NullOr(CardConcurrency) },
+  SetConcurrency: { concurrency: Schema.NullOr(GoalTaskConcurrency) },
   /** The project goes in front of `before`, or last. */
   MoveProject: { projectId: Schema.String, before: Schema.NullOr(Schema.String) },
   /** The role runs on this model from its next run; null goes back to the selected model. */
@@ -205,13 +205,13 @@ export class SettingsGroup extends HttpApiGroup.make("settings")
       success: RecallSettings,
       error: SettingsFailed,
     }),
-    /** How many cards run at once, and the order of projects in the priority tree. */
+    /** How many Goal tasks run at once, and the order of projects in the priority tree. */
     HttpApiEndpoint.get("boardSettings", "/api/settings/goal-board", {
       success: BoardSettings,
       error: BoardSettingsRefusals,
     }),
     /**
-     * The card queue applies a new concurrency at once; running cards are not stopped. Moving a
+     * The Goal task queue applies a new concurrency at once; running Goal tasks are not stopped. Moving a
      * project makes every board look again.
      */
     HttpApiEndpoint.post("setBoardSettings", "/api/settings/goal-board", {

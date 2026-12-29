@@ -108,19 +108,22 @@ const goalHistory = Effect.fnUntraced(function* (sessionId: string, goalId: stri
      VALUES (?, '/tmp/p1', 'sequential', 1, 'stopped', 1, 1)`,
     goalId,
   );
-  yield* sqlRun("INSERT INTO board_cards (goal_instance_id, card_id) VALUES (?, 'card-1')", goalId);
+  yield* sqlRun(
+    "INSERT INTO goal_tasks (goal_instance_id, goal_task_id) VALUES (?, 'goal-task-1')",
+    goalId,
+  );
   yield* sqlRun(
     `INSERT INTO persisted_queue_items
        (queue_name, id, element_json, state, visible_at, created_at, updated_at)
-     VALUES ('DurableQueue/CardAttempt', ?, json_object('payload', json_object('sessionId', ?)),
+     VALUES ('DurableQueue/GoalTaskAttempt', ?, json_object('payload', json_object('sessionId', ?)),
        'completed', 0, 0, 0)`,
     `item-${goalId}`,
     sessionId,
   );
   yield* sqlRun(
-    `INSERT INTO card_attempts (goal_instance_id, card_id, attempt_no, goal_version,
+    `INSERT INTO goal_task_attempts (goal_instance_id, goal_task_id, attempt_no, goal_version,
        plan_version, created_at, updated_at, queue_item_id)
-     VALUES (?, 'card-1', 1, 1, 1, 0, 0, ?)`,
+     VALUES (?, 'goal-task-1', 1, 1, 1, 0, 0, ?)`,
     goalId,
     `item-${goalId}`,
   );
@@ -567,8 +570,8 @@ describe("Work Trace task lifecycle", () => {
             (SELECT count(*) FROM owner_workflow_executions) AS executions,
             (SELECT count(*) FROM workflow_execution_subjects) AS subjects,
             (SELECT count(*) FROM goal_boards) AS boards,
-            (SELECT count(*) FROM card_attempts) AS attempts,
-            (SELECT count(*) FROM board_cards) AS cards,
+            (SELECT count(*) FROM goal_task_attempts) AS attempts,
+            (SELECT count(*) FROM goal_tasks) AS goalTasks,
             (SELECT count(*) FROM goal_dependencies) AS dependencies,
             (SELECT count(*) FROM persisted_queue_items) AS items,
             (SELECT count(*) FROM goal_history_purges) AS permits`),
@@ -581,7 +584,7 @@ describe("Work Trace task lifecycle", () => {
           subjects: 1,
           boards: 1,
           attempts: 1,
-          cards: 1,
+          goalTasks: 1,
           dependencies: 0,
           items: 1,
           permits: 0,

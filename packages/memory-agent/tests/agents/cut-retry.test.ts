@@ -4,7 +4,7 @@ import type { ScriptedInvocation, ScriptedResponse } from "memory-agent/testing"
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
+import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
 import { goalInput } from "../../src/testing/goal-board.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { isTruthy } from "../../src/truthy.ts";
@@ -132,7 +132,7 @@ const boardCallWaiting = Effect.gen(function* () {
       const goalInstanceId = Option.getOrThrow(
         Option.fromNullishOr(yield* workflows.goalInstanceId(session.id)),
       );
-      const attempts = yield* CardAttempts;
+      const attempts = yield* GoalTaskAttempts;
       yield* attempts.registerGoal({
         goalInstanceId,
         projectRoot: project.root,
@@ -567,7 +567,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
           const goalInstanceId = Option.getOrThrow(
             Option.fromNullishOr(yield* workflows.goalInstanceId(session.id)),
           );
-          yield* (yield* CardAttempts).registerGoal({
+          yield* (yield* GoalTaskAttempts).registerGoal({
             goalInstanceId,
             projectRoot: project.root,
             mode: "sequential",
@@ -579,7 +579,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
       yield* send(sessionId, "login lost then a board call");
       yield* loginFailed(sessionId);
       yield* current(
-        Effect.flatMap(CardAttempts, (attempts) =>
+        Effect.flatMap(GoalTaskAttempts, (attempts) =>
           attempts.recordPlanner(
             { goalInstanceId, sessionId },
             { rounds: 0, met: 0, situation: "s-1" },

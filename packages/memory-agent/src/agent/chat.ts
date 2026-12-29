@@ -43,7 +43,7 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import type { SqlError } from "effect/sql";
-import { CardAttempts } from "../goal-board/card-attempts.ts";
+import { GoalTaskAttempts } from "../goal-board/goal-task-attempts.ts";
 import { DeveloperDecisions } from "../goal-board/developer-decision.ts";
 import { reasonsOf, type BoardAttentionReason } from "../goal-board/attention.ts";
 import { GoalOrchestration } from "../goal-board/goal-orchestration.ts";
@@ -104,10 +104,10 @@ import {
   SubagentMessageSent,
   type SubagentStatusView,
 } from "../subagents/subagent-state.ts";
-import { BoardAuthor } from "../workflow/card.ts";
+import { BoardAuthor } from "../workflow/goal-task.ts";
 import { BoardActions } from "../goal-board/board-actions.ts";
-import { cardAgentGeneration } from "../goal-board/board-run.ts";
-import { plannerMessage, reopenedCardNote } from "../goal-board/card-agent-messages.ts";
+import { goalTaskAgentGeneration } from "../goal-board/board-run.ts";
+import { plannerMessage, reopenedGoalTaskNote } from "../goal-board/goal-task-agent-messages.ts";
 import { RelayedApprovals } from "../approvals/relayed.ts";
 import { MemorySearch, type Match as MemoryMatch } from "../memory/search.ts";
 import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
@@ -355,7 +355,7 @@ const afterRunBudget = 200;
  * Where the chat of a Goal board gets the board's tools: plain chat, the running board whose
  * planner it is, and planning, where a revised Plan waits to be confirmed while its board stays
  * active. In every phase the chat keeps the project's tools: its prompt, not a smaller tool set,
- * leaves the cards' work to the board.
+ * leaves the Goal tasks' work to the board.
  */
 const boardToolPhases = HashSet.fromIterable<WorkflowPhase>(["chat", "planning", "running"]);
 
@@ -378,7 +378,7 @@ export interface WaitingBoardCall {
 
 /**
  * What a session's next automatic run answers. Each has its own receiver: Goal orchestration asks the
- * planner about its cards, the conversation hears that tasks it started ended, and a conversation
+ * planner about its Goal tasks, the conversation hears that tasks it started ended, and a conversation
  * a restart or a failure on the way cut off goes on with its user's request. They are never merged
  * into one run.
  */
@@ -560,7 +560,7 @@ const make = Effect.gen(function* () {
     );
   const workflowTools = yield* WorkflowTools;
   const goalBoardTools = yield* BoardTools;
-  const cardAttempts = yield* CardAttempts;
+  const goalTaskAttempts = yield* GoalTaskAttempts;
   const goalOrchestration = yield* GoalOrchestration;
   const boardActions = yield* BoardActions;
   const expectedResultLedger = yield* ExpectedResultLedger;
@@ -577,13 +577,13 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-  /** Whether the session's current Goal runs as a Goal board, whose orchestration executes the cards. */
+  /** Whether the session's current Goal runs as a Goal board, whose orchestration executes the Goal tasks. */
   const isBoardRunning = (sessionId: string) =>
     Effect.flatMap(workflows.goalInstanceId(sessionId), (goalInstanceId) =>
       goalInstanceId === null
         ? Effect.succeed(false)
         : Effect.map(
-            cardAttempts.goal(goalInstanceId),
+            goalTaskAttempts.goal(goalInstanceId),
             Option.exists((goal) => goal.active),
           ),
     );
@@ -599,7 +599,7 @@ const make = Effect.gen(function* () {
   const executesPlan = (state: WorkflowState) =>
     state.phase === "running" && state.plan?.status === "executing";
   /**
-   * Starts the session's Goal board unless one runs: card agents execute the approved Plan and
+   * Starts the session's Goal board unless one runs: Goal task agents execute the approved Plan and
    * the chat plans. Why it could not start, if so.
    */
   const startBoard = (sessionId: string) =>
@@ -1256,7 +1256,7 @@ const make = Effect.gen(function* () {
       boardRunning && goalInstanceId !== null
         ? expectedResultStandings({
             expectedResults: workflow.goal?.expectedResults ?? [],
-            cards: workflow.plan?.cards ?? [],
+            goalTasks: workflow.plan?.goalTasks ?? [],
             latest: yield* expectedResultLedger.latest(goalInstanceId),
           })
         : [];
@@ -1420,7 +1420,7 @@ const make = Effect.gen(function* () {
       ...workflowTools.toolsFor(sessionId, workflow.phase, runId),
       // A note for the project's later runs; a listed command still runs through run_command.
       projectCommands.toolFor(projectId),
-      // What a word means in this project, for its later runs and its cards.
+      // What a word means in this project, for its later runs and its Goal tasks.
       projectVocabulary.toolFor(projectId),
     ]);
     /** The standing rules of this run's agent and of its children. */
@@ -1894,7 +1894,7 @@ const make = Effect.gen(function* () {
           ...child,
           abortSignal: abortController.signal,
         });
-        // The board's tools are the parent's alone; card agents never change the board. A running
+        // The board's tools are the parent's alone; Goal task agents never change the board. A running
         // board's chat is its planner, and it changes the board.
         const boardTools =
           situation.boardRunning && HashSet.has(boardToolPhases, workflow.phase)
@@ -2034,7 +2034,7 @@ const make = Effect.gen(function* () {
         ];
         // A Goal's new run is bound now that it is ready to start; only then is its statement recorded.
         if (newGoalRun !== null) {
-          // The board moves cards while the run gets ready, each move a new revision: the run is
+          // The board moves Goal tasks while the run gets ready, each move a new revision: the run is
           // bound to the Goal as it is now, and only another Goal instance refuses it. A move
           // between this read and the binding is read again.
           const changed = Result.fail<Refusal>({ error: "workflow_changed" });
@@ -2186,7 +2186,7 @@ const make = Effect.gen(function* () {
           yield* workTrace.holdParentNotifications(sessionId);
           yield* pauseBoard(sessionId);
           const stopped = yield* Effect.all(
-            [goalOrchestration.stopCards(sessionId), subagents.stopSession(sessionId)],
+            [goalOrchestration.stopGoalTasks(sessionId), subagents.stopSession(sessionId)],
             { concurrency: "unbounded", discard: true },
           ).pipe(Effect.timeoutOption(cancelWaitMs), Effect.map(Option.isSome));
           const last = yield* lastRun(sessionId);
@@ -2203,7 +2203,7 @@ const make = Effect.gen(function* () {
         const stopped = yield* Effect.all(
           [
             live.cancel.pipe(Effect.andThen(live.ended)),
-            goalOrchestration.stopCards(sessionId),
+            goalOrchestration.stopGoalTasks(sessionId),
             subagents.stopSession(sessionId),
           ],
           { concurrency: "unbounded", discard: true },
@@ -2481,7 +2481,7 @@ const make = Effect.gen(function* () {
         });
         if (LifecycleRequest.$is("blocked")(requested)) return yield* lifecycleBlocked(requested);
         if (LifecycleRequest.$is("completed")(requested)) return requested;
-        // A running board would start its cards again after their runs stop.
+        // A running board would start its Goal tasks again after their runs stop.
         yield* goalOrchestration.stopSession(sessionId);
         yield* stopSessionRuns(sessionId);
         // The live tasks are deleted one at a time; the first that cannot be stops the session's.
@@ -2557,7 +2557,7 @@ const make = Effect.gen(function* () {
     /**
      * Where the session's subagents stand without their tasks and answers: all of them, or the
      * ones `ids` names. A board agent
-     * carries its card's title from the Plan while its card is the conversation's current Goal's.
+     * carries its Goal task's title from the Plan while its Goal task is the conversation's current Goal's.
      */
     subagentStatuses: (sessionId: string, ids: ReadonlyArray<string> | undefined) =>
       Effect.gen(function* () {
@@ -2567,29 +2567,29 @@ const make = Effect.gen(function* () {
           Option.filter(Option.fromUndefinedOr(ids), EffectArray.isReadonlyArrayNonEmpty),
         );
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
-        // Card ids are the Plan's, so an earlier Goal's card may share one with a card now.
-        const currentCard = (board: BoardAgent) =>
+        // Goal task ids are the Plan's, so an earlier Goal's Goal task may share one with a Goal task now.
+        const currentGoalTask = (board: BoardAgent) =>
           Option.flatMapNullishOr(
             Option.liftPredicate(board, (agent) => agent.goalInstanceId === goalInstanceId),
-            (agent) => agent.cardId,
+            (agent) => agent.goalTaskId,
           );
-        // The Plan is read only when an agent works on one of its cards.
-        const cards = yield* Effect.when(
-          Effect.map(workflows.get(sessionId), (state) => state.plan?.cards ?? []),
+        // The Plan is read only when an agent works on one of its Goal tasks.
+        const goalTasks = yield* Effect.when(
+          Effect.map(workflows.get(sessionId), (state) => state.plan?.goalTasks ?? []),
           Effect.succeed(
             agents.some(({ board }) =>
-              Option.isSome(Option.flatMap(Option.fromNullishOr(board), currentCard)),
+              Option.isSome(Option.flatMap(Option.fromNullishOr(board), currentGoalTask)),
             ),
           ),
         );
         const titled = (board: BoardAgent) => ({
           ...board,
-          cardTitle: Option.getOrNull(
-            Option.all({ cardId: currentCard(board), cards }).pipe(
-              Option.flatMap(({ cardId, cards: plan }) =>
-                EffectArray.findFirst(plan, (card) => card.id === cardId),
+          goalTaskTitle: Option.getOrNull(
+            Option.all({ goalTaskId: currentGoalTask(board), goalTasks }).pipe(
+              Option.flatMap(({ goalTaskId, goalTasks: plan }) =>
+                EffectArray.findFirst(plan, (goalTask) => goalTask.id === goalTaskId),
               ),
-              Option.map((card) => card.title),
+              Option.map((goalTask) => goalTask.title),
             ),
           ),
         });
@@ -2601,11 +2601,11 @@ const make = Effect.gen(function* () {
 
     /**
      * A person's message to one of the session's subagents.
-     * A running agent reads it when one of its tool calls returns. A card's
-     * working agent that ended is woken: its card reopens and goes on in that agent's conversation
-     * from the message. A card that cannot reopen, done or off a running board, hands the message
+     * A running agent reads it when one of its tool calls returns. A Goal task's
+     * working agent that ended is woken: its Goal task reopens and goes on in that agent's conversation
+     * from the message. A Goal task that cannot reopen, done or off a running board, hands the message
      * to the conversation's planner as the user's statement instead. Any other agent that ended refuses
-     * it with `agent_finished`: a check is asked again by reopening its card.
+     * it with `agent_finished`: a check is asked again by reopening its Goal task.
      */
     messageSubagent: (sessionId: string, subagentId: string, text: string) =>
       Effect.gen(function* () {
@@ -2621,43 +2621,48 @@ const make = Effect.gen(function* () {
             : Option.none<QueuedMessage>();
         if (Option.isSome(queued))
           return SubagentMessageSent.cases.Queued.make({ message: queued.value });
-        const card = Option.all({
-          board: Option.filter(Option.fromNullishOr(agent.board), ({ role }) => role === "card"),
-          cardId: Option.fromNullishOr(agent.board?.cardId),
-          generation: cardAgentGeneration(agent.name),
+        const goalTask = Option.all({
+          board: Option.filter(
+            Option.fromNullishOr(agent.board),
+            ({ role }) => role === "goal_task",
+          ),
+          goalTaskId: Option.fromNullishOr(agent.board?.goalTaskId),
+          generation: goalTaskAgentGeneration(agent.name),
         });
-        if (Option.isNone(card)) return yield* Effect.fail({ error: "agent_finished" } as const);
-        const { board, cardId, generation } = card.value;
+        if (Option.isNone(goalTask))
+          return yield* Effect.fail({ error: "agent_finished" } as const);
+        const { board, goalTaskId, generation } = goalTask.value;
         const reopened = yield* boardActions.reopenForMessage(
           sessionId,
           {
             goalInstanceId: board.goalInstanceId,
-            cardId,
+            goalTaskId,
             generation,
-            note: reopenedCardNote(text),
+            note: reopenedGoalTaskNote(text),
           },
           BoardAuthor.cases.User.make({}),
         );
         if (Option.isSome(reopened)) {
           yield* events.publishSession(sessionId, "run-state");
-          return SubagentMessageSent.cases.CardReopened.make({
-            cardId,
-            cardStatus: reopened.value,
+          return SubagentMessageSent.cases.GoalTaskReopened.make({
+            goalTaskId,
+            goalTaskStatus: reopened.value,
           });
         }
-        const cardTitle =
-          (yield* workflows.get(sessionId)).plan?.cards.find((card) => card.id === cardId)?.title ??
-          null;
+        const goalTaskTitle =
+          (yield* workflows.get(sessionId)).plan?.goalTasks.find(
+            (goalTask) => goalTask.id === goalTaskId,
+          )?.title ?? null;
         const message = yield* queue.add(
           sessionId,
-          plannerMessage({ cardId, cardTitle, text }),
+          plannerMessage({ goalTaskId, goalTaskTitle, text }),
           [],
           "wake",
         );
         // Starts the next run once nothing runs, as a queued message does.
         yield* wakeNotifications(sessionId);
         yield* events.publishSession(sessionId, "queue");
-        return SubagentMessageSent.cases.SentToPlanner.make({ cardId, message });
+        return SubagentMessageSent.cases.SentToPlanner.make({ goalTaskId, message });
       }),
 
     /**
@@ -2959,7 +2964,7 @@ const make = Effect.gen(function* () {
                     // leaves them for the next wakeup.
                     const started = yield* start;
                     yield* drain(started);
-                    // The planner had its run: a card it left waiting for a replan waits for the user.
+                    // The planner had its run: a Goal task it left waiting for a replan waits for the user.
                     yield* Effect.when(
                       goalOrchestration
                         .replanUnanswered(sessionId)
@@ -3022,7 +3027,7 @@ const make = Effect.gen(function* () {
     ),
   );
   // A Goal an earlier start left retrying went on through its board, and this restart cut it
-  // again. It goes on, retrying from this start, when a run of the conversation or a card agent run
+  // again. It goes on, retrying from this start, when a run of the conversation or a Goal task agent run
   // of its Goal saved a step since; otherwise it stops and the user sends the request again.
   // Read before this start's own cut runs retry: those got no chance to get somewhere yet.
   yield* Effect.forEach(

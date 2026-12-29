@@ -24,7 +24,7 @@ import { CodeParserUnavailable } from "../code/written-strings.ts";
 import { requireRuntime } from "../runtime/resources.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import type { SpecAnchor, WikiView } from "../wiki/contracts.ts";
-import type { SpecVerificationDetail } from "./failures.ts";
+import type { SpecVerificationDetail } from "./goal-task-failure-reasons.ts";
 
 /** How long one spec may run. */
 const specRunTimeout = Duration.minutes(10);

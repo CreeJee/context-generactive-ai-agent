@@ -164,7 +164,7 @@ const make = Effect.gen(function* () {
 
     /**
      * Replaces the skills the runs of `sessionId` leave out; an empty list turns none off. Its
-     * subagents and its Goal's cards look skills up under it too, so the list holds for them from
+     * subagents and its Goal's Goal tasks look skills up under it too, so the list holds for them from
      * their next lookup. Answers the names as kept, or none when the conversation is not there.
      */
     setDisabled: (sessionId: string, names: ReadonlyArray<string>) => {

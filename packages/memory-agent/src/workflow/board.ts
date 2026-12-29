@@ -3,27 +3,27 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import { currentStatesSql } from "./state-rows.ts";
 import { goalOrderSql } from "../goal-board/goal-order.ts";
 import { planEnded, UserChange, UserChangeRequestStatus } from "./board-edit.ts";
-import { BoardAuthor, type CardCounts, noCards } from "./card.ts";
+import { BoardAuthor, type GoalTaskCounts, noGoalTasks } from "./goal-task.ts";
 import {
   GoalArtifact,
-  type BoardCard,
+  type BoardGoalTask,
   type BoardRevision,
   type BoardView,
   type ProjectBoard,
 } from "./contracts.ts";
 import { ExpectedResultLedger, expectedResultStandings } from "./expected-result-ledger.ts";
-import { decodeRevisionPlan, Card, WorkflowStorageError } from "./workflow.ts";
+import { decodeRevisionPlan, GoalTask, WorkflowStorageError } from "./workflow.ts";
 
 export type { BoardView, ProjectBoard };
 
-/** The latest revisions whose changes attribute cards. */
+/** The latest revisions whose changes attribute Goal tasks. */
 const revisionWindow = 200;
 const historyLimit = 30;
 
-/** A revision of the window that changed cards. */
+/** A revision of the window that changed Goal tasks. */
 const ChangeRow = Schema.Struct({
   id: Schema.Int,
-  card_ids_json: Schema.fromJsonString(Schema.Array(Schema.String)),
+  goal_task_ids_json: Schema.fromJsonString(Schema.Array(Schema.String)),
   author_json: Schema.NullOr(Schema.fromJsonString(BoardAuthor)),
   created_at: Schema.String,
 });
@@ -31,7 +31,7 @@ const ChangeRow = Schema.Struct({
 const DetailRow = Schema.Struct({ id: Schema.Int, detail: Schema.NullOr(Schema.String) });
 const ChangeRequestRow = Schema.Struct({
   id: Schema.Int,
-  card_id: Schema.String,
+  goal_task_id: Schema.String,
   plan_version: Schema.Int,
   change_json: Schema.fromJsonString(UserChange),
   status: UserChangeRequestStatus,
@@ -47,13 +47,13 @@ const ProjectBoardRow = Schema.Struct({
   rank: Schema.Int,
 });
 
-const countedBy = (cards: readonly Card[]): CardCounts =>
-  cards.reduce<CardCounts>(
-    (counts, card) => ({ ...counts, [card.status]: counts[card.status] + 1 }),
-    noCards,
+const countedBy = (goalTasks: readonly GoalTask[]): GoalTaskCounts =>
+  goalTasks.reduce<GoalTaskCounts>(
+    (counts, goalTask) => ({ ...counts, [goalTask.status]: counts[goalTask.status] + 1 }),
+    noGoalTasks,
   );
 
-/** Read side of the board: cards, their authors and the changes waiting for the planner. */
+/** Read side of the board: Goal tasks, their authors and the changes waiting for the planner. */
 export class Boards extends Context.Service<
   Boards,
   {
@@ -86,7 +86,7 @@ export class Boards extends Context.Service<
       const changes = SqlSchema.findAll({
         Request: Schema.String,
         Result: ChangeRow,
-        execute: (sessionId) => sql`SELECT c.revision_id AS id, c.card_ids_json, r.author_json,
+        execute: (sessionId) => sql`SELECT c.revision_id AS id, c.goal_task_ids_json, r.author_json,
           r.created_at FROM workflow_board_changes c
           JOIN workflow_state_revisions r ON r.id = c.revision_id
           WHERE c.session_id = ${sessionId} AND c.revision_id >= coalesce(
@@ -106,7 +106,9 @@ export class Boards extends Context.Service<
       const pending = SqlSchema.findAll({
         Request: Schema.String,
         Result: ChangeRequestRow,
-        execute: (sessionId) => sql`SELECT id, card_id, plan_version, change_json, status, reason,
+        execute: (
+          sessionId,
+        ) => sql`SELECT id, goal_task_id, plan_version, change_json, status, reason,
           created_at FROM board_change_requests
           WHERE session_id = ${sessionId} AND status = 'pending' ORDER BY id`,
       });
@@ -146,16 +148,16 @@ export class Boards extends Context.Service<
                             status: plan.status,
                             summary: plan.summary,
                           },
-                          counts: countedBy(plan.cards),
+                          counts: countedBy(plan.goalTasks),
                           boardRunning: row.board_running === 1,
                           updatedAt: row.updated_at,
                           rank: row.rank,
                           awaitingApproval:
                             row.board_running === 1
-                              ? plan.cards.flatMap((card) =>
-                                  card.approval === undefined
+                              ? plan.goalTasks.flatMap((goalTask) =>
+                                  goalTask.approval === undefined
                                     ? []
-                                    : [{ cardId: card.id, title: card.title }],
+                                    : [{ goalTaskId: goalTask.id, title: goalTask.title }],
                                 )
                               : [],
                         },
@@ -183,15 +185,17 @@ export class Boards extends Context.Service<
               at: revision.created_at,
               author: revision.author_json,
               detail: Option.getOrNull(HashMap.get(detailOf, revision.id)) ?? "",
-              cardIds: revision.card_ids_json,
+              goalTaskIds: revision.goal_task_ids_json,
             }));
-            // Oldest first, so each card keeps its newest change.
+            // Oldest first, so each Goal task keeps its newest change.
             const lastChange = HashMap.fromIterable(
-              Iterable.flatMap(changed.toReversed(), ({ author_json, created_at, card_ids_json }) =>
-                Iterable.map(card_ids_json, (id): [string, BoardCard["lastChange"]] => [
-                  id,
-                  { author: author_json, at: created_at },
-                ]),
+              Iterable.flatMap(
+                changed.toReversed(),
+                ({ author_json, created_at, goal_task_ids_json }) =>
+                  Iterable.map(goal_task_ids_json, (id): [string, BoardGoalTask["lastChange"]] => [
+                    id,
+                    { author: author_json, at: created_at },
+                  ]),
               ),
             );
             const view: BoardView = {
@@ -199,9 +203,9 @@ export class Boards extends Context.Service<
                 plan === null
                   ? null
                   : { version: plan.version, status: plan.status, summary: plan.summary },
-              cards: (plan?.cards ?? []).map((card) => ({
-                card,
-                lastChange: Option.getOrNull(HashMap.get(lastChange, card.id)),
+              goalTasks: (plan?.goalTasks ?? []).map((goalTask) => ({
+                goalTask,
+                lastChange: Option.getOrNull(HashMap.get(lastChange, goalTask.id)),
               })),
               expectedResults: yield* Option.match(row, {
                 onNone: () => Effect.succeed([]),
@@ -213,7 +217,7 @@ export class Boards extends Context.Service<
                     (latest) =>
                       expectedResultStandings({
                         expectedResults: goal_json?.expectedResults ?? [],
-                        cards: plan?.cards ?? [],
+                        goalTasks: plan?.goalTasks ?? [],
                         latest,
                       }).map(({ expectedResultId, expectedResultText, status }) => ({
                         id: expectedResultId,
@@ -225,7 +229,7 @@ export class Boards extends Context.Service<
               history,
               pendingChanges: (yield* pending(sessionId)).map((request) => ({
                 id: request.id,
-                cardId: request.card_id,
+                goalTaskId: request.goal_task_id,
                 planVersion: request.plan_version,
                 change: request.change_json,
                 status: request.status,

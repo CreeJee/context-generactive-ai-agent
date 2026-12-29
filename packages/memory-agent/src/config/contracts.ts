@@ -21,12 +21,12 @@ export const ContextEngineId = Schema.Literals(["summary", "memory"]);
 export type ContextEngineId = typeof ContextEngineId.Type;
 export const defaultContextEngine: ContextEngineId = "summary";
 
-/** The most cards the user may let run at once. */
-export const cardConcurrencyLimit = 32;
+/** The most Goal tasks the user may let run at once. */
+export const goalTaskConcurrencyLimit = 32;
 
-/** Cards run at once across every Goal. Machines differ, so the user picks it. */
-export const CardConcurrency = Schema.Int.check(
-  Schema.isBetween({ minimum: 1, maximum: cardConcurrencyLimit }),
+/** Goal tasks run at once across every Goal. Machines differ, so the user picks it. */
+export const GoalTaskConcurrency = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: goalTaskConcurrencyLimit }),
 );
 
 /**

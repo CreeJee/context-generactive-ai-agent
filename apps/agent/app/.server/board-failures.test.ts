@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { CardWorktreeFailed, BoardActionRefused } from "memory-agent";
+import { GoalTaskWorktreeFailed, BoardActionRefused } from "memory-agent";
 import { boardRefusal } from "./board-failures";
 
 describe("boardRefusal", () => {
@@ -8,9 +8,11 @@ describe("boardRefusal", () => {
     Effect.gen(function* () {
       expect(
         yield* Effect.flip(
-          boardRefusal.BoardActionRefused(BoardActionRefused.make({ reason: "card_not_blocked" })),
+          boardRefusal.BoardActionRefused(
+            BoardActionRefused.make({ reason: "goal_task_not_blocked" }),
+          ),
         ),
-      ).toEqual({ error: "card_not_blocked" });
+      ).toEqual({ error: "goal_task_not_blocked" });
     }),
   );
 
@@ -18,10 +20,10 @@ describe("boardRefusal", () => {
     Effect.gen(function* () {
       expect(
         yield* Effect.flip(
-          boardRefusal.CardWorktreeFailed(
-            CardWorktreeFailed.make({
+          boardRefusal.GoalTaskWorktreeFailed(
+            GoalTaskWorktreeFailed.make({
               operation: "cleanup",
-              reason: CardWorktreeFailed.fields.reason.cases.GitFailed.make({ exitCode: 128 }),
+              reason: GoalTaskWorktreeFailed.fields.reason.cases.GitFailed.make({ exitCode: 128 }),
               cause: "fatal: /Users/someone/project is not clean",
             }),
           ),

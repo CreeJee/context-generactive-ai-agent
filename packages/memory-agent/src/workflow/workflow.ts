@@ -29,29 +29,29 @@ import {
   reconciledPhase,
   type Standing,
   standingOf,
-  progressOfCards,
+  progressOfGoalTasks,
 } from "./goal-transitions.ts";
 import { sessionProjectFinder } from "../sessions/session-project.ts";
 import { currentStatesSql, revisionStateSql } from "./state-rows.ts";
 import {
   BoardAuthor,
-  CardStatus,
-  cardContract,
-  CardProgressStatus,
-  type CardApproval,
-} from "./card.ts";
+  GoalTaskStatus,
+  goalTaskContract,
+  GoalTaskProgressStatus,
+  type GoalTaskApproval,
+} from "./goal-task.ts";
 import {
   type EditPlan,
   GoalArtifact,
   ExpectedResults,
   OpenQuestion,
-  keptCardFields,
+  keptGoalTaskFields,
   LedgerEvent,
   PlanArtifact,
   type PlanEdit,
-  Card,
-  cardFields,
-  CardWork,
+  GoalTask,
+  goalTaskFields,
+  GoalTaskWork,
   verificationDefault,
   WorkflowAction,
   type WorkflowDisplay,
@@ -62,24 +62,24 @@ import {
   StoredWorkflowPhase,
 } from "./contracts.ts";
 import type { TaskStatus } from "../work-trace/contracts.ts";
-import { notStartedStatus, validatePlanDependencies } from "./plan-schedule.ts";
-import { validateCardExpectedResults } from "./card-expected-results.ts";
+import { notStartedStatus, validatePlanDependencies } from "./goal-task-dependencies.ts";
+import { validateGoalTaskExpectedResults } from "./goal-task-expected-results.ts";
 import { applyGoalEdits, type EditGoal } from "./goal-edit.ts";
 import {
   BoardEditPlan,
   BoardEditRefused,
   BoardEditResult,
   closedPlan,
-  patchCardList,
+  patchGoalTaskList,
   planBoardEdit,
-  planCardApproval,
-  planCardHold,
-  planCardTransition,
+  planGoalTaskApproval,
+  planGoalTaskSuspension,
+  planGoalTaskTransition,
   planEnded,
   UserChange,
   type BoardEdit,
-  type CardApprovalChange,
-  type CardTransition,
+  type GoalTaskApprovalChange,
+  type GoalTaskTransition,
   type UserChangeRequest,
 } from "./board-edit.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
@@ -89,7 +89,7 @@ export {
   GoalArtifact,
   ExpectedResult,
   PlanArtifact,
-  Card,
+  GoalTask,
   VerificationStatus,
   WorkflowAction,
   WorkflowMove,
@@ -98,25 +98,30 @@ export {
 } from "./contracts.ts";
 
 // Plans saved before Goal boards hold pending/completed.
-const PersistedCard = Schema.Struct({
-  ...keptCardFields,
-  status: Schema.Union([CardStatus, CardProgressStatus]),
+const PersistedGoalTask = Schema.Struct({
+  ...keptGoalTaskFields,
+  status: Schema.Union([GoalTaskStatus, GoalTaskProgressStatus]),
 });
 
-/** The saved cards, each with its column on the board. */
-const cardStatuses = (cards: ReadonlyArray<typeof PersistedCard.Type>): Array<Card> => {
+/** The saved Goal tasks, each with its column on the board. */
+const goalTaskStatuses = (
+  goalTasks: ReadonlyArray<typeof PersistedGoalTask.Type>,
+): Array<GoalTask> => {
   const done = HashSet.fromIterable(
     Iterable.map(
-      Iterable.filter(cards, (card) => card.status === "done" || card.status === "completed"),
-      (card) => card.id,
+      Iterable.filter(
+        goalTasks,
+        (goalTask) => goalTask.status === "done" || goalTask.status === "completed",
+      ),
+      (goalTask) => goalTask.id,
     ),
   );
-  const notStarted = notStartedStatus(cards, (id) => HashSet.has(done, id));
-  return cards.map((card): Card => ({
-    ...card,
-    status: Match.value(card.status).pipe(
-      Match.withReturnType<CardStatus>(),
-      Match.when("pending", () => notStarted(card)),
+  const notStarted = notStartedStatus(goalTasks, (id) => HashSet.has(done, id));
+  return goalTasks.map((goalTask): GoalTask => ({
+    ...goalTask,
+    status: Match.value(goalTask.status).pipe(
+      Match.withReturnType<GoalTaskStatus>(),
+      Match.when("pending", () => notStarted(goalTask)),
       Match.when("completed", () => "done"),
       Match.orElse((status) => status),
     ),
@@ -124,18 +129,18 @@ const cardStatuses = (cards: ReadonlyArray<typeof PersistedCard.Type>): Array<Ca
 };
 
 /**
- * Whether a replan left a card's work the same; which expected results it serves is not its work.
+ * Whether a replan left a Goal task's work the same; which expected results it serves is not its work.
  */
-const sameCardWork = Schema.toEquivalence(CardWork);
+const sameGoalTaskWork = Schema.toEquivalence(GoalTaskWork);
 /**
- * A card's progress through a replan. A started card whose work the replan leaves unchanged keeps
- * it; any other card starts over, and a card not started is placed again by its dependencies.
+ * A Goal task's progress through a replan. A started Goal task whose work the replan leaves unchanged keeps
+ * it; any other Goal task starts over, and a Goal task not started is placed again by its dependencies.
  */
 const replannedProgress = (
-  prior: Card,
-  card: WritePlan["cards"][number],
-): Pick<typeof PersistedCard.Type, "status" | "evidence"> =>
-  sameCardWork(prior, card) && prior.status !== "backlog" && prior.status !== "ready"
+  prior: GoalTask,
+  goalTask: WritePlan["goalTasks"][number],
+): Pick<typeof PersistedGoalTask.Type, "status" | "evidence"> =>
+  sameGoalTaskWork(prior, goalTask) && prior.status !== "backlog" && prior.status !== "ready"
     ? { status: prior.status, evidence: prior.evidence }
     : { status: "pending", evidence: [] };
 
@@ -144,38 +149,43 @@ const boardEditOf = (
   edit: PlanEdit,
   planVersion: number,
   plan: PlanArtifact | null,
-): { readonly edit: BoardEdit; readonly newCardId: string } =>
+): { readonly edit: BoardEdit; readonly newGoalTaskId: string } =>
   Match.value(edit).pipe(
     Match.discriminatorsExhaustive("action")({
-      add: ({ card: { id, ...card }, index }) => ({
-        edit: { _tag: "AddCard" as const, planVersion, card, ...optionalProperty("index", index) },
-        newCardId: id,
+      add: ({ goalTask: { id, ...goalTask }, index }) => ({
+        edit: {
+          _tag: "AddGoalTask" as const,
+          planVersion,
+          goalTask,
+          ...optionalProperty("index", index),
+        },
+        newGoalTaskId: id,
       }),
-      edit: ({ cardId, patch }) => ({
-        edit: { _tag: "EditCard" as const, planVersion, cardId: cardId, patch },
-        newCardId: "",
+      edit: ({ goalTaskId, patch }) => ({
+        edit: { _tag: "EditGoalTask" as const, planVersion, goalTaskId, patch },
+        newGoalTaskId: "",
       }),
-      patch_items: ({ cardId, list, add, remove }) => {
-        const card = plan?.cards.find((card) => card.id === cardId);
+      patch_items: ({ goalTaskId, list, add, remove }) => {
+        const goalTask = plan?.goalTasks.find((goalTask) => goalTask.id === goalTaskId);
         const patch =
-          card === undefined
+          goalTask === undefined
             ? {}
-            : patchCardList(card, list, {
+            : patchGoalTaskList(goalTask, list, {
                 ...optionalProperty("add", add),
                 ...optionalProperty("remove", remove),
               });
         return {
-          edit: { _tag: "EditCard" as const, planVersion, cardId: cardId, patch },
-          newCardId: "",
+          edit: { _tag: "EditGoalTask" as const, planVersion, goalTaskId, patch },
+          newGoalTaskId: "",
         };
       },
-      move: ({ cardId, index }) => ({
-        edit: { _tag: "MoveCard" as const, planVersion, cardId: cardId, index },
-        newCardId: "",
+      move: ({ goalTaskId, index }) => ({
+        edit: { _tag: "MoveGoalTask" as const, planVersion, goalTaskId, index },
+        newGoalTaskId: "",
       }),
-      remove: ({ cardId }) => ({
-        edit: { _tag: "CancelCard" as const, planVersion, cardId: cardId },
-        newCardId: "",
+      remove: ({ goalTaskId }) => ({
+        edit: { _tag: "CancelGoalTask" as const, planVersion, goalTaskId },
+        newGoalTaskId: "",
       }),
     }),
   );
@@ -254,7 +264,7 @@ export const NewGoalResolution = Data.taggedEnum<NewGoalResolution>();
 
 export const WritePlan = Schema.Struct({
   summary: Schema.String,
-  cards: Schema.Array(Schema.Struct(cardFields)),
+  goalTasks: Schema.Array(Schema.Struct(goalTaskFields)),
   risks: Schema.Array(Schema.String),
   openQuestions: Schema.Array(Schema.String),
   status: Schema.Literals(["draft", "ready"]),
@@ -269,10 +279,10 @@ const emptyState = (): WorkflowState => ({
   stageOnly: false,
 });
 
-// A saved Plan's cards may still hold the statuses written before Goal boards.
+// A saved Plan's Goal tasks may still hold the statuses written before Goal boards.
 const PersistedPlanArtifact = Schema.Struct({
   ...PlanArtifact.fields,
-  cards: Schema.Array(PersistedCard),
+  goalTasks: Schema.Array(PersistedGoalTask),
 });
 const PersistedWorkflowState = Schema.Struct({
   phase: StoredWorkflowPhase,
@@ -282,7 +292,7 @@ const PersistedWorkflowState = Schema.Struct({
   stageOnly: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
 });
 const persistedPlan = (plan: typeof PersistedPlanArtifact.Type | null): WorkflowState["plan"] =>
-  plan === null ? null : { ...plan, cards: cardStatuses(plan.cards) };
+  plan === null ? null : { ...plan, goalTasks: goalTaskStatuses(plan.goalTasks) };
 const decodeWorkflowState = (json: string) =>
   Schema.decodeEffect(Schema.fromJsonString(PersistedWorkflowState))(json).pipe(
     Effect.map((stored): WorkflowState => ({
@@ -297,28 +307,29 @@ const decodePersistedPlan = Schema.decodeEffect(Schema.fromJsonString(PersistedP
 /** The Plan a revision keeps in `plan_json`; NULL when the revision has none. */
 export const decodeRevisionPlan = (json: string | null) =>
   json === null ? Effect.succeed(null) : Effect.map(decodePersistedPlan(json), persistedPlan);
-const encodeCard = Schema.encodeEffect(Schema.fromJsonString(Card));
-/** Each card of a revision's stored Plan in its encoded form, by id, in Plan order. */
-export const revisionCards = (json: string | null) =>
+const encodeGoalTask = Schema.encodeEffect(Schema.fromJsonString(GoalTask));
+/** Each Goal task of a revision's stored Plan in its encoded form, by id, in Plan order. */
+export const revisionGoalTasks = (json: string | null) =>
   Effect.flatMap(decodeRevisionPlan(json), (plan) =>
     Effect.map(
       Effect.forEach(
-        plan?.cards ?? [],
-        (card) => Effect.map(encodeCard(card), (encoded) => [card.id, encoded] as const),
+        plan?.goalTasks ?? [],
+        (goalTask) =>
+          Effect.map(encodeGoalTask(goalTask), (encoded) => [goalTask.id, encoded] as const),
         { concurrency: 1 },
       ),
-      // The mutable map keeps Plan order, which `boardChange` reports the cards in.
+      // The mutable map keeps Plan order, which `boardChange` reports the Goal tasks in.
       (entries): MutableHashMap.MutableHashMap<string, string> =>
         MutableHashMap.fromIterable(entries),
     ),
   );
-const encodeCardIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
-/** A card's notes for its next agent run, as `board_cards.notes_json` stores them. */
-const encodeNotes = encodeCardIds;
+const encodeGoalTaskIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
+/** A Goal task's notes for its next agent run, as `goal_tasks.notes_json` stores them. */
+const encodeNotes = encodeGoalTaskIds;
 /**
- * The cards a revision changed from the revision before it in its session, encoded for
+ * The Goal tasks a revision changed from the revision before it in its session, encoded for
  * `workflow_board_changes`: the added and changed ones in Plan order, then the removed ones. None
- * when it changed no card.
+ * when it changed no Goal task.
  */
 export const boardChange = ({
   before,
@@ -331,7 +342,10 @@ export const boardChange = ({
     Arr.filterMap(after, ([id, json]) =>
       Option.contains(MutableHashMap.get(before, id), json) ? Result.failVoid : Result.succeed(id),
     ).concat(Arr.filter(MutableHashMap.keys(before), (id) => !MutableHashMap.has(after, id))),
-    { onEmpty: () => Effect.succeedNone, onNonEmpty: (ids) => Effect.asSome(encodeCardIds(ids)) },
+    {
+      onEmpty: () => Effect.succeedNone,
+      onNonEmpty: (ids) => Effect.asSome(encodeGoalTaskIds(ids)),
+    },
   );
 const encodeGoal = Schema.encodeEffect(Schema.fromJsonString(GoalArtifact));
 const encodePlan = Schema.encodeEffect(Schema.fromJsonString(PlanArtifact));
@@ -525,15 +539,15 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       const goalJson = state.goal === null ? null : yield* encodeGoal(state.goal);
       const planJson = state.plan === null ? null : yield* encodePlan(state.plan);
       const authorJson = author === undefined ? null : yield* encodeAuthor(author);
-      // The board's history: the cards this revision changes from the session's latest one.
+      // The board's history: the Goal tasks this revision changes from the session's latest one.
       const change = yield* boardChange({
-        before: yield* revisionCards(
+        before: yield* revisionGoalTasks(
           Option.match(yield* latestPlan(sessionId), {
             onNone: () => null,
             onSome: (row) => row.plan_json,
           }),
         ),
-        after: yield* revisionCards(planJson),
+        after: yield* revisionGoalTasks(planJson),
       });
       // The ledger only grows: the events past the stored ones are this change's.
       const stored = Option.match(yield* lastLedgerEvent(sessionId), {
@@ -574,7 +588,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       yield* Option.match(change, {
         onNone: () => Effect.void,
         onSome: (json) => sql`INSERT INTO workflow_board_changes
-          (revision_id, session_id, card_ids_json)
+          (revision_id, session_id, goal_task_ids_json)
           SELECT revision_id, session_id, ${json} FROM session_workflows
           WHERE session_id = ${sessionId}`,
       });
@@ -598,44 +612,48 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         ON g.goal_instance_id = k.goal_instance_id
         WHERE g.session_id = ${sessionId} AND k.status = 'active'`);
     /**
-     * A card id a Plan brings back, or whose work it replaces, names a new card: the earlier
-     * card's failure streak, replans, hold reason and notes stay behind. Its agent starts a new
-     * conversation on the earlier card's branch, as a card reassigned after a change does, and is
-     * told the work there was done for the earlier card.
+     * A Goal task id a Plan brings back, or whose work it replaces, names a new Goal task: the earlier
+     * Goal task's failure streak, replans, pending reason and notes stay behind. Its agent starts a new
+     * conversation on the earlier Goal task's branch, as a Goal task reassigned after a change does, and is
+     * told the work there was done for the earlier Goal task.
      */
-    const renewReplacedCards = (
+    const renewReplacedGoalTasks = (
       sessionId: string,
-      before: readonly Card[],
-      after: WritePlan["cards"],
+      before: readonly GoalTask[],
+      after: WritePlan["goalTasks"],
     ) => {
-      const previous = HashMap.fromIterable(Iterable.map(before, (card) => [card.id, card]));
-      const replaced = after.flatMap((card) =>
-        Option.exists(HashMap.get(previous, card.id), (prior) => sameCardWork(prior, card))
+      const previous = HashMap.fromIterable(
+        Iterable.map(before, (goalTask) => [goalTask.id, goalTask]),
+      );
+      const replaced = after.flatMap((goalTask) =>
+        Option.exists(HashMap.get(previous, goalTask.id), (prior) =>
+          sameGoalTaskWork(prior, goalTask),
+        )
           ? []
-          : [card.id],
+          : [goalTask.id],
       );
       return Arr.match(replaced, {
         onEmpty: () => Effect.void,
         onNonEmpty: (ids) =>
           Effect.flatMap(
             encodeNotes([
-              "The planner rewrote this card. Changes already in your folder were made for its earlier version: keep only what this version needs.",
+              "The planner rewrote this Goal task. Changes already in your folder were made for its earlier version: keep only what this version needs.",
             ]),
-            (notes) => sql`UPDATE board_cards SET failure_streak = 0, replans = 0,
+            (notes) => sql`UPDATE goal_tasks SET failure_streak = 0, replans = 0,
                 not_before = NULL, reason = NULL, notes_json = ${notes},
                 generation = generation + 1
               WHERE goal_instance_id =
                   (SELECT goal_instance_id FROM workflow_goal_identities
                    WHERE session_id = ${sessionId})
-                AND card_id IN ${sql.in(ids)}`,
+                AND goal_task_id IN ${sql.in(ids)}`,
           ),
       });
     };
     /**
-     * The approval a card the planner adds now waits for: on a board running an approved Plan,
-     * every new card it adds waits until the board's approval policy approves it. A card written
+     * The approval a Goal task the planner adds now waits for: on a board running an approved Plan,
+     * every new Goal task it adds waits until the board's approval policy approves it. A Goal task written
      * while planning is approved with the Plan, even when an earlier approval left its board
-     * active. A user's own cards never wait.
+     * active. A user's own Goal tasks never wait.
      */
     const approvalFor = (
       sessionId: string,
@@ -646,7 +664,9 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       author === undefined || BoardAuthor.guards.User(author) || current.phase !== "running"
         ? Effect.succeedNone
         : Effect.map(isBoardRunning(sessionId), (boardRunning) =>
-            boardRunning ? Option.some<CardApproval>({ requestedBy: author, at }) : Option.none(),
+            boardRunning
+              ? Option.some<GoalTaskApproval>({ requestedBy: author, at })
+              : Option.none(),
           );
     const event = (
       state: WorkflowState,
@@ -874,13 +894,13 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
     const boardEdited = (current: WorkflowState, plan: PlanArtifact, closes: boolean) => {
       const transition = goalTransitions.BoardEdited(
         goalState(current),
-        GoalEvent.BoardEdited({ closes, ...progressOfCards(plan.cards) }),
+        GoalEvent.BoardEdited({ closes, ...progressOfGoalTasks(plan.goalTasks) }),
       );
       return transition._tag === "Refused"
         ? Effect.fail(BoardEditRefused.make({ reason: transition.reason }))
         : Effect.succeed(transition.standing);
     };
-    /** `current` with a board change to its cards, recorded in the ledger. */
+    /** `current` with a board change to its Goal tasks, recorded in the ledger. */
     const boardChanged = (
       current: WorkflowState,
       planned: { readonly plan: PlanArtifact; readonly detail: string },
@@ -927,7 +947,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           version: (current.goal?.version ?? 0) + 1,
           updatedAt: now,
         };
-        // A Goal board keeps executing: its planner classifies each card against the new
+        // A Goal board keeps executing: its planner classifies each Goal task against the new
         // Goal instead.
         const { standing } = goalTransitions.GoalEdited(
           goalState(current),
@@ -1004,7 +1024,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
 
       /**
        * What the page says beside `state` that the state alone does not show: a Goal edit
-       * keeps the phase while the planner sorts the cards again for the new Goal version.
+       * keeps the phase while the planner sorts the Goal tasks again for the new Goal version.
        */
       display: (
         sessionId: string,
@@ -1012,7 +1032,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       ): Effect.Effect<WorkflowDisplay | null, WorkflowStorageError> =>
         goalStateOf(standingOf(state))._tag === "GoalChanged"
           ? Effect.map(mapStoreFailure(isBoardRunning(sessionId)), (boardRunning) =>
-              boardRunning ? "card_reclassifying" : null,
+              boardRunning ? "goal_task_reclassifying" : null,
             )
           : Effect.succeed(null),
 
@@ -1206,12 +1226,15 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         ),
 
       writePlan: (sessionId: string, input: WritePlan, author?: BoardAuthor) =>
-        validatePlanDependencies(input.cards).pipe(
+        validatePlanDependencies(input.goalTasks).pipe(
           Effect.andThen(() =>
             change(
               sessionId,
               (current) =>
-                validateCardExpectedResults(current.goal?.expectedResults ?? [], input.cards).pipe(
+                validateGoalTaskExpectedResults(
+                  current.goal?.expectedResults ?? [],
+                  input.goalTasks,
+                ).pipe(
                   Effect.andThen(nowIso),
                   Effect.bindTo("now"),
                   Effect.bind("approval", ({ now }) =>
@@ -1219,25 +1242,32 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                   ),
                   Effect.map(({ now, approval }) => {
                     const previous = HashMap.fromIterable(
-                      Iterable.map(current.plan?.cards ?? [], (card) => [card.id, card]),
+                      Iterable.map(current.plan?.goalTasks ?? [], (goalTask) => [
+                        goalTask.id,
+                        goalTask,
+                      ]),
                     );
                     const plan: PlanArtifact = {
                       ...input,
-                      cards: cardStatuses(
-                        input.cards.map((card) => {
-                          const replanned = { ...card, status: "pending" as const, evidence: [] };
-                          const prior = Option.getOrUndefined(HashMap.get(previous, card.id));
+                      goalTasks: goalTaskStatuses(
+                        input.goalTasks.map((goalTask) => {
+                          const replanned = {
+                            ...goalTask,
+                            status: "pending" as const,
+                            evidence: [],
+                          };
+                          const prior = Option.getOrUndefined(HashMap.get(previous, goalTask.id));
                           return prior === undefined
                             ? {
                                 ...replanned,
                                 ...optionalProperty("approval", Option.getOrUndefined(approval)),
                               }
                             : {
-                                ...cardContract(prior),
-                                ...optionalProperty("hold", prior.hold),
+                                ...goalTaskContract(prior),
+                                ...optionalProperty("suspended", prior.suspended),
                                 ...optionalProperty("approval", prior.approval),
-                                ...card,
-                                ...replannedProgress(prior, card),
+                                ...goalTask,
+                                ...replannedProgress(prior, goalTask),
                               };
                         }),
                       ),
@@ -1251,7 +1281,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                       goalState(current),
                       GoalEvent.PlanEdited({
                         status: input.status,
-                        ...progressOfCards(plan.cards),
+                        ...progressOfGoalTasks(plan.goalTasks),
                       }),
                     );
                     const kind = current.plan === null ? "plan_updated" : "plan_replanned";
@@ -1283,7 +1313,11 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                         };
                   }),
                   Effect.tap(() =>
-                    renewReplacedCards(sessionId, current.plan?.cards ?? [], input.cards),
+                    renewReplacedGoalTasks(
+                      sessionId,
+                      current.plan?.goalTasks ?? [],
+                      input.goalTasks,
+                    ),
                   ),
                 ),
               author,
@@ -1292,17 +1326,17 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         ),
 
       /**
-       * Records that the board sorted its cards for Goal `goalVersion`: the Plan made for an
+       * Records that the board sorted its Goal tasks for Goal `goalVersion`: the Plan made for an
        * earlier version now follows it. Unchanged when the Goal moved on or the Plan already
        * follows it.
        */
-      cardsReclassified: (sessionId: string, goalVersion: number, author: BoardAuthor) =>
+      goalTasksReclassified: (sessionId: string, goalVersion: number, author: BoardAuthor) =>
         change(
           sessionId,
           Effect.fnUntraced(function* (current) {
-            const transition = goalTransitions.CardsReclassified(
+            const transition = goalTransitions.GoalTasksReclassified(
               goalState(current),
-              GoalEvent.CardsReclassified(),
+              GoalEvent.GoalTasksReclassified(),
             );
             if (
               transition._tag === "Refused" ||
@@ -1319,7 +1353,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 event(
                   current,
                   "board_updated",
-                  `plan v${current.plan.version} follows goal v${goalVersion}: cards reclassified`,
+                  `plan v${current.plan.version} follows goal v${goalVersion}: Goal tasks reclassified`,
                   now,
                 ),
               ],
@@ -1441,20 +1475,20 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         ),
 
       /**
-       * Saves a board change with its author. A user's change to an executing card is stored as a
-       * pending request for the planner and leaves the card as it is.
+       * Saves a board change with its author. A user's change to an executing Goal task is stored as a
+       * pending request for the planner and leaves the Goal task as it is.
        */
       editBoard: (sessionId: string, edit: BoardEdit, author: BoardAuthor) =>
         transacted(
           Effect.gen(function* () {
             const current = yield* get(sessionId);
-            const cardId = `card-${(yield* crypto.uuidV4()).slice(0, 8)}`;
+            const goalTaskId = `goal-task-${(yield* crypto.uuidV4()).slice(0, 8)}`;
             const planned = yield* planBoardEdit(
               current.plan,
               current.goal?.expectedResults ?? [],
               edit,
               author,
-              cardId,
+              goalTaskId,
             );
             const now = yield* nowIso;
             return yield* Match.valueTags(planned, {
@@ -1462,19 +1496,19 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 const next = yield* boardChanged(current, change, now);
                 return BoardEditResult.Applied({ state: yield* save(sessionId, next, author) });
               }),
-              Request: Effect.fnUntraced(function* ({ cardId, change }) {
+              Request: Effect.fnUntraced(function* ({ goalTaskId, change }) {
                 const changeJson = yield* encodeChange(change);
                 const inserted = yield* sql<{
                   readonly id: number;
                 }>`INSERT INTO board_change_requests
-                (session_id, goal_instance_id, card_id, plan_version, change_json, status, created_at)
+                (session_id, goal_instance_id, goal_task_id, plan_version, change_json, status, created_at)
                 VALUES (${sessionId},
                   (SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ${sessionId}),
-                  ${cardId}, ${edit.planVersion}, ${changeJson}, 'pending', ${now})
+                  ${goalTaskId}, ${edit.planVersion}, ${changeJson}, 'pending', ${now})
                 RETURNING id`;
                 const request: UserChangeRequest = {
                   id: inserted[0]?.id,
-                  cardId,
+                  goalTaskId,
                   planVersion: edit.planVersion,
                   change,
                   status: "pending",
@@ -1494,7 +1528,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         ),
 
       /**
-       * Applies a run's header and card edits in order to the Plan version it read and saves the
+       * Applies a run's header and Goal task edits in order to the Plan version it read and saves the
        * result as one next version. A refused edit saves none of them.
        */
       editPlan: (sessionId: string, input: EditPlan, author: BoardAuthor) =>
@@ -1517,14 +1551,14 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 details: Chunk.empty<string>(),
               }),
               (done, planEdit) => {
-                const { edit, newCardId } = boardEditOf(planEdit, done.version, done.plan);
+                const { edit, newGoalTaskId } = boardEditOf(planEdit, done.version, done.plan);
                 return Effect.flatMap(
                   planBoardEdit(
                     done.plan,
                     current.goal?.expectedResults ?? [],
                     edit,
                     author,
-                    newCardId,
+                    newGoalTaskId,
                     Option.getOrUndefined(approval),
                   ),
                   (planned) =>
@@ -1575,7 +1609,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                       goalState(current),
                       GoalEvent.PlanEdited({
                         status: input.status,
-                        ...progressOfCards(updatedPlan.cards),
+                        ...progressOfGoalTasks(updatedPlan.goalTasks),
                       }),
                     );
                     return withStanding(
@@ -1593,49 +1627,53 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           }),
         ),
 
-      /** Puts a card not started yet on hold, or releases it; recorded with its author. */
-      holdCard: (
+      /** Suspends a Goal task not started yet, or resumes it; recorded with its author. */
+      setGoalTaskSuspended: (
         sessionId: string,
-        change: { readonly cardId: string; readonly hold: boolean },
+        change: { readonly goalTaskId: string; readonly suspended: boolean },
         author: BoardAuthor,
       ) =>
         transacted(
           Effect.gen(function* () {
             const current = yield* get(sessionId);
             const now = yield* nowIso;
-            const planned = yield* planCardHold(current.plan, change, author, now);
+            const planned = yield* planGoalTaskSuspension(current.plan, change, author, now);
             return yield* save(sessionId, yield* boardChanged(current, planned, now), author);
           }),
         ),
 
       /**
-       * Approves cards the planner added, or records why the auto mode's reviewer left them to the
+       * Approves Goal tasks the planner added, or records why the auto mode's reviewer left them to the
        * user. Recorded with its author.
        */
-      resolveCardApproval: (
+      resolveGoalTaskApproval: (
         sessionId: string,
-        cardIds: readonly string[],
-        change: CardApprovalChange,
+        goalTaskIds: readonly string[],
+        change: GoalTaskApprovalChange,
         author: BoardAuthor,
       ) =>
         transacted(
           Effect.gen(function* () {
             const current = yield* get(sessionId);
             const now = yield* nowIso;
-            const planned = yield* planCardApproval(current.plan, cardIds, change);
+            const planned = yield* planGoalTaskApproval(current.plan, goalTaskIds, change);
             return yield* save(sessionId, yield* boardChanged(current, planned, now), author);
           }),
         ),
 
       /**
-       * Moves a card's status with its author. Refused when the card is no longer in `from`, so
-       * two authors racing for the same card cannot both win.
+       * Moves a Goal task's status with its author. Refused when the Goal task is no longer in `from`, so
+       * two authors racing for the same Goal task cannot both win.
        */
-      transitionCard: (sessionId: string, transition: CardTransition, author: BoardAuthor) =>
+      transitionGoalTask: (
+        sessionId: string,
+        transition: GoalTaskTransition,
+        author: BoardAuthor,
+      ) =>
         transacted(
           Effect.gen(function* () {
             const current = yield* get(sessionId);
-            const planned = yield* planCardTransition(current.plan, transition);
+            const planned = yield* planGoalTaskTransition(current.plan, transition);
             const now = yield* nowIso;
             return yield* save(sessionId, yield* boardChanged(current, planned, now), author);
           }),

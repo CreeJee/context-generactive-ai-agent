@@ -29,22 +29,22 @@ import { BoardSettings } from "./config/board-settings.ts";
 import {
   persistedQueueCleanupLayer,
   persistedQueueStoreLayer,
-} from "./goal-board/persisted-queue-store.ts";
+} from "./goal-board/goal-task-queue-store.ts";
 import { DeveloperDecisions } from "./goal-board/developer-decision.ts";
-import { gitCardWorktreesLayer, worktreesBesideStorage } from "./goal-board/git-worktrees.ts";
+import { gitGoalTaskWorktreesLayer, worktreesBesideStorage } from "./goal-board/git-worktrees.ts";
 import { BoardActions } from "./goal-board/board-actions.ts";
-import { CardAttempts } from "./goal-board/card-attempts.ts";
+import { GoalTaskAttempts } from "./goal-board/goal-task-attempts.ts";
 import {
-  cardAttemptExecutionLayer,
-  cardQueueFactoryLayer,
-  CardQueueGate,
-  cardQueueWorkerLayer,
-  CardRuns,
-} from "./goal-board/card-queue.ts";
+  goalTaskAttemptExecutionLayer,
+  goalTaskQueueFactoryLayer,
+  GoalTaskQueueGate,
+  goalTaskQueueWorkerLayer,
+  GoalTaskRuns,
+} from "./goal-board/goal-task-queue.ts";
 import { GoalOrchestration } from "./goal-board/goal-orchestration.ts";
-import { CardApprovalReviewer } from "./goal-board/card-approval.ts";
-import { CardWorkspaceJanitor } from "./goal-board/workspace-janitor.ts";
-import { subagentCardAgentsLayer } from "./goal-board/subagent-card-agent.ts";
+import { GoalTaskApprovalReviewer } from "./goal-board/goal-task-approval.ts";
+import { GoalTaskWorkspaceJanitor } from "./goal-board/workspace-janitor.ts";
+import { subagentGoalTaskAgentsLayer } from "./goal-board/goal-task-agent-runner.ts";
 import { GoalOrder } from "./goal-board/goal-order.ts";
 import { GoalSchedules } from "./goal-board/goal-schedules.ts";
 import { BoardHealth } from "./goal-board/board-health.ts";
@@ -188,8 +188,8 @@ export interface MemoryAgentLayerOptions {
    * start. Default true; tests run the sweep themselves.
    */
   readonly sweepSecrets?: boolean;
-  /** Folder holding card worktrees; beside the storage root unless given. */
-  readonly cardWorktreesBase?: string;
+  /** Folder holding Goal task worktrees; beside the storage root unless given. */
+  readonly goalTaskWorktreesBase?: string;
 }
 
 /** Composition root: every memory-agent service backed by one storage directory. */
@@ -260,13 +260,13 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
         };
       }),
     ).pipe(Layer.provide(SubscriptionProviderRegistry), Layer.provide(compatibleSettings));
-  // One store per owner: the cleanup schedule shares it with the card queue.
+  // One store per owner: the cleanup schedule shares it with the Goal task queue.
   const persistedQueueStore = persistedQueueStoreLayer();
   const goalBoard = Layer.mergeAll(
     persistedQueueStore,
     persistedQueueCleanupLayer().pipe(Layer.provide(persistedQueueStore)),
     BoardSettings.layer(),
-    gitCardWorktreesLayer(options.cardWorktreesBase ?? worktreesBesideStorage(storageRoot)),
+    gitGoalTaskWorktreesLayer(options.goalTaskWorktreesBase ?? worktreesBesideStorage(storageRoot)),
     DeveloperDecisions.layer,
   );
   const stores = Layer.mergeAll(
@@ -353,24 +353,24 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     StructuredGeneration.layer,
     ProjectImprovement.layer,
   ).pipe(Layer.provideMerge(providers));
-  // Goal boards run their cards as session subagents, so they sit above the tools.
+  // Goal boards run their Goal tasks as session subagents, so they sit above the tools.
   const boardRuntime = BoardTools.layer.pipe(
     Layer.provideMerge(BoardActions.layer),
     Layer.provideMerge(GoalOrchestration.layer()),
-    Layer.provideMerge(CardApprovalReviewer.layer),
+    Layer.provideMerge(GoalTaskApprovalReviewer.layer),
     Layer.provideMerge(GoalMerges.layer),
     Layer.provideMerge(BoardHealth.layer),
     Layer.provideMerge(ProjectScheduler.layer),
-    Layer.provideMerge(Layer.mergeAll(cardQueueWorkerLayer, cardAttemptExecutionLayer)),
-    Layer.provideMerge(subagentCardAgentsLayer),
-    Layer.provideMerge(cardQueueFactoryLayer),
-    // Below the card queue workers and the boards: its sweep runs before either starts.
-    Layer.provideMerge(CardWorkspaceJanitor.layer),
+    Layer.provideMerge(Layer.mergeAll(goalTaskQueueWorkerLayer, goalTaskAttemptExecutionLayer)),
+    Layer.provideMerge(subagentGoalTaskAgentsLayer),
+    Layer.provideMerge(goalTaskQueueFactoryLayer),
+    // Below the Goal task queue workers and the boards: its sweep runs before either starts.
+    Layer.provideMerge(GoalTaskWorkspaceJanitor.layer),
     Layer.provideMerge(
       Layer.mergeAll(
-        CardQueueGate.layer,
-        CardAttempts.layer,
-        CardRuns.layer,
+        GoalTaskQueueGate.layer,
+        GoalTaskAttempts.layer,
+        GoalTaskRuns.layer,
         GoalOrder.layer,
         GoalSchedules.layer,
         ownerWorkflowEngineLayer,

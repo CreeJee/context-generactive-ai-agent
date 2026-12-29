@@ -1,6 +1,6 @@
 /**
  * The blind interface review of a Goal branch, run in the Goal's `.goal` checkout before the Goal
- * verifier: the reviewer sees only the changed files' declarations, never their code, the card's
+ * verifier: the reviewer sees only the changed files' declarations, never their code, the Goal task's
  * words or anyone's excuses. An added export with a forbidden name rejects with no model call; a wiki with
  * nothing in it or a change with no exports passes with none. Otherwise one tool-less,
  * history-less model call judges the declarations against the vocabulary, the domain rules and the
@@ -16,7 +16,7 @@ import type { ModelSelection } from "../providers/contracts.ts";
 import { extractDeclarations, type FileDeclaration } from "../resolver/declarations.ts";
 import { checkVocabularyExports } from "../resolver/vocabulary-exports.ts";
 import { AdrStatus, type WikiView } from "../wiki/contracts.ts";
-import { VerdictFailure, type SpecVerificationDetail } from "./failures.ts";
+import { VerdictFailure, type SpecVerificationDetail } from "./goal-task-failure-reasons.ts";
 
 /** What the review decided: passed, or the verdict failure that holds the branch. */
 export type InterfaceReview = Data.TaggedEnum<{

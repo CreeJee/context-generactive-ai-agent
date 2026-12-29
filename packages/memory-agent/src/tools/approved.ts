@@ -97,13 +97,13 @@ const make = Effect.gen(function* () {
   /** The approved tools' calls for `project`, each failing with what the model reads. */
   const callsFor = (project: WithToolScope<Project>) => {
     /**
-     * What a script of a run the board started may not do, if this script does it. A card's
+     * What a script of a run the board started may not do, if this script does it. A Goal task's
      * agent, a verifier and a conflict resolver work in their own folder and leave git to the
      * owner, and nothing else holds a script to that, so a script that names a path outside the
      * folder, or runs a git command that is not read-only, is not run. Both checks read only the
      * script's text.
      */
-    const cardRefusal = Effect.fnUntraced(function* (
+    const goalTaskRefusal = Effect.fnUntraced(function* (
       script: string,
       cwd: string,
       readInUserFolder: ReadonlyArray<string>,
@@ -116,7 +116,7 @@ const make = Effect.gen(function* () {
       const realRoot = yield* canonicalPathEffect(project.root).pipe(
         Effect.orElseSucceed(() => project.root),
       );
-      // Paths the script reads in the user's folder, which the card's copy does not have.
+      // Paths the script reads in the user's folder, which the Goal task's copy does not have.
       const checked = readInUserFolder
         .toSorted((left, right) => right.length - left.length)
         .reduce((rest, spelling) => rest.replaceAll(spelling, "."), script);
@@ -130,15 +130,15 @@ const make = Effect.gen(function* () {
       return Option.orElse(
         Option.map(Arr.head(leaving), (outside) =>
           scriptRefused(
-            "outside_card_folder",
-            `This script names a path outside this card's folder (${outside}). A card's commands change only its own folder: use paths inside it.`,
+            "outside_goal_task_folder",
+            `This script names a path outside this Goal task's folder (${outside}). A Goal task's commands change only its own folder: use paths inside it.`,
           ),
         ),
         () =>
           Option.map(gitStateChange(script), (command) =>
             scriptRefused(
               "git_state",
-              `This card's commands may not change git state (commit, branch, reset, checkout, stash, worktree, push, tag, merge, rebase…), and this one may: ${command}. The owner does that after you finish. Leave your changes in the files. To look at another commit, use git show <rev>:<path>, or copy its files out: base=$(mktemp -d) && git archive <rev> | tar -x -C "$base" && echo "$base"`,
+              `This Goal task's commands may not change git state (commit, branch, reset, checkout, stash, worktree, push, tag, merge, rebase…), and this one may: ${command}. The owner does that after you finish. Leave your changes in the files. To look at another commit, use git show <rev>:<path>, or copy its files out: base=$(mktemp -d) && git archive <rev> | tar -x -C "$base" && echo "$base"`,
             ),
           ),
       );
@@ -158,8 +158,8 @@ const make = Effect.gen(function* () {
           storage.path,
           workdir ?? ".",
         ).pipe(Effect.provideContext(platform));
-        // In a card, a script that names the user's project folder runs with that folder written
-        // as the card's own copy, as the file tools read such a path (`path-policy.ts`), except
+        // In a Goal task, a script that names the user's project folder runs with that folder written
+        // as the Goal task's own copy, as the file tools read such a path (`path-policy.ts`), except
         // where it names a file only the user's folder has (`.env`, `node_modules`), which it
         // reads there. Only those paths of the approved text change. When the copy's path cannot
         // take their place in a script, the script would work in the user's folder, so it is
@@ -174,7 +174,7 @@ const make = Effect.gen(function* () {
           ? Effect.fail(
               scriptRefused(
                 "user_folder_path",
-                `This script names the user's project folder by its absolute path (${spellings}). This run works in a card's own copy of the project, whose path cannot replace it in the script, so the script may read the user's folder instead of this copy. Run it again with paths relative to the working directory.`,
+                `This script names the user's project folder by its absolute path (${spellings}). This run works in a Goal task's own copy of the project, whose path cannot replace it in the script, so the script may read the user's folder instead of this copy. Run it again with paths relative to the working directory.`,
               ),
             )
           : Effect.void;
@@ -184,7 +184,7 @@ const make = Effect.gen(function* () {
             )
           : Effect.succeed({ text, mapped: [], readInUserFolder: [] });
         yield* Option.match(
-          yield* cardRefusal(script.text, directory.absolute, script.readInUserFolder).pipe(
+          yield* goalTaskRefusal(script.text, directory.absolute, script.readInUserFolder).pipe(
             Effect.provideContext(platform),
           ),
           { onNone: () => Effect.void, onSome: Effect.fail },
@@ -192,12 +192,12 @@ const make = Effect.gen(function* () {
         const scriptNotes = [
           ...(Arr.isReadonlyArrayNonEmpty(script.mapped)
             ? [
-                `This script names the user's project folder (${spellings}). This run works in a card's own copy of the project, so the script ran with that folder as ${project.root}.`,
+                `This script names the user's project folder (${spellings}). This run works in a Goal task's own copy of the project, so the script ran with that folder as ${project.root}.`,
               ]
             : []),
           ...(Arr.isReadonlyArrayNonEmpty(script.readInUserFolder)
             ? [
-                `This card's copy of the project does not have these paths, because git does not track them (like .env or node_modules), so the script read them in the user's project folder: ${script.readInUserFolder.join(", ")}.`,
+                `This Goal task's copy of the project does not have these paths, because git does not track them (like .env or node_modules), so the script read them in the user's project folder: ${script.readInUserFolder.join(", ")}.`,
               ]
             : []),
         ];

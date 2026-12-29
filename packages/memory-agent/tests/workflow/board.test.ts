@@ -8,8 +8,11 @@ import {
   BoardEditResult,
   UserChange,
 } from "../../src/workflow/board-edit.ts";
-import { BoardAuthor, type CardStatus } from "../../src/workflow/card.ts";
-import { PlanDependenciesRejected, PlanDependencyIssue } from "../../src/workflow/plan-schedule.ts";
+import { BoardAuthor, type GoalTaskStatus } from "../../src/workflow/goal-task.ts";
+import {
+  PlanDependenciesRejected,
+  PlanDependencyIssue,
+} from "../../src/workflow/goal-task-dependencies.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 import { freshSession, testAgent, TestEnv } from "../support/test-env.ts";
@@ -17,7 +20,7 @@ import { storedWorkflowState, storeWorkflowState } from "../support/workflow-sta
 
 const goal = {
   statement: "Run a Goal as a board",
-  expectedResults: [{ id: "O1", text: "Cards can be edited" }],
+  expectedResults: [{ id: "O1", text: "Goal tasks can be edited" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -25,9 +28,9 @@ const goal = {
   status: "active" as const,
 };
 
-const card = (id: string, dependsOn: readonly string[] = []) => ({
+const goalTask = (id: string, dependsOn: readonly string[] = []) => ({
   id,
-  title: `Card ${id}`,
+  title: `Goal task ${id}`,
   description: id,
   dependsOn,
   acceptanceCriteria: [],
@@ -37,7 +40,7 @@ const card = (id: string, dependsOn: readonly string[] = []) => ({
 
 const plan = {
   summary: "Board",
-  cards: [card("a"), card("b", ["a"])],
+  goalTasks: [goalTask("a"), goalTask("b", ["a"])],
   risks: [],
   openQuestions: [],
   status: "ready" as const,
@@ -57,13 +60,13 @@ testAgent()("Goal board", (it) => {
           version: 1,
           goalVersion: 1,
           summary: "Legacy",
-          cards: [
-            { ...card("a"), status: "pending" },
-            { ...card("b", ["a"]), status: "pending" },
-            { ...card("c"), status: "completed", evidence: ["done"] },
-            { ...card("d", ["c"]), status: "pending" },
-            { ...card("e"), status: "in_progress" },
-            { ...card("f"), status: "blocked" },
+          goalTasks: [
+            { ...goalTask("a"), status: "pending" },
+            { ...goalTask("b", ["a"]), status: "pending" },
+            { ...goalTask("c"), status: "completed", evidence: ["done"] },
+            { ...goalTask("d", ["c"]), status: "pending" },
+            { ...goalTask("e"), status: "in_progress" },
+            { ...goalTask("f"), status: "blocked" },
           ],
           risks: [],
           openQuestions: [],
@@ -75,7 +78,7 @@ testAgent()("Goal board", (it) => {
       yield* storeWorkflowState(id, legacy);
 
       const view = yield* (yield* Boards).view(id);
-      expect(view.cards.map(({ card }) => [card.id, card.status])).toEqual([
+      expect(view.goalTasks.map(({ goalTask }) => [goalTask.id, goalTask.status])).toEqual([
         ["a", "ready"],
         ["b", "backlog"],
         ["c", "done"],
@@ -101,9 +104,9 @@ testAgent()("Goal board", (it) => {
       yield* workflows.writePlan(id, plan, plannerRun);
       yield* workflows.editBoard(
         id,
-        BoardEdit.cases.EditCard.make({
+        BoardEdit.cases.EditGoalTask.make({
           planVersion: 1,
-          cardId: "b",
+          goalTaskId: "b",
           patch: { title: "Renamed", risk: "high" },
         }),
         user,
@@ -121,20 +124,22 @@ testAgent()("Goal board", (it) => {
         { tag: "User", run: null },
       ]);
       const view = yield* (yield* Boards).view(id);
-      // Cards name expected results by id; the board carries the Goal's text for them, and where
-      // each stands: no card here serves O1 yet.
+      // Goal tasks name expected results by id; the board carries the Goal's text for them, and where
+      // each stands: no Goal task here serves O1 yet.
       expect(view.expectedResults).toEqual(
         goal.expectedResults.map((expectedResult) => ({
           ...expectedResult,
           status: { _tag: "Unplanned" },
         })),
       );
-      expect(view.history.map((revision) => [revision.author, revision.cardIds])).toEqual([
+      expect(view.history.map((revision) => [revision.author, revision.goalTaskIds])).toEqual([
         [user, ["b"]],
         [plannerRun, ["a", "b"]],
       ]);
-      expect(view.cards.map(({ card, lastChange }) => [card.title, lastChange?.author])).toEqual([
-        ["Card a", plannerRun],
+      expect(
+        view.goalTasks.map(({ goalTask, lastChange }) => [goalTask.title, lastChange?.author]),
+      ).toEqual([
+        ["Goal task a", plannerRun],
         ["Renamed", user],
       ]);
     }),
@@ -148,49 +153,62 @@ testAgent()("Goal board", (it) => {
       yield* workflows.writePlan(id, plan, plannerRun);
       yield* workflows.editBoard(
         id,
-        BoardEdit.cases.EditCard.make({ planVersion: 1, cardId: "a", patch: { title: "First" } }),
+        BoardEdit.cases.EditGoalTask.make({
+          planVersion: 1,
+          goalTaskId: "a",
+          patch: { title: "First" },
+        }),
         user,
       );
-      yield* workflows.writePlan(id, { ...plan, cards: [card("a")] }, plannerRun);
+      yield* workflows.writePlan(id, { ...plan, goalTasks: [goalTask("a")] }, plannerRun);
       const boards = yield* Boards;
       const recorded = yield* boards.view(id);
-      expect(recorded.history.map((revision) => revision.cardIds)).toEqual([
+      expect(recorded.history.map((revision) => revision.goalTaskIds)).toEqual([
         ["a", "b"],
         ["a"],
         ["a", "b"],
       ]);
 
       yield* sqlRun("DELETE FROM workflow_board_changes");
+      // The step runs before the one that gives this column its present name.
+      const renameColumn = (from: string, to: string) =>
+        sqlRun(`ALTER TABLE workflow_board_changes RENAME COLUMN ${from} TO ${to}`);
+      yield* renameColumn("goal_task_ids_json", "card_ids_json");
       yield* migrateBoardChanges();
+      yield* renameColumn("card_ids_json", "goal_task_ids_json");
       expect(yield* boards.view(id)).toEqual(recorded);
     }),
   );
 
-  it.effect("stores a user change to an executing card as a request", () =>
+  it.effect("stores a user change to an executing Goal task as a request", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.writeGoal(id, goal);
       yield* workflows.writePlan(id, plan);
       yield* workflows.move(id, "run");
-      const executing = yield* workflows.transitionCard(
+      const executing = yield* workflows.transitionGoalTask(
         id,
-        { cardId: "a", from: "ready", to: "in_progress" },
+        { goalTaskId: "a", from: "ready", to: "in_progress" },
         plannerRun,
       );
 
       const edit = yield* workflows.editBoard(
         id,
-        BoardEdit.cases.EditCard.make({ planVersion: 1, cardId: "a", patch: { title: "Changed" } }),
+        BoardEdit.cases.EditGoalTask.make({
+          planVersion: 1,
+          goalTaskId: "a",
+          patch: { title: "Changed" },
+        }),
         user,
       );
       expect(BoardEditResult.$is("Requested")(edit)).toBe(true);
       const view = yield* (yield* Boards).view(id);
       expect(view.plan?.version).toBe(1);
-      expect(view.cards[0]?.card).toEqual(executing.plan?.cards[0]);
+      expect(view.goalTasks[0]?.goalTask).toEqual(executing.plan?.goalTasks[0]);
       expect(view.pendingChanges).toMatchObject([
         {
-          cardId: "a",
+          goalTaskId: "a",
           status: "pending",
           change: UserChange.cases.Edit.make({ patch: { title: "Changed" } }),
         },
@@ -198,20 +216,20 @@ testAgent()("Goal board", (it) => {
     }),
   );
 
-  it.effect("moves card status with its author and refuses a stale or invalid move", () =>
+  it.effect("moves Goal task status with its author and refuses a stale or invalid move", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.writeGoal(id, goal);
       yield* workflows.writePlan(id, plan, plannerRun);
-      const move = (cardId: string, from: CardStatus, to: CardStatus) =>
-        workflows.transitionCard(id, { cardId, from, to }, plannerRun);
+      const move = (goalTaskId: string, from: GoalTaskStatus, to: GoalTaskStatus) =>
+        workflows.transitionGoalTask(id, { goalTaskId, from, to }, plannerRun);
 
       yield* move("a", "ready", "in_progress");
       yield* move("a", "in_progress", "verify");
       const done = yield* move("a", "verify", "done");
       // b's dependency finished, so it is ready now; the Plan version is unchanged.
-      expect(done.plan?.cards.map((card) => [card.id, card.status])).toEqual([
+      expect(done.plan?.goalTasks.map((goalTask) => [goalTask.id, goalTask.status])).toEqual([
         ["a", "done"],
         ["b", "ready"],
       ]);
@@ -227,18 +245,20 @@ testAgent()("Goal board", (it) => {
         { concurrency: 1 },
       );
       expect(refused).toEqual(
-        (["card_status_changed", "card_transition_invalid", "card_missing"] as const).map(
-          (reason) => BoardEditRefused.make({ reason }),
-        ),
+        (
+          ["goal_task_status_changed", "goal_task_transition_invalid", "goal_task_missing"] as const
+        ).map((reason) => BoardEditRefused.make({ reason })),
       );
 
-      yield* workflows.transitionCard(
+      yield* workflows.transitionGoalTask(
         id,
-        { cardId: "b", from: "ready", to: "developer_decision" },
+        { goalTaskId: "b", from: "ready", to: "developer_decision" },
         user,
       );
       const view = yield* (yield* Boards).view(id);
-      expect(view.cards.map(({ card, lastChange }) => [card.status, lastChange?.author])).toEqual([
+      expect(
+        view.goalTasks.map(({ goalTask, lastChange }) => [goalTask.status, lastChange?.author]),
+      ).toEqual([
         ["done", plannerRun],
         ["developer_decision", user],
       ]);
@@ -255,9 +275,9 @@ testAgent()("Goal board", (it) => {
       const unknown = yield* Effect.flip(
         workflows.editBoard(
           id,
-          BoardEdit.cases.EditCard.make({
+          BoardEdit.cases.EditGoalTask.make({
             planVersion: 1,
-            cardId: "a",
+            goalTaskId: "a",
             patch: { dependsOn: ["missing"] },
           }),
           user,
@@ -266,9 +286,9 @@ testAgent()("Goal board", (it) => {
       const cycle = yield* Effect.flip(
         workflows.editBoard(
           id,
-          BoardEdit.cases.EditCard.make({
+          BoardEdit.cases.EditGoalTask.make({
             planVersion: 1,
-            cardId: "a",
+            goalTaskId: "a",
             patch: { dependsOn: ["b"] },
           }),
           user,
@@ -277,20 +297,20 @@ testAgent()("Goal board", (it) => {
       const dependedOn = yield* Effect.flip(
         workflows.editBoard(
           id,
-          BoardEdit.cases.CancelCard.make({ planVersion: 1, cardId: "a" }),
+          BoardEdit.cases.CancelGoalTask.make({ planVersion: 1, goalTaskId: "a" }),
           user,
         ),
       );
       const issue = PlanDependencyIssue.cases;
       expect([unknown, cycle, dependedOn]).toEqual([
         PlanDependenciesRejected.make({
-          issues: [issue.UnknownDependency.make({ cardId: "a", dependsOn: "missing" })],
+          issues: [issue.UnknownDependency.make({ goalTaskId: "a", dependsOn: "missing" })],
         }),
         PlanDependenciesRejected.make({
           issues: [issue.DependencyCycle.make({ cycle: ["a", "b", "a"] })],
         }),
         PlanDependenciesRejected.make({
-          issues: [issue.UnknownDependency.make({ cardId: "b", dependsOn: "a" })],
+          issues: [issue.UnknownDependency.make({ goalTaskId: "b", dependsOn: "a" })],
         }),
       ]);
       expect((yield* workflows.get(id)).plan).toEqual(before.plan);
@@ -301,7 +321,7 @@ testAgent()("Goal board", (it) => {
     Effect.gen(function* () {
       const workflows = yield* Workflows;
 
-      // A person closes an executing Plan: done cards stay, the rest are blocked and released.
+      // A person closes an executing Plan: done Goal tasks stay, the rest are blocked and released.
       const executing = yield* freshSession;
       yield* workflows.writeGoal(executing, goal);
       yield* workflows.writePlan(executing, plan, plannerRun);
@@ -312,10 +332,11 @@ testAgent()("Goal board", (it) => {
           ["in_progress", "verify"],
           ["verify", "done"],
         ] as const,
-        ([from, to]) => workflows.transitionCard(executing, { cardId: "a", from, to }, plannerRun),
+        ([from, to]) =>
+          workflows.transitionGoalTask(executing, { goalTaskId: "a", from, to }, plannerRun),
         { discard: true, concurrency: 1 },
       );
-      yield* workflows.holdCard(executing, { cardId: "b", hold: true }, user);
+      yield* workflows.setGoalTaskSuspended(executing, { goalTaskId: "b", suspended: true }, user);
       const closed = yield* workflows.editBoard(
         executing,
         BoardEdit.cases.ClosePlan.make({ planVersion: 1 }),
@@ -325,7 +346,9 @@ testAgent()("Goal board", (it) => {
       const state = yield* workflows.get(executing);
       expect(state.phase).toBe("planning");
       expect(state.plan).toMatchObject({ status: "closed", version: 1 });
-      expect(state.plan?.cards.map((card) => [card.id, card.status, card.hold])).toEqual([
+      expect(
+        state.plan?.goalTasks.map((goalTask) => [goalTask.id, goalTask.status, goalTask.suspended]),
+      ).toEqual([
         ["a", "done", undefined],
         ["b", "blocked", undefined],
       ]);
@@ -372,9 +395,9 @@ testAgent()("Goal board", (it) => {
       const withPlan = yield* freshSession;
       yield* workflows.writeGoal(withPlan, goal);
       yield* workflows.writePlan(withPlan, plan, plannerRun);
-      yield* workflows.transitionCard(
+      yield* workflows.transitionGoalTask(
         withPlan,
-        { cardId: "a", from: "ready", to: "in_progress" },
+        { goalTaskId: "a", from: "ready", to: "in_progress" },
         plannerRun,
       );
       const withoutPlan = yield* freshSession;

@@ -3,7 +3,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import { Nodes, NodeRow } from "../memory/nodes.ts";
 import type { NodeLink } from "../memory/edges.ts";
 import { optionalProperty } from "../optional-property.ts";
-import { BoardAuthor } from "./card.ts";
+import { BoardAuthor } from "./goal-task.ts";
 
 /** The Plan version's memory node could not be read or written; the cause stays with the error. */
 export class PlanNodeFailed extends Schema.TaggedError<
@@ -25,12 +25,12 @@ const RevisionRow = Schema.Struct({
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const nodes = yield* Nodes;
-  // Two cards of one version may start together; only one of them writes its node.
+  // Two Goal tasks of one version may start together; only one of them writes its node.
   const oneAtATime = yield* Semaphore.make(1);
 
   /**
    * The revision that first saved `version` of the session's current Goal's Plan. Later revisions
-   * of the same version only move cards along; the first one is what its author wrote.
+   * of the same version only move Goal tasks along; the first one is what its author wrote.
    */
   const firstRevision = SqlSchema.findOneOption({
     Request: Schema.Struct({ sessionId: Schema.String, version: Schema.Int }),
@@ -108,7 +108,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** The memory node of each Plan version, where a card session's instructions come from. */
+/** The memory node of each Plan version, where a Goal task session's instructions come from. */
 export class PlanNodes extends Context.Service<PlanNodes, Effect.Success<typeof make>>()(
   "memory-agent/workflow/plan-nodes/PlanNodes",
 ) {

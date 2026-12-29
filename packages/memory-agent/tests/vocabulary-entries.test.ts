@@ -16,17 +16,17 @@ const freshProject = Effect.gen(function* () {
   return yield* (yield* Projects).add(root);
 });
 
-const card = {
-  koreanName: "Card",
+const goalTask = {
+  koreanName: "Goal task",
   meaning: "One step of a Plan, run by one agent in a folder of its own.",
   source: "code" as const,
-  reference: "src/workflow/card.ts CardStatus",
+  reference: "src/workflow/goal-task.ts GoalTaskStatus",
 };
 
-const cardEntry = {
-  koreanName: "Card",
+const goalTaskEntry = {
+  koreanName: "Goal task",
   englishName: null,
-  meaning: card.meaning,
+  meaning: goalTask.meaning,
   forbiddenSynonyms: [],
 };
 
@@ -44,26 +44,32 @@ testAgent()("edit_vocabulary", (it) => {
       const other = yield* freshProject;
       const vocabulary = yield* ProjectVocabulary;
       expect(yield* vocabulary.read(id)).toEqual([]);
-      const goal = { ...card, koreanName: "Goal", forbiddenSynonyms: ["Objective"] };
-      yield* vocabulary.save(id, { entries: [card, goal] });
-      const corrected = { ...card, koreanName: "card", meaning: "One unit of work on the board." };
+      const goal = { ...goalTask, koreanName: "Goal", forbiddenSynonyms: ["Objective"] };
+      yield* vocabulary.save(id, { entries: [goalTask, goal] });
+      const corrected = {
+        ...goalTask,
+        koreanName: "goal task",
+        meaning: "One unit of work on the board.",
+      };
       expect(
         yield* vocabulary.save(id, { entries: [corrected], remove: ["GOAL", "Plan"] }),
       ).toEqual({
-        savedEntries: ["card"],
+        savedEntries: ["goal task"],
         totalEntries: 1,
         notListed: ["Plan"],
       });
       expect(yield* vocabulary.read(id)).toEqual([
-        { ...cardEntry, koreanName: "card", meaning: corrected.meaning },
+        { ...goalTaskEntry, koreanName: "goal task", meaning: corrected.meaning },
       ]);
       expect(yield* vocabulary.read(other.id)).toEqual([]);
       // A corrected meaning keeps the forbidden synonyms unless the correction gives others.
       yield* vocabulary.save(id, { entries: [{ ...corrected, forbiddenSynonyms: ["Ticket"] }] });
-      yield* vocabulary.save(id, { entries: [card] });
-      expect(yield* vocabulary.read(id)).toEqual([{ ...cardEntry, forbiddenSynonyms: ["Ticket"] }]);
-      yield* vocabulary.save(id, { entries: [{ ...card, forbiddenSynonyms: [] }] });
-      expect(yield* vocabulary.read(id)).toEqual([cardEntry]);
+      yield* vocabulary.save(id, { entries: [goalTask] });
+      expect(yield* vocabulary.read(id)).toEqual([
+        { ...goalTaskEntry, forbiddenSynonyms: ["Ticket"] },
+      ]);
+      yield* vocabulary.save(id, { entries: [{ ...goalTask, forbiddenSynonyms: [] }] });
+      expect(yield* vocabulary.read(id)).toEqual([goalTaskEntry]);
     }),
   );
 
@@ -74,7 +80,7 @@ testAgent()("edit_vocabulary", (it) => {
       const tool = [vocabulary.toolFor(id)];
       yield* vocabulary.save(id, {
         entries: [
-          card,
+          goalTask,
           { ...assumption, forbiddenSynonyms: ["guess"] },
           { ...assumption, koreanName: "AgentAssumption" },
         ],
@@ -94,7 +100,7 @@ testAgent()("edit_vocabulary", (it) => {
         meaning: assumption.meaning,
         forbiddenSynonyms: ["guess"],
       };
-      expect(yield* vocabulary.read(id)).toEqual([cardEntry, entry]);
+      expect(yield* vocabulary.read(id)).toEqual([goalTaskEntry, entry]);
       expect((yield* (yield* Wiki).readBase(id)).vocabularyEntries).toMatchObject([
         {
           value: { koreanName: "에이전트 가정", provenance: { source: "user", quote: "said so" } },
@@ -114,14 +120,14 @@ testAgent()("edit_vocabulary", (it) => {
         }),
       ).toEqual({ savedEntries: ["에이전트 가정"], totalEntries: 2 });
       expect(yield* vocabulary.read(id)).toEqual([
-        cardEntry,
+        goalTaskEntry,
         { ...entry, meaning: "Corrected again.", forbiddenSynonyms: ["가정"] },
       ]);
       // Taken off and saved again in one call, it keeps nothing it had.
       yield* vocabulary.save(id, { entries: [assumption], remove: ["AgentAssumption"] });
       expect(yield* vocabulary.read(id)).toEqual([
-        cardEntry,
-        { ...cardEntry, koreanName: "에이전트 가정", meaning: assumption.meaning },
+        goalTaskEntry,
+        { ...goalTaskEntry, koreanName: "에이전트 가정", meaning: assumption.meaning },
       ]);
       // Either name takes a word off.
       yield* vocabulary.save(id, { entries: [named] });
@@ -129,7 +135,7 @@ testAgent()("edit_vocabulary", (it) => {
         savedEntries: [],
         totalEntries: 1,
       });
-      expect(yield* vocabulary.read(id)).toEqual([cardEntry]);
+      expect(yield* vocabulary.read(id)).toEqual([goalTaskEntry]);
     }),
   );
 
@@ -137,9 +143,9 @@ testAgent()("edit_vocabulary", (it) => {
     Effect.gen(function* () {
       const { id } = yield* freshProject;
       const vocabulary = yield* ProjectVocabulary;
-      yield* vocabulary.save(id, { entries: [{ ...card, koreanName: "État" }] });
-      yield* vocabulary.save(id, { entries: [{ ...card, koreanName: "état" }] });
-      expect(yield* vocabulary.read(id)).toEqual([{ ...cardEntry, koreanName: "état" }]);
+      yield* vocabulary.save(id, { entries: [{ ...goalTask, koreanName: "État" }] });
+      yield* vocabulary.save(id, { entries: [{ ...goalTask, koreanName: "état" }] });
+      expect(yield* vocabulary.read(id)).toEqual([{ ...goalTaskEntry, koreanName: "état" }]);
     }),
   );
 
@@ -186,7 +192,7 @@ testAgent()("edit_vocabulary", (it) => {
       const vocabulary = yield* ProjectVocabulary;
       const tool = [vocabulary.toolFor(id)];
       const numbered = (count: number, from = 0) =>
-        Arr.makeBy(count, (index) => ({ ...card, koreanName: `word ${from + index}` }));
+        Arr.makeBy(count, (index) => ({ ...goalTask, koreanName: `word ${from + index}` }));
       // The answer names what was saved, without the list or where each meaning was found.
       expect(
         yield* callTool(tool, "edit_vocabulary", { entries: numbered(2), remove: ["Plan"] }),
@@ -212,7 +218,7 @@ testAgent()("edit_vocabulary", (it) => {
       const tool = [(yield* ProjectVocabulary).toolFor(project.id)];
       expect(
         yield* Effect.exit(
-          callTool(tool, "edit_vocabulary", { entries: [{ ...card, source: "assumed" }] }),
+          callTool(tool, "edit_vocabulary", { entries: [{ ...goalTask, source: "assumed" }] }),
         ),
       ).toMatchObject({ _tag: "Failure" });
     }),

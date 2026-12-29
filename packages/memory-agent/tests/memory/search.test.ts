@@ -321,16 +321,16 @@ testAgent()("MemorySearch.find", (it) => {
       Effect.gen(function* () {
         const { project, session } = yield* freshProject;
         const nodes = yield* Nodes;
-        // A card's agent: a named subagent whose session sits under the Goal's conversation.
+        // A Goal task's agent: a named subagent whose session sits under the Goal's conversation.
         yield* sqlRun(
           `INSERT INTO subagents
            (id, session_id, name, status, parent_run_id, last_task, created_at, updated_at)
-         VALUES ('card-agent', ?, 'card-c1-g1', 'completed', 'run', 'task', 1, 1)`,
+         VALUES ('goal-task-agent', ?,'goal-task-c1-g1', 'completed', 'run', 'task', 1, 1)`,
           session.id,
         );
         yield* sqlRun(
           `INSERT INTO sessions (id, project_id, created_at, parent_session_id)
-         VALUES ('subagent-card-agent', ?, 'now', ?)`,
+         VALUES ('subagent-goal-task-agent', ?, 'now', ?)`,
           project.id,
           session.id,
         );
@@ -340,9 +340,9 @@ testAgent()("MemorySearch.find", (it) => {
           kind: "user",
           text: "배포 스크립트는 블루그린으로 바꾸자",
         });
-        const card = yield* nodes.append({
+        const goalTask = yield* nodes.append({
           projectId: project.id,
-          sessionId: "subagent-card-agent",
+          sessionId: "subagent-goal-task-agent",
           kind: "assistant",
           text: "블루그린 배포 스크립트를 deploy.sh에 넣었다",
         });
@@ -353,10 +353,10 @@ testAgent()("MemorySearch.find", (it) => {
           crossProject: false,
         });
         const byId = (id: string) => result.matches.find((match) => match.id === id);
-        expect(byId(card.id)).toMatchObject({
-          sessionId: "subagent-card-agent",
+        expect(byId(goalTask.id)).toMatchObject({
+          sessionId: "subagent-goal-task-agent",
           parentSessionId: session.id,
-          agent: "card-c1-g1",
+          agent: "goal-task-c1-g1",
         });
         expect(byId(own.id)).toMatchObject({ parentSessionId: null, agent: null });
       }),

@@ -375,7 +375,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       // A board runs an approved Plan; while the Goal is still planned, tool refusal blocks subagents.
       yield* workflows.writePlan(sessionId, {
         summary: "Run the board",
-        cards: [],
+        goalTasks: [],
         risks: [],
         openQuestions: [],
         status: "ready",
@@ -524,7 +524,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
             systemPrompts: [],
             approvalTools: HashSet.empty(),
           },
-          { agent: "card-a-g1", message: "nap board child", instructions: "" },
+          { agent: "goal-task-a-g1", message: "nap board child", instructions: "" },
           (handle) => Deferred.succeed(boardHandle, handle.taskId),
         ),
         { startImmediately: true },

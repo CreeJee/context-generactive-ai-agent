@@ -11,7 +11,7 @@ const view: WikiView = {
       value: {
         slug: "goal-board",
         title: "Goal board",
-        summary: "Goal의 카드",
+        summary: "Goal의 Goal 태스크",
         rules: [
           { slug: "goal-board", ruleId: "r2", body: "two", provenance },
           { slug: "goal-board", ruleId: "r1", body: "one", provenance },
@@ -67,8 +67,8 @@ const view: WikiView = {
     {
       fromOverlay: false,
       value: {
-        koreanName: "카드",
-        englishName: "card",
+        koreanName: "Goal 태스크",
+        englishName: "goalTask",
         meaning: "m",
         forbiddenSynonyms: [],
         provenance,

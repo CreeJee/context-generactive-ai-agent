@@ -4,7 +4,7 @@ import { expect } from "vite-plus/test";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponder } from "../../src/testing/scripted-model.ts";
 import { isTruthy } from "../../src/truthy.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { sendStatement, streamedText } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -119,7 +119,7 @@ const sessionIn = Effect.fnUntraced(function* (scenario: Scenario) {
   if (scenario === "completed") {
     yield* workflows.writePlan(session, {
       summary: "original method",
-      cards: [],
+      goalTasks: [],
       risks: [],
       openQuestions: [],
       status: "ready",

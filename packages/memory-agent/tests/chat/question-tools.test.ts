@@ -14,7 +14,7 @@ import {
   questionToolHandlers,
   readDomainQuestions,
   recordAgentAssumption,
-  recordCardAssumption,
+  recordGoalTaskAssumption,
 } from "../../src/workflow/question-tools.ts";
 
 const migrated = Effect.acquireRelease(
@@ -56,7 +56,7 @@ const question = (over: Record<string, string> = {}) => ({
   defaultChoiceId: "now",
   defaultRationale: "고객 불만이 적습니다",
   affectedRuleIds: [],
-  affectedCardIds: [],
+  affectedGoalTaskIds: [],
   ...over,
 });
 
@@ -108,7 +108,7 @@ describe("question tools", () => {
     ),
   );
 
-  it.effect("records planner and card agent assumptions", () =>
+  it.effect("records planner and Goal task agent assumptions", () =>
     withQuestions(
       Effect.gen(function* () {
         yield* seed;
@@ -120,30 +120,30 @@ describe("question tools", () => {
             rationale: "기존 관례",
           },
         });
-        const card = yield* recordCardAssumption({
+        const goalTask = yield* recordGoalTaskAssumption({
           projectId: "project",
           goalInstanceId: "g1",
-          cardId: "c1",
+          goalTaskId: "c1",
           summary: "기본 정렬은 최신순",
-          rationale: "카드가 정하지 않음",
+          rationale: "Goal 태스크가 정하지 않음",
         });
-        expect(card).toMatchObject({ recorded: true });
+        expect(goalTask).toMatchObject({ recorded: true });
         const read = yield* handlers.readDomainQuestions();
         expect(read).toMatchObject({
           assumptions: expect.arrayContaining([
-            expect.objectContaining({ recordedBy: "planner", cardId: null }),
+            expect.objectContaining({ recordedBy: "planner", goalTaskId: null }),
             expect.objectContaining({
-              recordedBy: "card_agent",
-              cardId: "c1",
-              assumptionId: card.assumptionId,
+              recordedBy: "goal_task_agent",
+              goalTaskId: "c1",
+              assumptionId: goalTask.assumptionId,
             }),
           ]),
         });
         expect(
           yield* handlers.editDomainQuestions({
-            edit: { action: "delete_agent_assumption", assumptionId: card.assumptionId },
+            edit: { action: "delete_agent_assumption", assumptionId: goalTask.assumptionId },
           }),
-        ).toEqual({ deleted: true, assumptionId: card.assumptionId });
+        ).toEqual({ deleted: true, assumptionId: goalTask.assumptionId });
       }),
     ),
   );

@@ -10,12 +10,12 @@ import {
 } from "effect";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAttempts } from "../../src/goal-board/card-attempts.ts";
+import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
 import { GoalSchedules } from "../../src/goal-board/goal-schedules.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { type PermissionMode, Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { card, goalInput } from "../../src/testing/goal-board.ts";
+import { goalTask, goalInput } from "../../src/testing/goal-board.ts";
 import type { ScriptedInvocation } from "../../src/testing/scripted-model.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { sendStatement, streamedText } from "../support/chat-client.ts";
@@ -75,16 +75,16 @@ export const freshProject = Effect.fnUntraced(function* (mode: PermissionMode = 
   return { project, sessionId: session.id };
 });
 
-/** A Goal in the conversation with a draft Plan of cards `a`, `b` and `c`, as its model writes them. */
-export const goalWithCards = (sessionId: string) =>
+/** A Goal in the conversation with a draft Plan of Goal tasks `a`, `b` and `c`, as its model writes them. */
+export const goalWithGoalTasks = (sessionId: string) =>
   current(
     Effect.gen(function* () {
       const workflows = yield* Workflows;
       yield* workflows.move(sessionId, "goal");
       yield* workflows.writeGoal(sessionId, goalInput);
       yield* workflows.writePlan(sessionId, {
-        summary: "Cards",
-        cards: [card("a"), card("b"), card("c")],
+        summary: "Goal tasks",
+        goalTasks: [goalTask("a"), goalTask("b"), goalTask("c")],
         risks: [],
         openQuestions: [],
         status: "draft",
@@ -95,7 +95,7 @@ export const goalWithCards = (sessionId: string) =>
   );
 
 /**
- * Runs the conversation's Goal as a Goal board whose orchestration does not run, so its cards stay where a
+ * Runs the conversation's Goal as a Goal board whose orchestration does not run, so its Goal tasks stay where a
  * test leaves them. Its schedule lets the project's other such Goals wait for it.
  */
 export const idleBoard = (board: {
@@ -104,7 +104,7 @@ export const idleBoard = (board: {
 }) =>
   current(
     Effect.gen(function* () {
-      yield* (yield* CardAttempts).registerGoal({
+      yield* (yield* GoalTaskAttempts).registerGoal({
         goalInstanceId: board.goalInstanceId,
         projectRoot: board.projectRoot,
         mode: "sequential",

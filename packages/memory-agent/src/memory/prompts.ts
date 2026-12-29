@@ -10,7 +10,7 @@ export const memoryPrompts = {
 First sort every evidence node into one of three kinds, and use only the first two:
 - decision: a person states what the product is, does, must do or must not do, or which approach it takes.
 - enduring fact: background that stays true and that someone working on the product next month needs.
-- event: something that happened once. A release or deployment, a test or check run and its counts, a debugging session, a failure and its fix, a progress report, an experiment run, a task or card finishing. Events NEVER become wiki entries, however much was said about them.
+- event: something that happened once. A release or deployment, a test or check run and its counts, a debugging session, a failure and its fix, a progress report, an experiment run, a task or Goal task finishing. Events NEVER become wiki entries, however much was said about them.
 
 Layers:
 - "domainPages": a concept the product's users deal with, in plain Korean. Not a feature flag, a module, a task, or a step of the work. Propose a new page only when a user statement defines such a concept; otherwise add rules to a page in existingWiki.domainSlugs. NO repo paths (packages/, apps/, src/, node_modules/) and NO .ts/.tsx/.js/.jsx/.mjs/.cjs extensions.

@@ -3,7 +3,7 @@ import { SqlClient, type SqlError } from "effect/sql";
 
 /**
  * Evidence from real use that a project could work better: what the user had to correct, tool
- * calls that kept failing there, and cards that failed or were replanned.
+ * calls that kept failing there, and Goal tasks that failed or were replanned.
  */
 export const Signal = Schema.TaggedUnion({
   correction: {
@@ -24,14 +24,14 @@ export const Signal = Schema.TaggedUnion({
     excerpt: Schema.String,
     createdAt: Schema.String,
   },
-  card_failure: {
+  goal_task_failure: {
     projectId: Schema.String,
     goalInstanceId: Schema.String,
-    cardId: Schema.String,
+    goalTaskId: Schema.String,
     failureStreak: Schema.Int,
     replans: Schema.Int,
     reason: Schema.NullOr(Schema.String),
-    /** When the card's latest attempt last changed. */
+    /** When the Goal task's latest attempt last changed. */
     createdAt: Schema.String,
   },
 });
@@ -89,17 +89,17 @@ const FailureRow = Schema.Struct({
   text: Schema.String,
   created_at: Schema.String,
 });
-const CardRow = Schema.Struct({
+const GoalTaskRow = Schema.Struct({
   project_id: Schema.String,
   goal_instance_id: Schema.String,
-  card_id: Schema.String,
+  goal_task_id: Schema.String,
   failure_streak: Schema.Int,
   replans: Schema.Int,
   reason: Schema.NullOr(Schema.String),
   latest_at: Schema.String,
 });
 
-/** The signals recorded in `projectIds` since `since` (ISO time); a card by its latest attempt. */
+/** The signals recorded in `projectIds` since `since` (ISO time); a Goal task by its latest attempt. */
 export const collectSignals = Effect.fn("Improve.collectSignals")(function* (
   projectIds: EffectArray.NonEmptyReadonlyArray<string>,
   since: string,
@@ -114,7 +114,7 @@ export const collectSignals = Effect.fn("Improve.collectSignals")(function* (
         Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(schema))),
         Effect.mapError(failed),
       );
-  const [corrections, failures, cards] = yield* Effect.all(
+  const [corrections, failures, goalTasks] = yield* Effect.all(
     [
       // A message that corrects several nodes is one correction, paired with the latest of them.
       rows(CorrectionRow)(sql`SELECT project_id, id, text, corrected, created_at FROM (
@@ -138,17 +138,19 @@ export const collectSignals = Effect.fn("Improve.collectSignals")(function* (
           AND project_id IN ${sql.in(projectIds)} AND created_at >= ${since}
         ORDER BY seq`),
       // Attempt times are epoch milliseconds.
-      rows(CardRow)(sql`SELECT s.project_id, c.goal_instance_id, c.card_id, c.failure_streak,
+      rows(
+        GoalTaskRow,
+      )(sql`SELECT s.project_id, c.goal_instance_id, c.goal_task_id, c.failure_streak,
           c.replans, c.reason,
           strftime('%Y-%m-%dT%H:%M:%fZ', MAX(a.updated_at) / 1000.0, 'unixepoch') AS latest_at
-        FROM board_cards c
+        FROM goal_tasks c
         JOIN goal_boards k ON k.goal_instance_id = c.goal_instance_id
         JOIN workflow_goal_instances g ON g.goal_instance_id = c.goal_instance_id
         JOIN sessions s ON s.id = g.session_id
-        JOIN card_attempts a
-          ON a.goal_instance_id = c.goal_instance_id AND a.card_id = c.card_id
+        JOIN goal_task_attempts a
+          ON a.goal_instance_id = c.goal_instance_id AND a.goal_task_id = c.goal_task_id
         WHERE (c.failure_streak > 0 OR c.replans > 0) AND s.project_id IN ${sql.in(projectIds)}
-        GROUP BY c.goal_instance_id, c.card_id
+        GROUP BY c.goal_instance_id, c.goal_task_id
         HAVING MAX(a.updated_at) >= ${Date.parse(since)}`),
     ],
     { concurrency: 3 },
@@ -173,11 +175,11 @@ export const collectSignals = Effect.fn("Improve.collectSignals")(function* (
         createdAt: row.created_at,
       }),
     ),
-    ...cards.map((row) =>
-      Signal.cases.card_failure.make({
+    ...goalTasks.map((row) =>
+      Signal.cases.goal_task_failure.make({
         projectId: row.project_id,
         goalInstanceId: row.goal_instance_id,
-        cardId: row.card_id,
+        goalTaskId: row.goal_task_id,
         failureStreak: row.failure_streak,
         replans: row.replans,
         reason: row.reason,

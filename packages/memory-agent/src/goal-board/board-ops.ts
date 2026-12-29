@@ -1,84 +1,93 @@
 import { Array as Arr, Effect, HashMap, HashSet, Iterable, Match, Option } from "effect";
-import { BoardEdit, type CardDraft, type CardPatch } from "../workflow/board-edit.ts";
-import type { BoardAuthor } from "../workflow/card.ts";
-import type { Card, Workflows } from "../workflow/workflow.ts";
+import { BoardEdit, type GoalTaskDraft, type GoalTaskPatch } from "../workflow/board-edit.ts";
+import type { BoardAuthor } from "../workflow/goal-task.ts";
+import type { GoalTask, Workflows } from "../workflow/workflow.ts";
 
 /**
- * Board edits Goal orchestration composes from single card changes. Each change is checked and
+ * Board edits Goal orchestration composes from single Goal task changes. Each change is checked and
  * saved against the Plan as it is at that moment, so a change made meanwhile is never overwritten.
  */
 export const boardOps = (workflows: Workflows["Service"]) => {
   /**
-   * Adds a card and returns it as saved, with the id the owner gave it. `splitDepth` is the owner's
-   * own field for a split's parts; the model's CardDraft never has it, and the saved card keeps it.
+   * Adds a Goal task and returns it as saved, with the id the owner gave it. `splitDepth` is the owner's
+   * own field for a split's parts; the model's GoalTaskDraft never has it, and the saved Goal task keeps it.
    */
-  const addCard = Effect.fnUntraced(function* (
+  const addGoalTask = Effect.fnUntraced(function* (
     sessionId: string,
-    card: CardDraft & { readonly splitDepth?: Card["splitDepth"] },
+    goalTask: GoalTaskDraft & { readonly splitDepth?: GoalTask["splitDepth"] },
     author: BoardAuthor,
   ) {
     const before = yield* workflows.get(sessionId);
-    const known = HashSet.fromIterable(Iterable.map(before.plan?.cards ?? [], (card) => card.id));
+    const known = HashSet.fromIterable(
+      Iterable.map(before.plan?.goalTasks ?? [], (goalTask) => goalTask.id),
+    );
     const result = yield* workflows.editBoard(
       sessionId,
-      // A plain case, not `make`, which could drop the owner's `splitDepth`; the AddCard edit
-      // spreads the draft into the card it saves.
-      { _tag: "AddCard", planVersion: before.plan?.version ?? 0, card },
+      // A plain case, not `make`, which could drop the owner's `splitDepth`; the AddGoalTask edit
+      // spreads the draft into the Goal task it saves.
+      { _tag: "AddGoalTask", planVersion: before.plan?.version ?? 0, goalTask },
       author,
     );
     return Match.valueTags(result, {
       Applied: ({ state }) =>
-        Option.fromUndefinedOr(state.plan?.cards.find((card) => !HashSet.has(known, card.id))),
-      Requested: () => Option.none<Card>(),
+        Option.fromUndefinedOr(
+          state.plan?.goalTasks.find((goalTask) => !HashSet.has(known, goalTask.id)),
+        ),
+      Requested: () => Option.none<GoalTask>(),
     });
   });
 
-  const editCard = Effect.fnUntraced(function* (
+  const editGoalTask = Effect.fnUntraced(function* (
     sessionId: string,
-    cardId: string,
-    patch: CardPatch,
+    goalTaskId: string,
+    patch: GoalTaskPatch,
     author: BoardAuthor,
   ) {
     const current = yield* workflows.get(sessionId);
     return yield* workflows.editBoard(
       sessionId,
-      BoardEdit.cases.EditCard.make({ planVersion: current.plan?.version ?? 0, cardId, patch }),
+      BoardEdit.cases.EditGoalTask.make({
+        planVersion: current.plan?.version ?? 0,
+        goalTaskId,
+        patch,
+      }),
       author,
     );
   });
 
-  const cancelCard = Effect.fnUntraced(function* (
+  const cancelGoalTask = Effect.fnUntraced(function* (
     sessionId: string,
-    cardId: string,
+    goalTaskId: string,
     author: BoardAuthor,
   ) {
     const current = yield* workflows.get(sessionId);
     return yield* workflows.editBoard(
       sessionId,
-      BoardEdit.cases.CancelCard.make({ planVersion: current.plan?.version ?? 0, cardId }),
+      BoardEdit.cases.CancelGoalTask.make({ planVersion: current.plan?.version ?? 0, goalTaskId }),
       author,
     );
   });
 
   /**
-   * Points every card that depends on one of `replaced` at `replacements` instead, then takes the
-   * replaced cards off the board.
+   * Points every Goal task that depends on one of `replaced` at `replacements` instead, then takes the
+   * replaced Goal tasks off the board.
    */
-  const replaceCards = Effect.fnUntraced(function* (
+  const replaceGoalTasks = Effect.fnUntraced(function* (
     sessionId: string,
     replaced: readonly string[],
     replacements: readonly string[],
     author: BoardAuthor,
   ) {
     const gone = HashSet.fromIterable(replaced);
-    const cards = (yield* workflows.get(sessionId)).plan?.cards ?? [];
-    const dependents = cards.filter(
-      (card) => !HashSet.has(gone, card.id) && card.dependsOn.some((id) => HashSet.has(gone, id)),
+    const goalTasks = (yield* workflows.get(sessionId)).plan?.goalTasks ?? [];
+    const dependents = goalTasks.filter(
+      (goalTask) =>
+        !HashSet.has(gone, goalTask.id) && goalTask.dependsOn.some((id) => HashSet.has(gone, id)),
     );
     const dependsOn = HashMap.fromIterable(
-      Iterable.map(cards, (card) => [card.id, card.dependsOn]),
+      Iterable.map(goalTasks, (goalTask) => [goalTask.id, goalTask.dependsOn]),
     );
-    // A replaced card another replaced card depends on is cancelled after it.
+    // A replaced Goal task another replaced Goal task depends on is cancelled after it.
     const cancelOrder = (remaining: readonly string[]): readonly string[] => {
       const leaf = remaining.find(
         (id) =>
@@ -97,24 +106,24 @@ export const boardOps = (workflows: Workflows["Service"]) => {
     const order = cancelOrder(replaced);
     yield* Effect.forEach(
       dependents,
-      (card) =>
-        editCard(
+      (goalTask) =>
+        editGoalTask(
           sessionId,
-          card.id,
+          goalTask.id,
           {
             dependsOn: Arr.dedupe(
-              card.dependsOn.flatMap((id) => (HashSet.has(gone, id) ? replacements : [id])),
+              goalTask.dependsOn.flatMap((id) => (HashSet.has(gone, id) ? replacements : [id])),
             ),
           },
           author,
         ),
       { discard: true, concurrency: 1 },
     );
-    yield* Effect.forEach(order, (cardId) => cancelCard(sessionId, cardId, author), {
+    yield* Effect.forEach(order, (goalTaskId) => cancelGoalTask(sessionId, goalTaskId, author), {
       discard: true,
       concurrency: 1,
     });
   });
 
-  return { addCard, editCard, cancelCard, replaceCards };
+  return { addGoalTask, editGoalTask, cancelGoalTask, replaceGoalTasks };
 };

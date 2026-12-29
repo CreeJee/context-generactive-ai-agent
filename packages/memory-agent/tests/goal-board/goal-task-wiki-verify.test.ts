@@ -2,7 +2,7 @@ import { Effect, FileSystem, Path, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { CardVerdict, CardVerifier } from "../../src/goal-board/card-agent.ts";
+import { GoalTaskVerdict, GoalTaskVerifier } from "../../src/goal-board/goal-task-agent.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
@@ -10,7 +10,7 @@ import { selectTestModel } from "../support/provider.ts";
 import { sqlExec } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
-const card = {
+const goalTask = {
   id: "c1",
   title: "Add the cart",
   description: "Add the cart module",
@@ -67,51 +67,53 @@ const userMessageOfVerifier = (
       ?.history.find((message) => message.role === "user")?.content ?? "",
   );
 
-testAgent({ testProvider: {} })("card verifier wiki", (it) => {
-  it.effect("a changed file exporting a forbidden synonym fails the card without a verifier", () =>
-    Effect.gen(function* () {
-      const { env, fs, project, session } = yield* setup("g1");
-      const path = yield* Path.Path;
-      const root = project.root;
-      yield* fs.writeFileString(path.join(root, "base.ts"), "export const a = 1;\n");
-      yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
-      yield* git(root, "add", "-A");
-      yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i");
-      yield* fs.makeDirectory(path.join(root, "src"));
-      yield* fs.writeFileString(
-        path.join(root, "src/cart.ts"),
-        "export const purchaseTotal = 1;\n",
-      );
-      const before = env.provider!.invocations.length;
-      const verdict = yield* (yield* CardVerifier).verify({
-        sessionId: session,
-        projectId: project.id,
-        goalInstanceId: "g1",
-        card,
-        worktree: { toolRoot: root, deniedRoots: [] },
-        report: "Done.",
-      });
-      expect(env.provider!.invocations.length).toBe(before);
-      expect(CardVerdict.$is("Failed")(verdict)).toBe(true);
-      const failure = CardVerdict.$is("Failed")(verdict) ? verdict.failure : undefined;
-      expect(failure?._tag).toBe("Rejected");
-      const note = failure?._tag === "Rejected" ? failure.note : "";
-      expect(note).toContain("src/cart.ts");
-      expect(note).toContain("purchaseTotal");
-      expect(note).toContain("order");
-    }),
+testAgent({ testProvider: {} })("Goal task verifier wiki", (it) => {
+  it.effect(
+    "a changed file exporting a forbidden synonym fails the Goal task without a verifier",
+    () =>
+      Effect.gen(function* () {
+        const { env, fs, project, session } = yield* setup("g1");
+        const path = yield* Path.Path;
+        const root = project.root;
+        yield* fs.writeFileString(path.join(root, "base.ts"), "export const a = 1;\n");
+        yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
+        yield* git(root, "add", "-A");
+        yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i");
+        yield* fs.makeDirectory(path.join(root, "src"));
+        yield* fs.writeFileString(
+          path.join(root, "src/cart.ts"),
+          "export const purchaseTotal = 1;\n",
+        );
+        const before = env.provider!.invocations.length;
+        const verdict = yield* (yield* GoalTaskVerifier).verify({
+          sessionId: session,
+          projectId: project.id,
+          goalInstanceId: "g1",
+          goalTask,
+          worktree: { toolRoot: root, deniedRoots: [] },
+          report: "Done.",
+        });
+        expect(env.provider!.invocations.length).toBe(before);
+        expect(GoalTaskVerdict.$is("Failed")(verdict)).toBe(true);
+        const failure = GoalTaskVerdict.$is("Failed")(verdict) ? verdict.failure : undefined;
+        expect(failure?._tag).toBe("Rejected");
+        const note = failure?._tag === "Rejected" ? failure.note : "";
+        expect(note).toContain("src/cart.ts");
+        expect(note).toContain("purchaseTotal");
+        expect(note).toContain("order");
+      }),
   );
 
   it.effect("the verifier reads the vocabulary of the conversation's Goal", () =>
     Effect.gen(function* () {
       const { env, project, session } = yield* setup("g1");
       const verify = (goalInstanceId: string) =>
-        Effect.flatMap(Effect.service(CardVerifier), (verifier) =>
+        Effect.flatMap(Effect.service(GoalTaskVerifier), (verifier) =>
           verifier.verify({
             sessionId: session,
             projectId: project.id,
             goalInstanceId,
-            card,
+            goalTask,
             worktree: { toolRoot: project.root, deniedRoots: [] },
             report: "Done.",
           }),
@@ -146,11 +148,11 @@ testAgent({ testProvider: {} })("card verifier wiki", (it) => {
       yield* fs.writeFileString(path.join(root, "src/cart.ts"), "export const orderTotal = 1;\n");
       yield* fs.writeFileString(path.join(root, "outside.txt"), "outside-note\n");
       yield* fs.writeFileString(path.join(root, "pnpm-lock.yaml"), "LOCKFILE_SENTINEL_BODY\n");
-      yield* (yield* CardVerifier).verify({
+      yield* (yield* GoalTaskVerifier).verify({
         sessionId: session,
         projectId: project.id,
         goalInstanceId: "g1",
-        card: { ...card, boundaries: ["base.ts", "src/"] },
+        goalTask: { ...goalTask, boundaries: ["base.ts", "src/"] },
         worktree: { toolRoot: root, deniedRoots: [] },
         report: "Done.",
       });
@@ -184,11 +186,11 @@ testAgent({ testProvider: {} })("card verifier wiki", (it) => {
       yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i");
       yield* fs.writeFileString(path.join(root, "결정.md"), "바꿈\n");
       yield* fs.writeFileString(path.join(root, "새 문서.md"), "본문\n");
-      const verify = (yield* CardVerifier).verify({
+      const verify = (yield* GoalTaskVerifier).verify({
         sessionId: session,
         projectId: project.id,
         goalInstanceId: "g1",
-        card: { ...card, boundaries: ["결정.md"] },
+        goalTask: { ...goalTask, boundaries: ["결정.md"] },
         worktree: { toolRoot: root, deniedRoots: [] },
         report: "Done.",
       });
@@ -231,11 +233,11 @@ testAgent({ testProvider: {} })("card verifier wiki", (it) => {
         (file) => fs.writeFileString(path.join(root, file), ""),
         { discard: true, concurrency: 16 },
       );
-      yield* (yield* CardVerifier).verify({
+      yield* (yield* GoalTaskVerifier).verify({
         sessionId: session,
         projectId: project.id,
         goalInstanceId: "g1",
-        card,
+        goalTask,
         worktree: { toolRoot: root, deniedRoots: [] },
         report: "Done.",
       });
@@ -245,27 +247,29 @@ testAgent({ testProvider: {} })("card verifier wiki", (it) => {
     }),
   );
 
-  it.effect("tells the verifier nothing about changes for a card already on the Goal branch", () =>
-    Effect.gen(function* () {
-      const { env, fs, project, session } = yield* setup("g1");
-      const root = project.root;
-      yield* fs.writeFileString(`${root}/base.ts`, "export const a = 1;\n");
-      yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
-      yield* git(root, "add", "-A");
-      yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i");
-      yield* (yield* CardVerifier).verify({
-        sessionId: session,
-        projectId: project.id,
-        goalInstanceId: "g1",
-        card,
-        worktree: { toolRoot: root, deniedRoots: [] },
-        report: "The Goal branch took in main.",
-        onGoalBranch: true,
-      });
-      const prompt = userMessageOfVerifier(env.provider!.invocations, session);
-      expect(prompt).toContain("The Goal branch took in main.");
-      expect(prompt).not.toContain("Changes against Goal branch");
-    }),
+  it.effect(
+    "tells the verifier nothing about changes for a Goal task already on the Goal branch",
+    () =>
+      Effect.gen(function* () {
+        const { env, fs, project, session } = yield* setup("g1");
+        const root = project.root;
+        yield* fs.writeFileString(`${root}/base.ts`, "export const a = 1;\n");
+        yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
+        yield* git(root, "add", "-A");
+        yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i");
+        yield* (yield* GoalTaskVerifier).verify({
+          sessionId: session,
+          projectId: project.id,
+          goalInstanceId: "g1",
+          goalTask,
+          worktree: { toolRoot: root, deniedRoots: [] },
+          report: "The Goal branch took in main.",
+          onGoalBranch: true,
+        });
+        const prompt = userMessageOfVerifier(env.provider!.invocations, session);
+        expect(prompt).toContain("The Goal branch took in main.");
+        expect(prompt).not.toContain("Changes against Goal branch");
+      }),
   );
 
   it.effect("truncates oversized diffs cleanly in the verifier prompt", () =>
@@ -282,11 +286,11 @@ testAgent({ testProvider: {} })("card verifier wiki", (it) => {
         (_, i) => `line-${i}-abcdefghijklmnopqrstuvwxyz`,
       ).join("\n");
       yield* fs.writeFileString(path.join(root, "big.txt"), `${large}\n`);
-      yield* (yield* CardVerifier).verify({
+      yield* (yield* GoalTaskVerifier).verify({
         sessionId: session,
         projectId: project.id,
         goalInstanceId: "g1",
-        card,
+        goalTask,
         worktree: { toolRoot: root, deniedRoots: [] },
         report: "Done.",
       });

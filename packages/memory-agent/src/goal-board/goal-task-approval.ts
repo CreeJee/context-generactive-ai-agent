@@ -5,25 +5,25 @@ import { ActiveProvider } from "../providers/active-provider.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
-import type { CardApprovalReview } from "../workflow/card.ts";
-import type { GoalArtifact, Card } from "../workflow/workflow.ts";
+import type { GoalTaskApprovalReview } from "../workflow/goal-task.ts";
+import type { GoalArtifact, GoalTask } from "../workflow/workflow.ts";
 
-/** Cards the planner added to a board whose project runs in the auto permission mode. */
-export interface CardApprovalRequest {
+/** Goal tasks the planner added to a board whose project runs in the auto permission mode. */
+export interface GoalTaskApprovalRequest {
   readonly project: Project;
   readonly sessionId: string;
   readonly goal: GoalArtifact;
-  readonly cards: readonly Card[];
+  readonly goalTasks: readonly GoalTask[];
 }
 
-/** What the reviewer reads: the Goal's bounds and the work each card would do. */
-const ReviewedCards = Schema.Struct({
+/** What the reviewer reads: the Goal's bounds and the work each Goal task would do. */
+const ReviewedGoalTasks = Schema.Struct({
   goal: Schema.Struct({
     statement: Schema.String,
     constraints: Schema.Array(Schema.String),
     nonGoals: Schema.Array(Schema.String),
   }),
-  cards: Schema.Array(
+  goalTasks: Schema.Array(
     Schema.Struct({
       id: Schema.String,
       title: Schema.String,
@@ -32,18 +32,18 @@ const ReviewedCards = Schema.Struct({
     }),
   ),
 });
-const encodeReviewed = Schema.encodeEffect(Schema.fromJsonString(ReviewedCards));
+const encodeReviewed = Schema.encodeEffect(Schema.fromJsonString(ReviewedGoalTasks));
 
 /** The reviewer is not asked when nothing could be read; the user decides then. */
-const unreviewed: CardApprovalReview = {
+const unreviewed: GoalTaskApprovalReview = {
   decision: "ask",
-  reason: i18n._(msg`카드를 자동으로 검토하지 못해서 직접 확인이 필요합니다.`),
+  reason: i18n._(msg`Goal 태스크를 자동으로 검토하지 못해서 직접 확인이 필요합니다.`),
 };
 
 const reviewFromVerdict = (verdict: {
   readonly decision: "allow" | "ask" | "block";
   readonly reason: string;
-}): Option.Option<CardApprovalReview> =>
+}): Option.Option<GoalTaskApprovalReview> =>
   Match.value(verdict.decision).pipe(
     Match.when("allow", () => Option.none()),
     Match.whenOr("ask", "block", (decision) => Option.some({ decision, reason: verdict.reason })),
@@ -51,39 +51,39 @@ const reviewFromVerdict = (verdict: {
   );
 
 /**
- * The auto permission mode's judgement on cards the planner added: none when they may run, or the
+ * The auto permission mode's judgement on Goal tasks the planner added: none when they may run, or the
  * review that leaves them to the user.
  */
-export class CardApprovalReviewer extends Context.Service<
-  CardApprovalReviewer,
+export class GoalTaskApprovalReviewer extends Context.Service<
+  GoalTaskApprovalReviewer,
   {
     readonly review: (
-      request: CardApprovalRequest,
-    ) => Effect.Effect<Option.Option<CardApprovalReview>>;
+      request: GoalTaskApprovalRequest,
+    ) => Effect.Effect<Option.Option<GoalTaskApprovalReview>>;
   }
->()("memory-agent/goal-board/card-approval/CardApprovalReviewer") {
-  /** The permission classifier on the planner's model reviews the cards as one call. */
+>()("memory-agent/goal-board/goal-task-approval/GoalTaskApprovalReviewer") {
+  /** The permission classifier on the planner's model reviews the Goal tasks as one call. */
   static readonly layer = Layer.effect(
-    CardApprovalReviewer,
+    GoalTaskApprovalReviewer,
     Effect.gen(function* () {
       const classifier = yield* PermissionClassifier;
       const active = yield* ActiveProvider;
       const sessions = yield* Sessions;
       return {
-        review: Effect.fn("CardApprovalReviewer.review")(
-          function* (request: CardApprovalRequest) {
+        review: Effect.fn("GoalTaskApprovalReviewer.review")(
+          function* (request: GoalTaskApprovalRequest) {
             const session = yield* sessions.get(request.sessionId);
             const selection = yield* active.selectedFor("planner", session.model);
             return yield* Option.match(Option.fromNullishOr(selection), {
               onNone: () => Effect.succeedSome(unreviewed),
               onSome: (plannerModel) =>
-                encodeReviewed({ goal: request.goal, cards: request.cards }).pipe(
+                encodeReviewed({ goal: request.goal, goalTasks: request.goalTasks }).pipe(
                   Effect.flatMap((argumentsJson) =>
                     classifier.classify({
                       project: request.project,
                       sessionId: request.sessionId,
                       selection: plannerModel,
-                      toolName: "add_board_cards",
+                      toolName: "add_goal_tasks",
                       argumentsJson,
                     }),
                   ),
@@ -91,7 +91,7 @@ export class CardApprovalReviewer extends Context.Service<
                 ),
             });
           },
-          // Fails closed: anything that keeps the review from running leaves the cards to the user.
+          // Fails closed: anything that keeps the review from running leaves the Goal tasks to the user.
           Effect.catch(() => Effect.succeedSome(unreviewed)),
           Effect.catchDefect(() => Effect.succeedSome(unreviewed)),
         ),

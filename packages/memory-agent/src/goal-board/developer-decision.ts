@@ -13,8 +13,8 @@ import {
 import { SqlClient, type Statement } from "effect/sql";
 import { Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import { AppEvents } from "../events/app-events.ts";
-import { BoardStorageFailed, BoardStorageReason } from "./card-attempts.ts";
-import { BoardAuthor, type CardStatus } from "../workflow/card.ts";
+import { BoardStorageFailed, BoardStorageReason } from "./goal-task-attempts.ts";
+import { BoardAuthor, type GoalTaskStatus } from "../workflow/goal-task.ts";
 import {
   ownerWorkflowEngineLayer,
   suspendedRetrySchedule,
@@ -27,7 +27,7 @@ import {
   DecisionAnswer,
   DecisionCloseReason,
   type DecisionState as DecisionStateCases,
-  goalDecisionCardId,
+  goalWideDecisionId,
   DeveloperDecisionRequest,
   preReleaseChoices,
 } from "./contracts.ts";
@@ -38,14 +38,14 @@ import {
 } from "./developer-decision-schema.ts";
 
 export { DecisionKind } from "./developer-decision-schema.ts";
-export { DecisionAnswer, DecisionCloseReason, goalDecisionCardId, type DeveloperDecisionRequest };
+export { DecisionAnswer, DecisionCloseReason, goalWideDecisionId, type DeveloperDecisionRequest };
 
-/** Whether a request kind is about one card or the whole Goal. */
-const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.match({
-  IntegrationConflict: () => "card" as const,
-  ImpactUnclear: () => "card" as const,
-  RetryExhausted: () => "card" as const,
-  FileOverlap: () => "card" as const,
+/** Whether a request kind is about one Goal task or the whole Goal. */
+const decisionSubject: (kind: DecisionKind) => "goalTask" | "goal" = DecisionKind.match({
+  IntegrationConflict: () => "goalTask" as const,
+  ImpactUnclear: () => "goalTask" as const,
+  RetryExhausted: () => "goalTask" as const,
+  FileOverlap: () => "goalTask" as const,
   ProtectedBranchMerge: () => "goal" as const,
   MergeConflict: () => "goal" as const,
   SpecVerificationRejected: () => "goal" as const,
@@ -53,9 +53,9 @@ const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.ma
 });
 
 /**
- * Each choice and the card status it leads to; Goal-level choices move no card. Goal orchestration
+ * Each choice and the Goal task status it leads to; Goal-level choices move no Goal task. Goal orchestration
  * reads the answer itself for what to do next (for example `wait` and `proceed` both make the
- * card ready again).
+ * Goal task ready again).
  */
 const decisionChoices = {
   IntegrationConflict: { resolved: "verify", rework: "ready", stop: "blocked" },
@@ -69,27 +69,28 @@ const decisionChoices = {
 } as const satisfies {
   readonly [Tag in keyof typeof DecisionAnswer.cases]: Record<
     (typeof DecisionAnswer.cases)[Tag]["to"]["fields"]["choice"]["Type"],
-    CardStatus | null
+    GoalTaskStatus | null
   >;
 };
 
-const answeredCardStatus: (answer: DecisionAnswer) => CardStatus | null = DecisionAnswer.match({
-  IntegrationConflict: ({ choice }) => decisionChoices.IntegrationConflict[choice],
-  ImpactUnclear: ({ choice }) => decisionChoices.ImpactUnclear[choice],
-  RetryExhausted: ({ choice }) => decisionChoices.RetryExhausted[choice],
-  ProtectedBranchMerge: ({ choice }) => decisionChoices.ProtectedBranchMerge[choice],
-  MergeConflict: ({ choice }) => decisionChoices.MergeConflict[choice],
-  FileOverlap: ({ choice }) => decisionChoices.FileOverlap[choice],
-  SpecVerificationRejected: ({ choice }) => decisionChoices.SpecVerificationRejected[choice],
-  PreReleaseReview: ({ choice }) => decisionChoices.PreReleaseReview[choice],
-});
+const answeredGoalTaskStatus: (answer: DecisionAnswer) => GoalTaskStatus | null =
+  DecisionAnswer.match({
+    IntegrationConflict: ({ choice }) => decisionChoices.IntegrationConflict[choice],
+    ImpactUnclear: ({ choice }) => decisionChoices.ImpactUnclear[choice],
+    RetryExhausted: ({ choice }) => decisionChoices.RetryExhausted[choice],
+    ProtectedBranchMerge: ({ choice }) => decisionChoices.ProtectedBranchMerge[choice],
+    MergeConflict: ({ choice }) => decisionChoices.MergeConflict[choice],
+    FileOverlap: ({ choice }) => decisionChoices.FileOverlap[choice],
+    SpecVerificationRejected: ({ choice }) => decisionChoices.SpecVerificationRejected[choice],
+    PreReleaseReview: ({ choice }) => decisionChoices.PreReleaseReview[choice],
+  });
 
 /** Where a request stands (`contracts.ts`). */
 export type DecisionState = DecisionStateCases;
 export const DecisionState = Data.taggedEnum<DecisionState>();
 
 /**
- * What a request asks about, one case per kind. The same occasion of a card is the same request,
+ * What a request asks about, one case per kind. The same occasion of a Goal task is the same request,
  * however its facts changed meanwhile.
  */
 export type DecisionOccasion = Data.TaggedEnum<{
@@ -131,19 +132,19 @@ export type DecisionAsked = {
 }[DecisionKind["_tag"]];
 
 /** What Goal orchestration asks. Asking the same occasion again adds changed facts to its request. */
-export type DecisionRequestInput = DecisionAsked & {
+export type DeveloperDecisionRequestInput = DecisionAsked & {
   readonly sessionId: string;
   readonly goalInstanceId: string;
-  readonly cardId: string;
-  /** Recorded on the card's move to `developer_decision`. */
+  readonly goalTaskId: string;
+  /** Recorded on the Goal task's move to `developer_decision`. */
   readonly author: BoardAuthor;
 };
 
-/** A person's answer, admitted only when it names the request's own session, Goal and card. */
+/** A person's answer, admitted only when it names the request's own session, Goal and Goal task. */
 export interface DecisionAnswerInput {
   readonly sessionId: string;
   readonly goalInstanceId: string;
-  readonly cardId: string;
+  readonly goalTaskId: string;
   readonly requestId: string;
   /** The facts the person answered; older ones than the latest are refused. */
   readonly factsSeq: number;
@@ -153,10 +154,10 @@ export interface DecisionAnswerInput {
 /** Which requests a read, a count or a close is about. */
 export type DecisionScope = Data.TaggedEnum<{
   Request: { readonly requestId: string };
-  Card: {
+  GoalTask: {
     readonly sessionId: string;
     readonly goalInstanceId: string;
-    readonly cardId: string;
+    readonly goalTaskId: string;
   };
   Goal: { readonly sessionId: string; readonly goalInstanceId: string };
 }>;
@@ -167,7 +168,7 @@ export class DeveloperDecisionRefused extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("DeveloperDecisionRefused", {
   reason: Schema.Literals([
-    "card_missing",
+    "goal_task_missing",
     "goal_superseded",
     "request_missing",
     "request_mismatch",
@@ -182,8 +183,8 @@ export const DeveloperDecisionExecution = Workflow.make(developerDecisionWorkflo
   payload: DeveloperDecisionPayload,
   success: Schema.Struct({ answer: DecisionAnswer, applied: Schema.Boolean }),
   error: WorkflowStorageError,
-  idempotencyKey: ({ sessionId, goalInstanceId, cardId, key }) =>
-    [sessionId, goalInstanceId, cardId, key].join("\u0000"),
+  idempotencyKey: ({ sessionId, goalInstanceId, goalTaskId, key }) =>
+    [sessionId, goalInstanceId, goalTaskId, key].join("\u0000"),
   suspendedRetrySchedule,
 });
 
@@ -192,26 +193,26 @@ const DecisionAnswered = DurableDeferred.make("DeveloperDecision/Answer", {
 });
 
 /**
- * Moves the answered card as the user. A card that left `developer_decision`, or a Goal that was
- * replaced meanwhile, keeps the answer but moves nothing; a Goal-level answer has no card.
+ * Moves the answered Goal task as the user. A Goal task that left `developer_decision`, or a Goal that was
+ * replaced meanwhile, keeps the answer but moves nothing; a Goal-level answer has no Goal task.
  */
 const applyAnswer = (payload: DeveloperDecisionPayload, answer: DecisionAnswer) =>
   Effect.gen(function* () {
     const workflows = yield* Workflows;
-    const to = answeredCardStatus(answer);
+    const to = answeredGoalTaskStatus(answer);
     if (
       to === null ||
       (yield* workflows.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId
     )
       return false;
     return yield* workflows
-      .transitionCard(
+      .transitionGoalTask(
         payload.sessionId,
         {
-          cardId: payload.cardId,
+          goalTaskId: payload.goalTaskId,
           from: "developer_decision",
           to,
-          detail: `card ${payload.cardId} decided: ${answer.choice}`,
+          detail: `Goal task ${payload.goalTaskId} decided: ${answer.choice}`,
         },
         BoardAuthor.cases.User.make({}),
       )
@@ -308,11 +309,11 @@ const make = Effect.gen(function* () {
    * and where it stands. A stored answer decides over a close, and an interrupt with no recorded
    * reason is a close too.
    */
-  const decisionRequests = sql`(
+  const developerDecisionRequests = sql`(
     SELECT e.execution_id AS request_id,
       e.payload_json ->> '$.sessionId' AS session_id,
       e.payload_json ->> '$.goalInstanceId' AS goal_instance_id,
-      e.payload_json ->> '$.cardId' AS card_id,
+      e.payload_json ->> '$.goalTaskId' AS goal_task_id,
       e.payload_json ->> '$.key' AS key,
       e.status AS execution_status,
       facts.seq AS facts_seq,
@@ -339,7 +340,7 @@ const make = Effect.gen(function* () {
     'requestId', request.request_id,
     'sessionId', request.session_id,
     'goalInstanceId', request.goal_instance_id,
-    'cardId', request.card_id,
+    'goalTaskId', request.goal_task_id,
     'kind', json(request.kind_json),
     'factsSeq', request.facts_seq,
     'factsChanged', json(CASE WHEN request.facts_seq > 1 THEN 'true' ELSE 'false' END),
@@ -365,9 +366,9 @@ const make = Effect.gen(function* () {
   const inScope = (scope: DecisionScope): Condition =>
     DecisionScope.$match(scope, {
       Request: ({ requestId }): Condition => sql`request.request_id = ${requestId}`,
-      Card: ({ sessionId, goalInstanceId, cardId }): Condition =>
+      GoalTask: ({ sessionId, goalInstanceId, goalTaskId }): Condition =>
         sql`request.session_id = ${sessionId} AND request.goal_instance_id = ${goalInstanceId}
-          AND request.card_id = ${cardId}`,
+          AND request.goal_task_id = ${goalTaskId}`,
       Goal: ({ sessionId, goalInstanceId }): Condition =>
         sql`request.session_id = ${sessionId} AND request.goal_instance_id = ${goalInstanceId}`,
     });
@@ -377,13 +378,13 @@ const make = Effect.gen(function* () {
   const requestsWhere = (conditions: ReadonlyArray<Condition>, order: Condition) =>
     sql`SELECT json_group_array(json_object('key', request.key, 'request', json(${requestJson}))
         ORDER BY ${order}) AS value
-      FROM ${decisionRequests} WHERE ${sql.and(conditions)}`.pipe(
+      FROM ${developerDecisionRequests} WHERE ${sql.and(conditions)}`.pipe(
       aggregated(Schema.Array(StoredRequest)),
     );
   const countWhere = (conditions: ReadonlyArray<Condition>) =>
     mapStoreFailure(
       Effect.flatMap(
-        sql`SELECT count(*) AS count FROM ${decisionRequests} WHERE ${sql.and(conditions)}`,
+        sql`SELECT count(*) AS count FROM ${developerDecisionRequests} WHERE ${sql.and(conditions)}`,
         Schema.decodeUnknownEffect(CountRow),
       ),
     ).pipe(Effect.map(([row]) => row.count));
@@ -406,7 +407,7 @@ const make = Effect.gen(function* () {
     );
   const requestsOf = (conditions: ReadonlyArray<Condition>, order: Condition) =>
     sql`SELECT json_group_array(json(${requestJson}) ORDER BY ${order}) AS value
-      FROM ${decisionRequests} WHERE ${sql.and(conditions)}`.pipe(
+      FROM ${developerDecisionRequests} WHERE ${sql.and(conditions)}`.pipe(
       aggregated(Schema.Array(DeveloperDecisionRequest)),
     );
 
@@ -421,7 +422,7 @@ const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const added = yield* mapStoreFailure(sql`
         INSERT INTO developer_decision_facts (execution_id, seq, kind_json, observed_at)
-        SELECT request.request_id, request.facts_seq + 1, ${json}, ${now} FROM ${decisionRequests}
+        SELECT request.request_id, request.facts_seq + 1, ${json}, ${now} FROM ${developerDecisionRequests}
         WHERE request.request_id = ${requestId} AND request.state = 'Pending'
           AND request.kind_json IS NOT ${json}
         RETURNING execution_id`);
@@ -478,16 +479,16 @@ const make = Effect.gen(function* () {
 
   return {
     /**
-     * Moves the card to `developer_decision` and starts a durable wait for the answer. A request with
-     * the same session, Goal, card and occasion is the existing one, whatever its state; facts
+     * Moves the Goal task to `developer_decision` and starts a durable wait for the answer. A request with
+     * the same session, Goal, Goal task and occasion is the existing one, whatever its state; facts
      * that changed since are added to it while it waits.
      */
-    request: (input: DecisionRequestInput) =>
+    request: (input: DeveloperDecisionRequestInput) =>
       Effect.gen(function* () {
         const payload: DeveloperDecisionPayload = {
           sessionId: input.sessionId,
           goalInstanceId: input.goalInstanceId,
-          cardId: input.cardId,
+          goalTaskId: input.goalTaskId,
           key: occasionKey(input.occasion),
         };
         const requestId = yield* DeveloperDecisionExecution.executionId(payload);
@@ -505,33 +506,33 @@ const make = Effect.gen(function* () {
           Match.when("goal", () =>
             Effect.when(
               Effect.fail(DeveloperDecisionRefused.make({ reason: "request_mismatch" })),
-              Effect.succeed(input.cardId !== goalDecisionCardId),
+              Effect.succeed(input.goalTaskId !== goalWideDecisionId),
             ),
           ),
-          Match.when("card", () =>
+          Match.when("goalTask", () =>
             workflows.get(input.sessionId).pipe(
               Effect.flatMap((state) =>
                 Effect.fromOption(
                   Option.fromUndefinedOr(
-                    state.plan?.cards.find((card) => card.id === input.cardId),
+                    state.plan?.goalTasks.find((goalTask) => goalTask.id === input.goalTaskId),
                   ),
-                  () => DeveloperDecisionRefused.make({ reason: "card_missing" }),
+                  () => DeveloperDecisionRefused.make({ reason: "goal_task_missing" }),
                 ),
               ),
-              // The card moves first: a wait never exists for a card Goal orchestration still runs.
-              Effect.flatMap((card) =>
+              // The Goal task moves first: a wait never exists for a Goal task Goal orchestration still runs.
+              Effect.flatMap((goalTask) =>
                 Effect.when(
-                  workflows.transitionCard(
+                  workflows.transitionGoalTask(
                     input.sessionId,
                     {
-                      cardId: input.cardId,
-                      from: card.status,
+                      goalTaskId: input.goalTaskId,
+                      from: goalTask.status,
                       to: "developer_decision",
-                      detail: `card ${input.cardId} waits for a decision: ${tagOf(input.kind)}`,
+                      detail: `Goal task ${input.goalTaskId} waits for a decision: ${tagOf(input.kind)}`,
                     },
                     input.author,
                   ),
-                  Effect.succeed(card.status !== "developer_decision"),
+                  Effect.succeed(goalTask.status !== "developer_decision"),
                 ),
               ),
             ),
@@ -560,7 +561,7 @@ const make = Effect.gen(function* () {
       }),
 
     /**
-     * Completes the wait with a person's answer and moves the card. The same answer again is
+     * Completes the wait with a person's answer and moves the Goal task. The same answer again is
      * accepted; a different one is refused. Closed requests, other Goals' requests and answers to
      * facts that changed since are refused.
      */
@@ -574,7 +575,7 @@ const make = Effect.gen(function* () {
         if (
           request.sessionId !== input.sessionId ||
           request.goalInstanceId !== input.goalInstanceId ||
-          request.cardId !== input.cardId
+          request.goalTaskId !== input.goalTaskId
         )
           return yield* DeveloperDecisionRefused.make({ reason: "request_mismatch" });
         yield* Effect.when(
@@ -584,7 +585,7 @@ const make = Effect.gen(function* () {
         const payload: DeveloperDecisionPayload = {
           sessionId: request.sessionId,
           goalInstanceId: request.goalInstanceId,
-          cardId: request.cardId,
+          goalTaskId: request.goalTaskId,
           key,
         };
         const followStoredAnswer = Effect.gen(function* () {
@@ -593,8 +594,8 @@ const make = Effect.gen(function* () {
             Effect.fail(DeveloperDecisionRefused.make({ reason: "answer_conflict" })),
             Effect.succeed(!sameAnswer(answer, input.answer)),
           );
-          // Joins the run, so the card has moved when the answer returns. A failed move stays a
-          // failure: the answer is stored, but the card did not leave developer_decision.
+          // Joins the run, so the Goal task has moved when the answer returns. A failed move stays a
+          // failure: the answer is stored, but the Goal task did not leave developer_decision.
           yield* provideEngine(DeveloperDecisionExecution.execute(payload));
           return (yield* readStored(input.requestId)).request;
         });
@@ -644,7 +645,7 @@ const make = Effect.gen(function* () {
     /** Closes the session's open waits whose Goal is no longer the session's current one. */
     closeSuperseded,
 
-    /** A request in any state, for Goal orchestration to read the answer after the card moved. */
+    /** A request in any state, for Goal orchestration to read the answer after the Goal task moved. */
     get: (requestId: string) =>
       Effect.map(
         read(requestId),
@@ -665,7 +666,7 @@ const make = Effect.gen(function* () {
     unfollowedAnswers: (sessionId: string, goalInstanceId: string) =>
       sql`SELECT json_group_array(json_object('request', json(${requestJson}),
           'answer', json(request.answer_json)) ORDER BY ${oldestFirst}) AS value
-        FROM ${decisionRequests}
+        FROM ${developerDecisionRequests}
         WHERE ${sql.and([
           inScope(DecisionScope.Goal({ sessionId, goalInstanceId })),
           answered,
@@ -674,11 +675,11 @@ const make = Effect.gen(function* () {
         ])}`.pipe(aggregated(Schema.Array(AnsweredRequest))),
 
     /**
-     * What a person chose for the card's newest answered file overlap with another Goal; none
+     * What a person chose for the Goal task's newest answered file overlap with another Goal; none
      * when nobody chose yet.
      */
     overlapChoice: (scope: DecisionScope, otherGoalInstanceId: string) =>
-      sql`SELECT request.answer_json ->> '$.choice' AS choice FROM ${decisionRequests}
+      sql`SELECT request.answer_json ->> '$.choice' AS choice FROM ${developerDecisionRequests}
         WHERE ${sql.and([
           inScope(scope),
           ofKind(["FileOverlap"]),
@@ -691,9 +692,12 @@ const make = Effect.gen(function* () {
         Effect.map((rows) => Option.map(EffectArray.head(rows), (row) => row.choice)),
       ),
 
-    /** A card's requests in any state, newest first. */
-    forCard: (sessionId: string, goalInstanceId: string, cardId: string) =>
-      requestsOf([inScope(DecisionScope.Card({ sessionId, goalInstanceId, cardId }))], newestFirst),
+    /** A Goal task's requests in any state, newest first. */
+    forGoalTask: (sessionId: string, goalInstanceId: string, goalTaskId: string) =>
+      requestsOf(
+        [inScope(DecisionScope.GoalTask({ sessionId, goalInstanceId, goalTaskId }))],
+        newestFirst,
+      ),
 
     /** A Goal instance's requests in any state, newest first. */
     forGoal: (sessionId: string, goalInstanceId: string) =>
@@ -706,7 +710,7 @@ const make = Effect.gen(function* () {
 });
 
 /**
- * Durable `developer_decision` waits of cards. Each wait is an Effect Workflow whose answer is a
+ * Durable `developer_decision` waits of Goal tasks. Each wait is an Effect Workflow whose answer is a
  * schema-typed DurableDeferred, so a restart resumes it; a close interrupts it.
  */
 export class DeveloperDecisions extends Context.Service<

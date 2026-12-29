@@ -50,14 +50,14 @@ import { ScanState } from "../improve/contracts.ts";
 import { KagiStatus } from "../kagi/contracts.ts";
 import { QueueEditRequest, type UserMessageDelivery } from "../queue/queue-state.ts";
 import {
-  CardFolderView,
+  GoalTaskFolderView,
   DeveloperDecisionRequest,
-  RunningBoardCardView,
+  RunningBoardGoalTaskView,
   BoardMode,
   GoalScheduleView,
   BoardStarted,
 } from "../goal-board/contracts.ts";
-import { VerdictFailure } from "../goal-board/failures.ts";
+import { VerdictFailure } from "../goal-board/goal-task-failure-reasons.ts";
 import type { EditorMcpServer } from "../mcp/contracts.ts";
 import {
   type DownloadPurpose,
@@ -81,7 +81,7 @@ import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
 import { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import { SubagentMessageSent, SubagentStatusView } from "../subagents/subagent-state.ts";
-import { CardCounts, CardRisk, CardStatus } from "../workflow/card.ts";
+import { GoalTaskCounts, GoalTaskRisk, GoalTaskStatus } from "../workflow/goal-task.ts";
 import {
   BoardEdit as BoardEditSchema,
   type BoardEdit,
@@ -173,13 +173,13 @@ const RunSummary = Schema.Struct({
     goal: Schema.NullOr(Schema.Struct({ statement: Schema.String, status: Schema.String })),
     /** A ready Plan waits for review even when the permission mode approves it; absent is false. */
     stageOnly: Schema.optional(Schema.Boolean),
-    /** The Plan's cards in their order, each with the board column it stands in. */
+    /** The Plan's Goal tasks in their order, each with the board column it stands in. */
     plan: Schema.NullOr(
       Schema.Struct({
         /** `draft` and `ready` wait for approval; `executing` runs on the board. */
         status: Schema.String,
         summary: Schema.String,
-        cards: Schema.Array(
+        goalTasks: Schema.Array(
           Schema.Struct({
             title: Schema.String,
             description: Schema.String,
@@ -216,7 +216,7 @@ const CompactSummary = Schema.Struct({
   summaryFailed: Schema.Boolean,
 });
 /**
- * The conversation's Plan as a board: its cards in Plan order, each with its column, its contract
+ * The conversation's Plan as a board: its Goal tasks in Plan order, each with its column, its contract
  * and whether a hold or a pending approval keeps it from running. Null `plan` before the Goal has
  * one.
  */
@@ -224,20 +224,20 @@ const BoardSummary = Schema.Struct({
   plan: Schema.NullOr(
     Schema.Struct({ version: Schema.Int, status: PlanStatus, summary: Schema.String }),
   ),
-  cards: Schema.Array(
+  goalTasks: Schema.Array(
     Schema.Struct({
-      card: Schema.Struct({
+      goalTask: Schema.Struct({
         id: Schema.String,
         title: Schema.String,
         description: Schema.String,
-        status: CardStatus,
+        status: GoalTaskStatus,
         dependsOn: Schema.Array(Schema.String),
         acceptanceCriteria: Schema.Array(Schema.String),
         boundaries: Schema.optionalKey(Schema.Array(Schema.String)),
-        risk: Schema.optionalKey(CardRisk),
+        risk: Schema.optionalKey(GoalTaskRisk),
         requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
         developerDecision: Schema.optionalKey(Schema.String),
-        hold: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
+        suspended: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
         approval: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
       }),
     }),
@@ -245,22 +245,24 @@ const BoardSummary = Schema.Struct({
 });
 export type BoardSummary = typeof BoardSummary.Type;
 /**
- * One conversation's Plan among its project's boards, without its cards: the cards in each column
+ * One conversation's Plan among its project's boards, without its Goal tasks: the Goal tasks in each column
  * and those waiting for approval. A Plan that ended is not listed.
  */
 const ProjectBoardSummary = Schema.Struct({
   sessionId: Schema.String,
   sessionTitle: Schema.NullOr(Schema.String),
   plan: Schema.Struct({ version: Schema.Int, status: PlanStatus, summary: Schema.String }),
-  counts: CardCounts,
+  counts: GoalTaskCounts,
   boardRunning: Schema.Boolean,
   /** The conversation's place among the project's Goals, from 0: the order boards take turns in. */
   rank: Schema.Finite,
-  awaitingApproval: Schema.Array(Schema.Struct({ cardId: Schema.String, title: Schema.String })),
+  awaitingApproval: Schema.Array(
+    Schema.Struct({ goalTaskId: Schema.String, title: Schema.String }),
+  ),
 });
 export type ProjectBoardSummary = typeof ProjectBoardSummary.Type;
 /**
- * Whether the conversation's Goal runs as a Goal board, whose orchestration assigns the cards, and while
+ * Whether the conversation's Goal runs as a Goal board, whose orchestration assigns the Goal tasks, and while
  * it does, how its orchestration stands, which verifications ended without a verdict and how the project
  * schedules the Goal.
  */
@@ -273,8 +275,8 @@ const RunningBoardSummary = Schema.Union([
     orchestration: LoopHealth,
     plannerStalled: Schema.Boolean,
     goalPaused: Schema.Boolean,
-    allHeld: Schema.Boolean,
-    unjudgedCards: Schema.Array(Schema.Struct({ cardId: Schema.String })).pipe(
+    allGoalTasksSuspended: Schema.Boolean,
+    unjudgedGoalTasks: Schema.Array(Schema.Struct({ goalTaskId: Schema.String })).pipe(
       Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
     ),
     unjudgedExpectedResults: Schema.Array(Schema.Struct({ expectedResultId: Schema.String })),
@@ -282,11 +284,11 @@ const RunningBoardSummary = Schema.Union([
       Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean }),
     ),
     schedule: Schema.NullOr(GoalScheduleView),
-    cards: Schema.Array(RunningBoardCardView),
+    goalTasks: Schema.Array(RunningBoardGoalTaskView),
   }),
 ]);
 export type RunningBoardSummary = typeof RunningBoardSummary.Type;
-/** A board change saved (`Applied`), or stored as a request for an executing card (`Requested`). */
+/** A board change saved (`Applied`), or stored as a request for an executing Goal task (`Requested`). */
 const BoardChangeAnswer = Schema.Struct({ _tag: Schema.Literals(["Applied", "Requested"]) }).pipe(
   Schema.encodeKeys({ _tag: "type" }),
 );
@@ -577,7 +579,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     /** The board settings, with the planner's, executor's and verifier's own models. */
     boardSettings: request(BoardSettings, "/api/settings/goal-board"),
 
-    /** Changes card concurrency, project order, or a role model. */
+    /** Changes Goal task concurrency, project order, or a role model. */
     setBoardSettings: (command: BoardSettingsCommand) =>
       send(BoardSettingsCommand, command, BoardSettings, "/api/settings/goal-board"),
 
@@ -957,14 +959,14 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     changeWorkflow: (sessionId: string, change: WorkflowChange) =>
       send(SessionChange, change, Schema.Unknown, `/api/sessions/${encodeURIComponent(sessionId)}`),
 
-    /** The project's open Plans as boards, running boards first; no cards, only their counts. */
+    /** The project's open Plans as boards, running boards first; no Goal tasks, only their counts. */
     projectBoards: (projectId: string) =>
       request(
         Schema.Array(ProjectBoardSummary),
         `/api/projects/${encodeURIComponent(projectId)}/boards`,
       ),
 
-    /** The conversation's Plan as a board: its cards in Plan order. */
+    /** The conversation's Plan as a board: its Goal tasks in Plan order. */
     board: (sessionId: string) =>
       request(BoardSummary, `/api/sessions/${encodeURIComponent(sessionId)}/board`),
 
@@ -973,8 +975,8 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       request(RunningBoardSummary, `/api/sessions/${encodeURIComponent(sessionId)}/running-board`),
 
     /**
-     * Adds, edits, moves or cancels a card as a person does on the board. A change to an executing
-     * card is stored as a request the Goal's planner resolves (`Requested`).
+     * Adds, edits, moves or cancels a Goal task as a person does on the board. A change to an executing
+     * Goal task is stored as a request the Goal's planner resolves (`Requested`).
      */
     editBoard: (sessionId: string, edit: BoardEdit) =>
       send(
@@ -985,9 +987,9 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       ),
 
     /**
-     * Carries out what a person means by dragging a card: hold, release, requeue, approve, reorder,
-     * cancel it or move it to another conversation's Plan. The app decides the card's column and
-     * refuses what the card's state does not fit.
+     * Carries out what a person means by dragging a Goal task: hold, release, requeue, approve, reorder,
+     * cancel it or move it to another conversation's Plan. The app decides the Goal task's column and
+     * refuses what the Goal task's state does not fit.
      */
     boardIntent: (sessionId: string, intent: BoardIntent) =>
       send(
@@ -1015,7 +1017,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 
-    /** Runs again the card, expected result and Goal verifications that ended without a verdict. */
+    /** Runs again the Goal task, expected result and Goal verifications that ended without a verdict. */
     rerunUnjudgedVerifications: (sessionId: string) =>
       send(
         RunningBoardCommand,
@@ -1045,14 +1047,14 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 
-    /** The board's cards and its Goal waiting for a person's decision. */
+    /** The board's Goal tasks and its Goal waiting for a person's decision. */
     decisions: (sessionId: string) =>
       request(
         Schema.Array(DeveloperDecisionRequest),
         `/api/sessions/${encodeURIComponent(sessionId)}/decisions`,
       ),
 
-    /** A person's answer to one decision, for the facts they saw; the card moves as it says. */
+    /** A person's answer to one decision, for the facts they saw; the Goal task moves as it says. */
     answerDecision: (sessionId: string, requestId: string, answer: DecisionAnswerInput) =>
       Schema.encodeEffect(Schema.fromJsonString(DecisionAnswerInput))(answer).pipe(
         Effect.orDie,
@@ -1174,7 +1176,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       );
     },
 
-    /** Sends a person's message to a subagent (queued, card reopened, or routed to planner). */
+    /** Sends a person's message to a subagent (queued, Goal task reopened, or routed to planner). */
     messageSubagent: (sessionId: string, subagentId: string, text: string) =>
       request(
         SubagentMessageSent,
@@ -1182,11 +1184,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         post(JSON.stringify({ text })),
       ),
 
-    /** Where a card's work lives on disk (worktree folder and branch), or null when it has none. */
-    cardFolder: (sessionId: string, cardId: string) =>
+    /** Where a Goal task's work lives on disk (worktree folder and branch), or null when it has none. */
+    goalTaskFolder: (sessionId: string, goalTaskId: string) =>
       request(
-        Schema.NullOr(CardFolderView),
-        `/api/sessions/${encodeURIComponent(sessionId)}/board/cards/${encodeURIComponent(cardId)}/folder`,
+        Schema.NullOr(GoalTaskFolderView),
+        `/api/sessions/${encodeURIComponent(sessionId)}/board/goal-tasks/${encodeURIComponent(goalTaskId)}/folder`,
       ),
 
     /** Calls waiting for the user that could not pause the run. */

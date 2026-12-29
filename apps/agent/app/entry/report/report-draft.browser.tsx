@@ -128,7 +128,7 @@ describe("independent report entry", () => {
           runtime: "node 24",
           provider: "openai",
           model: "gpt",
-          cardConcurrency: null,
+          goalTaskConcurrency: null,
         },
         session: { ref: "abc123", title: null, runCount: 40 },
         integrations: { status: "failed", items: [], truncated: false },

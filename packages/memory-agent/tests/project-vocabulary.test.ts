@@ -84,18 +84,18 @@ testAgent()("project vocabulary", (it) => {
       yield* wiki.promoteOverlay("seed");
       yield* (yield* VocabularyEntriesWithoutEnglishName).change(conversation.projectId, {
         entries: [
-          savedEntry("Card", "One step of a Plan."),
+          savedEntry("Goal task", "One step of a Plan."),
           { ...savedEntry("Order", "What the user corrected it to."), forbiddenSynonyms: ["buy"] },
         ],
       });
       const [added] = yield* vocabularyPromptFor(conversation, false);
       expect(added?.split("\n").slice(2)).toEqual([
-        "- Card: One step of a Plan.",
+        "- Goal task: One step of a Plan.",
         "- 주문 (in English and in code: order; never: purchase, buy): What the user corrected it to.",
       ]);
       expect(added).not.toContain("edit_vocabulary");
 
-      // The conversation's Goal, and so its card agents, read the word as the Goal's Overlay has it.
+      // The conversation's Goal, and so its Goal task agents, read the word as the Goal's Overlay has it.
       yield* sqlExec(
         `INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at)
          VALUES ('${conversation.sessionId}', 'goal', 'now')`,
@@ -122,19 +122,23 @@ testAgent()("project vocabulary", (it) => {
       const wiki = yield* Wiki;
       const entriesWithoutEnglishName = yield* VocabularyEntriesWithoutEnglishName;
       const { save: Save, remove: Remove } = ProjectVocabularyCommand.cases;
-      const card = { koreanName: "Card", meaning: "One step.", forbiddenSynonyms: ["ticket"] };
+      const goalTask = {
+        koreanName: "Goal task",
+        meaning: "One step.",
+        forbiddenSynonyms: ["ticket"],
+      };
 
       // A word without an English name stays out of the wiki, which does not change.
-      expect(yield* vocabulary.edit(projectId, Save.make({ ...card, englishName: null }))).toEqual([
-        { ...card, englishName: null },
-      ]);
+      expect(
+        yield* vocabulary.edit(projectId, Save.make({ ...goalTask, englishName: null })),
+      ).toEqual([{ ...goalTask, englishName: null }]);
       expect(yield* wiki.readBaseRevision(projectId)).toBe(0);
 
       // Given one, it moves to the wiki under its new name.
-      const named = { ...card, koreanName: "카드", englishName: "Card" };
-      expect(yield* vocabulary.edit(projectId, Save.make({ ...named, replaces: "Card" }))).toEqual([
-        named,
-      ]);
+      const named = { ...goalTask, koreanName: "Goal 태스크", englishName: "Goal task" };
+      expect(
+        yield* vocabulary.edit(projectId, Save.make({ ...named, replaces: "Goal task" })),
+      ).toEqual([named]);
       expect(yield* namesOutsideWiki(projectId)).toEqual([]);
       expect(yield* wiki.listOverlays(projectId)).toMatchObject([
         { origin: "user_edit", status: "promoted", promotedRevision: 1, entryCount: 1 },
@@ -142,35 +146,40 @@ testAgent()("project vocabulary", (it) => {
 
       // A meaning a conversation saved for the same word goes with the change that replaces it.
       yield* entriesWithoutEnglishName.change(projectId, {
-        entries: [savedEntry("card", "A saved meaning.")],
+        entries: [savedEntry("goal task", "A saved meaning.")],
       });
       const corrected = { ...named, meaning: "The user's meaning." };
       expect(
-        yield* vocabulary.edit(projectId, Save.make({ ...corrected, replaces: "카드" })),
+        yield* vocabulary.edit(projectId, Save.make({ ...corrected, replaces: "Goal 태스크" })),
       ).toEqual([corrected]);
       expect(yield* namesOutsideWiki(projectId)).toEqual([]);
 
       const taken = yield* Effect.flip(
-        vocabulary.edit(projectId, Save.make({ ...card, koreanName: "CARD", englishName: null })),
+        vocabulary.edit(
+          projectId,
+          Save.make({ ...goalTask, koreanName: "GOAL TASK", englishName: null }),
+        ),
       );
       expect(taken._tag).toBe("VocabularyNameTaken");
       const gone = yield* Effect.flip(
-        vocabulary.edit(projectId, Save.make({ ...named, replaces: "Card" })),
+        vocabulary.edit(projectId, Save.make({ ...named, replaces: "Goal task" })),
       );
       expect(gone._tag).toBe("VocabularyEntryNotFound");
 
       // A change begun from a word that is another by now writes over nothing.
-      const stale = { koreanName: "카드", asRead: named };
+      const stale = { koreanName: "Goal 태스크", asRead: named };
       const changed = yield* Effect.flip(vocabulary.edit(projectId, Remove.make(stale)));
       expect(changed._tag).toBe("VocabularyEntryChanged");
       expect(yield* vocabulary.read(projectId)).toEqual([corrected]);
 
       yield* vocabulary.edit(
         projectId,
-        Save.make({ ...card, englishName: null, replaces: "카드", asRead: corrected }),
+        Save.make({ ...goalTask, englishName: null, replaces: "Goal 태스크", asRead: corrected }),
       );
       expect((yield* wiki.readBase(projectId)).vocabularyEntries).toEqual([]);
-      expect(yield* vocabulary.edit(projectId, Remove.make({ koreanName: "Card" }))).toEqual([]);
+      expect(yield* vocabulary.edit(projectId, Remove.make({ koreanName: "Goal task" }))).toEqual(
+        [],
+      );
     }),
   );
 });

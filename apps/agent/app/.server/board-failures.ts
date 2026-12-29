@@ -1,7 +1,7 @@
 import { Effect, Match, Predicate } from "effect";
 import type {
   BoardEditRefused,
-  CardWorktreeFailed,
+  GoalTaskWorktreeFailed,
   GoalScheduleRefused,
   DeveloperDecisionRefused,
   BoardActionRefused,
@@ -44,7 +44,7 @@ export const boardRefusal = {
         StorageFailed: () => ({ error: "board_storage_failed" }) as const,
       }),
     ),
-  CardWorktreeFailed: ({ reason }: CardWorktreeFailed) =>
+  GoalTaskWorktreeFailed: ({ reason }: GoalTaskWorktreeFailed) =>
     Effect.fail(
       Predicate.isTagged(reason, "InUse")
         ? ({ error: "worktree_in_use" } as const)

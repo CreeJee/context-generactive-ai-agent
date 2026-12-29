@@ -4,7 +4,7 @@ import { expect } from "vite-plus/test";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { workflowRunBindings } from "../../src/workflow/run-bindings.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
+import { BoardAuthor } from "../../src/workflow/goal-task.ts";
 import { WorkflowTools } from "../../src/workflow/tools.ts";
 import {
   NewGoalResolution,
@@ -30,7 +30,7 @@ const goal = {
 
 const plan = {
   summary: "method",
-  cards: [],
+  goalTasks: [],
   risks: [],
   openQuestions: [],
   status: "ready" as const,
@@ -376,7 +376,7 @@ testAgent()("explicit new Goal transition", (it) => {
     }),
   );
 
-  // A failed or cancelled card agent once held every later new Goal back, since nothing a user
+  // A failed or cancelled Goal task agent once held every later new Goal back, since nothing a user
   // could do closed its task further.
   it.effect.each([
     ...(["completed", "failed", "cancelled", "archived"] as const).map((status) => ({
@@ -394,7 +394,7 @@ testAgent()("explicit new Goal transition", (it) => {
       yield* sqlRun(
         `INSERT INTO work_tasks (id, project_id, origin_session_id, parent_run_id,
           parent_tool_call_id, agent_name, status, title, request, created_at, updated_at)
-          VALUES (?, ?, ?, 'board:card', 'call', 'card', ?, 'card', 'card', 1, 1)`,
+          VALUES (?, ?, ?, 'board:Goal task', 'call', 'Goal task', ?, 'Goal task', 'Goal task', 1, 1)`,
         task,
         project.id,
         f.session,
@@ -687,7 +687,7 @@ testAgent()("new Goal transition across reopening", (it) => {
       }),
   );
 
-  it.effect("a Goal edit keeps the phase while the cards are sorted again", () =>
+  it.effect("a Goal edit keeps the phase while the Goal tasks are sorted again", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const { workflows, session, old } = yield* env.use(withHistory());
@@ -701,10 +701,10 @@ testAgent()("new Goal transition across reopening", (it) => {
       );
       const edited = yield* workflows.writeGoal(session, { ...goal, statement: "revised" });
       expect(edited.phase).toBe("running");
-      expect(yield* workflows.display(session, edited)).toBe("card_reclassifying");
-      // A status read while the board sorts the cards keeps the run going.
+      expect(yield* workflows.display(session, edited)).toBe("goal_task_reclassifying");
+      // A status read while the board sorts the Goal tasks keeps the run going.
       expect((yield* workflows.reconcile(session)).phase).toBe("running");
-      const sorted = yield* workflows.cardsReclassified(
+      const sorted = yield* workflows.goalTasksReclassified(
         session,
         edited.goal?.version ?? 0,
         BoardAuthor.cases.Run.make({ runId: "goal-orchestration" }),
