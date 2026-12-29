@@ -10,7 +10,6 @@ import {
   type BoardIntent,
   Boards,
   DecisionScope,
-  ExternalAgents,
   DeveloperDecisions,
   ImageGeneration,
   KanbanBoardActions,
@@ -44,7 +43,6 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
   Effect.fn(function* (handlers) {
     const sessions = yield* Sessions;
     const projects = yield* Projects;
-    const agents = yield* ExternalAgents;
     const events = yield* AppEvents;
     const decisions = yield* DeveloperDecisions;
     const orchestrator = yield* KanbanOrchestrator;
@@ -73,16 +71,6 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
       SqlError: kanbanRefusal.SqlError,
       SchemaError: kanbanRefusal.SchemaError,
     };
-
-    /** Refuses an external agent the project has not configured, trusted and started. */
-    const checkAgent = (projectId: string, external: string) =>
-      projects.get(projectId).pipe(
-        Effect.flatMap(agents.available),
-        Effect.filterOrFail(
-          (available) => available.includes(external),
-          () => ({ error: "external_agent_unavailable" }) as const,
-        ),
-      );
 
     /** Closes a stopped card's decision, or wakes the loop of a closed Plan's board. */
     const followEdit = (session: string, edit: BoardEdit) =>
@@ -120,31 +108,22 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     return handlers.handleAll({
       list: ({ query: { project, archived } }) =>
         Effect.orDie(sessions.list(project, archived === "1")),
-      create: ({
-        payload: { projectId, title, agent, model: asked, permissionMode, worktreePath },
-      }) =>
+      create: ({ payload: { projectId, title, model: asked, permissionMode, worktreePath } }) =>
         Effect.gen(function* () {
-          yield* Option.match(Option.fromNullishOr(agent), {
-            onNone: () => Effect.void,
-            onSome: (external) => checkAgent(projectId, external),
+          const model = yield* Option.match(Option.fromUndefinedOr(asked), {
+            // A model the caller names is refused here, before a conversation exists.
+            onSome: active.checked,
+            // A conversation the app's own model answers starts on the model selected now.
+            // A provider that is not registered leaves it unset; the run reports it.
+            onNone: () =>
+              active.selected.pipe(
+                Effect.catchTag("ProviderUnavailable", () => Effect.succeed(null)),
+                Effect.orDie,
+              ),
           });
-          const model = Option.isSome(Option.fromNullishOr(agent))
-            ? null
-            : yield* Option.match(Option.fromUndefinedOr(asked), {
-                // A model the caller names is refused here, before a conversation exists.
-                onSome: active.checked,
-                // A conversation the app's own model answers starts on the model selected now.
-                // A provider that is not registered leaves it unset; the run reports it.
-                onNone: () =>
-                  active.selected.pipe(
-                    Effect.catchTag("ProviderUnavailable", () => Effect.succeed(null)),
-                    Effect.orDie,
-                  ),
-              });
           const created = yield* sessions.create(
             projectId,
             title ?? null,
-            agent ?? null,
             model,
             permissionMode ?? null,
             worktreePath ?? null,
@@ -168,8 +147,6 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             {
               SessionNotFound: () => Effect.fail({ error: "session_not_found" } as const),
               ForkPointNotFound: () => Effect.fail({ error: "fork_point_missing" } as const),
-              ExternalAgentFork: () =>
-                Effect.fail({ error: "external_agent_conversation" } as const),
               SessionFolderRejected: () => Effect.fail({ error: "worktree_rejected" } as const),
             },
             (failure) => Effect.die(failure),

@@ -8065,3 +8065,9 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 - `index.ts`와 `package.json`의 `exports`에는 `apps/agent`가 가져다 쓰는 것만 둔다. 패키지 안의 코드와 테스트는 정의한 파일에서 바로 가져온다. `vp run knip:check`가 진입점의 export도 검사한다(`includeEntryExports`).
 - 테스트만 쓰는 함수는 `src/testing`이나 `tests/support`에 둔다.
 - 서명한 릴리스 manifest와 updater 계약(`apps/agent/server/release-contract.ts`)을 지운다. 연결한 적이 없고, 앱은 고정한 엔진 버전을 내려받아 checksum으로 확인한다.
+
+## 외부 에이전트 대화 기능을 지운다 (2026-12-29)
+
+Context Agent 앱이 Codex 같은 외부 에이전트를 직접 실행한다. 엔진에서 같은 일을 하던 ACP 클라이언트와 신뢰 설정, 기억 전달을 지운다.
+기존 대화는 일반 대화로 열고 이어 간다. 저장된 기록과 적용한 마이그레이션은 바꾸지 않는다.
+엔진 0.11.4 클라이언트가 필수로 읽는 기억 설정 응답의 `externalAgentMemory`는 항상 `false`로 보낸다.

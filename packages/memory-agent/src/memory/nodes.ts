@@ -43,7 +43,7 @@ export const NodeDetail = Schema.Struct({
   permission: Schema.optional(
     Schema.Struct({ decision: Schema.String, decidedBy: Schema.String, reason: Schema.String }),
   ),
-  /** assistant: said by an external ACP agent in a direct conversation, not the app's model. */
+  // Older assistant nodes keep the name of the agent that wrote them.
   externalAgent: Schema.optional(Schema.String),
   /** assistant: written by a kanban board child (card agent, verifier, or conflict resolver). */
   boardRun: Schema.optional(Schema.Boolean),

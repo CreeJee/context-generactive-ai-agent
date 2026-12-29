@@ -77,7 +77,7 @@ import {
   CompatibleModel,
   type CompatibleModelInput,
 } from "../providers/openai-compatible-config.ts";
-import { ApprovalRequester } from "../approvals/relayed-state.ts";
+import { StoredApprovalRequester } from "../approvals/relayed-state.ts";
 import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
 import { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
@@ -583,11 +583,9 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     /** Which memory a run may reach beyond its own project. */
     recallSettings: request(RecallSettings, "/api/settings/recall"),
 
-    /** Updates cross-project recall or external-agent memory settings; omitted fields stay as they are. */
-    setRecallSettings: (patch: {
-      readonly crossProjectRecall?: boolean | undefined;
-      readonly externalAgentMemory?: boolean | undefined;
-    }) => request(RecallSettings, "/api/settings/recall", post(JSON.stringify(patch))),
+    /** Updates cross-project recall when supplied. */
+    setRecallSettings: (patch: { readonly crossProjectRecall?: boolean | undefined }) =>
+      request(RecallSettings, "/api/settings/recall", post(JSON.stringify(patch))),
 
     /** How the embedding model runs now, next start, WebGPU status, and maintenance state. */
     embeddingSettings: request(EmbeddingOverview, "/api/settings/embedding"),
@@ -1183,18 +1181,26 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban/cards/${encodeURIComponent(cardId)}/folder`,
       ),
 
-    /** Calls of subagents and external agents waiting for the user. */
+    /** Subagent calls waiting for the user. */
     approvals: (sessionId: string) =>
       request(
         Schema.Array(
           Schema.Struct({
             id: Schema.String,
-            requester: ApprovalRequester,
+            requester: StoredApprovalRequester,
             toolName: Schema.String,
             argumentsJson: Schema.String,
           }),
         ),
         `/api/sessions/${encodeURIComponent(sessionId)}/approvals`,
+      ).pipe(
+        Effect.map((calls) =>
+          calls.flatMap((call) =>
+            StoredApprovalRequester.guards.subagent(call.requester)
+              ? [{ ...call, requester: call.requester }]
+              : [],
+          ),
+        ),
       ),
 
     answerApproval: (sessionId: string, approvalId: string, approved: boolean) =>

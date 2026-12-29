@@ -19,8 +19,7 @@ src/
   acp/          ACP 에이전트 다리(에디터 ↔ 실행 중인 앱 HTTP API)
   goal-board/   앱 페이지 밖에서 Goal 보드를 읽고 고치는 한 벌의 구현(ACP `/board`, MCP 창구)
   engine-mcp/   다른 에이전트용 로컬 MCP 창구(`/mcp`)의 도구, 인증, 토큰, 그 도구의 skill
-  external-agents/  외부 ACP 에이전트(Codex 등) 설정·신뢰·연결·재연결 정책
-  approvals/    run을 멈추지 못하는 승인 요청 중계(서브에이전트·외부 에이전트)
+  approvals/    run을 멈추지 못하는 승인 요청 중계(서브에이전트)
   runtime/      실행 시점 자원: 네이티브·임베딩 패키지를 require로 불러올 위치(실행 파일이 푼 폴더 또는 이 패키지)
   projects/     프로젝트 등록·경로 검사·교차 회상 제외·권한 모드(ask/auto/full)
   sessions/     프로젝트에 속한 대화
@@ -298,20 +297,6 @@ context-agent memory checkpoints restore <sessionId> <key>
 - run이 도는지는 DB의 run 기록으로 봅니다. 앱이 비정상 종료해 `running`으로 남은 run은 앱을 다시 켜면 정리됩니다.
 
 구현은 `src/cli/checkpoints.ts`와 `src/checkpoints/work-checkpoints.ts`, 테스트는 `tests/cli/checkpoints.test.ts`와 `tests/checkpoints/`입니다.
-
-## 외부 에이전트 부르기 (ACP 클라이언트)
-
-`<프로젝트>/.agents/agents.json`(또는 `~/.context-generactive-agent/agents.json`):
-
-```json
-{
-  "agents": {
-    "codex": { "command": "npx", "args": ["-y", "@zed-industries/codex-acp@0.16.0"] }
-  }
-}
-```
-
-에이전트를 신뢰하면 `agent`를 지정해 만든 대화를 그 에이전트와 직접 나눕니다(`model/external.ts`. 관련 기억을 머리말로 보내고, 답 노드에 `detail.externalAgent`를 남깁니다). 에이전트는 자기 로그인(`codex login`)을 씁니다. 테스트는 `tests/agents/external-agents.test.ts`(가짜 ACP 에이전트 `tests/support/fake-acp-agent.ts`).
 
 ## 개발
 

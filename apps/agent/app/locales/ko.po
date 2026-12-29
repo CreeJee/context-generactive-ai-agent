@@ -153,8 +153,8 @@ msgid "Discord에 연결할 수 없습니다"
 msgstr "Discord에 연결할 수 없습니다"
 
 #: app/entry/report/report-bundle-model.ts
-msgid "MCP·외부 에이전트"
-msgstr "MCP·외부 에이전트"
+msgid "MCP 서버"
+msgstr "MCP 서버"
 
 #: app/entry/report/report-bundle-model.ts
 msgid "run 없는 항목"
@@ -451,11 +451,6 @@ msgstr "어떤 문제가 있었나요?"
 #: app/entry/report/report-draft-model.ts
 msgid "없음"
 msgstr "없음"
-
-#. Kind of an integration: an external agent
-#: app/entry/report/report-bundle.tsx
-msgid "에이전트"
-msgstr "에이전트"
 
 #. Panel title: integrations, background loops and defects
 #: app/entry/report/report-bundle.tsx

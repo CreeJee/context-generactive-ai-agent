@@ -27,12 +27,9 @@ const storageFailed = () => Effect.fail({ error: "storage_failed" } as const);
 const keychainFailed = ({ operation }: { readonly operation: string }) =>
   Effect.fail({ error: "keychain_failed", reason: operation } as const);
 
-const recallView = (settings: {
-  readonly crossProjectRecall?: boolean;
-  readonly externalAgentMemory?: boolean;
-}) => ({
+const recallView = (settings: { readonly crossProjectRecall?: boolean }) => ({
   crossProjectRecall: settings.crossProjectRecall === true,
-  externalAgentMemory: settings.externalAgentMemory === true,
+  externalAgentMemory: false,
 });
 
 /** The settings group of `AppApi` (`/api/settings/*`). */

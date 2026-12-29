@@ -108,7 +108,7 @@ flowchart TB
   end
 
   Providers["모델 공급자 API<br/>ChatGPT · Claude 구독 · OpenAI 호환"]
-  External["MCP 서버 · 외부 ACP 에이전트 · Kagi"]
+  External["MCP 서버 · Kagi"]
   Transcripts["~/.claude · ~/.codex 기록"]
 
   subgraph Storage["~/.context-generactive-agent"]
@@ -252,9 +252,9 @@ pnpm 워크스페이스 모노레포이고, Vite+(`vp`)로 설치·검사·테�
 
 ## Global Side Effects
 
-- 데이터 루트 `~/.context-generactive-agent`: SQLite `agent.db`(nodes, edges, 채팅 상태), turbovec 벡터 인덱스, Tantivy 글자·형태소 색인, 임베딩 모델, `config.json`, `agents.json`.
+- 데이터 루트 `~/.context-generactive-agent`: SQLite `agent.db`(nodes, edges, 채팅 상태), turbovec 벡터 인덱스, Tantivy 글자·형태소 색인, 임베딩 모델, `config.json`.
 - OS 키체인: OAuth 토큰과 API 키 같은 비밀값을 저장합니다.
-- 네트워크: 모델 공급자 API(OpenAI·Anthropic 구독 OAuth, OpenAI 호환 엔드포인트), MCP 서버, 외부 ACP 에이전트 프로세스, Kagi Search를 사용합니다.
+- 네트워크: 모델 공급자 API(OpenAI·Anthropic 구독 OAuth, OpenAI 호환 엔드포인트), MCP 서버, Kagi Search를 사용합니다.
 - 로컬 기록 읽기: Claude Code(`~/.claude/projects`)와 Codex CLI(`~/.codex/sessions`) transcript를 가져옵니다.
 - worker thread: 임베딩, 가져오기, 비밀 가리기, 네이티브 검색(벡터·글자·형태소 색인), 코드 실행.
 - 빌드 산출물: `packages/turbovec/memory-turbovec.node`(cargo), `apps/agent/dist` 번들과 실행 파일.

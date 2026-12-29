@@ -449,7 +449,6 @@ const route = Effect.fnUntraced(function* (
       (yield* Sessions).create(
         projectId,
         title,
-        null,
         Option.getOrNull(checked.success),
         permissionMode ?? null,
         worktreePath ?? null,
@@ -589,7 +588,6 @@ const route = Effect.fnUntraced(function* (
           Effect.catchTags({
             SessionNotFound: refused("session_not_found", 404),
             ForkPointNotFound: refused("fork_point_missing", 404),
-            ExternalAgentFork: refused("external_agent_conversation", 409),
             SessionFolderRejected: refused("worktree_rejected", 422),
           }),
         );

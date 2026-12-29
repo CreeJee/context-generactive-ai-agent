@@ -25,12 +25,12 @@
 - `nativePromise` / `nativeFailure` / `NativeRejection` / `runNativeEffect` — 네이티브 Promise를 Effect로 감싸고 Effect를 Promise로 실행하는 경계. 그래프 시그니처만 확인함
 - `failedSpansLayer` / `workerFailedSpansLayer` / `FailedSpans` / `FailedSpan` / `SpanTotal` / `RunSpanTotals` / `failedSpanLimits` / `runSpanAttribute` — 실패로 끝난 span만 메모리에 모으는 tracer(결함 알림·리포트 근거용). run이 이름을 단 trace는 성공한 span도 경로별 합계(횟수·실패 수·합계·최대·첫 시작)로 더함(run당 경로 64개, run 500개). 하나씩 남기지는 않음. owner용 layer는 worker가 보낸 span도 받고, worker용 layer는 `BroadcastChannel("context-agent/failed-spans")`로 보내기만 함
 - `workerObservabilityLayer` (worker-observability) — worker 진입점 6곳이 프로그램 전체에 주는 layer. worker용 실패 span recorder 아래에 OTLP tracer를 깔아, owner 프로세스에서 물려받은 `OTEL_*` 변수가 있으면 worker span도 내보낸다(없으면 아무것도 내보내지 않음). span은 RPC가 넘긴 부모를 이어 owner trace 아래에 붙는다
-- `ShownFailure` / `RunFailureCode` / `runFailureCodeOf` / `runFailureText` / `externalAgentFailureText` / `ExternalAgentFailureCode` / `McpFailureCode` / `ConfigFileFailureCode` / `decodeRunFailureCode` / `cutFromOutside` — 사용자에게 보여 줄 실패 코드 리터럴과 문구, 실패 code가 바깥 원인(provider에 닿지 못함·응답 중 끊김·5xx·요청 한도·서버 재시작)인지. 그래프 시그니처만 확인함
+- `ShownFailure` / `RunFailureCode` / `runFailureCodeOf` / `runFailureText` / `McpFailureCode` / `ConfigFileFailureCode` / `decodeRunFailureCode` / `cutFromOutside` — 사용자에게 보여 줄 실패 코드 리터럴과 문구, 실패 code가 바깥 원인(provider에 닿지 못함·응답 중 끊김·5xx·요청 한도·서버 재시작)인지. 그래프 시그니처만 확인함
 - `runProcess` / `CommandOptions` — 프로세스 실행 함수와 그 옵션
 - `nulSeparated` — `git … -z`처럼 NUL로 끝나는 목록을 나눈다. git은 `-z`가 없으면 한글 파일 이름을 따옴표와 숫자로 바꿔 쓴다
 - `nodePlatformLayer` / `nodePlatform` / `NodePlatform` / `initializeNodeSqlite(addonPath)` — Node 플랫폼 Layer와 node sqlite addon 초기화. 그래프 시그니처만 확인함
 - `sha256`·`sha256OfBytes` (synchronous-crypto) / `posix`·`win32`·`path` (synchronous-path) — 글과 바이트의 동기 sha256, 동기 path 모듈
-- 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다. `runFailureText`와 `externalAgentFailureText`는 앱 화면이 문자열로 쓰므로 모듈을 읽을 때 푼 표임
+- 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다. `runFailureText`는 앱 화면이 문자열로 쓰므로 모듈을 읽을 때 푼 표임
 - 하위 디렉터리 없음
 
 ## Invariants

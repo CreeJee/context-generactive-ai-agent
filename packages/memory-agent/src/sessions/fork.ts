@@ -34,12 +34,6 @@ export class ForkPointNotFound extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ForkPointNotFound", { messageId: Schema.String }) {}
 
-/** An external ACP agent answers the source conversation; its own agent keeps that history. */
-export class ExternalAgentFork extends Schema.TaggedError<
-  ExternalAgentFork,
-  { readonly brand: unique symbol }
->()("ExternalAgentFork", { sessionId: Schema.String }) {}
-
 const forkCutBody = (
   messages: ReadonlyArray<StoredMessage>,
   throughMessageId: string,
@@ -168,12 +162,11 @@ const make = Effect.gen(function* () {
     /**
      * A new conversation in the source's project with its messages through `throughMessageId`,
      * its title, model and permission mode. Fails with SessionNotFound, ForkPointNotFound,
-     * ExternalAgentFork, or what `Sessions.create` fails with for the folder.
+     * or what `Sessions.create` fails with for the folder.
      */
     fork: (sourceId: string, request: ForkRequest) =>
       Effect.gen(function* () {
         const source = yield* sessions.get(sourceId);
-        if (source.agent !== null) return yield* ExternalAgentFork.make({ sessionId: sourceId });
         const messages = yield* runStore.thread(sourceId);
         const cut = yield* Option.match(Option.fromUndefinedOr(request.throughMessageId), {
           onNone: () => Effect.succeed(messages.length),
@@ -186,7 +179,6 @@ const make = Effect.gen(function* () {
         const forked = yield* sessions.create(
           source.projectId,
           source.title,
-          null,
           source.model,
           source.permissionMode,
           request.worktreePath ?? source.worktreePath,

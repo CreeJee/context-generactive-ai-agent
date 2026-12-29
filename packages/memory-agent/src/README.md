@@ -16,7 +16,7 @@
   - [`acp`](./acp/README.md) — 에디터용 ACP 에이전트 브리지
   - [`agent`](./agent/README.md) — 대화 에이전트 핵심 계층(`AgentChat`)
   - [`api`](./api/README.md) — 채팅 HTTP API 계약 `ChatApi`와 구현
-  - [`approvals`](./approvals/README.md) — 하위·외부 에이전트 승인 중계(`RelayedApprovals`)
+  - [`approvals`](./approvals/README.md) — 서브에이전트 승인 중계(`RelayedApprovals`)
   - [`attachments`](./attachments/README.md) — 이미지 첨부 저장과 모델용 변환
   - [`chat-state`](./chat-state/README.md) — 채팅 상태 준비와 화면 메시지 페이지
   - [`chat-store`](./chat-store/README.md) — 저장 채팅 행 스키마
@@ -27,7 +27,6 @@
   - [`db`](./db/README.md) — 단일 SQLite 연결과 마이그레이션
   - [`engine-mcp`](./engine-mcp/README.md) — 외부 에이전트에 Goal·기억·위키를 여는 엔진 MCP 서버
   - [`events`](./events/README.md) — 앱 변경 이벤트 버스(SSE)
-  - [`external-agents`](./external-agents/README.md) — 외부 ACP 에이전트 클라이언트
   - [`files`](./files/README.md) — 호스트 파일 접근 계층
   - [`generation`](./generation/README.md) — 에디터의 글 생성용 단발 모델 호출
   - [`goal-board`](./goal-board/README.md) — 바깥에서 Goal 보드를 읽고 바꾸는 서비스

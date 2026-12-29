@@ -2,7 +2,7 @@
 
 ## Overview
 
-`packages/memory-agent/src/model`은 앱의 모델 공급자들을 Effect AI `LanguageModel`로 감싸는 계층이다. 대상은 OpenAI 호환 Chat Completions(`compatible.ts`), ChatGPT·Claude 구독 OAuth 스트림(`subscription.ts`), 외부 ACP 에이전트(`external.ts`)다.
+`packages/memory-agent/src/model`은 앱의 모델 공급자들을 Effect AI `LanguageModel`로 감싸는 계층이다. 대상은 OpenAI 호환 Chat Completions(`compatible.ts`), ChatGPT·Claude 구독 OAuth 스트림(`subscription.ts`)이다.
 
 저장된 대화(`StoredMessage`)와 Effect `Prompt` 사이를 손실 없이 오가는 변환(`prompt.ts`)도 이 디렉터리에 있다. 저장된 대화를 요청에 실을 히스토리로 만드는 replay·정제(`history.ts`)도 여기에 있다. 그 밖에 사용자 표시용 실패(`ShownFailure`), 단발 호출(`single-call.ts`), 도구 파라미터 JSON Schema(`tool-schema.ts`)를 다룬다.
 
@@ -16,9 +16,6 @@
 - `compatibleFailure` / `shownCompatibleFailure` / `failingCompatibleModel` — `AiError`에서 앱 실패를 꺼내고 사용자 표시용 `ShownFailure`로 만든다. `failingCompatibleModel`은 모든 요청이 주어진 실패로 끝나는 모델이다.
 - `compatibleTarget` — compatible 모델의 `ReplayTarget`(provider `openai-compatible`, api `openai-completions`)과 tool call id 재명명 규칙.
 - `compatibleBody` / `compatibleRequest` / `CompatibleRequest` / `CompatiblePayload` — Chat Completions 요청 본문을 만든다. `compatibleRequest`는 컨텍스트 가드가 걸리면 보내기 전에 거절한다.
-- `externalModel` / `ExternalModelOptions` — 외부 ACP 에이전트와의 대화를 `LanguageModel`로 만든다. 입력은 `agent`, `turn`, `preamble`이다.
-- `ExternalAgentTurnFailed` / `turnFailure` — 외부 턴이 답 없이 끝났을 때의 오류(`code`, `detail`). `ExternalPromptOutcome`을 `Option<ExternalAgentTurnFailed>`로 매핑한다.
-- `externalFailure` / `shownExternalFailure` — 외부 모델 `AiError`의 `UnknownError.metadata[optionsKey]`에서 턴 실패를 디코드하고, 사용자에게 보이는 실패로 만든다.
 - `subscriptionModel` / `SubscriptionModelOptions` — ChatGPT·Claude 구독 모델을 `LanguageModel`로 만든다. 입력은 `client`, `selection`, `promptCache`다.
 - `StreamingOAuthClient` — 구독 모델이 쓰는 스트리밍 클라이언트 인터페이스. `stream`이 `NormalizedStreamEvent`를 내보내고 실패 타입은 `SubscriptionClientFailure`다.
 - `SubscriptionStreamFailed` / `SubscriptionStreamFailedReason` / `SubscriptionFailure` — 구독 스트림 실패 오류(`RequestNotSent`, `ProviderStatusRejected`, 로그인을 읽거나 갱신하지 못한 `LoginUnusable` 등. `LoginUnusable`은 `provider_auth_failed`로 보이고 다시 돌리지 않는다. 갱신 요청이 네트워크에 끊긴 것만 `RequestOutcomeUnknown`으로 남는다)와 실패 합집합 타입(`ProviderFeatureRejectedError`, `ReasoningSummaryProtocolFailed` 포함).
@@ -54,9 +51,8 @@
 - compatible 답이 finish_reason(또는 usage 꼬리) 없이 `[DONE]` 전에 끝나면 `Disconnected`로 실패한다. 응답 body를 읽다 연결이 transport 코드(`ECONNRESET`, `UND_ERR_SOCKET` 등)와 함께 끊기면 그 코드를 로그에 남기고 body를 그 자리에서 끝내므로 같은 `Disconnected`가 된다. 요청마다 둔 `DroppedCodes` Ref로 그 코드가 `Disconnected.codes`에 실려 run 오류 문장(`…finished: UND_ERR_SOCKET`)에도 남는다. 이 실패의 코드는 `provider_interrupted`라서 서버가 run을 스스로 이어 간다. `[DONE]`까지 왔는데 finish_reason이 없으면 `InvalidOutputError`다.
 - 구독 provider의 스트림이 마지막 이벤트(Anthropic `message_stop`, OpenAI `response.completed`·`incomplete`·`failed`, 둘 다 `error`) 없이 끝나면 읽기 오류가 없어도 끊긴 답으로 보고 같은 `provider_interrupted`로 실패한다(`src/oauth`의 `sseEvents`).
 - Anthropic이 안전 정책으로 답을 멈추면(`stop_reason: "refusal"`) `ProviderRefused`로 실패한다. 코드는 `provider_refused`이고 서버가 run을 스스로 잇지 않는다. 같은 내용을 다시 보내면 또 막히기 쉽고, 멈춘 답에 든 tool call은 돌리지 않는다.
-- `CompatibleRunRequestFailed`의 message는 URL·헤더·페이로드가 없는 고정 텍스트다. 외부 에이전트 `detail`은 비밀이 이미 가려진 에이전트 텍스트이고, 오류 상세에서만 보인다.
-- 외부 에이전트는 JSON `responseFormat` 요청을 보내기 전에 거절한다. 한 step에서는 memory preamble 뒤에 사용자의 마지막 텍스트만 보낸다. 보고된 tool call은 답 텍스트 끝에 붙인다.
-- run별 모델 옵션은 모든 step에서 고정된다. compatible은 endpoint·effort·key, 구독은 selection·promptCache, 외부 에이전트는 agent와 session이다.
+- `CompatibleRunRequestFailed`의 message는 URL·헤더·페이로드가 없는 고정 텍스트다.
+- run별 모델 옵션은 모든 step에서 고정된다. compatible은 endpoint·effort·key, 구독은 selection·promptCache다.
 - `toolParameters`는 앱의 closed draft-07 스키마에서 `$schema`를 빼서 보낸다. object 스키마에는 항상 `properties`와 `required`가 있다. JSON Schema로 작성된 동적(MCP) 도구는 작성된 그대로 보낸다.
 
 ## Side Effects
@@ -64,7 +60,6 @@
 - 네트워크: `compatibleModel`이 `OpenAiClient`, `FetchHttpClient`·`HttpClient`, 주입된 `fetcher`로 OpenAI 호환 엔드포인트에 HTTP 스트리밍 요청을 보낸다. API key는 `Redacted`로 다룬다.
 - 키체인: compatible 실패 이유에 `KeychainUnavailable`이 있다. 따라서 key 조회는 이 디렉터리 밖의 키체인에 의존한다.
 - 네트워크: `subscriptionModel`이 주입된 `StreamingOAuthClient.stream`으로 ChatGPT·Claude 구독 OAuth 스트림을 연다.
-- 외부 프로세스: `externalModel`이 주입된 `turn`·`preamble` Effect로 외부 ACP 에이전트 세션에 턴을 보낸다. 스트림이 interrupt되면 턴이 취소된다. 업데이트는 `Stream.callback` 큐에 `Queue.offerUnsafe`로 넣는다.
 - SQLite·파일 시스템·환경 변수에는 직접 접근하지 않는다. `prompt.ts`, `history.ts`, `tool-schema.ts`, `response.ts`는 순수 변환이다.
 
 ## Verification

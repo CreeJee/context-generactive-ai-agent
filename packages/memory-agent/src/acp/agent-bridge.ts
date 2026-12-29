@@ -44,7 +44,6 @@ import type {
   ToolCallUpdate,
   ToolKind,
 } from "@agentclientprotocol/sdk";
-import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import type { BoardAgentRole, SubagentStatusView } from "../subagents/subagent-state.ts";
 import type { subagentToolNames } from "../subagents/subagents.ts";
 import { Option, Schema } from "effect";
@@ -118,7 +117,7 @@ import { Schedule } from "effect";
 import { LoopStep, superviseLoopStep } from "../runtime/loop-health.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 
-/** How often a prompt checks for subagent and external agent calls waiting for approval. */
+/** How often a prompt checks for subagent calls waiting for approval. */
 const relayPollMs = 1_500;
 /** How often a prompt looks again for the turn the app starts from a left message. */
 const idleRecheckMs = 300;
@@ -1005,30 +1004,20 @@ const KeptMessage = Schema.Literals(["queue_delivered", "queue_reserved", "queue
 /** The ACP kinds of a call that changes files, which an editor such as t3code shows as a change. */
 const fileChangeKinds: ReadonlyArray<ToolKind> = ["edit", "delete", "move"];
 
-const requesterLabel = ApprovalRequester.match({
-  subagent: ({ name }) =>
-    isTruthy(name)
-      ? i18n._(
-          msg({
-            message: msg`서브에이전트 ${{ name }}`,
-            comment: "Who asks for an approval: a named helper agent the session started",
-          }),
-        )
-      : i18n._(
-          msg({
-            message: "일회성 서브에이전트",
-            comment:
-              "Who asks for an approval: a helper agent started for one task, without a name",
-          }),
-        ),
-  external_agent: ({ agent }) =>
-    i18n._(
-      msg({
-        message: msg`외부 에이전트 ${{ agent }}`,
-        comment: "Who asks for an approval: an outside coding agent, by its name",
-      }),
-    ),
-});
+const requesterLabel = ({ name }: { readonly name: string | null }) =>
+  isTruthy(name)
+    ? i18n._(
+        msg({
+          message: msg`서브에이전트 ${{ name }}`,
+          comment: "Who asks for an approval: a named helper agent the session started",
+        }),
+      )
+    : i18n._(
+        msg({
+          message: "일회성 서브에이전트",
+          comment: "Who asks for an approval: a helper agent started for one task, without a name",
+        }),
+      );
 
 const approvalTitle = (call: AskedCall, view: ToolView) =>
   Option.match(Option.fromNullishOr(call.requester), {
@@ -1063,10 +1052,7 @@ const boardAgentRoles = {
  */
 const agentAtWorkTitle = (agent: SubagentStatusView) =>
   Option.match(Option.fromNullishOr(agent.board), {
-    onNone: () =>
-      requesterLabel(
-        ApprovalRequester.cases.subagent.make({ subagentId: agent.id, name: agent.name }),
-      ),
+    onNone: () => requesterLabel(agent),
     onSome: ({ role, cardTitle }) => {
       const work = i18n._(boardAgentRoles[role]);
       return isTruthy(cardTitle)
@@ -2431,7 +2417,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       ),
   );
 
-  /** Relays calls of subagents and external agents that wait for approval, while the turn runs. */
+  /** Relays subagent calls waiting for approval during a Run. */
   const relayApprovals = Effect.fnUntraced(function* (session: BridgeSession, turn: PromptTurn) {
     const asked = yield* Ref.make(HashSet.empty<string>());
     return yield* Effect.gen(function* () {

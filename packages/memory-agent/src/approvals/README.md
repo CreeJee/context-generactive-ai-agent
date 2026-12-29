@@ -2,7 +2,7 @@
 
 ## Overview
 
-`approvals` 디렉터리는 도구 호출 안에서 도는 작업(하위 에이전트, 외부 에이전트)이 요청하는 승인을 페이지로 중계하는 서비스를 담는다. 이런 작업은 실행을 멈추지 못한 채 승인을 요청한다. `RelayedApprovals`는 승인 대기를 Effect Workflow 실행(`RelayedApprovalExecution`)으로 저장한다. 대기는 `DurableDeferred` 결정과 `DurableClock` 시간 초과의 경주로 이루어지므로 프로세스가 재시작돼도 남는다. `relayed-state.ts`는 브라우저에서도 import할 수 있는 뷰 타입과 요청자 스키마만 둔다.
+`approvals` 디렉터리는 도구 호출 안에서 도는 서브에이전트가 요청하는 승인을 페이지로 중계하는 서비스를 담는다. 이런 작업은 실행을 멈추지 못한 채 승인을 요청한다. `RelayedApprovals`는 승인 대기를 Effect Workflow 실행(`RelayedApprovalExecution`)으로 저장한다. 대기는 `DurableDeferred` 결정과 `DurableClock` 시간 초과의 경주로 이루어지므로 프로세스가 재시작돼도 남는다. `relayed-state.ts`는 브라우저에서도 import할 수 있는 뷰 타입과 요청자 스키마만 둔다.
 
 ## Interface
 
@@ -13,8 +13,8 @@
 - `pending(sessionId)` — 해당 세션의 대기 중인 실행을 `RelayedApprovalView[]`로 돌려준다. 목록은 `createdAt` 오름차순이다.
 - `answer(sessionId, approvalId, approved)` — `DurableDeferred`에 결정을 기록하고 실행을 재개한다. 다른 세션, 시간 초과, 알 수 없는 승인이면 false를 돌려준다. 같은 값으로 다시 답하면 true다.
 - `RelayedRequest` — `RelayedApprovalView`에서 `id`와 `createdAt`을 뺀 요청 타입
-- `ApprovalRequester` — `Schema.TaggedUnion`이다. `subagent { subagentId, name }` 또는 `external_agent { agent }`를 담는다(`relayed-state.ts`).
-- `RelayedApprovalView` — 페이지가 보는 승인 뷰 Schema다. 필드는 `id`, `requester`, `toolName`, `argumentsJson`, `reason`, `askedBy`(`review`|`every_call`|`agent`), `createdAt`이다.
+- `ApprovalRequester` — 저장·전송할 때 `type: "subagent"`와 `subagentId`, `name`을 담는다(`relayed-state.ts`).
+- `RelayedApprovalView` — 페이지가 보는 승인 뷰 Schema다. 필드는 `id`, `requester`, `toolName`, `argumentsJson`, `reason`, `askedBy`(`review`|`every_call`), `createdAt`이다.
 
 ## Invariants
 

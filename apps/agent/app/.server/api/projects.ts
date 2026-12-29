@@ -5,7 +5,6 @@ import {
   allCopyText,
   AppEvents,
   Boards,
-  ExternalAgents,
   GoalOrder,
   GoalQuestions,
   GoalSchedules,
@@ -49,7 +48,6 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
   Effect.fn(function* (handlers) {
     const projects = yield* Projects;
     const events = yield* AppEvents;
-    const agents = yield* ExternalAgents;
     const servers = yield* McpServers;
     const skills = yield* ProjectSkills;
     const schedules = yield* GoalSchedules;
@@ -135,14 +133,6 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
             );
             yield* events.publishGlobal("projects");
             return yield* projects.get(id);
-          }),
-        ),
-      agents: ({ params }) => withProject(params.project, agents.overview),
-      agentAction: ({ params, payload }) =>
-        withProject(params.project, (project) =>
-          Match.valueTags(payload, {
-            trust: ({ scope, name, trusted }) => agents.setTrusted(project, scope, name, trusted),
-            reconnect: ({ name }) => agents.reconnect(project, name),
           }),
         ),
       mcp: ({ params }) => withProject(params.project, servers.overview),

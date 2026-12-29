@@ -106,8 +106,6 @@ export const Settings = Schema.Struct({
   improvementModel: Schema.optional(ModelSelection),
   /** Also search other projects' memory (those not excluded). Off when unset. */
   crossProjectRecall: Schema.optional(Schema.Boolean),
-  /** Send matching memory to an external agent in a direct conversation. Off when unset. */
-  externalAgentMemory: Schema.optional(Schema.Boolean),
   /** Send defects to the developer's Discord webhook when one is set. On when unset. */
   defectReports: Schema.optional(Schema.Boolean),
 });

@@ -35,8 +35,6 @@ export interface RunBinding {
    * admits its statement after the run is prepared, so it is read when a node needs it.
    */
   readonly replyTo: Effect.Effect<Option.Option<string>>;
-  /** Set when an external ACP agent answers instead of the app's model. */
-  readonly externalAgent?: string;
   /** Set when a kanban board child (card agent, verifier, or conflict resolver) writes the run. */
   readonly boardRun?: boolean;
   /**
@@ -150,12 +148,7 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
     runId: binding.runId,
   };
 
-  /** Who answered, when it was an external agent or a kanban board child. */
   const source: NodeDetail = {
-    ...optionalProperty(
-      "externalAgent",
-      isTruthy(binding.externalAgent) ? binding.externalAgent : undefined,
-    ),
     ...optionalProperty("boardRun", binding.boardRun === true ? true : undefined),
   };
 

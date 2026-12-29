@@ -21,7 +21,7 @@ testAgent({ testProvider: {} })(function (it) {
       const env = yield* TestEnv;
       const { project } = env;
       const created = yield* env.use(
-        Effect.flatMap(Sessions, (sessions) => sessions.create(project.id, null, null, selection)),
+        Effect.flatMap(Sessions, (sessions) => sessions.create(project.id, null, selection)),
       );
       expect(created.model).toEqual(selection);
       const fetched = yield* env.use(
@@ -96,7 +96,6 @@ testAgent({ testProvider: {} })(function (it) {
             const pinnedConversation = yield* sessions.create(
               project.id,
               null,
-              null,
               pinnedConversationModel,
             );
             expect(yield* active.forConversation(pinnedConversation.model)).toEqual(
@@ -149,7 +148,6 @@ testAgent({
           const sessions = yield* Sessions;
           const pinnedConversation = yield* sessions.create(
             project.id,
-            null,
             null,
             pinnedConversationModel,
           );

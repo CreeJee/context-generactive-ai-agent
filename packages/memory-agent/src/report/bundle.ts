@@ -13,7 +13,6 @@ import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { GlobalConfig } from "../config/global-config.ts";
-import { AgentLinkState, AgentTrustState, ExternalAgents } from "../external-agents/agents.ts";
 import { Importer } from "../imports/importer.ts";
 import { BoardHealth } from "../kanban/board-health.ts";
 import { McpServers, McpServerState } from "../mcp/servers.ts";
@@ -136,20 +135,6 @@ const mcpStatus = McpServerState.$match({
   loggingIn: () => ({ status: "loggingIn", code: null }),
 });
 
-/** An external agent's trust, or its link once trusted, by case name, with any failure code. */
-const agentStatus = AgentTrustState.$match({
-  untrusted: () => ({ status: "untrusted", code: null }),
-  changed: () => ({ status: "changed", code: null }),
-  trusted: ({ link }) =>
-    AgentLinkState.$match(link, {
-      idle: () => ({ status: "idle", code: null }),
-      connecting: () => ({ status: "connecting", code: null }),
-      connected: () => ({ status: "connected", code: null }),
-      retrying: ({ failure }) => ({ status: "retrying", code: failure.code }),
-      stopped: ({ failure }) => ({ status: "stopped", code: failure.code }),
-    }),
-});
-
 const loopHealthText = LoopHealth.match({
   Healthy: () => "Healthy",
   Retrying: ({ attempt, of }) => `Retrying ${attempt}/${of}`,
@@ -266,21 +251,14 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
   const integrations = guarded(
     Effect.gen(function* () {
       const mcp = yield* (yield* McpServers).overview(project);
-      const agents = yield* (yield* ExternalAgents).overview(project);
-      return section([
-        ...mcp.servers.map((server) => ({
+      return section(
+        mcp.servers.map((server) => ({
           kind: "mcp" as const,
           name: server.name,
           scope: server.scope,
           ...mcpStatus(server.state),
         })),
-        ...agents.agents.map((agent) => ({
-          kind: "agent" as const,
-          name: agent.name,
-          scope: agent.scope,
-          ...agentStatus(agent.state),
-        })),
-      ]);
+      );
     }),
   );
 

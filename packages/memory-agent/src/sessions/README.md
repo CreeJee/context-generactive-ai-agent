@@ -6,14 +6,14 @@
 
 ## Interface
 
-- `Session` — 세션 Schema.Struct(id, projectId, title, createdAt, agent, archivedAt, importedFrom, worktreePath, branch, model)와 같은 이름의 타입. `model`은 대화가 자기 모델로 가진 `ModelSelection`이고, null이면 앱의 선택된 모델을 따른다. 앱 API 계약이 쓰므로 `contracts.ts`에 두고 `sessions.ts`가 다시 내보낸다
+- `Session` — 세션 Schema.Struct(id, projectId, title, createdAt, archivedAt, importedFrom, worktreePath, branch, model)와 같은 이름의 타입. `model`은 대화가 자기 모델로 가진 `ModelSelection`이고, null이면 앱의 선택된 모델을 따른다. 앱 API 계약이 쓰므로 `contracts.ts`에 두고 `sessions.ts`가 다시 내보낸다
 - `SessionOrigin` — 대화가 실행된 worktreePath·branch(둘 다 nullable) 인터페이스
 - `ImportedTranscript` — 대화를 옮겨 온 다른 도구 transcript의 source·externalId 인터페이스
 - `SessionNotFound` — id를 가진 Schema.TaggedError, get·setArchived가 행이 없을 때 실패로 냄
 - `Sessions` — Context.Service("memory-agent/sessions/sessions"); `Sessions.layer`는 NodeCrypto.layer와 `Checkouts.layer`를 제공하고 SqlClient·Projects를 요구
 - `Sessions.get(id)` — id로 세션 조회, 없으면 SessionNotFound, 제목 없으면 첫 메시지로 채움
-- `Sessions.create(projectId, title?, agent?, model?, permissionMode?, worktreePath?)` — 프로젝트 존재 확인(ProjectNotFound) 뒤 UUIDv4 id·현재 ISO 시각으로 INSERT. `model`을 주면 `model_selection` 열에 JSON으로 적고, 주지 않으면 null이다. `worktreePath`를 주면 그 폴더가 프로젝트 저장소의 다른 checkout인지 git에 물어(`imports/checkouts.ts`의 `Checkouts.projectCheckout`) 실제 경로와 거기 checkout된 브랜치를 적는다. 프로젝트 폴더 자신이면 둘 다 null로 적고, 그 밖의 폴더면 `SessionFolderRejected`로 실패한다
-- `SessionForks` (`fork.ts`) — 대화를 고른 메시지에서 갈라 새 대화로 잇는 서비스(docs/decisions.md "대화를 고른 지점에서 갈라 새 대화로 잇는다"). `fork(sourceId, { throughMessageId?, worktreePath? })`는 원본의 프로젝트에 원본의 제목, 모델, 권한 모드로 새 대화를 만들고(`worktreePath`가 없으면 원본의 폴더), 고른 메시지의 run 끝까지의 메시지, 끝이 그 안에 있는 요약, `/compact`와 모델 전환의 metadata를 복사하고, `session_forks`에 원본과 이어받는 마지막 node seq를 적는다. 메시지를 고르지 않으면 전체를 복사한다. 실패는 `SessionNotFound`, `ForkPointNotFound`(그 id의 메시지가 없음), `ExternalAgentFork`(외부 ACP 에이전트의 대화), `SessionFolderRejected`다. `forkCut(messages, throughMessageId)`(dual)는 복사할 메시지 수를 준다
+- `Sessions.create(projectId, title?, model?, permissionMode?, worktreePath?)` — 프로젝트 존재 확인(ProjectNotFound) 뒤 UUIDv4 id·현재 ISO 시각으로 INSERT. `model`을 주면 `model_selection` 열에 JSON으로 적고, 주지 않으면 null이다. `worktreePath`를 주면 그 폴더가 프로젝트 저장소의 다른 checkout인지 git에 물어(`imports/checkouts.ts`의 `Checkouts.projectCheckout`) 실제 경로와 거기 checkout된 브랜치를 적는다. 프로젝트 폴더 자신이면 둘 다 null로 적고, 그 밖의 폴더면 `SessionFolderRejected`로 실패한다
+- `SessionForks` (`fork.ts`) — 대화를 고른 메시지에서 갈라 새 대화로 잇는 서비스(docs/decisions.md "대화를 고른 지점에서 갈라 새 대화로 잇는다"). `fork(sourceId, { throughMessageId?, worktreePath? })`는 원본의 프로젝트에 원본의 제목, 모델, 권한 모드로 새 대화를 만들고(`worktreePath`가 없으면 원본의 폴더), 고른 메시지의 run 끝까지의 메시지, 끝이 그 안에 있는 요약, `/compact`와 모델 전환의 metadata를 복사하고, `session_forks`에 원본과 이어받는 마지막 node seq를 적는다. 메시지를 고르지 않으면 전체를 복사한다. 실패는 `SessionNotFound`, `ForkPointNotFound`(그 id의 메시지가 없음), `SessionFolderRejected`다. `forkCut(messages, throughMessageId)`(dual)는 복사할 메시지 수를 준다
 - `SessionFolderRejected` — path를 가진 Schema.TaggedError. 새 대화가 돌겠다고 한 폴더가 프로젝트 저장소의 checkout이 아닐 때 `create`가 낸다
 - `sessionFolder(session)` (`contracts.ts`) — 대화의 run이 도는 폴더가 프로젝트 폴더와 다를 때 그 폴더, 아니면 null. 옮겨 온 대화(`importedFrom`이 있는 것)는 여기서 늘 null이다. 그 `worktreePath`는 다른 도구가 돌았던 곳의 기록이라 적힐 때 확인된 것이 아니다. 대신 run이 시작할 때마다 git에 물어, 프로젝트 저장소의 다른 checkout에서 프로젝트가 있는 자리가 맞으면 그 폴더에서 돈다(`run-project.ts`의 `runFolder`, `Sessions.projectForRun`)
 - `projectUnder(project, session)` (`contracts.ts`) — 대화의 run이 보는 프로젝트. 대화에 권한 모드가 있으면 그 모드로, `sessionFolder`가 있으면 `root`를 그 폴더로 바꾼다. 폴더가 디스크에 있는지는 보지 않는다

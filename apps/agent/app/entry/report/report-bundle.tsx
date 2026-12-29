@@ -304,13 +304,7 @@ export const ReportBundlePreview = memo(function ReportBundlePreview({
         <ul className="space-y-1 text-xs">
           {bundle.integrations.items.map((item) => (
             <li key={`${item.kind}/${item.scope}/${item.name}`}>
-              {item.kind === "mcp"
-                ? "MCP"
-                : t({
-                    message: "에이전트",
-                    comment: "Kind of an integration: an external agent",
-                  })}{" "}
-              {item.name} ({item.scope}): {item.status}
+              MCP {item.name} ({item.scope}): {item.status}
               {item.code === null ? "" : ` · ${item.code}`}
             </li>
           ))}

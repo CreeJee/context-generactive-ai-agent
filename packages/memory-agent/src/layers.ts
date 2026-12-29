@@ -62,7 +62,6 @@ import { FreePages } from "./db/free-pages.ts";
 import { PlannerStatistics } from "./db/planner-statistics.ts";
 import { AppEvents } from "./events/app-events.ts";
 import { Kagi } from "./kagi/kagi.ts";
-import { ExternalAgents } from "./external-agents/agents.ts";
 import { BulkNodes } from "./imports/bulk.ts";
 import { Importer } from "./imports/importer.ts";
 import { EditorMcpServers } from "./mcp/editor-servers.ts";
@@ -324,7 +323,6 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     Kagi.layer(options.kagiBaseUrl === undefined ? {} : { baseUrl: options.kagiBaseUrl }),
     // The servers an editor attached to a conversation, which `McpServers` serves to its runs.
     McpServers.layer.pipe(Layer.provideMerge(EditorMcpServers.layer)),
-    ExternalAgents.layer,
     ProjectSkills.layer.pipe(
       Layer.provideMerge(
         Skills.layer({

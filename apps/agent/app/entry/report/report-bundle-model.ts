@@ -15,7 +15,7 @@ export type BundleSection = (typeof bundleSections)[number];
 
 /** Section names, as the gap lines name the part of the bundle that failed or was cut. */
 const sectionNames = {
-  integrations: msg`MCP·외부 에이전트`,
+  integrations: msg`MCP 서버`,
   loops: msg`백그라운드 루프`,
   boards: msg`칸반 보드`,
   defects: msg`최근 결함`,

@@ -124,7 +124,7 @@ export const BundleRun = Schema.Struct({
 export type BundleRun = typeof BundleRun.Type;
 
 const BundleIntegration = Schema.Struct({
-  kind: Schema.Literals(["mcp", "agent"]),
+  kind: Schema.Literal("mcp"),
   name: Schema.String,
   scope: Schema.String,
   status: Schema.String,

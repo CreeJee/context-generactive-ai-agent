@@ -9,7 +9,7 @@ import { RunStore } from "../../src/loop/store.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { forkCut, SessionForks } from "../../src/sessions/fork.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { sqlGet } from "../support/sql.ts";
+import { sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 interface Conversation {
@@ -139,7 +139,6 @@ testAgent()("forking a conversation", (it) => {
         expect(forked).toMatchObject({
           projectId: at.projectId,
           title: "갈라 볼 대화",
-          agent: null,
         });
         expect(forked.id).not.toBe(at.sessionId);
         expect(yield* (yield* RunStore).thread(forked.id)).toEqual(messages.slice(0, 4));
@@ -156,9 +155,14 @@ testAgent()("forking a conversation", (it) => {
       }),
   );
 
-  it.effect("a fork without a chosen message copies the whole conversation", () =>
+  it.effect("lists, opens and forks a legacy agent conversation with its whole history", () =>
     Effect.gen(function* () {
       const { at, messages } = yield* threeExchanges;
+      yield* sqlRun("UPDATE sessions SET agent = 'codex' WHERE id = ?", at.sessionId);
+      const sessions = yield* Sessions;
+      const opened = yield* sessions.get(at.sessionId);
+      expect(opened).not.toHaveProperty("agent");
+      expect(yield* sessions.list(at.projectId)).toContainEqual(opened);
       const forked = yield* (yield* SessionForks).fork(at.sessionId, {});
       expect(yield* (yield* RunStore).thread(forked.id)).toEqual(messages);
       expect(yield* userTexts(forked.id)).toEqual(["질문 1", "질문 2", "질문 3"]);
@@ -166,17 +170,12 @@ testAgent()("forking a conversation", (it) => {
     }),
   );
 
-  it.effect("a message the conversation does not have, or an external agent's, is refused", () =>
+  it.effect("a message the conversation does not have is refused", () =>
     Effect.gen(function* () {
       const { at } = yield* threeExchanges;
       const forks = yield* SessionForks;
       const missing = yield* Effect.flip(forks.fork(at.sessionId, { throughMessageId: "nope" }));
       expect(missing).toMatchObject({ _tag: "ForkPointNotFound", messageId: "nope" });
-      const external = yield* (yield* Sessions).create(at.projectId, null, "zed");
-      expect(yield* Effect.flip(forks.fork(external.id, {}))).toMatchObject({
-        _tag: "ExternalAgentFork",
-        sessionId: external.id,
-      });
       const before = yield* sqlGet("SELECT count(*) AS count FROM sessions");
       yield* Effect.flip(forks.fork(at.sessionId, { throughMessageId: "nope" }));
       expect(yield* sqlGet("SELECT count(*) AS count FROM sessions")).toEqual(before);

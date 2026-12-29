@@ -737,7 +737,7 @@ const make = Effect.gen(function* () {
           binding.sessionId,
           binding.runId,
           {
-            requester: ApprovalRequester.cases.subagent.make({
+            requester: ApprovalRequester.make({
               subagentId: row.id,
               name: row.name,
             }),

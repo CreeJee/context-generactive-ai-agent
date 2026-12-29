@@ -65,12 +65,10 @@ import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
 
 const appRefusal = refusalWith(appRefusalFields);
 
-/** A conversation to start in a project, with the app's model or a trusted external agent. */
+/** A conversation to start in a project. */
 const CreateSession = Schema.Struct({
   projectId: Schema.NonEmptyString,
   title: Schema.optional(Schema.NullOr(Schema.String)),
-  /** Talk directly to this trusted external ACP agent instead of the app's model. */
-  agent: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
   /**
    * The model it starts on, checked before anything is created; left out, it starts on the app's
    * selected model.
@@ -244,14 +242,8 @@ const UnknownSession = appRefusal(404, ["session_not_found"]);
 /** The folder asked for is not a checkout of the project's repository. */
 const WorktreeRejected = appRefusal(422, ["worktree_rejected"]);
 
-/** The external agent is not configured, trusted and running for the project. */
-const AgentUnavailable = appRefusal(409, ["external_agent_unavailable"]);
-
 /** No message of the conversation has the id the fork was asked to go through. */
 const ForkPointMissing = appRefusal(404, ["fork_point_missing"]);
-
-/** An external agent answers the conversation and keeps its history; it cannot be forked here. */
-const ExternalAgentConversation = appRefusal(409, ["external_agent_conversation"]);
 
 /**
  * A decision answer refused with its reason: the request is unknown or another card's (404), the
@@ -412,7 +404,6 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: Session.pipe(HttpApiSchema.status(201)),
       error: [
         UnknownProject,
-        AgentUnavailable,
         WorktreeRejected,
         ModelUnavailable,
         ProviderUnavailable,
@@ -424,7 +415,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       params: session,
       payload: ForkSession,
       success: Session.pipe(HttpApiSchema.status(201)),
-      error: [UnknownSession, ForkPointMissing, ExternalAgentConversation, WorktreeRejected],
+      error: [UnknownSession, ForkPointMissing, WorktreeRejected],
     }),
     /** The board's cards waiting for a person's decision. */
     HttpApiEndpoint.get("decisions", "/api/sessions/:session/decisions", {
@@ -615,10 +606,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
         error: [UnknownSubagentRun, InvalidStreamOffset],
       },
     ),
-    /**
-     * Calls waiting for the user that could not pause the run: a subagent's, or an external
-     * agent's own permission requests.
-     */
+    /** Subagent calls waiting for the user's approval. */
     HttpApiEndpoint.get("approvals", "/api/sessions/:session/approvals", {
       params: session,
       success: Schema.Array(RelayedApprovalView),

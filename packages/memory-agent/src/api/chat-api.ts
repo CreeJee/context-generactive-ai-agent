@@ -23,7 +23,6 @@ export { SameSite };
 /** Fields some refusals add to their code. */
 const details = {
   runId: Schema.optionalKey(Schema.String),
-  agent: Schema.optionalKey(Schema.String),
   provider: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(Schema.String),
 };
@@ -39,7 +38,6 @@ const Unauthorized = chatRefusal(401, ["login_required"]);
 const NotFound = chatRefusal(404, ["session_not_found", "project_not_found", "run_not_found"]);
 const Conflict = chatRefusal(409, [
   "run_in_progress",
-  "external_agent_unavailable",
   "run_id_conflict",
   "approval_pending",
   "run_already_completed",

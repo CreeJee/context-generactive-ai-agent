@@ -25,7 +25,7 @@ import { runCancellation } from "./support/run-cancellation.ts";
 import { sqlGet, sqlRun } from "./support/sql.ts";
 
 const request: RelayedRequest = {
-  requester: ApprovalRequester.cases.subagent.make({ subagentId: "child", name: null }),
+  requester: ApprovalRequester.make({ subagentId: "child", name: null }),
   toolName: "write_file",
   argumentsJson: "{}",
   reason: "Approve this write",
@@ -218,7 +218,7 @@ describe("durable relayed approvals", () => {
         expect(yield* reopened.relay.pending("s")).toMatchObject([
           {
             id: approval.id,
-            requester: ApprovalRequester.cases.subagent.make({ subagentId: "child", name: null }),
+            requester: ApprovalRequester.make({ subagentId: "child", name: null }),
           },
         ]);
         expect(yield* reopened.relay.answer("s", approval.id, true)).toBe(true);
@@ -228,7 +228,7 @@ describe("durable relayed approvals", () => {
     ).pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer])),
   );
 
-  it.live("recovers an overdue durable timeout and rejects the losing approval", () =>
+  it.live("expires a retired request after restart without offering it for approval", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -244,11 +244,15 @@ describe("durable relayed approvals", () => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const closed = yield* Layer.build(Database.layer(file));
+            const sql = Context.get(closed, SqlClient.SqlClient);
+            yield* sqlRun(
+              `UPDATE owner_workflow_executions SET payload_json = json_set(payload_json,
+                '$.requester', json_object('type', 'external_agent', 'agent', 'codex'),
+                '$.askedBy', 'agent') WHERE workflow_name = 'RelayedApprovalExecution'`,
+            ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
             yield* sqlRun(
               "UPDATE owner_workflow_clocks SET due_at = 0 WHERE status = 'scheduled'",
-            ).pipe(
-              Effect.provideService(SqlClient.SqlClient, Context.get(closed, SqlClient.SqlClient)),
-            );
+            ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
           }),
         );
 

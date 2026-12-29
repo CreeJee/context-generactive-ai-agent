@@ -91,7 +91,7 @@ const make = Effect.gen(function* () {
     execute: () => sql`
       SELECT run.thread_id AS "sessionId", run.run_id AS "runId" FROM chat_runs run
       JOIN sessions session ON session.id = run.thread_id
-        AND session.parent_session_id IS NULL AND session.agent IS NULL
+        AND session.parent_session_id IS NULL
         AND session.archived_at IS NULL
       WHERE run.status IN ('running', 'interrupted')
         AND run.run_id = (

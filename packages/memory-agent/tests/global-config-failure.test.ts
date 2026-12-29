@@ -60,6 +60,20 @@ it.effect("returns write failures without treating them as settings validation f
   }),
 );
 
+it.effect("keeps active settings when rewriting a file with retired fields", () =>
+  Effect.gen(function* () {
+    const { fs, root, configAt } = yield* fixture;
+    yield* fs.writeFileString(
+      `${root}/config.json`,
+      '{"externalAgentMemory":true,"crossProjectRecall":true}',
+    );
+    const config = yield* configAt(root);
+    expect(yield* config.read).toEqual({ crossProjectRecall: true });
+    yield* config.update({ kagiEnabled: true });
+    expect(yield* config.read).toEqual({ crossProjectRecall: true, kagiEnabled: true });
+  }),
+);
+
 it.effect.each([
   ["0.0.17 stored under status", '"status":"unavailable"', '"status"'],
   ["0.2.0 stored under _tag", '"_tag":"unavailable"', '"_tag"'],

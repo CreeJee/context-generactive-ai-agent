@@ -12,8 +12,6 @@ export const Session = Schema.Struct({
   projectId: Schema.String,
   title: Schema.NullOr(Schema.String),
   createdAt: Schema.String,
-  /** The external ACP agent this conversation talks to directly; null for the app's own model. */
-  agent: Schema.NullOr(Schema.String),
   /** When the user archived it: out of the session list, still part of memory. */
   archivedAt: Schema.NullOr(Schema.String),
   /** The coding agent whose transcript this conversation was migrated from; null for one held here. */

@@ -9,7 +9,7 @@
 ## Interface
 
 - `settings.ts` `SettingsApiHandlers` — `/api/settings/*`.
-- `projects.ts` `ProjectsApiHandlers` — `/api/projects`, `/api/projects/:project`과 그 아래 agents·mcp·skills·kanban·boards·wiki·vocabulary·memory·knowledge-jobs. memory의 목록·검색은 `../project-memory.ts`가 읽는다.
+- `projects.ts` `ProjectsApiHandlers` — `/api/projects`, `/api/projects/:project`과 그 아래 mcp·skills·kanban·boards·wiki·vocabulary·memory·knowledge-jobs. memory의 목록·검색은 `../project-memory.ts`가 읽는다.
 - `providers.ts` `AuthApiHandlers`·`AccountsApiHandlers`·`ModelsApiHandlers` — `/api/auth`, `/api/accounts`, `/api/accounts/quota`, `/api/models`, `/api/models/selection`, `/api/models/:model`.
 - `sessions.ts` `SessionsApiHandlers` — `/api/sessions`, `/api/sessions/:session`과 그 아래 결정·보드·칸반·큐·하위 에이전트·중계 승인·run 제어·이미지 생성(`/api/sessions/:session/images`)·에디터가 붙인 MCP 서버(`/api/sessions/:session/mcp-servers`, 세션이 있는지 확인한 뒤 `McpServers.setEditorServers`)·대화 가르기(`/api/sessions/:session/fork`, `SessionForks.fork` 뒤 `publishProject(project, "sessions")`).
 - `reports.ts` `ReportsApiHandlers` — `/api/reports/{evidence,diagnosis,delivery}`.
@@ -22,7 +22,7 @@
 
 - handler가 쓰는 서비스는 group을 만들 때 꺼낸다(`Effect.fn(function* (handlers) { ... })`). 요청 handler 안에서 꺼내면 그 서비스가 web handler의 요청별 context 요구로 남는다. 메서드가 호출마다 서비스를 요구하면 group을 만들 때 꺼낸 값을 `Effect.provideService`나 `Effect.provideContext`로 넣는다.
 - 상태를 바꾸는 endpoint는 `SameSite` middleware(`../api.ts`의 `SameSiteLive`, `../http.ts`의 `crossSiteRefusal`)를 거친다. 계약에 맞지 않는 payload·query는 HttpApi가 빈 400으로 거절한다.
-- 브라우저에 keychain·native OAuth 에러나 토큰을 노출하지 않는다. accounts group은 `../account-failures.ts`의 `accountRefusal` 표와 `../compatible-handlers.ts`의 operation별 거부로 고정 code만 답한다. 선언하지 않은 실패는 `Effect.orDie`로 500이고, `HttpEffect`가 cause를 보고한다. webhook URL과 토큰은 반환하지 않는다. MCP의 env·header 값과 외부 에이전트의 env 값은 숨긴다.
+- 브라우저에 keychain·native OAuth 에러나 토큰을 노출하지 않는다. accounts group은 `../account-failures.ts`의 `accountRefusal` 표와 `../compatible-handlers.ts`의 operation별 거부로 고정 code만 답한다. 선언하지 않은 실패는 `Effect.orDie`로 500이고, `HttpEffect`가 cause를 보고한다. webhook URL과 토큰은 반환하지 않는다. MCP의 env·header 값은 숨긴다.
 - 계정·quota·보고서·SSE 응답은 `Cache-Control: no-store`다. `NoStore` middleware(`../api.ts`의 `NoStoreLive`)가 거부를 포함한 모든 답에 붙인다.
 - 구독 quota는 검증되고 허용된 경로만 숫자를 보고한다. 로컬 토큰 수로 대체하지 않는다.
 - 레거시 OAuth import(`OAuthProfiles.importLegacy`)가 실패하면 로그만 남긴다. 기존 인증은 그대로 쓰고, 다음 요청에서 다시 시도한다.
@@ -35,9 +35,9 @@
 - projects group의 프로젝트 하위 endpoint(kanban, boards)는 서비스 호출 전에 `Projects.get(params.project)`로 존재를 확인하고, 실패는 `../kanban-failures.ts`의 `kanbanRefusal`로 답한다. kanban `MoveGoal`은 `Sessions.get`으로 `sessionId`와 `before`(null이 아닐 때)를 확인한 뒤 `ProjectScheduler.moveGoal`을 호출한다.
 - 프로젝트 등록 경로는 정규화한다. 앱 storage 디렉터리와 겹치면 안 된다(`Projects.add`가 `ProjectRootRejected`로 거부한다).
 - 보드 변경이 저장되면 멈춘 카드의 결정을 `card_stopped`로 닫고(`CancelCard`), 닫은 Plan의 loop를 깨운다(`ClosePlan`). 보드·칸반 변경 뒤에는 `publishSession(session, "run-state")`를 발행하고, 다른 대화로 옮긴 카드는 받는 대화에도 발행한다. 실패는 `kanbanRefusal`로 답한다.
-- sessions group의 결정 답변은 답한 뒤 `KanbanOrchestrator.poke`로 그 Goal의 loop를 깨운다. 외부 에이전트로 대화를 만들면 `ExternalAgents.available(project)`에 그 에이전트가 있어야 한다(409 `external_agent_unavailable`). `worktreePath`를 주면 `Sessions.create`가 그 폴더를 확인하고, 프로젝트 저장소의 checkout이 아니면 422 `worktree_rejected`로 거절한다. 새 대화는 `publishProject(project, "sessions")`를 발행한다.
+- sessions group의 결정 답변은 답한 뒤 `KanbanOrchestrator.poke`로 그 Goal의 loop를 깨운다. `worktreePath`를 주면 `Sessions.create`가 그 폴더를 확인하고, 프로젝트 저장소의 checkout이 아니면 422 `worktree_rejected`로 거절한다. 새 대화는 `publishProject(project, "sessions")`를 발행한다.
 - sessions group의 큐·하위 에이전트·중계 승인·run 제어(cancel, compact)·세션 상태·세션 변경 endpoint는 `AgentChat` 메서드를 부른다. 메서드가 `{ error }` 값이나 `blocked` 수명주기 결과로 낸 거부는 그대로 답하고, 그 밖의 실패(`Error`)는 `refusalsOnly`가 defect로 바꿔 500으로 답한다. 큐를 바꾸면 `publishSession(session, "queue")`, 승인에 답하면 `publishSession(session, "relayed-approvals")`, cancel 뒤에는 `publishSession(session, "run-state")`를 발행한다. 세션 변경은 보관·복원·삭제 뒤에 `publishProject(project, "sessions")`, workflow 단계·동작 뒤에 `publishSession(session, "run-state")`를 발행한다. 거부된 요청은 handler가 발행하지 않는다. cancel은 거부되기 전에 이미 멈춘 continuation을 `AgentChat` 안에서 발행한다.
-- sessions group의 `setModel`은 모델이 있으면 `ActiveProvider.checked`로 그 공급자의 목록에 있는지 확인한 뒤(`model_unavailable`·`provider_unavailable`·`model_list_failed`) `Sessions.setModel`로 적고 `publishProject(project, "sessions")`와 `publishSession(session, "run-state")`를 발행한다. `create`는 외부 에이전트 대화가 아니면 `ActiveProvider.selected`를 새 대화의 모델로 넘기고, 외부 에이전트 대화는 모델 없이 만든다.
+- sessions group의 `setModel`은 모델이 있으면 `ActiveProvider.checked`로 그 공급자의 목록에 있는지 확인한 뒤(`model_unavailable`·`provider_unavailable`·`model_list_failed`) `Sessions.setModel`로 적고 `publishProject(project, "sessions")`와 `publishSession(session, "run-state")`를 발행한다. `create`는 모델을 지정하지 않으면 `ActiveProvider.selected`를 새 대화의 모델로 넘긴다.
 - 상태를 바꾼 뒤에는 `AppEvents`로 무효화를 발행한다. 프로젝트 변경은 `publishGlobal("projects")`, 인증·계정 변경은 `publishGlobal("auth")`, Goal 이동은 `publishProject(project, "sessions")`다. 계정 동작(호환 엔드포인트의 `test`, 구독 로그인의 `add`·`complete`·`cancel` 말고)과 모델 선택 뒤에는 `publishGlobal("models")`를 발행한다. 페이지와 t3code fork가 이것을 듣고 모델 목록을 다시 읽는다. 분리된 대기 fiber는 끝나는 방식과 상관없이 `Effect.ensuring`으로 `auth`를 발행한다. 구독 로그인을 붙여 넣은 주소로 끝내는 `complete`는 따로 발행하지 않는다. `add`가 띄운 대기 fiber가 그 로그인이 끝날 때 `auth`를 한 번 발행한다.
 - 구독 `complete`의 거절은 `../account-failures.ts`의 `CallbackLoginRefused` 항목이 까닭마다 고정 code로 바꾼다. 붙여 넣은 주소는 답하지 않고, 제공자의 거절은 allowlist에 있는 OAuth 오류 code만 `reason`에 싣는다.
 - 개발용 `Server-Timing`(`handler;dur=`)은 `import.meta.env.DEV || process.argv.includes("--dev-backend")`일 때만 `../api.ts`가 붙인다. stable dev backend는 Vite DEV 플래그가 꺼진 production 번들이기 때문이다.

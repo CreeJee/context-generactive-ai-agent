@@ -730,7 +730,7 @@ const mcpChat = Effect.fnUntraced(function* (mode: "ask" | "auto") {
 const editorChat = Effect.fnUntraced(function* (mode: "ask" | "auto" | "supervised", own: boolean) {
   const { project, fake } = yield* freshProject;
   yield* selectTestModel();
-  const session = (yield* (yield* Sessions).create(project.id, null, null, null, mode)).id;
+  const session = (yield* (yield* Sessions).create(project.id, null, null, mode)).id;
   yield* (yield* McpServers).setEditorServers(session, [{ ...editorEntry("editor", fake), own }]);
   const page = yield* openPage(session);
   yield* page.send(`call ${discoveryToolName} {"toolNames":["mcp_editor__echo"]}`);

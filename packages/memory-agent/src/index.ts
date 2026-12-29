@@ -90,7 +90,6 @@ export { EmbeddingSetup } from "./memory/embedding/setup.ts";
 export { stopAllCommands } from "./shell/run.ts";
 export { McpServers } from "./mcp/servers.ts";
 export { ProjectSkills } from "./skills/project-skills.ts";
-export { ExternalAgents } from "./external-agents/agents.ts";
 export { AppEvents } from "./events/app-events.ts";
 export { GoalQuestions } from "./questions/questions.ts";
 export { allCopyText, questionBundles } from "./questions/markdown.ts";

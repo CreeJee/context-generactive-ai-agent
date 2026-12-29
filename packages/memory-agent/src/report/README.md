@@ -48,7 +48,7 @@
 - 결함 알림에는 tag·위치·버전·플랫폼·해시된 id·횟수·가린 요약(300자)·스택 상위 5줄만 담고 2000자로 자른다. 프롬프트·모델 답·자격증명은 보내지 않는다.
 - 결함 전송은 결함을 낸 쪽을 막지 않는다. `Queue.dropping(64)`이 가득 차면 새 항목을 버린다. 전송 실패는 `defect_report_failed`로 로그만 남긴다.
 - webhook이 설정되지 않아도 최근 결함 목록(최신순, 최대 20개, tag+location으로 합산)은 유지해 사용자 리포트에 싣는다. 실제 전송은 시작 시 webhook이 configured이고 전송 시점 설정 `defectReports !== false`일 때만 한다.
-- `collectReportBundle`은 `SqlClient`, `SecretRedactor`, `Digest`, `ActiveProvider`, `GlobalConfig`, `McpServers`, `ExternalAgents`, `Importer`, `DefectReporter`, `BoardHealth` 서비스를 요구한다(`WorkTraceStore`도 import한다). `defectReportsLayer`는 `ReportDelivery`, `GlobalConfig`, `SecretRedactor`, `Digest`를 요구한다. `ReportDiagnoser.layer`는 `ActiveProvider`, `ApiUsage`, `SecureRandom`을 요구한다.
+- `collectReportBundle`은 `SqlClient`, `SecretRedactor`, `Digest`, `ActiveProvider`, `GlobalConfig`, `McpServers`, `Importer`, `DefectReporter`, `BoardHealth` 서비스를 요구한다(`WorkTraceStore`도 import한다). `defectReportsLayer`는 `ReportDelivery`, `GlobalConfig`, `SecretRedactor`, `Digest`를 요구한다. `ReportDiagnoser.layer`는 `ActiveProvider`, `ApiUsage`, `SecureRandom`을 요구한다.
 
 ## Side Effects
 

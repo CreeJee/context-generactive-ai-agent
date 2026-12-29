@@ -39,9 +39,10 @@ export const ConversationSettingsChange = Schema.Struct({
 });
 export type ConversationSettingsChange = typeof ConversationSettingsChange.Type;
 
-/** Which memory a run may reach beyond its own project; both start off. */
+/** Whether a Run may search memory beyond its own project. */
 export const RecallSettings = Schema.Struct({
   crossProjectRecall: Schema.Boolean,
+  // The 0.11.4 ACP client requires this boolean on both GET and POST.
   externalAgentMemory: Schema.Boolean,
 });
 export type RecallSettings = typeof RecallSettings.Type;
@@ -198,14 +199,10 @@ export class SettingsGroup extends HttpApiGroup.make("settings")
       success: RecallSettings,
       error: SettingsFailed,
     }),
-    /**
-     * Search other projects' memory too; send matching memory to external agents in direct
-     * conversations. A setting left out stays as it is.
-     */
+    /** Update cross-project recall. Older clients' extra fields are ignored. */
     HttpApiEndpoint.post("setRecall", "/api/settings/recall", {
       payload: Schema.Struct({
         crossProjectRecall: Schema.optional(Schema.Boolean),
-        externalAgentMemory: Schema.optional(Schema.Boolean),
       }),
       success: RecallSettings,
       error: SettingsFailed,

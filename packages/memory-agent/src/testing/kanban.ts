@@ -387,7 +387,7 @@ export const executingSession = Effect.fn("executingSession")(function* (
   worktreePath: string | null = null,
 ) {
   const project = { id: projectId };
-  const session = yield* (yield* Sessions).create(project.id, null, null, null, null, worktreePath);
+  const session = yield* (yield* Sessions).create(project.id, null, null, null, worktreePath);
   const workflows = yield* Workflows;
   yield* workflows.updateGoal(session.id, goalInput);
   yield* workflows.updatePlan(session.id, {

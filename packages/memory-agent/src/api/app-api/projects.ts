@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
-import { AgentScope, ExternalAgentsOverview } from "../../external-agents/contracts.ts";
 import { GoalScheduleRefusalReason, ProtectedBranches } from "../../kanban/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
 import { NodeKind } from "../../memory/contracts.ts";
@@ -31,16 +30,6 @@ export const ProjectSettings = Schema.Struct({
   hidden: Schema.optional(Schema.Boolean),
 });
 export type ProjectSettings = typeof ProjectSettings.Type;
-
-/**
- * - `trust` { scope, name, trusted }: allow (or stop) starting that exact configuration.
- * - `reconnect` { name }: after automatic reconnecting gave up, try again.
- */
-const ExternalAgentCommand = JsonTaggedUnion({
-  trust: { scope: AgentScope, name: Schema.NonEmptyString, trusted: Schema.Boolean },
-  reconnect: { name: Schema.NonEmptyString },
-});
-type ExternalAgentCommand = typeof ExternalAgentCommand.Type;
 
 /**
  * - `trust` { scope, name, trusted }: starts that exact configuration; it does not approve any
@@ -450,22 +439,6 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       params: project,
       payload: ProjectSettings,
       success: Project,
-      error: UnknownProject,
-    }),
-    /**
-     * External ACP agents from `<storage>/agents.json` and `<project>/.agents/agents.json`, with
-     * trust and connection state. Environment values are hidden.
-     */
-    HttpApiEndpoint.get("agents", "/api/projects/:project/agents", {
-      params: project,
-      success: ExternalAgentsOverview,
-      error: UnknownProject,
-    }),
-    /** R17 */
-    HttpApiEndpoint.post("agentAction", "/api/projects/:project/agents", {
-      params: project,
-      payload: ExternalAgentCommand,
-      success: ExternalAgentsOverview,
       error: UnknownProject,
     }),
     /**

@@ -69,7 +69,7 @@ export const freshProject = Effect.fnUntraced(function* (mode: PermissionMode = 
   yield* projects.setPermissionMode(project.id, mode === "supervised" ? "ask" : mode);
   const session = yield* current(
     Effect.flatMap(Sessions, (sessions) =>
-      sessions.create(project.id, null, null, null, mode === "supervised" ? mode : null),
+      sessions.create(project.id, null, null, mode === "supervised" ? mode : null),
     ),
   );
   return { project, sessionId: session.id };

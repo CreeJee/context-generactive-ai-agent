@@ -81,7 +81,6 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
     project.id,
     null,
     null,
-    null,
     mode === "supervised" ? mode : null,
   )).id;
   // Like the page: the server owns the transcript and a request sends only its new message. A

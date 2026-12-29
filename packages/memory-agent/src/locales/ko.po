@@ -998,10 +998,6 @@ msgstr "승인한 Plan이 실행 중일 때만 칸반 보드로 돌릴 수 있�
 msgid "시도를 모두 실패"
 msgstr "시도를 모두 실패"
 
-#: src/runtime/shown-failure.ts
-msgid "신뢰한 외부 에이전트가 아닙니다. 설정에서 신뢰해 주십시오."
-msgstr "신뢰한 외부 에이전트가 아닙니다. 설정에서 신뢰해 주십시오."
-
 #. Section of a defect message: the failed trace spans, one per line
 #: src/report/defect-reports.ts
 msgid "실패 span:\n"
@@ -1077,55 +1073,10 @@ msgstr "완료 조건"
 msgid "완료된 카드는 바꿀 수 없습니다."
 msgstr "완료된 카드는 바꿀 수 없습니다."
 
-#. Who asks for an approval: an outside coding agent, by its name
-#: src/acp/agent-bridge.ts
-msgid "외부 에이전트 {agent}"
-msgstr "외부 에이전트 {agent}"
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트 설정이 쓰는 환경 변수가 없습니다."
-msgstr "외부 에이전트 설정이 쓰는 환경 변수가 없습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트 연결이 끊겼습니다. 보낸 요청은 다시 보내지 않았습니다."
-msgstr "외부 에이전트 연결이 끊겼습니다. 보낸 요청은 다시 보내지 않았습니다."
-
-#: src/agent/chat.ts
-msgid "외부 에이전트가 권한을 요청했습니다."
-msgstr "외부 에이전트가 권한을 요청했습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트가 두 번 연달아 실패해서 멈췄습니다. 설정에서 다시 연결해 주십시오."
-msgstr "외부 에이전트가 두 번 연달아 실패해서 멈췄습니다. 설정에서 다시 연결해 주십시오."
-
-#: src/model/external.ts
-msgid "외부 에이전트가 알린 도구 호출:"
-msgstr "외부 에이전트가 알린 도구 호출:"
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트가 오류로 답했습니다."
-msgstr "외부 에이전트가 오류로 답했습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트가 제시간에 연결에 답하지 않았습니다."
-msgstr "외부 에이전트가 제시간에 연결에 답하지 않았습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트를 시작하지 못했습니다."
-msgstr "외부 에이전트를 시작하지 못했습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트에 연결하지 못했습니다."
-msgstr "외부 에이전트에 연결하지 못했습니다."
-
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
 msgid "외부 에이전트에게 맡기기"
 msgstr "외부 에이전트에게 맡기기"
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트의 대화를 시작하지 못했습니다."
-msgstr "외부 에이전트의 대화를 시작하지 못했습니다."
 
 #: src/report/defect-reports.ts
 msgid "요약: {summary}"

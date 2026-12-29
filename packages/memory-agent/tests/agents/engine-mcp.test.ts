@@ -1782,12 +1782,11 @@ testAgent()("engine MCP endpoint", (it) => {
                 const patch = yield* Schema.decodeUnknownEffect(
                   Schema.Struct({
                     crossProjectRecall: Schema.optional(Schema.Boolean),
-                    externalAgentMemory: Schema.optional(Schema.Boolean),
                   }),
                 )(parsed);
                 yield* Ref.update(recallRef, (prev) => ({
                   crossProjectRecall: patch.crossProjectRecall ?? prev.crossProjectRecall,
-                  externalAgentMemory: patch.externalAgentMemory ?? prev.externalAgentMemory,
+                  externalAgentMemory: false,
                 }));
               }
               return Response.json(yield* Ref.get(recallRef));

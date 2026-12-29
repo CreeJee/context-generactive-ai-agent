@@ -3,7 +3,7 @@
  * up memory with the latest user statements: the one the run answers first, then the ones before
  * it, joined and cut at 6,000 characters (`retrievalAppendix` in src/agent/chat.ts; a workflow run
  * also adds its goal and plan, which the copy does not keep per run). That lookup reranks with the
- * same query, and so does the memory lead for an external agent (the latest statement alone).
+ * same query.
  *
  * A query as long as the reranker reads is the case its pair cut decides, and the recorded `recall`
  * needs rarely have one (their statements are mostly short). So user statements are drawn in two

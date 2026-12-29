@@ -30,7 +30,6 @@ const SessionRow = Schema.Struct({
   project_id: Schema.String,
   title: Schema.NullOr(Schema.String),
   created_at: Schema.String,
-  agent: Schema.NullOr(Schema.String),
   archived_at: Schema.NullOr(Schema.String),
   imported_from: Schema.NullOr(Schema.String),
   worktree_path: Schema.NullOr(Schema.String),
@@ -53,7 +52,6 @@ function toSession(row: typeof SessionRow.Type): Session {
     projectId: row.project_id,
     title: row.title,
     createdAt: row.created_at,
-    agent: row.agent,
     archivedAt: row.archived_at,
     importedFrom: row.imported_from,
     worktreePath: row.worktree_path,
@@ -86,7 +84,6 @@ const NewSession = Schema.Struct({
   projectId: Schema.String,
   title: Schema.NullOr(Schema.String),
   createdAt: Schema.String,
-  agent: Schema.NullOr(Schema.String),
   worktreePath: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
   modelSelection: Schema.NullOr(Schema.String),
@@ -139,7 +136,7 @@ const make = Effect.gen(function* () {
       });
   /** A session row with the source its transcript mapping names, if it was imported. */
   const columns = sql`sessions.id, sessions.project_id, sessions.title, sessions.created_at,
-    sessions.agent, sessions.archived_at,
+    sessions.archived_at,
     (SELECT i.source FROM imported_sessions i WHERE i.session_id = sessions.id) AS imported_from,
     sessions.worktree_path, sessions.branch, sessions.model_selection, sessions.permission_mode`;
   const byId = SqlSchema.findOneOption({
@@ -151,9 +148,9 @@ const make = Effect.gen(function* () {
     Request: NewSession,
     Result: SessionRow,
     execute: (row) => sql`
-      INSERT INTO sessions (id, project_id, title, created_at, agent, worktree_path, branch,
+      INSERT INTO sessions (id, project_id, title, created_at, worktree_path, branch,
         model_selection, permission_mode)
-      VALUES (${row.id}, ${row.projectId}, ${row.title}, ${row.createdAt}, ${row.agent},
+      VALUES (${row.id}, ${row.projectId}, ${row.title}, ${row.createdAt},
         ${row.worktreePath}, ${row.branch}, ${row.modelSelection}, ${row.permissionMode})
       RETURNING ${columns}`,
   });
@@ -220,7 +217,6 @@ const make = Effect.gen(function* () {
     create: (
       projectId: string,
       title: string | null = null,
-      agent: string | null = null,
       model: ModelSelection | null = null,
       permissionMode: PermissionMode | null = null,
       worktreePath: string | null = null,
@@ -244,7 +240,6 @@ const make = Effect.gen(function* () {
           projectId,
           title,
           createdAt: yield* isoNow,
-          agent,
           worktreePath: origin.worktreePath,
           branch: origin.branch,
           modelSelection: yield* encodeModel(model),
@@ -271,7 +266,6 @@ const make = Effect.gen(function* () {
           projectId,
           title,
           createdAt,
-          agent: null,
           worktreePath: origin.worktreePath,
           branch: origin.branch,
           modelSelection: null,

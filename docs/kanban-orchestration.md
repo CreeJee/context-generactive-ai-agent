@@ -198,4 +198,3 @@ Goal 오케스트레이터만으로는 여러 Goal을 끝까지 자동으로 돌
 
 - `UncertainSideEffect` 요청의 `toolNames`는 비어 있다. 카드 run 기록에서 결과가 불확실한 도구 이름을 읽지 않으므로 화면은 일반 문구를 보여 준다.
 - verify 판정 뒤 통합 전에 카드 상태와 Goal 변경 hold를 다시 확인하지만, squash와 `verify → done` 이동 사이에 카드가 Amend되는 짧은 구간은 남는다. 그 경우 Goal 브랜치에는 이전 squash가 남고, 고친 카드의 다음 통합은 같은 `Ctx-Card` trailer 때문에 `AlreadyIntegrated`로 끝난다.
-- `tests/agents/external-agents.test.ts`의 "delegation from a chat needs approval, and the agent's own request is relayed to the page"는 부하가 크면 마지막 `waitUntil`(4초) "the delegation result"에서 시간 초과로 실패한다. 단독 실행은 통과하고, 같은 파일을 6개 동시에 돌리면 칸반 이전 커밋(`9c80e4c`)과 이 브랜치 모두 6/6 같은 지점에서 실패한다. 칸반 변경과는 관련 없다.

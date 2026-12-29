@@ -2,7 +2,6 @@ import { Effect, Fiber, FileSystem, Option, Path, Schema, Stream } from "effect"
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { RelayedApprovals } from "../../src/approvals/relayed.ts";
-import { ApprovalRequester } from "../../src/approvals/relayed-state.ts";
 import { chatSnapshot } from "../../src/chat-state/snapshot.ts";
 import { PermissionReviews } from "../../src/permissions/reviews.ts";
 import type { PermissionMode } from "../../src/projects/projects.ts";
@@ -296,7 +295,6 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
         );
         const [request] = yield* relayed.pending(sessionId);
         expect(request).toMatchObject({ toolName: "run_command", askedBy: "every_call" });
-        expect(ApprovalRequester.guards.subagent(request.requester)).toBe(true);
         expect(request.requester).toMatchObject({ name: null });
         expect(yield* relayed.answer("another-session", request.id, true)).toBe(false);
         expect(yield* relayed.answer(sessionId, request.id, true)).toBe(true);

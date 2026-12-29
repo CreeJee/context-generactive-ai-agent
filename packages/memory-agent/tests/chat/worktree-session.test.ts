@@ -78,7 +78,7 @@ const create = (worktreePath: string) =>
     const env = yield* TestEnv;
     return yield* env.use(
       Effect.flatMap(Sessions, (sessions) =>
-        sessions.create(env.project.id, null, null, null, null, worktreePath),
+        sessions.create(env.project.id, null, null, null, worktreePath),
       ),
     );
   });

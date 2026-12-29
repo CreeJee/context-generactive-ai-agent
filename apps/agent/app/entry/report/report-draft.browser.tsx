@@ -174,7 +174,7 @@ describe("independent report entry", () => {
         "전체 내용: 첨부 context-agent-evidence.json (세션 #abc123, run 1/40개)",
       );
       expect(draft).toContain("- run-40 completed; 실패한 도구 run-40/call-2 read_file");
-      expect(draft).toContain("MCP·외부 에이전트: 수집 실패");
+      expect(draft).toContain("MCP 서버: 수집 실패");
       expect(draft).toContain("세션 타임라인: 오래된 항목은 상한 때문에 빠졌음");
       expect(draft).not.toContain("ENOENT x");
       expect(shareableText(draft, evidence)).toContain('"text": "ENOENT x"');
