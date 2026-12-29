@@ -25,7 +25,7 @@ import {
   goalDecisionCardId,
   DeveloperDecisions,
 } from "../../src/goal-board/developer-decision.ts";
-import { BoardLoop } from "../../src/goal-board/board-loop.ts";
+import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 
 const finished = CardAgentResult.Finished({ report: "done" });
 const gitTimeout = { timeout: 30_000 };
@@ -158,7 +158,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               board.goalInstanceId,
               question("q", ["z", "a", "r"]),
             );
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(holding);
             yield* waitForCards(
               board.sessionId,
@@ -233,7 +233,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               until: (text) => text.includes("question_answered"),
               schedule: Schedule.spaced("20 millis"),
             }).pipe(Effect.timeout("5 seconds"));
-            // r stays held: the loop assigns it to nobody.
+            // r stays held: Goal orchestration assigns it to nobody.
             yield* Effect.sleep("300 millis");
             expect((yield* Ref.get(runs)).map((seen) => seen.card.id)).toEqual(["z", "a"]);
 
@@ -276,7 +276,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const schedules = yield* GoalSchedules;
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q1"));
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q2"));
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(holding);
 
             const merged = [
@@ -336,7 +336,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const attempts = yield* CardAttempts;
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q1", ["a"]));
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q2", ["a"]));
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(holding);
             yield* Effect.forEach(
               ["q1", "q2"],

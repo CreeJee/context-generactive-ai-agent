@@ -621,7 +621,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         const goalInstanceId = (yield* env.use(
           Effect.flatMap(Workflows, (workflows) => workflows.goalInstanceId(session.id)),
         ))!;
-        // The board's call waits as one its loop stored for the situation it last saw, so the loop's
+        // The board's call waits as one its orchestration stored for the situation it last saw, so its
         // next look keeps it.
         yield* afterFollowup;
         yield* env.use(

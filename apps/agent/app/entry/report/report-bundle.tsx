@@ -336,7 +336,7 @@ export const ReportBundlePreview = memo(function ReportBundlePreview({
           {bundle.boards.items.map((board) => (
             <div key={board.ref} className="space-y-1 text-xs">
               <p className="font-medium">
-                <Trans comment="ref: board ref; status: board status; health: its loop's health">
+                <Trans comment="ref: board ref; status: board status; health: its orchestration's health">
                   보드 #{ph({ ref: board.ref })} · {ph({ status: board.status })} · 루프{" "}
                   {ph({ health: board.health })}
                 </Trans>

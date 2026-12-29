@@ -16,7 +16,7 @@ import {
   GoalDependencies,
   GoalRetargeted,
   RunningBoardCommand,
-  BoardLoopRestarted,
+  GoalOrchestrationRestarted,
   QuestionAnswerRequest,
   SessionChange,
   SessionQuestionsView,
@@ -260,8 +260,8 @@ const ProjectBoardSummary = Schema.Struct({
 });
 export type ProjectBoardSummary = typeof ProjectBoardSummary.Type;
 /**
- * Whether the conversation's Goal runs as a Goal board, whose loop assigns the cards, and while
- * it does, how its loop stands, which verifications ended without a verdict and how the project
+ * Whether the conversation's Goal runs as a Goal board, whose orchestration assigns the cards, and while
+ * it does, how its orchestration stands, which verifications ended without a verdict and how the project
  * schedules the Goal.
  */
 const RunningBoardSummary = Schema.Union([
@@ -270,7 +270,7 @@ const RunningBoardSummary = Schema.Union([
     active: Schema.Literal(true),
     goalInstanceId: Schema.String,
     mode: BoardMode,
-    loop: LoopHealth,
+    orchestration: LoopHealth,
     plannerStalled: Schema.Boolean,
     goalPaused: Schema.Boolean,
     allHeld: Schema.Boolean,
@@ -1006,12 +1006,12 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 
-    /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
-    restartBoardLoop: (sessionId: string) =>
+    /** Runs Goal orchestration again after it stopped on exhausted retries or a defect. */
+    restartGoalOrchestration: (sessionId: string) =>
       send(
         RunningBoardCommand,
-        RunningBoardCommand.cases.RestartLoop.make({}),
-        BoardLoopRestarted,
+        RunningBoardCommand.cases.RestartOrchestration.make({}),
+        GoalOrchestrationRestarted,
         `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 

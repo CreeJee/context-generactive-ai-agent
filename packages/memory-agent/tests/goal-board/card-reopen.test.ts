@@ -29,7 +29,7 @@ import {
 } from "../../src/goal-board/card-agent.ts";
 import { CardRuns } from "../../src/goal-board/card-queue.ts";
 import { VerdictFailure } from "../../src/goal-board/failures.ts";
-import { BoardLoop } from "../../src/goal-board/board-loop.ts";
+import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 
 const finished: CardAgentResult = CardAgentResult.Finished({ report: "done" });
 const passed: CardVerdict = CardVerdict.Passed({ evidence: ["checked"] });
@@ -85,7 +85,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(verifying);
             yield* (yield* BoardActions).reopenForMessage(
               board.sessionId,
@@ -142,7 +142,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a")]);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(secondStarted);
             // The board can stop the agent once its run is kept with the card.
             const cardRuns = yield* CardRuns;

@@ -707,7 +707,7 @@ testAgent()("new Goal transition across reopening", (it) => {
       const sorted = yield* workflows.cardsReclassified(
         session,
         edited.goal?.version ?? 0,
-        BoardAuthor.cases.Run.make({ runId: "board-loop" }),
+        BoardAuthor.cases.Run.make({ runId: "goal-orchestration" }),
       );
       expect(sorted.phase).toBe("running");
       expect(sorted.plan?.goalVersion).toBe(edited.goal?.version);

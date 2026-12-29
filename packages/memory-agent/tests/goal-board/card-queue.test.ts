@@ -149,7 +149,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           const first = yield* assignCard(board, "a");
           yield* attemptResult(first);
           expect(yield* Queue.take(told)).toEqual({ attemptNo: 1, previousRun: Option.none() });
-          // The card's next attempt is delivered as the board loop delivers it, still in progress.
+          // The card's next attempt is delivered as Goal orchestration delivers it, still in progress.
           const deliverNext = Effect.gen(function* () {
             const payload = {
               ...first,

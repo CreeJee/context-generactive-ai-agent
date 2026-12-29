@@ -8,7 +8,7 @@ import {
   type LoopHealth,
 } from "../runtime/loop-health.ts";
 
-/** The board a loop step belongs to. */
+/** The board a step of Goal orchestration belongs to. */
 export interface BoardRef {
   readonly sessionId: string;
   readonly goalInstanceId: string;
@@ -16,7 +16,7 @@ export interface BoardRef {
 
 const make = Effect.gen(function* () {
   const events = yield* AppEvents;
-  // In memory: a restarted owner starts every board's loop again, healthy.
+  // In memory: a restarted owner starts every board's orchestration again, healthy.
   const health = yield* Ref.make<Readonly<Record<string, LoopHealth>>>({});
 
   const changed = (board: BoardRef, isChanged: boolean) =>
@@ -42,14 +42,14 @@ const make = Effect.gen(function* () {
   return {
     get,
 
-    /** Clears a stopped board's health so its loop can run again. */
+    /** Clears a stopped board's health so its orchestration can run again. */
     restart: (board: BoardRef) =>
       Ref.modify(health, (all): [boolean, Readonly<Record<string, LoopHealth>>] => {
         const { [board.goalInstanceId]: previous, ...rest } = all;
         return [previous !== undefined && !Predicate.isTagged(previous, "Healthy"), rest];
       }).pipe(Effect.flatMap((isChanged) => changed(board, isChanged))),
 
-    /** Runs one step of the board's loop, or of a step beside it, under the loop retry policy. */
+    /** Runs one step of Goal orchestration, or of a step beside it, under the retry policy of background loops. */
     supervise: (board: BoardRef, message: string, annotations: Readonly<Record<string, string>>) =>
       superviseLoopStep({
         message,
@@ -60,7 +60,7 @@ const make = Effect.gen(function* () {
 });
 
 /**
- * How each Goal board's loop stands (decided 2026-10-18): the board loop and the integration
+ * How each Goal's orchestration stands (decided 2026-10-18): it and the integration
  * and merge steps beside it report here, and the board view shows it. A stopped board waits for a
  * person to restart it.
  */

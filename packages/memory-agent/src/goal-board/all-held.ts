@@ -18,7 +18,7 @@ export interface AllHeldInput {
   /** The board runs: its Plan is executing. */
   readonly active: boolean;
   readonly goalPaused: boolean;
-  readonly loop: LoopHealth;
+  readonly orchestration: LoopHealth;
   readonly goalChange: AssignmentHold | null;
   readonly openDecisions: number;
   readonly cards: readonly AllHeldCard[];
@@ -45,7 +45,7 @@ export const boardAllHeld = (input: AllHeldInput): boolean => {
   return (
     input.active &&
     !input.goalPaused &&
-    !loopStopped(input.loop) &&
+    !loopStopped(input.orchestration) &&
     input.goalChange === null &&
     input.openDecisions === 0 &&
     Arr.isArrayNonEmpty(unfinished) &&

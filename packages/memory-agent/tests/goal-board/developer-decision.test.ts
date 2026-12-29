@@ -315,7 +315,7 @@ testAgent()("developer decisions", (it) => {
       expect(yield* decisions.count(goalScope, "ImpactUnclear", "Answered")).toBe(0);
       expect(yield* decisions.countOpen(goalScope)).toBe(1);
 
-      // The loop follows each answer once.
+      // Goal orchestration follows each answer once.
       const unfollowed = yield* decisions.unfollowedAnswers(board.sessionId, board.goalInstanceId);
       expect(unfollowed.map(({ request, answer }) => [request.requestId, answer.choice])).toEqual([
         [waited.requestId, "proceed"],

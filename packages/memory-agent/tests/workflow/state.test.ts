@@ -64,7 +64,7 @@ const executing = Effect.fnUntraced(function* (sessionId: string) {
 
 const plannerRun = BoardAuthor.cases.Run.make({ runId: "test" });
 
-/** Moves the card through the board to done, as the board loop does. */
+/** Moves the card through the board to done, as Goal orchestration does. */
 const finishCard = Effect.fnUntraced(function* (sessionId: string, cardId: string) {
   const workflows = yield* Workflows;
   yield* workflows.transitionCard(

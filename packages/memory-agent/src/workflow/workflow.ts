@@ -1018,7 +1018,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
 
       /**
        * Repairs every session whose stored Goal and Plan no transition makes, and returns their ids.
-       * An active Goal board's loop still uses its Plan, so its session is only logged.
+       * An active Goal board's orchestration still uses its Plan, so its session is only logged.
        */
       checkAll: mapStoreFailure(storedStates()).pipe(
         Effect.flatMap((rows) =>

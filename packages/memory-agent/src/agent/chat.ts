@@ -46,7 +46,7 @@ import type { SqlError } from "effect/sql";
 import { CardAttempts } from "../goal-board/card-attempts.ts";
 import { DeveloperDecisions } from "../goal-board/developer-decision.ts";
 import { reasonsOf, type BoardAttentionReason } from "../goal-board/attention.ts";
-import { BoardLoop } from "../goal-board/board-loop.ts";
+import { GoalOrchestration } from "../goal-board/goal-orchestration.ts";
 import { BoardTools, boardAttentionPrompt, boardInstructions } from "../goal-board/tools.ts";
 import { Attachments } from "../attachments/attachments.ts";
 import { attachmentIdOf } from "../attachments/urls.ts";
@@ -377,7 +377,7 @@ export interface WaitingBoardCall {
 }
 
 /**
- * What a session's next automatic run answers. Each has its own receiver: the board's loop asks the
+ * What a session's next automatic run answers. Each has its own receiver: Goal orchestration asks the
  * planner about its cards, the conversation hears that tasks it started ended, and a conversation
  * a restart or a failure on the way cut off goes on with its user's request. They are never merged
  * into one run.
@@ -561,7 +561,7 @@ const make = Effect.gen(function* () {
   const workflowTools = yield* WorkflowTools;
   const goalBoardTools = yield* BoardTools;
   const cardAttempts = yield* CardAttempts;
-  const boardLoop = yield* BoardLoop;
+  const goalOrchestration = yield* GoalOrchestration;
   const boardActions = yield* BoardActions;
   const expectedResultLedger = yield* ExpectedResultLedger;
   const developerDecisions = yield* DeveloperDecisions;
@@ -577,7 +577,7 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-  /** Whether the session's current Goal runs as a Goal board, whose loop executes the cards. */
+  /** Whether the session's current Goal runs as a Goal board, whose orchestration executes the cards. */
   const isBoardRunning = (sessionId: string) =>
     Effect.flatMap(workflows.goalInstanceId(sessionId), (goalInstanceId) =>
       goalInstanceId === null
@@ -606,7 +606,7 @@ const make = Effect.gen(function* () {
     Effect.flatMap(isBoardRunning(sessionId), (running) =>
       running
         ? Effect.succeedNone
-        : boardLoop.start(sessionId).pipe(
+        : goalOrchestration.start(sessionId).pipe(
             Effect.tap(() => events.publishSession(sessionId, "run-state")),
             Effect.as(Option.none<string>()),
             Effect.catchTag("BoardStartRefused", ({ reason }) => Effect.succeedSome(reason)),
@@ -656,13 +656,13 @@ const make = Effect.gen(function* () {
     );
   const workTrace = yield* WorkTraceStore;
   // A delete a crash left unfinished stops the conversation's boards first, as asking for it does.
-  // Their loops started with the owner, before this.
+  // Their orchestration started with the owner, before this.
   yield* Effect.forEach(
     yield* workTrace.pendingSessionDeletes.pipe(
       fallbackLogged("boards_not_stopped", (): readonly string[] => []),
     ),
     (sessionId) =>
-      boardLoop
+      goalOrchestration
         .stopSession(sessionId)
         .pipe(Effect.catch(logFailure("board_not_stopped", { sessionId }))),
     { discard: true, concurrency: 1 },
@@ -706,8 +706,8 @@ const make = Effect.gen(function* () {
    * A restart forgets it, and the user's next statement sets it again.
    */
   const goalsUserAnswered = yield* Ref.make<Readonly<Record<string, string>>>({});
-  // The board's loop stored a call for the model: its conversation is woken to take it up.
-  yield* boardLoop.attention.pipe(
+  // Goal orchestration stored a call for the model: its conversation is woken to take it up.
+  yield* goalOrchestration.attention.pipe(
     Stream.runForEach((needed) => wakeNotifications(needed.sessionId)),
     Effect.forkScoped,
   );
@@ -1782,7 +1782,7 @@ const make = Effect.gen(function* () {
           yield* Effect.when(stopRetries(sessionId), Effect.succeed(newStatement !== null));
           // The user's word is the direction a stalled board's planner waited for.
           yield* Effect.when(
-            boardLoop
+            goalOrchestration
               .resumePlanner(sessionId)
               .pipe(Effect.catch(logFailure("Stalled board planner not resumed", { sessionId }))),
             Effect.succeed(newStatement !== null),
@@ -2186,7 +2186,7 @@ const make = Effect.gen(function* () {
           yield* workTrace.holdParentNotifications(sessionId);
           yield* pauseBoard(sessionId);
           const stopped = yield* Effect.all(
-            [boardLoop.stopCards(sessionId), subagents.stopSession(sessionId)],
+            [goalOrchestration.stopCards(sessionId), subagents.stopSession(sessionId)],
             { concurrency: "unbounded", discard: true },
           ).pipe(Effect.timeoutOption(cancelWaitMs), Effect.map(Option.isSome));
           const last = yield* lastRun(sessionId);
@@ -2203,7 +2203,7 @@ const make = Effect.gen(function* () {
         const stopped = yield* Effect.all(
           [
             live.cancel.pipe(Effect.andThen(live.ended)),
-            boardLoop.stopCards(sessionId),
+            goalOrchestration.stopCards(sessionId),
             subagents.stopSession(sessionId),
           ],
           { concurrency: "unbounded", discard: true },
@@ -2482,7 +2482,7 @@ const make = Effect.gen(function* () {
         if (LifecycleRequest.$is("blocked")(requested)) return yield* lifecycleBlocked(requested);
         if (LifecycleRequest.$is("completed")(requested)) return requested;
         // A running board would start its cards again after their runs stop.
-        yield* boardLoop.stopSession(sessionId);
+        yield* goalOrchestration.stopSession(sessionId);
         yield* stopSessionRuns(sessionId);
         // The live tasks are deleted one at a time; the first that cannot be stops the session's.
         const blockedTask = yield* Stream.fromIterable(yield* workTrace.tasks(sessionId)).pipe(
@@ -2796,7 +2796,7 @@ const make = Effect.gen(function* () {
      * Which waiting reason the next automatic run answers. A run a failure on the way cut off runs
      * again first: after a failed run only a notification or a board call that came after it starts
      * one, and none while its retry waits or is still to be stored, and once another run ends the
-     * cut run is no longer the last. The board's attention goes next: its loop waits on the
+     * cut run is no longer the last. The board's attention goes next: its orchestration waits on the
      * planner's answer. A conversation a restart cut off goes on with its user's request next: its
      * run also tells the ends of tasks waiting for it. The ends of tasks the conversation started
      * that wake it come last, on a board or not. Only one runs; its end wakes the session again for
@@ -2807,7 +2807,7 @@ const make = Effect.gen(function* () {
         const last = yield* lastRun(sessionId);
         if (yield* retriesFrom(sessionId, last))
           return Option.some(AutomaticRun.cut({ by: "failure" }));
-        // The board's loop executes the Plan, so the planner runs only when the loop needs it, and
+        // Goal orchestration executes the Plan, so the planner runs only when it is needed, and
         // not past a message waiting in the queue or an approval waiting for the user.
         const calls = yield* untoldBoardCalls(since);
         if (
@@ -2961,7 +2961,7 @@ const make = Effect.gen(function* () {
                     yield* drain(started);
                     // The planner had its run: a card it left waiting for a replan waits for the user.
                     yield* Effect.when(
-                      boardLoop
+                      goalOrchestration
                         .replanUnanswered(sessionId)
                         .pipe(
                           Effect.catch(logFailure("Unanswered replan not shown", { sessionId })),
@@ -3072,7 +3072,7 @@ const make = Effect.gen(function* () {
     discard: true,
     concurrency: 1,
   });
-  // A board's call that waited across the restart. The loop calls the planner once per situation, so
+  // A board's call that waited across the restart. Goal orchestration calls the planner once per situation, so
   // nothing else would take the call up.
   yield* Effect.forEach(
     yield* appNotifications.sessionsWithBoardCalls.pipe(

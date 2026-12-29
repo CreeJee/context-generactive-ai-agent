@@ -6,7 +6,7 @@ import type { CardFailure, CardYieldReason, VerdictFailure } from "./failures.ts
 import type { CardWorktree } from "./worktree.ts";
 
 /**
- * The agents a card runs with. The queue handler and the board loop depend on these
+ * The agents a card runs with. The queue handler and Goal orchestration depend on these
  * contracts only; production runs them as session subagents (`subagent-card-agent.ts`), tests
  * with scripted fakes.
  */
@@ -36,7 +36,7 @@ export interface CardAgentRun {
     readonly redelivered: boolean;
     readonly sameGeneration: boolean;
   }>;
-  /** Changes the board loop applied to the card since its last run, for the agent to follow. */
+  /** Changes Goal orchestration applied to the card since its last run, for the agent to follow. */
   readonly notes: readonly string[];
   /**
    * Names a new agent conversation; it changes when the card is reassigned, and when an attempt

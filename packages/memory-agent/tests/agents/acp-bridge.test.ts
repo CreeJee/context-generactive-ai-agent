@@ -2062,7 +2062,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           return text().slice(before);
         });
 
-      // The board loop gave up on card `a` after three attempts and asks the user.
+      // Goal orchestration gave up on card `a` after three attempts and asks the user.
       const asked = yield* current(
         Effect.flatMap(DeveloperDecisions, (decisions) =>
           decisions.request({
@@ -2114,7 +2114,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           { concurrency: 1 },
         ),
       ).toEqual([
-        { type: "RestartLoop" },
+        { type: "RestartOrchestration" },
         { type: "Retarget" },
         { type: "Start" },
         { type: "RerunUnjudgedVerifications" },

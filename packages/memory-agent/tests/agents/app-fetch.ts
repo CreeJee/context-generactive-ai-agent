@@ -55,7 +55,10 @@ import {
   type DeveloperDecisionRefused,
   DeveloperDecisions,
 } from "../../src/goal-board/developer-decision.ts";
-import { BoardLoop, type BoardStartRefused } from "../../src/goal-board/board-loop.ts";
+import {
+  GoalOrchestration,
+  type BoardStartRefused,
+} from "../../src/goal-board/goal-orchestration.ts";
 import { ProjectScheduler } from "../../src/goal-board/scheduler.ts";
 import { Boards } from "../../src/workflow/board.ts";
 import { BoardEditRefused } from "../../src/workflow/board-edit.ts";
@@ -627,7 +630,7 @@ const route = Effect.fnUntraced(function* (
               }),
             ),
           );
-        const boardLoop = yield* BoardLoop;
+        const goalOrchestration = yield* GoalOrchestration;
         const changed = Effect.tap(() => events.publishSession(sessionId, "run-state"));
         const intent = (sent: BoardIntent) =>
           actions.applyIntent(sessionId, sent, BoardAuthor.cases.User.make({})).pipe(changed);
@@ -638,11 +641,11 @@ const route = Effect.fnUntraced(function* (
         return yield* answeredAt(
           "POST /api/sessions/:session/running-board",
           Match.valueTags(runningBoardRequest, {
-            Start: () => boardLoop.start(sessionId).pipe(changed),
-            RestartLoop: () =>
-              Effect.as(actions.restartLoop(sessionId), { restarted: true } as const),
+            Start: () => goalOrchestration.start(sessionId).pipe(changed),
+            RestartOrchestration: () =>
+              Effect.as(actions.restartOrchestration(sessionId), { restarted: true } as const),
             RerunUnjudgedVerifications: () =>
-              Effect.as(boardLoop.rerunUnjudgedVerifications(sessionId), {
+              Effect.as(goalOrchestration.rerunUnjudgedVerifications(sessionId), {
                 rerun: true,
               } as const),
             SetDependencies: ({ dependsOn }) =>
@@ -674,13 +677,15 @@ const route = Effect.fnUntraced(function* (
             "GET /api/sessions/:session/decisions",
             decisions.pending(sessionId),
           );
-        // As the app does: the answer moves the card, and the board's loop looks now.
+        // As the app does: the answer moves the card, and Goal orchestration looks now.
         const input = yield* Schema.decodeUnknownEffect(DecisionAnswerInput)(yield* body);
         return yield* answeredAt(
           "POST /api/sessions/:session/decisions/:decision",
           decisions.answer({ ...input, sessionId: sessionId, requestId: itemId }).pipe(
             Effect.tap((done) =>
-              Effect.flatMap(BoardLoop, (boardLoop) => boardLoop.poke(done.goalInstanceId)),
+              Effect.flatMap(GoalOrchestration, (goalOrchestration) =>
+                goalOrchestration.poke(done.goalInstanceId),
+              ),
             ),
             Effect.catchTag("DeveloperDecisionRefused", ({ reason }: DeveloperDecisionRefused) =>
               Effect.fail({ error: reason }),
@@ -719,7 +724,7 @@ const route = Effect.fnUntraced(function* (
             });
             const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
             yield* events.publishSession(sessionId, "run-state");
-            yield* (yield* BoardLoop).poke(goalInstanceId);
+            yield* (yield* GoalOrchestration).poke(goalInstanceId);
             return { overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)) };
           }).pipe(
             Effect.catchTags({
@@ -839,7 +844,7 @@ export const appFetch = Effect.gen(function* () {
     | Boards
     | DeveloperDecisions
     | BoardActions
-    | BoardLoop
+    | GoalOrchestration
     | FileSystem.FileSystem
     | GoalOrder
     | GoalSchedules

@@ -344,7 +344,7 @@ msgstr "보낼 증거 묶음"
 msgid "보낼 증거 묶음 (읽기 전용)"
 msgstr "보낼 증거 묶음 (읽기 전용)"
 
-#. ref: board ref; status: board status; health: its loop's health
+#. ref: board ref; status: board status; health: its orchestration's health
 #: app/entry/report/report-bundle.tsx
 msgid "보드 #{ref} · {status} · 루프 {health}"
 msgstr "보드 #{ref} · {status} · 루프 {health}"

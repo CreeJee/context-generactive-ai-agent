@@ -316,7 +316,7 @@ export const planCardTransition = Effect.fnUntraced(function* (
 
 /**
  * Puts a card on hold or releases it. Only a card not started yet is held: it stays in backlog,
- * and the loop never assigns it, until released. Like a status move it keeps the Plan version.
+ * and Goal orchestration never assigns it, until released. Like a status move it keeps the Plan version.
  */
 export const planCardHold = Effect.fnUntraced(function* (
   plan: PlanArtifact | null,

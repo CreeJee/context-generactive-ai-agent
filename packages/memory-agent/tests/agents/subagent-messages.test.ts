@@ -266,7 +266,7 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
         yield* workflows.move(sessionId, "run");
         const goalInstanceId = (yield* workflows.goalInstanceId(sessionId))!;
         const attempts = yield* current(CardAttempts);
-        // A board whose loop does not run: the card stays where the message leaves it.
+        // A board whose orchestration does not run: the card stays where the message leaves it.
         yield* attempts.registerGoal({
           goalInstanceId,
           projectRoot: project.root,

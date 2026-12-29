@@ -103,7 +103,7 @@ const checkoutEdited = Match.typeTags<CardVerdict>()({
 
 /**
  * How many runs the conflict resolver gets in one checkout before a person is asked; the same as a
- * card's conflict rounds (`conflictRoundsBeforePerson` in the board loop).
+ * card's conflict rounds (`conflictRoundsBeforePerson` in Goal orchestration).
  */
 const conflictTries = 3;
 
@@ -1022,7 +1022,7 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * Runs `work` for the Goal beside its loop, once at a time per Goal and per target. The board's
+   * Runs `work` for the Goal beside its orchestration, once at a time per Goal and per target. The board's
    * look is woken when the step changed the Goal's schedule or stopped. A step that changed nothing
    * (a decision still unanswered, a busy checkout, a failed head not moved) is not: the look would
    * offer the same step again at once. An answer, a card or the poll wakes it instead.
@@ -1083,7 +1083,7 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Starts judging the Goal's expected results whose cards are all done, beside its loop and once
+     * Starts judging the Goal's expected results whose cards are all done, beside its orchestration and once
      * at a time with its merge steps. The look is woken when a verdict was recorded.
      */
     verifyExpectedResults: (goal: BoardGoal) =>

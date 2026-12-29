@@ -41,7 +41,7 @@ import {
   cardQueueWorkerLayer,
   CardRuns,
 } from "./goal-board/card-queue.ts";
-import { BoardLoop } from "./goal-board/board-loop.ts";
+import { GoalOrchestration } from "./goal-board/goal-orchestration.ts";
 import { CardApprovalReviewer } from "./goal-board/card-approval.ts";
 import { CardWorkspaceJanitor } from "./goal-board/workspace-janitor.ts";
 import { subagentCardAgentsLayer } from "./goal-board/subagent-card-agent.ts";
@@ -356,7 +356,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
   // Goal boards run their cards as session subagents, so they sit above the tools.
   const boardRuntime = BoardTools.layer.pipe(
     Layer.provideMerge(BoardActions.layer),
-    Layer.provideMerge(BoardLoop.layer()),
+    Layer.provideMerge(GoalOrchestration.layer()),
     Layer.provideMerge(CardApprovalReviewer.layer),
     Layer.provideMerge(GoalMerges.layer),
     Layer.provideMerge(BoardHealth.layer),

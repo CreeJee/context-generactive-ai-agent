@@ -72,7 +72,7 @@ export const DeveloperDecisionRequest = Schema.Struct({
   sessionId: Schema.String,
   goalInstanceId: Schema.String,
   cardId: Schema.String,
-  /** The latest facts the board loop saw at the occasion. */
+  /** The latest facts Goal orchestration saw at the occasion. */
   kind: DecisionKind,
   /** Which facts `kind` is, counting from 1; an answer names it. */
   factsSeq: Schema.Finite,
@@ -112,7 +112,7 @@ export const GoalMergeState = JsonTaggedUnion({
 });
 export type GoalMergeState = typeof GoalMergeState.Type;
 
-/** A Goal instance stopped by the board loop until its cards are classified against a new Goal. */
+/** A Goal instance stopped by Goal orchestration until its cards are classified against a new Goal. */
 export const AssignmentHold = Schema.TaggedStruct("GoalChanged", {
   fromVersion: Schema.Int,
   toVersion: Schema.Int,
@@ -127,11 +127,11 @@ export type AssignmentHold = typeof AssignmentHold.Type;
 export const BoardMode = Schema.Literals(["worktree", "sequential"]);
 export type BoardMode = typeof BoardMode.Type;
 
-/** What the loop knows about a card beyond the Plan. */
+/** What Goal orchestration knows about a card beyond the Plan. */
 export const RunningBoardCardView = Schema.Struct({
   cardId: Schema.String,
   status: CardStatus,
-  /** Why the loop stopped or delayed the card. */
+  /** Why Goal orchestration stopped or delayed the card. */
   reason: Schema.NullOr(CardHoldReason),
   failures: Schema.Finite,
   replans: Schema.Finite,
@@ -189,15 +189,15 @@ const UnjudgedExpectedResult = Schema.Struct({
   needsUser: Schema.Boolean,
 });
 
-/** The session's Goal board as the loop sees it. */
+/** The session's Goal board as Goal orchestration sees it. */
 export const RunningBoardView = Schema.Struct({
   goalInstanceId: Schema.String,
   mode: BoardMode,
   goalChange: Schema.NullOr(AssignmentHold),
   cards: Schema.Array(RunningBoardCardView),
   schedule: Schema.NullOr(GoalScheduleView),
-  /** How the board's loop stands; a stopped one waits for `restartLoop`. */
-  loop: LoopHealth,
+  /** How Goal orchestration stands; a stopped one waits for `restartOrchestration`. */
+  orchestration: LoopHealth,
   /**
    * The board stopped waking its planner: it woke it several times in a row and no new expected
    * result was met. A user statement in the conversation wakes it again.

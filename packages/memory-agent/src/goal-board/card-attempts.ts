@@ -34,7 +34,7 @@ export { AssignmentHold, BoardMode } from "./contracts.ts";
  * the failure ladder of each card.
  */
 
-/** What a card attempt ended with. The queue handler records it; the board loop takes it up. */
+/** What a card attempt ended with. The queue handler records it; Goal orchestration takes it up. */
 export const CardAttemptResult = JsonTaggedUnion({
   /** The agent finished; its work is committed to the card branch when there was any. */
   Completed: {
@@ -45,7 +45,7 @@ export const CardAttemptResult = JsonTaggedUnion({
   Failed: { failure: CardFailure },
   /** The session moved to another Goal instance before the item ran; nothing ran. */
   Superseded: {},
-  /** The card left in_progress, or the board loop stopped the attempt. */
+  /** The card left in_progress, or Goal orchestration stopped the attempt. */
   Stopped: { cardStatus: Schema.NullOr(CardStatus) },
   /** The agent stopped the card with yield_card; no failure penalty and nothing committed. */
   Yielded: { reason: CardYieldReason },
@@ -74,8 +74,8 @@ export interface BoardGoal {
 /**
  * Where a board's planner stands. `rounds` is how many times in a row the board woke it for work
  * (an open expected result, a replan, a failed Goal verification, a regression) while no new
- * expected result was met, and `met` how many were met then. `situation` is what the loop last
- * looked at, or null before its first look and after the user spoke: the loop calls the planner
+ * expected result was met, and `met` how many were met then. `situation` is what Goal orchestration last
+ * looked at, or null before its first look and after the user spoke: Goal orchestration calls the planner
  * once per situation.
  */
 export interface PlannerRounds {
@@ -413,7 +413,7 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Records where the Goal's planner stands. `call` is given when the situation the loop looked
+     * Records where the Goal's planner stands. `call` is given when the situation Goal orchestration looked
      * at changed: the board's calls of the Goal that still wait are dropped, and the reasons in
      * `call`, when there are any, wait as the new call. Both are stored together.
      */
@@ -475,7 +475,7 @@ const make = Effect.gen(function* () {
         Stream.map(() => undefined),
       ),
 
-    /** Attempts the board loop has not taken up yet: running ones and finished ones. */
+    /** Attempts Goal orchestration has not taken up yet: running ones and finished ones. */
     pending: (goalInstanceId: string) =>
       sql`${attempts} WHERE attempt.goal_instance_id = ${goalInstanceId}
           AND attempt.handled = 0 ORDER BY attempt.created_at, attempt.card_id`.pipe(
@@ -636,7 +636,7 @@ const make = Effect.gen(function* () {
         }),
       ),
 
-    /** Records that the loop did an answered decision's follow-up. */
+    /** Records that Goal orchestration did an answered decision's follow-up. */
     markDecisionFollowed: Effect.fn("CardAttempts.markDecisionFollowed")(function* (request: {
       readonly requestId: string;
       readonly goalInstanceId: string;
@@ -701,7 +701,7 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Hands a requeued attempt back to the board loop once its new result is recorded. A person
+     * Hands a requeued attempt back to Goal orchestration once its new result is recorded. A person
      * put it back, so its deliveries start again from the first.
      */
     reopen: Effect.fn("CardAttempts.reopen")(function* (key: CardAttemptKey) {

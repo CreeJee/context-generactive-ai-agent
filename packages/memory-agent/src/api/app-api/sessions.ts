@@ -156,8 +156,8 @@ export type QuestionAnswerRequest = typeof QuestionAnswerRequest.Type;
 export const RunningBoardCommand = Schema.Union([
   /** Runs the executing Plan as a Goal board. */
   Schema.TaggedStruct("Start", {}).pipe(jsonTagged),
-  /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
-  Schema.TaggedStruct("RestartLoop", {}).pipe(jsonTagged),
+  /** Runs Goal orchestration again after it stopped on exhausted retries or a defect. */
+  Schema.TaggedStruct("RestartOrchestration", {}).pipe(jsonTagged),
   /** The Goals this Goal waits for; an empty list lifts the wait. */
   Schema.TaggedStruct("SetDependencies", { dependsOn: Schema.Array(Schema.String) }).pipe(
     jsonTagged,
@@ -169,15 +169,15 @@ export const RunningBoardCommand = Schema.Union([
 ]).pipe(Schema.toTaggedUnion("_tag"));
 export type RunningBoardCommand = typeof RunningBoardCommand.Type;
 
-/** Whether the session's Goal runs as a Goal board, and what its loop knows about the cards. */
+/** Whether the session's Goal runs as a Goal board, and what its orchestration knows about the cards. */
 const RunningBoardState = Schema.Union([
   Schema.Struct({ active: Schema.Literal(false) }),
   Schema.Struct({ active: Schema.Literal(true), ...RunningBoardView.fields }),
 ]);
 type RunningBoardState = typeof RunningBoardState.Type;
 
-/** The board's loop runs again. */
-export const BoardLoopRestarted = Schema.Struct({ restarted: Schema.Literal(true) });
+/** Goal orchestration runs again. */
+export const GoalOrchestrationRestarted = Schema.Struct({ restarted: Schema.Literal(true) });
 
 /** The board runs its unjudged verifications again. */
 export const UnjudgedVerificationsRerun = Schema.Struct({ rerun: Schema.Literal(true) });
@@ -491,7 +491,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       error: [UnknownSession, SessionStorageFailed],
     }),
     /**
-     * Starts the board, restarts its loop, sets the Goals it waits for or its target branch, or
+     * Starts the board, restarts its orchestration, sets the Goals it waits for or its target branch, or
      * carries out what a person meant by dragging a card. The owner decides the card's status and
      * refuses an intent the card's state does not fit; a change request to an executing card is
      * stored (202).
@@ -501,7 +501,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       payload: Schema.Union([RunningBoardCommand, BoardIntent]),
       success: [
         BoardStarted,
-        BoardLoopRestarted,
+        GoalOrchestrationRestarted,
         UnjudgedVerificationsRerun,
         GoalDependencies,
         GoalRetargeted,

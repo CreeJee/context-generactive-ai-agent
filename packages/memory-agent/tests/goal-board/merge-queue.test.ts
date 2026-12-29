@@ -40,7 +40,7 @@ import {
   goalDecisionCardId,
   DeveloperDecisions,
 } from "../../src/goal-board/developer-decision.ts";
-import { BoardLoop } from "../../src/goal-board/board-loop.ts";
+import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { VerdictFailure } from "../../src/goal-board/failures.ts";
@@ -160,7 +160,7 @@ const answerPreRelease = (
       ...request,
       answer: DecisionAnswer.cases.PreReleaseReview.make({ choice }),
     });
-    yield* (yield* BoardLoop).poke(board.goalInstanceId);
+    yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
     return request;
   });
 
@@ -230,7 +230,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* openOverlay(board.projectId, board.goalInstanceId);
             yield* approveOverlay(board.projectId, board.goalInstanceId);
             const before = yield* overlayStatus(board.projectId, board.goalInstanceId);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(entered);
             const user = yield* userCommit(fixture, "user.txt", "user\n");
             yield* Deferred.succeed(release, undefined);
@@ -245,8 +245,8 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* answerPreRelease(board, "merge");
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
             // Later passes at the same head do not ask again.
-            yield* (yield* BoardLoop).poke(board.goalInstanceId);
-            yield* (yield* BoardLoop).poke(board.goalInstanceId);
+            yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
+            yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
             yield* Effect.sleep("300 millis");
             expect(yield* preReleaseOf(board.sessionId, board.goalInstanceId)).toHaveLength(2);
             // Merged promotes the Goal's Overlay into Base.
@@ -306,7 +306,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a1")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(started);
             const user = yield* userCommit(fixture, "a.txt", "user\n");
             yield* Deferred.succeed(gate, undefined);
@@ -351,7 +351,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a1")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(started);
             const user = yield* userCommit(fixture, "a.txt", "user\n");
             yield* Deferred.succeed(gate, undefined);
@@ -400,7 +400,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a1")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(started);
             const user = yield* userCommit(fixture, "a.txt", "user\n");
             yield* Deferred.succeed(gate, undefined);
@@ -442,7 +442,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const decisions = yield* DeveloperDecisions;
             // main is protected unless the project says otherwise.
             const board = yield* executingPlan(fixture, [card("a1")]);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             const [request] = yield* eventually(
               decisions.pending(board.sessionId),
               (pending) => pending.length > 0,
@@ -455,7 +455,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               ...request,
               answer: DecisionAnswer.cases.ProtectedBranchMerge.make({ choice: "manual_merge" }),
             });
-            yield* (yield* BoardLoop).poke(board.goalInstanceId);
+            yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("ManualMerge"));
           }),
         );
@@ -480,7 +480,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* openOverlay(board.projectId, board.goalInstanceId);
             yield* approveOverlay(board.projectId, board.goalInstanceId);
             const wikiBefore = yield* overlayStatus(board.projectId, board.goalInstanceId);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             const review = yield* answerPreRelease(board, "manual_merge");
             expect(review.kind).toMatchObject({
               targetBranch: "main",
@@ -533,7 +533,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 recordedBy: "planner",
               },
             );
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             const review = yield* answerPreRelease(board, "rework");
             expect(review.kind).toMatchObject({ assumptions: 1, protectedBranch: false });
             const state = yield* eventually(mergeOf(board.goalInstanceId), mergeIs("VerifyFailed"));
@@ -580,7 +580,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* approveOverlay(board.projectId, goal);
             const before = yield* overlayStatus(board.projectId, goal);
             yield* (yield* DomainQuestions).saveQuestion(board.projectId, goal, refundQuestion);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* eventually(preReleaseOf(board.sessionId, goal), (found) =>
               found.some((request) => Predicate.isTagged(request.state, "Pending")),
             );
@@ -598,7 +598,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               { sessionId: board.sessionId, reconciledCardIds: [] },
               BoardAuthor.cases.Run.make({ runId: "planner-run" }),
             );
-            yield* (yield* BoardLoop).poke(goal);
+            yield* (yield* GoalOrchestration).poke(goal);
             const reviews = yield* eventually(preReleaseOf(board.sessionId, goal), (found) =>
               found.some((request) => Predicate.isTagged(request.state, "Pending")),
             );
@@ -659,21 +659,21 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 answeredAt: "2026-12-18T00:00:00.000Z",
               });
             yield* answer("reconciling");
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* waitForCards(board.sessionId, (cards) =>
               cards.every((card) => card.status === "done"),
             );
-            yield* (yield* BoardLoop).poke(goal);
+            yield* (yield* GoalOrchestration).poke(goal);
             yield* Effect.sleep("1 second");
             expect(yield* Ref.get(calls)).toBe(0);
             expect(yield* mergeOf(goal)).toBeNull();
             expect(yield* preReleaseOf(board.sessionId, goal)).toEqual([]);
             // Once reconciled, the Goal goes on to its check and pre-release review.
             yield* answer("applied_pre_merge");
-            yield* (yield* BoardLoop).poke(goal);
+            yield* (yield* GoalOrchestration).poke(goal);
             yield* answerPreRelease(board, "merge");
             yield* eventually(mergeOf(goal), mergeIs("Merged"));
-            yield* (yield* BoardLoop).poke(goal);
+            yield* (yield* GoalOrchestration).poke(goal);
             yield* Effect.sleep("300 millis");
             expect(yield* preReleaseOf(board.sessionId, goal)).toHaveLength(1);
             expect(yield* Ref.get(calls)).toBe(1);
@@ -707,7 +707,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a1")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(started);
             yield* fs.writeFileString(`${fixture.project}/a.txt`, "unsaved work\n");
             yield* Deferred.succeed(gate, undefined);
@@ -756,12 +756,12 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* run(
           Effect.gen(function* () {
-            const boardLoop = yield* BoardLoop;
+            const goalOrchestration = yield* GoalOrchestration;
             const goalA = yield* executingPlan(fixture, [card("a1")]);
             yield* (yield* GoalSchedules).setProtectedBranches(goalA.projectId, []);
             const goalB = yield* executingSession(goalA.projectId, [card("b1")]);
-            yield* boardLoop.start(goalA.sessionId);
-            yield* boardLoop.start(goalB.sessionId);
+            yield* goalOrchestration.start(goalA.sessionId);
+            yield* goalOrchestration.start(goalB.sessionId);
             yield* Deferred.await(entered);
             // While the first merge is checked, the other Goal finishes but does not start its own.
             const [first] = yield* Ref.get(checks);
@@ -828,7 +828,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* run(
           Effect.gen(function* () {
-            const boardLoop = yield* BoardLoop;
+            const goalOrchestration = yield* GoalOrchestration;
             const goalA = yield* executingPlan(fixture, [card("a1")]);
             yield* (yield* GoalSchedules).setProtectedBranches(goalA.projectId, []);
             const goalB = yield* executingSession(
@@ -836,8 +836,8 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               [card("b1"), card("b2"), card("b3")],
               { b1: ["shared/"], b2: ["other/"] },
             );
-            yield* boardLoop.start(goalA.sessionId);
-            yield* boardLoop.start(goalB.sessionId);
+            yield* goalOrchestration.start(goalA.sessionId);
+            yield* goalOrchestration.start(goalB.sessionId);
             yield* waitForCards(
               goalB.sessionId,
               (cards) => Arr.countBy(cards, (card) => card.status === "done") === 2,
@@ -896,7 +896,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const project = yield* (yield* Projects).add(fixture.project);
             yield* (yield* GoalSchedules).setProtectedBranches(project.id, []);
             const board = yield* executingSession(project.id, [card("a1")], {}, thread);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
             const schedule = yield* (yield* GoalSchedules).get(board.goalInstanceId);
             expect(Option.map(schedule, (found) => found.targetBranch)).toEqual(
@@ -945,17 +945,17 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* run(
           Effect.gen(function* () {
-            const boardLoop = yield* BoardLoop;
+            const goalOrchestration = yield* GoalOrchestration;
             const project = yield* (yield* Projects).add(fixture.project);
             yield* (yield* GoalSchedules).setProtectedBranches(project.id, []);
             // Goal A starts in the worktree while `thread` is checked out there. The branch then
             // moves to the main checkout, where Goal B starts: two folders, one target branch.
             const goalA = yield* executingSession(project.id, [card("a1")], {}, thread);
             const goalB = yield* executingSession(project.id, [card("b1")]);
-            yield* boardLoop.start(goalA.sessionId);
+            yield* goalOrchestration.start(goalA.sessionId);
             yield* git(thread, "checkout", "--quiet", "--detach");
             yield* git(fixture.project, "checkout", "--quiet", "thread");
-            yield* boardLoop.start(goalB.sessionId);
+            yield* goalOrchestration.start(goalB.sessionId);
             yield* Deferred.await(entered);
             const [first] = yield* Ref.get(checks);
             const [other, otherSession] =
@@ -1037,7 +1037,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const schedules = yield* GoalSchedules;
             const decisions = yield* DeveloperDecisions;
-            const boardLoop = yield* BoardLoop;
+            const goalOrchestration = yield* GoalOrchestration;
             const board = yield* executingPlan(fixture, [card("a1")]);
             const goal = board.goalInstanceId;
             yield* schedules.setProtectedBranches(board.projectId, []);
@@ -1055,14 +1055,14 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 const count = (yield* Ref.get(calls)) + 1;
                 yield* Ref.set(verdicts, [verdict]);
                 yield* schedules.setMerge(goal, null);
-                yield* boardLoop.poke(goal);
+                yield* goalOrchestration.poke(goal);
                 return yield* checked(count);
               });
             const pendingSpec = eventually(decisions.pending(board.sessionId), (pending) =>
               pending.some((request) => DecisionKind.guards.SpecVerificationRejected(request.kind)),
             );
 
-            yield* boardLoop.start(board.sessionId);
+            yield* goalOrchestration.start(board.sessionId);
             yield* checked(1);
             // 1st: the planner's goal_unverified, no person.
             expect(mergeIs("VerifyFailed")(yield* mergeOf(goal))).toBe(true);
@@ -1085,7 +1085,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               ...first,
               answer: DecisionAnswer.cases.SpecVerificationRejected.make({ choice: "redesign" }),
             });
-            yield* boardLoop.poke(goal);
+            yield* goalOrchestration.poke(goal);
             yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
             expect(yield* rejections).toBe(0);
             // Two more in a row ask again, as a new request.
@@ -1097,7 +1097,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               ...second,
               answer: DecisionAnswer.cases.SpecVerificationRejected.make({ choice: "update_wiki" }),
             });
-            yield* boardLoop.poke(goal);
+            yield* goalOrchestration.poke(goal);
             yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
             expect(yield* rejections).toBe(0);
             const overlay = yield* Effect.scoped(
@@ -1153,7 +1153,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const schedules = yield* GoalSchedules;
             const decisions = yield* DeveloperDecisions;
-            const boardLoop = yield* BoardLoop;
+            const goalOrchestration = yield* GoalOrchestration;
             const merges = yield* GoalMerges;
             const board = yield* executingPlan(fixture, [card("a1")]);
             const goal = board.goalInstanceId;
@@ -1166,11 +1166,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 ([seen, state]) =>
                   seen.length >= count && state !== null && !mergeIs("Verifying")(state),
               );
-            yield* boardLoop.start(board.sessionId);
+            yield* goalOrchestration.start(board.sessionId);
             yield* checked(1);
             // The 2nd spec verification rejection in a row asks a person, who updates the wiki.
             yield* schedules.setMerge(goal, null);
-            yield* boardLoop.poke(goal);
+            yield* goalOrchestration.poke(goal);
             const [request] = yield* eventually(decisions.pending(board.sessionId), (pending) =>
               pending.some((found) => DecisionKind.guards.SpecVerificationRejected(found.kind)),
             );
@@ -1179,16 +1179,16 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               ...request,
               answer: DecisionAnswer.cases.SpecVerificationRejected.make({ choice: "update_wiki" }),
             });
-            yield* boardLoop.poke(goal);
+            yield* goalOrchestration.poke(goal);
             yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
             // Asking for it again locks the draft spec again and verifies the same head.
             expect(
-              yield* boardLoop.rerunUnjudgedVerifications(board.sessionId, () => false),
+              yield* goalOrchestration.rerunUnjudgedVerifications(board.sessionId, () => false),
             ).toMatchObject({ rerun: 1 });
             yield* checked(3);
             // A spec verification rejection under a locked spec is verified again at the same head
             // too.
-            yield* boardLoop.rerunUnjudgedVerifications(board.sessionId, () => false);
+            yield* goalOrchestration.rerunUnjudgedVerifications(board.sessionId, () => false);
             yield* checked(4);
             // approve (edit_wiki_overlay) asks the merge queue to check again.
             yield* merges.reverify(goal);
@@ -1231,7 +1231,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* schedules.setProtectedBranches(board.projectId, []);
             yield* openOverlay(board.projectId, goal);
             yield* approveOverlay(board.projectId, goal);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(started);
             // The spec is reopened and left with no page, rule or ADR, so it cannot be locked.
             yield* Effect.scoped(
@@ -1286,7 +1286,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const goal = board.goalInstanceId;
             yield* schedules.setProtectedBranches(board.projectId, []);
             yield* store.saveQuestion(board.projectId, goal, refundQuestion);
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(entered);
             expect(yield* mergeOf(goal)).toSatisfy(mergeIs("Verifying"));
             yield* store.saveAnswer(board.projectId, goal, refundQuestion.questionId, {

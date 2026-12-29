@@ -24,7 +24,7 @@ type Owner = Layer.Success<ReturnType<typeof cardQueueOwner>>;
 // These tests run real git repositories and worktrees; beside other test files they pass 5s.
 const gitTimeout = { timeout: 30_000 };
 
-/** An owner without board loops: nothing runs a card unless a test offers one. */
+/** An owner without Goal orchestration: nothing runs a card unless a test offers one. */
 const openOwner = (fixture: BoardFixture, scope: Scope.Scope) =>
   Effect.map(
     Layer.buildWithScope(

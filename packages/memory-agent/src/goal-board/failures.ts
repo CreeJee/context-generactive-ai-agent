@@ -6,7 +6,7 @@ import { jsonTagged, JsonTaggedUnion } from "../json-tagged-union.ts";
 import { SpecVerificationKind } from "./developer-decision-schema.ts";
 
 /**
- * Why cards fail and why the loop holds them, as closed literal sets.
+ * Why cards fail and why Goal orchestration holds them, as closed literal sets.
  * Pages pick their wording from the tags; words a model wrote are
  * kept apart in `note` and never branched on. Anything not named here is a `Defect`.
  */
@@ -148,7 +148,7 @@ export const CardYieldReason = JsonTaggedUnion({
 });
 export type CardYieldReason = typeof CardYieldReason.Type;
 
-/** Why the loop stopped or delayed a card, as the board shows it. */
+/** Why Goal orchestration stopped or delayed a card, as the board shows it. */
 export const CardHoldReason = JsonTaggedUnion({
   RetryBackoff: { failure: CardFailure },
   /**

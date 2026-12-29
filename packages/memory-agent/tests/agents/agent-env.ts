@@ -95,7 +95,7 @@ export const goalWithCards = (sessionId: string) =>
   );
 
 /**
- * Runs the conversation's Goal as a Goal board whose loop does not run, so its cards stay where a
+ * Runs the conversation's Goal as a Goal board whose orchestration does not run, so its cards stay where a
  * test leaves them. Its schedule lets the project's other such Goals wait for it.
  */
 export const idleBoard = (board: {

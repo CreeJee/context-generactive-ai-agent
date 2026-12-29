@@ -69,7 +69,7 @@ import {
   type DeveloperDecisionRequest,
 } from "../../src/goal-board/developer-decision.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
-import { BoardLoop } from "../../src/goal-board/board-loop.ts";
+import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 import { CardWorktrees } from "../../src/goal-board/worktree.ts";
 
 type Owner = Layer.Success<ReturnType<typeof boardOwner>>;
@@ -78,7 +78,7 @@ const plannerRun = BoardAuthor.cases.Run.make({ runId: "test-model" });
 const user = BoardAuthor.cases.User.make({});
 const finished: CardAgentResult = CardAgentResult.Finished({ report: "done" });
 
-/** Opens an owner with the board loop over the fixture; closing the scope stops it. */
+/** Opens an owner with Goal orchestration over the fixture; closing the scope stops it. */
 const openOwner = (
   fixture: BoardFixture,
   agent: (run: CardAgentRun) => Effect.Effect<CardAgentResult>,
@@ -134,7 +134,7 @@ const startBoard = Effect.fn("startBoard")(function* (
   cards: Parameters<typeof executingPlan>[1],
 ) {
   const board = yield* executingPlan(fixture, cards);
-  yield* (yield* BoardLoop).start(board.sessionId);
+  yield* (yield* GoalOrchestration).start(board.sessionId);
   return board;
 });
 
@@ -145,13 +145,13 @@ const eventually = <A, E, R>(check: Effect.Effect<A, E, R>, done: (value: A) => 
     Effect.timeout("15 seconds"),
   );
 
-/** Answers a card's request as a person on the board does, then wakes the board's loop. */
+/** Answers a card's request as a person on the board does, then wakes Goal orchestration. */
 const answer = Effect.fn("answer")(function* (
   request: DeveloperDecisionRequest,
   decided: DecisionAnswer,
 ) {
   const answered = yield* (yield* DeveloperDecisions).answer({ ...request, answer: decided });
-  yield* (yield* BoardLoop).poke(request.goalInstanceId);
+  yield* (yield* GoalOrchestration).poke(request.goalInstanceId);
   return answered;
 });
 
@@ -523,8 +523,8 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               kind: DecisionKind.cases.IntegrationConflict.make({ files: ["a.txt"] }),
             });
 
-            // The merge waits in the kept worktree; the person resolves it there and answers. The
-            // loop commits the merge, verifies the card again and lets it join the Goal.
+            // The merge waits in the kept worktree; the person resolves it there and answers. Goal
+            // orchestration commits the merge, verifies the card again and lets it join the Goal.
             const worktree = path.join(fixture.worktrees, board.goalInstanceId, "b");
             expect(yield* git(worktree, "status", "--porcelain")).toBe("UU a.txt");
             yield* fs.writeFileString(path.join(worktree, "a.txt"), "resolved\n");
@@ -596,11 +596,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             );
             expect(request?.kind).toEqual(DecisionKind.cases.RetryExhausted.make({ attempts: 6 }));
 
-            // The loop takes the same failure up again, as after a crash before it was marked
+            // Goal orchestration takes the same failure up again, as after a crash before it was marked
             // handled: it is the same occasion, so nobody is asked twice.
             const last = { goalInstanceId: board.goalInstanceId, cardId: "a", attemptNo: 6 };
             yield* sqlRun("UPDATE card_attempts SET handled = 0 WHERE attempt_no = 6");
-            yield* (yield* BoardLoop).poke(board.goalInstanceId);
+            yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
             yield* eventually(
               attempts.attempt(last),
               Option.exists((found) => found.handled),
@@ -609,7 +609,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               yield* decisions.forCard(board.sessionId, board.goalInstanceId, "a"),
             ).toHaveLength(1);
 
-            // "다시 큐에 넣기": the card is ready again with a fresh streak, and the loop runs it.
+            // "다시 큐에 넣기": the card is ready again with a fresh streak, and Goal orchestration runs it.
             yield* Ref.set(failing, false);
             yield* answer(request, DecisionAnswer.cases.RetryExhausted.make({ choice: "requeue" }));
             yield* waitForCards(board.sessionId, allDone);
@@ -719,13 +719,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               title: "Orders",
               summary: "How an order is placed.",
             });
-            const boardLoop = yield* BoardLoop;
-            expect(yield* Effect.flip(boardLoop.start(board.sessionId))).toMatchObject({
+            const goalOrchestration = yield* GoalOrchestration;
+            expect(yield* Effect.flip(goalOrchestration.start(board.sessionId))).toMatchObject({
               _tag: "BoardStartRefused",
               reason: "spec_not_approved",
             });
             yield* wiki.approveOverlay(board.projectId, board.goalInstanceId);
-            yield* boardLoop.start(board.sessionId);
+            yield* goalOrchestration.start(board.sessionId);
             yield* waitForCards(board.sessionId, allDone);
           }),
         );
@@ -906,7 +906,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const run = yield* openOwner(fixture, () => Effect.never, yield* Effect.scope);
         yield* run(
           Effect.gen(function* () {
-            // Registered without a loop, so no card starts on its own.
+            // Registered without Goal orchestration, so no card starts on its own.
             const board = yield* executingBoard(fixture, [card("a")]);
             const schedules = yield* GoalSchedules;
             yield* schedules.register({
@@ -1257,7 +1257,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               cardId: "a",
               attemptNo: 1,
             });
-            yield* (yield* BoardLoop).poke(board.goalInstanceId);
+            yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
             expect(status(yield* waitForCards(board.sessionId, () => true), "a")).toBe(
               "in_progress",
             );
@@ -1391,11 +1391,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             expect(late).toBeInstanceOf(DeveloperDecisionRefused);
             expect(late).toMatchObject({ reason: "request_closed" });
 
-            // Back in Plan, a new Goal takes over the session: the loop stops and closes c's wait.
+            // Back in Plan, a new Goal takes over the session: Goal orchestration stops and closes c's wait.
             const worktrees = yield* CardWorktrees;
             expect((yield* worktrees.goalFolder(board.goalInstanceId)).cardIds).toContain("b");
             yield* replaceGoal(board.sessionId);
-            yield* (yield* BoardLoop).poke(board.goalInstanceId);
+            yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
             const c = yield* eventually(
               requestOf("c"),
               (request) => !DecisionState.$is("Pending")(request.state),
@@ -1449,7 +1449,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               BoardEdit.cases.ClosePlan.make({ planVersion }),
               user,
             );
-            yield* (yield* BoardLoop).poke(board.goalInstanceId);
+            yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
 
             yield* Deferred.await(stopped);
             yield* eventually(
@@ -1500,7 +1500,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               { ...card("b"), dependsOn: ["a"] },
             ]);
             const workflows = yield* Workflows;
-            const boardLoop = yield* BoardLoop;
+            const goalOrchestration = yield* GoalOrchestration;
             yield* Deferred.await(started);
             yield* workflows.controlGoal(board.sessionId, "pause");
             // The running card finishes; the card it unblocks waits for the Goal to resume.
@@ -1511,7 +1511,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               ),
               (found) => found === "done",
             );
-            yield* boardLoop.poke(board.goalInstanceId);
+            yield* goalOrchestration.poke(board.goalInstanceId);
             yield* Effect.sleep("300 millis");
             expect(yield* Ref.get(ran)).toEqual(["a"]);
             expect(status((yield* workflows.get(board.sessionId)).plan?.cards ?? [], "b")).toBe(
@@ -1519,7 +1519,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             );
 
             yield* workflows.controlGoal(board.sessionId, "stop");
-            yield* boardLoop.poke(board.goalInstanceId);
+            yield* goalOrchestration.poke(board.goalInstanceId);
             yield* eventually(
               (yield* CardAttempts).goal(board.goalInstanceId),
               Option.exists((goal) => !goal.active),
@@ -1554,13 +1554,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* startBoard(fixture, [card("a")]);
             const workflows = yield* Workflows;
-            const boardLoop = yield* BoardLoop;
+            const goalOrchestration = yield* GoalOrchestration;
             const attempts = yield* CardAttempts;
             yield* Deferred.await(started);
             const { running } = yield* CardRuns;
             yield* eventually(FiberMap.has(running, `${board.goalInstanceId}:a`), Boolean);
             yield* workflows.controlGoal(board.sessionId, "pause");
-            yield* boardLoop.stopCards(board.sessionId);
+            yield* goalOrchestration.stopCards(board.sessionId);
 
             expect(status((yield* workflows.get(board.sessionId)).plan?.cards ?? [], "a")).toBe(
               "ready",
@@ -1571,12 +1571,12 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             );
             expect(Option.getOrNull(stopped)?.result?._tag).toBe("Stopped");
             expect((yield* attempts.ladder(board.goalInstanceId, "a")).failureStreak).toBe(0);
-            yield* boardLoop.poke(board.goalInstanceId);
+            yield* goalOrchestration.poke(board.goalInstanceId);
             yield* Effect.sleep("300 millis");
             expect(yield* Ref.get(ran)).toEqual(["a"]);
 
             yield* workflows.controlGoal(board.sessionId, "resume");
-            yield* boardLoop.poke(board.goalInstanceId);
+            yield* goalOrchestration.poke(board.goalInstanceId);
             yield* eventually(Ref.get(ran), (calls) => calls.length === 2);
             expect(yield* Ref.get(ran)).toEqual(["a", "a"]);
           }),
@@ -1656,7 +1656,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* eventually(FiberMap.has(running, `${board.goalInstanceId}:a`), Boolean);
 
             // A deleted conversation's records go right after this; nothing may still run then.
-            yield* (yield* BoardLoop).stopSession(board.sessionId);
+            yield* (yield* GoalOrchestration).stopSession(board.sessionId);
             expect(yield* Deferred.isDone(stopped)).toBe(true);
             const attempts = yield* CardAttempts;
             expect(
@@ -1779,7 +1779,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               [card("a"), { ...card("b"), dependsOn: ["a"] }],
               { a: ["shared/"], b: ["shared/"] },
             );
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(aVerifying);
             yield* waitForCards(board.sessionId, (cards) => status(cards, "b") === "verify");
             yield* Deferred.succeed(releaseA, undefined);

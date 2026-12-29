@@ -199,8 +199,8 @@ msgid "`/board requeue <카드>`: 막힌 카드를 다시 대기열에 넣습니
 msgstr "`/board requeue <카드>`: 막힌 카드를 다시 대기열에 넣습니다."
 
 #: src/acp/board-command.ts
-msgid "`/board restart`: 멈춘 보드 루프를 다시 돌립니다."
-msgstr "`/board restart`: 멈춘 보드 루프를 다시 돌립니다."
+msgid "`/board restart`: 멈춘 Goal 오케스트레이션을 다시 시작합니다."
+msgstr "`/board restart`: 멈춘 Goal 오케스트레이션을 다시 시작합니다."
 
 #: src/acp/board-command.ts
 msgid "`/board retarget`: 프로젝트에 지금 checkout한 브랜치를 Goal의 대상 브랜치로 삼습니다. 카드 브랜치가 생기기 전에만 됩니다."
@@ -316,6 +316,14 @@ msgstr "Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 대
 #: src/acp/tool-view.ts
 msgid "Goal 쓰기"
 msgstr "Goal 쓰기"
+
+#: src/acp/board-command.ts
+msgid "Goal 오케스트레이션을 다시 시작했습니다."
+msgstr "Goal 오케스트레이션을 다시 시작했습니다."
+
+#: src/acp/board-command.ts
+msgid "Goal 오케스트레이션이 멈췄습니다. `/board restart`로 다시 시작합니다."
+msgstr "Goal 오케스트레이션이 멈췄습니다. `/board restart`로 다시 시작합니다."
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
@@ -866,16 +874,8 @@ msgstr "번호는 Goal 순서입니다. 빈 실행 자리는 이 순서대로 Go
 msgid "보기"
 msgstr "보기"
 
-#: src/acp/board-command.ts
-msgid "보드 루프가 멈췄습니다. `/board restart`로 다시 돌립니다."
-msgstr "보드 루프가 멈췄습니다. `/board restart`로 다시 돌립니다."
-
-#: src/acp/board-command.ts
-msgid "보드 루프를 다시 돌렸습니다."
-msgstr "보드 루프를 다시 돌렸습니다."
-
-#. The board's loop runs the cards
-#. The board's loop runs the cards
+#. Goal orchestration runs the cards
+#. Goal orchestration runs the cards
 #: src/acp/board-command.ts
 msgid "보드 실행 중"
 msgstr "보드 실행 중"

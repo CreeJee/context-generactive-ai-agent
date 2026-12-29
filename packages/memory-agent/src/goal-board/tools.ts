@@ -36,7 +36,7 @@ import type { BoardAttentionReason } from "./attention.ts";
 import type { QuestionAnswerRefused, QuestionNotFound } from "../questions/contracts.ts";
 
 /**
- * The planner's board tools. The board loop runs the cards; the planner answers what the loop
+ * The planner's board tools. Goal orchestration runs the cards; the planner answers what Goal orchestration
  * cannot decide: replanning, users' change requests and a changed Goal. Each change is saved with
  * the calling run as its author.
  */
@@ -174,7 +174,7 @@ type ActionFailure =
 const readBoard = {
   name: "read_goal_board",
   description:
-    "Read the Goal board: each card's status and the expected results of the Goal it serves, why the loop stopped it (failures, replan requests, conflicts), users' pending change requests, the cards a changed Goal holds until they are classified (goalChange.cards), the cards you added that wait for approval before they run (awaitingApproval), the status of each expected result of the Goal: unplanned (no card serves it), in_progress (its cards are not done), awaiting_verification (its cards are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch), the card verifications that ended without a verdict and why (unjudgedCards; needsUser when only the user can unblock one), the expected result verifications that ended without a verdict and why (unjudgedExpectedResults; needsUser when only the user can unblock one), the Goal-level verification of the Goal branch when it ended without a verdict (unjudgedGoal), and the Goal's merge (schedule.merge; VerifyFailed there is the Goal-level verification of the Goal branch's head now).",
+    "Read the Goal board: each card's status and the expected results of the Goal it serves, why Goal orchestration stopped it (failures, replan requests, conflicts), users' pending change requests, the cards a changed Goal holds until they are classified (goalChange.cards), the cards you added that wait for approval before they run (awaitingApproval), the status of each expected result of the Goal: unplanned (no card serves it), in_progress (its cards are not done), awaiting_verification (its cards are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch), the card verifications that ended without a verdict and why (unjudgedCards; needsUser when only the user can unblock one), the expected result verifications that ended without a verdict and why (unjudgedExpectedResults; needsUser when only the user can unblock one), the Goal-level verification of the Goal branch when it ended without a verdict (unjudgedGoal), and the Goal's merge (schedule.merge; VerifyFailed there is the Goal-level verification of the Goal branch's head now).",
   parameters: Tool.EmptyParams,
 } as const;
 
@@ -365,8 +365,8 @@ export class BoardTools extends Context.Service<BoardTools, Effect.Success<typeo
   static readonly layer = Layer.effect(BoardTools, make);
 }
 
-export const boardInstructions = `This Goal runs as a Goal board. The owner's loop assigns ready cards to card agents in separate git worktrees, verifies each finished card and squashes it into the Goal branch; you do not execute cards or mark their progress yourself.
-Your part is what the loop cannot decide. Read the board with read_goal_board, then change it with edit_goal_board:
+export const boardInstructions = `This Goal runs as a Goal board. Goal orchestration assigns ready cards to card agents in separate git worktrees, verifies each finished card and squashes it into the Goal branch; you do not execute cards or mark their progress yourself.
+Your part is what Goal orchestration cannot decide. Read the board with read_goal_board, then change it with edit_goal_board:
 - A blocked card with a replan request: split, merge or cancel it, or change its fields with edit_plan, then move it back to ready.
 - A user's change request to a running card: resolve_change_request (apply, reassign, or reject with a reason).
 - A changed Goal: apply_goal_change for the cards it holds; they wait for it. A new expected result holds no card: add cards for it.
@@ -376,7 +376,7 @@ Your part is what the loop cannot decide. Read the board with read_goal_board, t
 - The user asks the board to target the branch they now have checked out: retarget.
 - An expected result of the Goal that is unplanned or not_met: add cards that serve it (their expectedResults name its id), reading a not_met verdict for what is missing.
 - A verification that ended without a verdict (unjudgedCards, unjudgedExpectedResults, unjudgedGoal) is not work that failed: do not add cards for it or re-run the card. reverify it once when its failure is passing, such as the provider failing or limiting requests. When needsUser is set, or reverify is refused with needs_user, tell the user what to change (the verifier's model or account in settings) and that they can verify again from the board.
-Cards you add while the board runs wait for approval (awaitingApproval) before the loop assigns them: the project's permission mode decides who approves them (the user in ask, a reviewer model in auto, nobody in full). The cards already approved keep running meanwhile; do not add the same cards again.
+Cards you add while the board runs wait for approval (awaitingApproval) before Goal orchestration assigns them: the project's permission mode decides who approves them (the user in ask, a reviewer model in auto, nobody in full). The cards already approved keep running meanwhile; do not add the same cards again.
 The verifier judges each expected result once its cards are done. When every expected result is met the owner merges the Goal branch and completes the Goal and its Plan; you never record their completion.
 Cards in developer_decision wait for a person; do not move them yourself unless the user tells you to.`;
 
@@ -402,7 +402,7 @@ const reasonText = {
     "A domain question was answered with a choice other than the one the work followed, before the merge. The cards it affects wait with a QuestionReconciling hold (running ones were stopped without a failure; done cards stay done). Change, add or split cards for the new choice, then call edit_goal_board mark_reconciled with the question ids and the cards that may continue; the Goal does not verify or merge until then.",
 } as const satisfies { readonly [Reason in BoardAttentionReason]: string };
 
-/** The automatic follow-up prompt when the loop needs the model. */
+/** The automatic follow-up prompt when Goal orchestration needs the model. */
 export const boardAttentionPrompt = (reasons: readonly BoardAttentionReason[]) =>
   [
     "This is an automatic Goal board follow-up, not a new user request or approval. Read the board with read_goal_board and handle:",

@@ -96,7 +96,7 @@ const environmentText = (bundle: ReportBundle) => {
     ...bundle.loops.items.map((item) => `loop ${item.loop}: ${item.health}`),
     ...bundle.boards.items.map(
       (board) =>
-        `board ${board.ref} ${board.status} loop=${board.health}; ${board.cards
+        `board ${board.ref} ${board.status} orchestration=${board.health}; ${board.cards
           .filter((card) => card.reason !== null || card.failureStreak > 0)
           .map((card) => `${card.card} fails=${card.failureStreak} ${card.reason ?? ""}`)
           .join("; ")}`,

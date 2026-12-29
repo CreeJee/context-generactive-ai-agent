@@ -58,7 +58,7 @@ const usageTexts = {
   answer: msg`\`/board answer <카드|goal> <답>\`: 카드나 Goal이 기다리는 판단에 답합니다. 고를 수 있는 답은 \`/board show\`에 나옵니다.`,
   close: msg`\`/board close\`: Plan을 닫습니다. 끝나지 않은 카드는 막힘으로 남습니다.`,
   start: msg`\`/board start\`: 실행 중인 Plan의 보드를 시작합니다. 카드마다 에이전트가 따로 일합니다.`,
-  restart: msg`\`/board restart\`: 멈춘 보드 루프를 다시 돌립니다.`,
+  restart: msg`\`/board restart\`: 멈춘 Goal 오케스트레이션을 다시 시작합니다.`,
   reverify: msg`\`/board reverify\`: 판정 없이 끝난 검증을 다시 합니다.`,
   retarget: msg`\`/board retarget\`: 프로젝트에 지금 checkout한 브랜치를 Goal의 대상 브랜치로 삼습니다. 카드 브랜치가 생기기 전에만 됩니다.`,
   wait: msg`\`/board wait <대화>\`: 그 대화의 Goal이 먼저 merge될 때까지 이 Goal의 카드를 시작하지 않습니다.`,
@@ -431,8 +431,8 @@ const runningLines = (board: GoalBoard) =>
         ? [i18n._(msg`보드가 실행 중이 아닙니다. \`/board start\`로 시작합니다.`)]
         : [],
     onSome: (running) => [
-      ...(running.loopStopped
-        ? [i18n._(msg`보드 루프가 멈췄습니다. \`/board restart\`로 다시 돌립니다.`)]
+      ...(running.orchestrationStopped
+        ? [i18n._(msg`Goal 오케스트레이션이 멈췄습니다. \`/board restart\`로 다시 시작합니다.`)]
         : []),
       ...(running.paused ? [i18n._(msg`Goal이 일시 중지돼 새 카드를 시작하지 않습니다.`)] : []),
       ...(running.unjudgedCards.length > 0
@@ -478,7 +478,7 @@ const boardText = (board: GoalBoard) => {
     `Plan v${plan.version}`,
     i18n._(planStatusTexts[plan.status]),
     ...(board.running !== null
-      ? [i18n._(msg({ message: "보드 실행 중", comment: "The board's loop runs the cards" }))]
+      ? [i18n._(msg({ message: "보드 실행 중", comment: "Goal orchestration runs the cards" }))]
       : []),
   ].join(" · ");
   const running = runningLines(board);
@@ -556,7 +556,7 @@ const goalsText = (project: ProjectGoals, board: GoalBoard, sessionId: string) =
     const marks = [
       i18n._(planStatusTexts[goal.plan.status]),
       ...(goal.boardRunning
-        ? [i18n._(msg({ message: "보드 실행 중", comment: "The board's loop runs the cards" }))]
+        ? [i18n._(msg({ message: "보드 실행 중", comment: "Goal orchestration runs the cards" }))]
         : []),
       ...(goal.conversation === sessionId
         ? [
@@ -637,7 +637,7 @@ const changedText = (change: BoardChange, done: BoardChanged) => {
       transfer: () => i18n._(msg`${{ named }} 카드를 ${{ goal }} 대화의 Plan 끝으로 옮겼습니다.`),
       close: () => i18n._(msg`Plan을 닫았습니다. 끝나지 않은 카드는 막힘으로 남습니다.`),
       start: () => i18n._(msg`Plan의 보드를 시작했습니다. 카드마다 에이전트가 따로 일합니다.`),
-      restart: () => i18n._(msg`보드 루프를 다시 돌렸습니다.`),
+      restart: () => i18n._(msg`Goal 오케스트레이션을 다시 시작했습니다.`),
       pause: () => i18n._(msg`Goal을 일시 중지했습니다. 돌고 있던 card는 끝까지 돕니다.`),
       resume: () => i18n._(msg`Goal을 다시 시작했습니다.`),
       reverify: () => i18n._(msg`판정 없이 끝난 검증을 다시 합니다.`),

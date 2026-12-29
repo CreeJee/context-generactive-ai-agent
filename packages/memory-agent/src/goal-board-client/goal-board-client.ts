@@ -52,7 +52,7 @@ export type GoalBoardApi = Pick<
   | "answerDecision"
   | "changeWorkflow"
   | "startBoard"
-  | "restartBoardLoop"
+  | "restartGoalOrchestration"
   | "rerunUnjudgedVerifications"
   | "setGoalDependencies"
   | "retargetGoal"
@@ -82,9 +82,9 @@ export interface ShownCard {
   readonly awaitingApproval: boolean;
   /** Failures in a row (the card's failure streak); 0 while the board does not run. */
   readonly failures: number;
-  /** Clock milliseconds before which the loop does not assign the card again, or null. */
+  /** Clock milliseconds before which Goal orchestration does not assign the card again, or null. */
   readonly notBefore: number | null;
-  /** Why the loop stopped or delayed the card, or null. */
+  /** Why Goal orchestration stopped or delayed the card, or null. */
   readonly stop: CardHoldReason | null;
   /** The Goal branch commit the card's work landed as; null before it integrates. */
   readonly commitSha: string | null;
@@ -96,7 +96,7 @@ export interface ShownDecision {
   readonly request: string;
   /** The card it is about; null when it is about the whole Goal (its merge). */
   readonly card: string | null;
-  /** What it asks, with the facts the board loop saw. */
+  /** What it asks, with the facts Goal orchestration saw. */
   readonly kind: DecisionKind;
   /** The facts changed after it first asked. */
   readonly factsChanged: boolean;
@@ -138,8 +138,8 @@ export interface RunningBoard {
   readonly merge: GoalMergeState | null;
   /** The Goal-level verification that ended without a verdict, or null. */
   readonly unjudgedGoal: { readonly failure: VerdictFailure; readonly needsUser: boolean } | null;
-  /** The board's loop stopped on exhausted retries or a defect; `restart` runs it again. */
-  readonly loopStopped: boolean;
+  /** Goal orchestration stopped on exhausted retries or a defect; `restart` runs it again. */
+  readonly orchestrationStopped: boolean;
   /** The Goal is paused: no new card starts. */
   readonly paused: boolean;
   /** Cards whose last verification ended without a verdict; `reverify` verifies them again. */
@@ -157,7 +157,7 @@ export interface RunningBoard {
   readonly dependsOn: ReadonlyArray<string>;
 }
 
-/** A conversation's Plan as a board, and whether its board loop runs the cards. */
+/** A conversation's Plan as a board, and whether Goal orchestration runs the cards. */
 export interface GoalBoard {
   readonly plan: {
     readonly version: number;
@@ -356,7 +356,7 @@ const shownDecision = (request: DeveloperDecisionRequest): ShownDecision => ({
 const runningBoardOf = ({
   goalInstanceId,
   mode,
-  loop,
+  orchestration,
   plannerStalled,
   goalPaused,
   allHeld,
@@ -374,7 +374,7 @@ const runningBoardOf = ({
     allHeld,
     merge: schedule?.merge ?? null,
     unjudgedGoal,
-    loopStopped: loopStopped(loop),
+    orchestrationStopped: loopStopped(orchestration),
     paused: goalPaused,
     unjudgedCards: unjudgedCards.map(({ cardId }) => cardId),
     unjudgedExpectedResults: unjudgedExpectedResults.map(
@@ -392,8 +392,8 @@ const runningBoardOf = ({
   };
 };
 
-/** What the loop knows about a card; none while the board does not run. */
-const loopFacts = (known: RunningBoardCardView | undefined) => ({
+/** What Goal orchestration knows about a card; none while the board does not run. */
+const orchestrationFacts = (known: RunningBoardCardView | undefined) => ({
   failures: known?.failures ?? 0,
   notBefore: known?.notBefore ?? null,
   stop: known?.reason ?? null,
@@ -408,7 +408,7 @@ const shownBoard = (
   plan: view.plan,
   running: runningBoard.active ? runningBoardOf(runningBoard) : null,
   cards: view.cards.map(({ card }, index) => ({
-    ...loopFacts(
+    ...orchestrationFacts(
       runningBoard.active ? runningBoard.cards.find(({ cardId }) => cardId === card.id) : undefined,
     ),
     number: index + 1,
@@ -717,7 +717,7 @@ export const goalBoard = (api: GoalBoardApi) => {
                 ? api.changeWorkflow(sessionId, SessionChange.cases.Move.make({ move: "run" }))
                 : api.startBoard(sessionId),
             ),
-          restart: () => command(api.restartBoardLoop(sessionId)),
+          restart: () => command(api.restartGoalOrchestration(sessionId)),
           reverify: () => command(api.rerunUnjudgedVerifications(sessionId)),
           retarget: () => command(api.retargetGoal(sessionId)),
           pause: () =>
@@ -754,12 +754,12 @@ export const goalBoard = (api: GoalBoardApi) => {
             }),
         }),
       );
-      // A requeue or start on a board whose loop stopped runs the loop again.
+      // A requeue or start on a board whose orchestration stopped runs it again.
       yield* Effect.when(
-        api.restartBoardLoop(sessionId),
+        api.restartGoalOrchestration(sessionId),
         Effect.succeed(
           (wanted.action === "requeue" || wanted.action === "start") &&
-            before.running?.loopStopped === true,
+            before.running?.orchestrationStopped === true,
         ),
       );
       const board = yield* read(sessionId);

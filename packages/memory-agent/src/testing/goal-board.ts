@@ -54,7 +54,7 @@ import { StartingRuns, workflowRunBindings } from "../workflow/run-bindings.ts";
 import { BoardAuthor } from "../workflow/card.ts";
 import { NewGoalResolution, Workflows, type Card, type WritePlan } from "../workflow/workflow.ts";
 import { BoardActions } from "../goal-board/board-actions.ts";
-import { BoardLoop } from "../goal-board/board-loop.ts";
+import { GoalOrchestration } from "../goal-board/goal-orchestration.ts";
 import { boardOps } from "../goal-board/board-ops.ts";
 
 /**
@@ -198,7 +198,7 @@ const approvingCardReviewer = Layer.succeed(
 );
 
 /**
- * An owner with the board loop, the project scheduler, the merge queue and the board
+ * An owner with Goal orchestration, the project scheduler, the merge queue and the board
  * actions; looks happen every 50ms.
  */
 export const boardOwner = (owner: {
@@ -212,7 +212,9 @@ export const boardOwner = (owner: {
   readonly cores?: number;
 }) =>
   BoardActions.layer.pipe(
-    Layer.provideMerge(BoardLoop.layer({ pollInterval: "50 millis", backoff: "50 millis" })),
+    Layer.provideMerge(
+      GoalOrchestration.layer({ pollInterval: "50 millis", backoff: "50 millis" }),
+    ),
     Layer.provideMerge(owner.cardReviewer ?? approvingCardReviewer),
     Layer.provideMerge(GoalMerges.layer),
     Layer.provideMerge(BoardHealth.layer),
@@ -415,7 +417,7 @@ export const executingSession = Effect.fn("executingSession")(function* (
 
 /**
  * A session executing a Plan of the given cards, registered as a Goal board in worktrees
- * without a board loop. Returns the session and its Goal instance.
+ * without Goal orchestration. Returns the session and its Goal instance.
  */
 export const executingBoard = Effect.fn("executingBoard")(function* (
   fixture: BoardFixture,
@@ -432,7 +434,7 @@ export const executingBoard = Effect.fn("executingBoard")(function* (
   return { sessionId, projectId, goalInstanceId };
 });
 
-/** Moves a card to in_progress and offers its next attempt, as the board loop does. */
+/** Moves a card to in_progress and offers its next attempt, as Goal orchestration does. */
 export const assignCard = Effect.fn("assignCard")(function* (
   board: { readonly sessionId: string; readonly goalInstanceId: string },
   cardId: string,

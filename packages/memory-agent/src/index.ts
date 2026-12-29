@@ -64,7 +64,7 @@ export {
   DeveloperDecisions,
   DecisionScope,
 } from "./goal-board/developer-decision.ts";
-export { BoardLoop, BoardStartRefused } from "./goal-board/board-loop.ts";
+export { GoalOrchestration, BoardStartRefused } from "./goal-board/goal-orchestration.ts";
 export { CardWorktreeFailed } from "./goal-board/worktree.ts";
 export { PersistedQueueItemsFailed } from "./goal-board/persisted-queue-store.ts";
 export { BoardActionRefused, BoardActions } from "./goal-board/board-actions.ts";

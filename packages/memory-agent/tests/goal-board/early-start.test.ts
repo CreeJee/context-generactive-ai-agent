@@ -20,7 +20,7 @@ import {
 } from "../../src/goal-board/card-agent.ts";
 import { CardAttemptResult, CardAttempts } from "../../src/goal-board/card-attempts.ts";
 import { CardFailure, VerdictFailure } from "../../src/goal-board/failures.ts";
-import { BoardLoop } from "../../src/goal-board/board-loop.ts";
+import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 import type { Card } from "../../src/workflow/workflow.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 
@@ -57,7 +57,7 @@ const goalFile = (fixture: BoardFixture, goalInstanceId: string, file: string) =
 
 const startBoard = Effect.fn("startBoard")(function* (...plan: Parameters<typeof executingPlan>) {
   const board = yield* executingPlan(...plan);
-  yield* (yield* BoardLoop).start(board.sessionId);
+  yield* (yield* GoalOrchestration).start(board.sessionId);
   return board;
 });
 
@@ -379,7 +379,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               ...current,
               notes: ["use the shared helper"],
             }));
-            yield* (yield* BoardLoop).start(board.sessionId);
+            yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* install.started;
             yield* workflows.controlGoal(board.sessionId, "pause");
             yield* install.letGo;
@@ -388,7 +388,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               CardAttemptResult.cases.Stopped.make({ cardStatus: "in_progress" }),
             );
             yield* workflows.controlGoal(board.sessionId, "resume");
-            yield* (yield* BoardLoop).poke(board.goalInstanceId);
+            yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
             yield* waitForCards(board.sessionId, allDone);
             expect((yield* attempts.ladder(board.goalInstanceId, "a")).notes).toEqual([]);
           }),

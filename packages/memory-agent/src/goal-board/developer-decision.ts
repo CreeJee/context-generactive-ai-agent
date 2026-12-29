@@ -53,7 +53,7 @@ const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.ma
 });
 
 /**
- * Each choice and the card status it leads to; Goal-level choices move no card. The board loop
+ * Each choice and the card status it leads to; Goal-level choices move no card. Goal orchestration
  * reads the answer itself for what to do next (for example `wait` and `proceed` both make the
  * card ready again).
  */
@@ -130,7 +130,7 @@ export type DecisionAsked = {
   };
 }[DecisionKind["_tag"]];
 
-/** What the board loop asks. Asking the same occasion again adds changed facts to its request. */
+/** What Goal orchestration asks. Asking the same occasion again adds changed facts to its request. */
 export type DecisionRequestInput = DecisionAsked & {
   readonly sessionId: string;
   readonly goalInstanceId: string;
@@ -518,7 +518,7 @@ const make = Effect.gen(function* () {
                   () => DeveloperDecisionRefused.make({ reason: "card_missing" }),
                 ),
               ),
-              // The card moves first: a wait never exists for a card the board loop still runs.
+              // The card moves first: a wait never exists for a card Goal orchestration still runs.
               Effect.flatMap((card) =>
                 Effect.when(
                   workflows.transitionCard(
@@ -644,7 +644,7 @@ const make = Effect.gen(function* () {
     /** Closes the session's open waits whose Goal is no longer the session's current one. */
     closeSuperseded,
 
-    /** A request in any state, for the board loop to read the answer after the card moved. */
+    /** A request in any state, for Goal orchestration to read the answer after the card moved. */
     get: (requestId: string) =>
       Effect.map(
         read(requestId),
@@ -659,7 +659,7 @@ const make = Effect.gen(function* () {
       countWhere([inScope(scope), ofKind([kind]), sql`request.state = ${state}`]),
 
     /**
-     * The Goal's answered requests whose follow-up the board loop has not done yet, oldest
+     * The Goal's answered requests whose follow-up Goal orchestration has not done yet, oldest
      * first, with their answers.
      */
     unfollowedAnswers: (sessionId: string, goalInstanceId: string) =>

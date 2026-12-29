@@ -730,7 +730,7 @@ testAgent()("engine MCP endpoint", (it) => {
           board: {
             boardRunning: true,
             running: {
-              loopStopped: false,
+              orchestrationStopped: false,
               targetBranch: null,
               otherGoals: [{ conversation: otherId, waitedFor: true }],
             },
@@ -743,7 +743,7 @@ testAgent()("engine MCP endpoint", (it) => {
           goalBranch: null,
           decisions: expect.any(Array),
           running: {
-            loopStopped: false,
+            orchestrationStopped: false,
             paused: expect.any(Boolean),
             unjudgedCards: expect.any(Array),
             unjudgedExpectedResults: expect.any(Array),
@@ -801,14 +801,17 @@ testAgent()("engine MCP endpoint", (it) => {
             runningBoard: (id) =>
               Effect.zipWith(Ref.get(stopped), api.runningBoard(id), (isStopped, summary) =>
                 summary.active && isStopped
-                  ? { ...summary, loop: LoopHealth.cases.Exhausted.make({ error: "test" }) }
+                  ? {
+                      ...summary,
+                      orchestration: LoopHealth.cases.Exhausted.make({ error: "test" }),
+                    }
                   : summary,
               ),
             changeWorkflow: (_id, change) => Effect.as(record(change), null),
             startBoard: () =>
               Effect.as(record("startBoard"), { goalInstanceId, mode: "sequential" as const }),
-            restartBoardLoop: () =>
-              Effect.as(record("restartBoardLoop"), { restarted: true as const }),
+            restartGoalOrchestration: () =>
+              Effect.as(record("restartGoalOrchestration"), { restarted: true as const }),
           }),
         );
         const token = (yield* (yield* FileSystem.FileSystem).readFileString(made.tokenFile)).trim();
@@ -868,7 +871,7 @@ testAgent()("engine MCP endpoint", (it) => {
           card: "b",
           decision: impact.requestId,
         });
-        // A plain blocked card is requeued by the board; a stopped loop runs again after it.
+        // A plain blocked card is requeued by the board; a stopped orchestration runs again after it.
         // A card with a CardHoldReason stop answers it under plain keys, with no _tag.
         const backoff = current(CardAttempts).pipe(
           Effect.flatMap((attempts) =>
@@ -897,7 +900,7 @@ testAgent()("engine MCP endpoint", (it) => {
           card: { id: "c", status: "blocked", stop: { reason: "RetryBackoff" } },
           now: { id: "c", status: "ready" },
         });
-        expect(yield* lastCall).toBe("restartBoardLoop");
+        expect(yield* lastCall).toBe("restartGoalOrchestration");
       }),
   );
 

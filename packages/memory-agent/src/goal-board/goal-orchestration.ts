@@ -114,7 +114,7 @@ import { BoardAttentionReason } from "./attention.ts";
 import { BoardStartRefusalReason } from "./contracts.ts";
 
 /**
- * The loop of a Goal board. It is deterministic: it assigns Ready cards, takes up how attempts
+ * Runs a Goal's cards by fixed rules, without a model: it assigns Ready cards, takes up how attempts
  * ended, verifies and integrates finished cards, and climbs the failure ladder. Judgements it
  * cannot make (replanning, user change requests, a changed Goal) are raised as attention for the
  * planner, which answers with the board tools in `tools.ts`.
@@ -128,7 +128,7 @@ const reconciling = (ladder: CardLadder) =>
   ladder.reason !== null && Predicate.isTagged(ladder.reason, "QuestionReconciling");
 
 /**
- * The reasons the loop's own work raises; waking the planner for one is a planner round. A user's
+ * The reasons Goal orchestration's own work raises; waking the planner for one is a planner round. A user's
  * change and a changed Goal are the user's, and file overlaps are scheduling.
  */
 const plannerRoundReasons: readonly BoardAttentionReason[] = [
@@ -142,7 +142,7 @@ const plannerRoundReasons: readonly BoardAttentionReason[] = [
 ];
 
 /**
- * What the loop publishes after it stored a call for the model: whose conversation to wake. The
+ * What Goal orchestration publishes after it stored a call for the model: whose conversation to wake. The
  * call itself waits in the app's notifications (sender `board`).
  */
 export interface BoardAttention {
@@ -190,7 +190,7 @@ const conflictRoundsBeforePerson = 3;
 const boundariesOverlap = (left: Card, right: Card) =>
   overlappingBoundaries(left, right).length > 0;
 
-export interface BoardLoopOptions {
+export interface GoalOrchestrationOptions {
   /** Longest wait between looks at a board when nothing in this process woke it. */
   readonly pollInterval?: Duration.Input;
   /**
@@ -243,10 +243,10 @@ const concernedCards = (
 const holdsCard = (hold: AssignmentHold | null, cardId: string) =>
   hold !== null && (hold.cards === undefined || hold.cards.includes(cardId));
 
-const loopAuthor = (goalInstanceId: string): BoardAuthor =>
+const orchestrationAuthor = (goalInstanceId: string): BoardAuthor =>
   BoardAuthor.cases.Run.make({ runId: boardRunId(goalInstanceId) });
 
-/** A squash attempt or Goal sync, read as what the loop does next. */
+/** A squash attempt or Goal sync, read as what Goal orchestration does next. */
 type Integration = Data.TaggedEnum<{
   Integrated: { readonly commit: string | null };
   GoalAdvanced: {};
@@ -283,7 +283,7 @@ const cardVerificationAttempt = (card: Card, generation: number) =>
     card.ruleRefs,
   ]);
 
-const make = (options: BoardLoopOptions) =>
+const make = (options: GoalOrchestrationOptions) =>
   Effect.gen(function* () {
     const attempts = yield* CardAttempts;
     const workflows = yield* Workflows;
@@ -313,11 +313,11 @@ const make = (options: BoardLoopOptions) =>
       options.idlePollInterval ?? Duration.minutes(1),
     );
     const backoff = Duration.fromInputUnsafe(options.backoff ?? Duration.minutes(2));
-    const boardLoopScope = yield* Effect.scope;
-    const loops = yield* FiberMap.make<string>();
+    const goalOrchestrationScope = yield* Effect.scope;
+    const orchestrations = yield* FiberMap.make<string>();
     const integrations = yield* FiberMap.make<string>();
     const unjudgedCards = yield* Ref.make(HashMap.empty<string, UnjudgedCard>());
-    // One auto mode review of a board's waiting cards at a time; it runs beside the loop.
+    // One auto mode review of a board's waiting cards at a time; it runs beside Goal orchestration.
     const approvals = yield* FiberMap.make<string>();
     const pokes = yield* PubSub.unbounded<string>();
     const attention = yield* PubSub.unbounded<BoardAttention>();
@@ -340,7 +340,7 @@ const make = (options: BoardLoopOptions) =>
       Option.fromUndefinedOr(state.plan?.cards.find((card) => card.id === cardId));
 
     /**
-     * Moves a card the loop saw in `from`. A card someone moved meanwhile stays where they put it;
+     * Moves a card Goal orchestration saw in `from`. A card someone moved meanwhile stays where they put it;
      * the next look at the board continues from there.
      */
     const move = (
@@ -354,7 +354,7 @@ const make = (options: BoardLoopOptions) =>
         .transitionCard(
           goal.sessionId,
           { cardId, from, to, detail },
-          loopAuthor(goal.goalInstanceId),
+          orchestrationAuthor(goal.goalInstanceId),
         )
         .pipe(
           Effect.tap(() => events.publishSession(goal.sessionId, "run-state")),
@@ -367,7 +367,7 @@ const make = (options: BoardLoopOptions) =>
           ),
         );
 
-    /** The card's latest attempt, the one whose result the loop is acting on. */
+    /** The card's latest attempt, the one whose result Goal orchestration is acting on. */
     const latestAttempt = (goal: BoardGoal, cardId: string) =>
       Effect.map(attempts.nextAttemptNo(goal.goalInstanceId, cardId), Num.decrement);
 
@@ -389,7 +389,7 @@ const make = (options: BoardLoopOptions) =>
     });
 
     /**
-     * Asks a person about a card the loop saw in `from`; the request moves the card to
+     * Asks a person about a card Goal orchestration saw in `from`; the request moves the card to
      * `developer_decision`. Taking up the same occasion again returns the existing request instead of
      * asking twice. A card someone moved meanwhile stays put.
      */
@@ -406,7 +406,7 @@ const make = (options: BoardLoopOptions) =>
             sessionId: goal.sessionId,
             goalInstanceId: goal.goalInstanceId,
             cardId,
-            author: loopAuthor(goal.goalInstanceId),
+            author: orchestrationAuthor(goal.goalInstanceId),
           })
           .pipe(
             Effect.catchTags({
@@ -724,7 +724,7 @@ const make = (options: BoardLoopOptions) =>
        * The card while it is still in verify with the work of the attempt that reported, and no
        * changed Goal holds integration. A changed Goal pauses integration at this boundary; the
        * card is verified again after the cards are classified against it. A card that ran again
-       * meanwhile has other work, and the loop's next look verifies that.
+       * meanwhile has other work, and Goal orchestration's next look verifies that.
        */
       const verifying = Effect.gen(function* () {
         const cards = (yield* workflows.get(goal.sessionId)).plan?.cards ?? [];
@@ -891,7 +891,7 @@ const make = (options: BoardLoopOptions) =>
       return VerifyRound.$is("Unjudged")(result) ? Option.some(result.entry) : Option.none();
     });
 
-    /** Runs a card's verification and integration once, beside the loop. */
+    /** Runs a card's verification and integration once, beside Goal orchestration. */
     const startIntegration = Effect.fnUntraced(function* (
       goal: BoardGoal,
       cardId: string,
@@ -918,7 +918,7 @@ const make = (options: BoardLoopOptions) =>
             : Effect.void,
         ),
         Effect.ensuring(PubSub.publish(pokes, goal.goalInstanceId)),
-        Effect.forkIn(boardLoopScope),
+        Effect.forkIn(goalOrchestrationScope),
       );
     });
 
@@ -1039,7 +1039,7 @@ const make = (options: BoardLoopOptions) =>
             );
           return Match.value(choice).pipe(
             // The card is in verify again. The person's resolution is committed as the merge,
-            // and the loop verifies and integrates it; markers left over go back to the card.
+            // and Goal orchestration verifies and integrates it; markers left over go back to the card.
             Match.when("resolved", () =>
               Effect.andThen(
                 resumeConflicted(null),
@@ -1134,7 +1134,7 @@ const make = (options: BoardLoopOptions) =>
     });
 
     /**
-     * Stops a board: its running cards and integrations stop, the board is stopped so its loop
+     * Stops a board: its running cards and integrations stop, the board is stopped so its orchestration
      * ends at the next look, and its people's waits close with the cards.
      */
     const halt = Effect.fnUntraced(function* (goal: BoardGoal, cards: readonly Card[]) {
@@ -1298,7 +1298,7 @@ const make = (options: BoardLoopOptions) =>
             goal.sessionId,
             waiting.map((card) => card.id),
             change,
-            loopAuthor(goal.goalInstanceId),
+            orchestrationAuthor(goal.goalInstanceId),
           )
           .pipe(Effect.catchTag("BoardEditRefused", () => Effect.void));
       yield* Match.value(project.permissionMode).pipe(
@@ -1333,7 +1333,7 @@ const make = (options: BoardLoopOptions) =>
     /**
      * One look at a board: take up results, then assign what may run. It ends `idle` when no
      * attempt of the board is running and no card of it could start: its cards wait for a person,
-     * the planner, a check or merge beside the loop, or another Goal, and those wake it.
+     * the planner, a check or merge beside Goal orchestration, or another Goal, and those wake it.
      */
     const tick = Effect.fnUntraced(function* (goalInstanceId: string) {
       const found = yield* attempts.goal(goalInstanceId);
@@ -1368,7 +1368,7 @@ const make = (options: BoardLoopOptions) =>
         workflows.cardsReclassified(
           goal.sessionId,
           goal.goalVersion,
-          loopAuthor(goal.goalInstanceId),
+          orchestrationAuthor(goal.goalInstanceId),
         ),
         Effect.succeed(
           goal.hold === null &&
@@ -1493,7 +1493,7 @@ const make = (options: BoardLoopOptions) =>
                 : [],
             ),
           },
-          loopAuthor(goalInstanceId),
+          orchestrationAuthor(goalInstanceId),
         ),
         Effect.succeed(goalCompleted),
       );
@@ -1591,7 +1591,7 @@ const make = (options: BoardLoopOptions) =>
         ...(round ? { rounds: counted.rounds + 1, met } : counted),
         situation,
       };
-      // Past the limit the loop's own reasons wait for the user; theirs still wake the planner.
+      // Past the limit Goal orchestration's own reasons wait for the user; theirs still wake the planner.
       const told = plannerStalled(planner)
         ? reasons.filter((reason) => !plannerRoundReasons.includes(reason))
         : reasons;
@@ -1633,13 +1633,13 @@ const make = (options: BoardLoopOptions) =>
     });
 
     /**
-     * The board's loop: a look after every recorded result, poke, change to the board's
+     * Goal orchestration: a look after every recorded result, poke, change to the board's
      * conversation, or poll interval; an idle board's interval is `idlePollInterval`. A look that
      * fails is retried with backoff (`loopRetrySchedule`); the board and records are unchanged by
      * it. When the retries run out or a defect happens, here or in an integration or merge step
-     * beside the loop, the loop stops and the board shows why until a person restarts it.
+     * beside it, Goal orchestration stops and the board shows why until a person restarts it.
      */
-    const loop = (board: BoardRef) =>
+    const orchestrate = (board: BoardRef) =>
       Effect.scoped(
         Effect.gen(function* () {
           const { goalInstanceId } = board;
@@ -1654,7 +1654,7 @@ const make = (options: BoardLoopOptions) =>
             Stream.runForEach(() => PubSub.publish(pokes, goalInstanceId)),
             Effect.forkScoped,
           );
-          /** One look, then a wait for the next reason to look; true once the loop stops. */
+          /** One look, then a wait for the next reason to look; true once Goal orchestration stops. */
           const look = Effect.gen(function* () {
             if (loopStopped(yield* health.get(goalInstanceId))) return true;
             const looked = yield* looking
@@ -1679,7 +1679,9 @@ const make = (options: BoardLoopOptions) =>
       );
 
     const run = (board: BoardRef) =>
-      FiberMap.run(loops, board.goalInstanceId, loop(board), { onlyIfMissing: true });
+      FiberMap.run(orchestrations, board.goalInstanceId, orchestrate(board), {
+        onlyIfMissing: true,
+      });
 
     /**
      * Offers attempts whose workflow never started, with the notes the card holds; a started one
@@ -1704,17 +1706,17 @@ const make = (options: BoardLoopOptions) =>
       );
     });
 
-    // Each board recovers in its own loop: one that cannot stops that board, not the owner, which
+    // Each Goal's orchestration recovers on its own: one that cannot stops that board, not the owner, which
     // otherwise failed to start and every request with it.
     yield* Effect.forEach(
       yield* attempts.activeGoals,
       (goal) =>
         FiberMap.run(
-          loops,
+          orchestrations,
           goal.goalInstanceId,
           recover(goal).pipe(
             health.supervise(goal, "Card attempt recovery failed", {}),
-            Effect.andThen(loop(goal)),
+            Effect.andThen(orchestrate(goal)),
           ),
           { onlyIfMissing: true },
         ),
@@ -1726,7 +1728,7 @@ const make = (options: BoardLoopOptions) =>
        * Runs the session's current Goal as a Goal board. The Plan must be executing. A project
        * that cannot have worktrees runs its cards one at a time in the project itself.
        */
-      start: Effect.fn("BoardLoop.start")(function* (sessionId: string) {
+      start: Effect.fn("GoalOrchestration.start")(function* (sessionId: string) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
         const state = yield* workflows.get(sessionId);
         if (goalInstanceId === null || state.goal === null)
@@ -1782,17 +1784,17 @@ const make = (options: BoardLoopOptions) =>
         return { goalInstanceId, mode };
       }),
 
-      /** Runs a board's loop again after it stopped on exhausted retries or a defect. */
+      /** Runs a Goal's orchestration again after it stopped on exhausted retries or a defect. */
       restart: (board: BoardRef) => Effect.andThen(health.restart(board), run(board)),
 
-      /** Wakes a board's loop now, after a change the loop should see. */
+      /** Wakes a Goal's orchestration now, after a change it should see. */
       poke: (goalInstanceId: string) => PubSub.publish(pokes, goalInstanceId),
 
       /**
        * The user spoke to the planner: the board counts its planner rounds again from zero and
        * tells the planner what it held back, if the board had stopped waking it.
        */
-      resumePlanner: Effect.fn("BoardLoop.resumePlanner")(function* (sessionId: string) {
+      resumePlanner: Effect.fn("GoalOrchestration.resumePlanner")(function* (sessionId: string) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
         if (goalInstanceId === null) return;
         // Between looks: a look in progress read the stalled rounds and would record the situation
@@ -1820,7 +1822,9 @@ const make = (options: BoardLoopOptions) =>
        * for the user, and the board says so. The planner is not woken for it again until the user
        * speaks.
        */
-      replanUnanswered: Effect.fn("BoardLoop.replanUnanswered")(function* (sessionId: string) {
+      replanUnanswered: Effect.fn("GoalOrchestration.replanUnanswered")(function* (
+        sessionId: string,
+      ) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
         if (goalInstanceId === null) return;
         const cards = (yield* workflows.get(sessionId)).plan?.cards ?? [];
@@ -1876,28 +1880,33 @@ const make = (options: BoardLoopOptions) =>
        * they may have changed what kept a verification from a verdict, such as the verifier's model
        * or account.
        */
-      rerunUnjudgedVerifications: Effect.fn("BoardLoop.rerunUnjudgedVerifications")(function* (
-        sessionId: string,
-        shouldRerun: (failure: VerdictFailure) => boolean = () => true,
-      ) {
-        const none = { rerun: 0, left: 0 };
-        const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
-        if (goalInstanceId === null) return none;
-        const goal = yield* attempts.goal(goalInstanceId);
-        if (Option.isNone(goal)) return none;
-        const cards = yield* forgetUnjudgedVerifications({
-          unjudged: unjudgedCards,
-          goalInstanceId,
-          shouldRerun,
-        });
-        const goalVerifications = yield* merges.rerunUnjudgedVerifications(goal.value, shouldRerun);
-        const rerun = cards.rerun + goalVerifications.rerun;
-        if (cards.rerun > 0) yield* events.publishSession(sessionId, "run-state");
-        if (rerun > 0) yield* PubSub.publish(pokes, goalInstanceId);
-        return { rerun, left: cards.left + goalVerifications.left };
-      }),
+      rerunUnjudgedVerifications: Effect.fn("GoalOrchestration.rerunUnjudgedVerifications")(
+        function* (
+          sessionId: string,
+          shouldRerun: (failure: VerdictFailure) => boolean = () => true,
+        ) {
+          const none = { rerun: 0, left: 0 };
+          const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+          if (goalInstanceId === null) return none;
+          const goal = yield* attempts.goal(goalInstanceId);
+          if (Option.isNone(goal)) return none;
+          const cards = yield* forgetUnjudgedVerifications({
+            unjudged: unjudgedCards,
+            goalInstanceId,
+            shouldRerun,
+          });
+          const goalVerifications = yield* merges.rerunUnjudgedVerifications(
+            goal.value,
+            shouldRerun,
+          );
+          const rerun = cards.rerun + goalVerifications.rerun;
+          if (cards.rerun > 0) yield* events.publishSession(sessionId, "run-state");
+          if (rerun > 0) yield* PubSub.publish(pokes, goalInstanceId);
+          return { rerun, left: cards.left + goalVerifications.left };
+        },
+      ),
 
-      /** Why boards need the planner, as their loops find out. */
+      /** Why Goals need the planner, as their orchestration finds out. */
       attention: Stream.fromPubSub(attention),
 
       /** Stops a card's running attempt; its delivery completes as Stopped. */
@@ -1911,7 +1920,7 @@ const make = (options: BoardLoopOptions) =>
        * agents, as the user's stop of the chat asks. Their deliveries end as Stopped, so no
        * failure is counted. Verifications go on. No look runs meanwhile.
        */
-      stopCards: Effect.fn("BoardLoop.stopCards")(function* (sessionId: string) {
+      stopCards: Effect.fn("GoalOrchestration.stopCards")(function* (sessionId: string) {
         const goals = yield* attempts.activeGoalsOfSession(sessionId);
         const cards = (yield* workflows.get(sessionId)).plan?.cards ?? [];
         yield* Effect.forEach(
@@ -1937,7 +1946,7 @@ const make = (options: BoardLoopOptions) =>
        * Stops the conversation's running boards before it is deleted, as a closed Plan stops them.
        * No look runs meanwhile, so none starts a card after its board stopped.
        */
-      stopSession: Effect.fn("BoardLoop.stopSession")(function* (sessionId: string) {
+      stopSession: Effect.fn("GoalOrchestration.stopSession")(function* (sessionId: string) {
         const goals = yield* attempts.activeGoalsOfSession(sessionId);
         const cards = (yield* workflows.get(sessionId)).plan?.cards ?? [];
         yield* Effect.forEach(goals, (goal) => halt(goal, cards), {
@@ -1950,7 +1959,7 @@ const make = (options: BoardLoopOptions) =>
        * Puts a blocked card whose attempt was dead-lettered back on the queue: the same item with
        * a fresh delivery, continuing in the card's worktree.
        */
-      requeue: Effect.fn("BoardLoop.requeue")(function* (
+      requeue: Effect.fn("GoalOrchestration.requeue")(function* (
         sessionId: string,
         cardId: string,
         author: BoardAuthor,
@@ -1982,11 +1991,13 @@ const make = (options: BoardLoopOptions) =>
     };
   });
 
-/** The board loops of this owner. */
-export class BoardLoop extends Context.Service<
-  BoardLoop,
+/** The orchestration of this owner's Goals. */
+export class GoalOrchestration extends Context.Service<
+  GoalOrchestration,
   Effect.Success<ReturnType<typeof make>>
->()("memory-agent/goal-board/board-loop/BoardLoop") {
-  static readonly layer = (options: BoardLoopOptions = {}) =>
-    Layer.effect(BoardLoop, make(options)).pipe(Layer.provide([Wiki.layer, DomainQuestions.layer]));
+>()("memory-agent/goal-board/goal-orchestration/GoalOrchestration") {
+  static readonly layer = (options: GoalOrchestrationOptions = {}) =>
+    Layer.effect(GoalOrchestration, make(options)).pipe(
+      Layer.provide([Wiki.layer, DomainQuestions.layer]),
+    );
 }

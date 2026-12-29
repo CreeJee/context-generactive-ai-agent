@@ -122,6 +122,8 @@ export const preferredSpellings = {
   goal: { use: "Goal", avoid: ["목표"] },
   // Where a Goal's cards show, run and change; short label "보드" stays allowed.
   goalBoard: { use: "Goal 보드", avoid: ["칸반", "kanban"] },
+  // The fixed rules that start, verify and merge a Goal's cards; no model decides them.
+  goalOrchestration: { use: "Goal 오케스트레이션", avoid: ["보드 루프", "board loop"] },
   // A Goal's Plan keeps its product name too.
   plan: { use: "Plan", avoid: ["계획", "플랜"] },
   // Who writes a Plan, what a Goal and a card must reach, and how both are judged (docs/vocabulary.md).

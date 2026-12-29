@@ -37,7 +37,7 @@ import {
   type DecisionCloseReason,
 } from "./developer-decision.ts";
 import { boardAllHeld } from "./all-held.ts";
-import { BoardLoop } from "./board-loop.ts";
+import { GoalOrchestration } from "./goal-orchestration.ts";
 import {
   cardBranchName,
   cardWorkspace,
@@ -67,7 +67,7 @@ import {
 /**
  * What the planner does on a Goal board: split, merge, cancel and move cards, resolve users'
  * change requests to executing cards, and apply its classification of cards against a changed
- * Goal. Every change is saved with the calling run as its author. The board loop picks the board
+ * Goal. Every change is saved with the calling run as its author. Goal orchestration picks the board
  * up from there.
  */
 
@@ -145,7 +145,7 @@ const make = Effect.gen(function* () {
   const workflows = yield* Workflows;
   const ops = boardOps(workflows);
   const attempts = yield* CardAttempts;
-  const boardLoop = yield* BoardLoop;
+  const goalOrchestration = yield* GoalOrchestration;
   const worktrees = yield* CardWorktrees;
   const decisions = yield* DeveloperDecisions;
   const schedules = yield* GoalSchedules;
@@ -196,7 +196,7 @@ const make = Effect.gen(function* () {
       // the Goal branch again after the cards added since.
       merge:
         Predicate.isTagged(schedule.merge, "VerifyFailed") &&
-        Option.isNone(yield* boardLoop.goalVerificationFailure(goal, schedule.merge))
+        Option.isNone(yield* goalOrchestration.goalVerificationFailure(goal, schedule.merge))
           ? null
           : schedule.merge,
       upstreamPending: schedule.upstreamPending,
@@ -262,7 +262,7 @@ const make = Effect.gen(function* () {
     );
   });
   /**
-   * Stops a running card's attempt and puts it where the loop continues it. The attempt's
+   * Stops a running card's attempt and puts it where Goal orchestration continues it. The attempt's
    * delivery completes as Stopped; the card is assigned again once it has.
    */
   const interrupt = Effect.fnUntraced(function* (
@@ -277,7 +277,7 @@ const make = Effect.gen(function* () {
       { cardId: card.id, from: card.status, to, detail },
       author,
     );
-    yield* boardLoop.stopAttempt(goal.goalInstanceId, card.id);
+    yield* goalOrchestration.stopAttempt(goal.goalInstanceId, card.id);
   });
   const note = (goal: BoardGoal, cardId: string, text: string, generation = 0) =>
     attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
@@ -356,7 +356,7 @@ const make = Effect.gen(function* () {
       yield* closeDecisions(goal, [card.id], "planner_cancelled");
     const resumed = move.to === "ready" || move.to === "backlog";
     const allowed: readonly CardStatus[] = cardTransitions[move.from];
-    // Restart before the move: once the card is in backlog/ready the loop may start it in its old
+    // Restart before the move: once the card is in backlog/ready Goal orchestration may start it in its old
     // conversation or worktree. A refused move fails in transitionCard before any restart.
     const restartsFirst =
       resumed &&
@@ -379,7 +379,7 @@ const make = Effect.gen(function* () {
         replans: current.replans + (Predicate.isTagged(current.reason, "ReplanRequested") ? 1 : 0),
         reason: null,
       }));
-    yield* boardLoop.poke(goal.goalInstanceId);
+    yield* goalOrchestration.poke(goal.goalInstanceId);
   });
 
   return {
@@ -411,7 +411,7 @@ const make = Effect.gen(function* () {
       );
       yield* ops.replaceCards(sessionId, [cardId], added, author);
       yield* retire(goal, [cardId]);
-      yield* boardLoop.poke(goal.goalInstanceId);
+      yield* goalOrchestration.poke(goal.goalInstanceId);
       return { cardIds: added };
     }),
 
@@ -435,7 +435,7 @@ const make = Effect.gen(function* () {
       const added = Option.map(saved, (card) => card.id);
       yield* ops.replaceCards(sessionId, cardIds, Option.toArray(added), author);
       yield* retire(goal, cardIds);
-      yield* boardLoop.poke(goal.goalInstanceId);
+      yield* goalOrchestration.poke(goal.goalInstanceId);
       return { cardId: Option.getOrNull(added) };
     }),
 
@@ -499,8 +499,8 @@ const make = Effect.gen(function* () {
         return addedId;
       });
       // Hold looks until the prerequisite is wired and every yielded card is back in backlog.
-      const added = yield* boardLoop.betweenLooks(applyPrerequisite);
-      yield* boardLoop.poke(goal.goalInstanceId);
+      const added = yield* goalOrchestration.betweenLooks(applyPrerequisite);
+      yield* goalOrchestration.poke(goal.goalInstanceId);
       return { cardId: Option.getOrNull(added) };
     }),
 
@@ -514,11 +514,11 @@ const make = Effect.gen(function* () {
       const card = yield* cardOf(sessionId, cardId);
       yield* ops.cancelCard(sessionId, cardId, author);
       yield* closeDecisions(goal, [cardId], "card_stopped");
-      // A running attempt ends as Stopped and the loop then cleans up the worktree.
+      // A running attempt ends as Stopped and Goal orchestration then cleans up the worktree.
       yield* running(card)
-        ? boardLoop.stopAttempt(goal.goalInstanceId, cardId)
+        ? goalOrchestration.stopAttempt(goal.goalInstanceId, cardId)
         : retire(goal, [cardId]);
-      yield* boardLoop.poke(goal.goalInstanceId);
+      yield* goalOrchestration.poke(goal.goalInstanceId);
     }),
 
     moveCard,
@@ -583,15 +583,15 @@ const make = Effect.gen(function* () {
         Match.when("ready", () => restart),
         Match.orElse(() => Effect.void),
       );
-      yield* boardLoop.poke(goal.value.goalInstanceId);
+      yield* goalOrchestration.poke(goal.value.goalInstanceId);
       return Option.some((yield* cardOf(sessionId, reopen.cardId)).status);
     }),
 
     /**
      * Carries out what a person meant by dragging a card; the owner decides the card's status.
-     * Reordering, change requests and cancelling work on any board. Requeueing needs the boardGoal
-     * loop that assigns cards; holding needs it too once the Plan executes. An intent the card's
-     * state does not fit is refused.
+     * Reordering, change requests and cancelling work on any board. Requeueing needs Goal
+     * orchestration, which assigns cards; holding needs it too once the Plan executes. An intent
+     * the card's state does not fit is refused.
      */
     applyIntent: Effect.fn("BoardActions.applyIntent")(function* (
       sessionId: string,
@@ -603,7 +603,7 @@ const make = Effect.gen(function* () {
       const boardGoal = yield* boardGoalOf(sessionId);
       const poke = Option.match(boardGoal, {
         onNone: () => Effect.void,
-        onSome: (goal) => boardLoop.poke(goal.goalInstanceId),
+        onSome: (goal) => goalOrchestration.poke(goal.goalInstanceId),
       });
       const applied = Effect.map(workflows.get(sessionId), (state): BoardEditResult =>
         BoardEditResult.Applied({ state }),
@@ -675,7 +675,7 @@ const make = Effect.gen(function* () {
         const targetBoardGoal = yield* boardGoalOf(toSessionId);
         yield* Option.match(targetBoardGoal, {
           onNone: () => Effect.void,
-          onSome: (goal) => boardLoop.poke(goal.goalInstanceId),
+          onSome: (goal) => goalOrchestration.poke(goal.goalInstanceId),
         });
         return yield* applied;
       });
@@ -709,7 +709,10 @@ const make = Effect.gen(function* () {
           // starts a new failure streak from ready.
           yield* Effect.when(
             moveCard(sessionId, { cardId: card.id, from: "blocked", to: "ready" }, author),
-            Effect.map(boardLoop.requeue(sessionId, card.id, author), (requeued) => !requeued),
+            Effect.map(
+              goalOrchestration.requeue(sessionId, card.id, author),
+              (requeued) => !requeued,
+            ),
           );
           return yield* applied;
         }),
@@ -780,7 +783,7 @@ const make = Effect.gen(function* () {
                   yield* ops.cancelCard(sessionId, card.id, author);
                   yield* closeDecisions(goal, [card.id], "card_stopped");
                   yield* running(card)
-                    ? boardLoop.stopAttempt(goal.goalInstanceId, card.id)
+                    ? goalOrchestration.stopAttempt(goal.goalInstanceId, card.id)
                     : retire(goal, [card.id]);
                 }),
           Edit: ({ patch }) =>
@@ -796,7 +799,7 @@ const make = Effect.gen(function* () {
             ),
         });
         yield* recordResolution(fresh ? "reassigned" : "applied", null);
-        yield* boardLoop.poke(goal.goalInstanceId);
+        yield* goalOrchestration.poke(goal.goalInstanceId);
         return { status: fresh ? ("reassigned" as const) : ("applied" as const) };
       });
       return yield* Match.valueTags(decision, {
@@ -866,7 +869,7 @@ const make = Effect.gen(function* () {
                 );
                 // The replaced card's branch stays for the new card to consult.
                 yield* running(card)
-                  ? boardLoop.stopAttempt(goal.goalInstanceId, card.id)
+                  ? goalOrchestration.stopAttempt(goal.goalInstanceId, card.id)
                   : retire(goal, [card.id]);
               }),
             NeedsDecision: ({ question }) =>
@@ -893,7 +896,7 @@ const make = Effect.gen(function* () {
                   author,
                 });
                 yield* Effect.when(
-                  boardLoop.stopAttempt(goal.goalInstanceId, card.id),
+                  goalOrchestration.stopAttempt(goal.goalInstanceId, card.id),
                   Effect.succeed(running(card)),
                 );
               }),
@@ -902,12 +905,12 @@ const make = Effect.gen(function* () {
         { discard: true, concurrency: 1 },
       );
       yield* attempts.setHold(goal.goalInstanceId, null, hold.toVersion);
-      yield* boardLoop.poke(goal.goalInstanceId);
+      yield* goalOrchestration.poke(goal.goalInstanceId);
       return { goalVersion: hold.toVersion };
     }),
 
     /**
-     * The session's Goal board as the loop sees it: why it stopped each card. None when the
+     * The session's Goal board as Goal orchestration sees it: why it stopped each card. None when the
      * session's Goal does not run as a board.
      */
     view: Effect.fn("BoardActions.view")(function* (sessionId: string) {
@@ -933,7 +936,7 @@ const make = Effect.gen(function* () {
       const schedule = yield* scheduleView(goal.value);
       // The schedule keeps only a Goal-level verification of the Goal branch's head now.
       const merge = schedule?.merge ?? null;
-      const loop = yield* health.get(goalInstanceId);
+      const orchestration = yield* health.get(goalInstanceId);
       const goalPaused = state.goal?.status === "paused";
       const openDecisions = yield* decisions.countOpen(
         DecisionScope.Goal({ sessionId, goalInstanceId }),
@@ -941,7 +944,7 @@ const make = Effect.gen(function* () {
       const allHeld = boardAllHeld({
         active: state.plan?.status === "executing",
         goalPaused,
-        loop,
+        orchestration,
         goalChange: hold,
         openDecisions,
         cards: cards.map((card) => ({ ...card, notBefore: ladderOf(card.id).notBefore })),
@@ -952,17 +955,17 @@ const make = Effect.gen(function* () {
         goalChange: hold,
         cards: views,
         schedule,
-        loop,
+        orchestration,
         plannerStalled: plannerStalled(goal.value.planner),
         goalPaused,
         allHeld,
-        unjudgedCards: (yield* boardLoop.unjudgedCards(goalInstanceId)).map((unjudged) => ({
+        unjudgedCards: (yield* goalOrchestration.unjudgedCards(goalInstanceId)).map((unjudged) => ({
           ...unjudged,
           needsUser: verdictNeedsUser(unjudged.failure),
         })),
-        unjudgedExpectedResults: (yield* boardLoop.unjudgedExpectedResults(goalInstanceId)).map(
-          (unjudged) => ({ ...unjudged, needsUser: verdictNeedsUser(unjudged.failure) }),
-        ),
+        unjudgedExpectedResults: (yield* goalOrchestration.unjudgedExpectedResults(
+          goalInstanceId,
+        )).map((unjudged) => ({ ...unjudged, needsUser: verdictNeedsUser(unjudged.failure) })),
         unjudgedGoal:
           Predicate.isTagged(merge, "VerifyFailed") &&
           !VerdictFailure.guards.Rejected(merge.verdict)
@@ -1042,7 +1045,7 @@ const make = Effect.gen(function* () {
           ),
         );
       yield* schedules.setTargetBranch(goal.goalInstanceId, branch);
-      yield* boardLoop.poke(goal.goalInstanceId);
+      yield* goalOrchestration.poke(goal.goalInstanceId);
       return { targetBranch: branch, goalHead };
     }),
 
@@ -1055,7 +1058,7 @@ const make = Effect.gen(function* () {
       sessionId: string,
     ) {
       yield* board(sessionId);
-      const { rerun, left } = yield* boardLoop.rerunUnjudgedVerifications(
+      const { rerun, left } = yield* goalOrchestration.rerunUnjudgedVerifications(
         sessionId,
         (failure) => !verdictNeedsUser(failure),
       );
@@ -1063,10 +1066,12 @@ const make = Effect.gen(function* () {
       return yield* refuse(left > 0 ? "needs_user" : "nothing_to_reverify");
     }),
 
-    /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
-    restartLoop: Effect.fn("BoardActions.restartLoop")(function* (sessionId: string) {
+    /** Runs Goal orchestration again after it stopped on exhausted retries or a defect. */
+    restartOrchestration: Effect.fn("BoardActions.restartOrchestration")(function* (
+      sessionId: string,
+    ) {
       const goal = yield* board(sessionId);
-      yield* boardLoop.restart({ sessionId, goalInstanceId: goal.goalInstanceId });
+      yield* goalOrchestration.restart({ sessionId, goalInstanceId: goal.goalInstanceId });
     }),
 
     /**
@@ -1161,7 +1166,7 @@ const make = Effect.gen(function* () {
       const stopRunningCards = Effect.forEach(
         unfinished,
         (other) =>
-          // Read again: the loop may have started the card since the answer read the board.
+          // Read again: Goal orchestration may have started the card since the answer read the board.
           Effect.flatMap(cardOf(goal.sessionId, other.id), (card) =>
             // Its delivery ends as Stopped: no failure, and the generation stays.
             Effect.when(
@@ -1189,7 +1194,7 @@ const make = Effect.gen(function* () {
       );
       // A stopped card frees a slot. A look in between would give it to a card not held yet, which
       // would work on the old answer.
-      yield* boardLoop.betweenLooks(Effect.andThen(holdCards, stopRunningCards));
+      yield* goalOrchestration.betweenLooks(Effect.andThen(holdCards, stopRunningCards));
       // The Goal's merge reviews were about work the answer changes.
       yield* decisions.closeKinds(
         DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId }),
@@ -1199,7 +1204,7 @@ const make = Effect.gen(function* () {
       yield* schedules.setVerifiedHead(goalInstanceId, null);
       if (merge !== null && GoalMergeState.guards.AwaitingDecision(merge))
         yield* schedules.setMerge(goalInstanceId, null);
-      yield* boardLoop.poke(goalInstanceId);
+      yield* goalOrchestration.poke(goalInstanceId);
       return saved;
     }),
 
@@ -1281,13 +1286,13 @@ const make = Effect.gen(function* () {
         }),
         { discard: true, concurrency: 1 },
       );
-      yield* boardLoop.poke(goalInstanceId);
+      yield* goalOrchestration.poke(goalInstanceId);
       return { reconciledQuestionIds: reconciling.map((question) => question.questionId) };
     }),
 
     /** Puts a dead-lettered card back on the queue. */
     requeueCard: (sessionId: string, cardId: string, author: BoardAuthor) =>
-      boardLoop.requeue(sessionId, cardId, author),
+      goalOrchestration.requeue(sessionId, cardId, author),
   };
 });
 

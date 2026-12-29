@@ -49,7 +49,7 @@ import { CardWorkspaceJanitor } from "./workspace-janitor.ts";
  * Goal board card assignment on DurableQueue. One
  * card attempt is one queue item keyed `goalInstanceId:cardId:attemptNo`; its
  * `CardAttemptExecution` workflow only offers the item and waits for the worker's result. The
- * handler records the result itself, so the board loop reads results from the database and a
+ * handler records the result itself, so Goal orchestration reads results from the database and a
  * redelivered item whose result is already recorded returns it without running anything.
  */
 
@@ -146,7 +146,7 @@ export const cardQueueFactoryLayer = Layer.effect(
   }),
 );
 
-/** Agent runs of executing cards, so the board loop can stop one without touching its item. */
+/** Agent runs of executing cards, so Goal orchestration can stop one without touching its item. */
 export class CardRuns extends Context.Service<
   CardRuns,
   {
@@ -309,7 +309,7 @@ const deliverCard = Effect.fnUntraced(function* (payload: CardRunPayload, goal: 
         ),
       );
       return yield* Exit.match(exit, {
-        // The board loop stopping the agent interrupts it; anything else that ends it is a failure.
+        // Goal orchestration stopping the agent interrupts it; anything else that ends it is a failure.
         onFailure: (cause) =>
           Effect.succeed(
             Cause.hasInterruptsOnly(cause)

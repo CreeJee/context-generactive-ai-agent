@@ -12,7 +12,7 @@ const wakeReasons = [
   "decision",
   "approval",
   "all_held",
-  "loop_stopped",
+  "orchestration_stopped",
   "planner_stalled",
   "blocked",
   "staged",
@@ -28,7 +28,7 @@ export interface WaitSnapshot {
   readonly stageOnly: boolean;
   readonly plan: { readonly version: number; readonly status: string } | null;
   readonly running: {
-    readonly loopStopped: boolean;
+    readonly orchestrationStopped: boolean;
     readonly paused: boolean;
     readonly plannerStalled: boolean;
     readonly allHeld: boolean;
@@ -63,7 +63,7 @@ const completedMerges: ReadonlyArray<string> = [
   "PullRequestUncertain",
 ];
 
-/** A not-started card the loop may start once any timer ends: unheld, approved, deps done. */
+/** A not-started card Goal orchestration may start once any timer ends: unheld, approved, deps done. */
 const canRunWhenDue = (snapshot: WaitSnapshot, card: WaitSnapshot["cards"][number]) =>
   (card.status === "ready" || card.status === "backlog") &&
   !card.held &&
@@ -94,7 +94,7 @@ export const wakeReason = (snapshot: WaitSnapshot): WakeReason | null => {
       snapshot.cards.some(({ awaitingApproval }) => awaitingApproval) ||
       (snapshot.overlay.status === "draft" && snapshot.overlay.specEntries > 0),
     all_held: running?.allHeld ?? false,
-    loop_stopped: running?.loopStopped ?? false,
+    orchestration_stopped: running?.orchestrationStopped ?? false,
     planner_stalled: running?.plannerStalled ?? false,
     blocked: isBlocked(snapshot),
     staged: snapshot.stageOnly && snapshot.plan?.status === "ready" && running === null,
@@ -134,7 +134,7 @@ const boardFingerprint = (snapshot: WaitSnapshot): string =>
       snapshot.running === null
         ? null
         : [
-            snapshot.running.loopStopped,
+            snapshot.running.orchestrationStopped,
             snapshot.running.paused,
             snapshot.running.plannerStalled,
             snapshot.running.allHeld,

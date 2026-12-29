@@ -17,7 +17,7 @@ const card = {
 };
 
 const running = {
-  loopStopped: false,
+  orchestrationStopped: false,
   paused: false,
   plannerStalled: false,
   allHeld: false,
@@ -81,7 +81,7 @@ describe("wakeReason", () => {
     ).toBeNull();
   });
 
-  it("counts a delay only on a card the loop starts once it ends", () => {
+  it("counts a delay only on a card Goal orchestration starts once it ends", () => {
     const blockedWith = (delayed: WaitSnapshot["cards"][number]) =>
       wakeReason({ ...quiet, cards: [{ ...card, status: "blocked" }, delayed] });
     const due = { ...card, id: "b", notBefore: 1 };
@@ -90,12 +90,12 @@ describe("wakeReason", () => {
     expect(blockedWith({ ...due, dependsOn: ["a"] })).toBe("blocked");
   });
 
-  it("reads a merge made by hand as merged, after loop_stopped", () => {
+  it("reads a merge made by hand as merged, after orchestration_stopped", () => {
     const merged = { ...quiet, running: { ...running, merge: { state: "ManualMerge" } } };
     expect(wakeReason(merged)).toBe("merged");
-    expect(wakeReason({ ...merged, running: { ...merged.running, loopStopped: true } })).toBe(
-      "loop_stopped",
-    );
+    expect(
+      wakeReason({ ...merged, running: { ...merged.running, orchestrationStopped: true } }),
+    ).toBe("orchestration_stopped");
   });
 });
 

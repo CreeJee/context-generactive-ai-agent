@@ -20,7 +20,7 @@ export const BoardAttentionReason = Schema.Literals([
 export type BoardAttentionReason = typeof BoardAttentionReason.Type;
 
 /**
- * The board's call: the reasons a Goal's loop needs its conversation's model for. The app's
+ * The board's call: the reasons a Goal's orchestration needs its conversation's model for. The app's
  * notifications keep it until the model answers the message that tells it.
  */
 export const BoardCall = Schema.TaggedStruct("BoardCall", {

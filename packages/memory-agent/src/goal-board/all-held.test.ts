@@ -17,7 +17,7 @@ const card = (id: string, extra: Partial<AllHeldCard> = {}): AllHeldCard => ({
 const board = (extra: Partial<AllHeldInput> = {}): AllHeldInput => ({
   active: true,
   goalPaused: false,
-  loop: healthyLoop,
+  orchestration: healthyLoop,
   goalChange: null,
   openDecisions: 0,
   cards: [card("a", { hold }), card("d", { status: "done" })],
@@ -42,7 +42,10 @@ describe("boardAllHeld", () => {
 
   it.each<[string, Partial<AllHeldInput>]>([
     ["paused Goal", { goalPaused: true }],
-    ["stopped loop", { loop: LoopHealth.cases.Exhausted.make({ error: "Boom" }) }],
+    [
+      "stopped orchestration",
+      { orchestration: LoopHealth.cases.Exhausted.make({ error: "Boom" }) },
+    ],
     ["open decision", { openDecisions: 1 }],
     ["in_progress card", { cards: [card("a", { hold }), card("b", { status: "in_progress" })] }],
     ["verify card", { cards: [card("a", { hold }), card("b", { status: "verify" })] }],

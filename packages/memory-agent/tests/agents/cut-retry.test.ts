@@ -118,7 +118,7 @@ const runsEnded = (sessionId: string, count: number) =>
 
 /**
  * A new conversation whose Goal runs as a Goal board, with a call of the board waiting for its
- * planner. The board's loop is not started, so the call stays as the test stored it.
+ * planner. Goal orchestration is not started, so the call stays as the test stored it.
  */
 const boardCallWaiting = Effect.gen(function* () {
   const { project } = yield* TestEnv;

@@ -10,7 +10,7 @@ import {
 } from "../../src/testing/goal-board.ts";
 import { CardAgentResult, CardVerdict } from "../../src/goal-board/card-agent.ts";
 import { VerdictFailure } from "../../src/goal-board/failures.ts";
-import { BoardLoop } from "../../src/goal-board/board-loop.ts";
+import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { ExpectedResultLedger } from "../../src/workflow/expected-result-ledger.ts";
@@ -73,7 +73,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               status: "ready",
             });
             yield* workflows.move(session.id, "run");
-            yield* (yield* BoardLoop).start(session.id);
+            yield* (yield* GoalOrchestration).start(session.id);
             const goalInstanceId = yield* Effect.fromNullishOr(
               yield* workflows.goalInstanceId(session.id),
             );

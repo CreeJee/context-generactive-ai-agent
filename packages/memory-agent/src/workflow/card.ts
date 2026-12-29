@@ -100,7 +100,7 @@ export type BoardAuthor = typeof BoardAuthor.Type;
 
 /**
  * A card a person or the planner put on hold: it stays in backlog while held, even once its
- * dependencies are done, so the loop never assigns it. Releasing it lets it follow them again.
+ * dependencies are done, so Goal orchestration never assigns it. Releasing it lets it follow them again.
  */
 export const CardHold = Schema.Struct({ by: BoardAuthor, at: Schema.String });
 export type CardHold = typeof CardHold.Type;

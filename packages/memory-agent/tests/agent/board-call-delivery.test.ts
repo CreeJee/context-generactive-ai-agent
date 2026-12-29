@@ -12,7 +12,7 @@ import { sqlAll, sqlGet } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 /**
- * A new conversation whose Goal runs as a Goal board. The board's loop is not started, so a call
+ * A new conversation whose Goal runs as a Goal board. Goal orchestration is not started, so a call
  * a test stores for it stays as the test stored it.
  */
 const boardSession = Effect.gen(function* () {
@@ -71,7 +71,7 @@ testAgent({ testProvider: {} })("the board's call in chat", (it) => {
   it.effect("a board's call starts a run that tells it and delivers it", () =>
     Effect.gen(function* () {
       const { session, goalInstanceId, attempts } = yield* boardSession;
-      // The call is stored the way the board's loop stores one.
+      // The call is stored the way Goal orchestration stores one.
       yield* attempts.recordPlanner(
         { goalInstanceId, sessionId: session.id },
         { rounds: 0, met: 0, situation: "s-1" },

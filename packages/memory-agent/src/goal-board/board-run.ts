@@ -2,7 +2,7 @@ import { Array as Arr, Option } from "effect";
 import type { BoardAgent, BoardAgentRole } from "../subagents/subagent-state.ts";
 
 /**
- * Run ids of the runs the Goal board starts: its own loop, card agents and verifiers. They begin
+ * Run ids of the runs the Goal board starts: its own orchestration, card agents and verifiers. They begin
  * with `board:` and the Goal, so a task under one is the board's, not one the chat started.
  */
 export const boardRunId = (goalInstanceId: string, ...parts: ReadonlyArray<string | number>) =>

@@ -135,7 +135,7 @@ const BundleIntegration = Schema.Struct({
 const BundleBoard = Schema.Struct({
   ref: Schema.String,
   status: Schema.String,
-  /** The board loop's `LoopHealth` tag, with its retry count or error tag. */
+  /** Goal orchestration's `LoopHealth` tag, with its retry count or error tag. */
   health: Schema.String,
   cards: Schema.Array(
     Schema.Struct({

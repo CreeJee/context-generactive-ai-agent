@@ -62,8 +62,7 @@ export type DecisionKind = typeof DecisionKind.Type;
 export const developerDecisionWorkflow = "DeveloperDecisionExecution";
 
 /**
- * A request's identity: the same occasion of the same card is the same payload. What the board
- * loop saw when it asked is kept apart, as rows of `developer_decision_facts`.
+ * A request's identity: the same occasion of the same card is the same payload. What Goal\n * orchestration saw when it asked is kept apart, as rows of `developer_decision_facts`.
  */
 export const DeveloperDecisionPayload = Schema.Struct({
   sessionId: Schema.String,
