@@ -59,6 +59,7 @@ import { AppEvents } from "../events/app-events.ts";
 import { GoalMergeState, ProtectedBranches } from "../kanban/contracts.ts";
 import { CardHoldReason, VerdictFailure } from "../kanban/failures.ts";
 import { KanbanBoardActions } from "../kanban/board-actions.ts";
+import { approveSpec } from "../kanban/merge-queue.ts";
 import { KanbanOrchestrator } from "../kanban/orchestrator.ts";
 import {
   DownloadPurpose,
@@ -1558,7 +1559,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         });
         return yield* Match.value(action).pipe(
           Match.when("approve", () =>
-            wiki.approveOverlay(projectId, goalInstanceId).pipe(
+            approveSpec({ projectId, goalInstanceId }).pipe(
               Effect.andThen(changed),
               Effect.catchTags({
                 OverlayNotFound: () => refused({ error: "overlay_not_found" }),
@@ -2616,7 +2617,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       "wait_goal_board",
       {
         description:
-          "Wait until one conversation's Goal board needs you, instead of polling read_goal_board. Answers read_goal_board's full answer plus `overlay` (`{ status, specEntries }`: the Goal's Overlay status, null without one, and its page, rule and ADR entries), with `reason` and `timedOut`. `reason` is the first that holds, in this order: decision (an open decision), approval (a tool call or card waiting for approval, or a draft Overlay with a page, rule or ADR to approve), all_held (every card left is held), loop_stopped, planner_stalled, blocked (the running board has no card working, runnable or delayed, and a blocked card), staged (stageOnly and a ready Plan not running yet), merged, completed, closed. With `waitForChange` false (the default) it answers at once when a reason holds, else when one comes. With `waitForChange` true it answers when the board changed since the call (its reason, or `changed`). After `timeoutMs` (default 30000, 100 to 120000) it answers `reason: \"timeout\", timedOut: true` with the board as it stands.",
+          "Wait until one conversation's Goal board needs you, instead of polling read_goal_board. Answers read_goal_board's full answer plus `overlay` (`{ status, specEntries }`: the Goal's Overlay status, null without one, and how many pages, rules, knowledge articles and ADRs it sets or deletes), with `reason` and `timedOut`. `reason` is the first that holds, in this order: decision (an open decision), approval (a tool call or card waiting for approval, or a draft Overlay with `specEntries` above 0 to approve), all_held (every card left is held), loop_stopped, planner_stalled, blocked (the running board has no card working, runnable or delayed, and a blocked card), staged (stageOnly and a ready Plan not running yet), merged, completed, closed. With `waitForChange` false (the default) it answers at once when a reason holds, else when one comes. With `waitForChange` true it answers when the board changed since the call (its reason, or `changed`). After `timeoutMs` (default 30000, 100 to 120000) it answers `reason: \"timeout\", timedOut: true` with the board as it stands.",
         input: WaitBoardInput,
         annotations: readOnlyTool,
         stopsWithTheCall: true,
@@ -2772,7 +2773,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
         input: ApproveOverlayInput,
         annotations: changingTool,
         description:
-          "Lock or unlock a conversation's Goal spec (its wiki Overlay), as the user decides. `action` approve turns a draft Overlay with at least one page, rule or ADR and no file paths in its domain layer into approved; an approved one stays approved. reopen turns an approved Overlay back into draft for edits. Answers `{ action, goalInstanceId, overlayStatus }`, or `{ error }`: conversation_not_found, project_not_found, goal_missing, overlay_not_active (with its `status`), spec_empty, domain_impure.",
+          "Lock or unlock a conversation's Goal spec (its wiki Overlay), as the user decides. `action` approve turns a draft Overlay that sets or deletes at least one page, rule, knowledge article or ADR (vocabulary alone does not count) and has no file paths in its domain layer into approved; an approved one stays approved. A merge whose Goal-level verification failed is verified again. reopen turns an approved Overlay back into draft for edits. Answers `{ action, goalInstanceId, overlayStatus }`, or `{ error }`: conversation_not_found, project_not_found, goal_missing, overlay_not_active (with its `status`), spec_empty, domain_impure.",
       },
       approveWikiOverlay,
     ),

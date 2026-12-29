@@ -21,9 +21,16 @@ import { EmbeddingChoice } from "../../src/config/contracts.ts";
 import { SubscriptionAccountsView } from "../../src/oauth/contracts.ts";
 import type { ModelRole, ModelSelection } from "../../src/providers/contracts.ts";
 import { type EngineMcpApi, makeEngineMcpHandler, stopCase } from "../../src/engine-mcp/server.ts";
-import { CardFailure, CardHoldReason, CardYieldReason } from "../../src/kanban/failures.ts";
+import {
+  CardFailure,
+  CardHoldReason,
+  CardYieldReason,
+  VerdictFailure,
+} from "../../src/kanban/failures.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { GoalMergeState } from "../../src/kanban/contracts.ts";
+import { GoalSchedules } from "../../src/kanban/goal-schedules.ts";
 import {
   DecisionKind,
   DecisionOccasion,
@@ -1122,11 +1129,23 @@ testAgent()("engine MCP endpoint", (it) => {
 
       const overlay = (action: string) =>
         called(client, "approve_wiki_overlay", { conversation: sessionId, action });
+      // The board's merge failed its Goal-level verification: locking the spec starts it over.
+      yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
+      const schedules = yield* current(GoalSchedules);
+      yield* schedules.setMerge(
+        goalInstanceId,
+        GoalMergeState.cases.VerifyFailed.make({
+          head: "0".repeat(40),
+          verdict: VerdictFailure.cases.Rejected.make({ note: "spec" }),
+        }),
+      );
       expect((yield* overlay("approve")).value).toEqual({
         action: "approve",
         goalInstanceId,
         overlayStatus: "approved",
       });
+      const schedule = yield* schedules.get(goalInstanceId);
+      expect(Option.map(schedule, ({ merge }) => merge)).toEqual(Option.some(null));
       expect((yield* overlay("reopen")).value).toMatchObject({ overlayStatus: "draft" });
     }),
   );

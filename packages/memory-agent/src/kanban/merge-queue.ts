@@ -1192,3 +1192,25 @@ export class GoalMerges extends Context.Service<GoalMerges, Effect.Success<typeo
     Layer.provide([Wiki.layer, GoalQuestions.layer]),
   );
 }
+
+/**
+ * Locks the Goal's spec (`Wiki.approveOverlay`) and has the merge queue, when this owner runs one,
+ * verify the Goal branch again at its head now. The planner's tool and the MCP tool both approve
+ * through this, so a merge that waits on the spec goes on whichever of them locked it.
+ */
+export const approveSpec = Effect.fn("GoalMerges.approveSpec")(function* ({
+  projectId,
+  goalInstanceId,
+}: {
+  readonly projectId: string;
+  readonly goalInstanceId: string;
+}) {
+  const wiki = yield* Wiki;
+  const approved = yield* wiki.approveOverlay(projectId, goalInstanceId);
+  const merges = yield* Effect.serviceOption(GoalMerges);
+  yield* Option.match(merges, {
+    onNone: () => Effect.void,
+    onSome: (found) => found.reverify(goalInstanceId),
+  });
+  return approved;
+});

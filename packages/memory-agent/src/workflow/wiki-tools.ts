@@ -14,7 +14,7 @@ import {
   type WikiConflict,
 } from "../wiki/contracts.ts";
 import { domainLayerImpurity, knowledgeLayerImpurity, Wiki } from "../wiki/wiki.ts";
-import { GoalMerges } from "../kanban/merge-queue.ts";
+import { approveSpec } from "../kanban/merge-queue.ts";
 import { Workflows } from "./workflow.ts";
 
 /**
@@ -241,21 +241,9 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
       );
     });
 
-  /**
-   * Locks the Goal's draft spec again and asks the merge queue, when this owner runs one, to check
-   * the Goal branch again at its head now.
-   */
-  const approveSpec = (projectId: string, goal: string) =>
-    Effect.gen(function* () {
-      const wiki = yield* Wiki;
-      const approved = yield* wiki.approveOverlay(projectId, goal);
-      const merges = yield* Effect.serviceOption(GoalMerges);
-      yield* Option.match(merges, {
-        onNone: () => Effect.void,
-        onSome: (found) => found.reverify(goal),
-      });
-      return { approved: true as const, status: approved.status };
-    }).pipe(
+  const approve = (goal: { readonly projectId: string; readonly goalInstanceId: string }) =>
+    approveSpec(goal).pipe(
+      Effect.map(({ status }) => ({ approved: true as const, status })),
       Effect.catchTags({
         OverlayNotFound: () => Effect.succeed({ error: "overlay_not_found" as const }),
         OverlayEmpty: () => Effect.succeed({ error: "spec_empty" as const }),
@@ -275,7 +263,7 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
       if (goal === null) return { error: "no_goal" as const };
       const { projectId } = current;
       const edit = input.edit;
-      if (edit.action === "approve") return yield* approveSpec(projectId, goal);
+      if (edit.action === "approve") return yield* approve({ projectId, goalInstanceId: goal });
       const { provenance, impurity, write } = Match.value(edit).pipe(
         Match.discriminatorsExhaustive("action")({
           put: (put) =>
