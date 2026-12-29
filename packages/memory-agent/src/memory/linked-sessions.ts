@@ -4,7 +4,7 @@ import type { RunHook } from "../loop/run.ts";
 
 /**
  * Conversations the user linked in their own messages.
- * The app opens a conversation at `?project=<id>&session=<id>`.
+ * A link names its conversation as `?project=<id>&session=<id>`.
  * A link the user pasted is consent to read that one conversation: the linking conversation's runs
  * are told what it holds, and read_evidence and trace_evidence read its messages even when recall
  * across projects is off. find_memory does not search it. A project excluded from recall across
