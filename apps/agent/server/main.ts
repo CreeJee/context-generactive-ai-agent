@@ -198,7 +198,9 @@ const pageFor = Effect.fn("launch.pageFor")(function* (folder: LaunchFolder) {
 if (folderArgument === "acp") {
   // stdout is the protocol channel: nothing else may be written to it, so logs go to stderr.
   const stream = await Effect.runPromise(stdioAcpStream);
-  const connection = await Effect.runPromise(startAcpAgent({ api: createAppApi(baseUrl), stream }));
+  const connection = await Effect.runPromise(
+    startAcpAgent({ api: createAppApi(baseUrl), storageRoot, stream }),
+  );
   await connection.closed;
 } else {
   // Only the executable has a folder of its own; `node` running the bundle does not count.

@@ -1100,7 +1100,11 @@ const replayed = (message: ChatMessage) =>
   );
 
 const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
-  const { api, openUrl = (url: string) => Effect.sync(() => openInBrowser(url)) } = options;
+  const {
+    api,
+    openUrl = (url: string) => Effect.sync(() => openInBrowser(url)),
+    storageRoot,
+  } = options;
   const redactor = yield* SecretRedactor;
   const crypto = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
@@ -2559,7 +2563,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           const root = yield* folderRoot(ctx.params.cwd);
           // The app comes first: every later step talks to it, and starting it is the bridge's
           // own job when nothing answers.
-          yield* launch.startAppIfNeeded({ api, root });
+          yield* launch.startAppIfNeeded({ api, root, storageRoot });
           const auth = yield* api.auth;
           if (!AuthSummary.guards["signed-in"](auth))
             return yield* Effect.fail(signInRequired(auth.provider));
@@ -2964,6 +2968,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
 interface AcpAgentOptions {
   readonly stream: AcpStream;
   readonly api: AppApi;
+  /** The storage folder an app the bridge starts opens. */
+  readonly storageRoot?: string | undefined;
   /** Opens a sign-in page in this machine's browser; a test passes its own. */
   readonly openUrl?: (url: string) => Effect.Effect<void>;
 }

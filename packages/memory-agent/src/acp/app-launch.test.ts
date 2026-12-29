@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
+import { storageFlagValue } from "../cli/commands.ts";
 import { createAppApi } from "./app-api.ts";
-import { addressAnswer, appEnvironment, startAppIfNeeded } from "./app-launch.ts";
+import { addressAnswer, appArguments, appEnvironment, startAppIfNeeded } from "./app-launch.ts";
 
 it("the app a bridge starts does not inherit the editor's per-thread credential", () => {
   expect(
@@ -18,6 +19,16 @@ it("the app a bridge starts does not inherit the editor's per-thread credential"
       UNSET: undefined,
     }),
   ).toEqual({ PATH: "/usr/bin", CONTEXT_AGENT_URL: "http://127.0.0.1:5173" });
+});
+
+it("the app a bridge starts opens the bridge's storage folder", () => {
+  const start = { root: "/repo", port: "5173" };
+  expect(storageFlagValue(appArguments({ ...start, storageRoot: "/data" }))).toEqual(
+    Option.some("/data"),
+  );
+  expect(storageFlagValue(appArguments({ ...start, storageRoot: undefined }))).toEqual(
+    Option.none(),
+  );
 });
 
 /** The app's address, answered by `answer`. */

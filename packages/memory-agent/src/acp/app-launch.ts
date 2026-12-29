@@ -66,17 +66,33 @@ export const addressAnswer = (api: AppApi): Effect.Effect<"app" | "none" | "othe
 /** Whether the app answers on its address. */
 const appStarted = (api: AppApi) => Effect.map(addressAnswer(api), (answer) => answer === "app");
 
+/** How the bridge starts the app: the folder to open, and where the app serves and stores. */
+interface AppStart {
+  readonly root: string;
+  readonly port: string;
+  /** The bridge's own storage folder; without one the app takes its environment's or the default. */
+  readonly storageRoot: string | undefined;
+}
+
+/** The app's command line for a start, as `context-agent <folder>` reads it. */
+export const appArguments = ({ port, root, storageRoot }: AppStart): ReadonlyArray<string> => [
+  root,
+  "--no-open",
+  "--port",
+  port,
+  ...(storageRoot === undefined ? [] : ["--storage", storageRoot]),
+];
+
 /** The command that starts the app with the folder open, or null when this process has none. */
 const appCommand = (
-  root: string,
-  port: string,
+  start: AppStart,
 ): { readonly command: string; readonly args: ReadonlyArray<string> } | null => {
   // Native host boundary: the packaged executable serves the app by itself.
-  if (isSea()) return { command: process.execPath, args: [root, "--no-open", "--port", port] };
+  if (isSea()) return { command: process.execPath, args: appArguments(start) };
   const entry = process.argv[1];
   // The packed bundle serves the app and speaks ACP from the same file; `acp` is its argument.
   if (isTruthy(entry) && entry.endsWith("context-agent.mjs"))
-    return { command: process.execPath, args: [entry, root, "--no-open", "--port", port] };
+    return { command: process.execPath, args: [entry, ...appArguments(start)] };
   return null;
 };
 
@@ -150,8 +166,9 @@ export const isLoopbackApp = (api: AppApi) => {
 export const startAppIfNeeded = Effect.fn("AppLaunch.startAppIfNeeded")(function* (options: {
   readonly api: AppApi;
   readonly root: string;
+  readonly storageRoot?: string | undefined;
 }) {
-  const { api, root } = options;
+  const { api, root, storageRoot } = options;
   const refused = (code: "app_start_failed" | "app_address_taken") =>
     AppRequestFailed.make({
       status: 0,
@@ -162,7 +179,9 @@ export const startAppIfNeeded = Effect.fn("AppLaunch.startAppIfNeeded")(function
   const answer = yield* addressAnswer(api);
   if (answer === "app") return;
   if (answer === "other") return yield* refused("app_address_taken");
-  const command = isLoopbackApp(api) ? appCommand(root, new URL(api.baseUrl).port || "80") : null;
+  const command = isLoopbackApp(api)
+    ? appCommand({ root, port: new URL(api.baseUrl).port || "80", storageRoot })
+    : null;
   if (!isTruthy(command)) return yield* refused("app_start_failed");
   yield* spawnApp(command);
   if (!(yield* waitUntilStarted(api))) return yield* refused("app_start_failed");
