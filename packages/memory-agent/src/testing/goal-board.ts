@@ -30,7 +30,7 @@ import { GoalOrder } from "../goal-board/goal-order.ts";
 import { GoalMergeSettingsStore } from "../goal-board/goal-merge-settings.ts";
 import { GoalOrchestrationHealth } from "../goal-board/goal-orchestration-health.ts";
 import { GoalMergeQueue } from "../goal-board/goal-merge-queue.ts";
-import { ProjectScheduler } from "../goal-board/project-scheduler.ts";
+import { GoalScheduler } from "../goal-board/goal-scheduler.ts";
 import { GoalTaskAttempts, type GoalTaskAttemptKey } from "../goal-board/goal-task-attempts.ts";
 import { executionSubjects } from "../goals/execution-subjects.ts";
 import { ExpectedResultVerdicts } from "../goals/expected-result-verdicts.ts";
@@ -203,7 +203,7 @@ const approvingGoalTaskReviewer = Layer.succeed(
 );
 
 /**
- * An owner with Goal orchestration, the project scheduler, the Goal Merge queue and the board
+ * An owner with Goal orchestration, the Goal Scheduler, the Goal Merge queue and the board
  * actions; looks happen every 50ms.
  */
 export const boardOwner = (owner: {
@@ -223,7 +223,7 @@ export const boardOwner = (owner: {
     Layer.provideMerge(owner.goalTaskReviewer ?? approvingGoalTaskReviewer),
     Layer.provideMerge(GoalMergeQueue.layer),
     Layer.provideMerge(GoalOrchestrationHealth.layer),
-    Layer.provideMerge(ProjectScheduler.layer),
+    Layer.provideMerge(GoalScheduler.layer),
     Layer.provideMerge(owner.verifier),
     Layer.provideMerge(owner.goalVerifier ?? passingGoalVerifier),
     Layer.provideMerge(owner.expectedResultVerifier ?? passingExpectedResultVerifier),

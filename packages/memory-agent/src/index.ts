@@ -76,7 +76,7 @@ export {
   GoalMergeSettingsStore,
 } from "./goal-board/goal-merge-settings.ts";
 export { GoalOrder } from "./goal-board/goal-order.ts";
-export { ProjectScheduler } from "./goal-board/project-scheduler.ts";
+export { GoalScheduler } from "./goal-board/goal-scheduler.ts";
 export { BoardSettings } from "./settings/board-settings.ts";
 export { PlanDependenciesRejected } from "./goals/goal-task-dependencies.ts";
 export { PlanExpectedResultsRejected } from "./goals/goal-task-expected-results.ts";

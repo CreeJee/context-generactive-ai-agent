@@ -104,7 +104,7 @@ import { SupervisedStep, retryStopped } from "../runtime/supervised-retry.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 import { GoalOrchestrationHealth, type BoardRef } from "./goal-orchestration-health.ts";
 import { GoalMergeQueue } from "./goal-merge-queue.ts";
-import { overlappingBoundaries, ProjectScheduler } from "./project-scheduler.ts";
+import { overlappingBoundaries, GoalScheduler } from "./goal-scheduler.ts";
 import { GoalTaskWorktreeCleanup } from "./worktree-cleanup.ts";
 import { boardRunId } from "./board-run.ts";
 import { PlannerRequestReason } from "./planner-requests.ts";
@@ -303,7 +303,7 @@ const make = (options: GoalOrchestrationOptions) =>
     const subjects = yield* executionSubjects;
     const events = yield* ChangeEvents;
     const decisions = yield* DeveloperDecisions;
-    const scheduler = yield* ProjectScheduler;
+    const scheduler = yield* GoalScheduler;
     const goalMergeQueue = yield* GoalMergeQueue;
     const mergeSettingsStore = yield* GoalMergeSettingsStore;
     const expectedResultVerdicts = yield* ExpectedResultVerdicts;

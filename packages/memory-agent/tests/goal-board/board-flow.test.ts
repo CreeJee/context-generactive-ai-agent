@@ -64,7 +64,7 @@ import {
 import { tagOf } from "../../src/runtime/failure-tag.ts";
 import { GoalOrchestrationHealth } from "../../src/goal-board/goal-orchestration-health.ts";
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
-import { ProjectScheduler } from "../../src/goal-board/project-scheduler.ts";
+import { GoalScheduler } from "../../src/goal-board/goal-scheduler.ts";
 
 /**
  * Contracts that cross the Goal board slices: a real git project, owner
@@ -980,7 +980,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const goals = yield* first(
           Effect.gen(function* () {
             const goalOrchestration = yield* GoalOrchestration;
-            const scheduler = yield* ProjectScheduler;
+            const scheduler = yield* GoalScheduler;
             // Goal U's Goal task has an earlier run that was cut off: it continues without asking.
             const goalU = yield* executingPlan(fixture, [goalTask("u")]);
             yield* chatRun("run-0", "failed");
@@ -1033,7 +1033,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               [[goalWideDecisionId, "ProtectedBranchMerge"]],
               [],
             ]);
-            expect(yield* (yield* ProjectScheduler).waitingOn(goalW.goalInstanceId)).toEqual([
+            expect(yield* (yield* GoalScheduler).waitingOn(goalW.goalInstanceId)).toEqual([
               goalM.goalInstanceId,
             ]);
 

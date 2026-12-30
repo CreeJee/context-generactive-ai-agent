@@ -32,11 +32,10 @@ import { DecisionScope, DeveloperDecisions } from "./developer-decision.ts";
 import { GoalTaskWorktrees, goalsInRepositoryOf } from "./worktree.ts";
 
 /**
- * The project scheduler: a deterministic
- * service, not a model, that decides which Goal tasks take the Goal task slots. It walks the priority tree
- * (`GoalOrder`: projects, then each project's Goals, then each Plan's Goal tasks) and starts the first
- * Goal tasks that can start, keeps Goals that wait for another Goal's merge off the slots, and tells
- * boards when their Goal tasks' expected files overlap another Goal's Goal tasks.
+ * The Goal Scheduler allocates free Goal task slots across projects. It considers project order,
+ * then Goal order within a project, then Goal task order within a Plan. A Goal waiting for another
+ * Goal to merge takes no slots. Goal orchestration starts the selected Goal tasks and checks for
+ * overlapping files through this service.
  *
  * What each Goal could start lives in memory: after a restart the next looks report it again.
  */
@@ -209,7 +208,7 @@ const make = Effect.gen(function* () {
      * priority tree, so a Goal placed lower waits while a higher one can use the slots. Goals that
      * got Goal tasks are woken to start them.
      */
-    grant: Effect.fn("ProjectScheduler.grant")(function* (
+    grant: Effect.fn("GoalScheduler.grant")(function* (
       goal: BoardGoal,
       planned: readonly GoalTask[],
     ) {
@@ -275,7 +274,7 @@ const make = Effect.gen(function* () {
      * of another Goal that runs comes first; a finished one of an unmerged Goal needs a person,
      * unless a person already chose.
      */
-    crossGoalOverlap: Effect.fn("ProjectScheduler.crossGoalOverlap")(function* (
+    crossGoalOverlap: Effect.fn("GoalScheduler.crossGoalOverlap")(function* (
       goal: BoardGoal,
       goalTask: GoalTask,
     ): Effect.fn.Return<
@@ -361,7 +360,7 @@ const make = Effect.gen(function* () {
      * Records that a Goal task of `goal` waits for a running Goal task of another Goal. A notice the board's
      * previous look did not record wakes the other board, so both boards hear about it.
      */
-    notice: Effect.fn("ProjectScheduler.notice")(function* (
+    notice: Effect.fn("GoalScheduler.notice")(function* (
       goalInstanceId: string,
       goalTaskId: string,
       other: { readonly otherGoalInstanceId: string; readonly otherGoalTaskId: string },
@@ -418,7 +417,7 @@ const make = Effect.gen(function* () {
       ),
 
     /** Moves a conversation's Goal in its project's order and lets the project's boards look again. */
-    moveGoal: Effect.fn("ProjectScheduler.moveGoal")(function* (
+    moveGoal: Effect.fn("GoalScheduler.moveGoal")(function* (
       projectId: string,
       sessionId: string,
       before: string | null,
@@ -429,7 +428,7 @@ const make = Effect.gen(function* () {
     }),
 
     /** Moves a project in the order of projects and lets every board look again. */
-    moveProject: Effect.fn("ProjectScheduler.moveProject")(function* (
+    moveProject: Effect.fn("GoalScheduler.moveProject")(function* (
       projectId: string,
       before: string | null,
     ) {
@@ -439,7 +438,7 @@ const make = Effect.gen(function* () {
     }),
 
     /** Sets the Goals a Goal waits for; a cycle or a Goal of another project is refused. */
-    setDependencies: Effect.fn("ProjectScheduler.setDependencies")(function* (
+    setDependencies: Effect.fn("GoalScheduler.setDependencies")(function* (
       goalInstanceId: string,
       dependsOn: readonly string[],
     ) {
@@ -453,10 +452,9 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** The project scheduler of this owner's Goal boards. */
-export class ProjectScheduler extends Context.Service<
-  ProjectScheduler,
-  Effect.Success<typeof make>
->()("memory-agent/goal-board/project-scheduler/ProjectScheduler") {
-  static readonly layer = Layer.effect(ProjectScheduler, make);
+/** The Goal Scheduler of this owner's Goal boards. */
+export class GoalScheduler extends Context.Service<GoalScheduler, Effect.Success<typeof make>>()(
+  "memory-agent/goal-board/goal-scheduler/GoalScheduler",
+) {
+  static readonly layer = Layer.effect(GoalScheduler, make);
 }

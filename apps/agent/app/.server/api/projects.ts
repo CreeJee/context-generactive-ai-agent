@@ -18,7 +18,7 @@ import {
   ProjectNotFound,
   ProjectKnowledgeJobs,
   Projects,
-  ProjectScheduler,
+  GoalScheduler,
   ProjectSkills,
   projectAtFolder,
   projectOfFolder,
@@ -52,7 +52,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const skills = yield* ProjectSkills;
     const mergeSettingsStore = yield* GoalMergeSettingsStore;
     const goalOrder = yield* GoalOrder;
-    const scheduler = yield* ProjectScheduler;
+    const scheduler = yield* GoalScheduler;
     const sessions = yield* Sessions;
     const boards = yield* Boards;
     const wiki = yield* Wiki;

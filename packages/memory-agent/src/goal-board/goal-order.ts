@@ -15,7 +15,7 @@ import {
 } from "./goal-merge-settings.ts";
 
 /**
- * The priority tree of the project scheduler:
+ * The priority tree of the Goal Scheduler:
  * projects in one order, and inside a project its Goals (conversations with a Plan) in one order.
  * Goal tasks keep their Plan's order below that. A person moves a project or a Goal while boards run; a
  * project or Goal nobody placed comes after the placed ones, oldest first.

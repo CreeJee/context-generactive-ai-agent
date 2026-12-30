@@ -167,7 +167,7 @@ export const OtherGoalView = Schema.Struct({
 export type OtherGoalView = typeof OtherGoalView.Type;
 
 /**
- * How the project scheduler treats the board's Goal. Its place in the priority tree is the
+ * How the Goal Scheduler treats the board's Goal. Its place in the priority tree is the
  * project board's business (`GoalOrder`), not the Goal's own.
  */
 export const GoalMergeSettingsView = Schema.Struct({

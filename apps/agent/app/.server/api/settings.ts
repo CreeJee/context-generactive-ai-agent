@@ -13,7 +13,7 @@ import {
   Kagi,
   BoardSettings,
   ProjectImprovement,
-  ProjectScheduler,
+  GoalScheduler,
   Projects,
   ContextStrategies,
   ConversationSummaryWriter,
@@ -44,7 +44,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
     const active = yield* ActiveProvider;
     const goalOrder = yield* GoalOrder;
     const projects = yield* Projects;
-    const scheduler = yield* ProjectScheduler;
+    const scheduler = yield* GoalScheduler;
     const events = yield* ChangeEvents;
     const kagi = yield* Kagi;
     const embedding = yield* EmbeddingSetup;

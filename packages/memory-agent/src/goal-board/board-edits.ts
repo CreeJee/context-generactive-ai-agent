@@ -58,7 +58,7 @@ import {
   type QuestionAnswer,
 } from "../questions/contracts.ts";
 import { suggestedGoalOf } from "../questions/markdown.ts";
-import { ProjectScheduler } from "./project-scheduler.ts";
+import { GoalScheduler } from "./goal-scheduler.ts";
 import { GoalOrchestrationHealth } from "./goal-orchestration-health.ts";
 import {
   type GoalTaskFolderView,
@@ -154,7 +154,7 @@ const make = Effect.gen(function* () {
   const worktrees = yield* GoalTaskWorktrees;
   const decisions = yield* DeveloperDecisions;
   const mergeSettingsStore = yield* GoalMergeSettingsStore;
-  const scheduler = yield* ProjectScheduler;
+  const scheduler = yield* GoalScheduler;
   const sessions = yield* Sessions;
   const health = yield* GoalOrchestrationHealth;
   const questions = yield* DomainQuestions;

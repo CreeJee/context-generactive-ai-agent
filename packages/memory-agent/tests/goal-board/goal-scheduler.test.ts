@@ -37,7 +37,7 @@ import {
   DeveloperDecisions,
 } from "../../src/goal-board/developer-decision.ts";
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
-import { ProjectScheduler } from "../../src/goal-board/project-scheduler.ts";
+import { GoalScheduler } from "../../src/goal-board/goal-scheduler.ts";
 
 const finished: GoalTaskAgentResult = GoalTaskAgentResult.Finished({ report: "done" });
 
@@ -95,7 +95,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const goalOrchestration = yield* GoalOrchestration;
-            const scheduler = yield* ProjectScheduler;
+            const scheduler = yield* GoalScheduler;
             const first = yield* executingPlan(fixture, [
               goalTask("a1"),
               goalTask("a2"),
@@ -158,7 +158,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         Effect.gen(function* () {
           const goalOrchestration = yield* GoalOrchestration;
           const mergeSettingsStore = yield* GoalMergeSettingsStore;
-          const scheduler = yield* ProjectScheduler;
+          const scheduler = yield* GoalScheduler;
           const goalA = yield* executingPlan(fixture, [goalTask("a1")]);
           yield* Ref.set(
             mergeOfA,
@@ -270,7 +270,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const goalOrchestration = yield* GoalOrchestration;
-            const scheduler = yield* ProjectScheduler;
+            const scheduler = yield* GoalScheduler;
             const goalA = yield* executingPlan(fixture, [goalTask("a1")], {
               a1: ["src/shared.ts"],
             });
@@ -314,7 +314,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const goalOrchestration = yield* GoalOrchestration;
-            const scheduler = yield* ProjectScheduler;
+            const scheduler = yield* GoalScheduler;
             const decisions = yield* DeveloperDecisions;
             const goalA = yield* executingPlan(fixture, [goalTask("a1")], {
               a1: ["src/shared.ts"],
@@ -368,7 +368,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* run(
           Effect.gen(function* () {
-            const scheduler = yield* ProjectScheduler;
+            const scheduler = yield* GoalScheduler;
             const woken = yield* Ref.make<ReadonlyArray<string>>([]);
             yield* Effect.forkChild(
               Stream.runForEach(scheduler.wakeups, (id) =>

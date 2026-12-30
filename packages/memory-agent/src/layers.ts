@@ -49,7 +49,7 @@ import { GoalOrder } from "./goal-board/goal-order.ts";
 import { GoalMergeSettingsStore } from "./goal-board/goal-merge-settings.ts";
 import { GoalOrchestrationHealth } from "./goal-board/goal-orchestration-health.ts";
 import { GoalMergeQueue } from "./goal-board/goal-merge-queue.ts";
-import { ProjectScheduler } from "./goal-board/project-scheduler.ts";
+import { GoalScheduler } from "./goal-board/goal-scheduler.ts";
 import { BoardTools } from "./goal-board/tools.ts";
 import { durableWorkflowEngineLayer } from "./durable-workflows/engine.ts";
 import { SecretStore } from "./secrets/store.ts";
@@ -365,7 +365,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
     Layer.provideMerge(GoalTaskApprovalReviewer.layer),
     Layer.provideMerge(GoalMergeQueue.layer),
     Layer.provideMerge(GoalOrchestrationHealth.layer),
-    Layer.provideMerge(ProjectScheduler.layer),
+    Layer.provideMerge(GoalScheduler.layer),
     Layer.provideMerge(Layer.mergeAll(goalTaskQueueWorkerLayer, goalTaskAttemptExecutionLayer)),
     Layer.provideMerge(subagentGoalTaskAgentsLayer),
     Layer.provideMerge(goalTaskQueueFactoryLayer),

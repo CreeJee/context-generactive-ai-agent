@@ -65,7 +65,7 @@ import {
   GoalOrchestration,
   type BoardStartRefused,
 } from "../../src/goal-board/goal-orchestration.ts";
-import { ProjectScheduler } from "../../src/goal-board/project-scheduler.ts";
+import { GoalScheduler } from "../../src/goal-board/goal-scheduler.ts";
 import { Boards } from "../../src/goals/board.ts";
 import { BoardEditRefused } from "../../src/goals/board-edit-rules.ts";
 import { BoardAuthor } from "../../src/goals/goal-task.ts";
@@ -352,7 +352,7 @@ const route = Effect.fnUntraced(function* (
             const sessions = yield* Sessions;
             yield* sessions.get(sessionId);
             yield* Effect.transposeOption(Option.map(Option.fromNullOr(before), sessions.get));
-            yield* (yield* ProjectScheduler).moveGoal(projectId, sessionId, before);
+            yield* (yield* GoalScheduler).moveGoal(projectId, sessionId, before);
             yield* events.publishProject(projectId, "sessions");
           }),
         ),
@@ -858,7 +858,7 @@ export const engineFetch = Effect.gen(function* () {
     | McpServers
     | Projects
     | ProjectKnowledgeJobs
-    | ProjectScheduler
+    | GoalScheduler
     | ProjectSkills
     | ProviderRegistry
     | SessionForks

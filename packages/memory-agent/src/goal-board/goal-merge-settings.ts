@@ -20,7 +20,7 @@ import {
 export { GoalMergeState };
 
 /**
- * What the project scheduler stores about Goals:
+ * What the Goal Scheduler stores about Goals:
  * each Goal's target branch, the Goals it waits for, where its merge into the target
  * stands, and the branches a project never merges into on its own. Where a Goal stands among the
  * project's Goals is the priority tree's (`GoalOrder`); the row's old priority column is unused.
@@ -459,7 +459,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** Goal merge settings of the project scheduler. Owner process only. */
+/** Goal merge settings of the Goal Scheduler. Owner process only. */
 export class GoalMergeSettingsStore extends Context.Service<
   GoalMergeSettingsStore,
   Effect.Success<typeof make>

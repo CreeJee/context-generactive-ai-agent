@@ -1,5 +1,5 @@
 import { Array as EffectArray, HashMap, HashSet, Iterable, Option } from "effect";
-import { overlappingBoundaries } from "../goal-board/project-scheduler.ts";
+import { overlappingBoundaries } from "../goal-board/goal-scheduler.ts";
 import type { Adr } from "../wiki/contracts.ts";
 import type {
   BoundaryOverlap,

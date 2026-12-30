@@ -389,7 +389,7 @@ export class BoardTools extends Context.Service<BoardTools, Effect.Success<typeo
   static readonly layer = Layer.effect(BoardTools, make);
 }
 
-export const boardInstructions = `This Goal runs as a Goal board. Goal orchestration assigns ready Goal tasks to Goal task agents in separate git worktrees, verifies each finished Goal task and squashes it into the Goal branch; you do not execute Goal tasks or mark their progress yourself.
+export const boardInstructions = `This Goal runs as a Goal board. The Goal Scheduler selects ready Goal tasks. Goal orchestration assigns them to Goal task agents and verifies their work. In Git Worktree mode it squashes each verified change into the Goal branch. You do not execute Goal tasks or mark their progress yourself.
 Your part is what Goal orchestration cannot decide. Read the board with read_goal_board, then change it with edit_goal_board:
 - A blocked Goal task with a replan request: split, merge or cancel it, or change its fields with edit_plan, then move it back to ready.
 - A user's change request to a running Goal task: resolve_change_request (apply, reassign, or reject with a reason).

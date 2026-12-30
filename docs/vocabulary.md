@@ -68,7 +68,7 @@
 
 | 표준 용어    | 코드 / 영문    | 피할 표현                                           | 뜻                                                                                                              |
 | ------------ | -------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Goal         | `Goal`         | `목표`                                              | 한 대화에 연결되어 승인된 `Plan`(격리된 Git worktree의 Goal 보드)으로 실행되는 최상위 작업 단위입니다.          |
+| Goal         | `Goal`         | `목표`                                              | 한 대화에 연결되어 승인된 `Plan`에 따라 Goal 보드에서 실행되는 최상위 작업 단위입니다.                          |
 | Plan         | `Plan`         | `계획`, `플랜`                                      | `Goal`을 실행하는 Goal 태스크 목록과 의존 관계 계획입니다.                                                      |
 | Wiki Base    | `Wiki Base`    | —                                                   | 프로젝트의 단일 정본 LLM 위키 원장(`baseRevision`)입니다. 승격된 `Wiki Overlay`로만 바뀝니다.                   |
 | Wiki Overlay | `Wiki Overlay` | —                                                   | `Goal` 단위로 `Wiki Base` 위에 얹는 스펙 변경층(`draft` → `approved` 잠금 → `promoted` 또는 `discarded`)입니다. |
@@ -78,22 +78,22 @@
 
 새 코드와 리팩터링에서는 모호한 `settle` / `settled` / `settlement` 이름을 쓰지 않고, 실제 상태 전이를 드러내는 구체 동사를 씁니다.
 
-| 영역                         | 기존 표현                                                                                   | 표준 표현                                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Goal 태스크 워크트리 정리    | `CardWorkspace.settle`, `WorktreeSettlement`, `settleCard`, `settleGoal`, `settleDelivered` | `cleanup`, `WorktreeCleanup`, `cleanupGoalTaskWorktree`, `cleanupEndedGoal`, `cleanupDeliveredGoalTask` |
-| 새 Goal 전환 요청 처리       | `NewGoalSettlement`, `settleNewGoal`, `settleNewGoalRequest`                                | `NewGoalResolution`, `resolveNewGoal`                                                                   |
-| Goal 태스크 변경 요청 처리   | `settleChangeRequest`, `settle_change_request`                                              | `resolveChangeRequest`, `resolve_change_request`                                                        |
-| 대화 대기열·요청 후처리      | `settleQueue`, `settleQueueAfter`, `settleRequest`, `settleAfterResponse`                   | `advanceQueue`, `advanceQueueAfterRun`, `completeRequest`, `finalizeResponse`                           |
-| OAuth / MCP 로그인 완료      | `settleLogin`                                                                               | `finishLogin`                                                                                           |
-| Goal 태스크 승인·병합 완료   | `settleCardApproval`, `mergeSettled`, `settledMerge`                                        | `resolveGoalTaskApproval`, `mergeCompleted`, `completedMerge`                                           |
-| 코드 실행의 도구 호출과 결과 | `settleCall`, `settledOf`                                                                   | `answerCall`, `evaluationResult`                                                                        |
-| 서브에이전트의 끝            | `settled`, `callSettled`, `onSettled`, `subagent_settlement_not_recorded`                   | `ended`, `callFinished`, `onEnded`, `subagent_end_not_recorded`                                         |
-| 모델 응답 뒤의 도구 실행     | `settled`                                                                                   | `responseEnded`                                                                                         |
-| 계정 추가 로그인의 끝        | `settle`, `settled`                                                                         | `finishLogin`, `finished`                                                                               |
-| 발언 해석과 색인             | `settled`, `settle`                                                                         | `interpreted`, `writeResult`                                                                            |
-| 저장된 비밀 가리기           | `settle`                                                                                    | `writeHidden`                                                                                           |
-| 백그라운드 작업의 끝         | `settled`                                                                                   | `taskEnds`                                                                                              |
-| durable workflow의 한 차례   | `settledResult`                                                                             | `endOfPass`                                                                                             |
+| 영역                            | 기존 표현                                                                                   | 표준 표현                                                                                               |
+| ------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Goal 태스크의 Git 워크트리 정리 | `CardWorkspace.settle`, `WorktreeSettlement`, `settleCard`, `settleGoal`, `settleDelivered` | `cleanup`, `WorktreeCleanup`, `cleanupGoalTaskWorktree`, `cleanupEndedGoal`, `cleanupDeliveredGoalTask` |
+| 새 Goal 전환 요청 처리          | `NewGoalSettlement`, `settleNewGoal`, `settleNewGoalRequest`                                | `NewGoalResolution`, `resolveNewGoal`                                                                   |
+| Goal 태스크 변경 요청 처리      | `settleChangeRequest`, `settle_change_request`                                              | `resolveChangeRequest`, `resolve_change_request`                                                        |
+| 대화 대기열·요청 후처리         | `settleQueue`, `settleQueueAfter`, `settleRequest`, `settleAfterResponse`                   | `advanceQueue`, `advanceQueueAfterRun`, `completeRequest`, `finalizeResponse`                           |
+| OAuth / MCP 로그인 완료         | `settleLogin`                                                                               | `finishLogin`                                                                                           |
+| Goal 태스크 승인·병합 완료      | `settleCardApproval`, `mergeSettled`, `settledMerge`                                        | `resolveGoalTaskApproval`, `mergeCompleted`, `completedMerge`                                           |
+| 코드 실행의 도구 호출과 결과    | `settleCall`, `settledOf`                                                                   | `answerCall`, `evaluationResult`                                                                        |
+| 서브에이전트의 끝               | `settled`, `callSettled`, `onSettled`, `subagent_settlement_not_recorded`                   | `ended`, `callFinished`, `onEnded`, `subagent_end_not_recorded`                                         |
+| 모델 응답 뒤의 도구 실행        | `settled`                                                                                   | `responseEnded`                                                                                         |
+| 계정 추가 로그인의 끝           | `settle`, `settled`                                                                         | `finishLogin`, `finished`                                                                               |
+| 발언 해석과 색인                | `settled`, `settle`                                                                         | `interpreted`, `writeResult`                                                                            |
+| 저장된 비밀 가리기              | `settle`                                                                                    | `writeHidden`                                                                                           |
+| 백그라운드 작업의 끝            | `settled`                                                                                   | `taskEnds`                                                                                              |
+| durable workflow의 한 차례      | `settledResult`                                                                             | `endOfPass`                                                                                             |
 
 업스트림 T3 Code의 스레드 정리(`thread.settle`)와 JavaScript의 `Promise.allSettled`처럼 우리가 정하지 않은 이름은 그대로 둡니다. 정산을 뜻하는 업무 낱말 settlement도 이 기준과 관계없습니다.
 

@@ -49,7 +49,7 @@ import {
   DecisionScope,
   DeveloperDecisions,
 } from "./developer-decision.ts";
-import { overlappingBoundaries, ProjectScheduler } from "./project-scheduler.ts";
+import { overlappingBoundaries, GoalScheduler } from "./goal-scheduler.ts";
 import {
   type GoalTaskWorktree,
   GoalTaskWorktrees,
@@ -66,7 +66,7 @@ import { DomainQuestions } from "../questions/questions.ts";
 import { preReleaseBriefing, type PreReleaseBriefingView } from "./pre-release-briefing.ts";
 
 /**
- * The Goal Merge queue of the project scheduler. A Goal whose Goal tasks are all done and whose expected
+ * The Goal Merge queue of the Goal Scheduler. A Goal whose Goal tasks are all done and whose expected
  * results the verifier judged all met takes the user's branch in, passes the Goal-level
  * verification, and then moves the user's branch to the Goal branch. Merges into one branch run one
  * at a time, by the owner. A conflict with the user's branch is resolved by an agent on the Goal
@@ -191,7 +191,7 @@ const make = Effect.gen(function* () {
   const expectedResultVerdicts = yield* ExpectedResultVerdicts;
   const goalStates = yield* GoalStates;
   const attempts = yield* GoalTaskAttempts;
-  const scheduler = yield* ProjectScheduler;
+  const scheduler = yield* GoalScheduler;
   const health = yield* GoalOrchestrationHealth;
   const events = yield* ChangeEvents;
   const wiki = yield* Wiki;

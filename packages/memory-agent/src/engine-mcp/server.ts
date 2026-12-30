@@ -217,7 +217,7 @@ export type EngineMcpApi = GoalBoardApi &
 
 const Folder = Schema.String.annotate({
   description:
-    "An absolute path in the project: its root, a folder inside it, or the top of a git worktree of its repository. Your working folder.",
+    "An absolute path in the project: its root, a folder inside it, or the top of a Git Worktree of its repository. Your working folder.",
 });
 const Conversation = Schema.String.annotate({
   description: "The engine conversation the Goal belongs to, as list_goals names it.",
@@ -583,7 +583,7 @@ const ControlKnowledgeJobsInput = Schema.Struct({
 const encodeKnowledgeJobsView = Schema.encodeEffect(ProjectKnowledgeJobsView);
 
 const instructions = `Tools of the context-agent engine on this computer: its Goals, their boards, and its stored memory.
-A Goal belongs to one engine conversation. Its Goal board shows the Goal tasks of its Plan; when the Plan is approved the board runs and Goal task agents work the Goal tasks in their own git worktrees.
+A Goal belongs to one engine conversation. Its Goal board shows the Goal tasks of its Plan; when the Plan is approved the board runs. Goal task agents use separate Git Worktrees when available. Otherwise they work one at a time in the project folder.
 Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with edit_goal_board (a Goal task, the Plan, or the board as a whole), wait on a board without polling with wait_goal_board (it returns when the board needs you or changes), and answer a decision the board waits for with answer_developer_decision. A change acts at once, as a person's change on the board does; the engine refuses what a Goal task's state does not allow and answers with a reason code.
 Inspect a Goal's subagents, Goal task worktree folder and transcript with read_subagents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_conversation.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user statement it answered, with the corrections made since, with trace_evidence.
@@ -1844,7 +1844,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
 
   /**
    * What a project list shows of a project: enough to tell projects apart (names repeat, roots
-   * do not) and to name one to read_project. `order` is its place in the order the Goal scheduler
+   * do not) and to name one to read_project. `order` is its place in the order the Goal Scheduler
    * serves projects, counted from 0, and absent when the engine has not placed it; `hidden` appears
    * only on an archived project.
    */
@@ -2878,7 +2878,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
         input: ListProjectsInput,
         annotations: readOnlyTool,
         description:
-          "List registered engine projects in the order the Goal scheduler serves them, each with `id`, `name`, `root`, `order` (its place in that order from 0; absent when the engine has not placed it) and `hidden: true` on an archived one. Read one project's settings with read_project. Pass `folder` to filter to the project owning that path; pass `includeHidden: true` to include archived projects. Read-only.",
+          "List registered engine projects in the order the Goal Scheduler serves them, each with `id`, `name`, `root`, `order` (its place in that order from 0; absent when the engine has not placed it) and `hidden: true` on an archived one. Read one project's settings with read_project. Pass `folder` to filter to the project owning that path; pass `includeHidden: true` to include archived projects. Read-only.",
       },
       listProjects,
     ),
