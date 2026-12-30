@@ -1,6 +1,6 @@
 import { ph } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { ReportDiagnosis } from "memory-agent/engine-api";
+import type { ProblemReportDiagnosis } from "memory-agent/engine-api";
 import { DiagnosisState, diagnosisFailureReason } from "./report-diagnosis-model";
 
 function EditableList({
@@ -99,7 +99,7 @@ export function ReportDiagnosisReview({
     },
     ready: (ready) => {
       const { diagnosis } = ready;
-      const edit = (next: ReportDiagnosis) =>
+      const edit = (next: ProblemReportDiagnosis) =>
         onChange(DiagnosisState.ready({ ...ready, diagnosis: next }));
       return (
         <div className="space-y-3 rounded-md border p-3">

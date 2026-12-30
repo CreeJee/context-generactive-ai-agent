@@ -28,7 +28,7 @@ import type {
   NativeCoverageInput,
   NativeReadInput,
 } from "../memory/native-search/read-protocol.ts";
-import type { StorageFolder } from "../settings/storage-folder.ts";
+import type { EngineDataDirectory } from "../settings/storage-folder.ts";
 
 const idsPerStatement = 1000;
 
@@ -351,5 +351,5 @@ const makeInMemoryVectorIndex = Effect.gen(function* () {
 export const inMemoryVectorIndexLayer: Layer.Layer<
   VectorIndex,
   VectorIndexError,
-  SqlClient.SqlClient | Embedder | StorageFolder
+  SqlClient.SqlClient | Embedder | EngineDataDirectory
 > = Layer.effect(VectorIndex, makeInMemoryVectorIndex);

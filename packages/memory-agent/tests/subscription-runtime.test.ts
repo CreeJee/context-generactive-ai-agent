@@ -8,7 +8,7 @@ import { SqlClient } from "effect/sql";
 import { it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import { GlobalSettings } from "../src/settings/global.ts";
-import { StorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { Database } from "../src/db/database.ts";
 import { OAuthAccounts } from "../src/oauth/accounts.ts";
 import { OAuthKeychain } from "../src/oauth/subscription-oauth.ts";
@@ -103,7 +103,7 @@ const accountRegistry = Effect.gen(function* () {
     SubscriptionProviderRegistry.pipe(
       Layer.provideMerge(OAuthAccounts.layer),
       Layer.provide(Layer.succeedContext(database)),
-      Layer.provide(GlobalSettings.layer.pipe(Layer.provide(StorageFolder.layer(storage)))),
+      Layer.provide(GlobalSettings.layer.pipe(Layer.provide(EngineDataDirectory.layer(storage)))),
       Layer.provide(Layer.succeed(OAuthKeychain, keychain)),
     ),
   );

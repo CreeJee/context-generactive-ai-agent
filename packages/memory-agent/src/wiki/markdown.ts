@@ -5,7 +5,7 @@ import {
   type DomainRule,
   type WikiVocabularyEntry,
   type KnowledgeArticle,
-  type Provenance,
+  type WikiProvenance,
   type WikiView,
 } from "./contracts.ts";
 
@@ -29,8 +29,8 @@ const sorted = <A>(items: ReadonlyArray<A>, key: (a: A) => string): ReadonlyArra
 const overlayMark = (fromOverlay: boolean): ReadonlyArray<string> =>
   fromOverlay ? ["> Changed by the Goal Overlay.", ""] : [];
 
-const provenanceLine = (provenance: Provenance): string =>
-  `Provenance: ${provenance.source}${provenance.memoryNodeId === undefined ? "" : ` (${provenance.memoryNodeId})`} — "${provenance.quote}"`;
+const provenanceLine = (provenance: WikiProvenance): string =>
+  `WikiProvenance: ${provenance.source}${provenance.memoryNodeId === undefined ? "" : ` (${provenance.memoryNodeId})`} — "${provenance.quote}"`;
 
 const ruleLines = (rule: DomainRule): ReadonlyArray<string> => [
   `### ${rule.ruleId}`,

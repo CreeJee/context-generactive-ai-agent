@@ -4,7 +4,7 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { ModelUnavailable } from "../../src/providers/contracts.ts";
 import { QueuedMessageEdit } from "../../src/queued-messages/queue-state.ts";
 import { QueuedMessages } from "../../src/queued-messages/queue.ts";
-import { ModelNotices } from "../../src/sessions/model-notices.ts";
+import { EngineMessagesToModel } from "../../src/sessions/model-notices.ts";
 import {
   scriptedModel,
   scriptedSource,
@@ -51,7 +51,7 @@ testAgent({
         // An automatic run starts only after the conversation's last run completed.
         yield* send(sessionId, "hello");
         MutableRef.set(modelGone, true);
-        const notices = yield* ModelNotices;
+        const notices = yield* EngineMessagesToModel;
         const ended = yield* leaveDelegationEnd(sessionId, "Task ended");
         // Taking a message out of the queue makes the server look at the session again, as the end of
         // a subagent does.

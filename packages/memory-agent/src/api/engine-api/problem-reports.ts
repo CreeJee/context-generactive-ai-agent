@@ -7,9 +7,9 @@ import {
   ReportDeliveryStatus,
 } from "../../problem-reports/delivery-contract.ts";
 import {
-  ReportDiagnosis,
+  ProblemReportDiagnosis,
   ReportDiagnosisFailure,
-  ReportDiagnosisInput,
+  ProblemReportDiagnosisInput,
 } from "../../problem-reports/diagnosis-contract.ts";
 import { NoStore } from "../no-store.ts";
 import { engineRefusalFields, refusalWith, SameSite } from "../refusal.ts";
@@ -97,8 +97,8 @@ export class ProblemReportsGroup extends HttpApiGroup.make("problemReports")
      * the user included are sent; a failure leaves the plain report usable.
      */
     HttpApiEndpoint.post("diagnose", "/api/problem-reports/diagnosis", {
-      payload: ReportDiagnosisInput,
-      success: ReportDiagnosis,
+      payload: ProblemReportDiagnosisInput,
+      success: ProblemReportDiagnosis,
       error: DiagnosisFailed,
     }),
     /** Whether the server has a developer webhook, and whether defects go to it. Never the URL. */

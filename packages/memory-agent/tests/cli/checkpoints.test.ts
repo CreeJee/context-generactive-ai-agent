@@ -2,7 +2,7 @@ import { NodeFileSystem } from "@effect/platform-node";
 import { Deferred, Effect, Fiber, FileSystem, Layer, Path, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
-import { WorkCheckpoints } from "../../src/checkpoints/work-checkpoints.ts";
+import { WorkspaceCheckpoints } from "../../src/checkpoints/work-checkpoints.ts";
 import { listCheckpoints, restoreCheckpoint } from "../../src/cli/checkpoints.ts";
 import { ProjectWorktrees } from "../../src/conversation-imports/worktree-projects.ts";
 import { readOnlyMemoryLayer } from "../../src/cli/read-only-storage.ts";
@@ -42,7 +42,7 @@ const asCommand = <A, E, R>(storage: string, effect: Effect.Effect<A, E, R>) =>
     // @effect-diagnostics-next-line strictEffectProvide:off
     Effect.provide(
       Layer.provideMerge(
-        Layer.merge(WorkCheckpoints.layer, ProjectWorktrees.layer),
+        Layer.merge(WorkspaceCheckpoints.layer, ProjectWorktrees.layer),
         readOnlyMemoryLayer({ storage }),
       ).pipe(Layer.provide(NodeFileSystem.layer)),
     ),

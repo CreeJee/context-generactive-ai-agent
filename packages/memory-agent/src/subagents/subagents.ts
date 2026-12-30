@@ -91,7 +91,7 @@ import { childRunTools } from "./role.ts";
 import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
 import { MemoryNodes } from "../memory/nodes.ts";
 import { Recorder } from "../memory/record.ts";
-import { memoView, ProgressMemos } from "../memory/progress-memo.ts";
+import { memoView, AgentProgressMemos } from "../memory/progress-memo.ts";
 import {
   contextLimitExceededCode,
   disconnectedFromOutside,
@@ -487,7 +487,7 @@ const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const memoryNodes = yield* MemoryNodes;
   const recorder = yield* Recorder;
-  const memos = yield* ProgressMemos;
+  const memos = yield* AgentProgressMemos;
   const attachments = yield* Attachments;
   const projectCommands = yield* ProjectCommands;
   const projectVocabulary = yield* ProjectVocabulary;

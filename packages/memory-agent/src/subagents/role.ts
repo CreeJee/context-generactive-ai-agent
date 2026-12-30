@@ -10,7 +10,7 @@ const parentToolNames = HashSet.fromIterable([
   "close_plan",
   "read_wiki",
   "edit_wiki_overlay",
-  "read_plan_code_analysis",
+  "read_plan_code_dependency_analysis",
   "read_domain_questions",
   "edit_domain_questions",
   // A child keeps a memo of its own session instead.

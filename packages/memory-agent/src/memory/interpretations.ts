@@ -10,7 +10,7 @@ const InterpretedKind = Schema.Literals(["about", "corrects", "retracts", "relat
 type InterpretedKind = typeof InterpretedKind.Type;
 
 /** A conclusion of llm-interpret about one statement. */
-export const Interpretation = Schema.Struct({
+export const StatementInterpretation = Schema.Struct({
   memoryNodeId: Schema.String,
   kind: InterpretedKind,
   targetId: Schema.String,
@@ -20,7 +20,7 @@ export const Interpretation = Schema.Struct({
   model: Schema.String,
   createdAt: Schema.String,
 });
-export type Interpretation = typeof Interpretation.Type;
+export type StatementInterpretation = typeof StatementInterpretation.Type;
 
 /** An unconfirmed correction or retraction, with the statement that may make it. */
 export const PendingChange = Schema.Struct({
@@ -40,7 +40,7 @@ const Row = Schema.Struct({
   model: Schema.String,
   created_at: Schema.String,
 });
-const toInterpretation = (row: typeof Row.Type): Interpretation => ({
+const toInterpretation = (row: typeof Row.Type): StatementInterpretation => ({
   memoryNodeId: row.memory_node_id,
   kind: row.kind,
   targetId: row.target_id,
@@ -50,7 +50,7 @@ const toInterpretation = (row: typeof Row.Type): Interpretation => ({
   createdAt: row.created_at,
 });
 
-/** Interpretations could not be read or written; the cause stays with the error. */
+/** StatementInterpretations could not be read or written; the cause stays with the error. */
 export class InterpretationStoreFailed extends Schema.TaggedError<
   InterpretationStoreFailed,
   { readonly brand: unique symbol }
@@ -100,7 +100,7 @@ const make = Effect.gen(function* () {
      * Records a conclusion. An applied one also becomes an llm memory edge from the statement to its target,
      * so link searches and traces follow it; an unconfirmed one stays a question.
      */
-    record: (interpretation: Omit<Interpretation, "createdAt">) =>
+    record: (interpretation: Omit<StatementInterpretation, "createdAt">) =>
       mapStoreFailure(
         Effect.when(
           Effect.gen(function* () {
@@ -126,9 +126,9 @@ const make = Effect.gen(function* () {
       ),
 
     /** Conclusions whose target is one of these memory nodes, oldest first. */
-    targeting: (targetIds: readonly string[], status: Interpretation["status"]) =>
+    targeting: (targetIds: readonly string[], status: StatementInterpretation["status"]) =>
       targetIds.length === 0
-        ? Effect.succeed(EffectArray.empty<Interpretation>())
+        ? Effect.succeed(EffectArray.empty<StatementInterpretation>())
         : mapStoreFailure(
             Effect.map(targetingRows({ targetIds, status }), (rows) => rows.map(toInterpretation)),
           ),
@@ -145,9 +145,9 @@ const make = Effect.gen(function* () {
 });
 
 /** Why llm-interpret linked statements, and the corrections it could not attribute for sure. */
-export class Interpretations extends Context.Service<
-  Interpretations,
+export class StatementInterpretations extends Context.Service<
+  StatementInterpretations,
   Effect.Success<typeof make>
->()("memory-agent/memory/interpretations") {
-  static readonly layer = Layer.effect(Interpretations, make);
+>()("memory-agent/memory/interpretations/StatementInterpretations") {
+  static readonly layer = Layer.effect(StatementInterpretations, make);
 }

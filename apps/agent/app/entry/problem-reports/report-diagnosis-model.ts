@@ -2,7 +2,7 @@ import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { Data, Match, Option, Record, Schema } from "effect";
 import { diagnosisFailureStatus } from "memory-agent/engine-api";
-import type { ReportDiagnosis, ReportDiagnosisFailure } from "memory-agent/engine-api";
+import type { ProblemReportDiagnosis, ReportDiagnosisFailure } from "memory-agent/engine-api";
 import type { ProblemReportRequestFailed } from "./report-client";
 
 /** Why the diagnosis failed, shown on the page and written into the report. */
@@ -17,7 +17,7 @@ export const diagnosisFailureReason = {
 export type DiagnosisState = Data.TaggedEnum<{
   idle: {};
   running: {};
-  ready: { readonly diagnosis: ReportDiagnosis; readonly included: boolean };
+  ready: { readonly diagnosis: ProblemReportDiagnosis; readonly included: boolean };
   failed: { readonly reason: ReportDiagnosisFailure | "request_failed" };
 }>;
 export const DiagnosisState = Data.taggedEnum<DiagnosisState>();
@@ -26,7 +26,7 @@ export const DiagnosisState = Data.taggedEnum<DiagnosisState>();
 export type DiagnosisText = Data.TaggedEnum<{
   none: {};
   failed: { readonly reason: ReportDiagnosisFailure | "request_failed" };
-  included: { readonly diagnosis: ReportDiagnosis };
+  included: { readonly diagnosis: ProblemReportDiagnosis };
 }>;
 export const DiagnosisText = Data.taggedEnum<DiagnosisText>();
 

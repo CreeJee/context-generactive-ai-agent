@@ -11,10 +11,10 @@ import {
 import { SqlClient, SqlSchema } from "effect/sql";
 import {
   fingerprint,
-  ModelHandoffState,
+  ConversationHandoffState,
   legacyFingerprint,
   modelHandoffNamespace,
-  type SavedModelHandoff,
+  type SavedConversationHandoff,
 } from "../agent/model-handoff-state.ts";
 import { legacyMoves, moveTagsInText } from "../db/type-key-migration.ts";
 import { JsonValue } from "../json.ts";
@@ -167,12 +167,12 @@ export const migrateInterruptPayload = (payload: JsonValue): JsonValue =>
     : payload;
 
 /** Where the handoff's boundary was in the messages before the migration, or -1 if it is gone. */
-const boundaryIndex = (saved: SavedModelHandoff, before: readonly JsonValue[]) =>
+const boundaryIndex = (saved: SavedConversationHandoff, before: readonly JsonValue[]) =>
   saved.anchor.startsWith("v2:")
     ? v2BoundaryIndex(saved, before)
     : before.findIndex((message) => legacyFingerprint(message) === saved.anchor);
 
-const v2BoundaryIndex = (saved: SavedModelHandoff, before: readonly JsonValue[]) => {
+const v2BoundaryIndex = (saved: SavedConversationHandoff, before: readonly JsonValue[]) => {
   const through =
     saved.anchorId === undefined
       ? saved.through
@@ -185,11 +185,11 @@ const v2BoundaryIndex = (saved: SavedModelHandoff, before: readonly JsonValue[])
  * which the migration changes. A legacy anchor moves to v2 as `modelHandoffHistoryEffect` does.
  * A boundary that no longer matched stays as it was; replay refuses it either way.
  */
-const migrateModelHandoff = (
-  saved: SavedModelHandoff,
+const migrateConversationHandoff = (
+  saved: SavedConversationHandoff,
   before: readonly JsonValue[],
   after: readonly JsonValue[],
-): Option.Option<SavedModelHandoff> => {
+): Option.Option<SavedConversationHandoff> => {
   const index = boundaryIndex(saved, before);
   return Option.flatMap(Arr.get(after, index), (boundary) => {
     const anchor = fingerprint(boundary);
@@ -215,11 +215,13 @@ const decodeMessages = (text: string) =>
   Effect.orDie(Schema.decodeEffect(Schema.fromJsonString(Schema.Array(JsonValue)))(text));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 /** A handoff of a release before `type` keys reads in that form too. */
-const decodeModelHandoff = (text: string) =>
-  Schema.decodeEffect(Schema.fromJsonString(ModelHandoffState))(
+const decodeConversationHandoff = (text: string) =>
+  Schema.decodeEffect(Schema.fromJsonString(ConversationHandoffState))(
     moveTagsInText(legacyMoves.handoffState)(text),
   );
-const encodeModelHandoff = Schema.encodeEffect(Schema.fromJsonString(ModelHandoffState));
+const encodeConversationHandoff = Schema.encodeEffect(
+  Schema.fromJsonString(ConversationHandoffState),
+);
 
 /**
  * The history projection's tables as this step made them in the releases that shipped it (0.0.18
@@ -374,19 +376,19 @@ export const migrateTanStackRows = Effect.fn("ChatStore.migrateTanStackRows")(fu
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.succeedNone,
-          onSome: (stored) => Effect.option(decodeModelHandoff(stored.value)),
+          onSome: (stored) => Effect.option(decodeConversationHandoff(stored.value)),
         }),
       ),
     );
     yield* Option.match(
       saved.pipe(
-        Option.filter(ModelHandoffState.guards.handoff),
-        Option.flatMap((state) => migrateModelHandoff(state, before, after)),
+        Option.filter(ConversationHandoffState.guards.handoff),
+        Option.flatMap((state) => migrateConversationHandoff(state, before, after)),
       ),
       {
         onNone: () => Effect.void,
         onSome: (state) =>
-          encodeModelHandoff(state).pipe(
+          encodeConversationHandoff(state).pipe(
             Effect.flatMap(
               (value) => sql`
                 UPDATE chat_metadata SET value = ${value}

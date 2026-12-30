@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
-import { Interpretations } from "../../src/memory/interpretations.ts";
+import { StatementInterpretations } from "../../src/memory/interpretations.ts";
 import { Interpreter } from "../../src/memory/interpreter.ts";
 import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
@@ -294,7 +294,7 @@ testAgent({ testProvider: {} })("interpretation without a model", (it) => {
         kind: "assistant",
         text: " \n",
       });
-      yield* (yield* Interpretations).record({
+      yield* (yield* StatementInterpretations).record({
         memoryNodeId: empty.id,
         targetId: meaningful.id,
         kind: "related",

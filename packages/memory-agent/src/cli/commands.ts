@@ -11,7 +11,7 @@ import { writableMemoryLayer } from "./writable-storage.ts";
 import { runConversationImport } from "./import-run.ts";
 import { compactStorage } from "./compact.ts";
 import { listCheckpoints, restoreCheckpoint } from "./checkpoints.ts";
-import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
+import { WorkspaceCheckpoints } from "../checkpoints/work-checkpoints.ts";
 import { ProjectWorktrees } from "../conversation-imports/worktree-projects.ts";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import { defaultStorageFolder } from "../settings/storage-folder.ts";
@@ -321,7 +321,7 @@ const sessionArgument = Argument.String("session").pipe(
  */
 const checkpointsLayer = (storage: string) =>
   Layer.provideMerge(
-    Layer.merge(WorkCheckpoints.layer, ProjectWorktrees.layer),
+    Layer.merge(WorkspaceCheckpoints.layer, ProjectWorktrees.layer),
     readOnlyMemoryLayer({ storage }),
   );
 

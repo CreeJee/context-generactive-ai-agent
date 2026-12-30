@@ -512,11 +512,6 @@ msgstr "Plan 쓰기"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
-msgid "Plan 의존 관계 확인"
-msgstr "Plan 의존 관계 확인"
-
-#. Tool call title in the editor
-#: src/acp/tool-view.ts
 msgid "Plan 편집"
 msgstr "Plan 편집"
 
@@ -1089,6 +1084,11 @@ msgstr "앞선 대화를 모두 요약하지는 못했습니다. 모델이 읽�
 msgid "에이전트 실행이 실패했습니다. 이 실행은 자동으로 다시 하지 않습니다."
 msgstr "에이전트 실행이 실패했습니다. 이 실행은 자동으로 다시 하지 않습니다."
 
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "에이전트 진행 메모 편집"
+msgstr "에이전트 진행 메모 편집"
+
 #: src/acp/board-command.ts
 msgid "에이전트가 일하는 Goal 태스크가 아닙니다."
 msgstr "에이전트가 일하는 Goal 태스크가 아닙니다."
@@ -1475,11 +1475,6 @@ msgstr "직접 merge"
 msgid "직접 해결함, 다시 진행"
 msgstr "직접 해결함, 다시 진행"
 
-#. Tool call title in the editor
-#: src/acp/tool-view.ts
-msgid "진행 메모 편집"
-msgstr "진행 메모 편집"
-
 #. Goal task status: an agent works on it
 #: src/acp/board-command.ts
 msgid "진행 중"
@@ -1519,6 +1514,11 @@ msgstr "코드 스킬 저장"
 #: src/acp/tool-view.ts
 msgid "코드 실행"
 msgstr "코드 실행"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "코드 의존 관계 분석"
+msgstr "코드 의존 관계 분석"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts

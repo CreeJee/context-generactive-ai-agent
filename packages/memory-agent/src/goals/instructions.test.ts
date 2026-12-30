@@ -24,12 +24,12 @@ const resolved = (phase: GoalPhase) => ({
 });
 
 describe("goalInstructions", () => {
-  test("gives planners the authority order, on-demand specs and read_plan_code_analysis check", () => {
+  test("gives planners the authority order, on-demand specs and read_plan_code_dependency_analysis check", () => {
     const planning = goalInstructions(state("planning"), resolved("planning"));
     expect(planning).toContain(wikiGuidance);
     expect(planning).toContain("Authority order");
     expect(planning).toContain("one developer ADR page");
-    expect(planning).toContain("read_plan_code_analysis");
+    expect(planning).toContain("read_plan_code_dependency_analysis");
     expect(goalInstructions(state("running"), resolved("running"))).toContain(wikiGuidance);
     expect(goalInstructions(state("completed"), resolved("completed"))).not.toContain(wikiGuidance);
   });

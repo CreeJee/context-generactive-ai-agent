@@ -10,7 +10,10 @@ import {
   Schema,
 } from "effect";
 import { expect } from "vite-plus/test";
-import { ModelHandoffState, modelHandoffNamespace } from "../../src/agent/model-handoff-state.ts";
+import {
+  ConversationHandoffState,
+  modelHandoffNamespace,
+} from "../../src/agent/model-handoff-state.ts";
 import { modelHandoffHistory } from "../../src/agent/model-handoff.ts";
 import { StoredMessage } from "../../src/chat-store/schema.ts";
 import {
@@ -330,7 +333,7 @@ export const withoutChunkMetadata = (chunk: JsonValue): JsonValue => {
 
 const ModelHandoffRow = Schema.Struct({
   messages: Schema.fromJsonString(Schema.Array(StoredMessage)),
-  value: Schema.fromJsonString(ModelHandoffState),
+  value: Schema.fromJsonString(ConversationHandoffState),
 });
 const decodeModelHandoffRow = Schema.decodeUnknownEffect(ModelHandoffRow);
 
@@ -359,7 +362,7 @@ export const migratedRows = Effect.fnUntraced(function* (sessionId: string) {
     handoffs,
     (row) =>
       Effect.flatMap(decodeModelHandoffRow(row), ({ messages, value }) =>
-        ModelHandoffState.match(value, {
+        ConversationHandoffState.match(value, {
           baseline: () => Effect.succeed([]),
           handoff: (saved) => modelHandoffHistory(messages, saved, () => null),
         }),

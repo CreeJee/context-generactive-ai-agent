@@ -9,7 +9,7 @@ import {
   DomainQuestions,
   GoalMergeSettingsStore,
   MemoryEdgeSearch,
-  Interpretations,
+  StatementInterpretations,
   McpServers,
   type MemorySearch,
   MemoryNodes,
@@ -60,7 +60,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const domainQuestions = yield* DomainQuestions;
     const memoryBatches = yield* ProjectMemoryBatches;
     const memoryContext = yield* Effect.context<
-      MemoryEdgeSearch | Interpretations | MemorySearch | MemoryNodes | SqlClient.SqlClient
+      MemoryEdgeSearch | StatementInterpretations | MemorySearch | MemoryNodes | SqlClient.SqlClient
     >();
 
     /**

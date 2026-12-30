@@ -10,7 +10,7 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  */
 
 export const modelHandoffNamespace = "memory-agent/model-handoff";
-export const ModelHandoffState = JsonTaggedUnion({
+export const ConversationHandoffState = JsonTaggedUnion({
   baseline: { target: Schema.String },
   handoff: {
     target: Schema.String,
@@ -21,8 +21,8 @@ export const ModelHandoffState = JsonTaggedUnion({
     context: Schema.optionalKey(Schema.String),
   },
 });
-export type ModelHandoffState = typeof ModelHandoffState.Type;
-export type SavedModelHandoff = typeof ModelHandoffState.cases.handoff.Type;
+export type ConversationHandoffState = typeof ConversationHandoffState.Type;
+export type SavedConversationHandoff = typeof ConversationHandoffState.cases.handoff.Type;
 
 export const legacyFingerprint = (message: ConversationMessage | JsonValue | undefined) =>
   sha256(JSON.stringify(message) ?? "missing");

@@ -2,13 +2,13 @@ import * as Num from "effect/Number";
 import { Array as Arr, Context, Effect, FileSystem, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { ChildProcessSpawner } from "effect/process";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import {
   folderMentions,
   isPlainPath,
   mapUserFolderMentions,
   projectPathOf,
-  resolveOutsideToolPath,
+  resolveProjectExternalFilePath,
   resolveWorkingDirectory,
   temporaryRoots,
 } from "../files/path-policy.ts";
@@ -65,7 +65,7 @@ const defaultApprovalMode = (mode: PermissionMode): "prompt" | "reviewed" => {
 };
 
 const make = Effect.gen(function* () {
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   const files = yield* FileTools;
   const fileSystem = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -256,7 +256,7 @@ const make = Effect.gen(function* () {
           guardedChange(
             path,
             Effect.gen(function* () {
-              const target = yield* resolveOutsideToolPath(
+              const target = yield* resolveProjectExternalFilePath(
                 project,
                 storage.path,
                 path,
@@ -304,7 +304,12 @@ const make = Effect.gen(function* () {
           guardedChange(
             path,
             Effect.gen(function* () {
-              const target = yield* resolveOutsideToolPath(project, storage.path, path, "file");
+              const target = yield* resolveProjectExternalFilePath(
+                project,
+                storage.path,
+                path,
+                "file",
+              );
               const removed = yield* deleteTextFileEffect({
                 absolute: target.absolute,
                 path,

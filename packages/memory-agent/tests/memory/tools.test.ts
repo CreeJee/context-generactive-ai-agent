@@ -2,7 +2,7 @@ import { Array as EffectArray, Effect, FileSystem, Schema, Tracer } from "effect
 import { expect } from "vite-plus/test";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { MemoryEdgeSearch, MemoryEdgeReadFailed } from "../../src/memory/edge-search.ts";
-import { Interpretations } from "../../src/memory/interpretations.ts";
+import { StatementInterpretations } from "../../src/memory/interpretations.ts";
 import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { Projects } from "../../src/projects/projects.ts";
@@ -23,7 +23,7 @@ const environment = Effect.gen(function* () {
     search: yield* MemorySearch,
     memoryNodes: yield* MemoryNodes,
     linkSearch: yield* MemoryEdgeSearch,
-    interpretations: yield* Interpretations,
+    interpretations: yield* StatementInterpretations,
   };
 });
 

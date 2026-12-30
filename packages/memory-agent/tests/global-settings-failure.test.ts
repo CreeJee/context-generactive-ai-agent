@@ -9,13 +9,13 @@ import {
   GlobalSettingsFailed,
   GlobalSettingsFailedReason,
 } from "../src/settings/global.ts";
-import { StorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 
 const fixture = Effect.gen(function* () {
   const fs = Context.get(yield* Layer.build(NodeFileSystem.layer), FileSystem.FileSystem);
   const root = yield* fs.makeTempDirectoryScoped();
   const configAt = (path: string) =>
-    Layer.build(GlobalSettings.layer.pipe(Layer.provide(StorageFolder.layer(path)))).pipe(
+    Layer.build(GlobalSettings.layer.pipe(Layer.provide(EngineDataDirectory.layer(path)))).pipe(
       Effect.map((services) => Context.get(services, GlobalSettings)),
     );
   return { fs, root, configAt };

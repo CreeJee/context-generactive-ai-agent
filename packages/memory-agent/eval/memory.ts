@@ -9,7 +9,7 @@ import { nodePlatform } from "../src/runtime/node-platform.ts";
 import { Cause, Duration, Option, Schema } from "effect";
 import { path } from "../src/runtime/synchronous-path.ts";
 import { Console, Effect, Layer } from "effect";
-import { StorageFolder, defaultStorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory, defaultStorageFolder } from "../src/settings/storage-folder.ts";
 import type { EmbeddingMode } from "../src/memory/embedding/contracts.ts";
 import { Embedder } from "../src/memory/embedding/embedder.ts";
 import { JsonValue } from "../src/json.ts";
@@ -52,7 +52,7 @@ const textOfTokens = (tokens: number) => sentence.repeat(Math.ceil(tokens / 20))
 const embed = Effect.fn("eval.embed")(function* (mode: EmbeddingMode, texts: readonly string[]) {
   const afterEmbedMB = yield* Effect.gen(function* () {
     const services = yield* Layer.build(
-      Embedder.localFile(mode).pipe(Layer.provide(StorageFolder.layer(home))),
+      Embedder.localFile(mode).pipe(Layer.provide(EngineDataDirectory.layer(home))),
     );
     yield* Effect.provideContext(
       Effect.flatMap(Embedder, (embedder) => embedder.embed(texts, "document")),

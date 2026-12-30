@@ -18,7 +18,7 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { canonicalPathEffect, isCredentialPath, pathsOverlap } from "../files/paths.ts";
 import { findExecutable } from "../runtime/host.ts";
@@ -165,7 +165,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   const crypto = yield* SecureRandom.SecureRandom;
   const layerScope = yield* Effect.scope;
   const git = yield* findExecutable("git");
@@ -1436,7 +1436,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
           Effect.gen(function* (): Effect.fn.Return<GoalTaskMerge, GoalTaskWorktreeFailed> {
             const worktree = yield* presentWorktree("squash", goalTask);
             const trailer = goalTaskTrailer(goalTask.goalInstanceId, goalTask.goalTaskId);
-            const goalTaskTargetBranch = `refs/heads/${goalBranchName(goalTask.goalInstanceId)}`;
+            const goalBranchRef = `refs/heads/${goalBranchName(goalTask.goalInstanceId)}`;
             const head = yield* goalHead("squash", worktree.repository, goalTask.goalInstanceId);
             const earlier = lines(
               yield* expect("squash", worktree.repository, [
@@ -1477,7 +1477,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
               "update-ref",
               "-m",
               `ctx: merge Goal task ${goalTask.goalTaskId}`,
-              goalTaskTargetBranch,
+              goalBranchRef,
               commit,
               head,
             ]).pipe(Effect.uninterruptible);

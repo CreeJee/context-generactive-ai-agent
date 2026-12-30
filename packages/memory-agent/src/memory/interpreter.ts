@@ -18,7 +18,7 @@ import { ChangeEvents } from "../events/changes.ts";
 import { singleAnswer } from "../model/single-call.ts";
 import { AuthConnectionState, type ModelSelection } from "../providers/contracts.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { Interpretations } from "./interpretations.ts";
+import { StatementInterpretations } from "./interpretations.ts";
 import { MemoryNodeRow, MemoryNodes, type MemoryNode } from "./nodes.ts";
 import { JsonValue } from "../json.ts";
 import { meaningfulEntryFilter } from "./maintenance-rules.ts";
@@ -104,7 +104,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const memoryNodes = yield* MemoryNodes;
   const search = yield* MemorySearch;
-  const interpretations = yield* Interpretations;
+  const interpretations = yield* StatementInterpretations;
   const active = yield* ActiveProvider;
   const usageRecords = yield* ApiUsage;
   const crypto = yield* SecureRandom.SecureRandom;
@@ -417,13 +417,13 @@ WHERE memory_node.id = interpret_jobs.memory_node_id AND memory_node.project_id 
           ),
         ),
         // The batch keeps only the reason; the log tells a provider failure from a timeout.
-        Effect.tapError(logFailure("Interpretation model call failed")),
+        Effect.tapError(logFailure("StatementInterpretation model call failed")),
         Effect.mapError(() => InterpretationFailed.make({ reason: "model_call_failed" })),
         Effect.timeoutOrElse({
           duration: interpretTimeoutMs,
           orElse: () =>
             Effect.andThen(
-              Effect.logWarning("Interpretation model call timed out", {
+              Effect.logWarning("StatementInterpretation model call timed out", {
                 timeoutMs: `${interpretTimeoutMs}`,
               }),
               Effect.fail(InterpretationFailed.make({ reason: "model_call_failed" })),

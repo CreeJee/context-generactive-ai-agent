@@ -107,6 +107,14 @@ const calls: ReadonlyArray<{
   readonly after: readonly [tool: string, args: JsonValue];
 }> = [
   {
+    before: ["resolve_plan_graph", { cards: [] }],
+    after: ["read_plan_code_dependency_analysis", { goalTasks: [] }],
+  },
+  {
+    before: ["read_pre_release_briefing", { conversation: "s" }],
+    after: ["read_goal_merge_briefing", { conversation: "s" }],
+  },
+  {
     before: ["update_goal", { statement: "outcomes", outcomes: [{ id: "O1", text: "step" }] }],
     after: ["write_goal", { statement: "outcomes", expectedResults: [{ id: "O1", text: "step" }] }],
   },

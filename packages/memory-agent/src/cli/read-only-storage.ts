@@ -2,7 +2,7 @@
  * The read-only storage assembly for the standalone memory CLI.
  *
  * It provides the memory-read services the CLI commands need over a storage folder opened
- * read-only: `Projects`, `MemoryNodes`, `MemoryEdgeSearch`, `Interpretations` and `MemorySearch` with the reranker
+ * read-only: `Projects`, `MemoryNodes`, `MemoryEdgeSearch`, `StatementInterpretations` and `MemorySearch` with the reranker
  * disabled. It differs from `memoryAgentLayer` (`../layers.ts`): no migration, no writer lease and
  * no lexical writer — the native index, the lexical index and the SQLite read session are opened in
  * this process read-only, so a running engine is never locked out. It reads the vectors of the mode
@@ -16,9 +16,9 @@ import { Cause, Duration, Effect, FileSystem, Layer, Option, Schema, Scope } fro
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import { SecureRandom } from "effect/crypto";
 import { Database, DatabaseSchemaRejected, assertDatabaseSchema } from "../db/database.ts";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { Projects } from "../projects/projects.ts";
-import { Interpretations } from "../memory/interpretations.ts";
+import { StatementInterpretations } from "../memory/interpretations.ts";
 import { MemoryNodes } from "../memory/nodes.ts";
 import { MemoryEdgeSearch } from "../memory/edge-search.ts";
 import { MemorySearch, searchTuning, type SearchTuning } from "../memory/search.ts";
@@ -158,12 +158,12 @@ export function readOnlyMemoryLayer(options: {
       // Platform first (crypto/random/filesystem/path, no Terminal: the CLI never reads stdin),
       // then the read services over the read-only database, then MemorySearch with its degraded
       // embedder and in-process native reader.
-      const foundation = Layer.mergeAll(nodePlatformLayer, StorageFolder.layer(storage));
+      const foundation = Layer.mergeAll(nodePlatformLayer, EngineDataDirectory.layer(storage));
       const readServices = Layer.mergeAll(
         Projects.layer,
         MemoryNodes.layer,
         MemoryEdgeSearch.layer,
-        Interpretations.layer,
+        StatementInterpretations.layer,
       ).pipe(Layer.provide(database), Layer.provide(foundation));
       const resolvedEmbedder = options.embedder ?? embedderLayer(storage, mode, modelFound);
       const vectorIndex = readOnlyVectorIndex(sqlite, storage).pipe(
@@ -194,7 +194,7 @@ export function readOnlyMemoryLayer(options: {
 const embedderLayer = (storage: string, mode: EmbeddingMode, modelFound: boolean) =>
   modelFound
     ? Embedder.localFile(mode, { allowDownloads: false }).pipe(
-        Layer.provide(StorageFolder.layer(storage)),
+        Layer.provide(EngineDataDirectory.layer(storage)),
       )
     : Layer.succeed(Embedder, {
         identity: embedderIdentity(mode),

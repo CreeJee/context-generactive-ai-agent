@@ -18,7 +18,7 @@ import {
 } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { GlobalSettings } from "../settings/global.ts";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { canonicalPathEffect, relativeBySpelling } from "../files/paths.ts";
 import { Projects } from "../projects/projects.ts";
 import { SecretRedactor, type SecretRedactionFailed } from "../secrets/redactor.ts";
@@ -137,7 +137,7 @@ const make = (home: string) =>
     const filesystemContext = yield* Effect.context<FileSystem.FileSystem>();
     const sql = yield* SqlClient.SqlClient;
     const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
-    const storage = yield* StorageFolder;
+    const storage = yield* EngineDataDirectory;
     const projects = yield* Projects;
     const sessions = yield* Sessions;
     const bulk = yield* BulkMemoryNodes;

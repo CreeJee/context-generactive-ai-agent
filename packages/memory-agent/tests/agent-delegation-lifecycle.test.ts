@@ -3,7 +3,7 @@ import { DateTime, HashSet, Schema, Effect, Layer } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { Database } from "../src/db/database.ts";
-import { ModelNotices } from "../src/sessions/model-notices.ts";
+import { EngineMessagesToModel } from "../src/sessions/model-notices.ts";
 import { LifecycleResult } from "../src/agent-delegations/contracts.ts";
 import { LifecycleRequest, ResumeClaim, AgentDelegations } from "../src/agent-delegations/store.ts";
 import { sqlAll, sqlGet, sqlRun } from "./support/sql.ts";
@@ -15,11 +15,11 @@ const testLayer = () => {
   return Layer.mergeAll(
     database,
     AgentDelegations.layer.pipe(Layer.provide(database)),
-    ModelNotices.layer.pipe(Layer.provide(database)),
+    EngineMessagesToModel.layer.pipe(Layer.provide(database)),
   );
 };
 const run = Effect.fnUntraced(function* <A, E>(
-  program: Effect.Effect<A, E, SqlClient.SqlClient | AgentDelegations | ModelNotices>,
+  program: Effect.Effect<A, E, SqlClient.SqlClient | AgentDelegations | EngineMessagesToModel>,
 ) {
   const services = yield* Layer.build(testLayer());
   return yield* Effect.provideContext(program, services);
@@ -217,7 +217,7 @@ describe("agent delegation lifecycle", () => {
                 ),
               ),
             );
-        const told = yield* ModelNotices;
+        const told = yield* EngineMessagesToModel;
         yield* finish(yield* startFrom("board:g:S1:1"));
         expect(yield* told.wakes("s1")).toBe(false);
         yield* finish(yield* startFrom("parent-1"));

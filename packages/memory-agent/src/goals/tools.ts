@@ -36,7 +36,7 @@ import { ChildProcessSpawner } from "effect/process";
 import {
   editWikiOverlay,
   readWiki,
-  readPlanCodeAnalysis,
+  readPlanCodeDependencyAnalysis,
   wikiToolHandlers,
   wikiToolSession,
 } from "./wiki-tools.ts";
@@ -125,7 +125,7 @@ type GoalToolName =
   | "closePlan"
   | "readWiki"
   | "editWikiOverlay"
-  | "readPlanCodeAnalysis"
+  | "readPlanCodeDependencyAnalysis"
   | "readDomainQuestions"
   | "editDomainQuestions";
 
@@ -163,7 +163,7 @@ const phaseTools = {
     "startNewGoal",
     "readWiki",
     "editWikiOverlay",
-    "readPlanCodeAnalysis",
+    "readPlanCodeDependencyAnalysis",
     "readDomainQuestions",
     "editDomainQuestions",
   ],
@@ -175,7 +175,7 @@ const phaseTools = {
     "closePlan",
     "readWiki",
     "editWikiOverlay",
-    "readPlanCodeAnalysis",
+    "readPlanCodeDependencyAnalysis",
     "readDomainQuestions",
     "editDomainQuestions",
   ],
@@ -325,8 +325,9 @@ const make = Effect.gen(function* () {
       readWiki: () => handlers.readWiki().pipe(Effect.provideContext(wikiRuntime)),
       editWikiOverlay: (input: Parameters<typeof handlers.editWikiOverlay>[0]) =>
         handlers.editWikiOverlay(input).pipe(withGoalMerges, Effect.provideContext(wikiRuntime)),
-      readPlanCodeAnalysis: (input: Parameters<typeof handlers.readPlanCodeAnalysis>[0]) =>
-        handlers.readPlanCodeAnalysis(input).pipe(Effect.provideContext(wikiRuntime)),
+      readPlanCodeDependencyAnalysis: (
+        input: Parameters<typeof handlers.readPlanCodeDependencyAnalysis>[0],
+      ) => handlers.readPlanCodeDependencyAnalysis(input).pipe(Effect.provideContext(wikiRuntime)),
     };
   };
 
@@ -366,9 +367,9 @@ const make = Effect.gen(function* () {
         closePlan: runTool({ ...closePlan, deferred: deferReplacing, handler: calls.closePlan }),
         readWiki: runTool({ ...readWiki, handler: calls.readWiki }),
         editWikiOverlay: runTool({ ...editWikiOverlay, handler: calls.editWikiOverlay }),
-        readPlanCodeAnalysis: runTool({
-          ...readPlanCodeAnalysis,
-          handler: calls.readPlanCodeAnalysis,
+        readPlanCodeDependencyAnalysis: runTool({
+          ...readPlanCodeDependencyAnalysis,
+          handler: calls.readPlanCodeDependencyAnalysis,
         }),
         readDomainQuestions: runTool({
           ...readDomainQuestions,
@@ -484,7 +485,7 @@ const goalAlignmentMessage =
 /** How the planner weighs sources, extracts specs into the Goal Overlay and checks the Plan graph. */
 export const wikiGuidance = `Authority order when sources disagree: the user's confirmation in this Goal, then past decisions in memory, then the Base wiki (domain pages, developer ADRs, vocabulary), then the code.
 Extract specs on demand: a domain change gets domain pages and vocabulary entries in the Goal Overlay (edit_wiki_overlay); a non-domain change gets one developer ADR page; code behavior you have not confirmed becomes a blocking question that asks the user's intent.
-Before you mark a Plan ready, check its Goal task dependencies and sizes with read_plan_code_analysis and fix what it reports.`;
+Before you mark a Plan ready, check its Goal task dependencies and sizes with read_plan_code_dependency_analysis and fix what it reports.`;
 
 /**
  * The Goal's standing instructions. `standings` are the expected result verdicts' statuses of a

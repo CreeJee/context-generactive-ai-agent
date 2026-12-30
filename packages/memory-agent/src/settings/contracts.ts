@@ -17,9 +17,9 @@ export const SummaryStartPercent = Schema.Int.check(Schema.isBetween({ minimum: 
  * How a long conversation is made to fit its model (`agent/context-strategy.ts`): `summary` keeps a
  * running summary of what is left out, `memory` asks no model and leaves it to the memory search.
  */
-export const ContextStrategyId = Schema.Literals(["summary", "memory"]);
-export type ContextStrategyId = typeof ContextStrategyId.Type;
-export const defaultContextStrategy: ContextStrategyId = "summary";
+export const ConversationContextStrategyId = Schema.Literals(["summary", "memory"]);
+export type ConversationContextStrategyId = typeof ConversationContextStrategyId.Type;
+export const defaultConversationContextStrategy: ConversationContextStrategyId = "summary";
 
 /** The most Goal tasks the user may let run at once. */
 export const goalTaskConcurrencyLimit = 32;

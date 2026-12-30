@@ -8,7 +8,7 @@ import {
   modelHandoffNotice,
   ModelHandoffFailed,
   modelHandoffHistoryEffect,
-  ModelHandoffReason,
+  ConversationHandoffReason,
 } from "../src/agent/model-handoff.ts";
 import { lookupSources } from "../src/testing/compaction.ts";
 import { type ChatMetadata, ChatMetadataFailed } from "../src/chat-store/metadata.ts";
@@ -163,7 +163,7 @@ it.effect("rejects an invalidated boundary instead of dropping unrelated history
         "new-model",
       )([past[0], past[1], { role: "tool", toolCallId: "old-call", content: "different result" }]),
     );
-    expect(ModelHandoffReason.guards.HistoryChanged(failed.reason)).toBe(true);
+    expect(ConversationHandoffReason.guards.HistoryChanged(failed.reason)).toBe(true);
   }),
 );
 
@@ -172,7 +172,7 @@ it.effect("does not invent a user request for an assistant-only legacy thread", 
     const history = past.slice(1);
     const f = fixture(history);
     const failed = yield* Effect.flip(f.restore("new", "new-model")(history));
-    expect(ModelHandoffReason.guards.UserQuestionMissing(failed.reason)).toBe(true);
+    expect(ConversationHandoffReason.guards.UserQuestionMissing(failed.reason)).toBe(true);
   }),
 );
 
@@ -198,7 +198,7 @@ it.effect("a later run keeps the handoff, and a changed boundary is refused", ()
       message.id === "boundary" ? { ...message, content: "changed" } : message,
     );
     const failed = yield* Effect.flip(f.restore("new", "new-model")(changed));
-    expect(ModelHandoffReason.guards.HistoryChanged(failed.reason)).toBe(true);
+    expect(ConversationHandoffReason.guards.HistoryChanged(failed.reason)).toBe(true);
   }),
 );
 
@@ -265,7 +265,7 @@ it.effect(
       expect(MutableRef.get(reads)).toBe(1);
       failures.forEach((failure) => {
         expect(failure).toBeInstanceOf(ModelHandoffFailed);
-        expect(ModelHandoffReason.guards.ReadStateFailed(failure.reason)).toBe(true);
+        expect(ConversationHandoffReason.guards.ReadStateFailed(failure.reason)).toBe(true);
         expect(failure.cause).toBe(cause);
         expect(failure.message).not.toContain("private metadata");
       });

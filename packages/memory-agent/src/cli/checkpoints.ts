@@ -7,7 +7,7 @@
  */
 import { Effect, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
+import { WorkspaceCheckpoints } from "../checkpoints/work-checkpoints.ts";
 import { runFolder } from "../sessions/run-project.ts";
 import { CliFailure } from "./project-reference.ts";
 
@@ -55,7 +55,7 @@ const runGoing = Effect.fnUntraced(function* (sessionId: string) {
 /** The conversation's points, newest first. */
 export const listCheckpoints = Effect.fn("cli.listCheckpoints")(function* (sessionId: string) {
   const root = yield* projectRootOf(sessionId);
-  const listed = yield* (yield* WorkCheckpoints).list({ root, sessionId });
+  const listed = yield* (yield* WorkspaceCheckpoints).list({ root, sessionId });
   return {
     sessionId,
     root,
@@ -70,7 +70,7 @@ export const restoreCheckpoint = Effect.fn("cli.restoreCheckpoint")(function* (
 ) {
   const root = yield* projectRootOf(sessionId);
   const context = yield* Effect.context<SqlClient.SqlClient>();
-  const restored = yield* (yield* WorkCheckpoints)
+  const restored = yield* (yield* WorkspaceCheckpoints)
     .restore({
       root,
       sessionId,

@@ -1,6 +1,6 @@
 import { Array as Arr, Effect, MutableRef, Option, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
-import { ProgressMemos } from "../../src/memory/progress-memo.ts";
+import { AgentProgressMemos } from "../../src/memory/progress-memo.ts";
 import { NormalizedStreamEvent } from "../../src/oauth/protocol.ts";
 import { createSubscriptionRuntime } from "../../src/providers/subscription-runtime.ts";
 import { Subagents, subagentThreadId } from "../../src/subagents/subagents.ts";
@@ -107,7 +107,7 @@ testAgent({
         [sessionId, subagentThreadId(child.id)],
         (threadId) =>
           current(
-            Effect.flatMap(ProgressMemos, (memos) =>
+            Effect.flatMap(AgentProgressMemos, (memos) =>
               callTool(
                 [memos.toolFor({ projectId: project.id, sessionId: threadId, runId: "earlier" })],
                 "edit_memo",

@@ -43,10 +43,10 @@ import {
   CrossProviderImageConsentMode,
   EmbeddingChoice,
   GoalTaskConcurrency,
-  ContextStrategyId,
+  ConversationContextStrategyId,
   SummaryStartPercent,
 } from "../settings/contracts.ts";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { ConversationImportOverview } from "../conversation-imports/contracts.ts";
 import { ScanState } from "../improvements/contracts.ts";
 import {
@@ -73,7 +73,7 @@ import {
 } from "../memory/embedding/contracts.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../memory/evidence.ts";
 import type { MemoryEdgeSearch } from "../memory/edge-search.ts";
-import type { Interpretations } from "../memory/interpretations.ts";
+import type { StatementInterpretations } from "../memory/interpretations.ts";
 import type { MemoryNodes } from "../memory/nodes.ts";
 import { MemorySearch } from "../memory/search.ts";
 import { closedJsonSchema } from "../model/tool-schema.ts";
@@ -96,7 +96,7 @@ import {
 import { projectOfFolder } from "../projects/folder-project.ts";
 import { ProjectVocabulary } from "../projects/project-vocabulary.ts";
 import { EditVocabularyInput, editVocabularySpec } from "../projects/vocabulary-entries.ts";
-import { preReleaseBriefing } from "../goal-board/pre-release-briefing.ts";
+import { goalMergeBriefing } from "../goal-board/goal-merge-briefing.ts";
 import { sessionProjectFinder } from "../sessions/session-project.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
 import { allCopyText, domainQuestionBundles } from "../questions/markdown.ts";
@@ -111,7 +111,7 @@ import { engineMcpToken, mcpTokenFile } from "./token.ts";
 import { waitForBoard } from "./wait-board.ts";
 
 /** The services the memory tools read with: the search, and what reading and tracing a memory node use. */
-type MemoryReads = MemorySearch | MemoryNodes | MemoryEdgeSearch | Interpretations;
+type MemoryReads = MemorySearch | MemoryNodes | MemoryEdgeSearch | StatementInterpretations;
 
 /** What the wiki tools use: the wiki, the vocabulary, and the store that names a conversation's Goal. */
 type WikiUses = Wiki | ProjectVocabulary | SqlClient.SqlClient;
@@ -385,7 +385,7 @@ const EngineSettingsEdit = Schema.Union([
   }),
   Schema.Struct({
     setting: Schema.Literal("context_strategy"),
-    contextStrategy: ContextStrategyId,
+    contextStrategy: ConversationContextStrategyId,
   }),
   Schema.Struct({
     setting: Schema.Literal("memory_search"),
@@ -591,7 +591,7 @@ Start with list_goals (pass your working folder); start_goal turns a conversatio
 Inspect a Goal's subagents, Goal task worktree folder and transcript with read_subagents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_conversation.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user statement it answered, with the corrections made since, with trace_evidence.
 Read the project's wiki (domain pages and rules, ADRs, vocabulary) with list_wiki, read_wiki_page and read_vocabulary; pass a conversation to see its Goal's Overlay on top of Base. Add, change or remove a word as the user confirmed it with edit_vocabulary.
-A Goal's domain questions read with read_domain_questions (copy-paste text per role) and take an answer with answer_domain_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
+A Goal's domain questions read with read_domain_questions (copy-paste text per role) and take an answer with answer_domain_question; read_goal_merge_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
 Read and edit global engine settings with read_engine_settings and edit_engine_settings, and manage registered projects and protected branches with list_projects, read_project and edit_project.
 list_provider_accounts shows each provider's subscription accounts, compatible endpoints (with URL, key presence and registered models), quota, optional model lists and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; edit_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, goalTaskAgent, verifier, skillSelection, improvement); edit_provider_account manages compatible endpoints, renames accounts/endpoints, discovers models, registers/removes models and tests models without ever taking or returning credentials.`;
 
@@ -865,7 +865,7 @@ const unauthorized = () =>
  * it. The token is read (or made) once, here.
  */
 export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: EngineMcpApi) {
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   const token = yield* engineMcpToken(storage.path);
   const context = yield* Effect.context<
     | MemoryReads
@@ -1538,11 +1538,11 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
   });
 
-  const readPreReleaseBriefing = Effect.fn("EngineMcp.readPreReleaseBriefing")(function* ({
+  const readGoalMergeBriefing = Effect.fn("EngineMcp.readGoalMergeBriefing")(function* ({
     conversation,
   }: typeof ConversationOnlyInput.Type) {
     return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
-      Effect.flatMap(preReleaseBriefing(projectId, goalInstanceId), (briefing) => {
+      Effect.flatMap(goalMergeBriefing(projectId, goalInstanceId), (briefing) => {
         const adrs = briefing.wikiDiff.adrs;
         return answered({
           ...briefing,
@@ -2713,7 +2713,7 @@ requeue (of a blocked Goal task), approve, restart, retarget, wait and unwait ne
 - MergeConflict (the target branch conflicts with the Goal branch): resolved, stop.
 - FileOverlap (another Goal changed the same files and has not merged): wait, proceed.
 - SpecVerificationRejected (a decision about the whole Goal: the Goal branch's spec verification, the wiki rule verification or the behavioral tests, rejected it twice in a row; the decision shows the spec summary, the extracted signature and the rejection reason): redesign (rework the Goal's code to meet the spec), update_wiki (change the wiki spec, then verify again). No answer skips the verification.
-- GoalMergeReview (a decision about the whole Goal: it passed its verification and stops before merging so a person reviews the pre-release briefing): merge (unprotected target only), create_pr (protected target, only when available), manual_merge (protected target), rework.
+- GoalMergeReview (a decision about the whole Goal: it passed its verification and stops before merging so a person reviews the Goal merge briefing): merge (unprotected target only), create_pr (protected target, only when available), manual_merge (protected target), rework.
 Answer only what the user decided. Answers the decision, the Goal task before and after, and the board, or \`{ error }\`: decision_not_found, choice_invalid (with the \`choices\` it takes), facts_changed (read the board again and ask anew), answer_conflict, request_closed, goal_superseded.`,
       },
       answerDecision,
@@ -2806,14 +2806,14 @@ Answer only what the user decided. Answers the decision, the Goal task before an
       answerDomainQuestion,
     ),
     tool(
-      "read_pre_release_briefing",
+      "read_goal_merge_briefing",
       {
         input: ConversationOnlyInput,
         annotations: readOnlyTool,
         description:
-          "Read a conversation's Goal pre-release briefing, what a person reviews before the Goal merges: `overlayStatus`, `wikiDiff` (the Overlay against Base: domain pages, rules, ADRs and vocabulary added, modified and removed, with a Korean `summaryMarkdown`), `questions` (implementedDefaults: unanswered ones built with their default; answered; reconcilingCount), `assumptions` (agent assumptions) and `canRelease` (the spec is not a draft and no answer waits to be reconciled). Never a code diff. Read-only. Answers `{ error }`: conversation_not_found, project_not_found, goal_missing.",
+          "Read a conversation's Goal merge briefing, what a person reviews before the Goal merges: `overlayStatus`, `wikiDiff` (the Overlay against Base: domain pages, rules, ADRs and vocabulary added, modified and removed, with a Korean `summaryMarkdown`), `questions` (implementedDefaults: unanswered ones built with their default; answered; reconcilingCount), `assumptions` (agent assumptions) and `canRelease` (the spec is not a draft and no answer waits to be reconciled). Never a code diff. Read-only. Answers `{ error }`: conversation_not_found, project_not_found, goal_missing.",
       },
-      readPreReleaseBriefing,
+      readGoalMergeBriefing,
     ),
     tool(
       "approve_wiki_overlay",

@@ -49,7 +49,7 @@ export const MessageSource = Schema.Struct({
 });
 
 /** Why the engine, not the user, sent a message: to start a run, or into one. */
-export const ModelNoticeNote = Schema.Struct({
+export const EngineMessageToModelNote = Schema.Struct({
   /**
    * What the run goes on with: the ended agent delegations' results, the approved Plan, the Goal board, or
    * the user's request a restart cut off (`restarted`), for a message that starts a run; its own
@@ -66,7 +66,7 @@ export const ModelNoticeNote = Schema.Struct({
   /** How many tool calls of a disconnected step the message tells; absent on a message that tells none. */
   disconnectedCalls: Schema.optionalKey(Schema.Int),
 });
-export type ModelNoticeNote = typeof ModelNoticeNote.Type;
+export type EngineMessageToModelNote = typeof EngineMessageToModelNote.Type;
 
 export const StoredUserMessage = Schema.Struct({
   role: Schema.Literal("user"),
@@ -74,7 +74,7 @@ export const StoredUserMessage = Schema.Struct({
   createdAt: Schema.optionalKey(IsoTime),
   content: Content,
   /** The engine sent it. The model still reads it as a user message; the page shows who sent it. */
-  modelNotice: Schema.optionalKey(ModelNoticeNote),
+  modelNotice: Schema.optionalKey(EngineMessageToModelNote),
   /**
    * The engine's notices (`model_notices.id`) the message tells the model. Absent on a
    * message that tells none.

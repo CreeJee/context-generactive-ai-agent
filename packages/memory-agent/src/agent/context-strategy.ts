@@ -2,7 +2,10 @@ import { type Duration, Context, Effect, HashMap, Layer, Option, type Scope } fr
 import { NodeCrypto } from "@effect/platform-node";
 import { SecureRandom } from "effect/crypto";
 import type { StoredMessage } from "../chat-store/schema.ts";
-import { type ContextStrategyId, defaultContextStrategy } from "../settings/contracts.ts";
+import {
+  type ConversationContextStrategyId,
+  defaultConversationContextStrategy,
+} from "../settings/contracts.ts";
 import { GlobalSettings } from "../settings/global.ts";
 import type { RunHook } from "../runs/run.ts";
 import { RunStore } from "../runs/store.ts";
@@ -67,8 +70,8 @@ export interface RunContext {
   readonly sentEstimate: Effect.Effect<Option.Option<number>>;
 }
 
-export interface ContextStrategy {
-  readonly id: ContextStrategyId;
+export interface ConversationContextStrategy {
+  readonly id: ConversationContextStrategyId;
   /** The size, in tokens, at which a request of a model with this window is compacted. */
   readonly compactsAt: (contextWindow: number) => number;
   readonly startRun: (run: ContextRun) => Effect.Effect<RunContext, never, Scope.Scope>;
@@ -93,10 +96,10 @@ const make = Effect.gen(function* () {
   const compactsAt = (contextWindow: number) => budgetFor(contextWindow).leaveOutAt;
 
   /** Keeps a running summary of what a request leaves out, written by the conversation's model. */
-  const summaryEngine: ContextStrategy = {
+  const summaryEngine: ConversationContextStrategy = {
     id: "summary",
     compactsAt,
-    startRun: Effect.fn("ContextStrategy.summary.startRun")(function* (run) {
+    startRun: Effect.fn("ConversationContextStrategy.summary.startRun")(function* (run) {
       const preparedPercent = yield* summaries.preparedPercent.pipe(
         fallbackLogged("Summary start unreadable; the run prepares none", Option.none<number>),
       );
@@ -126,7 +129,7 @@ const make = Effect.gen(function* () {
    * what a request leaves out, and the model reads the rest again with the memory tools. A summary
    * another engine wrote earlier still stands in for what it covers.
    */
-  const memoryEngine: ContextStrategy = {
+  const memoryEngine: ConversationContextStrategy = {
     id: "memory",
     compactsAt,
     startRun: (run) => compactionHook({ ...run, budget: budgetFor(run.contextWindow) }),
@@ -140,7 +143,7 @@ const make = Effect.gen(function* () {
   const engines = HashMap.make(["summary", summaryEngine], ["memory", memoryEngine]);
   const selected = Effect.map(
     config.read,
-    (settings) => settings.contextStrategy ?? defaultContextStrategy,
+    (settings) => settings.contextStrategy ?? defaultConversationContextStrategy,
   );
 
   return {
@@ -151,7 +154,7 @@ const make = Effect.gen(function* () {
       selected.pipe(
         fallbackLogged(
           "Context strategy unreadable; the default one is used",
-          () => defaultContextStrategy,
+          () => defaultConversationContextStrategy,
         ),
       ),
       (id) => Option.getOrElse(HashMap.get(engines, id), () => summaryEngine),

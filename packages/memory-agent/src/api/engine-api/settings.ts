@@ -5,7 +5,7 @@ import {
   CrossProviderImageConsentSettings,
   EmbeddingChoice,
   GoalTaskConcurrency,
-  ContextStrategyId,
+  ConversationContextStrategyId,
   SummaryStartPercent,
 } from "../../settings/contracts.ts";
 import { ConversationImportOverview } from "../../conversation-imports/contracts.ts";
@@ -27,14 +27,14 @@ const engineRefusal = refusalWith(engineRefusalFields);
  * size a request is compacted at the `summary` engine starts writing its summary.
  */
 export const ConversationSettings = Schema.Struct({
-  contextStrategy: ContextStrategyId,
+  contextStrategy: ConversationContextStrategyId,
   summaryStartPercent: SummaryStartPercent,
 });
 export type ConversationSettings = typeof ConversationSettings.Type;
 
 /** What to change of {@link ConversationSettings}; what is left out stays. */
 export const ConversationSettingsChange = Schema.Struct({
-  contextStrategy: Schema.optionalKey(ContextStrategyId),
+  contextStrategy: Schema.optionalKey(ConversationContextStrategyId),
   summaryStartPercent: Schema.optionalKey(SummaryStartPercent),
 });
 export type ConversationSettingsChange = typeof ConversationSettingsChange.Type;

@@ -59,7 +59,7 @@ import {
   SelectedProviderUnavailable,
 } from "./providers.ts";
 import { jsonTagged, JsonTaggedUnion } from "../../json-tagged-union.ts";
-import { PreReleaseBriefingView, WikiDiff } from "../../goal-board/pre-release-briefing.ts";
+import { GoalMergeBriefingView, WikiDiff } from "../../goal-board/goal-merge-briefing.ts";
 import { QuestionAnswer, DomainQuestion } from "../../questions/contracts.ts";
 import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
 
@@ -120,7 +120,7 @@ export const SessionWikiView = Schema.Struct({
 });
 export type SessionWikiView = typeof SessionWikiView.Type;
 
-/** A person locks the Goal's spec (Goal checkpoint ①) or opens it again. */
+/** A person locks the Goal's spec or opens it again. */
 export const WikiCommand = JsonTaggedUnion({ ApproveOverlay: {}, ReopenOverlay: {} });
 export type WikiCommand = typeof WikiCommand.Type;
 
@@ -450,10 +450,10 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: QuestionAnswer,
       error: [UnknownSession, GoalMissing, UnknownQuestion, ChoiceInvalid, SessionStorageFailed],
     }),
-    /** The Goal's 배포 전 브리핑 (Goal checkpoint ②). Never a code diff. */
+    /** The Goal 병합 브리핑. Never a code diff. */
     HttpApiEndpoint.get("briefing", "/api/sessions/:session/briefing", {
       params: session,
-      success: PreReleaseBriefingView,
+      success: GoalMergeBriefingView,
       error: [UnknownSession, GoalMissing, SessionStorageFailed],
     }),
     /** The Plan as Goal tasks, who changed them, and the changes waiting for the planner. */

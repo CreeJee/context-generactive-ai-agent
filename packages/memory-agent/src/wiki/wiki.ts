@@ -30,7 +30,7 @@ import {
   OverlayChanges,
   OverlayStatus,
   OverlaySummary,
-  Provenance,
+  WikiProvenance,
   VocabularyEntry,
   WikiConflict,
   WikiEntryKind,
@@ -85,7 +85,7 @@ const VocabularyEntryRow = Schema.Struct({
 });
 const FoundVocabularyEntryRow = Schema.Struct({
   ...VocabularyEntryRow.fields,
-  provenance: Schema.fromJsonString(Provenance),
+  provenance: Schema.fromJsonString(WikiProvenance),
   fromOverlay: Schema.BooleanFromBit,
 });
 

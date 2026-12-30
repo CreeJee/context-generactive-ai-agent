@@ -26,7 +26,7 @@ import {
 import { RpcClient, type RpcClientError } from "effect/rpc";
 import { type EmbeddingChoice, GpuCheck } from "../../settings/contracts.ts";
 import { GlobalSettings, type Settings } from "../../settings/global.ts";
-import { StorageFolder } from "../../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../../settings/storage-folder.ts";
 import { onnxWorker } from "../onnx-worker.ts";
 import { type ChunkSpan, chunkPolicy } from "./chunks.ts";
 import {
@@ -413,7 +413,7 @@ const LocalPurpose = Data.taggedEnum<LocalPurpose>();
 
 const makeLocal = (setup: ModelSetup, purpose: LocalPurpose) =>
   Effect.gen(function* () {
-    const storage = yield* StorageFolder;
+    const storage = yield* EngineDataDirectory;
     const paths = yield* Path.Path;
     const model = yield* modelWorker(paths.join(storage.path, "models"), setup);
     return {

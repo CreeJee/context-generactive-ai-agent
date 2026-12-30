@@ -295,7 +295,7 @@ testAgent()("engine MCP endpoint", (it) => {
         "edit_vocabulary",
         "read_domain_questions",
         "answer_domain_question",
-        "read_pre_release_briefing",
+        "read_goal_merge_briefing",
         "approve_wiki_overlay",
         "list_provider_accounts",
         "select_provider_account",
@@ -1200,7 +1200,7 @@ testAgent()("engine MCP endpoint", (it) => {
         answer: { choiceId: "sms", resolution: "applied_pre_merge" },
       });
 
-      const briefing = yield* called(client, "read_pre_release_briefing", {
+      const briefing = yield* called(client, "read_goal_merge_briefing", {
         conversation: sessionId,
       });
       expect(briefing.value).toMatchObject({

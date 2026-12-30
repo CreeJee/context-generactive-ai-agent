@@ -1,7 +1,7 @@
 import { Array as Arr, Effect, FileSystem, Option, Record, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { MemoryTrackingState, WikiDraftingState } from "../../src/api/engine-api/projects.ts";
-import { Interpretations } from "../../src/memory/interpretations.ts";
+import { StatementInterpretations } from "../../src/memory/interpretations.ts";
 import { ProjectMemoryBatches } from "../../src/memory/memory-batches.ts";
 import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { meaningfulEntryFilter } from "../../src/memory/maintenance-rules.ts";
@@ -286,7 +286,7 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
             kind: "note",
             text: "환불은 결제 후 14일 안에 신청하며 국내 카드사 정산은 영업일 기준 2~3일이 걸린다.",
           });
-          yield* (yield* Interpretations).record({
+          yield* (yield* StatementInterpretations).record({
             memoryNodeId: newEntry.id,
             kind: "corrects",
             targetId: oldEntry.id,
@@ -381,7 +381,7 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
             kind: "note",
             text: "환불은 결제 후 14일 안에 신청하며 국내 카드사 정산은 영업일 기준 2~3일이 걸린다.",
           });
-          yield* (yield* Interpretations).record({
+          yield* (yield* StatementInterpretations).record({
             memoryNodeId: newEntry.id,
             kind: "corrects",
             targetId: oldEntry.id,

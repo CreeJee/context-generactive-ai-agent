@@ -33,7 +33,7 @@ export const supersededReadSql = `
       AND ${shaOf("old.text")} <> ${shaOf("cur.text")}
     ON CONFLICT DO NOTHING`;
 
-export const createSupersededReads = Effect.gen(function* () {
+export const createSupersededFileReads = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   /** Applies the rule for one newly recorded result. Call inside the transaction that wrote it. */
   return (resultId: string) =>

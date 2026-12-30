@@ -17,7 +17,7 @@ import {
 import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { describe, expect } from "vite-plus/test";
-import { StorageFolder, defaultStorageFolder } from "../../src/settings/storage-folder.ts";
+import { EngineDataDirectory, defaultStorageFolder } from "../../src/settings/storage-folder.ts";
 import { GlobalSettings, type Settings } from "../../src/settings/global.ts";
 import { migrations } from "../../src/db/migrations.ts";
 import {
@@ -343,7 +343,7 @@ testAgent({ vectorIndex: nativeVectorIndexLayer })("vector publication", (it) =>
       const path = yield* Path.Path;
       const crypto = yield* Digest.Digest;
       const vectors = yield* VectorIndex;
-      const storage = yield* StorageFolder;
+      const storage = yield* EngineDataDirectory;
       const embedder = yield* Embedder;
       const sql = yield* SqlClient.SqlClient;
       expect(vectors.backend.kind).toBe("native");
@@ -427,7 +427,7 @@ const cachedModels = await Effect.runPromise(
     }),
   ),
 );
-const models = StorageFolder.layer(cachedModels.root);
+const models = EngineDataDirectory.layer(cachedModels.root);
 const dot = (a: Float32Array, b: Float32Array) =>
   a.reduce((sum, value, i) => sum + value * b[i], 0);
 

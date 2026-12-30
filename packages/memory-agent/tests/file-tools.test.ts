@@ -15,7 +15,7 @@ import {
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
 import { DisconnectedCallChecks } from "../src/agent/disconnected-call-check.ts";
-import { StorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { sha256 } from "../src/files/text.ts";
 import type { JsonValue } from "../src/json.ts";
 import { DisconnectedCallCheck } from "../src/runs/store.ts";
@@ -595,7 +595,7 @@ describe("a cut file call, as the server checks it", () => {
       yield* fs.writeFileString(path.join(base, "outside.txt"), "new\n");
       const checks = yield* Layer.build(
         DisconnectedCallChecks.layer.pipe(
-          Layer.provide(StorageFolder.layer(path.join(base, "storage"))),
+          Layer.provide(EngineDataDirectory.layer(path.join(base, "storage"))),
         ),
       );
       const check = Context.get(checks, DisconnectedCallChecks).checkerFor({

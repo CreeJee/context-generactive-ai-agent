@@ -8,7 +8,7 @@ import { Clock, Effect, Layer, Path, Queue, Ref, Schema, Stream } from "effect";
 import { RpcServer } from "effect/rpc";
 import { workerData } from "node:worker_threads";
 import { GlobalSettings } from "../settings/global.ts";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { Database } from "../db/database.ts";
 import { Projects } from "../projects/projects.ts";
 import { failureTags } from "../runtime/logged-failures.ts";
@@ -95,7 +95,7 @@ const services = Layer.unwrap(
       ),
       Layer.provideMerge(
         Layer.merge(
-          StorageFolder.layer(setup.storageFolder),
+          EngineDataDirectory.layer(setup.storageFolder),
           Database.layer(paths.join(setup.storageFolder, "agent.db")),
         ),
       ),

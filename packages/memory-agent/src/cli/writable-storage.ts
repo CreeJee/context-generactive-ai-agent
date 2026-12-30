@@ -15,7 +15,7 @@ import { SecureRandom } from "effect/crypto";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import { lockStorageFolder } from "../runtime/storage-lock.ts";
 import { path } from "../runtime/synchronous-path.ts";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { GlobalSettings } from "../settings/global.ts";
 import { Database } from "../db/database.ts";
 import { ChangeEvents } from "../events/changes.ts";
@@ -37,7 +37,11 @@ export function writableMemoryLayer(options: {
   readonly storage: string;
   readonly importsHome?: string | undefined;
   /** Tests pass a fake embedder; a real run embeds locally with the downloaded model. */
-  readonly embedder?: Layer.Layer<Embedder, never, StorageFolder | GlobalSettings | ModelDownloads>;
+  readonly embedder?: Layer.Layer<
+    Embedder,
+    never,
+    EngineDataDirectory | GlobalSettings | ModelDownloads
+  >;
 }) {
   const storage = options.storage;
   return Layer.unwrap(
@@ -53,7 +57,7 @@ export function writableMemoryLayer(options: {
       // `Database.layer` creates the folder and the file when they are missing and migrates the
       // schema, which is exactly what a storage folder the engine never opened needs.
       const base = Layer.mergeAll(
-        StorageFolder.layer(storage),
+        EngineDataDirectory.layer(storage),
         Database.layer(path.join(storage, "agent.db")),
         ModelDownloads.layer,
       ).pipe(Layer.provideMerge(nodePlatformLayer));

@@ -3,7 +3,7 @@ import { DateTime, Effect, HashSet, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import { Database } from "../src/db/database.ts";
-import { ModelNotices } from "../src/sessions/model-notices.ts";
+import { EngineMessagesToModel } from "../src/sessions/model-notices.ts";
 import { AttemptFailureReason } from "../src/agent-delegations/contracts.ts";
 import {
   heartbeatIntervalMs,
@@ -17,7 +17,7 @@ const testLayer = () => {
   return Layer.mergeAll(
     database,
     AgentDelegations.layer.pipe(Layer.provide(database)),
-    ModelNotices.layer.pipe(Layer.provide(database)),
+    EngineMessagesToModel.layer.pipe(Layer.provide(database)),
   );
 };
 
@@ -73,9 +73,10 @@ describe("agent delegation heartbeats", () => {
           }),
         ]);
         expect(
-          (yield* (yield* ModelNotices).untoldDelegationNotices("s1", HashSet.empty())).flatMap(
-            ({ payload }) => (payload._tag === "DelegationStatus" ? [payload.kind] : []),
-          ),
+          (yield* (yield* EngineMessagesToModel).untoldDelegationNotices(
+            "s1",
+            HashSet.empty(),
+          )).flatMap(({ payload }) => (payload._tag === "DelegationStatus" ? [payload.kind] : [])),
         ).toContain("failed");
       }),
     ),

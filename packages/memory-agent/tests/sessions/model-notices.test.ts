@@ -1,7 +1,7 @@
 import { Effect, HashSet } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
-import { ModelNotices, Sessions } from "memory-agent";
+import { EngineMessagesToModel, Sessions } from "memory-agent";
 import type { NoticeDelivery } from "../../src/agent/notice-delivery.ts";
 import { plannerRequestWrites, delegationStatusWrites } from "../../src/sessions/model-notices.ts";
 import type { DelegationStatusChange } from "../../src/agent-delegations/status.ts";
@@ -41,7 +41,7 @@ const target = Effect.gen(function* () {
       }),
       idOf(name),
     );
-  const notices = env.use(ModelNotices);
+  const notices = env.use(EngineMessagesToModel);
   return {
     env,
     to,

@@ -47,7 +47,7 @@ interface ChainState {
 }
 
 /**
- * Where the applied correction/retraction chain of a statement ends. Interpretations are not user
+ * Where the applied correction/retraction chain of a statement ends. StatementInterpretations are not user
  * confirmation, so a head is something to read, not the current truth. One fact holds one value at a
  * time, so `branched` is an anomaly: a misattached correction, a message that bundles several
  * facts, or a real contradiction. Only the originals tell which, so no branch is picked here.

@@ -24,7 +24,7 @@ import {
   isSuppressedMemoryTool,
   memoryRepairVersion,
 } from "./maintenance-rules.ts";
-import { createSupersededReads } from "./superseded-reads.ts";
+import { createSupersededFileReads } from "./superseded-reads.ts";
 import { firstMessageTitle } from "../sessions/title.ts";
 import { MemoryEdge, type MemoryEdgeKind, memoryEdgeWeights, type NewMemoryEdge } from "./edges.ts";
 import { MemoryNodeKind } from "./contracts.ts";
@@ -182,7 +182,7 @@ const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const sql = yield* SqlClient.SqlClient;
   const resultPages = yield* createResultPageReader;
-  const supersedeEarlierReads = yield* createSupersededReads;
+  const supersedeEarlierReads = yield* createSupersededFileReads;
   const one = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: MemoryNodeRow,

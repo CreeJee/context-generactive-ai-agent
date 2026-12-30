@@ -34,7 +34,7 @@ import {
 } from "effect";
 import { RpcClient } from "effect/rpc";
 import { GlobalSettings } from "../settings/global.ts";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { homeDirectory } from "../runtime/host-system.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { ChangeEvents } from "../events/changes.ts";
@@ -162,7 +162,7 @@ type Interpretation = Effect.Effect<unknown, { readonly _tag: string }>;
 const make = (watching: boolean, home: string, interpret: Interpretation) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const storage = yield* StorageFolder;
+    const storage = yield* EngineDataDirectory;
     const config = yield* GlobalSettings;
     const events = yield* ChangeEvents;
     const indexer = yield* Indexer;

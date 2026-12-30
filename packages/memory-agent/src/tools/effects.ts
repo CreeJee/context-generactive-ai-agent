@@ -48,7 +48,7 @@ export const builtinToolEffects = {
   edit_goal_board: "effectful",
   // Wiki reads only SELECT and read git; an Overlay edit saves a wiki entry for the Goal.
   read_wiki: "read",
-  read_plan_code_analysis: "read",
+  read_plan_code_dependency_analysis: "read",
   edit_wiki_overlay: "effectful",
   // A Goal task verifier's verdict decides whether the Goal task is merged.
   record_verification_result: "effectful",
@@ -106,7 +106,7 @@ export const builtinToolWorkFolder = {
   read_goal_board: "keeps",
   edit_goal_board: "keeps",
   read_wiki: "keeps",
-  read_plan_code_analysis: "keeps",
+  read_plan_code_dependency_analysis: "keeps",
   edit_wiki_overlay: "keeps",
   record_verification_result: "keeps",
   edit_project_commands: "keeps",

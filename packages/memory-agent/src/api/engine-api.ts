@@ -55,8 +55,8 @@ export {
   ReportDeliveryStatus,
 } from "../problem-reports/delivery-contract.ts";
 export {
-  ReportDiagnosis,
+  ProblemReportDiagnosis,
   type ReportDiagnosisFailure,
-  ReportDiagnosisInput,
+  ProblemReportDiagnosisInput,
 } from "../problem-reports/diagnosis-contract.ts";
 export { NoStore } from "./no-store.ts";

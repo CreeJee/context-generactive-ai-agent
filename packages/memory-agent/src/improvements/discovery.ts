@@ -14,7 +14,7 @@ import {
   Ref,
 } from "effect";
 import { SqlClient } from "effect/sql";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { ProjectWorktrees } from "../conversation-imports/worktree-projects.ts";
 import { readKnownRoots } from "../conversation-imports/worktree-parents.ts";
 import { Embedder } from "../memory/embedding/embedder.ts";
@@ -66,7 +66,7 @@ const make = Effect.gen(function* () {
   const embedder = yield* Embedder;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const reports = path.join((yield* StorageFolder).path, "improvements");
+  const reports = path.join((yield* EngineDataDirectory).path, "improvements");
   const interpreter = yield* ImprovementInterpreter;
   const knownRoots = readKnownRoots(sql);
 

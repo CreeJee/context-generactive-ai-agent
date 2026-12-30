@@ -63,7 +63,7 @@ import { SupervisedStep } from "../runtime/supervised-retry.ts";
 import { fallbackLogged } from "../runtime/logged-failures.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { DomainQuestions } from "../questions/questions.ts";
-import { preReleaseBriefing, type PreReleaseBriefingView } from "./pre-release-briefing.ts";
+import { goalMergeBriefing, type GoalMergeBriefingView } from "./goal-merge-briefing.ts";
 
 /**
  * The Goal Merge queue of the Goal Scheduler. A Goal whose Goal tasks are all done and whose expected
@@ -113,10 +113,10 @@ const merge = GoalMergeState.cases;
 const reworkNote = "A person asked for rework at the Goal merge review.";
 
 /**
- * Whether the Goal carries a factory briefing (Goal checkpoint ②): a draft or approved wiki Overlay, a
+ * Whether the Goal carries a Goal merge briefing: a draft or approved wiki Overlay, a
  * domain question or an agent assumption. A Goal without one keeps the old merge path.
  */
-const hasFactoryBriefing = (briefing: PreReleaseBriefingView) =>
+const hasGoalMergeBriefing = (briefing: GoalMergeBriefingView) =>
   briefing.overlayStatus === "draft" ||
   briefing.overlayStatus === "approved" ||
   briefing.questions.implementedDefaults.length + briefing.questions.answered.length > 0 ||
@@ -130,8 +130,8 @@ interface Changes {
 const changeCount = (changes: Changes) =>
   changes.added.length + changes.modified.length + changes.removed.length;
 
-/** The counts of the 배포 전 브리핑 a GoalMergeReview request shows. */
-const briefingCounts = ({ wikiDiff, questions, assumptions }: PreReleaseBriefingView) => ({
+/** The counts of the Goal 병합 브리핑 a GoalMergeReview request shows. */
+const briefingCounts = ({ wikiDiff, questions, assumptions }: GoalMergeBriefingView) => ({
   domainChanges: changeCount(wikiDiff.domainPages) + changeCount(wikiDiff.domainRules),
   adrChanges: changeCount(wikiDiff.adrs) + wikiDiff.adrs.superseded.length,
   vocabularyChanges: changeCount(wikiDiff.vocabularyEntries),
@@ -716,12 +716,12 @@ const make = Effect.gen(function* () {
         findExecutable("gh").pipe(Effect.provideService(FileSystem.FileSystem, fs)),
         (gh) => gh !== null,
       );
-      const briefing = yield* preReleaseBriefing(goal.projectId, goal.goalInstanceId).pipe(
+      const briefing = yield* goalMergeBriefing(goal.projectId, goal.goalInstanceId).pipe(
         Effect.provideService(Wiki, wiki),
         Effect.provideService(DomainQuestions, questions),
       );
-      if (hasFactoryBriefing(briefing)) {
-        // Goal checkpoint ②: a merge answer for this head goes on; anything else waits for a person.
+      if (hasGoalMergeBriefing(briefing)) {
+        // Goal merge review: a merge answer for this head goes on; anything else waits for a person.
         // A closed review never answers, so each one closed makes the next ask a new occasion.
         const closed = yield* decisions.count(
           DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId: goal.goalInstanceId }),

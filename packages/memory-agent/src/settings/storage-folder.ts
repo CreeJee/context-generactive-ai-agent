@@ -15,12 +15,13 @@ export const defaultStorageFolder = Effect.scoped(
 );
 
 /** Directory holding the database, vector indexes and global config. Never inside a project. */
-export class StorageFolder extends Context.Service<StorageFolder, { readonly path: string }>()(
-  "memory-agent/settings/storage-folder/StorageFolder",
-) {
-  static readonly layer = (path: string) => Layer.succeed(StorageFolder, { path });
+export class EngineDataDirectory extends Context.Service<
+  EngineDataDirectory,
+  { readonly path: string }
+>()("memory-agent/settings/storage-folder/EngineDataDirectory") {
+  static readonly layer = (path: string) => Layer.succeed(EngineDataDirectory, { path });
   static readonly home = Layer.effect(
-    StorageFolder,
+    EngineDataDirectory,
     Effect.map(defaultStorageFolder, (path) => ({ path })),
   );
 }
@@ -32,7 +33,7 @@ export class StorageFolder extends Context.Service<StorageFolder, { readonly pat
  * remove is logged and stays for the next start.
  */
 export const removeStorageLeftovers = Effect.gen(function* () {
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const failed = logFailure("storage_leftovers_cleanup_failed");

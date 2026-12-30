@@ -5,7 +5,7 @@ import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
 import { MemoryNodeKind } from "../../memory/contracts.ts";
 import { ListedProject, Project, ProjectPermissionMode } from "../../projects/contracts.ts";
 import { ProjectVocabularyCommand } from "../../projects/vocabulary-command.ts";
-import { WikiDiff } from "../../goal-board/pre-release-briefing.ts";
+import { WikiDiff } from "../../goal-board/goal-merge-briefing.ts";
 import { AgentAssumption, DomainQuestion } from "../../questions/contracts.ts";
 import { SkillCatalog } from "../../skills/contracts.ts";
 import {

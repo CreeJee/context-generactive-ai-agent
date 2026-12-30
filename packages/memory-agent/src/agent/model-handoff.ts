@@ -21,16 +21,16 @@ import {
 } from "./compaction.ts";
 import {
   fingerprint,
-  ModelHandoffState,
+  ConversationHandoffState,
   legacyFingerprint,
   modelHandoffNamespace,
-  type SavedModelHandoff,
+  type SavedConversationHandoff,
 } from "./model-handoff-state.ts";
 import type { ProviderId } from "../providers/contracts.ts";
 import type { MemoryNodeStoreFailed } from "../memory/nodes.ts";
 import { optionalProperty } from "../optional-property.ts";
 
-export const ModelHandoffReason = Schema.TaggedUnion({
+export const ConversationHandoffReason = Schema.TaggedUnion({
   HistoryChanged: {},
   UserQuestionMissing: {},
   ReadStateFailed: {},
@@ -43,7 +43,7 @@ export class ModelHandoffFailed extends Schema.TaggedError<
   ModelHandoffFailed,
   { readonly brand: unique symbol }
 >()("ModelHandoffFailed", {
-  reason: ModelHandoffReason,
+  reason: ConversationHandoffReason,
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
@@ -84,8 +84,8 @@ const callPointer = (name: string, resultEntryId: string | null | undefined) =>
     ),
   );
 
-const decodeState = Schema.decodeUnknownOption(ModelHandoffState);
-const encodeState = Schema.encodeEffect(ModelHandoffState);
+const decodeState = Schema.decodeUnknownOption(ConversationHandoffState);
+const encodeState = Schema.encodeEffect(ConversationHandoffState);
 
 const storedModel = Schema.decodeUnknownOption(Schema.Struct({ model: Schema.String }));
 /** The model an assistant message was written with. */
@@ -99,20 +99,20 @@ const modelOf = (message: ConversationMessage) =>
  */
 export const modelHandoffHistory: {
   (
-    state: SavedModelHandoff,
+    state: SavedConversationHandoff,
     toolResultId: (toolCallId: string) => string | null,
   ): <M extends ConversationMessage>(
     messages: ReadonlyArray<M>,
   ) => Effect.Effect<ReadonlyArray<M | CompactionMessage>, ModelHandoffFailed>;
   <M extends ConversationMessage>(
     messages: ReadonlyArray<M>,
-    state: SavedModelHandoff,
+    state: SavedConversationHandoff,
     toolResultId: (toolCallId: string) => string | null,
   ): Effect.Effect<ReadonlyArray<M | CompactionMessage>, ModelHandoffFailed>;
 } = EffectFunction.dual(3, modelHandoffHistoryBody);
 function modelHandoffHistoryBody<M extends ConversationMessage>(
   messages: ReadonlyArray<M>,
-  state: SavedModelHandoff,
+  state: SavedConversationHandoff,
   toolResultId: (toolCallId: string) => string | null,
 ): Effect.Effect<ReadonlyArray<M | CompactionMessage>, ModelHandoffFailed> {
   return Effect.gen(function* () {
@@ -130,12 +130,12 @@ function modelHandoffHistoryBody<M extends ConversationMessage>(
       message.role === "user" && messageText(message).trim();
     if (through === 0 || actual !== state.anchor)
       return yield* ModelHandoffFailed.make({
-        reason: ModelHandoffReason.cases.HistoryChanged.make({}),
+        reason: ConversationHandoffReason.cases.HistoryChanged.make({}),
         message: "Model handoff history changed; the saved boundary cannot be replayed",
       });
     if (!past.some(asked) && !tail.some(asked))
       return yield* ModelHandoffFailed.make({
-        reason: ModelHandoffReason.cases.UserQuestionMissing.make({}),
+        reason: ConversationHandoffReason.cases.UserQuestionMissing.make({}),
         message: "Model handoff requires an actual user question",
       });
     // Approved calls may complete before the first new-model request. Pair those results without
@@ -192,7 +192,7 @@ function modelHandoffHistoryBody<M extends ConversationMessage>(
 }
 
 /** The checkpoint survives retries/restarts; a failed new-model request must not undo the cut. */
-export interface ModelHandoffOptions<M extends ConversationMessage, E> {
+export interface ConversationHandoffOptions<M extends ConversationMessage, E> {
   readonly metadata: ChatMetadata;
   readonly threadId: string;
   readonly target: string;
@@ -208,29 +208,31 @@ export interface ModelHandoffOptions<M extends ConversationMessage, E> {
 }
 
 export const modelHandoffHistoryEffect = <M extends ConversationMessage, E>(
-  options: ModelHandoffOptions<M, E>,
+  options: ConversationHandoffOptions<M, E>,
 ) =>
   Effect.gen(function* () {
     const readHistory = Effect.mapError(
       options.loadHistory,
-      storageFailed(ModelHandoffReason.cases.ReadHistoryFailed.make({})),
+      storageFailed(ConversationHandoffReason.cases.ReadHistoryFailed.make({})),
     );
-    const saveState = (state: ModelHandoffState) =>
+    const saveState = (state: ConversationHandoffState) =>
       encodeState(state).pipe(
-        Effect.mapError(storageFailed(ModelHandoffReason.cases.WriteStateFailed.make({}))),
+        Effect.mapError(storageFailed(ConversationHandoffReason.cases.WriteStateFailed.make({}))),
         Effect.flatMap((encoded) =>
           options.metadata
             .set(modelHandoffNamespace, options.threadId, encoded)
             .pipe(
-              Effect.mapError(metadataFailed(ModelHandoffReason.cases.WriteStateFailed.make({}))),
+              Effect.mapError(
+                metadataFailed(ConversationHandoffReason.cases.WriteStateFailed.make({})),
+              ),
             ),
         ),
         Effect.as(state),
       );
     /** A handoff saved by an earlier version anchors on a legacy fingerprint; it moves to the new one. */
     const migrate = (
-      saved: SavedModelHandoff,
-    ): Effect.Effect<ModelHandoffState, ModelHandoffFailed> =>
+      saved: SavedConversationHandoff,
+    ): Effect.Effect<ConversationHandoffState, ModelHandoffFailed> =>
       saved.anchor.startsWith("v2:")
         ? Effect.succeed(saved)
         : Effect.flatMap(readHistory, (stored) =>
@@ -252,7 +254,10 @@ export const modelHandoffHistoryEffect = <M extends ConversationMessage, E>(
             ),
           );
     /** The state a target the saved one does not match starts from: a cut when the model changed. */
-    const nextState = (saved: Option.Option<ModelHandoffState>, stored: ReadonlyArray<M>) => {
+    const nextState = (
+      saved: Option.Option<ConversationHandoffState>,
+      stored: ReadonlyArray<M>,
+    ) => {
       const previousModel = Arr.findLast(stored, (message) =>
         Option.liftPredicate(message, (candidate) => candidate.role === "assistant").pipe(
           Option.flatMap(modelOf),
@@ -270,10 +275,10 @@ export const modelHandoffHistoryEffect = <M extends ConversationMessage, E>(
       return Option.match(
         Option.filter(Arr.last(stored), () => changed),
         {
-          onNone: (): ModelHandoffState =>
-            ModelHandoffState.cases.baseline.make({ target: options.target }),
-          onSome: (last): ModelHandoffState =>
-            ModelHandoffState.cases.handoff.make({
+          onNone: (): ConversationHandoffState =>
+            ConversationHandoffState.cases.baseline.make({ target: options.target }),
+          onSome: (last): ConversationHandoffState =>
+            ConversationHandoffState.cases.handoff.make({
               target: options.target,
               through: stored.length,
               anchor: fingerprint(last),
@@ -286,13 +291,17 @@ export const modelHandoffHistoryEffect = <M extends ConversationMessage, E>(
       const saved = decodeState(
         yield* options.metadata
           .get(modelHandoffNamespace, options.threadId)
-          .pipe(Effect.mapError(metadataFailed(ModelHandoffReason.cases.ReadStateFailed.make({})))),
+          .pipe(
+            Effect.mapError(
+              metadataFailed(ConversationHandoffReason.cases.ReadStateFailed.make({})),
+            ),
+          ),
       );
       return yield* Option.match(
         Option.filter(saved, (state) => state.target === options.target),
         {
           onSome: (current) =>
-            ModelHandoffState.match(current, {
+            ConversationHandoffState.match(current, {
               baseline: (baseline) => Effect.succeed(baseline),
               handoff: migrate,
             }),
@@ -307,13 +316,13 @@ export const modelHandoffHistoryEffect = <M extends ConversationMessage, E>(
     ): Effect.Effect<ReadonlyArray<M | CompactionMessage> | null, ModelHandoffFailed> =>
       Effect.gen(function* () {
         const state = yield* prepared;
-        return yield* ModelHandoffState.match(state, {
+        return yield* ConversationHandoffState.match(state, {
           baseline: () => Effect.succeed(null),
           handoff: (handoff) =>
             options.toolResultIds(answeredToolCalls(messages)).pipe(
               Effect.mapError((cause) =>
                 ModelHandoffFailed.make({
-                  reason: ModelHandoffReason.cases.ReadMemoryFailed.make({}),
+                  reason: ConversationHandoffReason.cases.ReadMemoryFailed.make({}),
                   message: "Model handoff could not read recorded tool results",
                   cause,
                 }),

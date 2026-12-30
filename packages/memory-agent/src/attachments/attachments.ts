@@ -17,7 +17,7 @@ import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { requireRuntime } from "../runtime/resources.ts";
 import { Attachment, AttachmentMimeType } from "./contracts.ts";
 
@@ -96,7 +96,7 @@ const extensions = {
 const make = Effect.gen(function* () {
   const conversionScope = yield* Scope.Scope;
   const sql = yield* SqlClient.SqlClient;
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;

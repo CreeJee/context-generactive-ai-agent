@@ -1,11 +1,11 @@
 import { Effect, FileSystem, Layer, Path, Schema } from "effect";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import { StorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import type { JsonValue } from "../src/json.ts";
 import type { ToolScope } from "../src/files/paths.ts";
 import { FileTools } from "../src/tools/files.ts";
-import { OutsideTools } from "../src/tools/outside-project.ts";
+import { ProjectExternalFileTools } from "../src/tools/outside-project.ts";
 import { withTestPlatform } from "./support/platform.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";
 
@@ -40,9 +40,11 @@ const outsideTools = Effect.fn("outsideTools")(function* (
   toolScope?: ToolScope,
 ) {
   const services = yield* Layer.build(
-    OutsideTools.layer.pipe(Layer.provide([StorageFolder.layer(storage), FileTools.layer])),
+    ProjectExternalFileTools.layer.pipe(
+      Layer.provide([EngineDataDirectory.layer(storage), FileTools.layer]),
+    ),
   );
-  const service = yield* Effect.provideContext(OutsideTools, services);
+  const service = yield* Effect.provideContext(ProjectExternalFileTools, services);
   const tools = service.toolsFor({
     id: "p1",
     root: project,

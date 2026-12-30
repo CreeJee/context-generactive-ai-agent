@@ -2,7 +2,7 @@ import { it as effectTest } from "@effect/vitest";
 import { Effect, FileSystem, Path, Result, Layer, Schema } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { GlobalSettings } from "../src/settings/global.ts";
-import { StorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { ActiveProvider } from "../src/providers/active-provider.ts";
 import {
   AuthConnectionState,
@@ -53,7 +53,7 @@ describe("provider-neutral contracts", () => {
       );
 
       const services = yield* Layer.build(
-        GlobalSettings.layer.pipe(Layer.provide(StorageFolder.layer(storage))),
+        GlobalSettings.layer.pipe(Layer.provide(EngineDataDirectory.layer(storage))),
       );
       const config = yield* Effect.provideContext(GlobalSettings, services);
 
@@ -132,7 +132,9 @@ describe("provider-neutral contracts", () => {
             }),
           },
         };
-        const foundation = GlobalSettings.layer.pipe(Layer.provide(StorageFolder.layer(storage)));
+        const foundation = GlobalSettings.layer.pipe(
+          Layer.provide(EngineDataDirectory.layer(storage)),
+        );
         const providers = ActiveProvider.layer.pipe(
           Layer.provideMerge(
             ProviderRegistry.layer([openai, anthropic], [openai.runtime, anthropic.runtime]),
@@ -188,7 +190,7 @@ describe("provider-neutral contracts", () => {
         ActiveProvider.layer.pipe(
           Layer.provideMerge(ProviderRegistry.layer([fakeProvider("openai"), anthropic], [])),
           Layer.provideMerge(
-            GlobalSettings.layer.pipe(Layer.provide(StorageFolder.layer(storage))),
+            GlobalSettings.layer.pipe(Layer.provide(EngineDataDirectory.layer(storage))),
           ),
         ),
       );
@@ -242,7 +244,9 @@ describe("provider-neutral contracts", () => {
       const services = yield* Layer.build(
         ActiveProvider.layer.pipe(
           Layer.provide(ProviderRegistry.layer([fakeProvider("openai")], [])),
-          Layer.provide(GlobalSettings.layer.pipe(Layer.provide(StorageFolder.layer(storage)))),
+          Layer.provide(
+            GlobalSettings.layer.pipe(Layer.provide(EngineDataDirectory.layer(storage))),
+          ),
         ),
       );
 

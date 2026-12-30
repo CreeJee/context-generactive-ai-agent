@@ -56,7 +56,7 @@ import { SecretStore } from "./secrets/store.ts";
 import { SubscriptionQuota, SubscriptionUsage } from "./oauth/subscription-quota.ts";
 import { defectReportsLayer } from "./problem-reports/defect-reports.ts";
 import { ReportDelivery } from "./problem-reports/discord-webhook.ts";
-import { leftoverStorageCleanup, StorageFolder } from "./settings/storage-folder.ts";
+import { leftoverStorageCleanup, EngineDataDirectory } from "./settings/storage-folder.ts";
 import { Database } from "./db/database.ts";
 import { FreePages } from "./db/free-pages.ts";
 import { PlannerStatistics } from "./db/planner-statistics.ts";
@@ -82,18 +82,18 @@ import { nativeVectorIndexLayer } from "./memory/embedding/native-vector-index.t
 import { MemoryEdgeSearch } from "./memory/edge-search.ts";
 import { Interpreter } from "./memory/interpreter.ts";
 import { ProjectMemoryBatches } from "./memory/memory-batches.ts";
-import { Interpretations } from "./memory/interpretations.ts";
+import { StatementInterpretations } from "./memory/interpretations.ts";
 import { MemoryNodes } from "./memory/nodes.ts";
 import { PlanMemoryNodes } from "./goals/plan-memory-nodes.ts";
 import { LinkedSessions } from "./memory/linked-sessions.ts";
-import { ProgressMemos } from "./memory/progress-memo.ts";
+import { AgentProgressMemos } from "./memory/progress-memo.ts";
 import { Recorder } from "./memory/record.ts";
 import { MemorySearch, type SearchTuning } from "./memory/search.ts";
 import { AutoReview } from "./approvals/auto-review.ts";
 import { SecretRedactor } from "./secrets/redactor.ts";
 import { StoredSecretRedaction } from "./secrets/redact-stored.ts";
 import { ApprovalHooks } from "./approvals/approval.ts";
-import { WorkCheckpoints } from "./checkpoints/work-checkpoints.ts";
+import { WorkspaceCheckpoints } from "./checkpoints/work-checkpoints.ts";
 import { ApprovalDecisions } from "./approvals/reviews.ts";
 import { ProjectCommands } from "./projects/commands.ts";
 import { ProjectVocabulary } from "./projects/project-vocabulary.ts";
@@ -110,7 +110,7 @@ import { ImageGenerationSettings } from "./settings/image-generation-settings.ts
 import { ImageGeneration } from "./providers/image-generation.ts";
 import { QueuedMessageDelivery } from "./queued-messages/delivery.ts";
 import { QueuedMessages } from "./queued-messages/queue.ts";
-import { ModelNotices } from "./sessions/model-notices.ts";
+import { EngineMessagesToModel } from "./sessions/model-notices.ts";
 import { Sessions } from "./sessions/sessions.ts";
 import { SessionForks } from "./sessions/fork.ts";
 import { ApprovedTools } from "./tools/approved.ts";
@@ -120,7 +120,7 @@ import { KagiTools } from "./tools/kagi.ts";
 import { WebTools } from "./tools/web-page.ts";
 import { SkillTools } from "./tools/skills.ts";
 import { MemoryTools } from "./tools/memory.ts";
-import { OutsideTools } from "./tools/outside-project.ts";
+import { ProjectExternalFileTools } from "./tools/outside-project.ts";
 import { AgentDelegations } from "./agent-delegations/store.ts";
 import { GoalStates } from "./goals/goal-state.ts";
 import { Wiki } from "./wiki/wiki.ts";
@@ -146,12 +146,12 @@ export interface MemoryAgentLayerOptions {
   readonly vectorIndex?: Layer.Layer<
     VectorIndex,
     VectorIndexError,
-    SqlClient.SqlClient | Embedder | StorageFolder
+    SqlClient.SqlClient | Embedder | EngineDataDirectory
   >;
   /** Defaults to the local embedding model; tests pass a deterministic one. */
-  readonly embedder?: Layer.Layer<Embedder, never, StorageFolder | GlobalSettings>;
+  readonly embedder?: Layer.Layer<Embedder, never, EngineDataDirectory | GlobalSettings>;
   /** Defaults to the local reranker where the local embedder runs on the GPU. */
-  readonly reranker?: Layer.Layer<Reranker, never, Embedder | StorageFolder>;
+  readonly reranker?: Layer.Layer<Reranker, never, Embedder | EngineDataDirectory>;
   /** Provider-neutral registry override for tests. Production uses subscription providers. */
   readonly providerRegistry?: Layer.Layer<
     ProviderRegistry,
@@ -217,7 +217,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
       GlobalSettings.layer.pipe(
         Layer.provideMerge(
           Layer.mergeAll(
-            StorageFolder.layer(storageFolder),
+            EngineDataDirectory.layer(storageFolder),
             Database.layer(join(storageFolder, "agent.db"), options.openDatabase),
             ExecutionSlots.layer(),
             // Below the local models' workers, which report their downloads to it.
@@ -289,8 +289,8 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
     FreePages.layer,
     PlannerStatistics.layer,
     QueuedMessages.layer,
-    ModelNotices.layer,
-    Interpretations.layer,
+    EngineMessagesToModel.layer,
+    StatementInterpretations.layer,
     SubagentApprovalRequests.layer,
     BulkMemoryNodes.layer,
     SecretRedactor.layer,
@@ -315,7 +315,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
     Sessions.layer,
     ProjectVocabulary.layer,
     PlanMemoryNodes.layer,
-    ProgressMemos.layer,
+    AgentProgressMemos.layer,
     LinkedSessions.layer,
     Recorder.layer,
     DrawingPreviews.layer,
@@ -392,7 +392,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
       Layer.mergeAll(
         MemoryTools.layer,
         // The outside tools run a path in the project as the file tools do.
-        Layer.mergeAll(OutsideTools.layer, ApprovedTools.layer).pipe(
+        Layer.mergeAll(ProjectExternalFileTools.layer, ApprovedTools.layer).pipe(
           Layer.provideMerge(FileTools.layer),
         ),
         KagiTools.layer,
@@ -400,7 +400,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
         SkillTools.layer,
         Subagents.layer,
         ApprovalHooks.layer,
-        WorkCheckpoints.layer,
+        WorkspaceCheckpoints.layer,
         // Above retrieval: migrating a transcript hands its memory nodes straight to the indexer, then to
         // the interpreter.
         Layer.unwrap(

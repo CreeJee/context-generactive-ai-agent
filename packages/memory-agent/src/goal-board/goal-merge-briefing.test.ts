@@ -6,7 +6,7 @@ import { sqlExec } from "../../tests/support/sql.ts";
 import { Database, migrateDatabase } from "../db/database.ts";
 import type { Adr, DomainRule, WikiVocabularyEntry } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
-import { preReleaseBriefing } from "./pre-release-briefing.ts";
+import { goalMergeBriefing } from "./goal-merge-briefing.ts";
 import type { DomainQuestionInput } from "../questions/contracts.ts";
 import { DomainQuestions } from "../questions/questions.ts";
 
@@ -103,7 +103,7 @@ const seed = Effect.gen(function* () {
   return wiki;
 });
 
-describe("preReleaseBriefing", () => {
+describe("goalMergeBriefing", () => {
   it.effect("classifies the Overlay's wiki changes, questions and assumptions", () =>
     withStores(
       Effect.gen(function* () {
@@ -165,7 +165,7 @@ describe("preReleaseBriefing", () => {
           recordedBy: "goal_task_agent",
         });
 
-        const view = yield* preReleaseBriefing("project", "goal");
+        const view = yield* goalMergeBriefing("project", "goal");
         const ids = <A>(changes: Record<string, ReadonlyArray<A>>, key: (a: A) => string) =>
           Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v.map(key)]));
         const { summaryMarkdown, ...diff } = view.wikiDiff;
@@ -213,9 +213,9 @@ describe("preReleaseBriefing", () => {
         expect(view.canRelease).toBe(false);
 
         yield* wiki.approveOverlay("project", "goal");
-        expect((yield* preReleaseBriefing("project", "goal")).canRelease).toBe(false);
+        expect((yield* goalMergeBriefing("project", "goal")).canRelease).toBe(false);
         yield* store.saveAnswer("project", "goal", "busy", null);
-        const released = yield* preReleaseBriefing("project", "goal");
+        const released = yield* goalMergeBriefing("project", "goal");
         expect([released.overlayStatus, released.canRelease]).toEqual(["approved", true]);
       }),
     ),
@@ -225,7 +225,7 @@ describe("preReleaseBriefing", () => {
     withStores(
       Effect.gen(function* () {
         yield* seed;
-        const view = yield* preReleaseBriefing("project", "none");
+        const view = yield* goalMergeBriefing("project", "none");
         expect([view.overlayStatus, view.canRelease, view.wikiDiff.summaryMarkdown]).toEqual([
           null,
           true,

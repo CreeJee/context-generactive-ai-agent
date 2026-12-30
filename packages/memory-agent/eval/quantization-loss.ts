@@ -28,7 +28,7 @@ import {
 } from "effect";
 import { loadTurbovec } from "../../turbovec/index.js";
 import { runNativeEffect } from "../src/runtime/native-effect.ts";
-import { StorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { Embedder } from "../src/memory/embedding/embedder.ts";
 import { identityMode } from "./copy-storage.ts";
 import { path } from "../src/runtime/synchronous-path.ts";
@@ -223,7 +223,7 @@ const program = Effect.gen(function* () {
   // @effect-diagnostics-next-line strictEffectProvide:off
   Effect.provide(
     Layer.merge(
-      Embedder.localFile(mode).pipe(Layer.provide(StorageFolder.layer(storage))),
+      Embedder.localFile(mode).pipe(Layer.provide(EngineDataDirectory.layer(storage))),
       NodeFileSystem.layer,
     ),
   ),

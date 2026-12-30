@@ -6,7 +6,11 @@ import {
   HashSet,
   Option,
 } from "effect";
-import type { ModelNoticeNote, StoredMessage, StoredUserMessage } from "../chat-store/schema.ts";
+import type {
+  EngineMessageToModelNote,
+  StoredMessage,
+  StoredUserMessage,
+} from "../chat-store/schema.ts";
 import { isBoardRun } from "../goal-board/board-run.ts";
 import {
   type CheckedDisconnectedCall,
@@ -51,7 +55,7 @@ const endKinds = HashSet.fromIterable(["completed", "failed", "stopped", "interr
 export const endedDelegations = ({
   delegations,
   background,
-}: DelegationNotices): ModelNoticeNote["ended"] => ({
+}: DelegationNotices): EngineMessageToModelNote["ended"] => ({
   background: Arr.countBy(background, ({ parentRunId }) => !isBoardRun(parentRunId)),
   subagent: Arr.countBy(
     delegations,
@@ -78,11 +82,15 @@ export const noticeLines = ({ delegations, background }: DelegationNotices) => [
  */
 export const modelNoticeMessage: {
   (
-    note: ModelNoticeNote,
+    note: EngineMessageToModelNote,
     texts: ReadonlyArray<string>,
   ): (id: string) => ReturnType<typeof modelNoticeMessageBody>;
 } & typeof modelNoticeMessageBody = EffectFunction.dual(3, modelNoticeMessageBody);
-function modelNoticeMessageBody(id: string, note: ModelNoticeNote, texts: ReadonlyArray<string>) {
+function modelNoticeMessageBody(
+  id: string,
+  note: EngineMessageToModelNote,
+  texts: ReadonlyArray<string>,
+) {
   return Effect.map(DateTime.now, (now): typeof StoredUserMessage.Type => ({
     role: "user",
     id,

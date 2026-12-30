@@ -1,9 +1,9 @@
 import { Effect, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { Interpretations } from "../../src/memory/interpretations.ts";
+import { StatementInterpretations } from "../../src/memory/interpretations.ts";
 import { MemoryNodes } from "../../src/memory/nodes.ts";
-import { memoText, ProgressMemos } from "../../src/memory/progress-memo.ts";
+import { memoText, AgentProgressMemos } from "../../src/memory/progress-memo.ts";
 import { summaryCharacters } from "../../src/agent/compaction-policy.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { callTool } from "../support/run-tools.ts";
@@ -48,7 +48,7 @@ const memoSession = Effect.gen(function* () {
     });
   });
   const read = yield* answered("call_1", "read_file", '{"path":"src/config.ts","startLine":1}');
-  const memos = yield* ProgressMemos;
+  const memos = yield* AgentProgressMemos;
   const tool = memos.toolFor(at);
   const update = (input: JsonValue) => callTool([tool], "edit_memo", input);
   return { at, answered, read, memos, update };
@@ -302,7 +302,7 @@ testAgent()("progress memo", (it) => {
         kind: "user",
         text: "It is 5.",
       });
-      yield* (yield* Interpretations).record({
+      yield* (yield* StatementInterpretations).record({
         memoryNodeId: correction.id,
         kind: "corrects",
         targetId: entry.id,

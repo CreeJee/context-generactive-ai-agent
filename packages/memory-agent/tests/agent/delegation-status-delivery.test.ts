@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { expect } from "vite-plus/test";
-import { ModelNotices, Sessions } from "memory-agent";
+import { EngineMessagesToModel, Sessions } from "memory-agent";
 import { messageText } from "../../src/agent/compaction.ts";
 import { delegationNotices } from "../../src/agent/delegation-notices.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
@@ -31,7 +31,10 @@ const tells = (summary: string) => (message: StoredMessage) =>
 
 /** The task notice hooks as chat.ts binds them: the notices and secure ids. */
 const told = Effect.map(
-  Effect.all({ notices: ModelNotices, crypto: SecureRandom.SecureRandom }, { concurrency: 1 }),
+  Effect.all(
+    { notices: EngineMessagesToModel, crypto: SecureRandom.SecureRandom },
+    { concurrency: 1 },
+  ),
   delegationNotices,
 );
 

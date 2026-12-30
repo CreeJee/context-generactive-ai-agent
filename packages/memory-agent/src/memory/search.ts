@@ -49,7 +49,7 @@ export interface FindInput {
   /**
    * Orders the top matches by the local reranker when it runs. Measured on find_memory questions
    * and on related-memory questions (recent user statements joined, as compaction's retrieval asks).
-   * Interpretation keeps the fused order: its background searches would hold the worker that the
+   * StatementInterpretation keeps the fused order: its background searches would hold the worker that the
    * user's searches wait for.
    */
   readonly rerank?: boolean;

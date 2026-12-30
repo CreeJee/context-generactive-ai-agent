@@ -257,8 +257,9 @@ AND NOT EXISTS (
  * The stored model notices of every conversation. Reads and writes go through the
  * owner's own `SqlClient`, so a row written survives the process and the writer's scope.
  */
-export class ModelNotices extends Context.Service<ModelNotices, Effect.Success<typeof make>>()(
-  "memory-agent/sessions/model-notices/ModelNotices",
-) {
-  static readonly layer = Layer.effect(ModelNotices, make);
+export class EngineMessagesToModel extends Context.Service<
+  EngineMessagesToModel,
+  Effect.Success<typeof make>
+>()("memory-agent/sessions/model-notices/EngineMessagesToModel") {
+  static readonly layer = Layer.effect(EngineMessagesToModel, make);
 }

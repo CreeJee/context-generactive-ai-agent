@@ -4,7 +4,7 @@ import { SqlClient, SqlError, SqlSchema } from "effect/sql";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { canonicalPathEffect, pathsOverlap } from "../files/paths.ts";
 import { PermissionMode, type ProjectPermissionMode, Project } from "./contracts.ts";
 
@@ -63,7 +63,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const crypto = yield* SecureRandom.SecureRandom;
   const sql = yield* SqlClient.SqlClient;
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   const storageFolder = yield* canonicalPathEffect(storage.path).pipe(
     Effect.mapError((cause) =>
       ProjectHostFailed.make({

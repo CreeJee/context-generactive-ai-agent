@@ -22,7 +22,7 @@ import {
 import { Base64 } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { SecretStore } from "../src/secrets/store.ts";
-import { StorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { Database } from "../src/db/database.ts";
 import { EmbeddingMode } from "../src/memory/embedding/contracts.ts";
 import { Embedder, embedderIdentity, EmbedderRuntime } from "../src/memory/embedding/embedder.ts";
@@ -179,7 +179,7 @@ const copyEmbedder = (storage: string) =>
       cachedEmbedder(path.join(storage, "embed-cache.jsonl"), top.embedder),
     ).pipe(
       Layer.provide([Embedder.localFile(mode), NodeFileSystem.layer]),
-      Layer.provide(StorageFolder.layer(storage)),
+      Layer.provide(EngineDataDirectory.layer(storage)),
     );
   }).pipe(
     Layer.unwrap,

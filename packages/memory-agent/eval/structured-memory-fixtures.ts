@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import { MemoryEdgeSearch } from "../src/memory/edge-search.ts";
-import { Interpretations } from "../src/memory/interpretations.ts";
+import { StatementInterpretations } from "../src/memory/interpretations.ts";
 import { MemoryNodes, type MemoryNode } from "../src/memory/nodes.ts";
 import { MemorySearch } from "../src/memory/search.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
@@ -27,7 +27,7 @@ export const seedEvidenceCases = Effect.fn("eval.seedEvidenceCases")(function* (
   const env = {
     memoryNodes: yield* MemoryNodes,
     linkSearch: yield* MemoryEdgeSearch,
-    interpretations: yield* Interpretations,
+    interpretations: yield* StatementInterpretations,
     search: yield* MemorySearch,
   };
   const sessions = yield* Sessions;
@@ -215,7 +215,7 @@ export const seedEvidenceCases = Effect.fn("eval.seedEvidenceCases")(function* (
 /** Longer and branching chains where one follow-up read does not reach the last statement. */
 export const seedChainCases = Effect.fn("eval.seedChainCases")(function* (projectId: string) {
   const memoryNodes = yield* MemoryNodes;
-  const interpretations = yield* Interpretations;
+  const interpretations = yield* StatementInterpretations;
   const session = yield* (yield* Sessions).create(projectId);
   return yield* Effect.gen(function* () {
     const cases: EvidenceCase[] = [];

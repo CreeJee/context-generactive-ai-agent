@@ -1,7 +1,11 @@
 import { Array as EffectArray, Effect, HashSet, Schema } from "effect";
 import { inScope, isChangeAuthority, type MemoryScope, scopedChain } from "./corrections.ts";
 import { MemoryEdgeSearch, type Provenance } from "./edge-search.ts";
-import { Interpretations, type Interpretation, type PendingChange } from "./interpretations.ts";
+import {
+  StatementInterpretations,
+  type StatementInterpretation,
+  type PendingChange,
+} from "./interpretations.ts";
 import { MemoryNodes, textWindow, type EvidencePage, type MemoryNode } from "./nodes.ts";
 import { MemorySearch } from "./search.ts";
 
@@ -81,7 +85,7 @@ const visibleTrace = Effect.fnUntraced(function* (id: string, allowed: MemorySco
 
 /** Pending corrections/retractions of the chain by authorized sources, with those sources. */
 const pendingChanges = Effect.fnUntraced(function* (chain: readonly MemoryNode[]) {
-  const interpretations = yield* Interpretations;
+  const interpretations = yield* StatementInterpretations;
   return yield* storageRead(
     "pending_changes",
     interpretations.pendingChanges(chain.map((entry) => entry.id)),
@@ -218,7 +222,7 @@ function summary(memoryNode: MemoryNode) {
 function summarizeTrace(
   chain: readonly MemoryNode[],
   changes: ReturnType<typeof collectChanges>,
-  reasons: readonly Interpretation[],
+  reasons: readonly StatementInterpretation[],
 ) {
   const reasonFor = (change: Change) =>
     reasons.find(
@@ -287,7 +291,7 @@ export const traceStructuredEvidence = Effect.fn("Memory.traceStructuredEvidence
     crossProject: boolean,
     linkedSessions: ReadonlyArray<string> = [],
   ) {
-    const interpretations = yield* Interpretations;
+    const interpretations = yield* StatementInterpretations;
     const allowed = yield* visibleScope(projectId, crossProject, linkedSessions);
     const { trace, chain } = yield* visibleTrace(id, allowed);
     const [pending, reasons] = yield* Effect.all(

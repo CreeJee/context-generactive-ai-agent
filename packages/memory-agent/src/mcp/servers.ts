@@ -45,7 +45,7 @@ import {
   McpToolFailed,
   type McpConnectFailed,
 } from "./client.ts";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { Attachments } from "../attachments/attachments.ts";
 import { keptImages } from "../attachments/tool-images.ts";
 import { ContentParts } from "../chat-store/schema.ts";
@@ -525,7 +525,7 @@ type LoginState = Data.TaggedEnum<{
 const LoginState = Data.taggedEnum<LoginState>();
 
 const make = Effect.gen(function* () {
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   const sql = yield* SqlClient.SqlClient;
   const fs = yield* FileSystem.FileSystem;
   const redactor = yield* SecretRedactor;

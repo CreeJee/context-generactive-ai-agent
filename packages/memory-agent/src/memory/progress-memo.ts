@@ -447,8 +447,9 @@ AND NOT EXISTS (SELECT 1 FROM memory_edges supersession
 });
 
 /** Each session's progress memo: notes the agent keeps with their evidence. */
-export class ProgressMemos extends Context.Service<ProgressMemos, Effect.Success<typeof make>>()(
-  "memory-agent/memory/progress-memo/ProgressMemos",
-) {
-  static readonly layer = Layer.effect(ProgressMemos, make);
+export class AgentProgressMemos extends Context.Service<
+  AgentProgressMemos,
+  Effect.Success<typeof make>
+>()("memory-agent/memory/progress-memo/AgentProgressMemos") {
+  static readonly layer = Layer.effect(AgentProgressMemos, make);
 }

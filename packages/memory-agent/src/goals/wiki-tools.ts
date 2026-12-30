@@ -9,7 +9,7 @@ import {
   DomainRule,
   WikiVocabularyEntry,
   KnowledgeArticle,
-  Provenance,
+  WikiProvenance,
   RejectedAlternative,
   AdrStatus,
   type WikiConflict,
@@ -19,7 +19,7 @@ import { approveSpec } from "../goal-board/goal-merge-queue.ts";
 import { GoalStates } from "./goal-state.ts";
 
 /**
- * The planner's wiki tools: read_wiki, edit_wiki_overlay and read_plan_code_analysis. Each works on the
+ * The planner's wiki tools: read_wiki, edit_wiki_overlay and read_plan_code_dependency_analysis. Each works on the
  * session's project and Goal (`WikiToolSession`); refusals answer a closed `error` code, as the
  * Goal tools do. No input or output carries `_tag`.
  */
@@ -111,7 +111,7 @@ const WikiEdit = Schema.Union([
 export const EditWikiOverlayInput = Schema.Struct({ edit: WikiEdit });
 export type EditWikiOverlayInput = typeof EditWikiOverlayInput.Type;
 
-const ReadPlanCodeAnalysisInput = Schema.Struct({
+const ReadPlanCodeDependencyAnalysisInput = Schema.Struct({
   goalTasks: Schema.optional(Schema.Array(PlanGoalTask)).annotate({
     description: "Candidate Goal tasks to check instead of the stored Plan's Goal tasks.",
   }),
@@ -137,11 +137,11 @@ export const editWikiOverlay = {
   parameters: EditWikiOverlayInput,
 } as const;
 
-export const readPlanCodeAnalysis = {
-  name: "read_plan_code_analysis",
+export const readPlanCodeDependencyAnalysis = {
+  name: "read_plan_code_dependency_analysis",
   description:
     "Check the Plan's Goal tasks (or candidate Goal tasks) against the Goal HEAD's import graph: missing dependsOn edges between Goal tasks whose boundaries import each other, boundary overlaps between unordered Goal tasks, budget warnings (too many files, a shared contract module changed with its consumers) and the ADRs whose modulePaths meet each Goal task.",
-  parameters: ReadPlanCodeAnalysisInput,
+  parameters: ReadPlanCodeDependencyAnalysisInput,
 } as const;
 
 const adrStatusOut = AdrStatus.match({
@@ -210,7 +210,7 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
   const provenanceRefusal = (
     sql: SqlClient.SqlClient,
     current: WikiToolSession,
-    provenance: Provenance,
+    provenance: WikiProvenance,
   ) =>
     Effect.gen(function* () {
       const memoryNodeRefusal = Effect.gen(function* () {
@@ -272,7 +272,7 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
             Match.value(save).pipe(
               Match.discriminatorsExhaustive("kind")({
                 domain_page: ({ page }) => ({
-                  provenance: Option.none<Provenance>(),
+                  provenance: Option.none<WikiProvenance>(),
                   impurity: domainLayerImpurity([
                     ["title", page.title],
                     ["summary", page.summary],
@@ -294,7 +294,7 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
                   write: wiki.overlay.saveKnowledgeArticle(projectId, goal, article),
                 }),
                 adr: ({ adr }) => ({
-                  provenance: Option.none<Provenance>(),
+                  provenance: Option.none<WikiProvenance>(),
                   impurity: Option.none(),
                   write: wiki.overlay.saveAdr(projectId, goal, {
                     ...adr,
@@ -309,7 +309,7 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
               }),
             ),
           delete: (removal) => ({
-            provenance: Option.none<Provenance>(),
+            provenance: Option.none<WikiProvenance>(),
             impurity: Option.none(),
             write: Match.value(removal).pipe(
               Match.discriminatorsExhaustive("kind")({
@@ -345,7 +345,9 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
       );
     });
 
-  const readPlanCodeAnalysisHandler = (input: typeof ReadPlanCodeAnalysisInput.Type) =>
+  const readPlanCodeDependencyAnalysisHandler = (
+    input: typeof ReadPlanCodeDependencyAnalysisInput.Type,
+  ) =>
     Effect.gen(function* () {
       const wiki = yield* Wiki;
       const current = yield* session;
@@ -377,6 +379,6 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
   return {
     readWiki: readWikiHandler,
     editWikiOverlay: editWikiOverlayHandler,
-    readPlanCodeAnalysis: readPlanCodeAnalysisHandler,
+    readPlanCodeDependencyAnalysis: readPlanCodeDependencyAnalysisHandler,
   };
 };

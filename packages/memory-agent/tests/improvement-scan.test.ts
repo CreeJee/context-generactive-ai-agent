@@ -13,7 +13,7 @@ import {
   type Scope,
 } from "effect";
 import { expect } from "vite-plus/test";
-import { StorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { Database } from "../src/db/database.ts";
 import { ItemInterpretation, ScanState } from "../src/improvements/contracts.ts";
 import { ProjectImprovement } from "../src/improvements/discovery.ts";
@@ -67,7 +67,7 @@ const fixture = Effect.fnUntraced(function* () {
         Layer.mergeAll(Projects.layerNoDeps, ProjectWorktrees.layer, interpreter, embedder),
       ),
       Layer.provideMerge(Database.layer(path.join(storage, "agent.db"))),
-      Layer.provideMerge(StorageFolder.layer(storage)),
+      Layer.provideMerge(EngineDataDirectory.layer(storage)),
       Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
     ),
   );

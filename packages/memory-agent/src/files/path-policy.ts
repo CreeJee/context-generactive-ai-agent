@@ -195,7 +195,7 @@ export const projectPathOf = Effect.fn("PathPolicy.projectPathOf")(function* (
 /**
  * A file an outside tool reads: in the project (or, in a Goal task, the user's project folder) as the
  * file tools read it ({@link resolveReadPath}), with the project rules; elsewhere as
- * {@link resolveOutsideToolPath} does.
+ * {@link resolveProjectExternalFilePath} does.
  */
 export const resolveReadablePath = Effect.fn("PathPolicy.resolveReadablePath")(function* (
   roots: ToolRoots,
@@ -209,7 +209,7 @@ export const resolveReadablePath = Effect.fn("PathPolicy.resolveReadablePath")(f
         absolute,
         stats,
       })),
-    onNone: () => resolveOutsideToolPath(roots, storageFolder, given, kind),
+    onNone: () => resolveProjectExternalFilePath(roots, storageFolder, given, kind),
   });
 });
 
@@ -230,12 +230,9 @@ const insideProject = (given: string, below: string) =>
  * such as a path that moved into the project after its call was approved as an outside write, is
  * refused with the relative path the file tools take.
  */
-export const resolveOutsideToolPath = Effect.fn("PathPolicy.resolveOutsideToolPath")(function* (
-  roots: ToolRoots,
-  storageFolder: string,
-  given: string,
-  kind: Kind,
-) {
+export const resolveProjectExternalFilePath = Effect.fn(
+  "PathPolicy.resolveProjectExternalFilePath",
+)(function* (roots: ToolRoots, storageFolder: string, given: string, kind: Kind) {
   yield* Effect.when(reject(given, "invalid_path"), Effect.succeed(!isAbsolute(given)));
   return yield* PathPlace.$match(yield* placePath(roots, given), {
     Root: ({ relative: below }) => insideProject(given, below),

@@ -84,7 +84,7 @@ const titles = {
   read_tool_result: msg({ message: "도구 결과 읽기", comment: "Tool call title in the editor" }),
   web_search: msg({ message: "웹 검색", comment: "Tool call title in the editor" }),
   read_web_page: msg({ message: "웹 페이지 읽기", comment: "Tool call title in the editor" }),
-  edit_memo: msg({ message: "진행 메모 편집", comment: "Tool call title in the editor" }),
+  edit_memo: msg({ message: "에이전트 진행 메모 편집", comment: "Tool call title in the editor" }),
   get_background_result: msg({
     message: "백그라운드 작업 결과 읽기",
     comment: "Tool call title in the editor",
@@ -128,8 +128,8 @@ const titles = {
   }),
   read_wiki: msg({ message: "위키 읽기", comment: "Tool call title in the editor" }),
   edit_wiki_overlay: msg({ message: "위키 편집", comment: "Tool call title in the editor" }),
-  read_plan_code_analysis: msg({
-    message: "Plan 의존 관계 확인",
+  read_plan_code_dependency_analysis: msg({
+    message: "코드 의존 관계 분석",
     comment: "Tool call title in the editor",
   }),
   read_deferred_tools: msg({ message: "도구 찾기", comment: "Tool call title in the editor" }),
@@ -191,7 +191,10 @@ const views = HashMap.fromIterable<string, ToolViewMessage>([
   ["edit_domain_questions", { title: titles.edit_domain_questions, kind: "other" }],
   ["read_wiki", { title: titles.read_wiki, kind: "other" }],
   ["edit_wiki_overlay", { title: titles.edit_wiki_overlay, kind: "other" }],
-  ["read_plan_code_analysis", { title: titles.read_plan_code_analysis, kind: "other" }],
+  [
+    "read_plan_code_dependency_analysis",
+    { title: titles.read_plan_code_dependency_analysis, kind: "other" },
+  ],
   [readDeferredToolsName, { title: titles.read_deferred_tools, kind: "other" }],
 ]);
 

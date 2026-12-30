@@ -11,7 +11,7 @@ import {
   removedMemoSql,
   suppressedMemoryToolSql,
 } from "./maintenance-rules.ts";
-import { createSupersededReads } from "./superseded-reads.ts";
+import { createSupersededFileReads } from "./superseded-reads.ts";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
 
@@ -83,7 +83,7 @@ const make = Effect.gen(function* () {
       (rows) => rows.length > 0,
     );
   // Stores older than the rule recorded their reads without it.
-  const supersedeEarlierReads = yield* createSupersededReads;
+  const supersedeEarlierReads = yield* createSupersededFileReads;
 
   /** One memory node's repairs, in the batch's transaction. */
   const repairEntry = Effect.fnUntraced(function* (id: string) {

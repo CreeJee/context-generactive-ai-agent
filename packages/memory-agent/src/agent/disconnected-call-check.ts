@@ -1,8 +1,8 @@
 import { Context, Effect, Equal, FileSystem, Layer, Match, Option, Schema } from "effect";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import {
   projectPathOf,
-  resolveOutsideToolPath,
+  resolveProjectExternalFilePath,
   resolveRootPath,
   type ToolRoots,
 } from "../files/path-policy.ts";
@@ -119,7 +119,7 @@ const compared = (now: FileState, intent: FileIntent) =>
  */
 const make = Effect.gen(function* () {
   const platform = yield* Effect.context<FileSystem.FileSystem>();
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   return {
     /** The check of a thread's disconnected calls, for its runs' tools: see {@link checker}. */
     checkerFor: (options: { readonly roots: ToolRoots }) =>
@@ -147,7 +147,12 @@ const checker = (options: {
     const inProject = Option.isSome(yield* projectPathOf(roots, intent.path));
     const target =
       intent.outside && !inProject
-        ? yield* resolveOutsideToolPath(roots, options.storageFolder, intent.path, "new-or-file")
+        ? yield* resolveProjectExternalFilePath(
+            roots,
+            options.storageFolder,
+            intent.path,
+            "new-or-file",
+          )
         : yield* resolveRootPath(roots, intent.path, "new-or-file");
     return yield* target.stats === undefined
       ? Effect.succeed<FileState>(Option.none())

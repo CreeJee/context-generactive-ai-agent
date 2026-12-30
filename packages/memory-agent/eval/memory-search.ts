@@ -12,7 +12,7 @@ import { nodePlatform } from "../src/runtime/node-platform.ts";
 import { path } from "../src/runtime/synchronous-path.ts";
 const { join } = path;
 import { SecretStore } from "../src/secrets/store.ts";
-import { StorageFolder, defaultStorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory, defaultStorageFolder } from "../src/settings/storage-folder.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
 import { Embedder } from "../src/memory/embedding/embedder.ts";
 import { localModel, modelFile } from "../src/memory/embedding/models.ts";
@@ -63,7 +63,7 @@ const modelFound = await nodePlatform.runPromise(
 );
 if (!modelFound) throw new Error(`model missing: ${embeddingModel}`);
 
-const sharedModels = StorageFolder.layer(home);
+const sharedModels = EngineDataDirectory.layer(home);
 const embedder = Embedder.localFile("gpu").pipe(Layer.provide(sharedModels));
 const quantized = Embedder.localFile("cpu").pipe(Layer.provide(sharedModels));
 

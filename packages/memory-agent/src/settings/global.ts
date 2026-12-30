@@ -25,10 +25,10 @@ import {
   EmbeddingChoice,
   GpuCheck,
   GoalTaskConcurrency,
-  ContextStrategyId,
+  ConversationContextStrategyId,
   SummaryStartPercent,
 } from "./contracts.ts";
-import { StorageFolder } from "./storage-folder.ts";
+import { EngineDataDirectory } from "./storage-folder.ts";
 
 /**
  * `gpuCheck` as earlier releases wrote it: up to 0.0.17 the case named under `status`, up to 0.2.0
@@ -105,8 +105,8 @@ export const Settings = Schema.Struct({
   gpuCheck: Schema.optional(GpuCheck),
   /** `defaultSummaryStartPercent` when unset. */
   summaryStartPercent: Schema.optional(SummaryStartPercent),
-  /** `defaultContextStrategy` when unset. Read via `ContextStrategies`. */
-  contextStrategy: Schema.optional(ContextStrategyId),
+  /** `defaultConversationContextStrategy` when unset. Read via `ContextStrategies`. */
+  contextStrategy: Schema.optional(ConversationContextStrategyId),
   /** Half the CPU cores (1 to 4) when unset; read via `BoardSettings`. */
   goalTaskConcurrency: Schema.optional(GoalTaskConcurrency),
   /** The planner's model; the selected model when unset. Read via `ActiveProvider.selectedFor`. */
@@ -143,7 +143,7 @@ export class GlobalSettingsFailed extends Schema.TaggedError<
 }) {}
 
 const make = Effect.gen(function* () {
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(storage.path, "config.json");

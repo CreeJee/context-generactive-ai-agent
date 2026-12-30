@@ -35,7 +35,7 @@ import { ApprovedTools } from "../tools/approved.ts";
 import { approvalRequiredToolNamesFor } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
 import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
-import { OutsideTools } from "../tools/outside-project.ts";
+import { ProjectExternalFileTools } from "../tools/outside-project.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { SkillTools, type SkillToolset } from "../tools/skills.ts";
 import type { GoalArtifact, GoalTask } from "../goals/goal-state.ts";
@@ -287,7 +287,7 @@ const make = Effect.gen(function* () {
   const projectCommands = yield* ProjectCommands;
   const active = yield* ActiveProvider;
   const fileTools = yield* FileTools;
-  const outsideTools = yield* OutsideTools;
+  const outsideTools = yield* ProjectExternalFileTools;
   const memoryTools = yield* MemoryTools;
   const approvedTools = yield* ApprovedTools;
   const mcpServers = yield* McpServers;

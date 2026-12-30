@@ -2,7 +2,7 @@ import { Array as Arr, Context, Data, Effect, Layer, Option, type Path, Ref, Str
 import { logFailure } from "../../runtime/logged-failures.ts";
 import type { EmbeddingChoice } from "../../settings/contracts.ts";
 import { GlobalSettings } from "../../settings/global.ts";
-import { StorageFolder } from "../../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../../settings/storage-folder.ts";
 import { ChangeEvents } from "../../events/changes.ts";
 import { type DownloadPurpose, type EmbeddingOverview, ModelDownload } from "./contracts.ts";
 import {
@@ -24,7 +24,7 @@ export const GpuState = Data.taggedEnum<GpuState>();
 
 const make = Effect.gen(function* () {
   const config = yield* GlobalSettings;
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   const events = yield* ChangeEvents;
   const embedder = yield* Embedder;
   const indexer = yield* Indexer;

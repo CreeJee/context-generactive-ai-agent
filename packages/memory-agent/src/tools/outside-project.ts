@@ -1,7 +1,7 @@
 import * as Num from "effect/Number";
 import { Context, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { listOutsideFilesEffect, createSnapshots } from "../files/listing.ts";
 import {
   projectPathOf,
@@ -83,7 +83,7 @@ const searchOutsideFile = {
 } as const;
 
 const make = Effect.gen(function* () {
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   const files = yield* FileTools;
   const snapshots = yield* createSnapshots();
   const readPage = yield* createTextPageReader;
@@ -274,7 +274,7 @@ const insideProjectNote = (given: string, fileTool: string) =>
  * (`projectPathOf`), with a note that says so; else `otherwise`. A path that cannot be placed
  * fails as a refusal that changed nothing.
  */
-export const byPathPlace = Effect.fn("OutsideTools.byPathPlace")(function* <
+export const byPathPlace = Effect.fn("ProjectExternalFileTools.byPathPlace")(function* <
   A extends object,
   E,
   R,
@@ -294,8 +294,9 @@ export const byPathPlace = Effect.fn("OutsideTools.byPathPlace")(function* <
 });
 
 /** Read-only access to files outside the project, credentials excluded. */
-export class OutsideTools extends Context.Service<OutsideTools, Effect.Success<typeof make>>()(
-  "memory-agent/tools/outside-project/OutsideTools",
-) {
-  static readonly layer = Layer.effect(OutsideTools, make);
+export class ProjectExternalFileTools extends Context.Service<
+  ProjectExternalFileTools,
+  Effect.Success<typeof make>
+>()("memory-agent/tools/outside-project/ProjectExternalFileTools") {
+  static readonly layer = Layer.effect(ProjectExternalFileTools, make);
 }

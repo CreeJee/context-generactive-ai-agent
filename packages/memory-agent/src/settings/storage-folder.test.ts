@@ -2,7 +2,7 @@ import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { layer } from "@effect/vitest";
 import { Effect, FileSystem, Layer } from "effect";
 import { expect } from "vite-plus/test";
-import { removeStorageLeftovers, StorageFolder } from "./storage-folder.ts";
+import { removeStorageLeftovers, EngineDataDirectory } from "./storage-folder.ts";
 
 layer(Layer.merge(NodeFileSystem.layer, NodePath.layer))("storage leftovers", (it) => {
   it.effect("removes only the folders earlier versions left behind", () =>
@@ -16,7 +16,9 @@ layer(Layer.merge(NodeFileSystem.layer, NodePath.layer))("storage leftovers", (i
       );
       yield* fs.writeFileString(`${root}/goal-worker-assets-0RQdSp/worker.mjs`, "");
 
-      yield* removeStorageLeftovers.pipe(Effect.provideService(StorageFolder, { path: root }));
+      yield* removeStorageLeftovers.pipe(
+        Effect.provideService(EngineDataDirectory, { path: root }),
+      );
 
       expect((yield* fs.readDirectory(root)).toSorted()).toEqual(["models", "vectors"]);
       expect(yield* fs.readDirectory(`${root}/models`)).toEqual(["CreeJee"]);

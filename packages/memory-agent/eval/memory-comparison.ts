@@ -28,7 +28,7 @@ import { fakeEmbedderLayer } from "../src/testing/fake-embedder.ts";
 import { path } from "../src/runtime/synchronous-path.ts";
 const { join } = path;
 import { SecretStore } from "../src/secrets/store.ts";
-import { StorageFolder, defaultStorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory, defaultStorageFolder } from "../src/settings/storage-folder.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
 import { Embedder } from "../src/memory/embedding/embedder.ts";
 import { type EmbeddingRole, localModel, modelFile } from "../src/memory/embedding/models.ts";
@@ -77,7 +77,7 @@ const modelStages = Option.match(Arr.head(readableModes), {
   onNone: (): readonly Stage[] => [],
   onSome: (mode) => {
     // The models are the engine's own; a stage's temporary storage would download them again.
-    const embedder = Embedder.localFile(mode).pipe(Layer.provide(StorageFolder.layer(home)));
+    const embedder = Embedder.localFile(mode).pipe(Layer.provide(EngineDataDirectory.layer(home)));
     const model = `로컬 모델(${mode} 파일)`;
     return [
       { name: "real-embed", detail: `${model} + trigram`, embedder, text: true, morph: false },

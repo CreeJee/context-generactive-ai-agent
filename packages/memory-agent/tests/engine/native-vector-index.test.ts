@@ -2,7 +2,7 @@ import { Effect, FileSystem, Layer, Logger, Path } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import { layer } from "@effect/vitest";
 import { expect } from "vite-plus/test";
-import { StorageFolder } from "../../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../../src/settings/storage-folder.ts";
 import { Database } from "../../src/db/database.ts";
 import { EmbedderRuntime, Embedder } from "../../src/memory/embedding/embedder.ts";
 import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
@@ -14,7 +14,7 @@ const nativeIndex = Effect.gen(function* () {
   const path = yield* Path.Path;
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "native-vector-factory-" });
   const foundation = Layer.mergeAll(
-    StorageFolder.layer(directory),
+    EngineDataDirectory.layer(directory),
     Database.layer(path.join(directory, "memory.sqlite")),
     Layer.succeed(Embedder, {
       identity: "native-factory-fixture",

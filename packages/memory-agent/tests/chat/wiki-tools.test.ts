@@ -237,7 +237,7 @@ describe("wiki tools", () => {
         adrEdit("adr-old", { state: "superseded", supersededBy: "adr-new" }),
       );
       yield* tools.editWikiOverlay(adrEdit("adr-new", { state: "accepted" }));
-      const report = yield* tools.readPlanCodeAnalysis({});
+      const report = yield* tools.readPlanCodeDependencyAnalysis({});
       expect(report).toMatchObject({
         missingDependencies: [{ from: "a", to: "b", fromFile: "a.ts", toFile: "b.ts" }],
         relatedAdrs: [{ goalTaskId: "a", adrIds: ["adr-new"] }],

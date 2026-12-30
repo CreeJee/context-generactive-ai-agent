@@ -5,7 +5,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SqlClient } from "effect/sql";
 import { GlobalSettings } from "../settings/global.ts";
 import { BoardSettings } from "../settings/board-settings.ts";
-import { StorageFolder } from "../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { Database } from "../db/database.ts";
 import { ChangeEvents } from "../events/changes.ts";
 import { canonicalPathEffect } from "../files/paths.ts";
@@ -159,7 +159,7 @@ const goalTaskQueueOwnerBase = (fixture: BoardFixture, cores: number) =>
       ),
     ),
     Layer.provideMerge(
-      Layer.mergeAll(Database.layer(fixture.database), StorageFolder.layer(fixture.storage)),
+      Layer.mergeAll(Database.layer(fixture.database), EngineDataDirectory.layer(fixture.storage)),
     ),
     Layer.provideMerge(nodePlatformLayer),
   );

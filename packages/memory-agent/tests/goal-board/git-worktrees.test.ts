@@ -4,7 +4,7 @@ import { Config, Deferred, Effect, Fiber, FileSystem, Layer, Option, Path } from
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect, vi } from "vite-plus/test";
 import { layer } from "@effect/vitest";
-import { StorageFolder } from "../../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../../src/settings/storage-folder.ts";
 import { resolveRootPath } from "../../src/files/path-policy.ts";
 import {
   canonicalPathEffect,
@@ -53,7 +53,7 @@ const fixture = Effect.gen(function* () {
   const worktreesLayer = gitGoalTaskWorktreesLayer(path.join(home, "worktrees")).pipe(
     Layer.provide(
       Layer.mergeAll(
-        StorageFolder.layer(path.join(home, ".context-generactive-agent")),
+        EngineDataDirectory.layer(path.join(home, ".context-generactive-agent")),
         NodeCrypto.layer,
       ),
     ),

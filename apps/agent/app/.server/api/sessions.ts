@@ -24,7 +24,7 @@ import {
   Wiki,
   DomainQuestions,
   allCopyText,
-  preReleaseBriefing,
+  goalMergeBriefing,
   domainQuestionBundles,
   wikiDiff,
 } from "memory-agent";
@@ -242,7 +242,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
       briefing: ({ params: { session } }) =>
         Effect.gen(function* () {
           const { projectId, goalInstanceId } = yield* goalOf(session);
-          return yield* preReleaseBriefing(projectId, goalInstanceId);
+          return yield* goalMergeBriefing(projectId, goalInstanceId);
         }).pipe(
           Effect.provideService(Wiki, wiki),
           Effect.provideService(DomainQuestions, domainQuestions),

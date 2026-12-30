@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import type { SecureRandom } from "effect/crypto";
 import type { StoredMessage } from "../chat-store/schema.ts";
 import { asRunFailed, type RunHook } from "../runs/run.ts";
-import type { ModelNotices } from "../sessions/model-notices.ts";
+import type { EngineMessagesToModel } from "../sessions/model-notices.ts";
 import {
   hasDelegationNotices,
   heardBy,
@@ -17,7 +17,7 @@ import {
  * (sender `task`).
  */
 export const delegationNotices = (services: {
-  readonly notices: ModelNotices["Service"];
+  readonly notices: EngineMessagesToModel["Service"];
   readonly crypto: SecureRandom.SecureRandom["Service"];
 }) => {
   const { notices, crypto } = services;

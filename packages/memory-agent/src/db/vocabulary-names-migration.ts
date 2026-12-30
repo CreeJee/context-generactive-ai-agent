@@ -285,7 +285,11 @@ const renamedTools: ReadonlyArray<RenamedTool> = [
       values: { ...goalTaskNames.values, list: goalNames.fields },
     },
   },
-  { before: "resolve_plan_graph", after: "read_plan_code_analysis", names: goalTaskIdNames },
+  {
+    before: "resolve_plan_graph",
+    after: "read_plan_code_dependency_analysis",
+    names: goalTaskIdNames,
+  },
   { before: "web_fetch", after: "read_web_page" },
   { before: "__lazy__tool__discovery__", after: "read_deferred_tools" },
   {
@@ -311,6 +315,7 @@ const renamedTools: ReadonlyArray<RenamedTool> = [
   { before: "yield_card", after: "request_goal_task_decision" },
   { before: "record_card_verdict", after: "record_verification_result" },
   { before: "read_goal_questions", after: "read_domain_questions" },
+  { before: "read_pre_release_briefing", after: "read_goal_merge_briefing" },
   {
     before: "edit_goal_questions",
     after: "edit_domain_questions",

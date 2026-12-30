@@ -33,7 +33,7 @@ describe("the title of a tool that keeps its name", () => {
     [
       "edit_memo",
       { add: [{ kind: "open", text: "첫 줄\n둘째 줄" }], remove: ["m1"] },
-      "진행 메모 편집 · 첫 줄 둘째 줄, -m1",
+      "에이전트 진행 메모 편집 · 첫 줄 둘째 줄, -m1",
     ],
     [
       "edit_plan",

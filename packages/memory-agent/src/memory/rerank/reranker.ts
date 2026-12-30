@@ -14,7 +14,7 @@ import {
   Stream,
 } from "effect";
 import { RpcClient, type RpcClientError } from "effect/rpc";
-import { StorageFolder } from "../../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../../settings/storage-folder.ts";
 import { logFailure } from "../../runtime/logged-failures.ts";
 import { onnxWorker } from "../onnx-worker.ts";
 import {
@@ -120,7 +120,7 @@ const RerankState = Data.taggedEnum<RerankState>();
  * or is lost leaves the reranker off until the engine restarts or a retry loads it again.
  */
 const makeLocal = Effect.gen(function* () {
-  const storage = yield* StorageFolder;
+  const storage = yield* EngineDataDirectory;
   const paths = yield* Path.Path;
   const scope = yield* Effect.scope;
   const state = yield* Ref.make<RerankState>(RerankState.loading());

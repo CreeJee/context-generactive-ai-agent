@@ -30,7 +30,7 @@ import {
   type SessionSummary,
   SummaryEnd,
 } from "../chat-store/metadata.ts";
-import { type ModelNoticeNote, StoredMessage } from "../chat-store/schema.ts";
+import { type EngineMessageToModelNote, StoredMessage } from "../chat-store/schema.ts";
 import { firstChange } from "../chat-store/thread-messages.ts";
 import { asRunFailed, type RunHook } from "../runs/run.ts";
 import { ignoreLogged } from "../runtime/logged-failures.ts";
@@ -84,7 +84,7 @@ export interface ConversationMessage {
    */
   readonly thinking?: ReadonlyArray<{ readonly content: string }> | undefined;
   /** Present when the engine sent the user message; it is no user statement and has no user memory node. */
-  readonly modelNotice?: ModelNoticeNote | undefined;
+  readonly modelNotice?: EngineMessageToModelNote | undefined;
   /** Present on an assistant message whose run failed or was cancelled; no request sends it again. */
   readonly stopReason?: string | undefined;
 }

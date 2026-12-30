@@ -15,7 +15,7 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, type SqlError } from "effect/sql";
-import { StorageFolder } from "../../settings/storage-folder.ts";
+import { EngineDataDirectory } from "../../settings/storage-folder.ts";
 import { failureAnnotations, failureTags } from "../../runtime/logged-failures.ts";
 import { runtimeWorker } from "../../runtime/resources.ts";
 import { NativeOwner } from "../native-search/client.ts";
@@ -91,7 +91,7 @@ const stoppedBy = <E>(cause: Cause.Cause<E>) =>
 const nativeOwnerLayer = Layer.effectContext(
   Effect.gen(function* () {
     const paths = yield* Path.Path;
-    const storage = yield* StorageFolder;
+    const storage = yield* EngineDataDirectory;
     const sql = yield* SqlClient.SqlClient;
     const embedder = yield* Embedder;
     const crypto = yield* SecureRandom.SecureRandom;

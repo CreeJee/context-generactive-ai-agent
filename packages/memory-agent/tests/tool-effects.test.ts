@@ -5,7 +5,7 @@ import {
   recordVerificationResult,
   requestGoalTaskDecision,
 } from "../src/goal-board/goal-task-agent-runner.ts";
-import { ProgressMemos } from "../src/memory/progress-memo.ts";
+import { AgentProgressMemos } from "../src/memory/progress-memo.ts";
 import { ProjectCommands } from "../src/projects/commands.ts";
 import { ProjectVocabulary } from "../src/projects/project-vocabulary.ts";
 import { Subagents } from "../src/subagents/subagents.ts";
@@ -20,7 +20,7 @@ import {
 import { FileTools } from "../src/tools/files.ts";
 
 import { MemoryToolScope, MemoryTools } from "../src/tools/memory.ts";
-import { OutsideTools } from "../src/tools/outside-project.ts";
+import { ProjectExternalFileTools } from "../src/tools/outside-project.ts";
 import { SkillTools } from "../src/tools/skills.ts";
 import { WebTools } from "../src/tools/web-page.ts";
 import { recordAgentAssumption } from "../src/goals/question-tools.ts";
@@ -47,7 +47,7 @@ testAgent()("builtin tool effects", (it) => {
           Effect.succeed([]),
         );
         const files = (yield* FileTools).toolsFor(project);
-        const outside = (yield* OutsideTools).toolsFor(project);
+        const outside = (yield* ProjectExternalFileTools).toolsFor(project);
         const approved = (yield* ApprovedTools).toolsFor(project);
         const skills = yield* (yield* SkillTools).toolsFor(project, session.id);
         const web = yield* (yield* WebTools).runTools;
@@ -56,7 +56,7 @@ testAgent()("builtin tool effects", (it) => {
           goalTools.toolsFor(session.id, phase, binding.runId),
         );
         const boardTools = (yield* BoardTools).toolsFor(session.id, binding.runId);
-        const memos = (yield* ProgressMemos).toolFor(binding);
+        const memos = (yield* AgentProgressMemos).toolFor(binding);
         const commands = (yield* ProjectCommands).toolFor(project.id);
         const editVocabulary = (yield* ProjectVocabulary).toolFor(project.id);
         const children = yield* (yield* Subagents).toolsFor({

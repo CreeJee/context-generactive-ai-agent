@@ -4,7 +4,7 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { RunStore } from "../../src/runs/store.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { messageText } from "../../src/agent/compaction.ts";
-import { ModelNotices } from "../../src/sessions/model-notices.ts";
+import { EngineMessagesToModel } from "../../src/sessions/model-notices.ts";
 import { boardRunId } from "../../src/goal-board/board-run.ts";
 import { Subagents } from "../../src/subagents/subagents.ts";
 import type { ScriptedInvocation, ScriptedResponse } from "../../src/testing/scripted-model.ts";
@@ -507,7 +507,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         ),
       ).toBe(0);
       // Follow-ups start only from notices the session does not hold; cancel holds them.
-      expect(yield* (yield* current(ModelNotices)).wakes(sessionId)).toBe(false);
+      expect(yield* (yield* current(EngineMessagesToModel)).wakes(sessionId)).toBe(false);
       expect((yield* agent.status(sessionId)).running).toBeNull();
       expect(
         yield* count("SELECT count(*) AS count FROM chat_runs WHERE thread_id = ?", sessionId),
@@ -650,14 +650,14 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
           idempotencyKey: `${sessionId}:crash-delivery`,
         });
         expect(
-          (yield* (yield* current(ModelNotices)).untoldDelegationNotices(
+          (yield* (yield* current(EngineMessagesToModel)).untoldDelegationNotices(
             sessionId,
             HashSet.empty(),
           )).map((entry) => entry.id),
         ).toContain(noticeId);
         yield* env.reopen;
         expect(
-          (yield* (yield* env.use(ModelNotices)).untoldDelegationNotices(
+          (yield* (yield* env.use(EngineMessagesToModel)).untoldDelegationNotices(
             sessionId,
             HashSet.empty(),
           )).map((entry) => entry.id),
@@ -684,10 +684,10 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         idempotencyKey: `${sessionId}:held-notice`,
       });
       expect(noticeId).not.toBeNull();
-      expect(yield* (yield* current(ModelNotices)).wakes(sessionId)).toBe(false);
+      expect(yield* (yield* current(EngineMessagesToModel)).wakes(sessionId)).toBe(false);
       yield* env.reopen;
       const reopened = yield* env.use(AgentDelegations);
-      const told = yield* env.use(ModelNotices);
+      const told = yield* env.use(EngineMessagesToModel);
       expect(yield* reopened.parentNoticesSuspended(sessionId)).toBe(true);
       expect(yield* told.wakes(sessionId)).toBe(false);
       yield* reopened.resumeParentNotices(sessionId);

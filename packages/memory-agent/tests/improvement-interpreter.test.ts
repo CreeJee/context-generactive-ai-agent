@@ -5,7 +5,7 @@ import type { LanguageModel } from "effect/ai";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
 import { GlobalSettings } from "../src/settings/global.ts";
-import { StorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { type ImprovementItem, ItemInterpretation } from "../src/improvements/contracts.ts";
 import { ImprovementInterpreter } from "../src/improvements/interpreter.ts";
 import { ActiveProvider } from "../src/providers/active-provider.ts";
@@ -84,7 +84,9 @@ const interpreter = Effect.fnUntraced(function* (replies: readonly Reply[]) {
     ImprovementInterpreter.layer.pipe(
       Layer.provideMerge(ActiveProvider.layer),
       Layer.provideMerge(ProviderRegistry.layer([openai], [openai.runtime])),
-      Layer.provideMerge(GlobalSettings.layer.pipe(Layer.provide(StorageFolder.layer(storage)))),
+      Layer.provideMerge(
+        GlobalSettings.layer.pipe(Layer.provide(EngineDataDirectory.layer(storage))),
+      ),
       Layer.provideMerge(NodeCrypto.layer),
     ),
   );

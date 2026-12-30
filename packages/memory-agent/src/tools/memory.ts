@@ -12,7 +12,7 @@ import {
 } from "effect";
 import { MemoryEdgeSearch } from "../memory/edge-search.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../memory/evidence.ts";
-import { Interpretations } from "../memory/interpretations.ts";
+import { StatementInterpretations } from "../memory/interpretations.ts";
 import { MemoryNodes } from "../memory/nodes.ts";
 import { MemorySearch, type MemorySearchProject } from "../memory/search.ts";
 import { optionalProperty } from "../optional-property.ts";
@@ -126,7 +126,7 @@ export interface MemoryToolEnvironment {
   readonly search: MemorySearch["Service"];
   readonly memoryNodes: MemoryNodes["Service"];
   readonly linkSearch: MemoryEdgeSearch["Service"];
-  readonly interpretations: Interpretations["Service"];
+  readonly interpretations: StatementInterpretations["Service"];
 }
 
 /**
@@ -141,12 +141,12 @@ export type MemoryToolScope = Data.TaggedEnum<{
 export const MemoryToolScope = Data.taggedEnum<MemoryToolScope>();
 
 /** The memory services the tools' calls use. */
-type MemoryService = MemorySearch | MemoryNodes | MemoryEdgeSearch | Interpretations;
+type MemoryService = MemorySearch | MemoryNodes | MemoryEdgeSearch | StatementInterpretations;
 const memoryServices = (env: MemoryToolEnvironment): Context.Context<MemoryService> =>
   Context.make(MemorySearch, env.search).pipe(
     Context.add(MemoryNodes, env.memoryNodes),
     Context.add(MemoryEdgeSearch, env.linkSearch),
-    Context.add(Interpretations, env.interpretations),
+    Context.add(StatementInterpretations, env.interpretations),
   );
 
 /**
@@ -270,7 +270,7 @@ const make = Effect.gen(function* () {
     search: yield* MemorySearch,
     memoryNodes: yield* MemoryNodes,
     linkSearch: yield* MemoryEdgeSearch,
-    interpretations: yield* Interpretations,
+    interpretations: yield* StatementInterpretations,
   };
   // The other projects each conversation's find_memory last listed. The list sits in the tool
   // definitions at the head of every request, so its order only changes when the projects do:

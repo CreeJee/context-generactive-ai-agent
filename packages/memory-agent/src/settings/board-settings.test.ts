@@ -8,7 +8,7 @@ import {
   BoardSettings,
   BoardSettingsRefused,
 } from "./board-settings.ts";
-import { StorageFolder } from "./storage-folder.ts";
+import { EngineDataDirectory } from "./storage-folder.ts";
 
 /** Builds a layer in the test's scope and provides what it made. */
 const provideLayer =
@@ -22,7 +22,7 @@ const withSettings = <A, E>(cores: number, program: Effect.Effect<A, E, BoardSet
     const storage = yield* fs.makeTempDirectoryScoped();
     const layer = BoardSettings.layer(cores).pipe(
       Layer.provide(GlobalSettings.layer),
-      Layer.provide(StorageFolder.layer(storage)),
+      Layer.provide(EngineDataDirectory.layer(storage)),
     );
     return yield* provideLayer(layer)(program);
   }).pipe(provideLayer(NodeFileSystem.layer), Effect.scoped);

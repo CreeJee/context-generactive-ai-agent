@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { NodeCrypto, NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Context, Effect, FileSystem, Layer, Path, PlatformError } from "effect";
-import { StorageFolder } from "../src/settings/storage-folder.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { Database } from "../src/db/database.ts";
 import {
   ProjectHostFailed,
@@ -24,7 +24,7 @@ const workspace = Effect.fnUntraced(function* () {
     const services = yield* Layer.build(
       Projects.layerNoDeps.pipe(
         Layer.provide(Database.layer(path.join(storage, "agent.db"))),
-        Layer.provide(StorageFolder.layer(storage)),
+        Layer.provide(EngineDataDirectory.layer(storage)),
         Layer.provide(
           Layer.mergeAll(
             NodeCrypto.layer,

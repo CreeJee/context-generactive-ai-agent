@@ -139,7 +139,7 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
     }),
   );
 
-  it.effect("gives the Goal's pre-release briefing", () =>
+  it.effect("gives the Goal merge briefing", () =>
     Effect.gen(function* () {
       const { api, id } = yield* withGoal;
       expect(yield* api.briefing(id)).toMatchObject({

@@ -8,12 +8,12 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  */
 
 /** Where an entry came from; `quote` is the words it rests on. */
-export const Provenance = Schema.Struct({
+export const WikiProvenance = Schema.Struct({
   source: Schema.Literals(["user", "memory", "code_confirmed"]),
   quote: Schema.String,
   memoryNodeId: Schema.optional(Schema.String),
 });
-export type Provenance = typeof Provenance.Type;
+export type WikiProvenance = typeof WikiProvenance.Type;
 
 /** The spec that checks a rule. */
 export const SpecAnchor = Schema.Struct({
@@ -26,7 +26,7 @@ export const DomainRule = Schema.Struct({
   slug: Schema.String,
   ruleId: Schema.String,
   body: Schema.String,
-  provenance: Provenance,
+  provenance: WikiProvenance,
   specAnchor: Schema.optional(SpecAnchor),
 });
 export type DomainRule = typeof DomainRule.Type;
@@ -77,7 +77,7 @@ export const WikiVocabularyEntry = Schema.Struct({
   englishName: Schema.String,
   meaning: Schema.String,
   forbiddenSynonyms: Schema.Array(Schema.String),
-  provenance: Provenance,
+  provenance: WikiProvenance,
 });
 export type WikiVocabularyEntry = typeof WikiVocabularyEntry.Type;
 
@@ -100,7 +100,7 @@ export const KnowledgeArticle = Schema.Struct({
   title: Schema.String,
   summary: Schema.String,
   body: Schema.String,
-  provenance: Provenance,
+  provenance: WikiProvenance,
   relatedDomainSlugs: Schema.Array(Schema.String),
 });
 export type KnowledgeArticle = typeof KnowledgeArticle.Type;

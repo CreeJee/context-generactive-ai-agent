@@ -29,7 +29,7 @@ import {
   WikiCommand,
   WikiCommandResult,
 } from "../api/engine-api/sessions.ts";
-import { PreReleaseBriefingView } from "../goal-board/pre-release-briefing.ts";
+import { GoalMergeBriefingView } from "../goal-board/goal-merge-briefing.ts";
 import { QuestionAnswer } from "../questions/contracts.ts";
 import {
   EngineVersion,
@@ -1085,7 +1085,7 @@ function createEngineApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     wiki: (sessionId: string) =>
       request(SessionWikiView, `/api/sessions/${encodeURIComponent(sessionId)}/wiki`),
 
-    /** Locks the Goal's spec (Goal checkpoint ①) or opens it again. */
+    /** Locks the Goal's spec or opens it again. */
     changeWiki: (sessionId: string, command: WikiCommand) =>
       send(
         WikiCommand,
@@ -1107,9 +1107,9 @@ function createEngineApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(questionId)}`,
       ),
 
-    /** The Goal's 배포 전 브리핑 (Goal checkpoint ②). */
+    /** The Goal 병합 브리핑. */
     briefing: (sessionId: string) =>
-      request(PreReleaseBriefingView, `/api/sessions/${encodeURIComponent(sessionId)}/briefing`),
+      request(GoalMergeBriefingView, `/api/sessions/${encodeURIComponent(sessionId)}/briefing`),
 
     /**
      * Puts the conversation's Goal in front of `before`'s among the project's Goals, or last; the

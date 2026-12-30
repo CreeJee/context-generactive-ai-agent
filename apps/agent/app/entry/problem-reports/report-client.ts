@@ -4,8 +4,8 @@ import {
   ReportDeliveryCommand,
   ReportDeliveryResult,
   ReportDeliveryStatus,
-  ReportDiagnosis,
-  ReportDiagnosisInput,
+  ProblemReportDiagnosis,
+  ProblemReportDiagnosisInput,
 } from "memory-agent/engine-api";
 import { engineFetch } from "../shared/engine-restart";
 
@@ -63,13 +63,13 @@ export function makeProblemReportClient(fetcher: typeof fetch) {
       init: { cache: "no-store" },
     });
 
-  const diagnosisInput = Schema.fromJsonString(ReportDiagnosisInput);
+  const diagnosisInput = Schema.fromJsonString(ProblemReportDiagnosisInput);
   const requestDiagnosis = Effect.fn("Report.requestDiagnosis")(function* (
-    input: ReportDiagnosisInput,
+    input: ProblemReportDiagnosisInput,
   ) {
     const body = yield* Schema.encodeEffect(diagnosisInput)(input);
     return yield* request({
-      schema: ReportDiagnosis,
+      schema: ProblemReportDiagnosis,
       operation: "diagnosis",
       url: "/api/problem-reports/diagnosis",
       init: { method: "POST", headers: { "Content-Type": "application/json" }, body },

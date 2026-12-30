@@ -2,7 +2,7 @@ import { layer } from "@effect/vitest";
 import { Context, Effect, Layer } from "effect";
 import { expect } from "vite-plus/test";
 import { MemoryEdgeSearch } from "../../src/memory/edge-search.ts";
-import { Interpretations } from "../../src/memory/interpretations.ts";
+import { StatementInterpretations } from "../../src/memory/interpretations.ts";
 import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import {
@@ -21,7 +21,7 @@ const environment = Effect.gen(function* () {
     search: yield* MemorySearch,
     memoryNodes: yield* MemoryNodes,
     linkSearch: yield* MemoryEdgeSearch,
-    interpretations: yield* Interpretations,
+    interpretations: yield* StatementInterpretations,
   };
 });
 

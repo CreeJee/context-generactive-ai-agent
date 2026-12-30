@@ -7,7 +7,7 @@ import {
   folderMentions,
   isPlainPath,
   mapUserFolderMentions,
-  resolveOutsideToolPath,
+  resolveProjectExternalFilePath,
   resolveRootPath,
   resolveWorkingDirectory,
   type ToolRoots,
@@ -139,7 +139,7 @@ describe("outside tool paths", () => {
     Effect.gen(function* () {
       const { user, outside, storage, project, goalTaskRun, path } = yield* layout();
       const refusal = (roots: ToolRoots, given: string) =>
-        resolveOutsideToolPath(roots, storage, given, "file").pipe(
+        resolveProjectExternalFilePath(roots, storage, given, "file").pipe(
           Effect.as({ reason: "ok", target: undefined }),
           Effect.catchTag("PathRejected", ({ reason, target }) =>
             Effect.succeed({ reason, target }),
@@ -162,8 +162,12 @@ describe("outside tool paths", () => {
         target: undefined,
       });
       expect(
-        (yield* resolveOutsideToolPath(project, storage, path.join(outside, "notes.md"), "file"))
-          .absolute,
+        (yield* resolveProjectExternalFilePath(
+          project,
+          storage,
+          path.join(outside, "notes.md"),
+          "file",
+        )).absolute,
       ).toBe(path.join(outside, "notes.md"));
     }).pipe(withTestPlatform),
   );

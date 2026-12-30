@@ -5,7 +5,7 @@ import { AgentAssumption, DomainQuestion } from "../questions/contracts.ts";
 import { DomainQuestions } from "../questions/questions.ts";
 
 /**
- * Goal checkpoint ②'s 배포 전 브리핑: what the Goal's Overlay changes against Base, its domain
+ * Goal 병합 브리핑: what the Goal's Overlay changes against Base, its domain
  * questions and agent assumptions. Never a code diff.
  */
 
@@ -16,7 +16,7 @@ export const WikiDiff = Schema.Struct({
 });
 export type WikiDiff = typeof WikiDiff.Type;
 
-export const PreReleaseBriefingView = Schema.Struct({
+export const GoalMergeBriefingView = Schema.Struct({
   goalInstanceId: Schema.String,
   overlayStatus: Schema.NullOr(OverlayStatus),
   wikiDiff: WikiDiff,
@@ -28,7 +28,7 @@ export const PreReleaseBriefingView = Schema.Struct({
   assumptions: Schema.Array(AgentAssumption),
   canRelease: Schema.Boolean,
 });
-export type PreReleaseBriefingView = typeof PreReleaseBriefingView.Type;
+export type GoalMergeBriefingView = typeof GoalMergeBriefingView.Type;
 
 const section = <A>(
   heading: string,
@@ -98,8 +98,8 @@ export const wikiDiff = (changes: OverlayChanges): WikiDiff => {
   return { domainPages, domainRules, knowledgeArticles, adrs, vocabularyEntries, summaryMarkdown };
 };
 
-/** Assembles the Goal's 배포 전 브리핑 from its wiki Overlay, questions and assumptions. */
-export const preReleaseBriefing = Effect.fn("preReleaseBriefing")(function* (
+/** Assembles the Goal 병합 브리핑 from its wiki Overlay, questions and assumptions. */
+export const goalMergeBriefing = Effect.fn("goalMergeBriefing")(function* (
   projectId: string,
   goalInstanceId: string,
 ) {
@@ -125,5 +125,5 @@ export const preReleaseBriefing = Effect.fn("preReleaseBriefing")(function* (
     },
     assumptions,
     canRelease: overlayStatus !== "draft" && reconcilingCount === 0,
-  } satisfies PreReleaseBriefingView;
+  } satisfies GoalMergeBriefingView;
 });

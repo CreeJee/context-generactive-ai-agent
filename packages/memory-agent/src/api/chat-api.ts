@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import {
   ImagePart,
-  ModelNoticeNote,
+  EngineMessageToModelNote,
   StoredInterruptPayload,
   StoredUserMessage,
   TextPart,
@@ -177,7 +177,7 @@ export const ChatMessage = Schema.Union([
   Schema.Struct({
     id: Schema.String,
     role: Schema.Literal("engine"),
-    note: ModelNoticeNote,
+    note: EngineMessageToModelNote,
     parts: Schema.Array(MessagePart),
   }),
 ]);

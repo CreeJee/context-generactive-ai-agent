@@ -75,7 +75,7 @@ import { Wiki } from "../../src/wiki/wiki.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
 import { ProjectMemoryBatches } from "../../src/memory/memory-batches.ts";
 import { allCopyText, domainQuestionBundles } from "../../src/questions/markdown.ts";
-import { preReleaseBriefing, wikiDiff } from "../../src/goal-board/pre-release-briefing.ts";
+import { goalMergeBriefing, wikiDiff } from "../../src/goal-board/goal-merge-briefing.ts";
 import { QuestionAnswerRequest, WikiCommand } from "../../src/api/engine-api/sessions.ts";
 import { sdk } from "./agent-env.ts";
 
@@ -780,7 +780,7 @@ const route = Effect.fnUntraced(function* (
       answeredAt(
         "GET /api/sessions/:session/briefing",
         Effect.flatMap(goalOf(sessionId), ({ projectId, goalInstanceId }) =>
-          preReleaseBriefing(projectId, goalInstanceId),
+          goalMergeBriefing(projectId, goalInstanceId),
         ),
       ),
     ),

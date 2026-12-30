@@ -80,7 +80,7 @@ const programCallable = {
   read_goal_board: true,
   edit_goal_board: false,
   read_wiki: false,
-  read_plan_code_analysis: false,
+  read_plan_code_dependency_analysis: false,
   edit_wiki_overlay: false,
   record_verification_result: false,
   run_code: false,
