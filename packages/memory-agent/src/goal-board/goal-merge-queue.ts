@@ -66,7 +66,7 @@ import { DomainQuestions } from "../questions/questions.ts";
 import { preReleaseBriefing, type PreReleaseBriefingView } from "./pre-release-briefing.ts";
 
 /**
- * The merge queue of the project scheduler. A Goal whose Goal tasks are all done and whose expected
+ * The Goal Merge queue of the project scheduler. A Goal whose Goal tasks are all done and whose expected
  * results the verifier judged all met takes the user's branch in, passes the Goal-level
  * verification, and then moves the user's branch to the Goal branch. Merges into one branch run one
  * at a time, by the owner. A conflict with the user's branch is resolved by an agent on the Goal
@@ -79,7 +79,7 @@ import { preReleaseBriefing, type PreReleaseBriefingView } from "./pre-release-b
  * run again on its own.
  */
 
-/** The decisions the merge queue asks under its own name. */
+/** The decisions the Goal Merge queue asks under its own name. */
 const queueAuthor = (goalInstanceId: string): BoardAuthor =>
   BoardAuthor.cases.Run.make({ runId: `board-merge:${goalInstanceId}` });
 
@@ -1059,7 +1059,7 @@ const make = Effect.gen(function* () {
       ).pipe(
         // The stored merge state stays. A failure is retried; one that outlasts the retries stops
         // the board, and the look after a restart runs the step again.
-        health.supervise(goal, "Goal merge queue step stopped", { name }),
+        health.supervise(goal, "Goal Merge queue step stopped", { name }),
         Effect.flatMap((ended) =>
           Effect.when(
             scheduler.poke(goal.goalInstanceId),
@@ -1082,7 +1082,7 @@ const make = Effect.gen(function* () {
     /**
      * Starts or continues the merge of a Goal whose Goal tasks are done and expected results all met.
      */
-    offer: Effect.fn("GoalMerges.offer")(function* (goal: BoardGoal) {
+    offer: Effect.fn("GoalMergeQueue.offer")(function* (goal: BoardGoal) {
       const mergeSettings = yield* mergeSettingsStore.get(goal.goalInstanceId);
       yield* mergeSettings.pipe(
         Option.filter((found) => !mergeCompleted(found.merge)),
@@ -1136,7 +1136,7 @@ const make = Effect.gen(function* () {
      * the Goal branch's head now, which its merge runs again. How many it asked again for, and how
      * many it left.
      */
-    rerunUnjudgedVerifications: Effect.fn("GoalMerges.rerunUnjudgedVerifications")(function* (
+    rerunUnjudgedVerifications: Effect.fn("GoalMergeQueue.rerunUnjudgedVerifications")(function* (
       goal: BoardGoal,
       shouldRerun: (failure: VerdictFailure) => boolean,
     ) {
@@ -1177,7 +1177,7 @@ const make = Effect.gen(function* () {
      * Verifies the Goal branch again at its head now after the Goal's wiki spec was locked again:
      * a failed Goal-level verification starts over. Other merge states are left.
      */
-    reverify: Effect.fn("GoalMerges.reverify")(function* (goalInstanceId: string) {
+    reverify: Effect.fn("GoalMergeQueue.reverify")(function* (goalInstanceId: string) {
       const goal = yield* attempts.goal(goalInstanceId);
       if (Option.isNone(goal)) return;
       const mergeSettings = yield* mergeSettingsStore.get(goalInstanceId);
@@ -1188,7 +1188,7 @@ const make = Effect.gen(function* () {
     }),
 
     /** Takes in a target another Goal merged into, when the Goal was told about one. */
-    takeUpstream: Effect.fn("GoalMerges.takeUpstream")(function* (goal: BoardGoal) {
+    takeUpstream: Effect.fn("GoalMergeQueue.takeUpstream")(function* (goal: BoardGoal) {
       const mergeSettings = yield* mergeSettingsStore.get(goal.goalInstanceId);
       yield* mergeSettings.pipe(
         Option.filter((found) => found.upstreamPending),
@@ -1199,21 +1199,21 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** The merge queue of this owner's Goals. */
-export class GoalMerges extends Context.Service<GoalMerges, Effect.Success<typeof make>>()(
-  "memory-agent/goal-board/merge-queue/GoalMerges",
+/** The owner's Goal Merge queue. */
+export class GoalMergeQueue extends Context.Service<GoalMergeQueue, Effect.Success<typeof make>>()(
+  "memory-agent/goal-board/goal-merge-queue/GoalMergeQueue",
 ) {
-  static readonly layer = Layer.effect(GoalMerges, make).pipe(
+  static readonly layer = Layer.effect(GoalMergeQueue, make).pipe(
     Layer.provide([Wiki.layer, DomainQuestions.layer]),
   );
 }
 
 /**
- * Locks the Goal's spec (`Wiki.approveOverlay`) and has the merge queue, when this owner runs one,
+ * Locks the Goal's spec (`Wiki.approveOverlay`) and has the Goal Merge queue, when this owner runs one,
  * verify the Goal branch again at its head now. The planner's tool and the MCP tool both approve
  * through this, so a merge that waits on the spec goes on whichever of them locked it.
  */
-export const approveSpec = Effect.fn("GoalMerges.approveSpec")(function* ({
+export const approveSpec = Effect.fn("GoalMergeQueue.approveSpec")(function* ({
   projectId,
   goalInstanceId,
 }: {
@@ -1222,8 +1222,8 @@ export const approveSpec = Effect.fn("GoalMerges.approveSpec")(function* ({
 }) {
   const wiki = yield* Wiki;
   const approved = yield* wiki.approveOverlay(projectId, goalInstanceId);
-  const merges = yield* Effect.serviceOption(GoalMerges);
-  yield* Option.match(merges, {
+  const goalMergeQueue = yield* Effect.serviceOption(GoalMergeQueue);
+  yield* Option.match(goalMergeQueue, {
     onNone: () => Effect.void,
     onSome: (found) => found.reverify(goalInstanceId),
   });

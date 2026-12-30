@@ -67,7 +67,7 @@ import { ChangeEvents } from "../events/changes.ts";
 import { GoalMergeState, ProtectedBranches } from "../goal-board/contracts.ts";
 import { GoalTaskPendingReason, VerdictFailure } from "../goal-board/goal-task-failure-reasons.ts";
 import { BoardEdits } from "../goal-board/board-edits.ts";
-import { approveSpec } from "../goal-board/merge-queue.ts";
+import { approveSpec } from "../goal-board/goal-merge-queue.ts";
 import { GoalOrchestration } from "../goal-board/goal-orchestration.ts";
 import {
   DownloadPurpose,

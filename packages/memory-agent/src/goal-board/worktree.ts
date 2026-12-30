@@ -8,7 +8,7 @@ import type { BoardMode } from "./goal-task-attempts.ts";
  * The contract of Goal task worktrees. A Goal
  * gets its own line of history from the user's current HEAD; each Goal task works in a worktree of its
  * own, finished Goal tasks join the Goal one at a time, and the Goal then merges into the user's branch.
- * The Goal task queue, Goal orchestration and the merge queue depend on this contract only; the git
+ * The Goal task queue, Goal orchestration and the Goal Merge queue depend on this contract only; the git
  * implementation is `git-worktrees.ts`.
  */
 

@@ -47,7 +47,7 @@ import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
-import { followMergeInWiki, GoalMerges } from "../../src/goal-board/merge-queue.ts";
+import { followMergeInWiki, GoalMergeQueue } from "../../src/goal-board/goal-merge-queue.ts";
 import { preReleaseChoices } from "../../src/goal-board/contracts.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
 import { BoardEdits } from "../../src/goal-board/board-edits.ts";
@@ -1164,7 +1164,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const mergeSettingsStore = yield* GoalMergeSettingsStore;
             const decisions = yield* DeveloperDecisions;
             const goalOrchestration = yield* GoalOrchestration;
-            const merges = yield* GoalMerges;
+            const goalMergeQueue = yield* GoalMergeQueue;
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
             const goal = board.goalInstanceId;
             yield* mergeSettingsStore.setProtectedBranches(board.projectId, []);
@@ -1200,8 +1200,8 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             // too.
             yield* goalOrchestration.rerunUnjudgedVerifications(board.sessionId, () => false);
             yield* checked(4);
-            // approve (edit_wiki_overlay) asks the merge queue to check again.
-            yield* merges.reverify(goal);
+            // approve (edit_wiki_overlay) asks the Goal Merge queue to check again.
+            yield* goalMergeQueue.reverify(goal);
             yield* answerPreRelease(board, "merge");
             yield* eventually(mergeOf(goal), mergeIs("Merged"));
             const seen = yield* Ref.get(heads);

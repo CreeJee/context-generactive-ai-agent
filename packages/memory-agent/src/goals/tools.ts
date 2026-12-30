@@ -1,7 +1,7 @@
 import { isTruthy } from "../truthy.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { Context, Effect, Function as EffectFunction, Layer, Match, Option, Schema } from "effect";
-import { GoalMerges } from "../goal-board/merge-queue.ts";
+import { GoalMergeQueue } from "../goal-board/goal-merge-queue.ts";
 import { ChangeEvents } from "../events/changes.ts";
 import {
   StartNewGoal,
@@ -203,18 +203,18 @@ const make = Effect.gen(function* () {
   const wikiRuntime = yield* Effect.context<
     GoalStates | Wiki | SqlClient.SqlClient | ChildProcessSpawner.ChildProcessSpawner
   >();
-  // The merge queue sits below these tools when this owner runs one; approving a spec verifies
+  // The Goal Merge queue sits below these tools when this owner runs one; approving a spec verifies
   // the Goal again.
-  const goalMerges = yield* Effect.serviceOption(GoalMerges);
+  const goalMergeQueue = yield* Effect.serviceOption(GoalMergeQueue);
   const questionRuntime = yield* Effect.context<
     GoalStates | DomainQuestions | SqlClient.SqlClient | SecureRandom.SecureRandom
   >();
   // The board sits below these tools when this owner runs one; mark_reconciled goes through it.
   const boardEdits = yield* Effect.serviceOption(BoardEdits);
   const withGoalMerges = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Option.match(goalMerges, {
+    Option.match(goalMergeQueue, {
       onNone: () => effect,
-      onSome: (found) => Effect.provideService(effect, GoalMerges, found),
+      onSome: (found) => Effect.provideService(effect, GoalMergeQueue, found),
     });
 
   /** The tools' calls in `sessionId` from the run `runId`. */

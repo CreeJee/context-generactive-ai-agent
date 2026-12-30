@@ -15,7 +15,7 @@ import {
   type WikiConflict,
 } from "../wiki/contracts.ts";
 import { domainLayerImpurity, knowledgeLayerImpurity, Wiki } from "../wiki/wiki.ts";
-import { approveSpec } from "../goal-board/merge-queue.ts";
+import { approveSpec } from "../goal-board/goal-merge-queue.ts";
 import { GoalStates } from "./goal-state.ts";
 
 /**

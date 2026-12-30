@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { Context, Effect, FileSystem, Layer, Option, Path, Ref, Schema } from "effect";
-import { GoalMerges } from "../../src/goal-board/merge-queue.ts";
+import { GoalMergeQueue } from "../../src/goal-board/goal-merge-queue.ts";
 import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
 import { GoalMergeSettingsStore } from "../../src/goal-board/goal-merge-settings.ts";
 import { GoalMergeState } from "../../src/goal-board/contracts.ts";
@@ -252,7 +252,7 @@ describe("wiki tools", () => {
 });
 
 testAgent()("GoalTools wiki approval", (it) => {
-  it.effect("asks the owner's merge queue to check the Goal again on approve", () =>
+  it.effect("asks the owner's Goal Merge queue to check the Goal again on approve", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const goalStates = yield* GoalStates;
@@ -267,12 +267,12 @@ testAgent()("GoalTools wiki approval", (it) => {
         status: "active",
       });
       const goalId = yield* goalStates.goalInstanceId(id);
-      const merges = yield* GoalMerges;
+      const goalMergeQueue = yield* GoalMergeQueue;
       const reverified = yield* Ref.make<ReadonlyArray<string>>([]);
       const toolsLayer = GoalTools.layer.pipe(
         Layer.provide(
-          Layer.succeed(GoalMerges, {
-            ...merges,
+          Layer.succeed(GoalMergeQueue, {
+            ...goalMergeQueue,
             reverify: (goal: string) => Ref.update(reverified, (goals) => [...goals, goal]),
           }),
         ),
@@ -344,7 +344,7 @@ testAgent()("GoalTools wiki approval", (it) => {
         runId,
         id,
       );
-      // The agent's own GoalTools: the fix lets it reach the owner's GoalMerges.
+      // The agent's own GoalTools: the fix lets it reach the owner's GoalMergeQueue.
       const goalTools = yield* GoalTools;
       const tools = goalTools.toolsFor(id, "planning", runId);
       yield* callTool(tools, "edit_wiki_overlay", {

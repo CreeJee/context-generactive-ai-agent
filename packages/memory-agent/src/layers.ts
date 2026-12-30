@@ -48,7 +48,7 @@ import { subagentGoalTaskAgentsLayer } from "./goal-board/goal-task-agent-runner
 import { GoalOrder } from "./goal-board/goal-order.ts";
 import { GoalMergeSettingsStore } from "./goal-board/goal-merge-settings.ts";
 import { GoalOrchestrationHealth } from "./goal-board/goal-orchestration-health.ts";
-import { GoalMerges } from "./goal-board/merge-queue.ts";
+import { GoalMergeQueue } from "./goal-board/goal-merge-queue.ts";
 import { ProjectScheduler } from "./goal-board/project-scheduler.ts";
 import { BoardTools } from "./goal-board/tools.ts";
 import { durableWorkflowEngineLayer } from "./durable-workflows/engine.ts";
@@ -363,7 +363,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
     Layer.provideMerge(BoardEdits.layer),
     Layer.provideMerge(GoalOrchestration.layer()),
     Layer.provideMerge(GoalTaskApprovalReviewer.layer),
-    Layer.provideMerge(GoalMerges.layer),
+    Layer.provideMerge(GoalMergeQueue.layer),
     Layer.provideMerge(GoalOrchestrationHealth.layer),
     Layer.provideMerge(ProjectScheduler.layer),
     Layer.provideMerge(Layer.mergeAll(goalTaskQueueWorkerLayer, goalTaskAttemptExecutionLayer)),
@@ -383,7 +383,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
     ),
   );
   return AgentChat.layer.pipe(
-    // Above the board runtime, so approving a spec reaches the merge queue.
+    // Above the board runtime, so approving a spec reaches the Goal Merge queue.
     Layer.provideMerge(GoalTools.layer),
     // Above Interpreter, Indexer, Embedder, and Wiki for project batch jobs.
     Layer.provideMerge(ProjectKnowledgeJobs.layer),

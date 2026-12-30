@@ -103,7 +103,7 @@ import { forgetUnjudgedVerifications } from "./unjudged-verifications.ts";
 import { SupervisedStep, retryStopped } from "../runtime/supervised-retry.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 import { GoalOrchestrationHealth, type BoardRef } from "./goal-orchestration-health.ts";
-import { GoalMerges } from "./merge-queue.ts";
+import { GoalMergeQueue } from "./goal-merge-queue.ts";
 import { overlappingBoundaries, ProjectScheduler } from "./project-scheduler.ts";
 import { GoalTaskWorktreeCleanup } from "./worktree-cleanup.ts";
 import { boardRunId } from "./board-run.ts";
@@ -304,7 +304,7 @@ const make = (options: GoalOrchestrationOptions) =>
     const events = yield* ChangeEvents;
     const decisions = yield* DeveloperDecisions;
     const scheduler = yield* ProjectScheduler;
-    const merges = yield* GoalMerges;
+    const goalMergeQueue = yield* GoalMergeQueue;
     const mergeSettingsStore = yield* GoalMergeSettingsStore;
     const expectedResultVerdicts = yield* ExpectedResultVerdicts;
     const health = yield* GoalOrchestrationHealth;
@@ -1141,7 +1141,7 @@ const make = (options: GoalOrchestrationOptions) =>
           ),
         // The answer moved the Goal task back to ready; the assignment reads the choice from the request.
         FileOverlap: () => resume(null),
-        // Goal-level answers are the merge queue's to follow.
+        // Goal-level answers are the Goal Merge queue's to follow.
         ProtectedBranchMerge: () => Effect.void,
         MergeConflict: () => Effect.void,
         SpecVerificationRejected: () => Effect.void,
@@ -1556,10 +1556,10 @@ const make = (options: GoalOrchestrationOptions) =>
         { discard: true, concurrency: 1 },
       );
 
-      // The Goal is reached: the merge queue takes it into its target branch.
+      // The Goal is reached: the Goal Merge queue takes it into its target branch.
       const mergeSettings = yield* mergeSettingsStore.get(goalInstanceId);
       const readyToMerge = executing && goal.goalChange === null && reached;
-      if (readyToMerge) yield* merges.offer(goal);
+      if (readyToMerge) yield* goalMergeQueue.offer(goal);
       // Its work delivered, or run in the project itself, the Goal and its Plan complete.
       const goalCompleted =
         readyToMerge &&
@@ -1591,21 +1591,21 @@ const make = (options: GoalOrchestrationOptions) =>
       );
       // An expected result whose Goal tasks are all done is judged on the Goal's work.
       yield* Effect.when(
-        merges.verifyExpectedResults(goal),
+        goalMergeQueue.verifyExpectedResults(goal),
         Effect.succeed(executing && goal.goalChange === null),
       );
       yield* Effect.when(
-        merges.takeUpstream(goal),
+        goalMergeQueue.takeUpstream(goal),
         Effect.succeed(Option.exists(mergeSettings, (found) => found.upstreamPending)),
       );
       const notices = yield* scheduler.notices(goalInstanceId);
       // The Goal-level verification counts at the Goal branch's head now; an earlier head's failure
       // is verified again at merge, after the Goal tasks added since.
-      const goalFailure = yield* merges.goalVerificationFailure(
+      const goalFailure = yield* goalMergeQueue.goalVerificationFailure(
         goal,
         Option.getOrNull(Option.map(mergeSettings, (found) => found.merge)),
       );
-      const unjudged = yield* merges.unjudged(goalInstanceId);
+      const unjudged = yield* goalMergeQueue.unjudged(goalInstanceId);
       const reconcilingAnswers = (yield* questions.reconcilingAnswers(goalInstanceId)).map(
         (answer) => `${answer.questionId}=${answer.choiceId}`,
       );
@@ -1953,13 +1953,13 @@ const make = (options: GoalOrchestrationOptions) =>
         ),
 
       /** The board's expected results whose last verification ended without a verdict, and why. */
-      unjudgedExpectedResults: (goalInstanceId: string) => merges.unjudged(goalInstanceId),
+      unjudgedExpectedResults: (goalInstanceId: string) => goalMergeQueue.unjudged(goalInstanceId),
 
       /**
        * Why the board's Goal-level verification failed at the Goal branch's head now; none when it
        * did not, or failed at an earlier head that the merge verifies again.
        */
-      goalVerificationFailure: merges.goalVerificationFailure,
+      goalVerificationFailure: goalMergeQueue.goalVerificationFailure,
 
       /**
        * Runs again the verifications of the session's board (of Goal tasks, expected results and the
@@ -1983,7 +1983,7 @@ const make = (options: GoalOrchestrationOptions) =>
             goalInstanceId,
             shouldRerun,
           });
-          const goalVerifications = yield* merges.rerunUnjudgedVerifications(
+          const goalVerifications = yield* goalMergeQueue.rerunUnjudgedVerifications(
             goal.value,
             shouldRerun,
           );
