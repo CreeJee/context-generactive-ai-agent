@@ -4,8 +4,8 @@ import { layer } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import {
   StorageLockRecord,
-  lockStorageRoot,
-  servingAppPort,
+  lockStorageFolder,
+  servingEnginePort,
   storageLockFile,
 } from "../src/runtime/storage-lock.ts";
 
@@ -14,27 +14,27 @@ layer(NodeServices.layer)((it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const storage = yield* fs.makeTempDirectoryScoped();
-      expect(yield* servingAppPort(storage)).toEqual(Option.none());
+      expect(yield* servingEnginePort(storage)).toEqual(Option.none());
       const owner = yield* Scope.make();
       yield* Scope.provide(
-        lockStorageRoot({ storageRoot: storage, port: 5180, instanceId: "app" }),
+        lockStorageFolder({ storageFolder: storage, port: 5180, instanceId: "app" }),
         owner,
       );
-      expect(yield* servingAppPort(storage)).toEqual(Option.some(5180));
+      expect(yield* servingEnginePort(storage)).toEqual(Option.some(5180));
       yield* Scope.close(owner, Exit.void);
-      expect(yield* servingAppPort(storage)).toEqual(Option.none());
+      expect(yield* servingEnginePort(storage)).toEqual(Option.none());
     }).pipe(Effect.scoped),
   );
 
-  it.effect("finds no app behind a command's lock or a dead owner's", () =>
+  it.effect("finds no engine behind a command's lock or a dead owner's", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const storage = yield* fs.makeTempDirectoryScoped();
       // A writing memory command owns the storage but serves nothing.
       yield* Effect.scoped(
         Effect.gen(function* () {
-          yield* lockStorageRoot({ storageRoot: storage, port: 0, instanceId: "cli" });
-          expect(yield* servingAppPort(storage)).toEqual(Option.none());
+          yield* lockStorageFolder({ storageFolder: storage, port: 0, instanceId: "cli" });
+          expect(yield* servingEnginePort(storage)).toEqual(Option.none());
         }),
       );
       // No process has this pid, so the record is stale.
@@ -44,7 +44,7 @@ layer(NodeServices.layer)((it) => {
         port: 5181,
       });
       yield* fs.writeFileString(storageLockFile(storage), stale);
-      expect(yield* servingAppPort(storage)).toEqual(Option.none());
+      expect(yield* servingEnginePort(storage)).toEqual(Option.none());
     }).pipe(Effect.scoped),
   );
 });

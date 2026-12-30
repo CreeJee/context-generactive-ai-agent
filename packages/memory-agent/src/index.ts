@@ -1,36 +1,39 @@
-export { ProjectImprovement } from "./improve/discovery.ts";
+export { ProjectImprovement } from "./improvements/discovery.ts";
 export { memoryAgentLayer } from "./layers.ts";
-export { OpenAICompatibleSettings, OpenAICompatibleFailed } from "./providers/openai-compatible.ts";
 export {
-  OpenAICompatibleStatus,
-  CompatibleAccountsView,
-} from "./providers/openai-compatible-config.ts";
+  CompatibleEndpointSettings,
+  CompatibleEndpointFailed,
+} from "./providers/compatible-endpoint.ts";
+export {
+  CompatibleEndpointStatuses,
+  CompatibleEndpointsView,
+} from "./providers/compatible-endpoint-settings.ts";
 export { AgentChat } from "./agent/chat.ts";
 export { ChatApiHandlers } from "./api/chat-api-live.ts";
-export { OAuthProfileRejected, OAuthProfileStoreFailed, OAuthProfiles } from "./oauth/accounts.ts";
+export { OAuthAccountRejected, OAuthAccountStoreFailed, OAuthAccounts } from "./oauth/accounts.ts";
 export { OAuthAccountLogins } from "./oauth/account-login.ts";
 export { CallbackLoginRefused, SubscriptionOAuthError } from "./oauth/subscription-oauth.ts";
 export { logFailure } from "./runtime/logged-failures.ts";
 export { failedSpansLayer } from "./runtime/failed-spans.ts";
-export { ReportDiagnoser } from "./report/diagnosis.ts";
-export { StructuredGeneration } from "./generation/generate.ts";
-export { ReportDelivery } from "./report/discord-webhook.ts";
-export { collectReportBundle } from "./report/bundle.ts";
-// What the bundle reads. No module imports these three; the inferred type of the app's
-// `ReportsApiHandlers` names them, and TypeScript refuses one it cannot reach (TS2883).
+export { ReportDiagnoser } from "./problem-reports/diagnosis.ts";
+export { TextGeneration } from "./text-generation/generate.ts";
+export { ReportDelivery } from "./problem-reports/discord-webhook.ts";
+export { collectDiagnosticBundle } from "./problem-reports/diagnostic-bundle.ts";
+// What the bundle reads. No module imports these three; the inferred type of the engine's
+// `ProblemReportsApiHandlers` names them, and TypeScript refuses one it cannot reach (TS2883).
 /** @public */
-export { BoardHealth } from "./goal-board/board-health.ts";
+export { GoalOrchestrationHealth } from "./goal-board/goal-orchestration-health.ts";
 /** @public */
 export { SecretRedactor } from "./secrets/redactor.ts";
 /** @public */
-export { WorkTraceStore } from "./work-trace/store.ts";
-export { ReportBundle } from "./report/bundle-contract.ts";
-export { ReportDeliveryResult } from "./report/delivery-contract.ts";
+export { AgentDelegations } from "./agent-delegations/store.ts";
+export { DiagnosticBundle } from "./problem-reports/diagnostic-bundle-contract.ts";
+export { ReportDeliveryResult } from "./problem-reports/delivery-contract.ts";
 export { SubscriptionQuota } from "./oauth/subscription-quota.ts";
 
-export { defaultStorageRoot } from "./config/storage-root.ts";
-export { GlobalConfig, GlobalConfigFailed } from "./config/global-config.ts";
-export { ImageGenerationSettings } from "./config/image-generation-settings.ts";
+export { defaultStorageFolder } from "./settings/storage-folder.ts";
+export { GlobalSettings, GlobalSettingsFailed } from "./settings/global.ts";
+export { ImageGenerationSettings } from "./settings/image-generation-settings.ts";
 export { Kagi } from "./kagi/kagi.ts";
 export {
   ModelUnavailable,
@@ -40,7 +43,7 @@ export {
   AuthConnectionState,
 } from "./providers/contracts.ts";
 export { ActiveProvider } from "./providers/active-provider.ts";
-export { clearRoleAccountPins } from "./providers/role-account-pins.ts";
+export { clearRoleAccounts } from "./providers/role-accounts.ts";
 export { ProviderRegistry } from "./providers/registry.ts";
 export {
   ImageApprovalRequired,
@@ -55,10 +58,10 @@ export { ProjectVocabulary } from "./projects/project-vocabulary.ts";
 export { projectAtFolder, projectOfFolder } from "./projects/folder-project.ts";
 export { Sessions } from "./sessions/sessions.ts";
 export { SessionForks } from "./sessions/fork.ts";
-export { Workflows } from "./workflow/workflow.ts";
-export { BoardAuthor } from "./workflow/goal-task.ts";
-export { BoardEdit, BoardEditRefused, BoardIntent } from "./workflow/board-edit.ts";
-export { Boards } from "./workflow/board.ts";
+export { GoalStates } from "./goals/goal-state.ts";
+export { BoardAuthor } from "./goals/goal-task.ts";
+export { BoardEdit, BoardEditRefused, BoardIntent } from "./goals/board-edit-rules.ts";
+export { Boards } from "./goals/board.ts";
 export {
   DeveloperDecisionRefused,
   DeveloperDecisions,
@@ -67,32 +70,35 @@ export {
 export { GoalOrchestration, BoardStartRefused } from "./goal-board/goal-orchestration.ts";
 export { GoalTaskWorktreeFailed } from "./goal-board/worktree.ts";
 export { PersistedQueueItemsFailed } from "./goal-board/goal-task-queue-store.ts";
-export { BoardActionRefused, BoardActions } from "./goal-board/board-actions.ts";
-export { GoalScheduleRefused, GoalSchedules } from "./goal-board/goal-schedules.ts";
-export { GoalOrder } from "./goal-board/goal-order.ts";
-export { ProjectScheduler } from "./goal-board/scheduler.ts";
-export { BoardSettings } from "./config/board-settings.ts";
-export { PlanDependenciesRejected } from "./workflow/goal-task-dependencies.ts";
-export { PlanExpectedResultsRejected } from "./workflow/goal-task-expected-results.ts";
-export { Importer } from "./imports/importer.ts";
-export { ContextEngines } from "./agent/context-engine.ts";
-export { StatementSummaries } from "./agent/statement-summaries.ts";
-export { AppNotifications } from "./sessions/app-notifications.ts";
-export { NodeKind, Nodes } from "./memory/nodes.ts";
-export { Graph } from "./memory/graph.ts";
+export { BoardIntentRefused, BoardEdits } from "./goal-board/board-edits.ts";
+export {
+  GoalMergeSettingsRefused,
+  GoalMergeSettingsStore,
+} from "./goal-board/goal-merge-settings.ts";
+export { GoalExecutionOrder } from "./goal-board/goal-execution-order.ts";
+export { GoalScheduler } from "./goal-board/goal-scheduler.ts";
+export { BoardSettings } from "./settings/board-settings.ts";
+export { PlanDependenciesRejected } from "./goals/goal-task-dependencies.ts";
+export { PlanExpectedResultsRejected } from "./goals/goal-task-expected-results.ts";
+export { ConversationImporter } from "./conversation-imports/importer.ts";
+export { ContextStrategies } from "./agent/context-strategy.ts";
+export { ConversationSummaryWriter } from "./agent/conversation-summary-writer.ts";
+export { EngineMessagesToModel } from "./sessions/model-notices.ts";
+export { MemoryNodeKind, MemoryNodes } from "./memory/nodes.ts";
+export { MemoryEdgeSearch } from "./memory/edge-search.ts";
 export { MemorySearch } from "./memory/search.ts";
 export { readStructuredEvidence, traceStructuredEvidence } from "./memory/evidence.ts";
-export { Interpretations } from "./memory/interpretations.ts";
-export { meaningfulNodeFilter } from "./memory/quality.ts";
-export { Interpreter } from "./memory/interpret.ts";
-export { ProjectKnowledgeJobs } from "./memory/knowledge-jobs.ts";
+export { StatementInterpretations } from "./memory/interpretations.ts";
+export { meaningfulEntryFilter } from "./memory/maintenance-rules.ts";
+export { Interpreter } from "./memory/interpreter.ts";
+export { ProjectMemoryBatches } from "./memory/memory-batches.ts";
 export { EmbeddingSetup } from "./memory/embedding/setup.ts";
 export { stopAllCommands } from "./shell/run.ts";
 export { McpServers } from "./mcp/servers.ts";
 export { ProjectSkills } from "./skills/project-skills.ts";
-export { AppEvents } from "./events/app-events.ts";
+export { ChangeEvents } from "./events/changes.ts";
 export { DomainQuestions } from "./questions/questions.ts";
 export { allCopyText, domainQuestionBundles } from "./questions/markdown.ts";
-export { preReleaseBriefing, wikiDiff } from "./questions/briefing.ts";
+export { goalMergeBriefing, wikiDiff } from "./goal-board/goal-merge-briefing.ts";
 export { Wiki } from "./wiki/wiki.ts";
 export { renderWikiMarkdown } from "./wiki/markdown.ts";

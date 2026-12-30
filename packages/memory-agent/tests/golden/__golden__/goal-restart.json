@@ -12,6 +12,7 @@
       "run_id": "<id-7>"
     }
   ],
+  "delegations": [],
   "events": [
     {
       "event_json": {
@@ -160,18 +161,48 @@
     }
   ],
   "execution": [],
-  "interrupts": [],
-  "metadata": [
+  "goalState": [
     {
-      "key": "<session>",
-      "namespace": "memory-agent/model-handoff",
-      "value": {
-        "target": "[\"openai\",\"fast-1\",null]",
-        "type": "baseline"
+      "state_json": {
+        "goal": {
+          "assumptions": [],
+          "constraints": [],
+          "evidence": [],
+          "expectedResults": [
+            {
+              "id": "O1",
+              "text": "The notes are read and written"
+            }
+          ],
+          "nonGoals": [],
+          "openQuestions": [],
+          "statement": "Keep the golden notes",
+          "status": "active",
+          "updatedAt": "<time>",
+          "verification": {
+            "evidence": [],
+            "recoveryPhase": null,
+            "status": "not_run",
+            "summary": "",
+            "updatedAt": null
+          },
+          "version": 1
+        },
+        "history": [
+          {
+            "at": "<time>",
+            "detail": "goal v1 (active)",
+            "kind": "goal_updated",
+            "sequence": 1
+          }
+        ],
+        "phase": "chat",
+        "plan": null
       }
     }
   ],
-  "nodes": [
+  "interrupts": [],
+  "memoryNodes": [
     {
       "detail": {},
       "kind": "user",
@@ -221,7 +252,17 @@
       "text": "after restart done"
     }
   ],
-  "notifications": [],
+  "metadata": [
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/model-handoff",
+      "value": {
+        "target": "[\"openai\",\"fast-1\",null]",
+        "type": "baseline"
+      }
+    }
+  ],
+  "notices": [],
   "queue": [],
   "runs": [
     {
@@ -287,7 +328,6 @@
   ],
   "subagents": [],
   "summary": [],
-  "tasks": [],
   "threads": [
     {
       "messages": [
@@ -304,17 +344,17 @@
           "role": "user"
         },
         {
-          "appNote": {
-            "cutCalls": 1,
+          "content": "<model_notice>\nThe engine sent this message, not the user.\n\nAn earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.\n\nCall goal-run@<session>: run_command\nArguments: {\"script\":\"sleep 3; printf slept\",\"reason\":\"golden scenario\"}\nResult unknown. The call started and no end was recorded: it may have run fully, partly, or not at all. Check the actual state before you make it again.\n</model_notice>",
+          "createdAt": "<time>",
+          "id": "<id-3>",
+          "modelNotice": {
+            "disconnectedCalls": 1,
             "ended": {
               "background": 0,
               "subagent": 0
             },
             "next": "run"
           },
-          "content": "<app_message>\nThe app sent this message, not the user.\n\nAn earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.\n\nCall goal-run@<session>: run_command\nArguments: {\"script\":\"sleep 3; printf slept\",\"reason\":\"golden scenario\"}\nResult unknown. The call started and no end was recorded: it may have run fully, partly, or not at all. Check the actual state before you make it again.\n</app_message>",
-          "createdAt": "<time>",
-          "id": "<id-3>",
           "role": "user"
         },
         {
@@ -362,45 +402,5 @@
       "thread_id": "<session>"
     }
   ],
-  "usage": [],
-  "workflow": [
-    {
-      "state_json": {
-        "goal": {
-          "assumptions": [],
-          "constraints": [],
-          "evidence": [],
-          "expectedResults": [
-            {
-              "id": "O1",
-              "text": "The notes are read and written"
-            }
-          ],
-          "nonGoals": [],
-          "openQuestions": [],
-          "statement": "Keep the golden notes",
-          "status": "active",
-          "updatedAt": "<time>",
-          "verification": {
-            "evidence": [],
-            "recoveryPhase": null,
-            "status": "not_run",
-            "summary": "",
-            "updatedAt": null
-          },
-          "version": 1
-        },
-        "ledger": [
-          {
-            "at": "<time>",
-            "detail": "goal v1 (active)",
-            "kind": "goal_updated",
-            "sequence": 1
-          }
-        ],
-        "phase": "chat",
-        "plan": null
-      }
-    }
-  ]
+  "usage": []
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Standalone memory CLI: reads a storage folder directly (read-only), without the running app.
+// Standalone memory CLI: reads a storage folder directly (read-only), without the running engine.
 // The commands themselves live in src/cli/commands.ts, which the executable's
 // `context-agent memory …` runs too, so both entry points stay the same CLI.
 import { NodeRuntime, NodeServices } from "@effect/platform-node";

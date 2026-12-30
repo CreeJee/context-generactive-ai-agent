@@ -6,9 +6,9 @@ import { Schema } from "effect";
  */
 
 /**
- * Where a skill comes from. `builtin` ships with this app; the user's own (`global`) and the
+ * Where a skill comes from. `builtin` ships with this engine; the user's own (`global`) and the
  * project's committed ones (`project`) replace a built-in skill of the same name, so any of them
- * can be overridden. The app keeps the rest in its storage: `promoted` passed a review and every
+ * can be overridden. The engine keeps the rest in its storage: `promoted` passed a review and every
  * conversation of the project has it; `candidate` was saved by one conversation, which alone has
  * it. Each later one of these replaces the earlier ones of the same name.
  */

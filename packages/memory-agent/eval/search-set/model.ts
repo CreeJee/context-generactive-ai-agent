@@ -2,12 +2,12 @@
  * The model that writes round questions and grades search results: the one the user selected in the
  * app (copied from their config.json; keys stay in the keychain), another model of the same provider
  * by id, or a model of another provider the user has set up. Grades from one judge compare with each
- * other, so a set keeps the judge it started with when the app's selection changes. The app's services for it run on their own storage folder inside the copy, so
+ * other, so a set keeps the judge it started with when the engine's selection changes. The engine's services for it run on their own storage folder inside the copy, so
  * nothing is written to the user's storage or to the copy's database.
  */
 import { Context, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
-import { defaultStorageRoot } from "../../src/config/storage-root.ts";
+import { defaultStorageFolder } from "../../src/settings/storage-folder.ts";
 import { memoryAgentLayer } from "../../src/layers.ts";
 import { singleAnswer } from "../../src/model/single-call.ts";
 import { ActiveProvider } from "../../src/providers/active-provider.ts";
@@ -30,7 +30,7 @@ export class ModelUnavailable extends Schema.TaggedError<
 const callTimeout = "3 minutes";
 
 /**
- * Which model to ask: the app's selection, or another model by id, of the selected provider or of
+ * Which model to ask: the engine's selection, or another model by id, of the selected provider or of
  * `provider`.
  */
 export interface ModelChoice {
@@ -39,14 +39,14 @@ export interface ModelChoice {
   readonly model: Option.Option<string>;
 }
 
-/** The app's services for model calls, on a storage folder of their own inside the copy. */
+/** The engine's services for model calls, on a storage folder of their own inside the copy. */
 const modelServices = Effect.fn("searchSet.modelServices")(function* (storage: string) {
   const fs = yield* FileSystem.FileSystem;
   const root = path.join(setFiles(storage).root, "model-storage");
   const home = path.join(root, "home");
   yield* fs.makeDirectory(home, { recursive: true });
   yield* fs.copyFile(
-    path.join(yield* defaultStorageRoot, "config.json"),
+    path.join(yield* defaultStorageFolder, "config.json"),
     path.join(root, "config.json"),
   );
   return yield* Layer.build(
@@ -55,8 +55,8 @@ const modelServices = Effect.fn("searchSet.modelServices")(function* (storage: s
       interpretAutomatically: false,
       summarizeAutomatically: false,
       importsHome: home,
-      importsWatching: false,
-      sweepSecrets: false,
+      watchConversationImports: false,
+      redactStoredSecrets: false,
       skillsHome: home,
     }),
   );
@@ -72,7 +72,9 @@ const make = Effect.fn("searchSet.EvalModel.make")(function* ({
     Effect.gen(function* () {
       const active = yield* ActiveProvider;
       const selected = yield* Effect.fromNullishOr(yield* active.selected).pipe(
-        Effect.mapError(() => ModelUnavailable.make({ reason: "no model is selected in the app" })),
+        Effect.mapError(() =>
+          ModelUnavailable.make({ reason: "no model is selected in the engine" }),
+        ),
       );
       const selection = yield* Option.match(provider, {
         onNone: () =>
@@ -116,7 +118,7 @@ const make = Effect.fn("searchSet.EvalModel.make")(function* ({
   );
 });
 
-/** The model the set's steps ask, with the app's services it needs kept until the scope closes. */
+/** The model the set's steps ask, with the engine's services it needs kept until the scope closes. */
 export class EvalModel extends Context.Service<
   EvalModel,
   Effect.Success<ReturnType<typeof make>>

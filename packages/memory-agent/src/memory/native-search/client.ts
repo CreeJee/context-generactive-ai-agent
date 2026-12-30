@@ -95,7 +95,7 @@ const replyTimeout = Duration.seconds(2);
 
 /**
  * How long a new worker may take to answer Open. Most of a start is loading the worker's modules
- * (in a checkout Node compiles them from TypeScript: about 0.3 s alone), which a busy machine
+ * (in a source checkout Node compiles them from TypeScript: about 0.3 s alone), which a busy machine
  * stretches several times, so this only bounds a worker that never answers.
  */
 const startupTimeout = Duration.seconds(15);
@@ -111,7 +111,7 @@ const writeTimeout = Duration.seconds(15);
 
 /**
  * How long a coverage count may take before the host gives up on a hung worker. It walks every
- * embeddable node on the worker's read-only connection: 0.2–0.3 s alone, 2.9 s while a Goal task run,
+ * embeddable memory node on the worker's read-only connection: 0.2–0.3 s alone, 2.9 s while a Goal task run,
  * the local model and a busy disk shared the machine (2026-11-23). The search stops waiting long
  * before this (`MemorySearch`), so, like `writeTimeout`, this only bounds a worker that never
  * answers.

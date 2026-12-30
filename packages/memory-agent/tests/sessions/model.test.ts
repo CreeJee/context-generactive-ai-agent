@@ -104,7 +104,7 @@ testAgent({ testProvider: {} })(function (it) {
             expect(yield* active.selectedFor("planner", pinnedConversation.model)).toEqual(
               pinnedConversationModel,
             );
-            expect(yield* active.selectedFor("executor", pinnedConversation.model)).toEqual(
+            expect(yield* active.selectedFor("goalTaskAgent", pinnedConversation.model)).toEqual(
               pinnedConversationModel,
             );
             const defaultConversation = yield* sessions.create(project.id);

@@ -1,10 +1,10 @@
 import { Array as Arr, Effect, MutableRef, Option, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
-import { ProgressMemos } from "../../src/memory/progress-memo.ts";
+import { AgentProgressMemos } from "../../src/memory/progress-memo.ts";
 import { NormalizedStreamEvent } from "../../src/oauth/protocol.ts";
 import { createSubscriptionRuntime } from "../../src/providers/subscription-runtime.ts";
 import { Subagents, subagentThreadId } from "../../src/subagents/subagents.ts";
-import { discoveryToolName } from "../../src/tools/discovery.ts";
+import { readDeferredToolsName } from "../../src/tools/deferred.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { callTool } from "../support/run-tools.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -27,23 +27,27 @@ const bodies = MutableRef.make<ReadonlyArray<string>>([]);
 const nextMessage = "now the rest";
 const secret = `ghp_${"a1B2".repeat(9)}`;
 const isChild = (body: string) => body.includes("You are a subagent");
-const isWork = (body: string) => body.includes(discoveryToolName);
+const isWork = (body: string) => body.includes(readDeferredToolsName);
 
 /** What each conversation calls, in order: it finds a tool, uses it, and the chat delegates. */
 const callsOf = (body: string) =>
   isChild(body)
     ? [
-        ["child-find", discoveryToolName, '{"toolNames":["delete_file"]}'],
+        ["child-find", readDeferredToolsName, '{"toolNames":["delete_file"]}'],
         ["child-use", "delete_file", '{"path":"none.txt","expectedSha256":"0"}'],
       ]
     : [
-        ["chat-find", discoveryToolName, '{"toolNames":["delete_file"]}'],
+        ["chat-find", readDeferredToolsName, '{"toolNames":["delete_file"]}'],
         ["chat-use", "delete_file", '{"path":"none.txt","expectedSha256":"0"}'],
-        ["chat-delegate", "run_subagent", '{"agent":"cleaner","task":"clean up"}'],
+        ["chat-delegate", "run_subagent", '{"agent":"cleaner","request":"clean up"}'],
         ...(body.includes(nextMessage)
           ? [
               ["chat-memo", "edit_memo", `{"add":[{"kind":"open","text":"rotate ${secret}"}]}`],
-              ["chat-delegate-again", "run_subagent", '{"agent":"cleaner","task":"and the rest"}'],
+              [
+                "chat-delegate-again",
+                "run_subagent",
+                '{"agent":"cleaner","request":"and the rest"}',
+              ],
             ]
           : []),
       ];
@@ -103,7 +107,7 @@ testAgent({
         [sessionId, subagentThreadId(child.id)],
         (threadId) =>
           current(
-            Effect.flatMap(ProgressMemos, (memos) =>
+            Effect.flatMap(AgentProgressMemos, (memos) =>
               callTool(
                 [memos.toolFor({ projectId: project.id, sessionId: threadId, runId: "earlier" })],
                 "edit_memo",

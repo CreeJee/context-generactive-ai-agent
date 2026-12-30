@@ -4,7 +4,7 @@ import {
   shownSubscriptionFailure,
   type StreamingOAuthClient,
 } from "../model/subscription.ts";
-import type { OAuthProfileRejected } from "../oauth/accounts.ts";
+import type { OAuthAccountRejected } from "../oauth/accounts.ts";
 import type { SubscriptionOAuthError } from "../oauth/subscription-oauth.ts";
 import {
   ModelUnavailable,
@@ -34,7 +34,7 @@ const promptCacheFor: Readonly<
 /** A signed-in client, held until the run's scope closes. */
 type RunClient = Effect.Effect<
   StreamingOAuthClient,
-  SubscriptionOAuthError | OAuthProfileRejected,
+  SubscriptionOAuthError | OAuthAccountRejected,
   Scope.Scope
 >;
 
@@ -47,7 +47,7 @@ export interface SubscriptionRuntimeOptions {
    * runs on `client`.
    */
   readonly accountClient?: (account: string) => RunClient;
-  readonly catalogWindow?: (model: string) => number | null;
+  readonly modelListWindow?: (model: string) => number | null;
 }
 
 /** The models of one subscription provider. Making it neither selects an account nor holds one. */
@@ -55,7 +55,7 @@ export const createSubscriptionRuntime = ({
   provider,
   client,
   accountClient,
-  catalogWindow = () => null,
+  modelListWindow = () => null,
 }: SubscriptionRuntimeOptions): AgentModelRuntime => ({
   provider,
   model: (selection, run) =>
@@ -85,6 +85,6 @@ export const createSubscriptionRuntime = ({
         promptCacheFor: promptCacheFor[provider][run.cacheRetention],
       };
     }),
-  contextWindow: (model) => catalogWindow(model) ?? contextWindows[provider],
-  contextWindowKnown: (model) => catalogWindow(model) !== null,
+  contextWindow: (model) => modelListWindow(model) ?? contextWindows[provider],
+  contextWindowKnown: (model) => modelListWindow(model) !== null,
 });

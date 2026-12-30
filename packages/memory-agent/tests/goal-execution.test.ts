@@ -4,19 +4,15 @@ import { Context, Effect, FileSystem, Layer, MutableRef, Path } from "effect";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vite-plus/test";
 import { Database } from "../src/db/database.ts";
-import { ExecutionAdmission } from "../src/runtime/execution-admission.ts";
+import { ExecutionSlots } from "../src/runtime/execution-slots.ts";
 import {
-  GoalExecutionAdmissionRefused,
+  GoalExecutionStartRefused,
   GoalExecutionErrorReason,
   GoalExecutionPayload,
   GoalExecutionSuccess,
-} from "../src/workflow/goal-execution-contracts.ts";
-import { workflowName } from "../src/workflow/owner-workflow-engine.ts";
-import {
-  GoalExecution,
-  GoalExecutions,
-  goalExecutionLayer,
-} from "../src/workflow/goal-execution.ts";
+} from "../src/goals/goal-execution-contracts.ts";
+import { workflowName } from "../src/durable-workflows/engine.ts";
+import { GoalExecution, GoalExecutions, goalExecutionLayer } from "../src/goals/goal-execution.ts";
 import { sqlAll, sqlGet, sqlRun, sqlExec } from "./support/sql.ts";
 
 const payload = GoalExecutionPayload.make({
@@ -25,7 +21,7 @@ const payload = GoalExecutionPayload.make({
     sessionId: "session-1",
     runId: "run-1",
     goalInstanceId: "goal-1",
-    workflowRevisionId: 7,
+    goalStateRevisionId: 7,
   },
 });
 
@@ -43,7 +39,7 @@ const withGoalExecutions = <A, E, R>(
           const context = yield* Layer.build(
             goalExecutionLayer.pipe(
               Layer.provide(Layer.succeedContext(databaseContext)),
-              Layer.provide(ExecutionAdmission.layer()),
+              Layer.provide(ExecutionSlots.layer()),
             ),
           );
           return yield* Effect.provideContext(use(), Context.merge(databaseContext, context));
@@ -70,7 +66,7 @@ describe("GoalExecution workflow", () => {
         const executionId = yield* GoalExecution.executionId(payload);
         expect(
           yield* sqlGet(
-            "SELECT execution_id, workflow_name FROM owner_workflow_executions WHERE execution_id = ?",
+            "SELECT execution_id, workflow_name FROM durable_workflow_executions WHERE execution_id = ?",
             executionId,
           ),
         ).toEqual({ execution_id: executionId, workflow_name: workflowName(GoalExecution) });
@@ -112,14 +108,12 @@ describe("GoalExecution workflow", () => {
                 identity: { ...payload.identity, owner },
               };
               const failure = yield* goals.admitAndStart(changedOwner, bind).pipe(Effect.flip);
-              expect(failure).toEqual(
-                GoalExecutionAdmissionRefused.make({ reason: "owner_mismatch" }),
-              );
+              expect(failure).toEqual(GoalExecutionStartRefused.make({ reason: "owner_mismatch" }));
             }),
             { discard: true, concurrency: 1 },
           );
           expect(MutableRef.get(binds)).toBe(1);
-          expect(yield* sqlGet("SELECT count(*) AS n FROM owner_workflow_executions")).toEqual({
+          expect(yield* sqlGet("SELECT count(*) AS n FROM durable_workflow_executions")).toEqual({
             n: 1,
           });
         }),
@@ -138,7 +132,7 @@ describe("GoalExecution workflow", () => {
             code: "run_failed",
           }),
         );
-        expect(yield* sqlGet("SELECT status FROM owner_workflow_executions")).toEqual({
+        expect(yield* sqlGet("SELECT status FROM durable_workflow_executions")).toEqual({
           status: "completed",
         });
       }),
@@ -158,14 +152,14 @@ describe("GoalExecution workflow", () => {
               Effect.provideService(SqlClient.SqlClient, sql),
               Effect.orDie,
               Effect.andThen(
-                Effect.fail(GoalExecutionAdmissionRefused.make({ reason: "workflow_changed" })),
+                Effect.fail(GoalExecutionStartRefused.make({ reason: "goal_state_changed" })),
               ),
             ),
           )
           .pipe(Effect.flip);
-        expect(failure).toEqual(GoalExecutionAdmissionRefused.make({ reason: "workflow_changed" }));
+        expect(failure).toEqual(GoalExecutionStartRefused.make({ reason: "goal_state_changed" }));
         expect(yield* sqlAll("SELECT id FROM goal_execution_binding_probe")).toEqual([]);
-        expect(yield* sqlAll("SELECT execution_id FROM owner_workflow_executions")).toEqual([]);
+        expect(yield* sqlAll("SELECT execution_id FROM durable_workflow_executions")).toEqual([]);
       }),
     ),
   );

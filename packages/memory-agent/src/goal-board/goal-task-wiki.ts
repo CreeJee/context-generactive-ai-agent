@@ -1,7 +1,11 @@
 import { Array as Arr, Effect, FileSystem, HashSet, Path } from "effect";
-import { exportedNames, exportedNamesBefore, hasCheckedExports } from "../resolver/code-graph.ts";
-import type { ForbiddenExport } from "../resolver/contracts.ts";
-import { checkVocabularyExports } from "../resolver/vocabulary-exports.ts";
+import {
+  exportedNames,
+  exportedNamesBefore,
+  hasCheckedExports,
+} from "../code-analysis/code-graph.ts";
+import type { ForbiddenExport } from "../code-analysis/contracts.ts";
+import { checkVocabularyExports } from "../code-analysis/vocabulary-exports.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
 import { questionStatusText } from "../questions/markdown.ts";
 import { nulSeparated, runProcess } from "../runtime/run-process.ts";
@@ -48,8 +52,8 @@ export const wikiContextText = (view: WikiView): string => {
 };
 
 /**
- * The Goal's domain questions as prompt text: an open question is built with its default, an
- * answered one (also while reconciling or after merge) with the answer. "" without questions.
+ * The Goal's domain questions as prompt text: show the default for open questions and the
+ * recorded choice for answered questions, even if the choice was not applied. "" without questions.
  */
 export const questionContextText = (questions: ReadonlyArray<DomainQuestion>): string =>
   questions.length === 0

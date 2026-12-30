@@ -66,7 +66,7 @@ export const windowsTokenProxy = Effect.fn("OAuth.windowsTokenProxy")(
         const child = yield* spawner.spawn(
           ChildProcess.make(
             "powershell.exe",
-            ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+            ["-NoLogo", "-NoAccount", "-NonInteractive", "-Command", script],
             { windowsHide: true, detached: false, stdin: "ignore", stderr: "ignore" },
           ),
         );

@@ -6,12 +6,12 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  * migration that moves 0.0.17 rows can read them without the decision service.
  */
 
-/** Which spec verification judged the Goal branch: its interface, or its behavioral spec. */
-export const SpecVerificationKind = Schema.Literals(["interface", "behavioral_spec"]);
+/** Which spec verification judged the Goal branch: its interface, or its behavioral test. */
+export const SpecVerificationKind = Schema.Literals(["wiki_rule", "behavioral_test"]);
 
 /** What a Goal task waits on a person for. The metadata is safe to show: no provider text or paths. */
 export const DecisionKind = JsonTaggedUnion({
-  /** Integrating the Goal task into the Goal branch conflicted in these files. */
+  /** A Goal task merge conflict. Existing decisions use the IntegrationConflict tag. */
   IntegrationConflict: { files: Schema.Array(Schema.String) },
   /** A Goal change whose effect on the Goal task the planner could not judge (NeedsDecision). */
   ImpactUnclear: { fromGoalVersion: Schema.Int, toGoalVersion: Schema.Int },
@@ -42,10 +42,10 @@ export const DecisionKind = JsonTaggedUnion({
     rejectionReason: Schema.String,
   },
   /**
-   * Checkpoint ②: the Goal passed its Goal-level verification and carries a factory briefing, so it
-   * stops for a person before it merges. The counts summarize the 배포 전 브리핑.
+   * Goal merge review: the Goal passed its Goal-level verification and carries a Goal merge briefing, so it
+   * stops for a person before it merges. The counts summarize the Goal 병합 브리핑.
    */
-  PreReleaseReview: {
+  GoalMergeReview: {
     targetBranch: Schema.String,
     protectedBranch: Schema.Boolean,
     prAvailable: Schema.Boolean,

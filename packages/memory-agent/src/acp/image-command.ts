@@ -12,20 +12,20 @@ import {
 } from "effect";
 import { i18n } from "../i18n.ts";
 import { optionalProperty } from "../optional-property.ts";
-import type { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
-import type { GeneratedImage } from "../api/app-api/media.ts";
-import type { AppApi, AppRequestFailed } from "./app-api.ts";
+import type { CrossProviderImageRunApproval } from "../providers/image-generation-contracts.ts";
+import type { GeneratedImage } from "../api/engine-api/image-generation.ts";
+import type { EngineApi, EngineRequestFailed } from "./engine-api.ts";
 
 /**
- * The `/image` composer command: a paid image made from the rest of the line, as the app's page
+ * The `/image` composer command: a paid image made from the rest of the line, as the engine's page
  * makes one. The editor is asked before the paid run and, for a conversation whose model is not
  * the image's provider, before the prompt goes there. The reply shows the image from the file
- * the app stored it in, so an editor on the app's machine shows it in the thread.
+ * the engine stored it in, so an editor on the engine's machine shows it in the thread.
  */
 
-/** What `/image` needs from the bridge: the app, and the editor's questions and updates. */
+/** What `/image` needs from the bridge: the engine, and the editor's questions and updates. */
 export interface ImageCommandContext {
-  readonly api: Pick<AppApi, "generateImage" | "setClaudeImageConsent">;
+  readonly api: Pick<EngineApi, "generateImage" | "setClaudeImageConsent">;
   readonly sessionId: string;
   /** The id of the call that stands for the image in the editor. */
   readonly toolCallId: string;
@@ -43,7 +43,7 @@ export interface ImageCommandContext {
 type ImageResult = Data.TaggedEnum<{
   Made: { readonly image: GeneratedImage };
   Declined: {};
-  Refused: { readonly failure: AppRequestFailed };
+  Refused: { readonly failure: EngineRequestFailed };
   Stopped: {};
 }>;
 const ImageResult = Data.taggedEnum<ImageResult>();
@@ -107,13 +107,13 @@ const isShownRouteReason = Schema.is(ShownRouteReason);
 const routeTexts = {
   consent_disabled: msg`Claude 대화에서는 이미지 생성이 꺼져 있습니다. 설정의 "Claude에서 이미지 생성"을 "매번 확인"이나 "항상 허용"으로 바꿔 주십시오.`,
   context_denied: msg`이미지 생성이 꺼져 있습니다. 설정에서 "이미지 생성 사용"을 켜 주십시오.`,
-  no_direct_route: msg`이미지를 만들 OpenAI 경로가 없습니다. 앱에 OpenAI API 키(OPENAI_API_KEY)가 있어야 합니다.`,
+  no_direct_route: msg`이미지를 만들 OpenAI 경로가 없습니다. 엔진에 OpenAI API 키(OPENAI_API_KEY)가 있어야 합니다.`,
   endpoint_unsupported: msg`호환 엔드포인트 모델을 쓰는 대화에서는 이미지를 만들 수 없습니다. ChatGPT나 Claude 모델을 쓰는 대화에서 다시 시도해 주십시오.`,
   "no chat model selected": msg`이 대화가 쓸 모델이 정해지지 않아 이미지를 만들 수 없습니다.`,
 } satisfies Record<typeof ShownRouteReason.Type, MessageDescriptor>;
 
-/** What the user reads when the app refused the image or failed to make it. */
-const refusalText = ({ code, refusalReason }: AppRequestFailed) =>
+/** What the user reads when the engine refused the image or failed to make it. */
+const refusalText = ({ code, refusalReason }: EngineRequestFailed) =>
   Match.value(code).pipe(
     Match.when("image_route_unavailable", () =>
       isShownRouteReason(refusalReason)
@@ -147,9 +147,9 @@ export const fileImageMarkdown = (file: string) => {
 };
 
 /** The reply to a made image: the model, then the image. */
-const madeText = ({ file, executorMediaModel }: GeneratedImage) =>
+const madeText = ({ file, imageModel }: GeneratedImage) =>
   [
-    i18n._(msg`이미지를 만들었습니다. 모델: ${{ model: executorMediaModel }}.`),
+    i18n._(msg`이미지를 만들었습니다. 모델: ${{ model: imageModel }}.`),
     fileImageMarkdown(file),
   ].join("\n\n");
 
@@ -172,12 +172,12 @@ export const runImageCommand: {
     });
     const update = (fields: Omit<ToolCallUpdate, "toolCallId">) =>
       context.tell({ sessionUpdate: "tool_call_update", toolCallId, title: title(), ...fields });
-    const generate = (approval?: CrossProviderMediaRunApproval) =>
+    const generate = (approval?: CrossProviderImageRunApproval) =>
       Effect.map(api.generateImage(sessionId, { prompt, approval }), (image) =>
         ImageResult.Made({ image }),
       );
-    /** The app wants the user's yes to send the prompt to another provider. */
-    const askCrossProvider = (approval: CrossProviderMediaRunApproval) =>
+    /** The engine wants the user's yes to send the prompt to another provider. */
+    const askCrossProvider = (approval: CrossProviderImageRunApproval) =>
       Effect.gen(function* () {
         const chosen = yield* context.ask(
           call(
@@ -213,14 +213,14 @@ export const runImageCommand: {
       Match.when("allow", () =>
         update({ status: "in_progress" }).pipe(
           Effect.andThen(generate()),
-          Effect.catchTag("AppRequestFailed", (failure) =>
+          Effect.catchTag("EngineRequestFailed", (failure) =>
             failure.code === "image_approval_required" &&
             failure.refusalReason === "cross_provider" &&
             failure.approval !== undefined
               ? askCrossProvider(failure.approval)
               : Effect.fail(failure),
           ),
-          Effect.catchTag("AppRequestFailed", (failure) =>
+          Effect.catchTag("EngineRequestFailed", (failure) =>
             Effect.succeed(ImageResult.Refused({ failure })),
           ),
           Effect.raceFirst(Effect.as(context.stopped, ImageResult.Stopped())),
@@ -234,7 +234,7 @@ export const runImageCommand: {
         Effect.as(
           update({
             status: "completed",
-            rawOutput: { savedPath: image.file, model: image.executorMediaModel },
+            rawOutput: { savedPath: image.file, model: image.imageModel },
           }),
           madeText(image),
         ),

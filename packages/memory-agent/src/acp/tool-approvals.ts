@@ -2,9 +2,9 @@ import type { PermissionOption, RequestPermissionResponse } from "@agentclientpr
 import { msg } from "@lingui/core/runtime-macro";
 import { Effect, HashSet, Match, Ref, Semaphore } from "effect";
 import { i18n } from "../i18n.ts";
-import type { ApprovalRequester } from "./app-api.ts";
+import type { ApprovalRequester } from "./engine-api.ts";
 
-/** A call the editor is asked about. `reason` is why the permission review wants the user to decide. */
+/** A call the editor is asked about. `reason` is why the auto review wants the user to decide. */
 export interface AskedCall {
   readonly toolCallId: string;
   readonly toolName: string;
@@ -33,7 +33,7 @@ const allowOnceOption = (): PermissionOption => ({
   name: i18n._(
     msg({
       message: "이번 한 번 허용",
-      comment: "Choice of a permission request in the editor: allow this one tool call",
+      comment: "Choice of an approval request in the editor: allow this one tool call",
     }),
   ),
   kind: "allow_once",
@@ -45,7 +45,7 @@ const allowForConversationOption = (): PermissionOption => ({
     msg({
       message: "이 대화에서 항상 허용",
       comment:
-        "Choice of a permission request in the editor: allow this tool for the rest of the conversation",
+        "Choice of an approval request in the editor: allow this tool for the rest of the conversation",
     }),
   ),
   kind: "allow_always",
@@ -56,19 +56,19 @@ const rejectOnceOption = (): PermissionOption => ({
   name: i18n._(
     msg({
       message: "거부",
-      comment: "Choice of a permission request in the editor: reject this tool call",
+      comment: "Choice of an approval request in the editor: reject this tool call",
     }),
   ),
   kind: "reject_once",
 });
 
-const permissionOptions = (): PermissionOption[] => [
+const approvalOptions = (): PermissionOption[] => [
   allowOnceOption(),
   allowForConversationOption(),
   rejectOnceOption(),
 ];
 
-const applyPermissionAnswer = (
+const applyApprovalAnswer = (
   allowedTools: Ref.Ref<HashSet.HashSet<string>>,
   toolName: string,
   outcome: RequestPermissionResponse["outcome"],
@@ -90,8 +90,8 @@ export const createConversationToolApprovals: Effect.Effect<ConversationToolAppr
         approvalPrompt.withPermits(1)(
           Effect.gen(function* () {
             if (HashSet.has(yield* Ref.get(allowedTools), call.toolName)) return true;
-            const outcome = yield* promptEditor(permissionOptions());
-            return yield* applyPermissionAnswer(allowedTools, call.toolName, outcome);
+            const outcome = yield* promptEditor(approvalOptions());
+            return yield* applyApprovalAnswer(allowedTools, call.toolName, outcome);
           }),
         ),
       reset: Ref.set(allowedTools, HashSet.empty()),

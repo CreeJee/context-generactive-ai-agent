@@ -51,8 +51,10 @@
   "conversation": {
     "attempts": [],
     "bindings": [],
+    "delegations": [],
     "events": [],
     "execution": [],
+    "goalState": [],
     "interrupts": [
       {
         "interrupt_id": "approval_hand-written@<session>",
@@ -106,17 +108,7 @@
         "thread_id": "<session>"
       }
     ],
-    "metadata": [
-      {
-        "key": "<session>",
-        "namespace": "memory-agent/model-handoff",
-        "value": {
-          "target": "[\"openai\",\"fast-1\",null]",
-          "type": "baseline"
-        }
-      }
-    ],
-    "nodes": [
+    "memoryNodes": [
       {
         "detail": {},
         "kind": "user",
@@ -167,7 +159,17 @@
         "text": "hand-written done"
       }
     ],
-    "notifications": [],
+    "metadata": [
+      {
+        "key": "<session>",
+        "namespace": "memory-agent/model-handoff",
+        "value": {
+          "target": "[\"openai\",\"fast-1\",null]",
+          "type": "baseline"
+        }
+      }
+    ],
+    "notices": [],
     "queue": [],
     "runs": [
       {
@@ -217,7 +219,6 @@
     ],
     "subagents": [],
     "summary": [],
-    "tasks": [],
     "threads": [
       {
         "messages": [
@@ -272,26 +273,17 @@
         "thread_id": "<session>"
       }
     ],
-    "usage": [],
-    "workflow": []
+    "usage": []
   },
   "other": {
     "attempts": [],
     "bindings": [],
+    "delegations": [],
     "events": [],
     "execution": [],
+    "goalState": [],
     "interrupts": [],
-    "metadata": [
-      {
-        "key": "<other-session>",
-        "namespace": "memory-agent/model-handoff",
-        "value": {
-          "target": "[\"openai\",\"fast-1\",null]",
-          "type": "baseline"
-        }
-      }
-    ],
-    "nodes": [
+    "memoryNodes": [
       {
         "detail": {},
         "kind": "user",
@@ -305,7 +297,17 @@
         "text": "Hello from fast-1"
       }
     ],
-    "notifications": [],
+    "metadata": [
+      {
+        "key": "<other-session>",
+        "namespace": "memory-agent/model-handoff",
+        "value": {
+          "target": "[\"openai\",\"fast-1\",null]",
+          "type": "baseline"
+        }
+      }
+    ],
+    "notices": [],
     "queue": [],
     "runs": [
       {
@@ -338,7 +340,6 @@
     ],
     "subagents": [],
     "summary": [],
-    "tasks": [],
     "threads": [
       {
         "messages": [
@@ -365,7 +366,6 @@
         "thread_id": "<other-session>"
       }
     ],
-    "usage": [],
-    "workflow": []
+    "usage": []
   }
 }

@@ -10,11 +10,11 @@ import {
   Result,
   Schema,
 } from "effect";
-import { Graph } from "../memory/graph.ts";
+import { MemoryEdgeSearch } from "../memory/edge-search.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../memory/evidence.ts";
-import { Interpretations } from "../memory/interpretations.ts";
-import { Nodes } from "../memory/nodes.ts";
-import { MemorySearch, type RecallProject } from "../memory/search.ts";
+import { StatementInterpretations } from "../memory/interpretations.ts";
+import { MemoryNodes } from "../memory/nodes.ts";
+import { MemorySearch, type MemorySearchProject } from "../memory/search.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { runTool } from "./run-tool.ts";
 
@@ -41,14 +41,16 @@ const findMemoryAcrossInput = Schema.Struct({
   scope: Schema.optionalKey(searchScope),
 });
 const readEvidenceInput = Schema.Struct({
-  id: Schema.String.annotate({ description: "Node id from find_memory or trace_evidence." }),
+  id: Schema.String.annotate({
+    description: "Memory node id from find_memory or trace_evidence.",
+  }),
   offset: Schema.optionalKey(
     Schema.Finite.annotate({ description: "nextOffset from the previous page, if any." }),
   ),
 });
 const readToolResultInput = Schema.Struct({
   id: Schema.NonEmptyString.annotate({
-    description: "Recorded tool-result node ID from a result summary in this session.",
+    description: "Recorded tool-result memory node ID from a result summary in this session.",
   }),
   offset: Schema.Finite.pipe(
     Schema.check(Schema.isInt()),
@@ -63,7 +65,7 @@ const readToolResultInput = Schema.Struct({
   ),
 });
 const traceEvidenceInput = Schema.Struct({
-  id: Schema.String.annotate({ description: "Node id to trace back to its cause." }),
+  id: Schema.String.annotate({ description: "Memory node id to trace back to its cause." }),
 });
 
 /** How to read find_memory's answer; the engine's MCP endpoint gives its find_memory the same. */
@@ -78,7 +80,7 @@ const findMemory = {
 } as const;
 
 /** find_memory when the run may also read the other projects in `others`. */
-const findMemoryAcross = (others: readonly RecallProject[]) =>
+const findMemoryAcross = (others: readonly MemorySearchProject[]) =>
   ({
     name: "find_memory",
     description: `Search earlier conversations. By default only this project; widen scope to other projects when the answer is not here or the user points at another project. Other projects, most recently used first: ${
@@ -122,29 +124,29 @@ export interface MemoryToolRunBinding {
 /** Live owner services; their storage and search resources remain owned by their Layers. */
 export interface MemoryToolEnvironment {
   readonly search: MemorySearch["Service"];
-  readonly nodes: Nodes["Service"];
-  readonly graph: Graph["Service"];
-  readonly interpretations: Interpretations["Service"];
+  readonly memoryNodes: MemoryNodes["Service"];
+  readonly linkSearch: MemoryEdgeSearch["Service"];
+  readonly interpretations: StatementInterpretations["Service"];
 }
 
 /**
  * Which projects' memory the tools read: only the bound one, or also the other projects cross
- * recall allows. With the others, find_memory lists them by label and the model picks where to
+ * memory search allows. With the others, find_memory lists them by label and the model picks where to
  * search; read_evidence and trace_evidence read any of them.
  */
 export type MemoryToolScope = Data.TaggedEnum<{
   Project: {};
-  AllowedProjects: { readonly others: readonly RecallProject[] };
+  AllowedProjects: { readonly others: readonly MemorySearchProject[] };
 }>;
 export const MemoryToolScope = Data.taggedEnum<MemoryToolScope>();
 
 /** The memory services the tools' calls use. */
-type MemoryService = MemorySearch | Nodes | Graph | Interpretations;
+type MemoryService = MemorySearch | MemoryNodes | MemoryEdgeSearch | StatementInterpretations;
 const memoryServices = (env: MemoryToolEnvironment): Context.Context<MemoryService> =>
   Context.make(MemorySearch, env.search).pipe(
-    Context.add(Nodes, env.nodes),
-    Context.add(Graph, env.graph),
-    Context.add(Interpretations, env.interpretations),
+    Context.add(MemoryNodes, env.memoryNodes),
+    Context.add(MemoryEdgeSearch, env.linkSearch),
+    Context.add(StatementInterpretations, env.interpretations),
   );
 
 /**
@@ -160,7 +162,7 @@ const noLinkedSessions: LinkedSessionIds = Effect.succeed([]);
  */
 const resolveSearchScope = (
   scope: typeof searchScope.Type | undefined,
-  others: readonly RecallProject[],
+  others: readonly MemorySearchProject[],
 ) =>
   Match.value(scope).pipe(
     Match.when(Match.undefined, () => Result.succeed({ crossProject: false })),
@@ -237,11 +239,17 @@ export const memoryRunTools = ({
   const reads = memoryReads(binding.projectId, scope, linked);
   const readToolResultPage = ({ id, offset, search }: typeof readToolResultInput.Type) =>
     Effect.gen(function* () {
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const page =
         search === undefined
-          ? yield* nodes.readToolResultPage(id, binding.projectId, binding.sessionId, offset)
-          : yield* nodes.searchToolResult(id, binding.projectId, binding.sessionId, search, offset);
+          ? yield* memoryNodes.readToolResultPage(id, binding.projectId, binding.sessionId, offset)
+          : yield* memoryNodes.searchToolResult(
+              id,
+              binding.projectId,
+              binding.sessionId,
+              search,
+              offset,
+            );
       return page ?? notFound(id);
     });
   return [
@@ -260,9 +268,9 @@ class ListedFor extends Data.Class<{ readonly projectId: string; readonly sessio
 const make = Effect.gen(function* () {
   const env: MemoryToolEnvironment = {
     search: yield* MemorySearch,
-    nodes: yield* Nodes,
-    graph: yield* Graph,
-    interpretations: yield* Interpretations,
+    memoryNodes: yield* MemoryNodes,
+    linkSearch: yield* MemoryEdgeSearch,
+    interpretations: yield* StatementInterpretations,
   };
   // The other projects each conversation's find_memory last listed. The list sits in the tool
   // definitions at the head of every request, so its order only changes when the projects do:
@@ -272,14 +280,17 @@ const make = Effect.gen(function* () {
     capacity: 1024,
     timeToLive: Duration.days(1),
   });
-  const sameProjects = (left: readonly RecallProject[], right: readonly RecallProject[]) =>
+  const sameProjects = (
+    left: readonly MemorySearchProject[],
+    right: readonly MemorySearchProject[],
+  ) =>
     left.length === right.length &&
     left.every((project) =>
       right.some((other) => other.id === project.id && other.label === project.label),
     );
   /**
    * The scope of `binding`'s memory tools: only its project, or with `crossProject` also the
-   * other projects cross recall allows, listed in the order this conversation first saw them.
+   * other projects cross-project memory search allows, listed in the order this conversation first saw them.
    */
   const scopeFor = Effect.fn("MemoryTools.scopeFor")(function* (
     binding: MemoryToolRunBinding,

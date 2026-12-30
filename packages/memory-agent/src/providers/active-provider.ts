@@ -2,7 +2,7 @@ import { msg } from "@lingui/core/runtime-macro";
 import { isTruthy } from "../truthy.ts";
 import { i18n } from "../i18n.ts";
 import { Array as Arr, Context, Effect, Layer, Option, Predicate } from "effect";
-import { GlobalConfig, type Settings } from "../config/global-config.ts";
+import { GlobalSettings, type Settings } from "../settings/global.ts";
 import {
   AuthConnectionState,
   type ModelRole,
@@ -16,10 +16,10 @@ import { ProviderRegistry } from "./registry.ts";
 /** Where each role's own model is kept in the global settings. */
 const roleModelKeys = {
   planner: "plannerModel",
-  executor: "executorModel",
+  goalTaskAgent: "goalTaskAgentModel",
   verifier: "verifierModel",
   improvement: "improvementModel",
-  skillRouter: "skillRouterModel",
+  skillSelection: "skillSelectionModel",
 } as const satisfies Record<ModelRole, keyof Settings>;
 
 export interface ResolvedProvider {
@@ -28,10 +28,10 @@ export interface ResolvedProvider {
 }
 
 /** An unreachable provider, shown as its login state. */
-const authUnavailable = msg`공급자 로그인 상태를 확인하지 못했습니다.`;
+const authUnavailable = msg`제공자 로그인 상태를 확인하지 못했습니다.`;
 
 const make = Effect.gen(function* () {
-  const config = yield* GlobalConfig;
+  const config = yield* GlobalSettings;
   const registry = yield* ProviderRegistry;
 
   const provider = Effect.map(config.read, (settings): ProviderId => settings.provider ?? "openai");
@@ -44,7 +44,7 @@ const make = Effect.gen(function* () {
   /** A role's own model, or null when the user chose none. */
   const chosenFor = (role: ModelRole) =>
     Effect.map(config.read, (settings) => settings[roleModelKeys[role]] ?? null);
-  /** The model a plain chat conversation runs on: its own when set, else the app's selected model. */
+  /** The model a plain chat conversation runs on: its own when set, else the engine's selected model. */
   const forConversation = (conversationModel: ModelSelection | null) =>
     Option.match(Option.fromNullishOr(conversationModel), {
       onNone: () => selected,
@@ -52,11 +52,11 @@ const make = Effect.gen(function* () {
     });
   /**
    * The model a role runs on: its own when the user chose one, else `conversationModel` when
-   * given (the conversation's own model), else the selected model. The skill router is the
+   * given (the conversation's own model), else the selected model. The skill selection model is the
    * exception: unset turns it off, so it reads `chosenFor` itself.
    */
   const selectedFor = (
-    role: Exclude<ModelRole, "skillRouter">,
+    role: Exclude<ModelRole, "skillSelection">,
     conversationModel: ModelSelection | null = null,
   ) =>
     Effect.filterOrElse(chosenFor(role), Predicate.isNotNull, () =>
@@ -78,7 +78,7 @@ const make = Effect.gen(function* () {
   });
   /**
    * Saves a role's model after checking the provider lists it with that effort. null clears it: a
-   * Goal's role goes back to the selected model and the skill router is off. The global selection
+   * Goal's role goes back to the selected model and the skill selection model is off. The global selection
    * is not touched.
    */
   const chooseFor = Effect.fn("ActiveProvider.chooseFor")(function* (

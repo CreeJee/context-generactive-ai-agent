@@ -17,9 +17,9 @@ import { Hex } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
 
 /**
- * Skills the app keeps in its own storage, apart from any git checkout:
+ * Skills the engine keeps in its own storage, apart from any git checkout:
  *
- * - A candidate is a skill folder found in the user's checkout; no run sees it before a review
+ * - A candidate is a skill folder found in the user's own worktree; no run sees it before a review
  *   promotes it. Older versions also saved a conversation's own candidates (`session_id`); that
  *   conversation, with its Goal's Goal tasks and verifiers, still sees the ones saved then.
  * - A promoted skill passed a review; every run of the project sees it.
@@ -67,13 +67,13 @@ const UnreviewedRow = Schema.Struct({
 });
 export type UnreviewedCandidate = typeof UnreviewedRow.Type;
 
-/** A skill folder in the user's folder that the app found and keeps as a candidate. */
+/** A skill folder in the user's folder that the engine found and keeps as a candidate. */
 export interface FoundFolder {
   readonly name: string;
   readonly files: SkillFiles;
 }
 
-/** A promoted skill with the content the app last copied to the user's folder. */
+/** A promoted skill with the content the engine last copied to the user's folder. */
 const PromotedCopyRow = Schema.Struct({
   name: Schema.String,
   files: Schema.fromJsonString(SkillFiles),
@@ -210,7 +210,7 @@ const make = Effect.gen(function* () {
     /** The skill folders found in the user's folder that no review has read as they are now. */
     unreviewedFound: (projectId: string) => selectUnreviewedFound(projectId),
 
-    /** The project's promoted skills with what the app last copied to the user's folder. */
+    /** The project's promoted skills with what the engine last copied to the user's folder. */
     promotedCopies: (projectId: string) => selectPromotedCopies(projectId),
 
     /**
@@ -273,7 +273,7 @@ const make = Effect.gen(function* () {
 
     /**
      * Moves a candidate to the project's promoted skills, replacing a promoted one of its name,
-     * unless it changed meanwhile. When it moved, returns the content the app last copied to the
+     * unless it changed meanwhile. When it moved, returns the content the engine last copied to the
      * user's folder for that name, if it copied one.
      */
     promote: Effect.fn("AgentSkills.promote")(function* (
@@ -303,7 +303,7 @@ const make = Effect.gen(function* () {
       );
     }),
 
-    /** Notes the content the app wrote to the user's folder for a promoted skill. */
+    /** Notes the content the engine wrote to the user's folder for a promoted skill. */
     copied: (projectId: string, name: string, contentSha256: string) =>
       Effect.asVoid(sql`
         UPDATE promoted_skills SET copy_sha256 = ${contentSha256}

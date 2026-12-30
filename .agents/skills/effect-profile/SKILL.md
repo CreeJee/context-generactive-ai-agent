@@ -1,6 +1,6 @@
 ---
 name: effect-profile
-description: Profile the agent backend in this repository — collect Effect spans (OTLP or Effect devtools) and V8 CPU profiles, then read them as text with tools/profile. Use when asked why something is slow, to find hot paths or slow steps, to compare performance before and after a change, or to profile a worker.
+description: Profile the engine in this repository — collect Effect spans (OTLP or Effect devtools) and V8 CPU profiles, then read them as text with tools/profile. Use when asked why something is slow, to find hot paths or slow steps, to compare performance before and after a change, or to profile a worker.
 ---
 
 # Effect 프로파일링

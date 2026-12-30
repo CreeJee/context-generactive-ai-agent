@@ -19,11 +19,11 @@ import {
   type ShownDecision,
 } from "../goal-board-client/goal-board-client.ts";
 import { i18n } from "../i18n.ts";
-import type { AppRequestFailed } from "./app-api.ts";
+import type { EngineRequestFailed } from "./engine-api.ts";
 import { DecisionKind } from "../goal-board/developer-decision-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
-import type { GoalTaskRisk, GoalTaskStatus } from "../workflow/goal-task.ts";
-import type { PlanStatus } from "../workflow/contracts.ts";
+import type { GoalTaskRisk, GoalTaskStatus } from "../goals/goal-task.ts";
+import type { PlanStatus } from "../goals/contracts.ts";
 
 /**
  * The `/board` composer command: the conversation's Goal board read and changed at once, without
@@ -43,7 +43,7 @@ const BoardCommand = Data.taggedEnum<BoardCommand>();
 /** Each word of `/board` and how it is written. */
 const usageTexts = {
   show: msg`\`/board show [Goal 태스크]\`: 보드를 Goal 태스크 번호와 함께 보입니다. Goal 태스크를 적으면 그 Goal 태스크의 설명과 완료 조건을 보입니다.`,
-  goals: msg`\`/board goals\`: 이 프로젝트의 열린 Plan을 Goal 순서대로 대화 id와 함께 보입니다.`,
+  goals: msg`\`/board goals\`: 이 프로젝트의 열린 Plan을 Goal 실행 순서대로 대화 id와 함께 보입니다.`,
   add: msg`\`/board add <제목>\`: Goal 태스크를 끝에 더합니다. 다음 줄부터는 Goal 태스크 설명입니다.`,
   edit: msg`\`/board edit <Goal 태스크> [새 제목]\`: Goal 태스크의 제목을 바꿉니다. 다음 줄부터 적은 글은 새 설명이 되고, 제목 없이 설명만 바꿔도 됩니다.`,
   criteria: msg`\`/board criteria <Goal 태스크>\`: Goal 태스크의 완료 조건을 다음 줄부터 한 줄에 하나씩 적은 것으로 바꿉니다. 줄이 없으면 모두 지웁니다.`,
@@ -59,11 +59,11 @@ const usageTexts = {
   close: msg`\`/board close\`: Plan을 닫습니다. 끝나지 않은 Goal 태스크는 막힘으로 남습니다.`,
   start: msg`\`/board start\`: 실행 중인 Plan의 보드를 시작합니다. Goal 태스크마다 에이전트가 따로 일합니다.`,
   restart: msg`\`/board restart\`: 멈춘 Goal 오케스트레이션을 다시 시작합니다.`,
-  reverify: msg`\`/board reverify\`: 판정 없이 끝난 검증을 다시 합니다.`,
-  retarget: msg`\`/board retarget\`: 프로젝트에 지금 checkout한 브랜치를 Goal의 대상 브랜치로 삼습니다. Goal 태스크 브랜치가 생기기 전에만 됩니다.`,
+  reverify: msg`\`/board reverify\`: 결과 없이 끝난 검증을 다시 합니다.`,
+  retarget: msg`\`/board retarget\`: 프로젝트에 지금 checkout한 브랜치를 Goal 대상 브랜치로 삼습니다. Goal 태스크 브랜치가 생기기 전에만 됩니다.`,
   wait: msg`\`/board wait <대화>\`: 그 대화의 Goal이 먼저 merge될 때까지 이 Goal의 Goal 태스크를 시작하지 않습니다.`,
   unwait: msg`\`/board unwait <대화>\`: 그 대화의 Goal을 더는 기다리지 않습니다.`,
-  order: msg`\`/board order <대화|last>\`: 프로젝트의 Goal 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. \`last\`면 맨 뒤로 보냅니다.`,
+  order: msg`\`/board order <대화|last>\`: 프로젝트의 Goal 실행 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. \`last\`면 맨 뒤로 보냅니다.`,
 } as const satisfies Record<string, MessageDescriptor>;
 type BoardWord = keyof typeof usageTexts;
 const isBoardWord = (word: string): word is BoardWord => Object.hasOwn(usageTexts, word);
@@ -257,7 +257,7 @@ const helpText = (notice: Option.Option<string>) =>
     ),
   ].join("\n\n");
 
-/** Each column's name, as the app's board names it. */
+/** Each column's name, as the engine's board names it. */
 const columnTexts = {
   backlog: msg({ message: "백로그", comment: "Goal task status: not ready to run yet" }),
   ready: msg({ message: "준비", comment: "Goal task status: waiting for an agent" }),
@@ -271,7 +271,7 @@ const columnTexts = {
   blocked: msg({ message: "막힘", comment: "Goal task status: cannot go on" }),
 } satisfies Record<GoalTaskStatus, MessageDescriptor>;
 
-/** Each Plan status's name, as the app's Goal panel names it. */
+/** Each Plan status's name, as the engine's Goal panel names it. */
 const planStatusTexts = {
   draft: msg({ message: "작성 중", comment: "Plan status: still being written" }),
   ready: msg({ message: "준비 완료", comment: "Plan status: ready to approve and run" }),
@@ -350,8 +350,8 @@ const decisionTexts: (kind: DecisionKind) => {
   readonly detail: MessageDescriptor;
 } = DecisionKind.match({
   IntegrationConflict: ({ files }) => ({
-    title: msg`Goal 브랜치 통합 충돌`,
-    detail: msg`Goal 태스크가 충돌을 여러 번 풀었지만 Goal 브랜치와 다시 충돌했습니다. Goal 태스크 작업 폴더에 merge가 진행 중인 채로 남아 있습니다. 충돌한 파일: ${{ files: files.join(", ") }}`,
+    title: msg`Goal 태스크 병합 충돌`,
+    detail: msg`Goal 태스크가 충돌을 여러 번 풀었지만 Goal 브랜치와 다시 충돌했습니다. Goal 태스크 작업 폴더에 병합이 진행 중인 채로 남아 있습니다. 충돌한 파일: ${{ files: files.join(", ") }}`,
   }),
   ImpactUnclear: ({ fromGoalVersion, toGoalVersion }) => ({
     title: msg`Goal 변경의 영향 판단`,
@@ -362,14 +362,14 @@ const decisionTexts: (kind: DecisionKind) => {
     detail: msg`${{ attempts }}번 시도했지만 끝내지 못했습니다.`,
   }),
   ProtectedBranchMerge: ({ targetBranch, prAvailable }) => ({
-    title: msg`보호 브랜치 merge`,
+    title: msg`보호 브랜치로 Goal 병합`,
     detail: prAvailable
-      ? msg`${{ targetBranch }}는 보호 브랜치라 자동으로 merge하지 않습니다. PR을 만들거나 직접 merge해 주십시오.`
-      : msg`${{ targetBranch }}는 보호 브랜치라 자동으로 merge하지 않습니다. PR은 gh가 없어 만들 수 없습니다. Goal 브랜치를 남겨 두었으니 직접 merge해 주십시오.`,
+      ? msg`${{ targetBranch }}는 보호 브랜치라 자동으로 병합하지 않습니다. PR을 만들거나 직접 병합해 주십시오.`
+      : msg`${{ targetBranch }}는 보호 브랜치라 자동으로 병합하지 않습니다. PR은 gh가 없어 만들 수 없습니다. Goal 브랜치를 남겨 두었으니 직접 병합해 주십시오.`,
   }),
   MergeConflict: ({ targetBranch, files }) => ({
-    title: msg`사용자 브랜치 merge 충돌`,
-    detail: msg`${{ targetBranch }}를 Goal 브랜치에 merge하다 충돌했습니다. 충돌한 파일: ${{ files: files.join(", ") }}`,
+    title: msg`Goal 병합 충돌`,
+    detail: msg`${{ targetBranch }}를 Goal 브랜치에 반영하다 충돌했습니다. 충돌한 파일: ${{ files: files.join(", ") }}`,
   }),
   FileOverlap: ({ otherGoalTaskId, files }) => ({
     title: msg`다른 Goal과 파일 겹침`,
@@ -379,7 +379,7 @@ const decisionTexts: (kind: DecisionKind) => {
     title: msg`스펙 검증 연속 거절`,
     detail: msg`Goal 브랜치가 스펙 검증에서 ${{ rejections }}번 연속 거절됐습니다. 스펙 요약: ${{ specSummary }} / 추출 시그니처: ${{ extractedSignature }} / 거절 사유: ${{ rejectionReason }}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검증을 건너뛰는 답은 없습니다.`,
   }),
-  PreReleaseReview: ({
+  GoalMergeReview: ({
     targetBranch,
     domainChanges,
     adrChanges,
@@ -387,8 +387,8 @@ const decisionTexts: (kind: DecisionKind) => {
     unansweredDefaults,
     assumptions,
   }) => ({
-    title: msg`배포 전 검토`,
-    detail: msg`Goal이 ${{ targetBranch }}에 merge되기 전에 검토가 필요합니다. 도메인 변경 ${{ domainChanges }}건, ADR 변경 ${{ adrChanges }}건, 어휘 변경 ${{ vocabularyChanges }}건, 답 없이 기본값으로 진행한 질문 ${{ unansweredDefaults }}건, 에이전트 가정 ${{ assumptions }}건입니다.`,
+    title: msg`Goal 병합 검토`,
+    detail: msg`${{ targetBranch }}에 Goal을 병합하기 전에 다음 내용을 검토하십시오. 도메인 변경 ${{ domainChanges }}건, ADR 변경 ${{ adrChanges }}건, 어휘 변경 ${{ vocabularyChanges }}건, 답 없이 기본값으로 진행한 질문 ${{ unansweredDefaults }}건, 에이전트 가정 ${{ assumptions }}건입니다.`,
   }),
 });
 
@@ -445,23 +445,23 @@ const runningLines = (board: GoalBoard) =>
       ...(running.paused
         ? [i18n._(msg`Goal이 일시 중지돼 새 Goal 태스크를 시작하지 않습니다.`)]
         : []),
-      ...(running.unjudgedGoalTasks.length > 0
+      ...(running.unverifiedGoalTasks.length > 0
         ? [
             i18n._(
-              msg`판정 없이 끝난 Goal 태스크 검증이 ${{ count: running.unjudgedGoalTasks.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
+              msg`결과 없이 끝난 Goal 태스크 검증이 ${{ count: running.unverifiedGoalTasks.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
             ),
           ]
         : []),
-      ...(running.unjudgedExpectedResults.length > 0
+      ...(running.unverifiedExpectedResults.length > 0
         ? [
             i18n._(
-              msg`판정 없이 끝난 기대 결과 검증이 ${{ count: running.unjudgedExpectedResults.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
+              msg`결과 없이 끝난 기대 결과 검증이 ${{ count: running.unverifiedExpectedResults.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
             ),
           ]
         : []),
       ...(running.targetBranch === null
         ? []
-        : [i18n._(msg`대상 브랜치: \`${{ branch: running.targetBranch }}\``)]),
+        : [i18n._(msg`Goal 대상 브랜치: \`${{ branch: running.targetBranch }}\``)]),
       ...Option.toArray(
         Option.map(
           Option.liftPredicate(
@@ -570,7 +570,7 @@ const goalTaskText = (board: GoalBoard, goalTask: ShownGoalTask) => {
   ].join("\n\n");
 };
 
-/** The project's open Plans in Goal order, this conversation's and the ones it waits for marked. */
+/** The project's open Plans in Goal Execution Order, this conversation's and the ones it waits for marked. */
 const goalsText = (project: ProjectGoals, board: GoalBoard, sessionId: string) => {
   const waited = (conversation: string) =>
     (board.running?.otherGoals ?? []).some(
@@ -613,10 +613,10 @@ const goalsText = (project: ProjectGoals, board: GoalBoard, sessionId: string) =
     return `${goal.order}. ${title} (\`${goal.conversation.slice(0, 8)}\`) · ${marks.join(" · ")}`;
   };
   return [
-    `**${i18n._(msg({ message: "이 프로젝트의 열린 Plan", comment: "Heading of the project's open Plans in Goal order" }))}**`,
+    `**${i18n._(msg({ message: "이 프로젝트의 열린 Plan", comment: "Heading of the project's open Plans in Goal Execution Order" }))}**`,
     project.goals.map(line).join("\n"),
     i18n._(
-      msg`번호는 Goal 순서입니다. 빈 실행 자리는 이 순서대로 Goal에게 갑니다. 대화는 괄호 안의 id로 가리킵니다.`,
+      msg`번호는 Goal 실행 순서입니다. 빈자리가 생기면 실행 가능한 Goal에 이 순서대로 배정합니다. 대화는 괄호 안의 id로 가리킵니다.`,
     ),
   ].join("\n\n");
 };
@@ -677,13 +677,13 @@ const changedText = (change: BoardChange, done: BoardChanged) => {
       restart: () => i18n._(msg`Goal 오케스트레이션을 다시 시작했습니다.`),
       pause: () =>
         i18n._(msg`Goal을 일시 중지했습니다. 실행 중이던 Goal 태스크는 끝까지 실행합니다.`),
-      reverify: () => i18n._(msg`판정 없이 끝난 검증을 다시 합니다.`),
+      reverify: () => i18n._(msg`결과 없이 끝난 검증을 다시 합니다.`),
       retarget: () =>
         Option.match(Option.fromNullishOr(done.board.running?.targetBranch), {
-          onNone: () => i18n._(msg`Goal의 대상 브랜치를 바꿨습니다.`),
+          onNone: () => i18n._(msg`Goal 대상 브랜치를 바꿨습니다.`),
           onSome: (branch) =>
             i18n._(
-              msg`Goal의 대상 브랜치를 \`${{ branch }}\` 브랜치로 바꿨습니다. Goal 브랜치는 그 브랜치에서 다시 시작합니다.`,
+              msg`Goal 대상 브랜치를 \`${{ branch }}\` 브랜치로 바꿨습니다. Goal 브랜치는 그 브랜치에서 다시 시작합니다.`,
             ),
         }),
       wait: () =>
@@ -693,9 +693,9 @@ const changedText = (change: BoardChange, done: BoardChanged) => {
       unwait: () => i18n._(msg`이 Goal은 더는 ${{ goal }} 대화의 Goal을 기다리지 않습니다.`),
       order: () =>
         Option.isNone(done.other)
-          ? i18n._(msg`프로젝트의 Goal 순서에서 이 Goal을 맨 뒤로 옮겼습니다.`)
+          ? i18n._(msg`프로젝트의 Goal 실행 순서에서 이 Goal을 맨 뒤로 옮겼습니다.`)
           : i18n._(
-              msg`프로젝트의 Goal 순서에서 이 Goal을 ${{ goal }} 대화의 Goal 앞으로 옮겼습니다.`,
+              msg`프로젝트의 Goal 실행 순서에서 이 Goal을 ${{ goal }} 대화의 Goal 앞으로 옮겼습니다.`,
             ),
     }),
   );
@@ -719,7 +719,7 @@ const answeredText = (choice: string, done: DecisionAnswered) =>
   });
 
 /**
- * Why the board refused a change, in plain words, by the app's refusal code. A code without words
+ * Why the board refused a change, in plain words, by the engine's refusal code. A code without words
  * of its own is named as it is.
  */
 const refusalTexts = {
@@ -746,18 +746,18 @@ const refusalTexts = {
   plan_dependencies_rejected: msg`Goal 태스크 사이의 순서(의존 관계)가 맞지 않게 됩니다.`,
   plan_expected_results_rejected: msg`Goal에 없는 기대 결과를 가리키는 Goal 태스크입니다.`,
   nothing_to_change: msg`바꿀 내용이 없습니다.`,
-  session_not_found: msg`이 대화를 앱에서 찾지 못했습니다.`,
-  project_not_found: msg`이 대화의 프로젝트를 앱에서 찾지 못했습니다.`,
+  session_not_found: msg`이 대화를 엔진에서 찾지 못했습니다.`,
+  project_not_found: msg`이 대화의 프로젝트를 엔진에서 찾지 못했습니다.`,
   queue_item_changed: msg`그사이 Goal 태스크가 대기열에서 처리됐습니다. \`/board show\`로 다시 보십시오.`,
   worktree_in_use: msg`Goal 태스크의 작업 폴더를 다른 작업이 쓰고 있습니다. 잠시 뒤에 다시 시도해 주십시오.`,
   goal_missing: msg`이 대화에는 Goal이 없습니다.`,
   plan_not_executing: msg`승인한 Plan이 실행 중일 때만 보드를 시작할 수 있습니다. Plan은 \`/execute\`로 승인합니다.`,
   worktree_unavailable: msg`Goal 태스크의 작업 폴더를 만들 수 없어 보드를 시작하지 못했습니다.`,
-  not_worktree: msg`Goal 태스크를 프로젝트 폴더에서 하나씩 실행하는 보드라서 바꿀 대상 브랜치가 없습니다.`,
-  merge_started: msg`Goal의 merge가 이미 시작돼 대상 브랜치를 바꿀 수 없습니다.`,
+  not_worktree: msg`Goal 태스크를 프로젝트 폴더에서 하나씩 실행하는 보드라서 바꿀 Goal 대상 브랜치가 없습니다.`,
+  merge_started: msg`Goal 병합이 이미 시작돼 Goal 대상 브랜치를 바꿀 수 없습니다.`,
   detached_head: msg`프로젝트에 checkout한 브랜치가 없어 대상으로 삼을 수 없습니다.`,
-  goal_has_work: msg`Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 대상 브랜치를 바꿀 수 없습니다.`,
-  goal_tasks_started: msg`Goal 태스크 브랜치가 이미 생겨 대상 브랜치를 바꿀 수 없습니다.`,
+  goal_has_work: msg`Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 Goal 대상 브랜치를 바꿀 수 없습니다.`,
+  goal_tasks_started: msg`Goal 태스크 브랜치가 이미 생겨 Goal 대상 브랜치를 바꿀 수 없습니다.`,
   self_dependency: msg`Goal은 자기 자신을 기다릴 수 없습니다.`,
   other_project: msg`다른 프로젝트의 Goal은 기다릴 수 없습니다.`,
   dependency_cycle: msg`Goal끼리 서로 기다리게 되어 그렇게 할 수 없습니다.`,
@@ -804,7 +804,7 @@ const refusalText = ({ reason, goalTask, conversation, decision, choices }: Boar
 /**
  * Answers a `/board` line of the conversation: its help, its board or one Goal task as text, the
  * project's open Plans, or the change or answer it asks for and how the board took it. A refused
- * change answers why; only an app that cannot answer fails.
+ * change answers why; only an engine that cannot answer fails.
  */
 export const answerBoardCommand = Effect.fn("AcpAgent.answerBoardCommand")(function* (request: {
   readonly api: GoalBoardApi;
@@ -813,7 +813,7 @@ export const answerBoardCommand = Effect.fn("AcpAgent.answerBoardCommand")(funct
 }) {
   const board = goalBoard(request.api);
   /** A refusal is the command's answer, in words. */
-  const said = <R>(effect: Effect.Effect<string, AppRequestFailed | BoardChangeRefused, R>) =>
+  const said = <R>(effect: Effect.Effect<string, EngineRequestFailed | BoardChangeRefused, R>) =>
     Effect.catchTag(effect, "BoardChangeRefused", (refused) =>
       Effect.succeed(refusalText(refused)),
     );

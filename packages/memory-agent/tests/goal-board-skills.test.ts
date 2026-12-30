@@ -3,7 +3,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 import {
   GoalTaskAgent,
-  GoalTaskVerdict,
+  VerificationResult,
   GoalTaskVerifier,
 } from "../src/goal-board/goal-task-agent.ts";
 import { VerdictFailure } from "../src/goal-board/goal-task-failure-reasons.ts";
@@ -130,7 +130,7 @@ testAgent({ testProvider: {} })("Goal task agents read project skills", (it) => 
   );
 
   it.effect(
-    "a verifier gets the Goal task agent's tools, find_skill and record_goal_task_verdict",
+    "a verifier gets the Goal task agent's tools, find_skill and record_verification_result",
     () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
@@ -188,7 +188,7 @@ testAgent({ testProvider: {} })("Goal task agents read project skills", (it) => 
                 "edit_project_commands",
                 "write_file",
                 "edit_file",
-                "record_goal_task_verdict",
+                "record_verification_result",
               ].forEach((tool) => expect(given).toContain(tool));
               const system = verifier?.system.join("\n");
               expect(system).not.toContain("- review (project): Review the work.");
@@ -233,7 +233,7 @@ const verifierResponder =
 
 const verdictCall = {
   id: "verdict-1",
-  name: "record_goal_task_verdict",
+  name: "record_verification_result",
   arguments: JSON.stringify({ passed: true, evidence: ["Named every helper file."] }),
 };
 
@@ -275,7 +275,7 @@ testAgent({ testProvider: { responder: verifierResponder(true) } })(
       Effect.gen(function* () {
         const verdict = yield* verifiedInRepository;
         expect(
-          GoalTaskVerdict.$match(verdict, {
+          VerificationResult.$match(verdict, {
             Passed: () => "passed",
             Failed: ({ failure }) =>
               VerdictFailure.guards.ChangedWork(failure) ? failure.files : "other",
@@ -293,7 +293,7 @@ testAgent({ testProvider: { responder: verifierResponder(false) } })(
       Effect.gen(function* () {
         const verdict = yield* verifiedInRepository;
         expect(
-          GoalTaskVerdict.$match(verdict, { Passed: () => "passed", Failed: () => "failed" }),
+          VerificationResult.$match(verdict, { Passed: () => "passed", Failed: () => "failed" }),
         ).toBe("passed");
       }),
     );

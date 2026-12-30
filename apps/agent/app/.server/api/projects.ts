@@ -3,22 +3,22 @@ import { HttpApiBuilder } from "effect/http-api";
 import type { SqlClient } from "effect/sql";
 import {
   allCopyText,
-  AppEvents,
+  ChangeEvents,
   Boards,
-  GoalOrder,
+  GoalExecutionOrder,
   DomainQuestions,
-  GoalSchedules,
-  Graph,
-  Interpretations,
+  GoalMergeSettingsStore,
+  MemoryEdgeSearch,
+  StatementInterpretations,
   McpServers,
   type MemorySearch,
-  Nodes,
+  MemoryNodes,
   type Project,
   ProjectVocabulary,
   ProjectNotFound,
-  ProjectKnowledgeJobs,
+  ProjectMemoryBatches,
   Projects,
-  ProjectScheduler,
+  GoalScheduler,
   ProjectSkills,
   projectAtFolder,
   projectOfFolder,
@@ -30,7 +30,7 @@ import {
   Wiki,
   wikiDiff,
 } from "memory-agent";
-import { AppApi, ProjectKnowledgeJobCommand } from "memory-agent/app-api";
+import { EngineApi, ProjectMemoryBatchCommand } from "memory-agent/engine-api";
 import { boardRefusal } from "../board-failures.ts";
 import { viewProjectMemory } from "../project-memory.ts";
 
@@ -41,26 +41,26 @@ const vocabularyEntryChanged = () => Effect.fail({ error: "vocabulary_entry_chan
 const vocabularyNameTaken = () => Effect.fail({ error: "vocabulary_name_taken" } as const);
 const memoryNodeNotFound = () => Effect.fail({ error: "memory_node_not_found" } as const);
 
-/** The projects group of `AppApi` (`/api/projects/*`). */
+/** The projects group of `EngineApi` (`/api/projects/*`). */
 export const ProjectsApiHandlers = HttpApiBuilder.group(
-  AppApi,
+  EngineApi,
   "projects",
   Effect.fn(function* (handlers) {
     const projects = yield* Projects;
-    const events = yield* AppEvents;
+    const events = yield* ChangeEvents;
     const servers = yield* McpServers;
     const skills = yield* ProjectSkills;
-    const schedules = yield* GoalSchedules;
-    const goalOrder = yield* GoalOrder;
-    const scheduler = yield* ProjectScheduler;
+    const mergeSettingsStore = yield* GoalMergeSettingsStore;
+    const goalExecutionOrder = yield* GoalExecutionOrder;
+    const scheduler = yield* GoalScheduler;
     const sessions = yield* Sessions;
     const boards = yield* Boards;
     const wiki = yield* Wiki;
     const vocabulary = yield* ProjectVocabulary;
     const domainQuestions = yield* DomainQuestions;
-    const knowledgeJobs = yield* ProjectKnowledgeJobs;
+    const memoryBatches = yield* ProjectMemoryBatches;
     const memoryContext = yield* Effect.context<
-      Graph | Interpretations | MemorySearch | Nodes | SqlClient.SqlClient
+      MemoryEdgeSearch | StatementInterpretations | MemorySearch | MemoryNodes | SqlClient.SqlClient
     >();
 
     /**
@@ -91,8 +91,8 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const boardSettings = (projectId: string) =>
       Effect.all(
         {
-          protectedBranches: schedules.protectedBranches(projectId),
-          goalOrder: goalOrder.goals(projectId),
+          protectedBranches: mergeSettingsStore.protectedBranches(projectId),
+          goalExecutionOrder: goalExecutionOrder.goals(projectId),
         },
         { concurrency: 1 },
       );
@@ -117,10 +117,10 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
       update: ({ params, payload }) =>
         withProject(params.project, ({ id }) =>
           Effect.gen(function* () {
-            const { crossRecallExcluded, permissionMode, hidden } = payload;
+            const { crossProjectMemorySearchExcluded, permissionMode, hidden } = payload;
             yield* Effect.transposeOption(
-              Option.map(Option.fromUndefinedOr(crossRecallExcluded), (excluded) =>
-                projects.setCrossRecallExcluded(id, excluded),
+              Option.map(Option.fromUndefinedOr(crossProjectMemorySearchExcluded), (excluded) =>
+                projects.setCrossProjectMemorySearchExcluded(id, excluded),
               ),
             );
             yield* Effect.transposeOption(
@@ -177,7 +177,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           Effect.andThen(boardSettings(params.project)),
           Effect.catchTags({
             ProjectNotFound: boardRefusal.ProjectNotFound,
-            GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,
+            GoalMergeSettingsStorageFailed: boardRefusal.GoalMergeSettingsStorageFailed,
             SqlError: boardRefusal.SqlError,
             SchemaError: boardRefusal.SchemaError,
           }),
@@ -187,7 +187,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           Effect.andThen(
             Match.valueTags(payload, {
               SetProtectedBranches: ({ protectedBranches }) =>
-                schedules.setProtectedBranches(params.project, protectedBranches),
+                mergeSettingsStore.setProtectedBranches(params.project, protectedBranches),
               MoveGoal: ({ sessionId, before }) =>
                 Effect.gen(function* () {
                   yield* sessions.get(sessionId);
@@ -204,8 +204,8 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           Effect.catchTags({
             ProjectNotFound: boardRefusal.ProjectNotFound,
             SessionNotFound: boardRefusal.SessionNotFound,
-            GoalScheduleRefused: boardRefusal.GoalScheduleRefused,
-            GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,
+            GoalMergeSettingsRefused: boardRefusal.GoalMergeSettingsRefused,
+            GoalMergeSettingsStorageFailed: boardRefusal.GoalMergeSettingsStorageFailed,
             BoardStorageFailed: boardRefusal.BoardStorageFailed,
             SqlError: boardRefusal.SqlError,
             SchemaError: boardRefusal.SchemaError,
@@ -216,7 +216,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           Effect.andThen(boards.list(params.project)),
           Effect.catchTags({
             ProjectNotFound: boardRefusal.ProjectNotFound,
-            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            GoalStateStorageError: boardRefusal.GoalStateStorageError,
             SqlError: boardRefusal.SqlError,
             SchemaError: boardRefusal.SchemaError,
           }),
@@ -293,8 +293,6 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               VocabularyEntryNotFound: vocabularyEntryNotFound,
               VocabularyNameTaken: vocabularyNameTaken,
               VocabularyEntryChanged: vocabularyEntryChanged,
-              // The one refusal of a change that has no error of its own: the list is at its limit.
-              ToolFailed: () => Effect.fail({ error: "vocabulary_full" } as const),
             },
             storageFailure,
           ),
@@ -305,24 +303,24 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           Effect.provide(memoryContext),
           Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
         ),
-      knowledgeJobs: ({ params }) =>
+      memoryBatches: ({ params }) =>
         projects.get(params.project).pipe(
-          Effect.flatMap((project) => knowledgeJobs.status(project.id)),
+          Effect.flatMap((project) => memoryBatches.status(project.id)),
           Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
         ),
-      knowledgeJobAction: ({ params, payload }) =>
+      memoryBatchAction: ({ params, payload }) =>
         projects.get(params.project).pipe(
           Effect.flatMap((project) =>
-            ProjectKnowledgeJobCommand.match(payload, {
+            ProjectMemoryBatchCommand.match(payload, {
               start_tracking: ({ retryFailed }) =>
-                knowledgeJobs.startTracking(project.id, { retryFailed }),
-              stop_tracking: () => knowledgeJobs.stopTracking(project.id),
-              start_wiki: () => knowledgeJobs.startWiki(project.id),
-              stop_wiki: () => knowledgeJobs.stopWiki(project.id),
+                memoryBatches.startTracking(project.id, { retryFailed }),
+              stop_tracking: () => memoryBatches.stopTracking(project.id),
+              start_wiki_drafting: () => memoryBatches.startWikiDrafting(project.id),
+              stop_wiki_drafting: () => memoryBatches.stopWikiDrafting(project.id),
               approve_wiki_proposal: ({ proposalId }) =>
-                knowledgeJobs.approveWikiProposal(project.id, proposalId),
+                memoryBatches.approveWikiProposal(project.id, proposalId),
               discard_wiki_proposal: ({ proposalId }) =>
-                knowledgeJobs.discardWikiProposal(project.id, proposalId),
+                memoryBatches.discardWikiProposal(project.id, proposalId),
             }),
           ),
           Effect.catchTags(
@@ -341,15 +339,15 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               const crossProject = query.crossProject === "1";
               const [evidence, trace] = yield* Effect.all(
                 [
-                  readStructuredEvidence(params.node, offset, project.id, crossProject),
-                  traceStructuredEvidence(params.node, project.id, crossProject),
+                  readStructuredEvidence(params.memoryNode, offset, project.id, crossProject),
+                  traceStructuredEvidence(params.memoryNode, project.id, crossProject),
                 ],
                 { concurrency: 1 },
               );
               if (evidence === null) return yield* memoryNodeNotFound();
 
               return {
-                nodeId: evidence.id,
+                memoryNodeId: evidence.id,
                 kind: evidence.kind,
                 createdAt: evidence.createdAt,
                 projectId: evidence.projectId,

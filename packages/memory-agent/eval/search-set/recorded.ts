@@ -1,15 +1,15 @@
 /**
  * Needs and items from recorded find_memory calls. Each distinct query is a `find` need; the three
- * user statements before the call are a `recall` need, as automatic recall would search them. Only
- * nodes stored before the call existed then, so the call's seq bounds what counts. The nodes the
+ * user statements before the call are a `recall` need, as the search for related memories would search them. Only
+ * memory nodes stored before the call existed then, so the call's seq bounds what counts. The memory nodes the
  * model opened from the result (read_evidence or trace_evidence before its next search) are kept as
- * known nodes: the judge grades them with the rest, and they show how often it agrees.
+ * known memory nodes: the judge grades them with the rest, and they show how often it agrees.
  */
 import { Array as Arr, Console, Effect, HashMap, HashSet, Iterable, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { namesSomethingExactly } from "../../src/memory/search.ts";
 import { appendRows, languageOf, type Need, readRows, setFiles, textId } from "./files.ts";
-import { nodeSeqs } from "./nodes.ts";
+import { memoryNodeSeqs } from "./memory-nodes.ts";
 
 const Call = Schema.Struct({
   seq: Schema.Finite,
@@ -29,8 +29,8 @@ const OpenArguments = Schema.Struct({ id: Schema.String });
 const ResultIds = Schema.Struct({ matches: Schema.Array(Schema.Struct({ id: Schema.String })) });
 const uuid = /"id"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/gu;
 
-/** Longest recall query, as automatic recall cuts the joined statements. */
-const recallCharacters = 6_000;
+/** Longest related-memory question, as the search for related memories cuts the joined statements. */
+const relatedMemoryQuestionCharacters = 6_000;
 /** The user's message shown to the judge next to a find query. */
 const contextCharacters = 1_500;
 
@@ -40,20 +40,20 @@ const argumentsOf =
   (call: Call): Option.Option<S["Type"]> =>
     Schema.decodeOption(Schema.fromJsonString(schema))(call.text.slice(call.text.indexOf(" ") + 1));
 
-/** The node ids a find_memory result listed: parsed, or every id in the text when it is cut. */
+/** The memory node ids a find_memory result listed: parsed, or every id in the text when it is cut. */
 const resultIds = (text: string) =>
   Option.match(Schema.decodeOption(Schema.fromJsonString(ResultIds))(text), {
     onSome: (result) => result.matches.map((match) => match.id),
     onNone: () => [...text.matchAll(uuid)].map((match) => match[1]),
   });
 
-/** The nodes the model opened after the call at `index`, before its next search in the run. */
+/** The memory nodes the model opened after the call at `index`, before its next search in the run. */
 const openedAfter = (runCalls: ReadonlyArray<Call>, index: number) =>
   Arr.takeWhile(runCalls.slice(index + 1), (later) => later.tool !== "find_memory").flatMap(
     (later) => Option.toArray(argumentsOf(OpenArguments)(later)).map(({ id }) => id),
   );
 
-/** A recorded search: the call, what it asked, and the nodes it listed that the model opened. */
+/** A recorded search: the call, what it asked, and the memory nodes it listed that the model opened. */
 interface Search {
   readonly call: Call;
   readonly query: string;
@@ -70,10 +70,10 @@ export const buildRecorded = Effect.fn("searchSet.recorded")(function* (storage:
     execute: () => sql`
       SELECT c.seq, c.run_id, c.session_id, c.project_id, c.text,
         json_extract(c.detail, '$.toolName') AS tool,
-        (SELECT r.text FROM nodes r WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
+        (SELECT r.text FROM memory_nodes r WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
           AND json_extract(r.detail, '$.toolCallId') = json_extract(c.detail, '$.toolCallId')
           LIMIT 1) AS result
-      FROM nodes c WHERE c.kind = 'tool_call' AND c.run_id IS NOT NULL
+      FROM memory_nodes c WHERE c.kind = 'tool_call' AND c.run_id IS NOT NULL
         AND json_extract(c.detail, '$.toolName') IN ('find_memory', 'read_evidence', 'trace_evidence')
       ORDER BY c.seq`,
   })(undefined);
@@ -81,7 +81,7 @@ export const buildRecorded = Effect.fn("searchSet.recorded")(function* (storage:
     Request: Call,
     Result: Schema.Struct({ text: Schema.String }),
     execute: (call) => sql`
-      SELECT text FROM nodes WHERE session_id = ${call.session_id} AND kind = 'user'
+      SELECT text FROM memory_nodes WHERE session_id = ${call.session_id} AND kind = 'user'
         AND seq < ${call.seq} ORDER BY seq DESC LIMIT 3`,
   });
   const searches = Object.values(Arr.groupBy(calls, (call) => call.run_id)).flatMap((runCalls) =>
@@ -98,8 +98,8 @@ export const buildRecorded = Effect.fn("searchSet.recorded")(function* (storage:
         }));
     }),
   );
-  const seqs = yield* nodeSeqs(searches.flatMap((search) => search.opened));
-  /** The nodes that existed before `seq`, of those given. */
+  const seqs = yield* memoryNodeSeqs(searches.flatMap((search) => search.opened));
+  /** The memory nodes that existed before `seq`, of those given. */
   const storedBefore = (ids: ReadonlyArray<string>, seq: number) =>
     Arr.dedupe(
       ids.filter((id) =>
@@ -115,7 +115,7 @@ export const buildRecorded = Effect.fn("searchSet.recorded")(function* (storage:
           .map((user) => user.text)
           .toReversed()
           .join("\n")
-          .slice(0, recallCharacters);
+          .slice(0, relatedMemoryQuestionCharacters);
         const base = {
           projectId: call.project_id,
           crossProject,
@@ -146,7 +146,7 @@ export const buildRecorded = Effect.fn("searchSet.recorded")(function* (storage:
       }),
     { concurrency: 1 },
   );
-  // One need per distinct text and project: the earliest call asks it; the nodes opened by the
+  // One need per distinct text and project: the earliest call asks it; the memory nodes opened by the
   // later calls that existed by then are known too.
   const needs = Object.values(Arr.groupBy(made.flat(), ({ need }) => need.need)).map((group) => {
     const first = group[0];
@@ -179,6 +179,6 @@ export const buildRecorded = Effect.fn("searchSet.recorded")(function* (storage:
   const count = (kind: Need["kind"]) => Arr.countBy(needs, ({ need }) => need.kind === kind);
   yield* Console.log(
     `find_memory calls ${searches.length}; needs find ${count("find")} recall ${count("recall")}; ` +
-      `added ${added.length}; with known nodes ${Arr.countBy(needs, ({ need }) => need.known.length > 0)}`,
+      `added ${added.length}; with known memory nodes ${Arr.countBy(needs, ({ need }) => need.known.length > 0)}`,
   );
 });

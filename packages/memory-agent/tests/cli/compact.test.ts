@@ -4,7 +4,7 @@ import { Effect, FileSystem, Path, Schema } from "effect";
 import { layer } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import { compactStorage } from "../../src/cli/compact.ts";
-import { StorageLockHeld, lockStorageRoot } from "../../src/runtime/storage-lock.ts";
+import { StorageLockHeld, lockStorageFolder } from "../../src/runtime/storage-lock.ts";
 
 /** A storage folder whose database was made before new files returned their free pages. */
 const olderStorage = Effect.gen(function* () {
@@ -46,10 +46,14 @@ layer(NodeServices.layer)((it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses while another backend owns the storage", () =>
+  it.effect("refuses while another engine owns the storage", () =>
     Effect.gen(function* () {
       const storage = yield* olderStorage;
-      yield* lockStorageRoot({ storageRoot: storage, port: 5173, instanceId: "app-under-test" });
+      yield* lockStorageFolder({
+        storageFolder: storage,
+        port: 5173,
+        instanceId: "app-under-test",
+      });
       const refused = yield* Effect.flip(Effect.scoped(compactStorage(storage)));
       if (!Schema.is(StorageLockHeld)(refused))
         return expect.unreachable("the compaction was refused for another reason");

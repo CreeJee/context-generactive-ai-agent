@@ -3,7 +3,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 
 /**
  * Hands the database's free pages back to the file system a little at a time, so a deleted
- * conversation shrinks the file without a full `VACUUM` stopping the app. Only a file made with
+ * conversation shrinks the file without a full `VACUUM` stopping the engine. Only a file made with
  * incremental auto_vacuum can do this; an older one keeps its free pages for later writes.
  */
 
@@ -13,7 +13,7 @@ const incremental = 2;
 const batchPages = 256;
 /** Free pages a write soon reuses; fewer than this are not worth returning. */
 const keptPages = 1024;
-/** Between batches the app's own statements take the connection. */
+/** Between batches the engine's own statements take the connection. */
 const batchPause = "100 millis";
 const checkEvery = "10 minutes";
 

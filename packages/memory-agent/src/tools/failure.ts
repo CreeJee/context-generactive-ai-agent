@@ -19,7 +19,7 @@ const refusalHints = HashMap.fromIterable<string, string>([
   ],
   [
     "outside_tool_root",
-    "This run's tools are limited to its own Goal task worktree; other worktrees and the user's checkout are refused.",
+    "This run's tools are limited to its own Goal task worktree; every other worktree is refused, the user's own included.",
   ],
   ["symlink", "Links are not followed; use the real path."],
   ["hard_link", "Hard-linked files are not read or changed."],
@@ -163,7 +163,7 @@ function toolFailureBody(error: Error, path: string): ToolFailed {
   );
 }
 
-/** Keep model-facing path/error redaction at the SDK edge, including native callback exceptions. */
+/** Keep model-facing path/error redaction at the SDK memory edge, including native callback exceptions. */
 export const guardedEffect: {
   <A, E, R>(
     program: Effect.Effect<A, E, R>,

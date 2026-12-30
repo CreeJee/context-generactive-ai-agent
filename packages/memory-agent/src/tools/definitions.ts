@@ -112,7 +112,7 @@ export const programAskingTools: {
   },
 );
 
-export const PermissionReviewPayload = Schema.Struct({
+export const ApprovalRequestPayload = Schema.Struct({
   toolCallId: Schema.String,
   toolName: Schema.String,
   /** The call's arguments as JSON, exactly as the model sent them. */
@@ -120,7 +120,7 @@ export const PermissionReviewPayload = Schema.Struct({
   /** Why the review wants the user to decide. */
   reason: Schema.String,
   /**
-   * `review`: the permission review was unsure. `every_call`: the tool asks on every call (MCP
+   * `review`: the auto review was unsure. `every_call`: the tool asks on every call (MCP
    * tools in `ask` mode). Absent on requests stored before this existed, which were all reviews.
    */
   askedBy: Schema.optionalKey(Schema.Literals(["review", "every_call"])),

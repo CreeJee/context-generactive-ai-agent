@@ -10,14 +10,14 @@ import {
 import { lookupSources } from "../../src/testing/compaction.ts";
 import { idleInputTokens, summaryFailureLimit } from "../../src/agent/compaction-policy.ts";
 import { compactionEvent, CompactionReport } from "../../src/agent/run-state.ts";
-import { summaryPrompt } from "../../src/agent/session-summary.ts";
+import { summaryPrompt } from "../../src/agent/conversation-summary.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { AgUiEvent } from "../../src/loop/chunks.ts";
-import { RunStore } from "../../src/loop/store.ts";
+import { AgUiEvent } from "../../src/runs/chunks.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
-import { scriptedRun } from "../support/loop-run.ts";
+import { scriptedRun } from "../support/scripted-run.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { noLimit } from "./fixtures.ts";
 
@@ -44,7 +44,7 @@ const task = "파일들을 읽어 줘";
 
 /** Sources whose outputs are read again by their call id, or by nothing. */
 const sources = (rereadable: boolean) =>
-  lookupSources({ toolResultId: (id) => (rereadable ? id : null), nodeText: () => null });
+  lookupSources({ toolResultId: (id) => (rereadable ? id : null), memoryNodeText: () => null });
 
 /**
  * Past 4,000 tokens a request comes down to 2,000: the latest ten steps' calls and pointers, the

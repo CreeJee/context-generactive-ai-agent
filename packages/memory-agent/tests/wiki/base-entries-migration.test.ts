@@ -10,7 +10,7 @@ import {
   DomainRule,
   WikiVocabularyEntry,
   KnowledgeArticle,
-  Provenance,
+  WikiProvenance,
 } from "../../src/wiki/contracts.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 
@@ -69,7 +69,7 @@ const migratedFromPerKindTables = Effect.acquireRelease(
       Schema.Array(Schema.String),
       vocabularyEntry.forbiddenSynonyms,
     );
-    const provenanceJson = yield* toJson(Provenance, vocabularyEntry.provenance);
+    const provenanceJson = yield* toJson(WikiProvenance, vocabularyEntry.provenance);
     sqlite
       .prepare("INSERT INTO wiki_domain_rules VALUES ('project', 'order', 'paid-once', ?, 1)")
       .run(ruleJson);

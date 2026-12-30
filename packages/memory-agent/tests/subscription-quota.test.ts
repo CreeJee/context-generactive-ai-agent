@@ -4,7 +4,7 @@ import { Context, Duration, Effect, Layer, Option, Ref } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/db/database.ts";
-import { OAuthProfiles } from "../src/oauth/accounts.ts";
+import { OAuthAccounts } from "../src/oauth/accounts.ts";
 import {
   SubscriptionQuota,
   SubscriptionQuotaStatus,
@@ -30,7 +30,7 @@ const quotaService = Effect.fn(function* (
 ) {
   const database = yield* Layer.build(Database.layer(":memory:"));
   const sql = Context.get(database, SqlClient.SqlClient);
-  yield* sql`INSERT INTO oauth_profiles(id, provider, label, selected, created_at) VALUES
+  yield* sql`INSERT INTO accounts(id, provider, label, selected, created_at) VALUES
     ('legacy-openai', 'openai', 'A', 1, 1),
     ('legacy-anthropic', 'anthropic', 'C', 1, 3),
     (${expiredId}, 'anthropic', 'D', 0, 4)`;
@@ -49,7 +49,7 @@ const quotaService = Effect.fn(function* (
   const services = yield* Layer.build(
     SubscriptionQuota.layer.pipe(
       Layer.provide(
-        OAuthProfiles.layer.pipe(
+        OAuthAccounts.layer.pipe(
           Layer.provide(Layer.merge(Layer.succeedContext(database), OAuthKeychain.memory)),
         ),
       ),

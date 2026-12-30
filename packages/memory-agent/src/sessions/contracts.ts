@@ -16,11 +16,11 @@ export const Session = Schema.Struct({
   archivedAt: Schema.NullOr(Schema.String),
   /** The coding agent whose transcript this conversation was migrated from; null for one held here. */
   importedFrom: Schema.NullOr(Schema.String),
-  /** The git worktree of the project's repository it ran in; null for the checkout itself. */
+  /** The git worktree of the project's repository it ran in; null for the project's own folder. */
   worktreePath: Schema.NullOr(Schema.String),
   /** The branch it ran on, when that was recorded. */
   branch: Schema.NullOr(Schema.String),
-  /** The model this conversation runs on; null follows the app's selected model. */
+  /** The model this conversation runs on; null follows the engine's selected model. */
   model: Schema.NullOr(ModelSelection),
   /** The permission mode this conversation's runs work under; null follows its project's. */
   permissionMode: Schema.NullOr(PermissionMode),
@@ -32,7 +32,7 @@ export type SessionSetting = Pick<Session, "permissionMode" | "worktreePath" | "
 
 /**
  * The folder a conversation's runs work in when that is not its project's own: the project's place
- * in another checkout of its repository (a linked git worktree), checked when the conversation was
+ * in another worktree of its repository (a linked git worktree), checked when the conversation was
  * created. Null for the project's folder. A migrated conversation's `worktreePath` is another
  * tool's record of where it ran, which nothing checked when it was written: it is no folder here,
  * and a run asks git about it instead (`runFolder` in `run-project.ts`).

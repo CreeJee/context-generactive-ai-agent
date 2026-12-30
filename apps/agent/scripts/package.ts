@@ -3,7 +3,7 @@ import { isTruthy } from "../app/truthy.ts";
 import { BuildServerConfig, buildConfigAsset } from "../app/.server/build-config.ts";
 // Builds the executable for this machine's platform:
 //   dist/context-agent-<platform>-<arch>/context-agent (+ .sha256)
-// Run with `vp run package`, which builds the app and its workspace dependencies first. Other platforms are built on
+// Run with `vp run package`, which builds the engine and its workspace dependencies first. Other platforms are built on
 // their own machines (turbovec, native-io and the optional platform packages exist only for the host).
 // The runtime manifest is hashed incrementally because staged native assets can be large.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -401,7 +401,10 @@ const program = Effect.gen(function* () {
   // loads its model packages from the runtime `node_modules`, so only its own modules are bundled.
   // `runtimeWorker()` looks for every worker next to the runtime files.
   const bundledWorkers = {
-    "import-worker": { source: join(memoryAgent, "src", "imports", "worker.ts"), packages: true },
+    "import-worker": {
+      source: join(memoryAgent, "src", "conversation-imports", "worker.ts"),
+      packages: true,
+    },
     "redact-worker": {
       source: join(memoryAgent, "src", "secrets", "redact-worker.ts"),
       packages: true,
@@ -411,7 +414,10 @@ const program = Effect.gen(function* () {
       packages: true,
     },
     // QuickJS comes in its single-file build, with its WASM inside the JS.
-    "code-worker": { source: join(memoryAgent, "src", "code", "worker.ts"), packages: true },
+    "code-worker": {
+      source: join(memoryAgent, "src", "code-execution", "worker.ts"),
+      packages: true,
+    },
     "embed-worker": {
       source: join(memoryAgent, "src", "memory", "embedding", "embed-worker.ts"),
       packages: false,
@@ -444,7 +450,7 @@ const program = Effect.gen(function* () {
       }),
     { concurrency: 6, discard: true },
   );
-  // The app's own skills; `builtinSkillsDirectory` looks for them next to the runtime files.
+  // The engine's own skills; `builtinSkillsDirectory` looks for them next to the runtime files.
   yield* fs.copy(join(memoryAgent, "skills"), join(stage, "skills"));
   yield* collectPackages();
   yield* verifyNativeFiles();

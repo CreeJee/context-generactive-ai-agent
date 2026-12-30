@@ -5,10 +5,10 @@ import { DatabaseSync } from "node:sqlite";
 import { SqlClient } from "effect/sql";
 import { Activity, DurableDeferred, WorkflowEngine } from "effect/workflow";
 import { describe, expect } from "vite-plus/test";
-import { fingerprint, modelHandoffNamespace } from "../../src/agent/handoff-state.ts";
+import { fingerprint, modelHandoffNamespace } from "../../src/agent/model-handoff-state.ts";
 import { Database } from "../../src/db/database.ts";
 import { migrations, vocabularyNamesMigration } from "../../src/db/migrations.ts";
-import { RelayedApprovalExecution } from "../../src/approvals/relayed.ts";
+import { SubagentApprovalRequestExecution } from "../../src/approvals/subagent-requests.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { boardRunId } from "../../src/goal-board/board-run.ts";
 import { GoalChange } from "../../src/goal-board/contracts.ts";
@@ -23,11 +23,11 @@ import {
   goalTaskQueueName,
 } from "../../src/goal-board/goal-task-queue.ts";
 import { WikiVocabularyEntry } from "../../src/wiki/contracts.ts";
-import { GoalArtifact, GoalTask } from "../../src/workflow/contracts.ts";
+import { GoalArtifact, GoalTask } from "../../src/goals/contracts.ts";
 import {
-  OwnerWorkflowStorage,
-  ownerWorkflowStorageLayer,
-} from "../../src/workflow/owner-workflow-storage.ts";
+  DurableWorkflowStorage,
+  durableWorkflowStorageLayer,
+} from "../../src/durable-workflows/storage.ts";
 import { sqlAll } from "../support/sql.ts";
 
 const tempFile = Effect.gen(function* () {
@@ -40,6 +40,15 @@ const json = (value: JsonValue) => JSON.stringify(value);
 const success = (value: JsonValue) => json({ _tag: "Success", value });
 
 const request = { sessionId: "s", goalInstanceId: "g" };
+const reviewFacts = {
+  targetBranch: "main",
+  protectedBranch: false,
+  prAvailable: true,
+  domainChanges: 1,
+  adrChanges: 0,
+  unansweredDefaults: 0,
+  assumptions: 1,
+};
 const rejection = {
   rejections: 2,
   specSummary: "The outcomes hold.",
@@ -62,7 +71,6 @@ const step = {
   description: "",
   dependsOn: [],
   acceptanceCriteria: [],
-  ruleRefs: [],
 };
 const entryDetails = {
   meaning: "What a customer asked for.",
@@ -75,7 +83,8 @@ const sentBefore = {
   ...sent(
     "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nOutcomes open\n</orchestrator>",
   ),
-  orchestrator: { type: "BoardAttention" },
+  orchestrator: { next: "board", ended: { background: 0, subagent: 0 } },
+  toldNotifications: ["n"],
 };
 const callTo = (name: string, args: string) => ({
   id: "c",
@@ -83,7 +92,7 @@ const callTo = (name: string, args: string) => ({
   content: "",
   toolCalls: [{ id: "t", type: "function", function: { name, arguments: args } }],
 });
-/** A model's message that quotes an app message, with a call cut off in its arguments. */
+/** A model's message that quotes a model notice, with a call cut off in its arguments. */
 const quoting = (name: string) => ({
   ...callTo(name, '{"terms": [cut'),
   content: sentBefore.content,
@@ -97,6 +106,14 @@ const calls: ReadonlyArray<{
   readonly before: readonly [tool: string, args: JsonValue];
   readonly after: readonly [tool: string, args: JsonValue];
 }> = [
+  {
+    before: ["resolve_plan_graph", { cards: [] }],
+    after: ["read_plan_code_dependency_analysis", { goalTasks: [] }],
+  },
+  {
+    before: ["read_pre_release_briefing", { conversation: "s" }],
+    after: ["read_goal_merge_briefing", { conversation: "s" }],
+  },
   {
     before: ["update_goal", { statement: "outcomes", outcomes: [{ id: "O1", text: "step" }] }],
     after: ["write_goal", { statement: "outcomes", expectedResults: [{ id: "O1", text: "step" }] }],
@@ -151,6 +168,12 @@ const calls: ReadonlyArray<{
   {
     before: ["edit_kanban_board", { edit: { action: "recheck" } }],
     after: ["edit_goal_board", { edit: { action: "reverify" } }],
+  },
+  { before: ["web_fetch", { url: "task" }], after: ["read_web_page", { url: "task" }] },
+  { before: ["run_subagent", { task: "task" }], after: ["run_subagent", { request: "task" }] },
+  {
+    before: ["get_subagent_reports", { taskId: "taskId" }],
+    after: ["read_subagent_reports", { delegationId: "taskId" }],
   },
   {
     before: ["yield_card", { reason: { type: "TooLarge", report: "yield_card" } }],
@@ -212,7 +235,7 @@ const verifierRun = "kanban:g:outcome:O2:verify:x";
 const approval = (
   runId: string,
   name: string,
-): typeof RelayedApprovalExecution.payloadSchema.Encoded => ({
+): typeof SubagentApprovalRequestExecution.payloadSchema.Encoded => ({
   approvalId: "a",
   sessionId: "s",
   runId,
@@ -253,6 +276,7 @@ const seed = `
     steps: [
       {
         ...step,
+        ruleRefs: ["workflow.plan.testing@1", "project.release-check@1"],
         outcomes: ["O1"],
         status: "human_decision",
         humanDecision: "Which?",
@@ -265,6 +289,11 @@ const seed = `
       ...request,
       cardId: "__goal__",
       key: "spec_check_rejected:1",
+    })}', 'suspended'),
+    ('review', 'HumanDecisionExecution', '${json({
+      ...request,
+      cardId: "@goal",
+      key: "pre_release_review:abc:2",
     })}', 'suspended'),
     ('unreadable', 'HumanDecisionExecution', '${json({ sessionId: "s" })}', 'interrupted'),
     ('stopped', 'HumanDecisionExecution', '${json({ sessionId: "s" })}', 'interrupted'),
@@ -289,6 +318,8 @@ const seed = `
     })}');
   INSERT INTO owner_workflow_deferreds VALUES ('waiting', 'HumanDecision/Answer',
     'HumanDecisionExecution', '${success({ type: "SpecCheckRejected", choice: "revise" })}'),
+    ('review', 'HumanDecision/Answer', 'HumanDecisionExecution',
+      '${success({ type: "PreReleaseReview", choice: "rework" })}'),
     ('done', 'GoalExecution/Completion', 'GoalExecution', '${success({
       ...executionSuccess,
       outcome: "completed",
@@ -296,8 +327,13 @@ const seed = `
   INSERT INTO owner_workflow_activities VALUES ('waiting', 'HumanDecision/ApplyAnswer', 0, 'true');
   INSERT INTO human_decision_facts VALUES ('waiting', 1, '${json({
     type: "SpecCheckRejected",
-    check: "interface",
+    check: "behavioral_spec",
     ...rejection,
+  })}', 0);
+  INSERT INTO human_decision_facts VALUES ('review', 1, '${json({
+    type: "PreReleaseReview",
+    ...reviewFacts,
+    glossaryChanges: 3,
   })}', 0);
   INSERT INTO human_decision_closures VALUES ('stopped', 'card_stopped', 'old'),
     ('unreadable', 'orchestrator_cancelled', 'old');
@@ -306,7 +342,7 @@ const seed = `
   VALUES ('g', '${json({ type: "AwaitingDecision", requestId: "waiting" })}', 0, 0);
   INSERT INTO kanban_goals (goal_instance_id, project_root, mode, goal_version, status, created_at,
     updated_at, planner_situation, hold_json)
-  VALUES ('g', '/tmp/p', 'worktree', 1, 'active', 0, 0, 'outcomes_open|card_yielded|outcome:O1',
+  VALUES ('g', '/tmp/p', 'worktree', 1, 'active', 0, 0, 'outcomes_open|card_yielded|goal_unverified|checks_unjudged|question_answered|outcome:O1',
     '${json({ _tag: "GoalChanged", fromVersion: 1, toVersion: 2, cards: ["S1"] })}');
   INSERT INTO kanban_card_attempts (goal_instance_id, card_id, attempt_no, goal_version,
     plan_version, outcome_json, created_at, updated_at)
@@ -350,7 +386,15 @@ const seed = `
   VALUES ('i', 'task', '${verifierRun}', '${verifierRun}', 'start', 'completed', '',
     '${verifierRun}:${verifierRun}', 0);
   INSERT INTO orchestrator_notifications (id, session_id, sender, delivery, payload, state, created_at)
-  VALUES ('n', 's', 'task', 'wake', '${json({ parentRunId: verifierRun })}', 'waiting', 'old');
+  VALUES ('n', 's', 'task', 'wake', '${json({
+    type: "TaskStatus",
+    taskId: "task",
+    parentRunId: verifierRun,
+  })}', 'waiting', 'old');
+  INSERT INTO nodes (id, project_id, session_id, kind, text, detail, created_at)
+  VALUES ('allowed', 'p', 's', 'tool_result', 'permission', '${json({
+    permission: { decision: "allow", decidedBy: "classifier", reason: "permission" },
+  })}', 'old');
   INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at)
   VALUES ('s', 'cut', 'r', 'save_project_terms', '${savedBefore}', 0),
     ('s', 'other', 'r', 'run_command', '{"terms": []}', 0);
@@ -389,13 +433,13 @@ describe("what 0.11.4 stored", () => {
 
         const scope = yield* Scope.make();
         const context = yield* Layer.build(
-          ownerWorkflowStorageLayer.pipe(Layer.provideMerge(Database.layer(file))),
+          durableWorkflowStorageLayer.pipe(Layer.provideMerge(Database.layer(file))),
         ).pipe(Effect.provideService(Scope.Scope, scope));
-        const storage = Context.get(context, OwnerWorkflowStorage);
+        const storage = Context.get(context, DurableWorkflowStorage);
         yield* Effect.gen(function* () {
           const [revision] = yield* sqlAll(
             `SELECT author_json, goal_json, plan_json -> '$.goalTasks[0]' AS goalTask
-             FROM workflow_state_revisions`,
+             FROM goal_state_revisions`,
           );
           expect(revision?.author_json).toBe(json({ type: "Run", runId: "board-merge:g" }));
           expect(
@@ -407,6 +451,7 @@ describe("what 0.11.4 stored", () => {
             yield* Schema.decodeUnknownEffect(Schema.fromJsonString(GoalTask))(revision?.goalTask),
           ).toMatchObject({
             ...step,
+            ruleRefs: ["built-in.plan.testing@1", "project.release-check@1"],
             expectedResults: ["O1"],
             status: "developer_decision",
             developerDecision: "Which?",
@@ -426,9 +471,22 @@ describe("what 0.11.4 stored", () => {
               payload,
             }),
           ).toMatchObject({ executionId: requestId, status: "suspended" });
+          const reviewId = yield* DeveloperDecisionExecution.executionId({
+            ...request,
+            goalTaskId: "@goal",
+            key: "goal_merge_review:abc:2",
+          });
           expect(
-            yield* sqlAll("SELECT * FROM owner_workflow_deferreds ORDER BY deferred_name"),
+            yield* sqlAll(
+              "SELECT * FROM durable_workflow_deferreds ORDER BY deferred_name, exit_json",
+            ),
           ).toEqual([
+            {
+              execution_id: reviewId,
+              deferred_name: "DeveloperDecision/Answer",
+              workflow_name: developerDecisionWorkflow,
+              exit_json: success({ type: "GoalMergeReview", choice: "rework" }),
+            },
             {
               execution_id: requestId,
               deferred_name: "DeveloperDecision/Answer",
@@ -443,7 +501,7 @@ describe("what 0.11.4 stored", () => {
             },
           ]);
           const [failed] = yield* sqlAll(
-            `SELECT result_json -> '$.exit.cause[0].error' AS error FROM owner_workflow_executions
+            `SELECT result_json -> '$.exit.cause[0].error' AS error FROM durable_workflow_executions
              WHERE execution_id = 'failed'`,
           );
           yield* Schema.decodeUnknownEffect(Schema.fromJsonString(BoardStorageFailed))(
@@ -451,7 +509,7 @@ describe("what 0.11.4 stored", () => {
           );
           expect(
             yield* sqlAll(
-              "SELECT result_json FROM owner_workflow_executions WHERE execution_id = 'done'",
+              "SELECT result_json FROM durable_workflow_executions WHERE execution_id = 'done'",
             ),
           ).toEqual([
             {
@@ -462,10 +520,18 @@ describe("what 0.11.4 stored", () => {
             },
           ]);
           expect(
-            yield* sqlAll("SELECT execution_id, activity_name FROM owner_workflow_activities"),
+            yield* sqlAll("SELECT execution_id, activity_name FROM durable_workflow_activities"),
           ).toEqual([{ execution_id: requestId, activity_name: "DeveloperDecision/ApplyAnswer" }]);
-          const [facts] = yield* sqlAll(
-            "SELECT execution_id, kind_json FROM developer_decision_facts",
+          const [review, facts] = yield* sqlAll(
+            "SELECT execution_id, kind_json FROM developer_decision_facts ORDER BY kind_json ->> '$.type'",
+          );
+          expect(review?.execution_id).toBe(reviewId);
+          expect(
+            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(DecisionKind))(
+              review?.kind_json,
+            ),
+          ).toEqual(
+            DecisionKind.cases.GoalMergeReview.make({ ...reviewFacts, vocabularyChanges: 3 }),
           );
           expect(facts?.execution_id).toBe(requestId);
           expect(
@@ -474,7 +540,7 @@ describe("what 0.11.4 stored", () => {
             ),
           ).toEqual(
             DecisionKind.cases.SpecVerificationRejected.make({
-              verification: "interface",
+              verification: "behavioral_test",
               ...rejection,
             }),
           );
@@ -489,7 +555,7 @@ describe("what 0.11.4 stored", () => {
           expect(
             yield* sqlAll("SELECT summary, goal_task_id, recorded_by FROM agent_assumptions"),
           ).toEqual([{ summary: "card", goal_task_id: "S1", recorded_by: "goal_task_agent" }]);
-          expect(yield* sqlAll("SELECT merge_json FROM goal_schedules")).toEqual([
+          expect(yield* sqlAll("SELECT merge_json FROM goal_merge_settings")).toEqual([
             { merge_json: json({ type: "AwaitingDecision", requestId }) },
           ]);
 
@@ -531,7 +597,7 @@ describe("what 0.11.4 stored", () => {
             "SELECT planner_situation, goal_change_json FROM goal_boards",
           );
           expect(board?.planner_situation).toBe(
-            "expected_results_open|goal_task_decision_requested|expected_result:O1",
+            "expected_results_open|goal_task_decision_requested|goal_verification_failed|unverified|goal_task_reconciliation|expected_result:O1",
           );
           expect(
             yield* Schema.decodeUnknownEffect(Schema.fromJsonString(GoalChange))(
@@ -586,7 +652,7 @@ describe("what 0.11.4 stored", () => {
             { id: "verifier", name: "goal-task-S1-verify-2" },
             { id: "worker", name: "goal-task-S1-g1" },
           ]);
-          expect(yield* sqlAll("SELECT agent_name FROM work_tasks")).toEqual([
+          expect(yield* sqlAll("SELECT agent_name FROM agent_delegations")).toEqual([
             { agent_name: "expected-result-O2-verify-board-taken" },
           ]);
           const run = boardRunId("g", "expected-result", "O2", "verify", "x");
@@ -595,9 +661,9 @@ describe("what 0.11.4 stored", () => {
               `SELECT DISTINCT agent.parent_run_id AS agent, task.parent_run_id AS task,
                  task.parent_tool_call_id AS call, invocation.idempotency_key AS invocation,
                  notification.payload AS notification
-               FROM work_tasks task JOIN subagents agent ON agent.id = task.agent_id
+               FROM agent_delegations task JOIN subagents agent ON agent.id = task.agent_id
                JOIN agent_invocations invocation ON invocation.parent_run_id = task.parent_run_id
-               JOIN app_notifications notification`,
+               JOIN model_notices notification`,
             ),
           ).toEqual([
             {
@@ -605,31 +671,47 @@ describe("what 0.11.4 stored", () => {
               task: run,
               call: run,
               invocation: `${run}:${run}`,
-              notification: json({ parentRunId: run }),
+              notification: json({
+                type: "DelegationStatus",
+                parentRunId: run,
+                delegationId: "task",
+              }),
+            },
+          ]);
+          expect(yield* sqlAll("SELECT text, detail FROM memory_nodes")).toEqual([
+            {
+              text: "permission",
+              detail: json({
+                approvalDecision: {
+                  decision: "allow",
+                  decidedBy: "auto_review",
+                  reason: "permission",
+                },
+              }),
             },
           ]);
           expect(
             yield* sqlAll(
-              `SELECT run_id FROM workflow_execution_subjects WHERE execution_id GLOB 'subject-*'
+              `SELECT run_id FROM durable_workflow_subjects WHERE execution_id GLOB 'subject-*'
                ORDER BY execution_id`,
             ),
           ).toEqual(runIds.map(({ after }) => ({ run_id: after })));
 
           // An answer to the waiting request finds it by the id its run's name of now gives.
-          const askedAgain = yield* Schema.decodeEffect(RelayedApprovalExecution.payloadSchema)(
-            approval(boardRunId("g", "S1", 1), "goal-task-S1-g1"),
-          );
-          const approvalId = yield* RelayedApprovalExecution.executionId(askedAgain);
+          const askedAgain = yield* Schema.decodeEffect(
+            SubagentApprovalRequestExecution.payloadSchema,
+          )(approval(boardRunId("g", "S1", 1), "goal-task-S1-g1"));
+          const approvalId = yield* SubagentApprovalRequestExecution.executionId(askedAgain);
           expect(
             yield* storage.admit({
-              workflowName: RelayedApprovalExecution._tag,
+              workflowName: SubagentApprovalRequestExecution._tag,
               executionId: approvalId,
-              payload: yield* Schema.encodeEffect(RelayedApprovalExecution.payloadSchema)(
+              payload: yield* Schema.encodeEffect(SubagentApprovalRequestExecution.payloadSchema)(
                 askedAgain,
               ),
             }),
           ).toMatchObject({ executionId: approvalId, status: "suspended" });
-          expect(yield* sqlAll("SELECT execution_id FROM owner_workflow_clocks")).toEqual([
+          expect(yield* sqlAll("SELECT execution_id FROM durable_workflow_clocks")).toEqual([
             { execution_id: approvalId },
           ]);
           expect(
@@ -641,9 +723,10 @@ describe("what 0.11.4 stored", () => {
 
           const message = {
             ...sent(
-              "<app_message>\nThe app sent this message, not the user.\n\nOutcomes open\n</app_message>",
+              "<model_notice>\nThe engine sent this message, not the user.\n\nOutcomes open\n</model_notice>",
             ),
-            appNote: { type: "BoardAttention" },
+            modelNotice: { next: "board", ended: { background: 0, subagent: 0 } },
+            toldNotices: ["n"],
           };
           expect(yield* sqlAll("SELECT message FROM chat_thread_messages ORDER BY rowid")).toEqual([
             { message: json(callTo("edit_vocabulary", savedAfter)) },
@@ -658,7 +741,7 @@ describe("what 0.11.4 stored", () => {
           // Revisions are immutable again once the step is done.
           expect(
             Exit.isFailure(
-              yield* Effect.exit(sqlAll("UPDATE workflow_state_revisions SET author_json = '{}'")),
+              yield* Effect.exit(sqlAll("UPDATE goal_state_revisions SET author_json = '{}'")),
             ),
           ).toBe(true);
         }).pipe(

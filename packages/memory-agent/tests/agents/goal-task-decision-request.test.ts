@@ -95,7 +95,7 @@ testAgent({ testProvider: { responder } })("request_goal_task_decision", (it) =>
       const verifySteps = Option.getOrElse(MutableHashMap.get(steps, "verify"), () => []);
       expect(verifySteps.length).toBeGreaterThan(0);
       expect(verifySteps.flat()).not.toContain("request_goal_task_decision");
-      expect(verifySteps.flat()).toContain("record_goal_task_verdict");
+      expect(verifySteps.flat()).toContain("record_verification_result");
     }),
   );
 });

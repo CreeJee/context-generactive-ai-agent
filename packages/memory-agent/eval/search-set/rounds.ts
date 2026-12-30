@@ -1,6 +1,6 @@
 /**
  * Needs written from past rounds. A round is one run that answered one user message. Rounds are
- * drawn evenly across age (how long before the copy's last node) and language, in an order fixed by
+ * drawn evenly across age (how long before the copy's last memory node) and language, in an order fixed by
  * a hash of the run id, so a larger run keeps the rounds a smaller one drew. The model reads the
  * user's message and the answer and writes what someone might ask later to find it again: a full
  * question and a short search query, both searched for the same need.
@@ -24,7 +24,7 @@ import { sha256 } from "../../src/runtime/synchronous-crypto.ts";
 import { ageBandOf, appendRows, languageOf, type Need, readRows, setFiles } from "./files.ts";
 import { answerObject, EvalModel } from "./model.ts";
 
-const RoundNode = Schema.Struct({
+const RoundEntry = Schema.Struct({
   id: Schema.String,
   run_id: Schema.String,
   project_id: Schema.String,
@@ -32,7 +32,7 @@ const RoundNode = Schema.Struct({
   text: Schema.String,
   created_at: Schema.String,
 });
-type RoundNode = typeof RoundNode.Type;
+type RoundEntry = typeof RoundEntry.Type;
 
 /** A user message shorter than this is a nudge such as "continue", not something to recall. */
 const minUserCharacters = 20;
@@ -67,8 +67,8 @@ If the exchange holds nothing worth finding later (a greeting, "continue", an ac
 interface Round {
   readonly run: string;
   readonly projectId: string;
-  readonly user: RoundNode;
-  readonly answer: RoundNode;
+  readonly user: RoundEntry;
+  readonly answer: RoundEntry;
   readonly ageDays: number;
   readonly stratum: string;
   readonly order: string;
@@ -79,26 +79,27 @@ const millisOf = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso
 /** The rounds that can be asked about, from runs with exactly one user message. */
 const candidateRounds = Effect.fn("searchSet.candidateRounds")(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const nodes = yield* SqlSchema.findAll({
+  const memoryNodes = yield* SqlSchema.findAll({
     Request: Schema.Void,
-    Result: RoundNode,
+    Result: RoundEntry,
     execute: () => sql`
-      SELECT id, run_id, project_id, kind, text, created_at FROM nodes
+      SELECT id, run_id, project_id, kind, text, created_at FROM memory_nodes
       WHERE run_id IS NOT NULL AND kind IN ('user', 'assistant') ORDER BY seq`,
   })(undefined);
   const { at } = yield* SqlSchema.findOne({
     Request: Schema.Void,
     Result: Schema.Struct({ at: Schema.String }),
-    execute: () => sql`SELECT max(created_at) AS at FROM nodes`,
+    execute: () => sql`SELECT max(created_at) AS at FROM memory_nodes`,
   })(undefined);
   const last = millisOf(at);
-  return Object.values(Arr.groupBy(nodes, (node) => node.run_id)).flatMap(
+  return Object.values(Arr.groupBy(memoryNodes, (memoryNode) => memoryNode.run_id)).flatMap(
     (run): ReadonlyArray<Round> => {
-      const users = run.filter((node) => node.kind === "user");
+      const users = run.filter((memoryNode) => memoryNode.kind === "user");
       // The final answer, which usually sums the round up.
       const answer = Arr.findLast(
         run,
-        (node) => node.kind === "assistant" && node.text.trim().length >= minAnswerCharacters,
+        (memoryNode) =>
+          memoryNode.kind === "assistant" && memoryNode.text.trim().length >= minAnswerCharacters,
       );
       const user = Option.filter(
         Arr.head(users),

@@ -5,7 +5,7 @@ import { i18n } from "../i18n.ts";
 
 /**
  * Failures of outside programs (MCP servers, their config files, a chat run) as
- * people see them. `code` is chosen by the app and picks the wording; `detail` is the program's
+ * people see them. `code` is chosen by the engine and picks the wording; `detail` is the program's
  * own text with secrets hidden, shown only on request and never branched on.
  */
 export interface ShownFailure<Code extends string> {
@@ -71,7 +71,7 @@ export const RunFailureCode = Schema.Literals([
   /** The provider's safety classifier stopped the answer; the same conversation is refused again. */
   "provider_refused",
   /** The user discarded approvals whose run could no longer go on; the approval-required tools never ran. */
-  "interrupt_continuation_lost",
+  "approval_resume_lost",
   "run_failed",
 ]);
 export type RunFailureCode = typeof RunFailureCode.Type;
@@ -104,13 +104,13 @@ const outsideCause = {
   provider_unreachable: true,
   provider_interrupted: true,
   provider_refused: false,
-  interrupt_continuation_lost: false,
+  approval_resume_lost: false,
   run_failed: false,
   server_restarted: true,
 } satisfies Readonly<Record<typeof EndedRunCode.Type, boolean>>;
 
 /** Whether a failed run's code says something outside the run cut it; unknown codes do not. */
-export const cutFromOutside = (code: string | undefined) =>
+export const disconnectedFromOutside = (code: string | undefined) =>
   Option.exists(decodeEndedRunCode(code), (known) => outsideCause[known]);
 
 /** What people read when a run ends with an error. */
@@ -128,25 +128,25 @@ export const runFailureText = {
     msg`대화를 줄여도 모델의 컨텍스트 창에 들어가지 않아 요청을 보내지 않았습니다. /compact로 줄이거나 설정에서 창 크기를 확인해 주십시오.`,
   ),
   provider_rate_limited: i18n._(
-    msg`공급자가 요청을 잠시 제한하고 있습니다. 잠시 뒤 다시 보내 주십시오.`,
+    msg`제공자가 요청을 잠시 제한하고 있습니다. 잠시 뒤 다시 보내 주십시오.`,
   ),
   provider_quota_exhausted: i18n._(
-    msg`공급자 계정의 사용 한도가 남지 않았습니다. 한도가 다시 차거나 다른 계정으로 바꾼 뒤 다시 보내 주십시오.`,
+    msg`제공자 계정의 사용 한도가 남지 않았습니다. 한도가 다시 차거나 다른 계정으로 바꾼 뒤 다시 보내 주십시오.`,
   ),
   provider_auth_failed: i18n._(
-    msg`공급자가 로그인 정보를 받지 않았습니다. 다시 로그인한 뒤 보내 주십시오.`,
+    msg`제공자가 로그인 정보를 받지 않았습니다. 다시 로그인한 뒤 보내 주십시오.`,
   ),
-  provider_failed: i18n._(msg`공급자가 오류로 답했습니다. 잠시 뒤 다시 보내 주십시오.`),
+  provider_failed: i18n._(msg`제공자가 오류로 답했습니다. 잠시 뒤 다시 보내 주십시오.`),
   provider_unreachable: i18n._(
-    msg`공급자에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 보내 주십시오.`,
+    msg`제공자에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 보내 주십시오.`,
   ),
   provider_interrupted: i18n._(
-    msg`답변을 받는 중에 공급자와의 연결이 끊겼습니다. 잠시 뒤 다시 보내 주십시오.`,
+    msg`답변을 받는 중에 제공자와의 연결이 끊겼습니다. 잠시 뒤 다시 보내 주십시오.`,
   ),
   provider_refused: i18n._(
-    msg`공급자의 안전 정책이 이 답변을 막았습니다. 그대로 다시 보내면 또 막힐 수 있으니 요청을 바꾸거나 다른 모델을 골라 주십시오.`,
+    msg`제공자의 안전 정책이 이 답변을 막았습니다. 그대로 다시 보내면 또 막힐 수 있으니 요청을 바꾸거나 다른 모델을 골라 주십시오.`,
   ),
-  interrupt_continuation_lost: i18n._(
+  approval_resume_lost: i18n._(
     msg`이어갈 수 없던 승인 요청을 폐기했습니다. 승인을 기다리던 작업은 실행하지 않았습니다.`,
   ),
   run_failed: i18n._(msg`응답하는 중에 오류가 났습니다.`),

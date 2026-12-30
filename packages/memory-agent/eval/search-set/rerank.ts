@@ -1,13 +1,13 @@
 /**
  * A local cross-encoder reranker over other runs' results, as a run of its own. An item's
  * candidates are the first `depth` ids of each candidate run, merged in turns without repeats; the
- * reranker scores every (query, node text) pair of the item in one batch, and the run lists the
+ * reranker scores every (query, memory node text) pair of the item in one batch, and the run lists the
  * candidates by that score. The candidate runs already keep only what the item may read (its
- * projects, and the nodes stored before a recorded question), so the reranked run does too. The
+ * projects, and the memory nodes stored before a recorded question), so the reranked run does too. The
  * model is a Hugging Face sequence classification model with one relevance logit, loaded with
- * transformers.js as the app's embedder is; its files are downloaded into the copy's
- * `rerank-models/` folder, and no node text leaves the machine. Prints how long each item's batch
- * took, tokenizing included, as the app would spend it on a read.
+ * transformers.js as the engine's embedder is; its files are downloaded into the copy's
+ * `rerank-models/` folder, and no memory node text leaves the machine. Prints how long each item's batch
+ * took, tokenizing included, as the engine would spend it on a read.
  */
 import * as Num from "effect/Number";
 import { createRequire } from "node:module";
@@ -27,10 +27,10 @@ import {
 import { nativePromise } from "../../src/runtime/native-effect.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { appendRows, readRows, type RunRow, setFiles } from "./files.ts";
-import { nodeRecords } from "./nodes.ts";
+import { memoryNodeRecords } from "./memory-nodes.ts";
 import { alternate, keptIds } from "./pool.ts";
 
-/** The app's whole read budget, which a rerank inside the read would share. */
+/** The engine's whole read budget, which a rerank inside the read would share. */
 const readBudgetMs = 2_000;
 
 const percentile = (share: number) => (sorted: ReadonlyArray<number>) =>
@@ -57,7 +57,7 @@ export interface RerankOptions {
   readonly candidates: ReadonlyArray<string>;
   /** Ids taken from the top of each candidate run. */
   readonly depth: number;
-  /** Tokens of one pair, query and node text together; the longer side is cut first. */
+  /** Tokens of one pair, query and memory node text together; the longer side is cut first. */
   readonly maxTokens: number;
   readonly dtype: typeof RerankDtype.Type;
   readonly device: typeof RerankDevice.Type;
@@ -151,19 +151,22 @@ export const rerankRun = Effect.fn("searchSet.rerank")(function* (options: Reran
             ),
           ),
         );
-        const nodes = yield* nodeRecords(candidates);
-        if (!Arr.isReadonlyArrayNonEmpty(nodes))
+        const memoryNodes = yield* memoryNodeRecords(candidates);
+        if (!Arr.isReadonlyArrayNonEmpty(memoryNodes))
           return { row: { item: item.item, ids: [] }, batch: Option.none() } satisfies Reranked;
         const [took, { scores, tokens }] = yield* Effect.timed(
           scorePairs(
             reranker,
             item.query,
-            nodes.map((node) => node.text),
+            memoryNodes.map((memoryNode) => memoryNode.text),
             options.maxTokens,
           ),
         );
         const ids = Arr.sort(
-          nodes.map((node, index) => ({ id: node.id, score: scores[index] ?? -Infinity })),
+          memoryNodes.map((memoryNode, index) => ({
+            id: memoryNode.id,
+            score: scores[index] ?? -Infinity,
+          })),
           byScore,
         ).map(({ id }) => id);
         return {

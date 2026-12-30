@@ -21,14 +21,14 @@ const completeMarker = ".complete";
  * `<storage>/runtime/<hash>`, once per build, and removes folders of other builds.
  * Returns that folder, or null when not running as the executable.
  */
-const unpack = Effect.fn("runtime.unpack")(function* (storageRoot: string) {
+const unpack = Effect.fn("runtime.unpack")(function* (storageFolder: string) {
   if (!isSea()) return null;
   const fs = yield* FileSystem.FileSystem;
   const { dirname, join } = yield* Path.Path;
   const manifest = yield* Schema.decodeEffect(Schema.fromJsonString(RuntimeManifest))(
     getAsset(runtimeManifestAsset, "utf8"),
   );
-  const runtimeFolder = join(storageRoot, "runtime");
+  const runtimeFolder = join(storageFolder, "runtime");
   const root = join(runtimeFolder, manifest.hash);
   if (!(yield* fs.exists(join(root, completeMarker)))) {
     const stagingPath = `${root}.staging-${process.pid}`;
@@ -70,5 +70,5 @@ const unpack = Effect.fn("runtime.unpack")(function* (storageRoot: string) {
   return root;
 });
 
-export const unpackRuntime = (storageRoot: string) =>
-  nodePlatform.runPromise(Effect.scoped(unpack(storageRoot)));
+export const unpackRuntime = (storageFolder: string) =>
+  nodePlatform.runPromise(Effect.scoped(unpack(storageFolder)));

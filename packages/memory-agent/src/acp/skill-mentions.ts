@@ -26,7 +26,7 @@ const namedSkills = (text: string, skills: ReadonlyArray<string>) => {
   return Arr.dedupe(named);
 };
 
-/** What the app page's `/skill` sends in front of the user's request, for one skill. */
+/** What the engine page's `/skill` sends in front of the user's request, for one skill. */
 const readFirst = (name: string) =>
   i18n._(
     msg({

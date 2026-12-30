@@ -5,8 +5,8 @@
  *
  *   search-set/needs.jsonl       what someone wanted to find (the judge reads its description)
  *   search-set/items.jsonl       queries sent to a search; several items can share one need
- *   search-set/judgments.jsonl   one grade per need and node, from the model judge
- *   search-set/runs/<name>.jsonl one ranked list of node ids per item, from one search system
+ *   search-set/judgments.jsonl   one grade per need and memory node, from the model judge
+ *   search-set/runs/<name>.jsonl one ranked list of memory node ids per item, from one search system
  *   search-set/slices.jsonl      more slices items are scored in (see `ItemSlice`)
  */
 import { Array as Arr, Effect, FileSystem, Option, Schema } from "effect";
@@ -23,7 +23,7 @@ export const languageOf = (text: string): Language => {
   return hangul > latin ? "ko" : latin > 3 * hangul ? "en" : "mixed";
 };
 
-/** How long before the copy's last node a round happened, in bands. */
+/** How long before the copy's last memory node a round happened, in bands. */
 const ageBands = [
   { band: "week", below: 7 },
   { band: "month", below: 30 },
@@ -42,7 +42,7 @@ export const ageBandOf = (days: number) =>
 
 /**
  * What someone wanted to find. `find`: a recorded find_memory call; `recall`: the user's statements
- * before that call, as automatic recall would search them; `round`: a question the model judge
+ * before that call, as the search for related memories would search them; `round`: a question the model judge
  * wrote from one past round (a user message and the answer to it).
  */
 export const Need = Schema.Struct({
@@ -53,13 +53,13 @@ export const Need = Schema.Struct({
   projectId: Schema.String,
   crossProject: Schema.Boolean,
   /**
-   * Only nodes stored before this seq existed when a recorded question was asked; null for a
+   * Only memory nodes stored before this seq existed when a recorded question was asked; null for a
    * written question, which is asked of the whole copy.
    */
   beforeSeq: Schema.NullOr(Schema.Finite),
-  /** Nodes known to bear on it: those the model opened from the search, or the round's own. */
+  /** Memory nodes known to bear on it: those the model opened from the search, or the round's own. */
   known: Schema.Array(Schema.String),
-  /** Days from the round to the copy's last node; null for recorded questions. */
+  /** Days from the round to the copy's last memory node; null for recorded questions. */
   ageDays: Schema.NullOr(Schema.Finite),
 });
 export type Need = typeof Need.Type;
@@ -86,7 +86,7 @@ export type Grade = typeof Grade.Type;
 
 export const Judgment = Schema.Struct({
   need: Schema.String,
-  node: Schema.String,
+  memoryNode: Schema.String,
   grade: Grade,
   /** The model that graded it. */
   judge: Schema.String,

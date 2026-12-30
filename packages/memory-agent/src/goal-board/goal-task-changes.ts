@@ -1,6 +1,6 @@
 import { Array as Arr, Effect, FileSystem, HashSet, Iterable, Option, Path } from "effect";
 import { nulSeparated, runProcess } from "../runtime/run-process.ts";
-import { overlappingBoundaries } from "./scheduler.ts";
+import { overlappingBoundaries } from "./goal-scheduler.ts";
 import { goalBranchName } from "./worktree.ts";
 
 /**

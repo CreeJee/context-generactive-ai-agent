@@ -50,7 +50,9 @@ it.effect("ends what an external agent's conversation left open and nothing else
     ).toEqual([{ interrupt_id: "own-interrupt" }]);
     expect(
       db
-        .prepare(`SELECT execution_id, status FROM owner_workflow_executions ORDER BY execution_id`)
+        .prepare(
+          `SELECT execution_id, status FROM durable_workflow_executions ORDER BY execution_id`,
+        )
         .all(),
     ).toEqual([
       { execution_id: "external-approval", status: "interrupted" },
@@ -58,7 +60,7 @@ it.effect("ends what an external agent's conversation left open and nothing else
       { execution_id: "own-approval", status: "suspended" },
       { execution_id: "own-retry", status: "suspended" },
     ]);
-    expect(db.prepare("SELECT execution_id FROM owner_workflow_clocks").all()).toEqual([
+    expect(db.prepare("SELECT execution_id FROM durable_workflow_clocks").all()).toEqual([
       { execution_id: "own-approval" },
     ]);
   }),

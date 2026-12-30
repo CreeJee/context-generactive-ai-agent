@@ -8,7 +8,7 @@ import {
 } from "memory-agent/testing";
 import { Cause, type Context, Effect, Schema } from "effect";
 import { HttpRouter } from "effect/http";
-import { Sessions, Workflows } from "memory-agent";
+import { Sessions, GoalStates } from "memory-agent";
 import { expect } from "vite-plus/test";
 
 const sdkCall = Effect.fn("devChatBoundaryTest.sdkCall")(function* <A>(
@@ -22,7 +22,7 @@ const sdkCall = Effect.fn("devChatBoundaryTest.sdkCall")(function* <A>(
 
 import { chatApiRoutes } from "../../app/.server/api";
 
-/** The app's chat API, as its routes serve it, answered by this test's agent. */
+/** The engine's chat API, as its routes serve it, answered by this test's agent. */
 const chatApi = Effect.fn("devChatBoundaryTest.chatApi")(function* (
   services: Context.Context<AgentServices>,
 ) {
@@ -60,12 +60,12 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         const services = yield* Effect.context<AgentServices>();
         const serve = yield* chatApi(services);
         yield* Effect.provideContext(selectTestModel(), services);
-        const { workflows } = yield* Effect.provideContext(
-          Effect.all({ workflows: Workflows }, { concurrency: 1 }),
+        const { goalStates } = yield* Effect.provideContext(
+          Effect.all({ goalStates: GoalStates }, { concurrency: 1 }),
           services,
         );
         yield* Effect.provideContext(
-          workflows.writeGoal(context.session.id, {
+          goalStates.writeGoal(context.session.id, {
             statement: "Preserve the local leased session boundary",
             expectedResults: [{ id: "O1", text: "No unauthorized page or origin creates a run" }],
             constraints: [],
@@ -81,7 +81,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         );
         expect(foreign.status).toBe(403);
         expect(context.provider!.invocations).toHaveLength(0);
-        for (const table of ["workflow_run_bindings", "chat_runs", "nodes"])
+        for (const table of ["goal_run_bindings", "chat_runs", "memory_nodes"])
           expect(yield* sqlGet(`SELECT count(*) AS n FROM ${table}`)).toEqual({ n: 0 });
         const valid = yield* serve(
           yield* request(context.session.id, "owned-local-run", "http://localhost"),
@@ -91,7 +91,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         expect(
           yield* sqlGet(
             `SELECT b.session_id, b.goal_instance_id = i.goal_instance_id AS current_goal
-      FROM workflow_run_bindings b JOIN workflow_goal_identities i ON i.session_id = b.session_id
+      FROM goal_run_bindings b JOIN goal_identities i ON i.session_id = b.session_id
       WHERE b.run_id = ?`,
             "owned-local-run",
           ),
@@ -121,12 +121,12 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         const services = yield* Effect.context<AgentServices>();
         const serve = yield* chatApi(services);
         yield* Effect.provideContext(selectTestModel(), services);
-        const { workflows } = yield* Effect.provideContext(
-          Effect.all({ workflows: Workflows }, { concurrency: 1 }),
+        const { goalStates } = yield* Effect.provideContext(
+          Effect.all({ goalStates: GoalStates }, { concurrency: 1 }),
           services,
         );
         yield* Effect.provideContext(
-          workflows.writeGoal(context.session.id, {
+          goalStates.writeGoal(context.session.id, {
             statement: "Reject foreign browser requests before any Goal execution",
             expectedResults: [
               { id: "O1", text: "Origin and fetch metadata remain independent of page ownership" },
@@ -139,16 +139,16 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
           }),
           services,
         );
-        // Each table's stable order; the ledger is WITHOUT ROWID and orders by its primary key.
+        // Each table's stable order; the Goal history is WITHOUT ROWID and orders by its primary key.
         const tables = {
-          nodes: "rowid",
+          memory_nodes: "rowid",
           chat_runs: "rowid",
-          workflow_run_bindings: "rowid",
-          workflow_run_log_entries: "rowid",
-          session_workflows: "rowid",
-          workflow_state_revisions: "rowid",
-          workflow_ledger_events: "session_id, sequence",
-          workflow_goal_identities: "rowid",
+          goal_run_bindings: "rowid",
+          run_log_entries: "rowid",
+          session_goal_states: "rowid",
+          goal_state_revisions: "rowid",
+          goal_history_events: "session_id, sequence",
+          goal_identities: "rowid",
         };
         const snapshot = Effect.forEach(
           Object.entries(tables),
@@ -187,14 +187,14 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         const services = yield* Effect.context<AgentServices>();
         const serve = yield* chatApi(services);
         yield* Effect.provideContext(selectTestModel(), services);
-        const { workflows, sessions } = yield* Effect.provideContext(
-          Effect.all({ workflows: Workflows, sessions: Sessions }, { concurrency: 1 }),
+        const { goalStates, sessions } = yield* Effect.provideContext(
+          Effect.all({ goalStates: GoalStates, sessions: Sessions }, { concurrency: 1 }),
           services,
         );
         const second = yield* Effect.provideContext(sessions.create(context.project.id), services);
         for (const sessionId of [context.session.id, second.id])
           yield* Effect.provideContext(
-            workflows.writeGoal(sessionId, {
+            goalStates.writeGoal(sessionId, {
               statement: "Keep local session authority distinct",
               expectedResults: [{ id: "O1", text: "No cross-session run reuse" }],
               constraints: [],
@@ -216,7 +216,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         const original = yield* serve(yield* native(context.session.id, "session-a-run"));
         expect(original.status).toBe(200);
         expect(yield* sdkCall(() => original.text())).toContain("Hello from fast-1");
-        const tables = ["nodes", "chat_runs", "workflow_run_bindings", "workflow_run_log_entries"];
+        const tables = ["memory_nodes", "chat_runs", "goal_run_bindings", "run_log_entries"];
         const snapshot = Effect.forEach(
           tables,
           (table) => sqlAll(`SELECT * FROM ${table} ORDER BY rowid`),
@@ -235,7 +235,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         yield* sdkCall(() => allowed.text());
         expect(
           yield* sqlGet(
-            "SELECT session_id FROM workflow_run_bindings WHERE run_id = ?",
+            "SELECT session_id FROM goal_run_bindings WHERE run_id = ?",
             "session-b-run",
           ),
         ).toEqual({ session_id: second.id });

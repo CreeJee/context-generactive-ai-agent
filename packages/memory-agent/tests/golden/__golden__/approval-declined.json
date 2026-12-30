@@ -1,8 +1,10 @@
 {
   "attempts": [],
   "bindings": [],
+  "delegations": [],
   "events": [],
   "execution": [],
+  "goalState": [],
   "interrupts": [
     {
       "interrupt_id": "approval_approval@<session>",
@@ -56,17 +58,7 @@
       "thread_id": "<session>"
     }
   ],
-  "metadata": [
-    {
-      "key": "<session>",
-      "namespace": "memory-agent/model-handoff",
-      "value": {
-        "target": "[\"openai\",\"fast-1\",null]",
-        "type": "baseline"
-      }
-    }
-  ],
-  "nodes": [
+  "memoryNodes": [
     {
       "detail": {},
       "kind": "user",
@@ -105,7 +97,17 @@
       "text": "approval done"
     }
   ],
-  "notifications": [],
+  "metadata": [
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/model-handoff",
+      "value": {
+        "target": "[\"openai\",\"fast-1\",null]",
+        "type": "baseline"
+      }
+    }
+  ],
+  "notices": [],
   "queue": [],
   "runs": [
     {
@@ -155,7 +157,6 @@
   ],
   "subagents": [],
   "summary": [],
-  "tasks": [],
   "threads": [
     {
       "messages": [
@@ -211,6 +212,5 @@
       "thread_id": "<session>"
     }
   ],
-  "usage": [],
-  "workflow": []
+  "usage": []
 }

@@ -101,7 +101,7 @@ const matchLine = (text: string, at: number, length: number) => {
 };
 
 /**
- * Append-only node text. Cache IDs are strings; no schema migration or persisted copy is needed.
+ * Append-only memory node text. Cache IDs are strings; no schema migration or persisted copy is needed.
  * Only bounded BLOB slices cross into JavaScript.
  */
 export const createResultPageReader = Effect.gen(function* () {
@@ -117,11 +117,11 @@ export const createResultPageReader = Effect.gen(function* () {
       OR t.parent_session_id = coalesce(s.parent_session_id, s.id)
     WHERE s.id = ${sessionId}`;
   const metadata = (id: string, projectId: string, sessionId: string) =>
-    sql`SELECT length(CAST(text AS BLOB)) AS size FROM nodes
+    sql`SELECT length(CAST(text AS BLOB)) AS size FROM memory_nodes
       WHERE id = ${id} AND kind = 'tool_result' AND project_id = ${projectId}
         AND session_id IN (${tree(sessionId)})`.pipe(Effect.mapError(failed));
   const block = (start: number, length: number, id: string, projectId: string, sessionId: string) =>
-    sql`SELECT substr(CAST(text AS BLOB), ${start}, ${length}) AS bytes FROM nodes
+    sql`SELECT substr(CAST(text AS BLOB), ${start}, ${length}) AS bytes FROM memory_nodes
       WHERE id = ${id} AND kind = 'tool_result' AND project_id = ${projectId}
         AND session_id IN (${tree(sessionId)})`.pipe(Effect.mapError(failed));
   const cache = yield* Ref.make<Cache>({ generation: 0, indexes: [] });
@@ -168,7 +168,7 @@ export const createResultPageReader = Effect.gen(function* () {
     return Option.some({ byte, text, bytes: end });
   });
   /**
-   * The blocks from `from` to the end, in order. A block of a node that went away is None, and the
+   * The blocks from `from` to the end, in order. A block of a memory node that went away is None, and the
    * last one read.
    */
   const blocksFrom = (
@@ -192,7 +192,7 @@ export const createResultPageReader = Effect.gen(function* () {
               ] as const,
           ),
         );
-  /** Reads the node's text through once to index it; null when the node went away. */
+  /** Reads the memory node's text through once to index it; null when the memory node went away. */
   const indexOf = Effect.fnUntraced(function* (
     id: string,
     projectId: string,
@@ -217,14 +217,14 @@ export const createResultPageReader = Effect.gen(function* () {
     yield* Effect.when(Effect.fail(changed()), Effect.succeed(!unchanged));
     return built;
   });
-  const readPage = Effect.fn("Nodes.readToolResultPage")(function* (
+  const readPage = Effect.fn("MemoryNodes.readToolResultPage")(function* (
     id: string,
     projectId: string,
     sessionId: string,
     offset: number,
   ): Effect.fn.Return<EvidencePage | null, ResultPageReadFailed> {
     const { generation: started, indexes } = yield* Ref.get(cache);
-    // Authorization happens before text retrieval, including for cached indexes and deleted nodes.
+    // Authorization happens before text retrieval, including for cached indexes and deleted memory nodes.
     const [row] = yield* metadata(id, projectId, sessionId);
     if (row === undefined) return null;
     const { size } = yield* Schema.decodeUnknownEffect(Metadata)(row).pipe(
@@ -283,9 +283,9 @@ export const createResultPageReader = Effect.gen(function* () {
   /**
    * Where `query` occurs in the text, case aside, from `offset` on: the first
    * {@link searchMatches}, each the part of its line around it from the offset a page read starts
-   * at. Null when the node is not there.
+   * at. Null when the memory node is not there.
    */
-  const search = Effect.fn("Nodes.searchToolResult")(function* (
+  const search = Effect.fn("MemoryNodes.searchToolResult")(function* (
     id: string,
     projectId: string,
     sessionId: string,
@@ -332,7 +332,7 @@ export const createResultPageReader = Effect.gen(function* () {
     invalidate: Ref.update(cache, (state) => ({ generation: state.generation + 1, indexes: [] })),
     /**
      * Saving already has the complete redacted string. Index it here, before any page is asked for.
-     * Node text does not change, so a node indexed already is not indexed again.
+     * Memory node text does not change, so a memory node indexed already is not indexed again.
      */
     remember: (id: string, text: string) =>
       Ref.update(cache, (state) =>

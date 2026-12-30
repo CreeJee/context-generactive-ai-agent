@@ -161,7 +161,7 @@ it(
       expect(reply.result.textIds.length).toBeGreaterThan(input.textK);
       expect(reply.result.morphIds).toEqual(["alpha", "beta"]);
       // The counts are a command of their own, apart from the read: the totals over every
-      // project, and the uninterpreted nodes of the projects asked for.
+      // project, and the uninterpreted memory nodes of the projects asked for.
       const count = (id: string, allowedProjects: readonly string[]) =>
         owner.execute(
           OwnerCommand.cases["memory-coverage"].make({
@@ -176,9 +176,9 @@ it(
       expect(yield* count("coverage-of-none", [])).toMatchObject({
         coverage: { unindexed, uninterpreted: 0, lexicalPending: 0 },
       });
-      // A change not applied yet: the index may hold text or a project the node no longer
-      // has, so the read drops the node until it is applied.
-      db.prepare("INSERT INTO lexical_changes(node_seq) VALUES (2)").run();
+      // A change not applied yet: the index may hold text or a project the memory node no longer
+      // has, so the read drops the memory node until it is applied.
+      db.prepare("INSERT INTO lexical_changes(memory_node_seq) VALUES (2)").run();
       const pending = yield* search("pending");
       if (!OwnerReply.guards["memory-result"](pending))
         return yield* NativeOwnerFailed.make({ reason: "invalid-input" });
@@ -188,22 +188,22 @@ it(
       expect(pending.result.textIds).toEqual(["alpha", "latest"]);
       expect(pending.result.morphIds).not.toContain("beta");
       db.exec("DELETE FROM lexical_changes");
-      // A vector waiting to leave the index (its node was suppressed or changed) is still a
+      // A vector waiting to leave the index (its memory node was suppressed or changed) is still a
       // candidate, but its hit is dropped when checked against the snapshot.
-      db.prepare("INSERT INTO memory_graph_vector_removals VALUES (2, 'fixture')").run();
+      db.prepare("INSERT INTO memory_vector_removals VALUES (2, 'fixture')").run();
       const removing = yield* search("removing");
       if (!OwnerReply.guards["memory-result"](removing))
         return yield* NativeOwnerFailed.make({ reason: "invalid-input" });
       expect(removing.result.candidateCount).toBe(2);
       expect(removing.result.vectorIds).toEqual(["alpha"]);
-      db.exec("DELETE FROM memory_graph_vector_removals");
+      db.exec("DELETE FROM memory_vector_removals");
       // A vector whose row is gone (a purge, a redaction to re-embed) is dropped the same way.
-      db.exec("DELETE FROM node_vectors WHERE node_seq = 1");
+      db.exec("DELETE FROM memory_node_vectors WHERE memory_node_seq = 1");
       const unmapped = yield* search("unmapped");
       if (!OwnerReply.guards["memory-result"](unmapped))
         return yield* NativeOwnerFailed.make({ reason: "invalid-input" });
       expect(unmapped.result.vectorIds).toEqual(["beta"]);
-      db.exec("INSERT INTO node_vectors VALUES (1, 'fixture')");
+      db.exec("INSERT INTO memory_node_vectors VALUES (1, 'fixture')");
       // Bounded before beta: every channel reads memory as it was then, alpha alone.
       const earlier = yield* search("earlier", { beforeSeq: 2 });
       if (!OwnerReply.guards["memory-result"](earlier))
@@ -223,9 +223,9 @@ it(
       // because the index holds them by conversation.
       db.exec(`
               UPDATE sessions SET project_id = 'allowed' WHERE id = 'other-project-session';
-              INSERT INTO node_project_moves (from_project, to_project) VALUES ('other-project', 'allowed');
-              UPDATE nodes SET project_id = 'allowed' WHERE project_id = 'other-project';
-              DELETE FROM node_project_moves;
+              INSERT INTO memory_node_project_moves (from_project, to_project) VALUES ('other-project', 'allowed');
+              UPDATE memory_nodes SET project_id = 'allowed' WHERE project_id = 'other-project';
+              DELETE FROM memory_node_project_moves;
             `);
       const folded = yield* search("folded", { vectorK: 3 });
       if (!OwnerReply.guards["memory-result"](folded))
@@ -234,9 +234,9 @@ it(
       expect([...folded.result.vectorIds].toSorted()).toEqual(["alpha", "beta", "other"]);
       db.exec(`
               UPDATE sessions SET project_id = 'other-project' WHERE id = 'other-project-session';
-              INSERT INTO node_project_moves (from_project, to_project) VALUES ('allowed', 'other-project');
-              UPDATE nodes SET project_id = 'other-project' WHERE session_id = 'other-project-session';
-              DELETE FROM node_project_moves;
+              INSERT INTO memory_node_project_moves (from_project, to_project) VALUES ('allowed', 'other-project');
+              UPDATE memory_nodes SET project_id = 'other-project' WHERE session_id = 'other-project-session';
+              DELETE FROM memory_node_project_moves;
             `);
       // Growing candidates must not enlarge the request with an allowlist or add hit SELECTs.
       const extra = new Float32Array(384 * 50);
@@ -244,9 +244,9 @@ it(
       extraIds.forEach((_id, row) => {
         extra.set(query, row * 384);
         db.prepare(
-          "INSERT INTO nodes(seq,id,kind,project_id,text,session_id,created_at) VALUES (?, ?, 'user', 'allowed', 'candidate only','allowed-session','fixture')",
+          "INSERT INTO memory_nodes(seq,id,kind,project_id,text,session_id,created_at) VALUES (?, ?, 'user', 'allowed', 'candidate only','allowed-session','fixture')",
         ).run(100 + row, `candidate-${row}`);
-        db.prepare("INSERT INTO node_vectors VALUES (?, 'fixture')").run(100 + row);
+        db.prepare("INSERT INTO memory_node_vectors VALUES (?, 'fixture')").run(100 + row);
       });
       yield* owner.execute(
         OwnerCommand.cases.add.make({

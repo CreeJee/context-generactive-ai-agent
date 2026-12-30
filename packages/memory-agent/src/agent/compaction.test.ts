@@ -18,7 +18,7 @@ import { lookupSources, requestHistory } from "../testing/compaction.ts";
 
 const noLimit = 1_000_000;
 const unlimited: Budget = { leaveOutAt: noLimit, inputCeiling: noLimit };
-const noSources = lookupSources({ toolResultId: () => null, nodeText: () => null });
+const noSources = lookupSources({ toolResultId: () => null, memoryNodeText: () => null });
 const fresh = { manual: { clearedThrough: 0, summarizedStatements: 0 }, summary: Option.none() };
 
 /** A session with nothing stored about compacting it. */
@@ -84,10 +84,13 @@ describe("compact", () => {
           manual: { clearedThrough: 0, summarizedStatements: 0 },
           summary: Option.some({
             text: "Earlier image discussed.",
-            end: SummaryEnd.cases.Statement.make({ statement: 1, nodeId: "next" }),
+            end: SummaryEnd.cases.Statement.make({ statement: 1, memoryNodeId: "next" }),
           }),
         },
-        sources: lookupSources({ toolResultId: () => null, nodeText: () => "next question" }),
+        sources: lookupSources({
+          toolResultId: () => null,
+          memoryNodeText: () => "next question",
+        }),
         budget: budgetFor(noLimit),
       });
       expect(result.stage).toBe("summarize");
@@ -233,17 +236,17 @@ describe("compact", () => {
   // Retrieval cannot fail: its type has no error, so the request always goes.
   it.effect("adds bounded retrieval only after compaction omitted content", () =>
     Effect.gen(function* () {
-      const appendixCalls = yield* Ref.make(0);
+      const relatedMemoriesCalls = yield* Ref.make(0);
       const sources: CompactionSources = {
         ...lookupSources({
-          toolResultId: (toolCallId) => (toolCallId === "old-1" ? "omitted-node" : null),
-          nodeText: () => null,
+          toolResultId: (toolCallId) => (toolCallId === "old-1" ? "omitted-entry" : null),
+          memoryNodeText: () => null,
         }),
-        retrievalAppendix: () =>
-          Ref.update(appendixCalls, Num.increment).pipe(
+        relatedMemories: () =>
+          Ref.update(relatedMemoriesCalls, Num.increment).pipe(
             Effect.as({
               role: "user" as const,
-              content: "[Retrieval appendix]\n- node omitted-node",
+              content: "[Related memories]\n- memory node omitted-entry",
             }),
           ),
       };
@@ -253,10 +256,10 @@ describe("compact", () => {
         sources,
         budget: unlimited,
       });
-      expect(yield* Ref.get(appendixCalls)).toBe(1);
+      expect(yield* Ref.get(relatedMemoriesCalls)).toBe(1);
       expect(compacted.messages.at(-2)).toEqual({
         role: "user",
-        content: "[Retrieval appendix]\n- node omitted-node",
+        content: "[Related memories]\n- memory node omitted-entry",
       });
       expect(compacted.messages.at(-1)).toEqual({ role: "user", content: "current question" });
       const intactCalls = yield* Ref.make(0);
@@ -265,7 +268,7 @@ describe("compact", () => {
         state: fresh,
         sources: {
           ...sources,
-          retrievalAppendix: () => Ref.update(intactCalls, Num.increment).pipe(Effect.as(null)),
+          relatedMemories: () => Ref.update(intactCalls, Num.increment).pipe(Effect.as(null)),
         },
         budget: unlimited,
       });
@@ -280,7 +283,10 @@ describe("compact", () => {
           compactEffect({
             messages: answeredShell,
             state: fresh,
-            sources: lookupSources({ toolResultId: () => toolResultId, nodeText: () => null }),
+            sources: lookupSources({
+              toolResultId: () => toolResultId,
+              memoryNodeText: () => null,
+            }),
             budget: unlimited,
           }),
           (compacted) =>
@@ -289,7 +295,7 @@ describe("compact", () => {
             )?.content,
         );
       expect(yield* clearedWith(null)).toBe("large earlier output");
-      expect(yield* clearedWith("node-old-1")).toBe(clearedOutput("node-old-1"));
+      expect(yield* clearedWith("entry-old-1")).toBe(clearedOutput("entry-old-1"));
     }),
   );
 
@@ -405,15 +411,15 @@ describe("request history", () => {
           { role: "tool" as const, toolCallId: `read-${index}`, content: "스키마 줄 ".repeat(400) },
         ]).flat();
         const instruction: StoredMessage = { role: "user", content: "S8 작업 이어서 진행해줘" };
-        // Task notifications that joined the run do not start another one.
+        // Task notices that joined the run do not start another one.
         const notice: StoredMessage = {
           role: "user",
-          content: "<app_message>\nNotification n-1; completed\n</app_message>",
-          appNote: { next: "run", ended: { background: 1, subagent: 0 } },
+          content: "<model_notice>\nNotice n-1; completed\n</model_notice>",
+          modelNotice: { next: "run", ended: { background: 1, subagent: 0 } },
         };
         const sent = yield* firstSent(
           [...earlier, instruction, ...steps.slice(0, 6), notice, ...steps.slice(6)],
-          lookupSources({ toolResultId: (id) => `node-${id}`, nodeText: () => null }),
+          lookupSources({ toolResultId: (id) => `entry-${id}`, memoryNodeText: () => null }),
           { leaveOutAt: 6_000, inputCeiling: noLimit },
         );
         expect(sent[0]?.content).toContain("left out to save context");
@@ -423,14 +429,14 @@ describe("request history", () => {
         // Every call of the run is still sent, so the model knows what it already did.
         expect(sent.filter((message) => message.role === "assistant")).toHaveLength(6);
         const results = sent.filter((message) => message.role === "tool");
-        expect(results[0]?.content).toBe(clearedOutput("node-read-0"));
+        expect(results[0]?.content).toBe(clearedOutput("entry-read-0"));
         expect(results.at(-1)).toEqual(steps.at(-1));
       }),
   );
 
-  // A run whose model call failed leaves its notification in the conversation unanswered. Until the
-  // model answers, the request is the only place it reads the notification.
-  it.effect("never leaves out the app's messages the model has not answered", () =>
+  // A run whose model call failed leaves its notice in the conversation unanswered. Until the
+  // model answers, the request is the only place it reads the notice.
+  it.effect("never leaves out the engine's messages the model has not answered", () =>
     Effect.gen(function* () {
       const long = "배포 절차를 설명해요. ".repeat(100);
       const earlier: StoredMessage[] = Array.from({ length: 6 }, (_, index) => [
@@ -439,8 +445,8 @@ describe("request history", () => {
       ]).flat();
       const notice = (text: string): StoredMessage => ({
         role: "user",
-        content: `<app_message>\n${text}\n</app_message>`,
-        appNote: { next: "run", ended: { background: 1, subagent: 0 } },
+        content: `<model_notice>\n${text}\n</model_notice>`,
+        modelNotice: { next: "run", ended: { background: 1, subagent: 0 } },
       });
       const answered = notice("Background shell task b-1 completed");
       const unanswered = notice("Background shell task b-2 completed");
@@ -529,7 +535,7 @@ describe("request history", () => {
         ]).flat();
         const sent = yield* firstSent(
           [{ role: "user", content: "이어서 해줘" }, ...steps],
-          lookupSources({ toolResultId: (id) => `node-${id}`, nodeText: () => null }),
+          lookupSources({ toolResultId: (id) => `entry-${id}`, memoryNodeText: () => null }),
           { leaveOutAt: 3_000, inputCeiling: noLimit },
         );
         const thinking = sent.flatMap((message: ConversationMessage) =>
@@ -544,7 +550,7 @@ describe("request history", () => {
           message.role === "tool" ? [message.content] : [],
         );
         expect(outputs).toEqual([
-          clearedOutput("node-read-0"),
+          clearedOutput("entry-read-0"),
           ...Array.from({ length: 13 }, () => "ok"),
         ]);
       }),
@@ -567,12 +573,12 @@ describe("request history", () => {
       ];
       const sent = yield* firstSent(
         messages,
-        lookupSources({ toolResultId: (id) => `node-${id}`, nodeText: () => null }),
+        lookupSources({ toolResultId: (id) => `entry-${id}`, memoryNodeText: () => null }),
         { leaveOutAt: 1_000, inputCeiling: noLimit },
       );
       expect(sent).toEqual([
         ...messages.slice(0, 2),
-        { role: "tool", toolCallId: "schema", content: clearedOutput("node-schema") },
+        { role: "tool", toolCallId: "schema", content: clearedOutput("entry-schema") },
         ...messages.slice(3),
       ]);
     }),
@@ -595,7 +601,7 @@ describe("lightweight tool results", () => {
     },
     { role: "tool", toolCallId: "call-1", content },
   ];
-  const recorded = (id: string) => (id === "call-1" ? "node-1" : null);
+  const recorded = (id: string) => (id === "call-1" ? "entry-1" : null);
 
   it("shortens recorded tool outputs in provider copy while preserving status and evidence ID", () => {
     const output = JSON.stringify({
@@ -614,7 +620,7 @@ describe("lightweight tool results", () => {
     expect(provider[1]?.content).toContain("failed");
     expect(provider[1]?.content).toContain("exitCode");
     expect(provider[1]?.content).toContain("FINAL DIAGNOSTIC");
-    expect(provider[1]?.content).toContain("read_tool_result ID node-1");
+    expect(provider[1]?.content).toContain("read_tool_result ID entry-1");
     expect(JSON.stringify(provider).length).toBeLessThan(output.length / 2);
     expect(messages[1]?.content).toBe(output);
     expect(previewedResults(() => null)(messages)[1]?.content).toBe(output);
@@ -635,7 +641,7 @@ describe("lightweight tool results", () => {
     const messages = exchange("mcp_Figma__get_metadata", "{}", original);
     const sent = previewedResults(recorded)(messages)[1]?.content;
     expect(sent).toContain(
-      "[mcp_Figma__get_metadata preview; full result: read_tool_result ID node-1, page by offset or search it.",
+      "[mcp_Figma__get_metadata preview; full result: read_tool_result ID entry-1, page by offset or search it.",
     );
     expect(sent).toContain('@0 canvas 3:0 "Page"');
     expect(sent).toContain("</canvas>");
@@ -665,7 +671,7 @@ describe("lightweight tool results", () => {
     const sent = previewedResults(recorded)(messages);
     expect(sent[1]?.content).toContain('"status":"succeeded"');
     expect(sent[1]?.content).toContain('"exitCode":0');
-    expect(sent[1]?.content).toContain("read_tool_result ID node-1");
+    expect(sent[1]?.content).toContain("read_tool_result ID entry-1");
     expect(sent[1]?.content).not.toContain(command);
     expect(sent[1]?.content).not.toContain('"shell":');
     expect(messages[1]?.content).toBe(original);
@@ -717,7 +723,7 @@ describe("lightweight tool results", () => {
     const messages = exchange(name, "{}", original);
     const sent = previewedResults(recorded)(messages);
     expect(sent[1]?.content).toContain(essential);
-    expect(sent[1]?.content).toContain("read_tool_result ID node-1");
+    expect(sent[1]?.content).toContain("read_tool_result ID entry-1");
     expect(JSON.stringify(sent).length).toBeLessThan(original.length / 2);
     expect(messages[1]?.content).toBe(original);
   });
@@ -744,7 +750,7 @@ describe("lightweight tool results", () => {
     const messages = exchange(program.name, "{}", original);
     const sent = previewedResults(recorded)(messages);
     program.essential.forEach((text) => expect(sent[1]?.content).toContain(text));
-    expect(sent[1]?.content).toContain("read_tool_result ID node-1");
+    expect(sent[1]?.content).toContain("read_tool_result ID entry-1");
     expect(JSON.stringify(sent).length).toBeLessThan(original.length / 2);
     expect(messages[1]?.content).toBe(original);
   });
@@ -772,7 +778,7 @@ describe("lightweight tool results", () => {
     expect(result[1]?.content).toContain('"nextOffset":40');
     expect(result[1]?.content).toContain("src/module-0.ts");
     expect(result[1]?.content).not.toContain("src/module-39.ts");
-    expect(result[1]?.content).toContain("read_tool_result ID node-1");
+    expect(result[1]?.content).toContain("read_tool_result ID entry-1");
     expect(JSON.stringify(result[1]?.content).length).toBeLessThan(original.length);
     expect(messages[1]?.content).toBe(original);
   });

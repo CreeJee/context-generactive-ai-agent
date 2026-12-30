@@ -31,10 +31,10 @@ export const builtinToolEffects = {
   kagi_search: "effectful",
   kagi_extract: "effectful",
   // A remote GET changes no domain state and costs nothing (unlike the billed Kagi calls).
-  web_fetch: "read",
+  read_web_page: "read",
   run_subagent: "effectful",
   resume_subagent: "effectful",
-  get_subagent_reports: "read",
+  read_subagent_reports: "read",
   // Writes the session's progress memo, a memory record.
   edit_memo: "effectful",
   start_new_goal: "effectful",
@@ -48,10 +48,10 @@ export const builtinToolEffects = {
   edit_goal_board: "effectful",
   // Wiki reads only SELECT and read git; an Overlay edit saves a wiki entry for the Goal.
   read_wiki: "read",
-  resolve_plan_graph: "read",
+  read_plan_code_dependency_analysis: "read",
   edit_wiki_overlay: "effectful",
-  // A Goal task verifier's verdict decides whether the Goal task is integrated.
-  record_goal_task_verdict: "effectful",
+  // A Goal task verifier's verdict decides whether the Goal task is merged.
+  record_verification_result: "effectful",
   // Changes the project's command list, which later runs read.
   edit_project_commands: "effectful",
   // Changes the project's vocabulary, which later runs and Goal tasks read.
@@ -92,10 +92,10 @@ export const builtinToolWorkFolder = {
   run_code: "changes",
   kagi_search: "keeps",
   kagi_extract: "keeps",
-  web_fetch: "keeps",
+  read_web_page: "keeps",
   run_subagent: "changes",
   resume_subagent: "changes",
-  get_subagent_reports: "keeps",
+  read_subagent_reports: "keeps",
   edit_memo: "keeps",
   start_new_goal: "keeps",
   write_goal: "keeps",
@@ -106,9 +106,9 @@ export const builtinToolWorkFolder = {
   read_goal_board: "keeps",
   edit_goal_board: "keeps",
   read_wiki: "keeps",
-  resolve_plan_graph: "keeps",
+  read_plan_code_dependency_analysis: "keeps",
   edit_wiki_overlay: "keeps",
-  record_goal_task_verdict: "keeps",
+  record_verification_result: "keeps",
   edit_project_commands: "keeps",
   edit_vocabulary: "keeps",
   request_goal_task_decision: "keeps",
@@ -144,7 +144,7 @@ export const changesWorkFolder = (call: {
 
 /** Built-ins since replaced, whose calls are still in recorded runs and history. */
 const retiredToolEffects = {
-  // Replaced by get_subagent_reports with one attempt.
+  // Replaced by read_subagent_reports with one attempt.
   get_subagent_report: "read",
   // Replaced by read_tool_result: a subagent's session is recorded in memory like any other.
   read_subagent_tool_result: "read",

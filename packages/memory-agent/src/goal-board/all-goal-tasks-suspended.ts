@@ -1,7 +1,7 @@
 import { Array as Arr, HashMap, HashSet, Iterable, Option } from "effect";
-import type { LoopHealth } from "../runtime/loop-health.ts";
-import { loopStopped } from "../runtime/loop-health.ts";
-import type { GoalTask } from "../workflow/contracts.ts";
+import { retryStopped } from "../runtime/supervised-retry.ts";
+import type { GoalTask } from "../goals/contracts.ts";
+import type { SupervisedRetryHealth } from "../runtime/supervised-retry.ts";
 import type { GoalChange } from "./contracts.ts";
 
 /** What `areAllGoalTasksSuspended` reads of a Goal task, with its progress's `notBefore`. */
@@ -18,7 +18,7 @@ export interface AllGoalTasksSuspendedInput {
   /** The board runs: its Plan is executing. */
   readonly active: boolean;
   readonly goalPaused: boolean;
-  readonly orchestration: LoopHealth;
+  readonly orchestration: SupervisedRetryHealth;
   readonly goalChange: GoalChange | null;
   readonly openDecisions: number;
   readonly goalTasks: readonly BoardGoalTaskState[];
@@ -47,7 +47,7 @@ export const areAllGoalTasksSuspended = (input: AllGoalTasksSuspendedInput): boo
   return (
     input.active &&
     !input.goalPaused &&
-    !loopStopped(input.orchestration) &&
+    !retryStopped(input.orchestration) &&
     input.goalChange === null &&
     input.openDecisions === 0 &&
     Arr.isArrayNonEmpty(unfinished) &&

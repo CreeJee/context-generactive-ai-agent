@@ -8,12 +8,12 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  */
 
 /** Where an entry came from; `quote` is the words it rests on. */
-export const Provenance = Schema.Struct({
+export const WikiProvenance = Schema.Struct({
   source: Schema.Literals(["user", "memory", "code_confirmed"]),
   quote: Schema.String,
-  nodeId: Schema.optional(Schema.String),
+  memoryNodeId: Schema.optional(Schema.String),
 });
-export type Provenance = typeof Provenance.Type;
+export type WikiProvenance = typeof WikiProvenance.Type;
 
 /** The spec that checks a rule. */
 export const SpecAnchor = Schema.Struct({
@@ -26,7 +26,7 @@ export const DomainRule = Schema.Struct({
   slug: Schema.String,
   ruleId: Schema.String,
   body: Schema.String,
-  provenance: Provenance,
+  provenance: WikiProvenance,
   specAnchor: Schema.optional(SpecAnchor),
 });
 export type DomainRule = typeof DomainRule.Type;
@@ -77,7 +77,7 @@ export const WikiVocabularyEntry = Schema.Struct({
   englishName: Schema.String,
   meaning: Schema.String,
   forbiddenSynonyms: Schema.Array(Schema.String),
-  provenance: Provenance,
+  provenance: WikiProvenance,
 });
 export type WikiVocabularyEntry = typeof WikiVocabularyEntry.Type;
 
@@ -100,7 +100,7 @@ export const KnowledgeArticle = Schema.Struct({
   title: Schema.String,
   summary: Schema.String,
   body: Schema.String,
-  provenance: Provenance,
+  provenance: WikiProvenance,
   relatedDomainSlugs: Schema.Array(Schema.String),
 });
 export type KnowledgeArticle = typeof KnowledgeArticle.Type;
@@ -109,7 +109,7 @@ export type KnowledgeArticle = typeof KnowledgeArticle.Type;
 export const OverlayStatus = Schema.Literals(["draft", "approved", "promoted", "discarded"]);
 
 /**
- * Who opened an Overlay: a Goal, the compile job proposing wiki entries, or the user changing an
+ * Who opened an Overlay: a Goal, the wiki proposal job, or the user changing an
  * entry by hand, whose Overlay is promoted at once.
  */
 export const OverlayOrigin = Schema.Literals(["goal", "wiki_proposal", "user_edit"]);
@@ -231,14 +231,14 @@ export const BaseKeys = Schema.Struct({
 export type BaseKeys = typeof BaseKeys.Type;
 
 /** A memory node a wiki entry cites as provenance that later statements corrected or retracted. */
-export const ChallengedProvenanceNode = Schema.Struct({
-  nodeId: Schema.String,
+export const ChallengedProvenanceEntry = Schema.Struct({
+  memoryNodeId: Schema.String,
   appliedCount: Schema.Int,
   unconfirmedCount: Schema.Int,
   latestReason: Schema.NullOr(Schema.String),
-  latestChallengingNodeId: Schema.NullOr(Schema.String),
+  latestChallengingEntryId: Schema.NullOr(Schema.String),
 });
-export type ChallengedProvenanceNode = typeof ChallengedProvenanceNode.Type;
+export type ChallengedProvenanceEntry = typeof ChallengedProvenanceEntry.Type;
 
 /** An Overlay of the project as its list shows it: the Goal's conversation, size and conflicts. */
 export const OverlaySummary = Schema.Struct({

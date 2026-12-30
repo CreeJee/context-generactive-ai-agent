@@ -48,7 +48,7 @@ const scopedDatabase = Effect.fn("scopedDatabase")((open: () => DatabaseSync) =>
 const schemaOf = (db: DatabaseSync) =>
   db
     .prepare(
-      "SELECT type, name, sql FROM sqlite_master WHERE tbl_name IN ('nodes', 'edges') AND type IN ('index', 'trigger') ORDER BY name",
+      "SELECT type, name, sql FROM sqlite_master WHERE tbl_name IN ('nodes', 'edges', 'memory_nodes', 'memory_edges') AND type IN ('index', 'trigger') ORDER BY name",
     )
     .all();
 
@@ -65,8 +65,8 @@ it.live("the note kinds rebuild keeps every node, edge, index, trigger and issue
 
     yield* migrateDatabase(db);
 
-    expect(db.prepare("SELECT * FROM nodes ORDER BY seq").all()).toEqual(nodes);
-    expect(db.prepare("SELECT * FROM edges ORDER BY rowid").all()).toEqual(edges);
+    expect(db.prepare("SELECT * FROM memory_nodes ORDER BY seq").all()).toEqual(nodes);
+    expect(db.prepare("SELECT * FROM memory_edges ORDER BY rowid").all()).toEqual(edges);
     // Every index and trigger attached before the rebuild is kept verbatim by the rebuild itself,
     // and full migration ends with a fresh install's exact schema after later index updates.
     const rebuilt = yield* scopedDatabase(() =>
@@ -80,32 +80,34 @@ it.live("the note kinds rebuild keeps every node, edge, index, trigger and issue
     );
     yield* migrateDatabase(fresh);
     expect(schemaOf(db)).toEqual(schemaOf(fresh));
-    expect(db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'nodes'").get()).toEqual(
+    expect(db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'memory_nodes'").get()).toEqual(
       issued,
     );
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     // Nodes stay immutable evidence.
-    expect(() => db.exec("UPDATE nodes SET text = 'changed' WHERE id = 'u1'")).toThrow("immutable");
+    expect(() => db.exec("UPDATE memory_nodes SET text = 'changed' WHERE id = 'u1'")).toThrow(
+      "immutable",
+    );
 
     // A note cites its evidence and supersedes an earlier note.
     db.exec(`
-      INSERT INTO nodes (id, project_id, session_id, kind, text, created_at)
+      INSERT INTO memory_nodes (id, project_id, session_id, kind, text, created_at)
         VALUES ('n1', 'p', 's', 'note', 'Found: the config is in a.ts', 'new');
-      INSERT INTO nodes (id, project_id, session_id, kind, text, created_at)
+      INSERT INTO memory_nodes (id, project_id, session_id, kind, text, created_at)
         VALUES ('n2', 'p', 's', 'note', 'Found: the config moved to b.ts', 'new');
-      INSERT INTO nodes (id, project_id, session_id, kind, text, created_at)
+      INSERT INTO memory_nodes (id, project_id, session_id, kind, text, created_at)
         VALUES ('v1', 'p', 's', 'plan', 'Plan v1', 'new');
-      INSERT INTO edges (from_id, to_id, kind, origin, weight, created_at)
+      INSERT INTO memory_edges (from_id, to_id, kind, origin, weight, created_at)
         VALUES ('n1', 'c1', 'cites', 'structure', 0.9, 'new');
-      INSERT INTO edges (from_id, to_id, kind, origin, weight, created_at)
+      INSERT INTO memory_edges (from_id, to_id, kind, origin, weight, created_at)
         VALUES ('n2', 'n1', 'supersedes', 'structure', 0.95, 'new');
     `);
-    expect(db.prepare("SELECT seq FROM nodes WHERE id = 'n1'").get()?.seq).toBeGreaterThan(
+    expect(db.prepare("SELECT seq FROM memory_nodes WHERE id = 'n1'").get()?.seq).toBeGreaterThan(
       Number(issued?.seq),
     );
     expect(() =>
       db.exec(
-        "INSERT INTO nodes (id, project_id, session_id, kind, text, created_at) VALUES ('x', 'p', 's', 'memo', 'no such kind', 'new')",
+        "INSERT INTO memory_nodes (id, project_id, session_id, kind, text, created_at) VALUES ('x', 'p', 's', 'memo', 'no such kind', 'new')",
       ),
     ).toThrow("CHECK");
   }).pipe(withTestPlatform),

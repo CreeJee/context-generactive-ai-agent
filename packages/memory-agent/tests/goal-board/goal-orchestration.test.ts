@@ -17,10 +17,10 @@ import {
 } from "effect";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
-import { sqlGet, sqlRun } from "../../tests/support/sql.ts";
+import { sqlGet, sqlRun } from "../support/sql.ts";
 import { Database } from "../../src/db/database.ts";
 import type { JsonValue } from "../../src/json.ts";
-import { AppEvents } from "../../src/events/app-events.ts";
+import { ChangeEvents } from "../../src/events/changes.ts";
 import {
   attemptResult,
   goalTask,
@@ -36,18 +36,14 @@ import {
   waitForGoalTasks,
   type BoardFixture,
 } from "../../src/testing/goal-board.ts";
-import { BoardEdit, BoardEditResult, BoardIntent } from "../../src/workflow/board-edit.ts";
-import { BoardAuthor } from "../../src/workflow/goal-task.ts";
-import type { GoalTask } from "../../src/workflow/workflow.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
-import {
-  ChangeDecision,
-  GoalChangeVerdict,
-  BoardActions,
-} from "../../src/goal-board/board-actions.ts";
+import { BoardEdit, BoardEditResult, BoardIntent } from "../../src/goals/board-edit-rules.ts";
+import { BoardAuthor } from "../../src/goals/goal-task.ts";
+import type { GoalTask } from "../../src/goals/goal-state.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
+import { ChangeDecision, GoalChangeVerdict, BoardEdits } from "../../src/goal-board/board-edits.ts";
 import {
   GoalTaskAgentResult,
-  GoalTaskVerdict,
+  VerificationResult,
   GoalTaskVerifier,
   type GoalTaskAgentRun,
   type GoalTaskVerification,
@@ -56,17 +52,20 @@ import {
   GoalTaskAttemptResult,
   GoalTaskAttempts,
 } from "../../src/goal-board/goal-task-attempts.ts";
-import { GoalTaskRuns, handleGoalTaskRun } from "../../src/goal-board/goal-task-queue.ts";
+import {
+  ActiveGoalTaskAgents,
+  handleGoalTaskAttempt,
+} from "../../src/goal-board/goal-task-queue.ts";
 import {
   GoalTaskFailure,
   GoalTaskPendingReason,
   VerdictFailure,
 } from "../../src/goal-board/goal-task-failure-reasons.ts";
-import { GoalSchedules } from "../../src/goal-board/goal-schedules.ts";
+import { GoalMergeSettingsStore } from "../../src/goal-board/goal-merge-settings.ts";
 import { BoardTools } from "../../src/goal-board/tools.ts";
-import { GoalOrder } from "../../src/goal-board/goal-order.ts";
-import { Boards } from "../../src/workflow/board.ts";
-import { ExpectedResultLedger } from "../../src/workflow/expected-result-ledger.ts";
+import { GoalExecutionOrder } from "../../src/goal-board/goal-execution-order.ts";
+import { Boards } from "../../src/goals/board.ts";
+import { ExpectedResultVerdicts } from "../../src/goals/expected-result-verdicts.ts";
 import {
   DecisionAnswer,
   DecisionKind,
@@ -106,7 +105,7 @@ const openOwner = (
             verify: (input) =>
               Effect.as(
                 options.verify?.(input) ?? Effect.void,
-                GoalTaskVerdict.Passed({ evidence: [`verified ${input.goalTask.id}`] }),
+                VerificationResult.Passed({ evidence: [`verified ${input.goalTask.id}`] }),
               ),
           }),
         ),
@@ -165,7 +164,7 @@ const answer = Effect.fn("answer")(function* (
 const goalFile = (fixture: BoardFixture, goalInstanceId: string, file: string) =>
   git(fixture.project, "show", `ctx/goal/${goalInstanceId}:${file}`);
 
-/** Commits `text` as a.txt on the Goal branch from a checkout of its own, as other work would. */
+/** Commits `text` as a.txt on the Goal branch from a worktree of its own, as other work would. */
 const advanceGoal = Effect.fn("advanceGoal")(function* (
   fixture: BoardFixture,
   goalInstanceId: string,
@@ -185,19 +184,25 @@ const advanceGoal = Effect.fn("advanceGoal")(function* (
  * agent leaves a run: each registers a run with no `chat_runs` row when `registers`, none otherwise.
  * The third delivery does not run the agent; the failure counts and a second attempt starts.
  */
-const cutDeliveredAgain = (registers: boolean) =>
+const disconnectedDeliveredAgain = (registers: boolean) =>
   Effect.gen(function* () {
     const fixture = yield* boardFixture;
-    const cutDelivery =
+    const disconnectedDelivery =
       (runId: string, started: Deferred.Deferred<number>) => (agent: GoalTaskAgentRun) =>
         Effect.andThen(
-          registers ? Effect.orDie(agent.register({ runId, traceAttemptId: null })) : Effect.void,
+          registers
+            ? Effect.orDie(agent.register({ subagentRunId: runId, traceAttemptId: null }))
+            : Effect.void,
           Effect.andThen(Deferred.succeed(started, agent.attemptNo), Effect.never),
         );
 
     const firstStarted = yield* Deferred.make<number>();
     const firstCrashed = yield* Scope.make();
-    const first = yield* openOwner(fixture, cutDelivery("first-run", firstStarted), firstCrashed);
+    const first = yield* openOwner(
+      fixture,
+      disconnectedDelivery("first-run", firstStarted),
+      firstCrashed,
+    );
     const board = yield* first(
       Effect.gen(function* () {
         const board = yield* startBoard(fixture, [goalTask("a")]);
@@ -210,7 +215,7 @@ const cutDeliveredAgain = (registers: boolean) =>
     // The first delivery's cut goes on: the same attempt is delivered again.
     const secondStarted = yield* Deferred.make<number>();
     const secondCrashed = yield* Scope.make();
-    yield* openOwner(fixture, cutDelivery("second-run", secondStarted), secondCrashed);
+    yield* openOwner(fixture, disconnectedDelivery("second-run", secondStarted), secondCrashed);
     expect(yield* Deferred.await(secondStarted)).toBe(1);
     yield* Scope.close(secondCrashed, Exit.void);
 
@@ -359,7 +364,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "catches a retried Goal task's clean worktree up with an integrated sibling before running again",
+    "catches a retried Goal task's clean worktree up with a merged sibling before running again",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -367,7 +372,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const path = yield* Path.Path;
         const write = yield* writer;
         const bStarted = yield* Deferred.make<void>();
-        const aIntegrated = yield* Deferred.make<void>();
+        const aMerged = yield* Deferred.make<void>();
         const retrySawShared = yield* Ref.make(false);
         const run = yield* openOwner(
           fixture,
@@ -380,10 +385,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               }
               if (agent.attemptNo === 1) {
                 yield* agent
-                  .register({ runId: "b-attempt-1", traceAttemptId: null })
+                  .register({ subagentRunId: "b-attempt-1", traceAttemptId: null })
                   .pipe(Effect.orDie);
                 yield* Deferred.succeed(bStarted, undefined);
-                yield* Deferred.await(aIntegrated);
+                yield* Deferred.await(aMerged);
                 return GoalTaskAgentResult.Failed({
                   failure: GoalTaskFailure.cases.Agent.make({ code: "failed" }),
                 });
@@ -405,7 +410,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               board.sessionId,
               (goalTasks) => status(goalTasks, "a") === "done",
             );
-            yield* Deferred.succeed(aIntegrated, undefined);
+            yield* Deferred.succeed(aMerged, undefined);
             yield* waitForGoalTasks(board.sessionId, allDone);
             return board;
           }),
@@ -599,7 +604,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               GoalTaskPendingReason.cases.ReplanRequested.make({ failure: boom }),
             );
 
-            yield* (yield* BoardActions).moveGoalTask(
+            yield* (yield* BoardEdits).moveGoalTask(
               board.sessionId,
               { goalTaskId: "a", from: "blocked", to: "ready" },
               plannerRun,
@@ -663,7 +668,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         );
         yield* run(
           Effect.gen(function* () {
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             const board = yield* startBoard(fixture, [
               goalTask("a"),
               { ...goalTask("b"), dependsOn: ["a"] },
@@ -673,7 +678,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               (goalTasks) => status(goalTasks, "a") === "in_progress",
             );
             // The Plan stops executing while a runs; once a is done no attempt runs, and b waits.
-            yield* workflows.move(board.sessionId, "goal");
+            yield* goalStates.move(board.sessionId, "goal");
             yield* Deferred.succeed(releaseA, undefined);
             yield* waitForGoalTasks(
               board.sessionId,
@@ -682,13 +687,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             // The looks that a's end set off finish first.
             yield* Effect.sleep("1 second");
             // The idle board polls once a minute, though a running one here every 50 ms.
-            yield* workflows.move(board.sessionId, "run");
+            yield* goalStates.move(board.sessionId, "run");
             yield* Effect.sleep("300 millis");
-            expect(status((yield* workflows.get(board.sessionId)).plan?.goalTasks ?? [], "b")).toBe(
-              "ready",
-            );
+            expect(
+              status((yield* goalStates.get(board.sessionId)).plan?.goalTasks ?? [], "b"),
+            ).toBe("ready");
             // The change to its conversation wakes it.
-            yield* (yield* AppEvents).publishSession(board.sessionId, "run-state");
+            yield* (yield* ChangeEvents).publishSession(board.sessionId, "run-state");
             yield* waitForGoalTasks(board.sessionId, allDone);
           }),
         );
@@ -766,13 +771,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
 
   it.effect(
     "stops redelivering a Goal task whose delivery again was cut before its agent ran",
-    () => cutDeliveredAgain(false),
+    () => disconnectedDeliveredAgain(false),
     gitTimeout,
   );
 
   it.effect(
     "stops redelivering a Goal task whose delivery again registered a run that never started",
-    () => cutDeliveredAgain(true),
+    () => disconnectedDeliveredAgain(true),
     gitTimeout,
   );
 
@@ -782,7 +787,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
         const calls = yield* Ref.make(0);
-        const cut = GoalTaskFailure.cases.CutOff.make({ code: "provider_failed" });
+        const cut = GoalTaskFailure.cases.Disconnected.make({ code: "provider_failed" });
         const run = yield* openOwner(
           fixture,
           () =>
@@ -851,7 +856,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               (yield* (yield* GoalTaskAttempts).progress(board.goalInstanceId, "a")).reason,
             ).toEqual(GoalTaskPendingReason.cases.DeadLettered.make({}));
             // Dragging the blocked Goal task to ready puts the same item back on the queue.
-            yield* (yield* BoardActions).applyIntent(
+            yield* (yield* BoardEdits).applyIntent(
               board.sessionId,
               BoardIntent.cases.Requeue.make({ goalTaskId: "a" }),
               user,
@@ -891,13 +896,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               { ...goalTask("b"), dependsOn: ["a"] },
               goalTask("c"),
             ]);
-            const actions = yield* BoardActions;
+            const boardEdits = yield* BoardEdits;
             yield* Queue.take(runs);
             const refused = (intent: BoardIntent) =>
-              actions.applyIntent(board.sessionId, intent, user).pipe(
+              boardEdits.applyIntent(board.sessionId, intent, user).pipe(
                 Effect.as(null),
                 Effect.catchTags({
-                  BoardActionRefused: (error) => Effect.succeed(error.reason),
+                  BoardIntentRefused: (error) => Effect.succeed(error.reason),
                   BoardEditRefused: (error) => Effect.succeed(error.reason),
                 }),
               );
@@ -921,7 +926,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             ).toBe("reorder_across_columns");
             // Nothing moved, and the running Goal task kept its attempt.
             expect(
-              ((yield* (yield* Workflows).get(board.sessionId)).plan?.goalTasks ?? []).map(
+              ((yield* (yield* GoalStates).get(board.sessionId)).plan?.goalTasks ?? []).map(
                 (goalTask) => goalTask.status,
               ),
             ).toEqual(["in_progress", "backlog", "ready"]);
@@ -944,18 +949,18 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             // Registered without Goal orchestration, so no Goal task starts on its own.
             const board = yield* executingBoard(fixture, [goalTask("a")]);
-            const schedules = yield* GoalSchedules;
-            yield* schedules.register({
+            const mergeSettingsStore = yield* GoalMergeSettingsStore;
+            yield* mergeSettingsStore.register({
               goalInstanceId: board.goalInstanceId,
               targetBranch: "main",
             });
-            const actions = yield* BoardActions;
-            const refused = actions.retarget(board.sessionId).pipe(
+            const boardEdits = yield* BoardEdits;
+            const refused = boardEdits.retarget(board.sessionId).pipe(
               Effect.as(null),
-              Effect.catchTag("BoardActionRefused", (error) => Effect.succeed(error.reason)),
+              Effect.catchTag("BoardIntentRefused", (error) => Effect.succeed(error.reason)),
             );
             const target = Effect.map(
-              schedules.get(board.goalInstanceId),
+              mergeSettingsStore.get(board.goalInstanceId),
               Option.map((schedule) => schedule.targetBranch),
             );
 
@@ -964,7 +969,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* git(fixture.project, "switch", "--quiet", "-c", "feature");
             yield* git(fixture.project, "commit", "--quiet", "--allow-empty", "-m", "feature work");
             const featureHead = yield* git(fixture.project, "rev-parse", "HEAD");
-            expect(yield* actions.retarget(board.sessionId)).toEqual({
+            expect(yield* boardEdits.retarget(board.sessionId)).toEqual({
               targetBranch: "feature",
               goalHead: featureHead,
             });
@@ -1003,7 +1008,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 yield* Layer.build(
                   BoardTools.layer.pipe(
                     Layer.provide(Boards.layer),
-                    Layer.provide([GoalOrder.layer, ExpectedResultLedger.layer]),
+                    Layer.provide([GoalExecutionOrder.layer, ExpectedResultVerdicts.layer]),
                   ),
                 ),
                 BoardTools,
@@ -1046,7 +1051,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 yield* Layer.build(
                   BoardTools.layer.pipe(
                     Layer.provide(Boards.layer),
-                    Layer.provide([GoalOrder.layer, ExpectedResultLedger.layer]),
+                    Layer.provide([GoalExecutionOrder.layer, ExpectedResultVerdicts.layer]),
                   ),
                 ),
                 BoardTools,
@@ -1056,7 +1061,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                   tool.prepare({ edit: change }),
                 ).pipe(Effect.flatMap((call) => call({ toolCallId: "call-1" })));
 
-              const events = yield* AppEvents;
+              const events = yield* ChangeEvents;
               const published = yield* events.revision;
               expect(
                 yield* edit({ action: "move", goalTaskId: "a", from: "backlog", to: "done" }),
@@ -1113,17 +1118,17 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               goalTask("c"),
               goalTask("d"),
             ]);
-            const actions = yield* BoardActions;
+            const boardEdits = yield* BoardEdits;
             yield* waitForGoalTasks(
               board.sessionId,
               (goalTasks) => status(goalTasks, "a") === "in_progress",
             );
-            yield* actions.applyIntent(
+            yield* boardEdits.applyIntent(
               board.sessionId,
               BoardIntent.cases.Suspend.make({ goalTaskId: "b" }),
               user,
             );
-            yield* actions.applyIntent(
+            yield* boardEdits.applyIntent(
               board.sessionId,
               BoardIntent.cases.Reorder.make({ goalTaskId: "d", at: "c" }),
               user,
@@ -1145,12 +1150,12 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         );
         yield* after(
           Effect.gen(function* () {
-            const { plan } = yield* (yield* Workflows).get(board.sessionId);
+            const { plan } = yield* (yield* GoalStates).get(board.sessionId);
             expect(plan?.goalTasks.find((goalTask) => goalTask.id === "b")).toMatchObject({
               status: "backlog",
               suspended: { by: user },
             });
-            yield* (yield* BoardActions).applyIntent(
+            yield* (yield* BoardEdits).applyIntent(
               board.sessionId,
               BoardIntent.cases.Resume.make({ goalTaskId: "b" }),
               user,
@@ -1179,11 +1184,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* startBoard(fixture, [goalTask("a")]);
-            const workflows = yield* Workflows;
-            const actions = yield* BoardActions;
+            const goalStates = yield* GoalStates;
+            const boardEdits = yield* BoardEdits;
             const request = Effect.fnUntraced(function* (title: string) {
-              const plan = (yield* workflows.get(board.sessionId)).plan;
-              const result = yield* workflows.editBoard(
+              const plan = (yield* goalStates.get(board.sessionId)).plan;
+              const result = yield* goalStates.editBoard(
                 board.sessionId,
                 BoardEdit.cases.EditGoalTask.make({
                   planVersion: plan?.version ?? 0,
@@ -1205,7 +1210,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
 
             const rejected = yield* request("Rejected title");
             expect(
-              yield* actions.resolveChangeRequest(
+              yield* boardEdits.resolveChangeRequest(
                 board.sessionId,
                 rejected,
                 ChangeDecision.cases.Reject.make({ reason: "out of scope" }),
@@ -1218,7 +1223,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             });
 
             const applied = yield* request("Applied title");
-            yield* actions.resolveChangeRequest(
+            yield* boardEdits.resolveChangeRequest(
               board.sessionId,
               applied,
               ChangeDecision.cases.Apply.make({}),
@@ -1237,7 +1242,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             expect(yield* requestStatus(applied)).toMatchObject({ status: "applied" });
 
             const reassigned = yield* request("Reassigned title");
-            yield* actions.resolveChangeRequest(
+            yield* boardEdits.resolveChangeRequest(
               board.sessionId,
               reassigned,
               ChangeDecision.cases.Reassign.make({}),
@@ -1283,10 +1288,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* startBoard(fixture, [goalTask("a"), goalTask("b"), goalTask("c")]);
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             const attempts = yield* GoalTaskAttempts;
             yield* Deferred.await(aStarted);
-            yield* workflows.writeGoal(board.sessionId, {
+            yield* goalStates.writeGoal(board.sessionId, {
               ...goalInput,
               statement: "Run fewer Goal tasks",
             });
@@ -1305,7 +1310,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               "in_progress",
             );
 
-            yield* (yield* BoardActions).applyGoalChange(
+            yield* (yield* BoardEdits).applyGoalChange(
               board.sessionId,
               [
                 GoalChangeVerdict.cases.Continue.make({ goalTaskId: "a" }),
@@ -1361,12 +1366,12 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* startBoard(fixture, [goalTask("a"), goalTask("b"), goalTask("c")]);
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             const attempts = yield* GoalTaskAttempts;
             const decisions = yield* DeveloperDecisions;
-            const actions = yield* BoardActions;
+            const boardEdits = yield* BoardEdits;
             const changeGoal = Effect.fnUntraced(function* (statement: string) {
-              yield* workflows.writeGoal(board.sessionId, { ...goalInput, statement });
+              yield* goalStates.writeGoal(board.sessionId, { ...goalInput, statement });
               yield* eventually(
                 attempts.goal(board.goalInstanceId),
                 Option.exists((goal) => goal.goalChange !== null),
@@ -1384,7 +1389,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             ]);
 
             yield* changeGoal("Run other Goal tasks");
-            yield* actions.applyGoalChange(
+            yield* boardEdits.applyGoalChange(
               board.sessionId,
               ["a", "b", "c"].map((goalTaskId) =>
                 GoalChangeVerdict.cases.NeedsDecision.make({
@@ -1423,7 +1428,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
 
             // The model stops b after another Goal change: its wait closes without an answer.
             yield* changeGoal("Run fewer Goal tasks");
-            yield* actions.applyGoalChange(
+            yield* boardEdits.applyGoalChange(
               board.sessionId,
               [GoalChangeVerdict.cases.Stop.make({ goalTaskId: "b", reason: "no longer wanted" })],
               plannerRun,
@@ -1491,13 +1496,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               goalTask("a"),
               { ...goalTask("b"), dependsOn: ["a"] },
             ]);
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             yield* Deferred.await(started);
             // The agent signals before its delivery registers it; close once it can be stopped.
-            const { running } = yield* GoalTaskRuns;
+            const { running } = yield* ActiveGoalTaskAgents;
             yield* eventually(FiberMap.has(running, `${board.goalInstanceId}:a`), Boolean);
-            const planVersion = (yield* workflows.get(board.sessionId)).plan?.version ?? 0;
-            yield* workflows.editBoard(
+            const planVersion = (yield* goalStates.get(board.sessionId)).plan?.version ?? 0;
+            yield* goalStates.editBoard(
               board.sessionId,
               BoardEdit.cases.ClosePlan.make({ planVersion }),
               user,
@@ -1509,7 +1514,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               (yield* GoalTaskAttempts).goal(board.goalInstanceId),
               Option.exists((goal) => !goal.active),
             );
-            const state = yield* workflows.get(board.sessionId);
+            const state = yield* goalStates.get(board.sessionId);
             expect(state.plan?.goalTasks.map((goalTask) => goalTask.status)).toEqual([
               "blocked",
               "blocked",
@@ -1560,14 +1565,14 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               goalTask("a"),
               { ...goalTask("b"), dependsOn: ["a"] },
             ]);
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             const goalOrchestration = yield* GoalOrchestration;
             yield* Deferred.await(started);
-            yield* workflows.controlGoal(board.sessionId, "pause");
+            yield* goalStates.controlGoal(board.sessionId, "pause");
             // The running Goal task finishes; the Goal task it unblocks waits for the Goal to resume.
             yield* Deferred.succeed(release, undefined);
             yield* eventually(
-              Effect.map(workflows.get(board.sessionId), (state) =>
+              Effect.map(goalStates.get(board.sessionId), (state) =>
                 status(state.plan?.goalTasks ?? [], "a"),
               ),
               (found) => found === "done",
@@ -1575,11 +1580,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* goalOrchestration.poke(board.goalInstanceId);
             yield* Effect.sleep("300 millis");
             expect(yield* Ref.get(ran)).toEqual(["a"]);
-            expect(status((yield* workflows.get(board.sessionId)).plan?.goalTasks ?? [], "b")).toBe(
-              "ready",
-            );
+            expect(
+              status((yield* goalStates.get(board.sessionId)).plan?.goalTasks ?? [], "b"),
+            ).toBe("ready");
 
-            yield* workflows.controlGoal(board.sessionId, "stop");
+            yield* goalStates.controlGoal(board.sessionId, "stop");
             yield* goalOrchestration.poke(board.goalInstanceId);
             yield* eventually(
               (yield* GoalTaskAttempts).goal(board.goalInstanceId),
@@ -1614,18 +1619,18 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* startBoard(fixture, [goalTask("a")]);
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             const goalOrchestration = yield* GoalOrchestration;
             const attempts = yield* GoalTaskAttempts;
             yield* Deferred.await(started);
-            const { running } = yield* GoalTaskRuns;
+            const { running } = yield* ActiveGoalTaskAgents;
             yield* eventually(FiberMap.has(running, `${board.goalInstanceId}:a`), Boolean);
-            yield* workflows.controlGoal(board.sessionId, "pause");
+            yield* goalStates.controlGoal(board.sessionId, "pause");
             yield* goalOrchestration.stopGoalTasks(board.sessionId);
 
-            expect(status((yield* workflows.get(board.sessionId)).plan?.goalTasks ?? [], "a")).toBe(
-              "ready",
-            );
+            expect(
+              status((yield* goalStates.get(board.sessionId)).plan?.goalTasks ?? [], "a"),
+            ).toBe("ready");
             const stopped = yield* eventually(
               attempts.attempt({
                 goalInstanceId: board.goalInstanceId,
@@ -1640,7 +1645,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* Effect.sleep("300 millis");
             expect(yield* Ref.get(ran)).toEqual(["a"]);
 
-            yield* workflows.controlGoal(board.sessionId, "resume");
+            yield* goalStates.controlGoal(board.sessionId, "resume");
             yield* goalOrchestration.poke(board.goalInstanceId);
             yield* eventually(Ref.get(ran), (calls) => calls.length === 2);
             expect(yield* Ref.get(ran)).toEqual(["a", "a"]);
@@ -1671,13 +1676,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* startBoard(fixture, [goalTask("a")]);
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             yield* Deferred.await(started);
-            yield* workflows.controlGoal(board.sessionId, "pause");
-            const state = yield* workflows.get(board.sessionId);
+            yield* goalStates.controlGoal(board.sessionId, "pause");
+            const state = yield* goalStates.get(board.sessionId);
             expect(status(state.plan?.goalTasks ?? [], "a")).toBe("in_progress");
             // A second delivery of the Goal task, as one waiting in the queue would be taken.
-            const result = yield* handleGoalTaskRun({
+            const result = yield* handleGoalTaskAttempt({
               sessionId: board.sessionId,
               goalInstanceId: board.goalInstanceId,
               goalTaskId: "a",
@@ -1717,7 +1722,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* startBoard(fixture, [goalTask("a")]);
             yield* Deferred.await(started);
-            const { running } = yield* GoalTaskRuns;
+            const { running } = yield* ActiveGoalTaskAgents;
             yield* eventually(FiberMap.has(running, `${board.goalInstanceId}:a`), Boolean);
 
             // A deleted conversation's records go right after this; nothing may still run then.
@@ -1770,10 +1775,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                   yield* fs.writeFileString(litter, "temp\n").pipe(Effect.orDie);
                   yield* Deferred.succeed(verifying, undefined);
                   yield* Deferred.await(releaseVerify);
-                  return GoalTaskVerdict.Passed({ evidence: ["round 1"] });
+                  return VerificationResult.Passed({ evidence: ["round 1"] });
                 }
                 yield* Ref.set(sawLitter, yield* fs.exists(litter).pipe(Effect.orDie));
-                return GoalTaskVerdict.Passed({ evidence: ["round 2"] });
+                return VerificationResult.Passed({ evidence: ["round 2"] });
               }),
           },
         );
@@ -1913,13 +1918,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                       if (count === 1) {
                         yield* Deferred.succeed(aVerifying, undefined);
                         yield* Deferred.await(releaseA);
-                        return GoalTaskVerdict.Failed({
+                        return VerificationResult.Failed({
                           failure: VerdictFailure.cases.Rejected.make({
                             note: "remove discarded.txt",
                           }),
                         });
                       }
-                      return GoalTaskVerdict.Passed({ evidence: ["a ok"] });
+                      return VerificationResult.Passed({ evidence: ["a ok"] });
                     }
                     const aText = yield* fs
                       .readFileString(path.join(input.worktree.toolRoot, "a.txt"))
@@ -1931,7 +1936,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                       .exists(path.join(input.worktree.toolRoot, "discarded.txt"))
                       .pipe(Effect.orDie);
                     yield* Ref.set(bVerifySaw, { aText, discardedExists });
-                    return GoalTaskVerdict.Passed({ evidence: ["b ok"] });
+                    return VerificationResult.Passed({ evidence: ["b ok"] });
                   }),
               }),
             ),

@@ -1,12 +1,12 @@
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
-import { createAppApi } from "../../src/acp/app-api.ts";
+import { createEngineApi } from "../../src/acp/engine-api.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { sqlGet } from "../support/sql.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
-import { appFetch } from "./app-fetch.ts";
+import { engineFetch } from "./engine-fetch.ts";
 
 const goal = {
   statement: "Refunds go out the same day",
@@ -18,15 +18,15 @@ const goal = {
   status: "active" as const,
 };
 
-/** The app API over the in-process routes, and a conversation with a Goal. */
+/** The engine API over the in-process routes, and a conversation with a Goal. */
 const withGoal = Effect.gen(function* () {
-  const api = createAppApi("http://app.test", yield* appFetch);
+  const api = createEngineApi("http://app.test", yield* engineFetch);
   const id = yield* freshSession;
-  const workflows = yield* Workflows;
-  yield* workflows.move(id, "goal");
-  yield* workflows.writeGoal(id, goal);
+  const goalStates = yield* GoalStates;
+  yield* goalStates.move(id, "goal");
+  yield* goalStates.writeGoal(id, goal);
   const row = yield* sqlGet(
-    "SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?",
+    "SELECT goal_instance_id FROM goal_identities WHERE session_id = ?",
     id,
   );
   return {
@@ -43,7 +43,7 @@ const refusedCode = <A, E extends { readonly code: string }, R>(effect: Effect.E
 testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
   it.effect("a conversation without a Goal is refused on every factory endpoint", () =>
     Effect.gen(function* () {
-      const api = createAppApi("http://app.test", yield* appFetch);
+      const api = createEngineApi("http://app.test", yield* engineFetch);
       const id = yield* freshSession;
       expect(yield* refusedCode(api.wiki(id))).toBe("goal_missing");
       expect(yield* refusedCode(api.changeWiki(id, { _tag: "ApproveOverlay" }))).toBe(
@@ -139,7 +139,7 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
     }),
   );
 
-  it.effect("gives the Goal's pre-release briefing", () =>
+  it.effect("gives the Goal merge briefing", () =>
     Effect.gen(function* () {
       const { api, id } = yield* withGoal;
       expect(yield* api.briefing(id)).toMatchObject({

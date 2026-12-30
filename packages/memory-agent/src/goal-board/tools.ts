@@ -3,41 +3,41 @@ import { Tool } from "effect/ai";
 import type { PlatformError } from "effect/PlatformError";
 import type { SqlError } from "effect/sql";
 import { actionUnion, eachAction } from "../each-action.ts";
-import { AppEvents } from "../events/app-events.ts";
+import { ChangeEvents } from "../events/changes.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import {
   GoalTaskDraft,
   GoalTaskPatch,
   goalTaskTransitions,
   BoardEditRefused,
-} from "../workflow/board-edit.ts";
-import type { PlanDependenciesRejected } from "../workflow/goal-task-dependencies.ts";
+} from "../goals/board-edit-rules.ts";
+import type { PlanDependenciesRejected } from "../goals/goal-task-dependencies.ts";
 import {
   type PlanExpectedResultsRejected,
   unknownGoalTaskExpectedResultText,
-} from "../workflow/goal-task-expected-results.ts";
+} from "../goals/goal-task-expected-results.ts";
 import {
-  ExpectedResultLedger,
+  ExpectedResultVerdicts,
   expectedResultStandings,
   ExpectedResultStatus,
   expectedResultStatusWord,
   type ExpectedResultStanding,
-} from "../workflow/expected-result-ledger.ts";
-import { Workflows, type WorkflowStorageError } from "../workflow/workflow.ts";
-import { Boards } from "../workflow/board.ts";
-import { BoardAuthor, GoalTaskStatus } from "../workflow/goal-task.ts";
+} from "../goals/expected-result-verdicts.ts";
+import { GoalStates, type GoalStateStorageError } from "../goals/goal-state.ts";
+import { Boards } from "../goals/board.ts";
+import { BoardAuthor, GoalTaskStatus } from "../goals/goal-task.ts";
 import {
   ChangeDecision,
   GoalChangeVerdict,
-  BoardActions,
-  type BoardActionRefused,
-} from "./board-actions.ts";
+  BoardEdits,
+  type BoardIntentRefused,
+} from "./board-edits.ts";
 import type { BoardStorageFailed } from "./goal-task-attempts.ts";
-import type { GoalScheduleStorageFailed } from "./goal-schedules.ts";
+import type { GoalMergeSettingsStorageFailed } from "./goal-merge-settings.ts";
 import type { DeveloperDecisionRefused } from "./developer-decision.ts";
 import type { PersistedQueueItemsFailed } from "./goal-task-queue-store.ts";
 import type { GoalTaskWorktreeFailed } from "./worktree.ts";
-import type { BoardAttentionReason } from "./attention.ts";
+import type { PlannerRequestReason } from "./planner-requests.ts";
 import type { QuestionAnswerRefused, QuestionNotFound } from "../questions/contracts.ts";
 
 /**
@@ -55,7 +55,7 @@ const GoalTaskId = Schema.String.annotate({
 const ModelGoalTaskStatus = Schema.toType(GoalTaskStatus);
 
 /*
- * The model writes plain keys (`action`, `verdict`, `decision`), not the app's `_tag`;
+ * The model writes plain keys (`action`, `verdict`, `decision`), not the engine's `_tag`;
  * the handlers turn them into the board actions' tagged unions.
  */
 
@@ -170,7 +170,7 @@ class MoveRefused extends Schema.TaggedError<MoveRefused, { readonly brand: uniq
 ) {}
 
 type ActionFailure =
-  | BoardActionRefused
+  | BoardIntentRefused
   | BoardEditRefused
   | MoveRefused
   | DeveloperDecisionRefused
@@ -178,9 +178,9 @@ type ActionFailure =
   | PlanExpectedResultsRejected
   | BoardStorageFailed
   | GoalTaskWorktreeFailed
-  | GoalScheduleStorageFailed
+  | GoalMergeSettingsStorageFailed
   | PersistedQueueItemsFailed
-  | WorkflowStorageError
+  | GoalStateStorageError
   | QuestionAnswerRefused
   | QuestionNotFound
   | SqlError.SqlError
@@ -189,7 +189,7 @@ type ActionFailure =
 const readBoard = {
   name: "read_goal_board",
   description:
-    "Read the Goal board: each Goal task's status and the expected results of the Goal it serves, why Goal orchestration stopped it (failures, replan requests, conflicts), users' pending change requests, the Goal tasks that wait until you classify them after the Goal changed (goalChange.goalTasks), the Goal tasks you added that wait for approval before they run (awaitingApproval), the status of each expected result of the Goal: unplanned (no Goal task serves it), in_progress (its Goal tasks are not done), awaiting_verification (its Goal tasks are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch), the Goal task verifications that ended without a verdict and why (unjudgedGoalTasks; needsUser when only the user can unblock one), the expected result verifications that ended without a verdict and why (unjudgedExpectedResults; needsUser when only the user can unblock one), the Goal-level verification of the Goal branch when it ended without a verdict (unjudgedGoal), and the Goal's merge (schedule.merge; VerifyFailed there is the Goal-level verification of the Goal branch's head now).",
+    "Read the Goal board: each Goal task's status and the expected results of the Goal it serves, why Goal orchestration stopped it (failures, replan requests, conflicts), users' pending change requests, the Goal tasks that wait until you classify them after the Goal changed (goalChange.goalTasks), the Goal tasks you added that wait for approval before they run (awaitingApproval), the status of each expected result of the Goal: unplanned (no Goal task serves it), in_progress (its Goal tasks are not done), awaiting_verification (its Goal tasks are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch), the Goal task verifications that ended without a result and why (unverifiedGoalTasks; needsUser when only the user can unblock one), the expected result verifications that ended without a result and why (unverifiedExpectedResults; needsUser when only the user can unblock one), the Goal-level verification of the Goal branch when it ended without a result (unverifiedGoal), and the Goal's merge (schedule.merge; VerifyFailed there is the Goal-level verification of the Goal branch's head now).",
   parameters: Tool.EmptyParams,
 } as const;
 
@@ -199,13 +199,13 @@ const editBoard = {
 - split: replace a Goal task that is not running with smaller Goal tasks. The parts keep its dependencies, and Goal tasks that depended on it wait for every part.
 - merge: replace Goal tasks that are not running with one Goal task that does all of their work. Goal tasks that depended on any of them depend on the new Goal task.
 - insert_prerequisite: add one Goal task for work that Goal tasks stopped with a MissingPrerequisite decision request need first. Every Goal task in goalTaskIds must be blocked with a DecisionRequested pending reason; each comes to depend on the new Goal task, restarts in a fresh agent conversation on a clean worktree from the Goal HEAD (its failure streak kept) and goes to backlog, so it becomes ready once the new Goal task is done. List every Goal task asking for the same work in one call.
-- mark_reconciled: after adapting the board to domain question answers (question_answered), mark those questions reconciled (questionIds; every reconciling question of the Goal when omitted). The Goal tasks in reconciledGoalTaskIds lose their QuestionReconciling pending reason; blocked ones go back to ready, or backlog while a dependency is unfinished, keeping their failure streak.
+- mark_reconciled: after Goal Task Reconciliation (goal_task_reconciliation), mark those questions reconciled (questionIds; every reconciling question of the Goal when omitted). The Goal tasks in reconciledGoalTaskIds lose their QuestionReconciling pending reason; blocked ones go back to ready, or backlog while a dependency is unfinished, keeping their failure streak.
 - cancel: take a Goal task off the board. A running attempt is stopped; the Goal task's work stays on its branch.
 - move: move a Goal task between statuses. Moving a running Goal task stops its attempt. Moving a blocked Goal task back to ready after replanning it starts a new failure streak; the next repeated failure goes to a person. A refused move answers the Goal task's status now and the statuses it may move to.
 - requeue: put a blocked Goal task the queue dead-lettered back on the queue. It continues in its worktree.
 - resolve_change_request: resolve a user's pending change to a running Goal task. decision apply continues the Goal task with the change at once, reassign applies it and restarts the Goal task in a fresh agent conversation, reject keeps the Goal task as it is and records your reason for the user.
 - apply_goal_change: after the Goal changed, give one verdict per Goal task goalChange.goalTasks names (a Goal task without one continues): continue, amend (change the Goal task and tell its agent), stop (block it with a reason), replace (a new Goal task takes its place) or needs_decision (a person decides). Only Goal tasks serving a changed or dropped expected result wait, or every unfinished Goal task when the statement, constraints or non-goals changed; the others keep running. The waiting Goal tasks go on once this is saved.
-- reverify: run again the verifications that ended without a verdict: the Goal tasks in unjudgedGoalTasks, the expected results in unjudgedExpectedResults and the Goal in unjudgedGoal whose needsUser is false. Refused with needs_user when every such verification waits for the user (no verifier model chosen, its account's limit spent or its login refused), or nothing_to_reverify.
+- reverify: run again the verifications that ended without a result: the Goal tasks in unverifiedGoalTasks, the expected results in unverifiedExpectedResults and the Goal in unverifiedGoal whose needsUser is false. Refused with needs_user when every such verification waits for the user (no verifier model chosen, its account's limit spent or its login refused), or nothing_to_reverify.
 - retarget: make the branch checked out in the project now the Goal's target (the board's schedule.targetBranch) and restart the Goal branch from it, so new Goal tasks start from that branch. Only before the Goal has work of its own; refused with not_worktree, merge_started, detached_head, goal_has_work (the Goal branch has commits neither branch holds) or goal_tasks_started (branches ctx/goal-task/<goalInstanceId>/* exist, cancelled Goal tasks' included).
 A new or changed Goal task names in expectedResults the ids of the current Goal's expected results it serves; an id the Goal does not have refuses the change with plan_expected_results_rejected.`,
   parameters: EditBoardInput,
@@ -230,11 +230,11 @@ const expectedResultView = ({
 });
 
 const make = Effect.gen(function* () {
-  const events = yield* AppEvents;
+  const events = yield* ChangeEvents;
   const boards = yield* Boards;
-  const workflows = yield* Workflows;
-  const ledger = yield* ExpectedResultLedger;
-  const runtime = yield* Effect.context<BoardActions | Boards>();
+  const goalStates = yield* GoalStates;
+  const expectedResultVerdicts = yield* ExpectedResultVerdicts;
+  const runtime = yield* Effect.context<BoardEdits | Boards>();
 
   /** The tools' calls in `sessionId`, each change saved as the run `runId`'s. */
   const callsFor = (sessionId: string, runId: string) => {
@@ -244,13 +244,13 @@ const make = Effect.gen(function* () {
      * call's answer and tells no one.
      */
     const change = <A>(
-      effect: (actions: BoardActions["Service"]) => Effect.Effect<A, ActionFailure>,
+      effect: (boardEdits: BoardEdits["Service"]) => Effect.Effect<A, ActionFailure>,
     ) =>
-      Effect.flatMap(BoardActions, effect).pipe(
+      Effect.flatMap(BoardEdits, effect).pipe(
         Effect.tap(() => events.publishSession(sessionId, "run-state")),
         Effect.catchTags({
-          BoardActionRefused: (refused) =>
-            Effect.succeed({ error: "board_action_refused" as const, reason: refused.reason }),
+          BoardIntentRefused: (refused) =>
+            Effect.succeed({ error: "board_intent_refused" as const, reason: refused.reason }),
           BoardEditRefused: (refused) =>
             Effect.succeed({ error: "board_edit_refused" as const, reason: refused.reason }),
           MoveRefused: ({ reason, status, allowed }) =>
@@ -293,19 +293,19 @@ const make = Effect.gen(function* () {
     return {
       readBoard: () =>
         Effect.gen(function* () {
-          return yield* Option.match(yield* (yield* BoardActions).view(sessionId), {
+          return yield* Option.match(yield* (yield* BoardEdits).view(sessionId), {
             onNone: () => Effect.succeed({ error: "board_not_running" as const }),
             onSome: (view) =>
               Effect.gen(function* () {
                 const board = yield* boards.view(sessionId);
-                const state = yield* workflows.get(sessionId);
+                const state = yield* goalStates.get(sessionId);
                 const titles = HashMap.fromIterable(
                   Iterable.map(board.goalTasks, ({ goalTask }) => [goalTask.id, goalTask]),
                 );
                 const expectedResults = expectedResultStandings({
                   expectedResults: state.goal?.expectedResults ?? [],
                   goalTasks: state.plan?.goalTasks ?? [],
-                  latest: yield* ledger.latest(view.goalInstanceId),
+                  latest: yield* expectedResultVerdicts.latest(view.goalInstanceId),
                 });
                 return {
                   ...view,
@@ -327,37 +327,43 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.provideContext(runtime)),
 
       editBoard: ({ edit }: typeof EditBoardInput.Type) =>
-        change((actions) =>
+        change((boardEdits) =>
           Match.value(edit).pipe(
             Match.discriminatorsExhaustive("action")({
               split: ({ goalTaskId, parts }) =>
-                actions.splitGoalTask(sessionId, goalTaskId, parts, author),
+                boardEdits.splitGoalTask(sessionId, goalTaskId, parts, author),
               merge: ({ goalTaskIds, goalTask }) =>
-                actions.mergeGoalTasks(sessionId, goalTaskIds, goalTask, author),
+                boardEdits.mergeGoalTasks(sessionId, goalTaskIds, goalTask, author),
               insert_prerequisite: ({ goalTask, goalTaskIds }) =>
-                actions.insertPrerequisite(sessionId, goalTask, goalTaskIds, author),
+                boardEdits.insertPrerequisite(sessionId, goalTask, goalTaskIds, author),
               mark_reconciled: ({ questionIds, reconciledGoalTaskIds }) =>
-                actions.markReconciled({ sessionId, questionIds, reconciledGoalTaskIds }, author),
-              cancel: ({ goalTaskId }) => actions.cancelGoalTask(sessionId, goalTaskId, author),
+                boardEdits.markReconciled(
+                  { sessionId, questionIds, reconciledGoalTaskIds },
+                  author,
+                ),
+              cancel: ({ goalTaskId }) => boardEdits.cancelGoalTask(sessionId, goalTaskId, author),
               move: ({ goalTaskId, from, to }) =>
-                actions
+                boardEdits
                   .moveGoalTask(sessionId, { goalTaskId, from, to }, author)
                   .pipe(Effect.catchTag("BoardEditRefused", refusedMove(goalTaskId))),
               requeue: ({ goalTaskId }) =>
-                Effect.map(actions.requeueGoalTask(sessionId, goalTaskId, author), (requeued) => ({
-                  requeued,
-                })),
+                Effect.map(
+                  boardEdits.requeueGoalTask(sessionId, goalTaskId, author),
+                  (requeued) => ({
+                    requeued,
+                  }),
+                ),
               resolve_change_request: (request) =>
-                actions.resolveChangeRequest(
+                boardEdits.resolveChangeRequest(
                   sessionId,
                   request.requestId,
                   toDecision(request),
                   author,
                 ),
               apply_goal_change: ({ verdicts }) =>
-                actions.applyGoalChange(sessionId, verdicts.map(toVerdict), author),
-              retarget: () => actions.retarget(sessionId),
-              reverify: () => actions.rerunUnjudgedVerifications(sessionId),
+                boardEdits.applyGoalChange(sessionId, verdicts.map(toVerdict), author),
+              retarget: () => boardEdits.retarget(sessionId),
+              reverify: () => boardEdits.retryVerification(sessionId),
             }),
           ),
         ),
@@ -383,7 +389,7 @@ export class BoardTools extends Context.Service<BoardTools, Effect.Success<typeo
   static readonly layer = Layer.effect(BoardTools, make);
 }
 
-export const boardInstructions = `This Goal runs as a Goal board. Goal orchestration assigns ready Goal tasks to Goal task agents in separate git worktrees, verifies each finished Goal task and squashes it into the Goal branch; you do not execute Goal tasks or mark their progress yourself.
+export const boardInstructions = `This Goal runs as a Goal board. The Goal Scheduler selects ready Goal tasks. Goal orchestration assigns them to Goal task agents and verifies their work. In Git Worktree mode it squashes each verified change into the Goal branch. You do not execute Goal tasks or mark their progress yourself.
 Your part is what Goal orchestration cannot decide. Read the board with read_goal_board, then change it with edit_goal_board:
 - A blocked Goal task with a replan request: split, merge or cancel it, or change its fields with edit_plan, then move it back to ready.
 - A user's change request to a running Goal task: resolve_change_request (apply, reassign, or reject with a reason).
@@ -393,7 +399,7 @@ Your part is what Goal orchestration cannot decide. Read the board with read_goa
 - A blocked Goal task whose deliveries ran out: requeue once the cause is understood.
 - The user asks the board to target the branch they now have checked out: retarget.
 - An expected result of the Goal that is unplanned or not_met: add Goal tasks that serve it (their expectedResults name its id), reading a not_met verdict for what is missing.
-- A verification that ended without a verdict (unjudgedGoalTasks, unjudgedExpectedResults, unjudgedGoal) is not work that failed: do not add Goal tasks for it or re-run the Goal task. reverify it once when its failure is passing, such as the provider failing or limiting requests. When needsUser is set, or reverify is refused with needs_user, tell the user what to change (the verifier's model or account in settings) and that they can verify again from the board.
+- A verification that ended without a result (unverifiedGoalTasks, unverifiedExpectedResults, unverifiedGoal) is not work that failed: do not add Goal tasks for it or re-run the Goal task. reverify it once when the cause is temporary, such as the provider failing or limiting requests. When needsUser is set, or reverify is refused with needs_user, tell the user what to change (the verifier's model or account in settings) and that they can verify again from the board.
 Goal tasks you add while the board runs wait for approval (awaitingApproval) before Goal orchestration assigns them: the project's permission mode decides who approves them (the user in ask, a reviewer model in auto, nobody in full). The Goal tasks already approved keep running meanwhile; do not add the same Goal tasks again.
 The verifier judges each expected result once its Goal tasks are done. When every expected result is met the owner merges the Goal branch and completes the Goal and its Plan; you never record their completion.
 Goal tasks in developer_decision wait for a person; do not move them yourself unless the user tells you to.`;
@@ -408,20 +414,20 @@ const reasonText = {
     "An expected result of the Goal is unplanned or not_met: add Goal tasks that serve it.",
   file_overlap:
     "A Goal task's expected files overlap a running Goal task of another Goal; the later Goal task waits. Reorder or split Goal tasks if waiting is not right.",
-  goal_unverified:
-    "The Goal-level verification rejected the Goal branch: add or replan Goal tasks to fix it; the merge is verified again once they are done.",
-  verifications_unjudged:
-    "The verification of a Goal task, an expected result or the Goal ended without a verdict: reverify it if its failure is passing, or tell the user what to change; do not add Goal tasks for it or re-run the Goal task.",
+  goal_verification_failed:
+    "Goal Verification failed: add or replan Goal tasks to fix it; the merge is verified again once they are done.",
+  unverified:
+    "The verification of a Goal task, an expected result or the Goal ended without a result: reverify it if the cause is temporary, or tell the user what to change; do not add Goal tasks for it or re-run the Goal task.",
   upstream_regressed:
     "Another Goal merged into this Goal's target and a finished Goal task no longer passes: add Goal tasks to fix it.",
   goal_task_decision_requested:
     "A Goal task agent stopped its Goal task with request_goal_task_decision: read each such Goal task's reason and note on the board. MissingPrerequisite: merge the requests that ask for the same work into one insert_prerequisite call listing every such Goal task. TooLarge: split the Goal task. RuleUnclear: decide or ask the user.",
-  question_answered:
-    "A domain question was answered with a choice other than the one the work followed, before the merge. The Goal tasks it affects wait with a QuestionReconciling pending reason (running ones were stopped without a failure; done Goal tasks stay done). Change, add or split Goal tasks for the new choice, then call edit_goal_board mark_reconciled with the question ids and the Goal tasks that may continue; the Goal does not verify or merge until then.",
-} as const satisfies { readonly [Reason in BoardAttentionReason]: string };
+  goal_task_reconciliation:
+    "Goal Task Reconciliation is needed because a domain question answer changed before the Goal merge. The Goal tasks it affects wait with a QuestionReconciling pending reason (running ones were stopped without a failure; done Goal tasks stay done). Change, add or split Goal tasks for the new choice, then call edit_goal_board mark_reconciled with the question ids and the Goal tasks that may continue; the Goal does not verify or merge until then.",
+} as const satisfies { readonly [Reason in PlannerRequestReason]: string };
 
 /** The automatic follow-up prompt when Goal orchestration needs the model. */
-export const boardAttentionPrompt = (reasons: readonly BoardAttentionReason[]) =>
+export const plannerRequestPrompt = (reasons: readonly PlannerRequestReason[]) =>
   [
     "This is an automatic Goal board follow-up, not a new user request or approval. Read the board with read_goal_board and handle:",
     ...reasons.map((reason) => `- ${reasonText[reason]}`),

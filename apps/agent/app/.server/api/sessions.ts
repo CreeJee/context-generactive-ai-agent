@@ -3,7 +3,7 @@ import { HttpApiBuilder } from "effect/http-api";
 import {
   ActiveProvider,
   AgentChat,
-  AppEvents,
+  ChangeEvents,
   Attachments,
   BoardAuthor,
   BoardEdit,
@@ -12,7 +12,7 @@ import {
   DecisionScope,
   DeveloperDecisions,
   ImageGeneration,
-  BoardActions,
+  BoardEdits,
   GoalOrchestration,
   McpServers,
   type ModelUnavailable,
@@ -20,35 +20,35 @@ import {
   ProjectSkills,
   SessionForks,
   Sessions,
-  Workflows,
+  GoalStates,
   Wiki,
   DomainQuestions,
   allCopyText,
-  preReleaseBriefing,
+  goalMergeBriefing,
   domainQuestionBundles,
   wikiDiff,
 } from "memory-agent";
-import { AppApi, WikiCommand } from "memory-agent/app-api";
+import { EngineApi, WikiCommand } from "memory-agent/engine-api";
 import { boardRefusal } from "../board-failures.ts";
 import { refusalsOnly } from "./agent-chat-refusals.ts";
-import { imageGenerationRefusals } from "./media.ts";
+import { imageGenerationRefusals } from "./image-generation.ts";
 
 /** A person changed the board from the page. */
 const user = BoardAuthor.cases.User.make({});
 
-/** The sessions group of `AppApi` (`/api/sessions/*`). */
+/** The sessions group of `EngineApi` (`/api/sessions/*`). */
 export const SessionsApiHandlers = HttpApiBuilder.group(
-  AppApi,
+  EngineApi,
   "sessions",
   Effect.fn(function* (handlers) {
     const sessions = yield* Sessions;
     const projects = yield* Projects;
-    const events = yield* AppEvents;
+    const events = yield* ChangeEvents;
     const decisions = yield* DeveloperDecisions;
     const goalOrchestration = yield* GoalOrchestration;
     const boards = yield* Boards;
-    const workflows = yield* Workflows;
-    const actions = yield* BoardActions;
+    const goalStates = yield* GoalStates;
+    const actions = yield* BoardEdits;
     const chat = yield* AgentChat;
     const active = yield* ActiveProvider;
     const images = yield* ImageGeneration;
@@ -61,13 +61,13 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     /** The conversation's project and Goal; a conversation without a Goal is refused. */
     const goalOf = Effect.fnUntraced(function* (session: string) {
       const { projectId } = yield* sessions.get(session);
-      const goalInstanceId = yield* workflows.goalInstanceId(session);
+      const goalInstanceId = yield* goalStates.goalInstanceId(session);
       if (goalInstanceId === null) return yield* Effect.fail({ error: "goal_missing" } as const);
       return { projectId, goalInstanceId };
     });
     const factoryReadRefusals = {
       SessionNotFound: boardRefusal.SessionNotFound,
-      WorkflowStorageError: boardRefusal.WorkflowStorageError,
+      GoalStateStorageError: boardRefusal.GoalStateStorageError,
       SqlError: boardRefusal.SqlError,
       SchemaError: boardRefusal.SchemaError,
     };
@@ -75,7 +75,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     /** Closes a stopped Goal task's decision, or wakes the loop of a closed Plan's board. */
     const followEdit = (session: string, edit: BoardEdit) =>
       Effect.gen(function* () {
-        const goalInstanceId = yield* workflows.goalInstanceId(session);
+        const goalInstanceId = yield* goalStates.goalInstanceId(session);
         if (goalInstanceId === null) return;
         // A stopped Goal task's decision is closed, not answered: nobody refused it.
         if (BoardEdit.guards.CancelGoalTask(edit))
@@ -117,7 +117,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           const model = yield* Option.match(Option.fromUndefinedOr(asked), {
             // A model the caller names is refused here, before a conversation exists.
             onSome: active.checked,
-            // A conversation the app's own model answers starts on the model selected now.
+            // A conversation the engine's own model answers starts on the model selected now.
             // A provider that is not registered leaves it unset; the run reports it.
             onNone: () =>
               active.selected.pipe(
@@ -173,7 +173,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.catchTags({
             DeveloperDecisionRefused: boardRefusal.DeveloperDecisionRefused,
             BoardStorageFailed: boardRefusal.BoardStorageFailed,
-            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            GoalStateStorageError: boardRefusal.GoalStateStorageError,
           }),
         ),
       wiki: ({ params: { session } }) =>
@@ -229,12 +229,12 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         actions.answerQuestion({ ...payload, sessionId: session, questionId: question }).pipe(
           Effect.tap(() => events.publishSession(session, "run-state")),
           Effect.catchTags({
-            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            GoalStateStorageError: boardRefusal.GoalStateStorageError,
             SqlError: boardRefusal.SqlError,
             QuestionAnswerRefused: ({ reason }) => Effect.fail({ error: reason }),
             QuestionNotFound: () => Effect.fail({ error: "question_not_found" } as const),
             BoardStorageFailed: boardRefusal.BoardStorageFailed,
-            GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,
+            GoalMergeSettingsStorageFailed: boardRefusal.GoalMergeSettingsStorageFailed,
             // Holding the affected Goal tasks moves only Goal tasks the answer found running.
             BoardEditRefused: Effect.die,
           }),
@@ -242,7 +242,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
       briefing: ({ params: { session } }) =>
         Effect.gen(function* () {
           const { projectId, goalInstanceId } = yield* goalOf(session);
-          return yield* preReleaseBriefing(projectId, goalInstanceId);
+          return yield* goalMergeBriefing(projectId, goalInstanceId);
         }).pipe(
           Effect.provideService(Wiki, wiki),
           Effect.provideService(DomainQuestions, domainQuestions),
@@ -253,7 +253,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.andThen(boards.view(session)),
           Effect.catchTags({
             SessionNotFound: boardRefusal.SessionNotFound,
-            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            GoalStateStorageError: boardRefusal.GoalStateStorageError,
             SqlError: boardRefusal.SqlError,
             SchemaError: boardRefusal.SchemaError,
           }),
@@ -261,7 +261,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
       editBoard: ({ params: { session }, payload }) =>
         Effect.gen(function* () {
           yield* sessions.get(session);
-          const result = yield* workflows.editBoard(session, payload, user);
+          const result = yield* goalStates.editBoard(session, payload, user);
           yield* Effect.when(
             followEdit(session, payload),
             Effect.succeed(Predicate.isTagged(result, "Applied")),
@@ -275,7 +275,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             PlanDependenciesRejected: boardRefusal.PlanDependenciesRejected,
             PlanExpectedResultsRejected: boardRefusal.PlanExpectedResultsRejected,
             BoardStorageFailed: boardRefusal.BoardStorageFailed,
-            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            GoalStateStorageError: boardRefusal.GoalStateStorageError,
             SqlError: boardRefusal.SqlError,
             SchemaError: boardRefusal.SchemaError,
           }),
@@ -292,8 +292,8 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.catchTags({
             SessionNotFound: boardRefusal.SessionNotFound,
             BoardStorageFailed: boardRefusal.BoardStorageFailed,
-            WorkflowStorageError: boardRefusal.WorkflowStorageError,
-            GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,
+            GoalStateStorageError: boardRefusal.GoalStateStorageError,
+            GoalMergeSettingsStorageFailed: boardRefusal.GoalMergeSettingsStorageFailed,
             SqlError: boardRefusal.SqlError,
             SchemaError: boardRefusal.SchemaError,
           }),
@@ -305,7 +305,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.catchTags({
             SessionNotFound: boardRefusal.SessionNotFound,
             BoardStorageFailed: boardRefusal.BoardStorageFailed,
-            WorkflowStorageError: boardRefusal.WorkflowStorageError,
+            GoalStateStorageError: boardRefusal.GoalStateStorageError,
             SqlError: boardRefusal.SqlError,
             SchemaError: boardRefusal.SchemaError,
           }),
@@ -320,8 +320,8 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
                   .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
               RestartOrchestration: () =>
                 Effect.as(actions.restartOrchestration(session), { restarted: true } as const),
-              RerunUnjudgedVerifications: () =>
-                Effect.as(goalOrchestration.rerunUnjudgedVerifications(session), {
+              RetryVerification: () =>
+                Effect.as(goalOrchestration.retryVerification(session), {
                   rerun: true,
                 } as const),
               SetDependencies: ({ dependsOn }) =>
@@ -353,26 +353,26 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             BoardEditRefused: boardRefusal.BoardEditRefused,
             PlanDependenciesRejected: boardRefusal.PlanDependenciesRejected,
             PlanExpectedResultsRejected: boardRefusal.PlanExpectedResultsRejected,
-            BoardActionRefused: boardRefusal.BoardActionRefused,
+            BoardIntentRefused: boardRefusal.BoardIntentRefused,
             BoardStartRefused: boardRefusal.BoardStartRefused,
-            GoalScheduleRefused: boardRefusal.GoalScheduleRefused,
+            GoalMergeSettingsRefused: boardRefusal.GoalMergeSettingsRefused,
             PersistedQueueItemsFailed: boardRefusal.PersistedQueueItemsFailed,
             GoalTaskWorktreeFailed: boardRefusal.GoalTaskWorktreeFailed,
             BoardStorageFailed: boardRefusal.BoardStorageFailed,
-            WorkflowStorageError: boardRefusal.WorkflowStorageError,
-            GoalScheduleStorageFailed: boardRefusal.GoalScheduleStorageFailed,
+            GoalStateStorageError: boardRefusal.GoalStateStorageError,
+            GoalMergeSettingsStorageFailed: boardRefusal.GoalMergeSettingsStorageFailed,
             SqlError: boardRefusal.SqlError,
             SchemaError: boardRefusal.SchemaError,
           }),
         ),
-      queue: ({ params: { session } }) => refusalsOnly(chat.queued(session)),
-      enqueue: ({ params: { session }, payload }) =>
-        refusalsOnly(chat.enqueue(session, payload)).pipe(
-          Effect.tap(() => events.publishSession(session, "queue")),
+      queuedMessages: ({ params: { session } }) => refusalsOnly(chat.queuedMessages(session)),
+      addQueuedMessage: ({ params: { session }, payload }) =>
+        refusalsOnly(chat.addQueuedMessage(session, payload)).pipe(
+          Effect.tap(() => events.publishSession(session, "queued-messages")),
         ),
-      editQueued: ({ params: { session, message }, payload }) =>
-        refusalsOnly(chat.editQueued(session, message, payload)).pipe(
-          Effect.tap(() => events.publishSession(session, "queue")),
+      editQueuedMessage: ({ params: { session, message }, payload }) =>
+        refusalsOnly(chat.editQueuedMessage(session, message, payload)).pipe(
+          Effect.tap(() => events.publishSession(session, "queued-messages")),
         ),
       subagentStatus: ({ params: { session }, query }) =>
         refusalsOnly(chat.subagentStatuses(session, query.id)),
@@ -385,7 +385,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
       approvals: ({ params: { session } }) => refusalsOnly(chat.approvals(session)),
       answerApproval: ({ params: { session, approval }, payload: { approved } }) =>
         refusalsOnly(chat.answerApproval(session, approval, approved)).pipe(
-          Effect.tap(() => events.publishSession(session, "relayed-approvals")),
+          Effect.tap(() => events.publishSession(session, "subagent-approval-requests")),
         ),
       status: ({ params: { session } }) => refusalsOnly(chat.status(session)),
       change: ({ params: { session }, payload }) =>
@@ -406,11 +406,11 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
                 .pipe(Effect.tap(() => events.publishProject(projectId, "sessions"))),
             Move: ({ move, stageOnly }) =>
               chat
-                .moveWorkflow(session, move, stageOnly)
+                .moveGoalPhase(session, move, stageOnly)
                 .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
-            Control: ({ workflowAction }) =>
+            Control: ({ goalAction }) =>
               chat
-                .controlWorkflow(session, workflowAction)
+                .controlGoal(session, goalAction)
                 .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
           });
         }).pipe(
@@ -498,7 +498,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           const conversationModel = yield* refusalsOnly(chat.imageConversationModel(session));
           const asset = yield* images.generate({ ...payload, conversationModel });
           yield* chat.recordImage(session, { prompt: payload.prompt, asset });
-          return { file: attachments.pathOf(asset.attachment), executorMediaModel: asset.model };
+          return { file: attachments.pathOf(asset.attachment), imageModel: asset.model };
         }).pipe(Effect.catchTags(imageGenerationRefusals)),
     });
   }),

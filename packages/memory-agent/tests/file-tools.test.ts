@@ -14,11 +14,11 @@ import {
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
-import { CutCallChecks } from "../src/agent/cut-call-check.ts";
-import { StorageRoot } from "../src/config/storage-root.ts";
+import { DisconnectedCallChecks } from "../src/agent/disconnected-call-check.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { sha256 } from "../src/files/text.ts";
 import type { JsonValue } from "../src/json.ts";
-import { CutCallCheck } from "../src/loop/store.ts";
+import { DisconnectedCallCheck } from "../src/runs/store.ts";
 import { optionalProperty } from "../src/optional-property.ts";
 import { listPageCharacters } from "../src/tools/file-pages.ts";
 import { FileTools } from "../src/tools/files.ts";
@@ -74,7 +74,7 @@ const fileTools = Effect.fn("fileToolsTest.tools")(function* (root: string, user
     id: "p1",
     root,
     name: "project",
-    crossRecallExcluded: false,
+    crossProjectMemorySearchExcluded: false,
     permissionMode: "ask",
     createdAt: "2026-09-14T00:00:00.000Z",
     hiddenAt: null,
@@ -594,9 +594,11 @@ describe("a cut file call, as the server checks it", () => {
       );
       yield* fs.writeFileString(path.join(base, "outside.txt"), "new\n");
       const checks = yield* Layer.build(
-        CutCallChecks.layer.pipe(Layer.provide(StorageRoot.layer(path.join(base, "storage")))),
+        DisconnectedCallChecks.layer.pipe(
+          Layer.provide(EngineDataDirectory.layer(path.join(base, "storage"))),
+        ),
       );
-      const check = Context.get(checks, CutCallChecks).checkerFor({
+      const check = Context.get(checks, DisconnectedCallChecks).checkerFor({
         roots: { root },
       });
       const cut = (name: string, input: JsonValue) =>
@@ -611,26 +613,26 @@ describe("a cut file call, as the server checks it", () => {
 
       // Writes: the file the call meant, the one it found, or neither.
       expect(yield* cut("write_file", { path: "written.txt", content: "new\n" })).toEqual(
-        CutCallCheck.FileHasIntended(),
+        DisconnectedCallCheck.FileHasIntended(),
       );
       expect(yield* cut("write_file", { path: "missing.txt", content: "new\n" })).toEqual(
-        CutCallCheck.FileUnchanged(),
+        DisconnectedCallCheck.FileUnchanged(),
       );
       expect(
         yield* cut("write_file", { path: "kept.txt", content: "new\n", expectedSha256: old }),
-      ).toEqual(CutCallCheck.FileUnchanged());
+      ).toEqual(DisconnectedCallCheck.FileUnchanged());
       expect(
         yield* cut("write_file", { path: "other.txt", content: "new\n", expectedSha256: old }),
-      ).toEqual(CutCallCheck.FileOther());
+      ).toEqual(DisconnectedCallCheck.FileOther());
       // Deletes.
       expect(yield* cut("delete_file", { path: "missing.txt", expectedSha256: old })).toEqual(
-        CutCallCheck.FileHasIntended(),
+        DisconnectedCallCheck.FileHasIntended(),
       );
       expect(yield* cut("delete_file", { path: "kept.txt", expectedSha256: old })).toEqual(
-        CutCallCheck.FileUnchanged(),
+        DisconnectedCallCheck.FileUnchanged(),
       );
       expect(yield* cut("delete_file", { path: "other.txt", expectedSha256: old })).toEqual(
-        CutCallCheck.FileOther(),
+        DisconnectedCallCheck.FileOther(),
       );
       // An edit's result is not made again: only a file still as it was is told.
       expect(
@@ -640,7 +642,7 @@ describe("a cut file call, as the server checks it", () => {
           newText: "new",
           expectedSha256: old,
         }),
-      ).toEqual(CutCallCheck.FileUnchanged());
+      ).toEqual(DisconnectedCallCheck.FileUnchanged());
       expect(
         yield* cut("edit_file", {
           path: "other.txt",
@@ -648,20 +650,20 @@ describe("a cut file call, as the server checks it", () => {
           newText: "new",
           expectedSha256: old,
         }),
-      ).toEqual(CutCallCheck.NotChecked());
+      ).toEqual(DisconnectedCallCheck.NotChecked());
       expect(yield* cut("edit_file", { path: "kept.txt", oldText: "old", newText: "new" })).toEqual(
-        CutCallCheck.NotChecked(),
+        DisconnectedCallCheck.NotChecked(),
       );
       // A hidden value is written put back, so the bytes are not the arguments'.
       expect(
         yield* cut("write_file", { path: "written.txt", content: "[redacted:token]\n" }),
-      ).toEqual(CutCallCheck.NotChecked());
+      ).toEqual(DisconnectedCallCheck.NotChecked());
       // A path the file tool refuses is not read.
       expect(
         yield* cut("write_file", { path: path.join(base, "outside.txt"), content: "new\n" }),
-      ).toEqual(CutCallCheck.NotChecked());
+      ).toEqual(DisconnectedCallCheck.NotChecked());
       expect(yield* cut("write_file", { path: "../outside.txt", content: "new\n" })).toEqual(
-        CutCallCheck.NotChecked(),
+        DisconnectedCallCheck.NotChecked(),
       );
       // The outside tools read outside the project, and in it as the file tools do.
       expect(
@@ -669,16 +671,20 @@ describe("a cut file call, as the server checks it", () => {
           path: path.join(base, "outside.txt"),
           content: "new\n",
         }),
-      ).toEqual(CutCallCheck.FileHasIntended());
+      ).toEqual(DisconnectedCallCheck.FileHasIntended());
       expect(yield* cut("delete_outside_file", { path: "kept.txt", expectedSha256: old })).toEqual(
-        CutCallCheck.FileUnchanged(),
+        DisconnectedCallCheck.FileUnchanged(),
       );
       // Arguments that do not decode, and tools that are not checked.
-      expect(yield* cut("write_file", { path: "written.txt" })).toEqual(CutCallCheck.NotChecked());
-      expect(yield* cut("read_file", { path: "written.txt" })).toEqual(CutCallCheck.NotChecked());
+      expect(yield* cut("write_file", { path: "written.txt" })).toEqual(
+        DisconnectedCallCheck.NotChecked(),
+      );
+      expect(yield* cut("read_file", { path: "written.txt" })).toEqual(
+        DisconnectedCallCheck.NotChecked(),
+      );
       // A command may have run in part, and nothing records how far it got.
       expect(yield* cut("run_command", { script: "pnpm install" })).toEqual(
-        CutCallCheck.NotChecked(),
+        DisconnectedCallCheck.NotChecked(),
       );
       // Nothing was written.
       expect(yield* fs.readFileString(path.join(root, "kept.txt"))).toBe("old\n");

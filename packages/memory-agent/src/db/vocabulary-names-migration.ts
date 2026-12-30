@@ -1,8 +1,13 @@
 import { Effect, flow, Option, Predicate, Record, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { fingerprint, legacyFingerprint, modelHandoffNamespace } from "../agent/handoff-state.ts";
+import {
+  fingerprint,
+  legacyFingerprint,
+  modelHandoffNamespace,
+} from "../agent/model-handoff-state.ts";
 import { JsonValue } from "../json.ts";
 import { boardRunIdSql } from "./migrations.ts";
+import { renameIndexesAndTriggers } from "./renamed-indexes.ts";
 import { moveRenamedWorkflows } from "./renamed-workflows.ts";
 import {
   rewriteFieldsInText,
@@ -29,16 +34,22 @@ interface StoredNames {
 const renamed = (renames: Renames, name: string) =>
   Option.getOrElse(Record.get(renames, name), () => name);
 
+/** The field's value under its name of now; a list's texts are each the field's value. */
+const renamedValue = (renames: Renames, value: JsonValue): JsonValue =>
+  Predicate.isString(value)
+    ? renamed(renames, value)
+    : Array.isArray(value)
+      ? value.map((item: JsonValue) => (Predicate.isString(item) ? renamed(renames, item) : item))
+      : value;
+
 const renameInText = ({ fields, values }: StoredNames) =>
   rewriteFieldsInText(([key, value]) => [
     [
       renamed(fields, key),
-      Predicate.isString(value)
-        ? renamed(
-            Option.getOrElse(Record.get(values, key), () => ({})),
-            value,
-          )
-        : value,
+      renamedValue(
+        Option.getOrElse(Record.get(values, key), () => ({})),
+        value,
+      ),
     ],
   ]);
 
@@ -61,6 +72,25 @@ const goalTaskIdNames: StoredNames = {
   },
   values: {},
 };
+/** The engine's built-in rules, which a Goal task names by id, or by id and version. */
+const builtInRuleNames = Object.fromEntries(
+  [
+    "goal.definition",
+    "plan.readonly",
+    "plan.actionable",
+    "plan.blockers",
+    "plan.migration",
+    "plan.testing",
+    "plan.documentation",
+    "execute.approved",
+    "verify.evidence",
+  ].flatMap((rule) =>
+    ["", "@1", "@2", "@3"].map((version) => [
+      `workflow.${rule}${version}`,
+      `built-in.${rule}${version}`,
+    ]),
+  ),
+);
 const goalTaskNames: StoredNames = {
   fields: {
     ...goalNames.fields,
@@ -72,19 +102,24 @@ const goalTaskNames: StoredNames = {
     step: "goalTask",
     stepId: "goalTaskId",
   },
-  values: { status: goalTaskStatusNames },
+  values: { status: goalTaskStatusNames, ruleRefs: builtInRuleNames },
 };
 const planNames: StoredNames = {
   fields: goalTaskNames.fields,
   values: { ...goalTaskNames.values, ...authorNames.values },
 };
+/** The verifications of a Goal branch against the spec. */
+const specVerificationNames = { interface: "wiki_rule", behavioral_spec: "behavioral_test" };
 const decisionNames: StoredNames = {
   fields: {
     check: "verification",
     glossaryChanges: "vocabularyChanges",
     otherCardId: "otherGoalTaskId",
   },
-  values: { type: { SpecCheckRejected: "SpecVerificationRejected" } },
+  values: {
+    type: { SpecCheckRejected: "SpecVerificationRejected", PreReleaseReview: "GoalMergeReview" },
+    check: specVerificationNames,
+  },
 };
 /** What a Goal task attempt or the board says of a Goal task: a verdict, or why it stopped. */
 const attemptNames: StoredNames = {
@@ -93,7 +128,11 @@ const attemptNames: StoredNames = {
     check: "verification",
     cardStatus: "goalTaskStatus",
   },
-  values: { cardStatus: goalTaskStatusNames, type: { Yielded: "DecisionRequested" } },
+  values: {
+    cardStatus: goalTaskStatusNames,
+    check: specVerificationNames,
+    type: { Yielded: "DecisionRequested", CutOff: "Disconnected" },
+  },
 };
 
 /** How a Goal task attempt's execution ended: a result, or the storage failure that stopped it. */
@@ -102,8 +141,14 @@ const attemptEndNames: StoredNames = {
   values: {
     ...attemptNames.values,
     _tag: { KanbanStorageFailed: "BoardStorageFailed" },
-    operation: { card: "goal_task" },
+    operation: { card: "goal_task", checkout: "goal_worktree" },
   },
+};
+
+/** The run of a Goal: the Goal state it started from, and why it could not start or go on. */
+const goalExecutionNames: StoredNames = {
+  fields: { workflowRevisionId: "goalStateRevisionId" },
+  values: { reason: { workflow_changed: "goal_state_changed" } },
 };
 
 /** A stored Plan with the names of now, for the older step that reads Plans with today's schema. */
@@ -117,52 +162,71 @@ interface NamedColumn extends StoredColumn {
 
 const decisions = { column: "workflow_name", value: "DeveloperDecisionExecution" };
 const goalTaskAttempts = { column: "workflow_name", value: "GoalTaskAttemptExecution" };
+const goalExecutions = { column: "workflow_name", value: "GoalExecution" };
 const namedColumns: ReadonlyArray<NamedColumn> = [
-  { table: "workflow_state_revisions", column: "goal_json", names: goalNames },
-  { table: "workflow_state_revisions", column: "plan_json", names: planNames },
-  { table: "workflow_state_revisions", column: "author_json", names: authorNames },
-  { table: "workflow_new_goal_requests", column: "payload_json", names: goalNames },
+  { table: "goal_state_revisions", column: "goal_json", names: goalNames },
+  { table: "goal_state_revisions", column: "plan_json", names: planNames },
+  { table: "goal_state_revisions", column: "author_json", names: authorNames },
+  { table: "new_goal_requests", column: "payload_json", names: goalNames },
   { table: "board_change_requests", column: "change_json", names: planNames },
   { table: "goal_boards", column: "goal_change_json", names: goalTaskIdNames },
   { table: "developer_decision_facts", column: "kind_json", names: decisionNames },
   {
-    table: "owner_workflow_executions",
+    table: "durable_workflow_executions",
     column: "payload_json",
     where: decisions,
     names: goalTaskIdNames,
   },
   {
-    table: "owner_workflow_executions",
+    table: "durable_workflow_executions",
     column: "result_json",
     where: decisions,
     names: decisionNames,
   },
   {
-    table: "owner_workflow_deferreds",
+    table: "durable_workflow_deferreds",
     column: "exit_json",
     where: decisions,
     names: decisionNames,
   },
   { table: "goal_task_attempts", column: "result_json", names: attemptNames },
   { table: "goal_tasks", column: "reason", names: attemptNames },
-  { table: "goal_schedules", column: "merge_json", names: attemptNames },
+  { table: "goal_merge_settings", column: "merge_json", names: attemptNames },
   {
-    table: "owner_workflow_executions",
+    table: "durable_workflow_executions",
     column: "payload_json",
     where: goalTaskAttempts,
     names: goalTaskIdNames,
   },
   {
-    table: "owner_workflow_executions",
+    table: "durable_workflow_executions",
     column: "result_json",
     where: goalTaskAttempts,
     names: attemptEndNames,
   },
   {
-    table: "owner_workflow_deferreds",
+    table: "durable_workflow_deferreds",
     column: "exit_json",
     where: goalTaskAttempts,
     names: attemptEndNames,
+  },
+  {
+    table: "durable_workflow_executions",
+    column: "payload_json",
+    where: goalExecutions,
+    names: goalExecutionNames,
+  },
+  {
+    table: "durable_workflow_executions",
+    column: "result_json",
+    where: goalExecutions,
+    names: goalExecutionNames,
+  },
+  {
+    table: "durable_workflow_deferreds",
+    column: "exit_json",
+    where: goalExecutions,
+    names: goalExecutionNames,
   },
   {
     table: "persisted_queue_items",
@@ -187,6 +251,7 @@ interface RenamedTool {
   /** The names its arguments changed too. */
   readonly names?: StoredNames;
 }
+const delegationIdNames: StoredNames = { fields: { taskId: "delegationId" }, values: {} };
 const renamedTools: ReadonlyArray<RenamedTool> = [
   {
     before: "save_project_terms",
@@ -220,7 +285,20 @@ const renamedTools: ReadonlyArray<RenamedTool> = [
       values: { ...goalTaskNames.values, list: goalNames.fields },
     },
   },
-  { before: "resolve_plan_graph", after: "resolve_plan_graph", names: goalTaskIdNames },
+  {
+    before: "resolve_plan_graph",
+    after: "read_plan_code_dependency_analysis",
+    names: goalTaskIdNames,
+  },
+  { before: "web_fetch", after: "read_web_page" },
+  { before: "__lazy__tool__discovery__", after: "read_deferred_tools" },
+  {
+    before: "run_subagent",
+    after: "run_subagent",
+    names: { fields: { task: "request" }, values: {} },
+  },
+  { before: "resume_subagent", after: "resume_subagent", names: delegationIdNames },
+  { before: "get_subagent_reports", after: "read_subagent_reports", names: delegationIdNames },
   { before: "read_kanban_board", after: "read_goal_board" },
   {
     before: "edit_kanban_board",
@@ -235,8 +313,9 @@ const renamedTools: ReadonlyArray<RenamedTool> = [
     },
   },
   { before: "yield_card", after: "request_goal_task_decision" },
-  { before: "record_card_verdict", after: "record_goal_task_verdict" },
+  { before: "record_card_verdict", after: "record_verification_result" },
   { before: "read_goal_questions", after: "read_domain_questions" },
+  { before: "read_pre_release_briefing", after: "read_goal_merge_briefing" },
   {
     before: "edit_goal_questions",
     after: "edit_domain_questions",
@@ -255,7 +334,12 @@ const renamedTools: ReadonlyArray<RenamedTool> = [
     before: "edit_wiki_overlay",
     after: "edit_wiki_overlay",
     names: {
-      fields: { term: "entry", domainTerm: "koreanName", codeTerm: "englishName" },
+      fields: {
+        term: "entry",
+        domainTerm: "koreanName",
+        codeTerm: "englishName",
+        nodeId: "memoryNodeId",
+      },
       values: { action: { put: "save" }, kind: { glossary_term: "vocabulary_entry" } },
     },
   },
@@ -290,36 +374,41 @@ const MessageRow = Schema.Struct({
   thread_id: Schema.String,
   message: Schema.String,
 });
-/** What the app writes around a message it sends, before this step and after it. */
-const appFrames = {
+/** What the engine writes around a model notice, before this step and after it. */
+const noticeFrames = {
   before: {
     start: "<orchestrator>\nThe app's orchestrator sent this message, not the user.",
     end: "\n</orchestrator>",
   },
   after: {
-    start: "<app_message>\nThe app sent this message, not the user.",
-    end: "\n</app_message>",
+    start: "<model_notice>\nThe engine sent this message, not the user.",
+    end: "\n</model_notice>",
   },
 };
-/** The message with the app's frame of now; what the frame holds stays as it was sent. */
+/** The message with the frame of now; what the frame holds stays as it was sent. */
 const reframed = (content: string) =>
-  content.startsWith(appFrames.before.start) && content.endsWith(appFrames.before.end)
-    ? `${appFrames.after.start}${content.slice(
-        appFrames.before.start.length,
-        -appFrames.before.end.length,
-      )}${appFrames.after.end}`
+  content.startsWith(noticeFrames.before.start) && content.endsWith(noticeFrames.before.end)
+    ? `${noticeFrames.after.start}${content.slice(
+        noticeFrames.before.start.length,
+        -noticeFrames.before.end.length,
+      )}${noticeFrames.after.end}`
     : content;
-/** Only a message with the app's note is the app's; another may quote the frame. */
-const renameInAppMessage = rewriteObjectsInText((object) =>
-  Object.hasOwn(object, "orchestrator")
-    ? Object.fromEntries(
-        Object.entries(object).map(([key, value]) =>
-          key === "orchestrator"
-            ? ["appNote", value]
-            : [key, key === "content" && Predicate.isString(value) ? reframed(value) : value],
-        ),
-      )
-    : object,
+const noticeFields: Renames = {
+  orchestrator: "modelNotice",
+  toldNotifications: "toldNotices",
+};
+/** The note of a model notice; the message that has it is the engine's, another may quote the frame. */
+const renameInNotice = rewriteObjectsInText((object) =>
+  Object.hasOwn(object, "cutCalls") && Object.hasOwn(object, "ended")
+    ? Record.mapKeys(object, (key) => (key === "cutCalls" ? "disconnectedCalls" : key))
+    : Object.hasOwn(object, "orchestrator")
+      ? Object.fromEntries(
+          Object.entries(object).map(([key, value]) => [
+            renamed(noticeFields, key),
+            key === "content" && Predicate.isString(value) ? reframed(value) : value,
+          ]),
+        )
+      : object,
 );
 
 const callRewrites = Object.fromEntries(
@@ -352,11 +441,11 @@ const renameCalls = rewriteObjectsInText((object) =>
     },
   ),
 );
-const renameInMessage = flow(renameInAppMessage, renameCalls);
+const renameInMessage = flow(renameInNotice, renameCalls);
 const decodeMessage = Schema.decodeEffect(Schema.fromJsonString(JsonValue));
 
 /**
- * Renames what the app wrote in a conversation's messages: the note and the frame of the messages
+ * Renames what the engine wrote in a conversation's messages: the note and the frame of the messages
  * it sent, and the calls of the renamed tools. A model handoff finds the message it was made after
  * by a hash of the message, so a handoff made after one of these gets its new hash.
  */
@@ -401,18 +490,19 @@ const renameInMessages = Effect.gen(function* () {
 export const migrateVocabularyNames = Effect.fn("Database.migrateVocabularyNames")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const authorRunId = "(author_json ->> '$.runId')";
-  yield* withRevisionsOpen(
+  yield* renameIndexesAndTriggers;
+  yield* Effect.forEach(
+    namedColumns,
+    ({ names, ...stored }) =>
+      rewriteStoredJson({ stored, holding: holding(names), rewrite: renameInText(names) }),
+    { discard: true, concurrency: 1 },
+  ).pipe(
     Effect.andThen(
-      Effect.forEach(
-        namedColumns,
-        ({ names, ...stored }) =>
-          rewriteStoredJson({ stored, holding: holding(names), rewrite: renameInText(names) }),
-        { discard: true, concurrency: 1 },
-      ),
-      sql`UPDATE workflow_state_revisions SET author_json = json_set(author_json, '$.runId',
+      sql`UPDATE goal_state_revisions SET author_json = json_set(author_json, '$.runId',
           ${sql.literal(boardRunIdSql(authorRunId))})
         WHERE ${sql.literal(authorRunId)} GLOB 'kanban*'`,
     ),
+    withRevisionsOpen("goal_state_revisions"),
   );
   yield* renameRunningCalls;
   yield* moveRenamedWorkflows;

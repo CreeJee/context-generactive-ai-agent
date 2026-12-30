@@ -1,5 +1,5 @@
 import { Effect, Function as EffectFunction, Stream } from "effect";
-import type { AgUiEvent } from "../loop/chunks.ts";
+import type { AgUiEvent } from "../runs/chunks.ts";
 import type { SecretRedactor } from "../secrets/redactor.ts";
 
 /**
@@ -7,8 +7,7 @@ import type { SecretRedactor } from "../secrets/redactor.ts";
  * and its secrets hidden, before the page, the editor or the durable log reads it. The code is
  * kept; the page words it and shows the message only under the error's details.
  *
- * For the events of the Effect AI loop. A run the repeat guard stopped already ends with its own
- * code there.
+ * A run stopped by the repeat guard already has its own error code.
  */
 export const shownRunErrors: {
   (

@@ -9,7 +9,7 @@ import { Layer, ManagedRuntime } from "effect";
  * The Node platform services this process uses: file system, path, crypto, stdio and child
  * processes. Not `NodeServices.layer`: that adds `Terminal`, which nothing here reads and whose
  * build subscribes to `process.stdin` ("end") until its scope closes. Built once per SDK boundary,
- * the backend ended up with one stdin listener per boundary and Node's listener-leak warning.
+ * the engine ended up with one stdin listener per boundary and Node's listener-leak warning.
  */
 export const nodePlatformLayer = Layer.provideMerge(
   NodeChildProcessSpawner.layer,

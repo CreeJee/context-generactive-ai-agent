@@ -3,10 +3,10 @@ import { SqlClient, SqlSchema } from "effect/sql";
 
 /**
  * Keeps the query planner's statistics (`sqlite_stat1`) current, as SQLite advises for a
- * long-lived connection: every table when the app starts, then the tables queried since every
+ * long-lived connection: every table when the engine starts, then the tables queried since every
  * hour. Without statistics the planner
- * guessed: a search's lookups for each match walked every later node of the match's project by
- * `nodes_project` instead of starting from the match, 65 ms to 2 s each.
+ * guessed: a search's lookups for each match walked every later entry of the match's project by
+ * `memory_nodes_project` instead of starting from the match, 65 ms to 2 s each.
  */
 
 /**
@@ -26,14 +26,14 @@ const checkEvery = "1 hour";
  */
 const drainedTables = HashSet.make(
   "lexical_changes",
-  "secret_sweep_changes",
+  "secret_redaction_changes",
   "memory_chunk_vector_removals",
-  "memory_graph_vector_removals",
-  "secret_sweep_permits",
-  "node_project_moves",
+  "memory_vector_removals",
+  "secret_redaction_permits",
+  "memory_node_project_moves",
   "persisted_queue_items",
   "queued_messages",
-  "workflow_run_log_entries",
+  "run_log_entries",
   "run_tool_calls",
 );
 
@@ -51,7 +51,7 @@ const analyzedTable = (statement: string) =>
 /**
  * Analyzes the tables whose statistics `PRAGMA optimize` finds missing or out of date, except the
  * drained ones. One table per statement: a first analysis of a cold 6 GB file took 1 to 5
- * seconds, and between two tables the app's own statements take the connection.
+ * seconds, and between two tables the engine's own statements take the connection.
  */
 export const refreshPlannerStatistics = Effect.fnUntraced(function* (scope: Scope) {
   const sql = yield* SqlClient.SqlClient;
@@ -78,7 +78,7 @@ const warned = Effect.catch((error: { readonly _tag: string }) =>
 );
 
 /**
- * Refreshes every table's statistics once the app starts, then the tables queried since every
+ * Refreshes every table's statistics once the engine starts, then the tables queried since every
  * hour. A failed refresh leaves the statistics as they were until the next one.
  */
 export const PlannerStatistics = {

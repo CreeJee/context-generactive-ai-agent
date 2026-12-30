@@ -10,7 +10,7 @@ import {
 import { I18nProvider } from "@lingui/react";
 import { Trans } from "@lingui/react/macro";
 
-import { useBackendRestartRequired } from "./entry/shared/use-backend-restart";
+import { useEngineRestartRequired } from "./entry/shared/use-engine-restart";
 import { themeScript } from "./entry/shared/theme-script";
 import { i18n } from "./i18n";
 import type { Route } from "./+types/root";
@@ -38,11 +38,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  const backendRestartRequired = useBackendRestartRequired();
+  const engineRestartRequired = useEngineRestartRequired();
 
   return (
     <I18nProvider i18n={i18n}>
-      {backendRestartRequired && (
+      {engineRestartRequired && (
         <div
           className="fixed inset-x-0 top-0 z-100 border-b border-warning/40 bg-background px-4 py-2 text-center text-sm text-foreground shadow-sm"
           role="alert"

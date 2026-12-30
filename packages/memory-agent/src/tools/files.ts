@@ -652,7 +652,7 @@ const make = Effect.gen(function* () {
         runTool({ ...readFile, handler: calls.readFile }),
         runTool({ ...writeFile, handler: calls.writeFile }),
         runTool({ ...editFile, handler: calls.editFile }),
-        runTool({ ...deleteFile, lazy: true, handler: calls.deleteFile }),
+        runTool({ ...deleteFile, deferred: true, handler: calls.deleteFile }),
       ];
     },
   };

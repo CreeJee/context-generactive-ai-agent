@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import { LoopHealth } from "../runtime/loop-health.ts";
-import { GoalTaskStatus } from "../workflow/goal-task.ts";
+import { SupervisedRetryHealth } from "../runtime/supervised-retry.ts";
+import { GoalTaskStatus } from "../goals/goal-task.ts";
 import { GoalTaskPendingReason, VerdictFailure } from "./goal-task-failure-reasons.ts";
 import { DecisionKind } from "./developer-decision-schema.ts";
 import { jsonLabeled, JsonTaggedUnion } from "../json-tagged-union.ts";
@@ -8,7 +8,7 @@ import { jsonLabeled, JsonTaggedUnion } from "../json-tagged-union.ts";
 /**
  * Goal boards, decisions and project board settings as the page reads and answers them. This
  * module imports no server code, so the browser bundle can use it; `developer-decision.ts`,
- * `goal-schedules.ts`, `goal-task-attempts.ts` and `board-actions.ts` keep them.
+ * `goal-merge-settings.ts`, `goal-task-attempts.ts` and `board-edits.ts` keep them.
  */
 
 /** Branches a project's Goals never merge into on their own. */
@@ -26,20 +26,20 @@ export const DecisionAnswer = JsonTaggedUnion({
   FileOverlap: { choice: Schema.Literals(["wait", "proceed"]) },
   /** No choice skips the spec verification. */
   SpecVerificationRejected: { choice: Schema.Literals(["redesign", "update_wiki"]) },
-  PreReleaseReview: { choice: Schema.Literals(["merge", "create_pr", "manual_merge", "rework"]) },
+  GoalMergeReview: { choice: Schema.Literals(["merge", "create_pr", "manual_merge", "rework"]) },
 });
 export type DecisionAnswer = typeof DecisionAnswer.Type;
 
-type PreReleaseChoice = (typeof DecisionAnswer.cases.PreReleaseReview.Type)["choice"];
+type GoalMergeReviewChoice = (typeof DecisionAnswer.cases.GoalMergeReview.Type)["choice"];
 
 /**
- * The answers a PreReleaseReview takes: an unprotected target merges, a protected one takes a pull
+ * The answers a GoalMergeReview takes: an unprotected target merges, a protected one takes a pull
  * request (only with the GitHub CLI) or a manual merge; rework is always offered.
  */
-export const preReleaseChoices = (facts: {
+export const goalMergeReviewChoices = (facts: {
   readonly protectedBranch: boolean;
   readonly prAvailable: boolean;
-}): ReadonlyArray<PreReleaseChoice> =>
+}): ReadonlyArray<GoalMergeReviewChoice> =>
   facts.protectedBranch
     ? facts.prAvailable
       ? ["create_pr", "manual_merge", "rework"]
@@ -139,7 +139,7 @@ export const RunningBoardGoalTaskView = Schema.Struct({
   conflictRounds: Schema.Finite,
   /** Clock milliseconds before which the Goal task is not assigned again. */
   notBefore: Schema.NullOr(Schema.Finite),
-  /** The Goal branch commit the Goal task's work landed as; null before it integrates. */
+  /** The Goal branch commit the Goal task's work landed as; null before the Goal task merge. */
   commitSha: Schema.NullOr(Schema.String),
 });
 export type RunningBoardGoalTaskView = typeof RunningBoardGoalTaskView.Type;
@@ -167,10 +167,10 @@ export const OtherGoalView = Schema.Struct({
 export type OtherGoalView = typeof OtherGoalView.Type;
 
 /**
- * How the project scheduler treats the board's Goal. Its place in the priority tree is the
- * project board's business (`GoalOrder`), not the Goal's own.
+ * How the Goal Scheduler treats the board's Goal. Its place in the priority tree is the
+ * project board's business (`GoalExecutionOrder`), not the Goal's own.
  */
-export const GoalScheduleView = Schema.Struct({
+export const GoalMergeSettingsView = Schema.Struct({
   /** The branch the Goal merges into; none when the board started on a detached HEAD. */
   targetBranch: Schema.NullOr(Schema.String),
   dependsOn: Schema.Array(Schema.String),
@@ -180,10 +180,10 @@ export const GoalScheduleView = Schema.Struct({
   upstreamPending: Schema.Boolean,
   otherGoals: Schema.Array(OtherGoalView),
 });
-export type GoalScheduleView = typeof GoalScheduleView.Type;
+export type GoalMergeSettingsView = typeof GoalMergeSettingsView.Type;
 
-/** An expected result whose verification ended without a verdict, and why. */
-const UnjudgedExpectedResult = Schema.Struct({
+/** An expected result whose verification ended without a result, and why. */
+const UnverifiedExpectedResult = Schema.Struct({
   expectedResultId: Schema.String,
   failure: VerdictFailure,
   needsUser: Schema.Boolean,
@@ -195,9 +195,9 @@ export const RunningBoardView = Schema.Struct({
   mode: BoardMode,
   goalChange: Schema.NullOr(GoalChange),
   goalTasks: Schema.Array(RunningBoardGoalTaskView),
-  schedule: Schema.NullOr(GoalScheduleView),
+  mergeSettings: Schema.NullOr(GoalMergeSettingsView),
   /** How Goal orchestration stands; a stopped one waits for `restartOrchestration`. */
-  orchestration: LoopHealth,
+  orchestration: SupervisedRetryHealth,
   /**
    * The board stopped waking its planner: it woke it several times in a row and no new expected
    * result was met. A user statement in the conversation wakes it again.
@@ -205,14 +205,14 @@ export const RunningBoardView = Schema.Struct({
   plannerStalled: Schema.Boolean,
   /** The user paused the Goal: the board starts no new Goal task; Goal tasks already running finish. */
   goalPaused: Schema.Boolean,
-  /** A person suspended every Goal task left (areAllGoalTasksSuspended); no Goal task moves for it. */
+  /** Each remaining Goal task is suspended or depends on a suspended Goal task. */
   allGoalTasksSuspended: Schema.Boolean,
   /**
-   * Goal tasks whose last verification ended without a verdict, and why; they stay in verify waiting
+   * Goal tasks whose last verification ended without a result, and why; they stay in verify waiting
    * for a new one. `needsUser` when only a person can unblock it (`verdictNeedsUser`), so the
    * planner does not verify it again.
    */
-  unjudgedGoalTasks: Schema.Array(
+  unverifiedGoalTasks: Schema.Array(
     Schema.Struct({
       goalTaskId: Schema.String,
       failure: VerdictFailure,
@@ -220,15 +220,15 @@ export const RunningBoardView = Schema.Struct({
     }),
   ),
   /**
-   * Expected results whose last verification ended without a verdict, and why; they wait for a new
+   * Expected results whose last verification ended without a result, and why; they wait for a new
    * one, with `needsUser` as above.
    */
-  unjudgedExpectedResults: Schema.Array(UnjudgedExpectedResult),
+  unverifiedExpectedResults: Schema.Array(UnverifiedExpectedResult),
   /**
-   * Why the Goal-level verification of the Goal branch's head ended without a verdict; it waits for
+   * Why the Goal-level verification of the Goal branch's head ended without a result; it waits for
    * a new one like the expected results above. A rejection is `schedule.merge`'s alone.
    */
-  unjudgedGoal: Schema.NullOr(
+  unverifiedGoal: Schema.NullOr(
     Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean }),
   ),
 });
@@ -246,8 +246,8 @@ export const BoardStartRefusalReason = Schema.Literals([
   "spec_not_approved",
 ]);
 
-/** Why the board's state does not fit a board action. */
-export const BoardActionRefusalReason = Schema.Literals([
+/** Why the board's state does not fit a board edit. */
+export const BoardIntentRefusalReason = Schema.Literals([
   "board_not_running",
   "goal_task_missing",
   "goal_task_running",
@@ -278,7 +278,7 @@ export const BoardActionRefusalReason = Schema.Literals([
   "goal_has_work",
   /** Goal task branches of the Goal exist, cancelled Goal tasks' included; they started from the old head. */
   "goal_tasks_started",
-  /** No verification of the board ended without a verdict. */
+  /** No verification of the board ended without a result. */
   "nothing_to_reverify",
   /** Every verification without a verdict needs a person first: a model, account limit or login. */
   "needs_user",
@@ -286,8 +286,8 @@ export const BoardActionRefusalReason = Schema.Literals([
   "split_too_deep",
 ]);
 
-/** Why a Goal's dependencies or its place in the project's Goal order are refused. */
-export const GoalScheduleRefusalReason = Schema.Literals([
+/** Why a Goal's dependencies or its place in the project's Goal Execution Order are refused. */
+export const GoalMergeSettingsRefusalReason = Schema.Literals([
   "goal_missing",
   "self_dependency",
   "other_project",

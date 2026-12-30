@@ -3,12 +3,12 @@ import { Effect, HashMap, Layer, MutableHashMap, MutableRef, Option, Schema } fr
 import { Digest } from "effect/crypto";
 import { expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import { modelHandoffNamespace } from "../src/agent/handoff-state.ts";
+import { modelHandoffNamespace } from "../src/agent/model-handoff-state.ts";
 import {
-  handoffNotice,
+  modelHandoffNotice,
   ModelHandoffFailed,
   modelHandoffHistoryEffect,
-  ModelHandoffReason,
+  ConversationHandoffReason,
 } from "../src/agent/model-handoff.ts";
 import { lookupSources } from "../src/testing/compaction.ts";
 import { type ChatMetadata, ChatMetadataFailed } from "../src/chat-store/metadata.ts";
@@ -40,7 +40,7 @@ function fixture(stored: ReadonlyArray<StoredMessage>) {
         loadHistory: Effect.succeed(history),
         toolResultIds: lookupSources({
           toolResultId: (toolCallId) => (toolCallId === "old-call" ? "old-result" : null),
-          nodeText: () => null,
+          memoryNodeText: () => null,
         }).toolResultIds,
       }).pipe(Effect.flatMap((restore) => restore(messages)));
   return { restore, metadata };
@@ -64,11 +64,11 @@ const past: Array<StoredMessage> = [
   oldAnswer,
   { role: "tool", toolCallId: "old-call", content: "build completed" },
 ];
-const notice: StoredMessage = { role: "assistant", content: handoffNotice };
+const notice: StoredMessage = { role: "assistant", content: modelHandoffNotice };
 const pointer: StoredMessage = {
   role: "assistant",
   content:
-    "[Earlier tool call run_shell. Its output is kept in memory as node old-result: call read_evidence with that id to read it.]",
+    "[Earlier tool call run_shell. Its output is kept in memory as memory node old-result: call read_evidence with that id to read it.]",
 };
 
 it.effect("a new model gets the earlier messages as text and pointers, not the old protocol", () =>
@@ -163,7 +163,7 @@ it.effect("rejects an invalidated boundary instead of dropping unrelated history
         "new-model",
       )([past[0], past[1], { role: "tool", toolCallId: "old-call", content: "different result" }]),
     );
-    expect(ModelHandoffReason.guards.HistoryChanged(failed.reason)).toBe(true);
+    expect(ConversationHandoffReason.guards.HistoryChanged(failed.reason)).toBe(true);
   }),
 );
 
@@ -172,7 +172,7 @@ it.effect("does not invent a user request for an assistant-only legacy thread", 
     const history = past.slice(1);
     const f = fixture(history);
     const failed = yield* Effect.flip(f.restore("new", "new-model")(history));
-    expect(ModelHandoffReason.guards.UserQuestionMissing(failed.reason)).toBe(true);
+    expect(ConversationHandoffReason.guards.UserQuestionMissing(failed.reason)).toBe(true);
   }),
 );
 
@@ -198,7 +198,7 @@ it.effect("a later run keeps the handoff, and a changed boundary is refused", ()
       message.id === "boundary" ? { ...message, content: "changed" } : message,
     );
     const failed = yield* Effect.flip(f.restore("new", "new-model")(changed));
-    expect(ModelHandoffReason.guards.HistoryChanged(failed.reason)).toBe(true);
+    expect(ConversationHandoffReason.guards.HistoryChanged(failed.reason)).toBe(true);
   }),
 );
 
@@ -265,7 +265,7 @@ it.effect(
       expect(MutableRef.get(reads)).toBe(1);
       failures.forEach((failure) => {
         expect(failure).toBeInstanceOf(ModelHandoffFailed);
-        expect(ModelHandoffReason.guards.ReadStateFailed(failure.reason)).toBe(true);
+        expect(ConversationHandoffReason.guards.ReadStateFailed(failure.reason)).toBe(true);
         expect(failure.cause).toBe(cause);
         expect(failure.message).not.toContain("private metadata");
       });

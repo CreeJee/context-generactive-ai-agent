@@ -4,12 +4,12 @@ import { Base64 } from "effect/encoding";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { Attachments } from "../attachments/attachments.ts";
 import type { Attachment } from "../attachments/contracts.ts";
-import type { GlobalConfigFailed } from "../config/global-config.ts";
-import { ImageGenerationSettings } from "../config/image-generation-settings.ts";
+import type { GlobalSettingsFailed } from "../settings/global.ts";
+import { ImageGenerationSettings } from "../settings/image-generation-settings.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 import type { ModelSelection } from "./contracts.ts";
 import {
-  CrossProviderMediaRunApproval,
+  CrossProviderImageRunApproval,
   ImageApprovalReason,
 } from "./image-generation-contracts.ts";
 
@@ -29,7 +29,7 @@ export interface ImageGenerationRequest {
   /** The user agreed to a paid generation. */
   readonly approved: boolean;
   readonly runId?: string;
-  readonly crossProviderApproval?: CrossProviderMediaRunApproval;
+  readonly crossProviderApproval?: CrossProviderImageRunApproval;
 }
 
 /** A generated image, stored as an attachment, and what made it. */
@@ -46,7 +46,7 @@ export class ImageApprovalRequired extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ImageApprovalRequired", {
   reason: ImageApprovalReason,
-  approval: Schema.optionalKey(CrossProviderMediaRunApproval),
+  approval: Schema.optionalKey(CrossProviderImageRunApproval),
 }) {}
 
 /** The image cannot be made or kept as things are set up; nothing was asked of OpenAI yet unless storing failed. */
@@ -59,7 +59,7 @@ export class ImageRouteUnavailable extends Schema.TaggedError<
     "settings_unavailable",
     /** The user has image generation turned off. */
     "context_denied",
-    /** The app has no OpenAI API key. */
+    /** The engine has no OpenAI API key. */
     "no_direct_route",
     /** The user does not let Claude conversations send image prompts to OpenAI. */
     "consent_disabled",
@@ -76,7 +76,7 @@ export class ImageExecutionFailed extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ImageExecutionFailed", { cause: Schema.Defect() }) {}
 
-const sameApproval = Schema.toEquivalence(CrossProviderMediaRunApproval);
+const sameApproval = Schema.toEquivalence(CrossProviderImageRunApproval);
 
 const make = Effect.gen(function* () {
   const settings = yield* ImageGenerationSettings;
@@ -84,7 +84,7 @@ const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
 
-  const unreadable = (cause: Config.ConfigError | GlobalConfigFailed) =>
+  const unreadable = (cause: Config.ConfigError | GlobalSettingsFailed) =>
     ImageRouteUnavailable.make({ reason: "settings_unavailable", cause });
 
   const apiKey = Config.option(Config.Redacted("OPENAI_API_KEY")).pipe(
@@ -99,12 +99,12 @@ const make = Effect.gen(function* () {
     const mode = yield* Effect.mapError(settings.claudeConsent, unreadable);
     if (mode === "disabled")
       return yield* ImageRouteUnavailable.make({ reason: "consent_disabled" });
-    if (mode === "always") return Option.none<CrossProviderMediaRunApproval>();
+    if (mode === "always") return Option.none<CrossProviderImageRunApproval>();
     const { provider, model } = request.conversationModel;
-    const approval: CrossProviderMediaRunApproval = {
+    const approval: CrossProviderImageRunApproval = {
       runId: request.runId ?? (yield* crypto.uuidV4()),
       initiatorChatRouteId: `chat:${provider}:${model}`,
-      executorMediaRouteId: imageRouteId,
+      imageRouteId: imageRouteId,
       capability: "media.image.generate",
     };
     const given = request.crossProviderApproval;
@@ -160,7 +160,7 @@ const make = Effect.gen(function* () {
         Effect.tapError(logFailure("Generated image not stored")),
         Effect.mapError((failure) =>
           Match.value(failure).pipe(
-            // OpenAI answered with something other than an image the app keeps.
+            // OpenAI answered with something other than an image the engine keeps.
             Match.tag("AttachmentRejected", (cause) => ImageExecutionFailed.make({ cause })),
             Match.orElse((cause) =>
               ImageRouteUnavailable.make({ reason: "attachment_persistence_failed", cause }),

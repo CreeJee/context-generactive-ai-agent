@@ -3,11 +3,11 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { budgetFor, messageText } from "../../src/agent/compaction.ts";
 import { SummaryEnd } from "../../src/chat-store/metadata.ts";
-import { GlobalConfig, type Settings } from "../../src/config/global-config.ts";
-import { StatementSummaries } from "../../src/agent/statement-summaries.ts";
-import { AgUiEvent } from "../../src/loop/chunks.ts";
-import { RunStore } from "../../src/loop/store.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { GlobalSettings, type Settings } from "../../src/settings/global.ts";
+import { ConversationSummaryWriter } from "../../src/agent/conversation-summary-writer.ts";
+import { AgUiEvent } from "../../src/runs/chunks.ts";
+import { RunStore } from "../../src/runs/store.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { ActiveProvider } from "../../src/providers/active-provider.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { sendStatement } from "../support/chat-client.ts";
@@ -27,13 +27,13 @@ const freshSession = Effect.gen(function* () {
 
 /** Changes the shared agent's settings until the test ends. */
 const settingsForTest = Effect.fnUntraced(function* (change: Partial<Settings>) {
-  const config = yield* GlobalConfig;
+  const config = yield* GlobalSettings;
   const before = yield* config.read;
   yield* config.update(change);
   yield* Effect.addFinalizer(() =>
     Effect.orDie(
       config.update({
-        contextEngine: before.contextEngine,
+        contextStrategy: before.contextStrategy,
         summaryStartPercent: before.summaryStartPercent,
       }),
     ),
@@ -55,7 +55,7 @@ const savedConversation = Effect.fnUntraced(function* (
   at: { readonly projectId: string; readonly sessionId: string },
   answers: readonly string[],
 ) {
-  const recorded = yield* conversation(yield* Nodes, at, answers);
+  const recorded = yield* conversation(yield* MemoryNodes, at, answers);
   yield* (yield* RunStore).saveThread(at.sessionId, recorded.messages);
   return recorded;
 });
@@ -152,7 +152,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
     () =>
       Effect.gen(function* () {
         const at = yield* freshSession;
-        const { userNodes, messages } = yield* savedConversation(at, [
+        const { userEntries, messages } = yield* savedConversation(at, [
           "네",
           "네",
           "네",
@@ -163,7 +163,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
         // statements are already summarized and the two most recent ones must stay raw.
         yield* (yield* RunStore).chatMetadata.replaceSummary(at.sessionId, Option.none(), {
           text: "- 결정 보존",
-          end: SummaryEnd.cases.Statement.make({ statement: 4, nodeId: userNodes[4].id }),
+          end: SummaryEnd.cases.Statement.make({ statement: 4, memoryNodeId: userEntries[4].id }),
         });
         const before = yield* nextRequest(messages, at.sessionId, budgetFor(200_000));
         const result = yield* (yield* AgentChat).compact(at.sessionId);
@@ -173,14 +173,14 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
   );
 
   it.effect(
-    "the memory context engine writes no summary, and the summary one does once chosen",
+    "the memory context strategy writes no summary, and the summary one does once chosen",
     () =>
       Effect.gen(function* () {
         const at = yield* freshSession;
         yield* savedConversation(at, ["네", "네", "네", "네", "네"]);
         const summary = (yield* RunStore).chatMetadata.summary(at.sessionId);
         const agent = yield* AgentChat;
-        yield* settingsForTest({ contextEngine: "memory", summaryStartPercent: 0 });
+        yield* settingsForTest({ contextStrategy: "memory", summaryStartPercent: 0 });
 
         expect(yield* agent.compact(at.sessionId)).toMatchObject({
           summarizedStatements: 0,
@@ -188,7 +188,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
         });
         expect(yield* summary).toEqual(Option.none());
 
-        yield* (yield* GlobalConfig).update({ contextEngine: "summary" });
+        yield* (yield* GlobalSettings).update({ contextStrategy: "summary" });
         expect(yield* agent.compact(at.sessionId)).toMatchObject({ summarizedStatements: 4 });
         expect(Option.isSome(yield* summary)).toBe(true);
       }),
@@ -198,7 +198,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
     Effect.gen(function* () {
       const at = yield* freshSession;
       yield* savedConversation(at, ["네", "네", "네", "네", "네"]);
-      const summaries = yield* StatementSummaries;
+      const summaries = yield* ConversationSummaryWriter;
       const selection = yield* (yield* ActiveProvider).selected;
       const summary = (yield* RunStore).chatMetadata.summary(at.sessionId);
 
@@ -212,16 +212,16 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
     }),
   );
 
-  it.effect("summarizes with the model it is given, not the app's selection", () =>
+  it.effect("summarizes with the model it is given, not the engine's selection", () =>
     Effect.gen(function* () {
       const at = yield* freshSession;
       yield* savedConversation(at, ["네", "네", "네", "네", "네"]);
-      const summaries = yield* StatementSummaries;
+      const summaries = yield* ConversationSummaryWriter;
       const selection = yield* (yield* ActiveProvider).selected;
       const summary = (yield* RunStore).chatMetadata.summary(at.sessionId);
       yield* settingsForTest({ summaryStartPercent: 0 });
 
-      // The app has a model selected, but this call passes none: nothing is summarized.
+      // The engine has a model selected, but this call passes none: nothing is summarized.
       expect(yield* summaries.catchUp(at.sessionId, false, null)).toBe("unavailable");
       expect(yield* summary).toEqual(Option.none());
 
@@ -235,13 +235,13 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
     () =>
       Effect.gen(function* () {
         const at = yield* freshSession;
-        const nodes = yield* Nodes;
+        const memoryNodes = yield* MemoryNodes;
         // Ten user statements: the latest two stay as they were said.
-        const { userNodes, messages } = yield* savedConversation(
+        const { userEntries, messages } = yield* savedConversation(
           at,
           Array.from({ length: 9 }, () => "네"),
         );
-        const summaries = yield* StatementSummaries;
+        const summaries = yield* ConversationSummaryWriter;
         const selection = yield* (yield* ActiveProvider).selected;
         yield* settingsForTest({ summaryStartPercent: 0 });
         const { chatMetadata, saveThread } = yield* RunStore;
@@ -250,7 +250,10 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
         expect(yield* chatMetadata.summary(at.sessionId)).toEqual(
           Option.some({
             text: "- 사용자 메시지 8개",
-            end: SummaryEnd.cases.Statement.make({ statement: 8, nodeId: userNodes[8].id }),
+            end: SummaryEnd.cases.Statement.make({
+              statement: 8,
+              memoryNodeId: userEntries[8].id,
+            }),
           }),
         );
         // Two more statements: only the two now before the latest two are read, after the summary so far.
@@ -258,8 +261,8 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
           ["질문 11", "질문 12"],
           (question) =>
             Effect.andThen(
-              nodes.append({ ...at, kind: "assistant", text: "네" }),
-              nodes.append({ ...at, kind: "user", text: question }),
+              memoryNodes.append({ ...at, kind: "assistant", text: "네" }),
+              memoryNodes.append({ ...at, kind: "user", text: question }),
             ),
           { concurrency: 1 },
         );
@@ -274,7 +277,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
         expect(yield* chatMetadata.summary(at.sessionId)).toEqual(
           Option.some({
             text: "- 사용자 메시지 8개\n- 사용자 메시지 2개",
-            end: SummaryEnd.cases.Statement.make({ statement: 10, nodeId: more[0].id }),
+            end: SummaryEnd.cases.Statement.make({ statement: 10, memoryNodeId: more[0].id }),
           }),
         );
       }),

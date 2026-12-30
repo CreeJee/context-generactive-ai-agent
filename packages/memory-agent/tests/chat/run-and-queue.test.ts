@@ -2,15 +2,15 @@ import { Effect, Fiber, Match, Option, Schedule } from "effect";
 import { SqlError } from "effect/sql";
 import { expect, vi } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
-import { RunStore } from "../../src/loop/store.ts";
-import { MessageQueue } from "../../src/queue/queue.ts";
+import { RunStore } from "../../src/runs/store.ts";
+import { QueuedMessages } from "../../src/queued-messages/queue.ts";
 import {
   NextDelivery,
-  QueueEdit,
-  QueueItemState,
+  QueuedMessageEdit,
+  QueuedMessageState,
   type UserMessageDelivery,
-} from "../../src/queue/queue-state.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+} from "../../src/queued-messages/queue-state.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { type ChatPage, openPage, sendStatement } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -37,11 +37,11 @@ const statusOf = (sessionId: string) =>
   Effect.flatMap(agentChat, (agent) => agent.status(sessionId));
 
 const queueOf = (sessionId: string) =>
-  Effect.flatMap(agentChat, (agent) => agent.queued(sessionId));
+  Effect.flatMap(agentChat, (agent) => agent.queuedMessages(sessionId));
 
-const enqueue = (sessionId: string, text: string, delivery: UserMessageDelivery) =>
+const addQueuedMessage = (sessionId: string, text: string, delivery: UserMessageDelivery) =>
   Effect.flatMap(agentChat, (agent) =>
-    agent.enqueue(sessionId, { text, attachmentIds: [], delivery }),
+    agent.addQueuedMessage(sessionId, { text, attachmentIds: [], delivery }),
   );
 
 /** Send from the page without waiting: the send ends only once the run's stream does. */
@@ -107,7 +107,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat runs", (it) => 
         allowed: false,
         reason: "run_in_progress",
       });
-      expect(yield* Effect.flip(agent.moveWorkflow(session.id, "goal"))).toEqual({
+      expect(yield* Effect.flip(agent.moveGoalPhase(session.id, "goal"))).toEqual({
         error: "run_in_progress",
       });
       expect(yield* agent.cancel(session.id)).toMatchObject({
@@ -132,11 +132,11 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat runs", (it) => 
     }),
   );
 
-  it.effect("cancel stops a running Plan-phase run without changing its workflow phase", () =>
+  it.effect("cancel stops a running Plan-phase run without changing its Goal phase", () =>
     Effect.gen(function* () {
       const session = yield* chatSession;
       const agent = yield* agentChat;
-      yield* agent.moveWorkflow(session.id, "goal");
+      yield* agent.moveGoalPhase(session.id, "goal");
       yield* sendInBackground(yield* openPage(session.id), "please be slow");
       yield* until(() => session.invocations().length === 1, "the Plan run to start");
       const running = yield* statusOf(session.id);
@@ -151,7 +151,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat runs", (it) => 
       expect(stopped.running).toBeNull();
       expect(stopped.lastRun).toMatchObject({ runId: running.running!.runId, status: "aborted" });
       expect(stopped.actions.moves.goal).toEqual({ allowed: true });
-      expect(yield* (yield* Workflows).get(session.id)).toMatchObject({
+      expect(yield* (yield* GoalStates).get(session.id)).toMatchObject({
         phase: "planning",
       });
     }),
@@ -177,7 +177,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
   it.effect("claim reserves the head against mutations, then release and delivery clear it", () =>
     Effect.gen(function* () {
       const sessionId = yield* freshSession;
-      const queue = yield* MessageQueue;
+      const queue = yield* QueuedMessages;
       const first = yield* queue.add(sessionId, "first", [], "wake");
       const second = yield* queue.add(sessionId, "second", [], "wake");
       expect((yield* queue.claimNext(sessionId))?.id).toBe(first.id);
@@ -209,14 +209,14 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
     () =>
       Effect.gen(function* () {
         const sessionId = yield* freshSession;
-        const queue = yield* MessageQueue;
+        const queue = yield* QueuedMessages;
         const terminal = yield* queue.add(sessionId, "already delivered", [], "wake");
         yield* queue.markDelivered(terminal.id, "next_run", null);
         const failed = yield* queue.add(sessionId, "already failed", [], "wake");
         yield* queue.failUndelivered(sessionId, "unavailable");
-        expect(QueueItemState.$is("failed")((yield* queue.get(sessionId, failed.id))?.state)).toBe(
-          true,
-        );
+        expect(
+          QueuedMessageState.$is("failed")((yield* queue.get(sessionId, failed.id))?.state),
+        ).toBe(true);
         expect(yield* queue.deliverable(sessionId)).toEqual([]);
         const barrier = yield* queue.add(sessionId, "editing", [], "wake");
         const next = yield* queue.add(sessionId, "waiting", [], "wake");
@@ -238,16 +238,16 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
   it.effect("tool boundary streams only the waiting prefix across terminal rows", () =>
     Effect.gen(function* () {
       const sessionId = yield* freshSession;
-      const queue = yield* MessageQueue;
+      const queue = yield* QueuedMessages;
       yield* queue.add(sessionId, "failed", [], "wake");
       yield* queue.failUndelivered(sessionId, "unavailable");
       const first = yield* queue.add(sessionId, "first", [], "wake");
       const delivered = yield* queue.add(sessionId, "delivered", [], "wake");
       yield* queue.markDelivered(delivered.id, "tool_boundary", null);
       const second = yield* queue.add(sessionId, "second", [], "wake");
-      const barrier = yield* queue.add(sessionId, "held", [], "wake");
+      const barrier = yield* queue.add(sessionId, "suspended", [], "wake");
       const behind = yield* queue.add(sessionId, "behind", [], "wake");
-      yield* queue.holdWaiting(sessionId);
+      yield* queue.suspendWaiting(sessionId);
       yield* queue.confirm(sessionId, first.id);
       yield* queue.confirm(sessionId, second.id);
       expect((yield* queue.deliverable(sessionId)).map((item) => item.id)).toEqual([
@@ -267,20 +267,20 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
     }),
   );
 
-  it.effect("holding during a claim keeps the item held after release", () =>
+  it.effect("suspending during a claim keeps the message suspended after release", () =>
     Effect.gen(function* () {
       const sessionId = yield* freshSession;
-      const queue = yield* MessageQueue;
+      const queue = yield* QueuedMessages;
       const item = yield* queue.add(sessionId, "first", [], "wake");
       expect((yield* queue.claimNext(sessionId))?.id).toBe(item.id);
-      yield* queue.holdWaiting(sessionId);
+      yield* queue.suspendWaiting(sessionId);
       expect((yield* queue.get(sessionId, item.id))?.state).toEqual(
-        QueueItemState.waiting({ delivery: "wake" }),
+        QueuedMessageState.waiting({ delivery: "wake" }),
       );
       expect(yield* queue.claimNext(sessionId)).toBeNull();
       yield* queue.releaseNext(sessionId, item.id);
       expect((yield* queue.get(sessionId, item.id))?.state).toEqual(
-        QueueItemState.held({ draft: null }),
+        QueuedMessageState.suspended({ draft: null }),
       );
       expect(yield* queue.claimNext(sessionId)).toBeNull();
       yield* queue.confirm(sessionId, item.id);
@@ -316,8 +316,8 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       );
       expect(Option.isSome(active)).toBe(true);
 
-      const queued = yield* enqueue(session.id, "look in the tests folder", "wake");
-      expect(queued.state).toEqual(QueueItemState.waiting({ delivery: "wake" }));
+      const queued = yield* addQueuedMessage(session.id, "look in the tests folder", "wake");
+      expect(queued.state).toEqual(QueuedMessageState.waiting({ delivery: "wake" }));
       yield* session.release;
 
       yield* Fiber.join(sending);
@@ -332,7 +332,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       const [delivered] = (yield* queueOf(session.id)).items;
       expect(
         delivered !== undefined &&
-          QueueItemState.$is("delivered")(delivered.state) &&
+          QueuedMessageState.$is("delivered")(delivered.state) &&
           delivered.state.via,
       ).toBe("tool_boundary");
       expect(yield* userTexts(session.id)).toEqual([
@@ -355,8 +355,8 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       yield* Fiber.interrupt(sending);
 
       // Steering takes the message waiting before it along, so the order holds.
-      yield* enqueue(session.id, "and the tests", "wake");
-      yield* enqueue(session.id, "shorter please", "interrupt");
+      yield* addQueuedMessage(session.id, "and the tests", "wake");
+      yield* addQueuedMessage(session.id, "shorter please", "steer");
 
       // The slow answer is never released: the cut ends it, then each message gets a run.
       yield* until(() => session.invocations().length === 3, "both steered runs");
@@ -379,7 +379,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       ]);
 
       // With nothing answering there is nothing to queue for or steer into.
-      expect(yield* Effect.flip(enqueue(session.id, "too late", "interrupt"))).toEqual({
+      expect(yield* Effect.flip(addQueuedMessage(session.id, "too late", "steer"))).toEqual({
         error: "not_running",
       });
     }),
@@ -392,13 +392,13 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       const page = yield* openPage(session.id);
       const sending = yield* sendInBackground(page, "please be slow");
       yield* until(() => session.invocations().length === 1, "the answer to start");
-      const first = yield* enqueue(session.id, "hello again", "wake");
-      yield* enqueue(session.id, "and once more", "wake");
+      const first = yield* addQueuedMessage(session.id, "hello again", "wake");
+      yield* addQueuedMessage(session.id, "and once more", "wake");
       // The server sends the head as it is when the run ends, not as it was queued.
-      yield* agent.editQueued(
+      yield* agent.editQueuedMessage(
         session.id,
         first.id,
-        QueueEdit.save({ text: "hello, freshly edited" }),
+        QueuedMessageEdit.save({ text: "hello, freshly edited" }),
       );
       yield* session.release;
       yield* Fiber.join(sending);
@@ -440,7 +440,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
         // A recorded finish would have the server send the message next.
         const sending = yield* sendInBackground(yield* openPage(session.id), "please be slow");
         yield* until(() => session.invocations().length === 1, "the answer to start");
-        yield* enqueue(session.id, "and the tests", "wake");
+        yield* addQueuedMessage(session.id, "and the tests", "wake");
         const runId = (yield* statusOf(session.id)).running!.runId;
         const original = runStore.run;
         const lookup = vi.spyOn(runStore, "run").mockImplementation((id) =>
@@ -459,7 +459,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
           Effect.repeat({
             until: (snapshot) =>
               snapshot.items[0] !== undefined &&
-              QueueItemState.$is("held")(snapshot.items[0].state),
+              QueuedMessageState.$is("suspended")(snapshot.items[0].state),
             schedule: Schedule.spaced(20),
           }),
         );
@@ -472,15 +472,19 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       const agent = yield* agentChat;
       const sending = yield* sendInBackground(yield* openPage(session.id), "please be slow");
       yield* until(() => session.invocations().length === 1, "the answer to start");
-      yield* enqueue(session.id, "never mind", "wake");
+      yield* addQueuedMessage(session.id, "never mind", "wake");
       yield* agent.cancel(session.id);
       yield* Fiber.join(sending);
       expect(session.invocations()).toHaveLength(1);
 
-      const [held] = (yield* queueOf(session.id)).items;
-      expect(held?.state).toEqual(QueueItemState.held({ draft: null }));
-      const confirmed = yield* agent.editQueued(session.id, held.id, QueueEdit.confirm());
-      expect(confirmed?.state).toEqual(QueueItemState.waiting({ delivery: "wake" }));
+      const [suspended] = (yield* queueOf(session.id)).items;
+      expect(suspended?.state).toEqual(QueuedMessageState.suspended({ draft: null }));
+      const confirmed = yield* agent.editQueuedMessage(
+        session.id,
+        suspended.id,
+        QueuedMessageEdit.confirm(),
+      );
+      expect(confirmed?.state).toEqual(QueuedMessageState.waiting({ delivery: "wake" }));
       // Confirming is the user's go: with nothing running, the server starts the next run with it.
       yield* until(() => session.invocations().length === 2, "the confirmed message's run");
       expect(session.invocations()[1]?.history.at(-1)).toMatchObject({
@@ -499,7 +503,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
       Effect.gen(function* () {
         const env = yield* TestEnv;
         const sessionId = yield* freshSession;
-        const queue = yield* current(MessageQueue);
+        const queue = yield* current(QueuedMessages);
         const [a, b, c] = yield* Effect.forEach(
           ["first", "second", "third"],
           (text) => queue.add(sessionId, text, [], "wake"),
@@ -524,7 +528,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
         yield* queue.save(sessionId, a.id, "first");
         expect(yield* queue.get(sessionId, b.id)).toMatchObject({
           text: "second",
-          state: QueueItemState.editing({ draft: "second, half typed" }),
+          state: QueuedMessageState.editing({ draft: "second, half typed" }),
         });
         yield* queue.save(sessionId, b.id, "second, edited");
         expect(yield* texts).toEqual(["first", "second, edited", "third"]);
@@ -532,15 +536,15 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
         yield* queue.remove(sessionId, a.id);
         yield* queue.edit(sessionId, c.id, "third, unsaved");
         yield* env.reopen;
-        const after = yield* current(MessageQueue);
+        const after = yield* current(QueuedMessages);
         // Nothing goes out on its own after a restart; the unsaved edit is kept as a draft.
         expect(yield* after.deliverable(sessionId)).toEqual([]);
         expect((yield* after.snapshot(sessionId)).nextDelivery).toEqual(
-          NextDelivery.blocked({ messageId: b.id, reason: "held" }),
+          NextDelivery.blocked({ messageId: b.id, reason: "suspended" }),
         );
         expect((yield* after.list(sessionId, null)).map((message) => message.state)).toEqual([
-          QueueItemState.held({ draft: null }),
-          QueueItemState.held({ draft: "third, unsaved" }),
+          QueuedMessageState.suspended({ draft: null }),
+          QueuedMessageState.suspended({ draft: "third, unsaved" }),
         ]);
         yield* after.confirm(sessionId, b.id);
         expect((yield* after.deliverable(sessionId)).map((message) => message.text)).toEqual([
@@ -548,7 +552,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
         ]);
         yield* after.markDelivered(b.id, "next_run", null);
         expect((yield* after.snapshot(sessionId)).nextDelivery).toEqual(
-          NextDelivery.blocked({ messageId: c.id, reason: "held" }),
+          NextDelivery.blocked({ messageId: c.id, reason: "suspended" }),
         );
         yield* after.remove(sessionId, c.id);
         expect((yield* after.snapshot(sessionId)).nextDelivery).toEqual(NextDelivery.empty());
@@ -589,7 +593,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
           status: "failed",
           error: { code: "server_restarted" },
         });
-        // The cut run's approval is not offered again.
+        // The disconnected run's approval is not offered again.
         expect(
           (yield* (yield* current(RunStore)).pendingInterrupts(session.id)).filter(
             (entry) => entry.runId === cut,

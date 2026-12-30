@@ -1,5 +1,5 @@
 import { Duration, Effect, Option, Ref, Stream } from "effect";
-import type { AppEventFrame } from "../events/contracts.ts";
+import type { ChangeStreamFrame } from "../events/contracts.ts";
 
 /**
  * wait_goal_board: what a Goal's board waits for, and a wait on the conversation's app events
@@ -33,9 +33,9 @@ export interface WaitSnapshot {
     readonly plannerStalled: boolean;
     readonly allGoalTasksSuspended: boolean;
     readonly merge: { readonly state: string } | null;
-    readonly unjudgedGoalTasks?: ReadonlyArray<string>;
-    readonly unjudgedExpectedResults?: ReadonlyArray<string>;
-    readonly unjudgedGoal?: object | null;
+    readonly unverifiedGoalTasks?: ReadonlyArray<string>;
+    readonly unverifiedExpectedResults?: ReadonlyArray<string>;
+    readonly unverifiedGoal?: object | null;
   } | null;
   readonly goalTasks: ReadonlyArray<{
     readonly id: string;
@@ -141,17 +141,17 @@ const boardFingerprint = (snapshot: WaitSnapshot): string =>
             snapshot.running.plannerStalled,
             snapshot.running.allGoalTasksSuspended,
             snapshot.running.merge,
-            snapshot.running.unjudgedGoalTasks ?? [],
-            snapshot.running.unjudgedExpectedResults ?? [],
-            snapshot.running.unjudgedGoal ?? null,
+            snapshot.running.unverifiedGoalTasks ?? [],
+            snapshot.running.unverifiedExpectedResults ?? [],
+            snapshot.running.unverifiedGoal ?? null,
           ],
   });
 
 /** The session topics whose change may move the board. */
-const boardTopics: ReadonlyArray<string> = ["all", "run-state", "relayed-approvals"];
+const boardTopics: ReadonlyArray<string> = ["all", "run-state", "subagent-approval-requests"];
 
 /** A frame that asks for a fresh read: the subscription's start, or a board-moving change. */
-const readsAgain = (frame: AppEventFrame) =>
+const readsAgain = (frame: ChangeStreamFrame) =>
   frame.event === "ready" || (frame.event === "changed" && boardTopics.includes(frame.data.topic));
 
 export interface WaitAnswer<S> {
@@ -163,11 +163,11 @@ export interface WaitAnswer<S> {
 /**
  * Waits on the conversation's events until the board holds a 깨움 사유 (or, with
  * `waitForChange`, until its fingerprint moves), or `timeoutMs` passes. The stream must start with
- * its `ready` frame (AppEvents does): the first read happens then, so no change is lost between
+ * its `ready` frame (ChangeEvents does): the first read happens then, so no change is lost between
  * reading and subscribing. The stream ends with the wait, on answer, timeout or interruption.
  */
 export const waitForBoard = Effect.fnUntraced(function* <S extends WaitSnapshot, E, R>(options: {
-  readonly events: Effect.Effect<Stream.Stream<AppEventFrame>>;
+  readonly events: Effect.Effect<Stream.Stream<ChangeStreamFrame>>;
   readonly read: Effect.Effect<S, E, R>;
   readonly timeoutMs: number;
   readonly waitForChange: boolean;

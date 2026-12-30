@@ -1,6 +1,6 @@
 import { Context, Data, type Effect, type Option } from "effect";
-import type { GoalArtifact, ExpectedResult, GoalTask } from "../workflow/workflow.ts";
-import type { ExpectedResultServed } from "../workflow/expected-result-ledger.ts";
+import type { GoalArtifact, ExpectedResult, GoalTask } from "../goals/goal-state.ts";
+import type { ExpectedResultServed } from "../goals/expected-result-verdicts.ts";
 import type { BoardStorageFailed } from "./goal-task-attempts.ts";
 import type {
   GoalTaskFailure,
@@ -36,7 +36,7 @@ export interface GoalTaskAgentRun {
    * conversation; a new generation starts a new conversation, which does not go on with it.
    */
   readonly previousRun: Option.Option<{
-    readonly runId: string;
+    readonly subagentRunId: string;
     readonly redelivered: boolean;
     readonly sameGeneration: boolean;
   }>;
@@ -50,7 +50,7 @@ export interface GoalTaskAgentRun {
   readonly generation: number;
   /** Called once the agent run has an id and before it can call any tool. */
   readonly register: (run: {
-    readonly runId: string;
+    readonly subagentRunId: string;
     readonly traceAttemptId: string | null;
   }) => Effect.Effect<void, BoardStorageFailed>;
 }
@@ -81,22 +81,22 @@ export interface GoalTaskVerification {
   /** What the Goal task's agent reported for the attempt being verified. */
   readonly report: string;
   /**
-   * Set when the Goal task's work is on the Goal branch already and `worktree` is the Goal checkout: what
+   * Set when the Goal task's work is on the Goal branch already and `worktree` is the Goal worktree: what
    * the Goal task changed cannot be told from its difference to that branch.
    */
   readonly onGoalBranch?: true;
 }
 
-export type GoalTaskVerdict = Data.TaggedEnum<{
+export type VerificationResult = Data.TaggedEnum<{
   Passed: { readonly evidence: readonly string[] };
   Failed: { readonly failure: VerdictFailure };
 }>;
-export const GoalTaskVerdict = Data.taggedEnum<GoalTaskVerdict>();
+export const VerificationResult = Data.taggedEnum<VerificationResult>();
 
 /** Checks a finished Goal task against its acceptance criteria and required evidence. */
 export class GoalTaskVerifier extends Context.Service<
   GoalTaskVerifier,
-  { readonly verify: (input: GoalTaskVerification) => Effect.Effect<GoalTaskVerdict> }
+  { readonly verify: (input: GoalTaskVerification) => Effect.Effect<VerificationResult> }
 >()("memory-agent/goal-board/goal-task-agent/GoalTaskVerifier") {}
 
 /** The Goal branch as a whole, after every Goal task is in it. */
@@ -106,22 +106,22 @@ export interface GoalVerification {
   readonly goalInstanceId: string;
   readonly goal: GoalArtifact;
   readonly goalTasks: readonly GoalTask[];
-  /** A detached checkout of the Goal branch commit being checked. */
-  readonly checkout: GoalTaskWorktree;
-  /** The user's branch the Goal merges into; the interface review compares against it. */
+  /** A detached worktree of the Goal branch commit being checked. */
+  readonly worktree: GoalTaskWorktree;
+  /** The user's branch the Goal merges into; the wiki rule verification compares against it. */
   readonly targetBranch?: string | null;
 }
 
 /**
- * The Goal-level integration check before the Goal branch merges into the user's branch. It runs
+ * Verifies the Goal branch before the Goal merge. Verification runs
  * again for every new Goal branch commit, such as after the user's branch was taken in.
  */
 export class GoalVerifier extends Context.Service<
   GoalVerifier,
-  { readonly verify: (input: GoalVerification) => Effect.Effect<GoalTaskVerdict> }
+  { readonly verify: (input: GoalVerification) => Effect.Effect<VerificationResult> }
 >()("memory-agent/goal-board/goal-task-agent/GoalVerifier") {}
 
-/** A conflicted take-in of the user's branch, left in a checkout of the Goal branch. */
+/** A conflicted take-in of the user's branch, left in a worktree of the Goal branch. */
 export interface GoalConflictResolution {
   readonly sessionId: string;
   readonly projectId: string;
@@ -131,9 +131,9 @@ export interface GoalConflictResolution {
   readonly targetBranch: string;
   /** Files git left with conflict markers. */
   readonly files: readonly string[];
-  /** The checkout holding the unfinished merge. */
-  readonly checkout: GoalTaskWorktree;
-  /** What the owner found after an earlier try in the same checkout. */
+  /** The worktree holding the unfinished merge. */
+  readonly worktree: GoalTaskWorktree;
+  /** What the owner found after an earlier try in the same worktree. */
   readonly notes: readonly string[];
 }
 
@@ -160,16 +160,16 @@ export interface ExpectedResultVerification {
   readonly served: ExpectedResultServed;
   /** The Goal tasks that serve the expected result. */
   readonly goalTasks: readonly GoalTask[];
-  /** A checkout of the Goal branch, or the project itself for a Goal without worktrees. */
-  readonly checkout: GoalTaskWorktree;
+  /** A worktree of the Goal branch, or the project itself for a Goal without worktrees. */
+  readonly worktree: GoalTaskWorktree;
 }
 
 /**
  * Whether the Goal's work meets one expected result: Passed when it does, Failed with a Rejected
  * note when it checked and found the expected result short. The verdict goes to the expected result
- * ledger.
+ * verdicts.
  */
 export class ExpectedResultVerifier extends Context.Service<
   ExpectedResultVerifier,
-  { readonly verify: (input: ExpectedResultVerification) => Effect.Effect<GoalTaskVerdict> }
+  { readonly verify: (input: ExpectedResultVerification) => Effect.Effect<VerificationResult> }
 >()("memory-agent/goal-board/goal-task-agent/ExpectedResultVerifier") {}

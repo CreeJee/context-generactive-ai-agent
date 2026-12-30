@@ -21,7 +21,7 @@ await Effect.runPromise(
       // A spec 2025 task tool, `later`, which answers once its task ends.
       const tasks = yield* Config.Boolean("FAKE_MCP_TASKS").pipe(Config.withDefault(false));
       // `picture`, which answers with images: as an image block, as an embedded resource, and as
-      // an SVG the app does not show.
+      // an SVG the engine does not show.
       const pictures = yield* Config.Boolean("FAKE_MCP_PICTURES").pipe(Config.withDefault(false));
       // A 1x1 PNG.
       const png =

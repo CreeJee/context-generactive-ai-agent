@@ -2,7 +2,7 @@ import { ConfigProvider, Deferred, Effect, Fiber, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { expect } from "vite-plus/test";
 import { Attachments } from "../src/attachments/attachments.ts";
-import { ImageGenerationSettings } from "../src/config/image-generation-settings.ts";
+import { ImageGenerationSettings } from "../src/settings/image-generation-settings.ts";
 import {
   ImageApprovalRequired,
   ImageGeneration,

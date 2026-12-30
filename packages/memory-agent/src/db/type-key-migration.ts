@@ -215,12 +215,10 @@ const taggedColumns: ReadonlyArray<TaggedColumn> = [
 
 /** Rewrites every stored row whose JSON holds one of these tags. */
 export const migrateTypeKeys = Effect.fn("Database.migrateTypeKeys")(() =>
-  withRevisionsOpen(
-    Effect.forEach(
-      taggedColumns,
-      ({ moves, ...stored }) =>
-        rewriteStoredJson({ stored, holding: ['"_tag"'], rewrite: moveTagsInText(moves) }),
-      { discard: true, concurrency: 1 },
-    ),
-  ),
+  Effect.forEach(
+    taggedColumns,
+    ({ moves, ...stored }) =>
+      rewriteStoredJson({ stored, holding: ['"_tag"'], rewrite: moveTagsInText(moves) }),
+    { discard: true, concurrency: 1 },
+  ).pipe(withRevisionsOpen("workflow_state_revisions")),
 );

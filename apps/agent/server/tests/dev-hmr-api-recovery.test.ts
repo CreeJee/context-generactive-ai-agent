@@ -20,7 +20,7 @@ import { Array as EffectArray } from "effect";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { Cause, Effect, FileSystem, Layer, Path, Schema } from "effect";
 import { NetAddress } from "effect/net";
-import { Sessions, Workflows } from "memory-agent";
+import { Sessions, GoalStates } from "memory-agent";
 import { createServer } from "vite-plus";
 import { expect } from "vite-plus/test";
 import { chatApiRoutes } from "../../app/.server/api";
@@ -56,8 +56,8 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
             const context = yield* TestEnv;
             const services = yield* Effect.context<AgentServices>();
             yield* selectTestModel();
-            const { sessions, workflows } = yield* Effect.provideContext(
-              Effect.all({ sessions: Sessions, workflows: Workflows }, { concurrency: 1 }),
+            const { sessions, goalStates } = yield* Effect.provideContext(
+              Effect.all({ sessions: Sessions, goalStates: GoalStates }, { concurrency: 1 }),
               services,
             );
             const second = yield* Effect.provideContext(
@@ -66,7 +66,7 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
             );
             for (const session of [context.session, second])
               yield* Effect.provideContext(
-                workflows.writeGoal(session.id, {
+                goalStates.writeGoal(session.id, {
                   statement: `Keep ${session.id} isolated`,
                   expectedResults: [{ id: "O1", text: "No duplicate run" }],
                   constraints: [],
@@ -95,11 +95,8 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
                   ),
                   (web) => sdkCall(() => web.dispose()).pipe(Effect.orDie),
                 );
-                const backendServices = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
-                const backend = yield* Effect.provideContext(
-                  HttpServer.HttpServer,
-                  backendServices,
-                );
+                const engineServices = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+                const engine = yield* Effect.provideContext(HttpServer.HttpServer, engineServices);
                 yield* Effect.provideContext(
                   HttpServer.serveEffect(
                     Effect.gen(function* () {
@@ -130,12 +127,12 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
                       ),
                     ),
                   ),
-                  backendServices,
+                  engineServices,
                 );
-                const backendAddress = backend.address;
-                if (NetAddress.isUnixPathAddress(backendAddress))
+                const engineAddress = engine.address;
+                if (NetAddress.isUnixPathAddress(engineAddress))
                   return yield* Effect.die(new Error("HTTP fixture requires TCP"));
-                const backendUrl = `http://127.0.0.1:${backendAddress.port}`;
+                const engineUrl = `http://127.0.0.1:${engineAddress.port}`;
                 const frontend = yield* Effect.acquireRelease(
                   sdkCall(() =>
                     createServer({
@@ -145,7 +142,7 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
                       server: {
                         host: "127.0.0.1",
                         port: 0,
-                        proxy: { "/api": developmentApiProxy(backendUrl, boundary.buildId) },
+                        proxy: { "/api": developmentApiProxy(engineUrl, boundary.buildId) },
                       },
                     }),
                   ),
@@ -183,7 +180,7 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
                 expect(first.status).toBe(200);
                 const firstStream = yield* first.text;
                 expect(firstStream).toContain("Hello from fast-1");
-                // A real UI-only file edit must not revoke the backend's startup contract.
+                // A real UI-only file edit must not revoke the engine's startup contract.
                 yield* fs.writeFileString(
                   path.join(context.project.root, "ui.tsx"),
                   "export const label = 'edited UI';\n",
@@ -198,7 +195,7 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
                   second.id,
                   "direct-mismatch",
                   "other-contract",
-                  backendUrl,
+                  engineUrl,
                 );
                 expect(direct.status).toBe(409);
                 const calls = context.provider!.invocations.length;
@@ -221,9 +218,7 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
                 expect(EffectArray.dedupe(resumedIds).length).toBe(resumedIds.length);
                 expect(context.provider!.invocations).toHaveLength(calls);
                 expect(
-                  yield* sqlAll(
-                    "SELECT run_id, session_id FROM workflow_run_bindings ORDER BY run_id",
-                  ),
+                  yield* sqlAll("SELECT run_id, session_id FROM goal_run_bindings ORDER BY run_id"),
                 ).toEqual([
                   { run_id: "run-a", session_id: context.session.id },
                   { run_id: "run-b", session_id: second.id },

@@ -28,7 +28,7 @@ const childLoader = new URL("./fixtures/native-test-loader.ts", import.meta.url)
 /**
  * The owner script bundled once for both tests, so each owner start loads one file instead of
  * type-stripping the whole agent. Its folder links this package as `memory-agent`, where the
- * bundled agent finds its runtime packages and worker scripts, as the app's server bundle does.
+ * bundled agent finds its runtime packages and worker scripts, as the engine's server bundle does.
  */
 class OwnerScript extends Context.Service<OwnerScript, { readonly file: string }>()(
   "memory-agent/tests/agent-chat-owner-process-recovery.test/OwnerScript",

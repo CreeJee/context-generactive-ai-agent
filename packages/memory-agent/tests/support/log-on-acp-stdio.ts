@@ -4,7 +4,7 @@ import { stdioAcpStream } from "../../src/acp/stdio.ts";
 import { logFailure } from "../../src/runtime/logged-failures.ts";
 
 const { writable } = await Effect.runPromise(stdioAcpStream);
-await Effect.runPromise(logFailure("logged by Effect")({ _tag: "AppRequestFailed" }));
+await Effect.runPromise(logFailure("logged by Effect")({ _tag: "EngineRequestFailed" }));
 const writer = writable.getWriter();
 await writer.write({ jsonrpc: "2.0", method: "session/update", params: {} });
 // A library in the process may log this way.

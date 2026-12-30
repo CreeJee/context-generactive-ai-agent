@@ -24,7 +24,7 @@ const overlayPromptFile = "prompt-overlay.md";
 /** Where the user keeps prompt files for one project, and for all of them. */
 export interface PromptFilePlaces {
   readonly projectRoot: string;
-  readonly storageRoot: string;
+  readonly storageFolder: string;
 }
 
 /** The text of a prompt file; none when it is missing or blank. One it cannot read is logged. */
@@ -48,14 +48,14 @@ const readPromptFile = (root: string, relative: string) =>
  */
 export const basePrompts = Effect.fn("AgentChat.basePrompts")(function* ({
   projectRoot,
-  storageRoot,
+  storageFolder,
 }: PromptFilePlaces) {
   const { projectSystemPrompt, globalSystemPrompt, globalOverlay, projectOverlay } =
     yield* Effect.all(
       {
         projectSystemPrompt: readPromptFile(projectRoot, `.agents/${basePromptFile}`),
-        globalSystemPrompt: readPromptFile(storageRoot, basePromptFile),
-        globalOverlay: readPromptFile(storageRoot, overlayPromptFile),
+        globalSystemPrompt: readPromptFile(storageFolder, basePromptFile),
+        globalOverlay: readPromptFile(storageFolder, overlayPromptFile),
         projectOverlay: readPromptFile(projectRoot, `.agents/${overlayPromptFile}`),
       },
       { concurrency: "unbounded" },

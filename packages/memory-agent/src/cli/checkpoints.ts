@@ -2,12 +2,12 @@
  * `memory checkpoints list|restore`: the points a conversation's runs took of the project's work
  * folder, and putting the folder back to one (`../checkpoints/work-checkpoints.ts`).
  *
- * Both read the storage folder read-only, so they answer while the app is running, which is when a
+ * Both read the storage folder read-only, so they answer while the engine is running, which is when a
  * user wants a folder back. The points themselves are in the project's git repository.
  */
 import { Effect, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
+import { WorkspaceCheckpoints } from "../checkpoints/work-checkpoints.ts";
 import { runFolder } from "../sessions/run-project.ts";
 import { CliFailure } from "./project-reference.ts";
 
@@ -37,9 +37,9 @@ const projectRootOf = Effect.fnUntraced(function* (sessionId: string) {
 });
 
 /**
- * Whether a run of the conversation is going, as the app's database has it. The app that runs it is
+ * Whether a run of the conversation is going, as the engine's database has it. The engine that runs it is
  * another process, so its record is all this one can see; a run cut by a crash stays `running`
- * there until the app starts again.
+ * there until the engine starts again.
  */
 const runGoing = Effect.fnUntraced(function* (sessionId: string) {
   const sql = yield* SqlClient.SqlClient;
@@ -55,7 +55,7 @@ const runGoing = Effect.fnUntraced(function* (sessionId: string) {
 /** The conversation's points, newest first. */
 export const listCheckpoints = Effect.fn("cli.listCheckpoints")(function* (sessionId: string) {
   const root = yield* projectRootOf(sessionId);
-  const listed = yield* (yield* WorkCheckpoints).list({ root, sessionId });
+  const listed = yield* (yield* WorkspaceCheckpoints).list({ root, sessionId });
   return {
     sessionId,
     root,
@@ -70,7 +70,7 @@ export const restoreCheckpoint = Effect.fn("cli.restoreCheckpoint")(function* (
 ) {
   const root = yield* projectRootOf(sessionId);
   const context = yield* Effect.context<SqlClient.SqlClient>();
-  const restored = yield* (yield* WorkCheckpoints)
+  const restored = yield* (yield* WorkspaceCheckpoints)
     .restore({
       root,
       sessionId,

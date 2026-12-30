@@ -109,9 +109,9 @@ function legacyRequest(messages: readonly StoredMessage[]): StoredMessage[] {
   ];
 }
 
-const nodeId = (question: number) => `node-user-${question}`;
-const nodeText = (id: string) => {
-  const question = Number(id.replace("node-user-", ""));
+const memoryNodeId = (question: number) => `entry-user-${question}`;
+const memoryNodeText = (id: string) => {
+  const question = Number(id.replace("entry-user-", ""));
   return Number.isInteger(question) && question > 0 ? userText(question) : null;
 };
 
@@ -122,8 +122,11 @@ function sessionSummary(statements: number): Option.Option<SessionSummary> {
     through < 14 ? "배포 창은 화요일 오후라는 초기 결정" : "배포 창은 목요일 오후라는 최신 정정";
   return Option.liftPredicate(
     {
-      text: `- ${decision}을 포함해 1-${through}번 발언을 요약했다. (node ${nodeId(through)})`,
-      end: SummaryEnd.cases.Statement.make({ statement: through, nodeId: nodeId(through + 1) }),
+      text: `- ${decision}을 포함해 1-${through}번 발언을 요약했다. (memory node ${memoryNodeId(through)})`,
+      end: SummaryEnd.cases.Statement.make({
+        statement: through,
+        memoryNodeId: memoryNodeId(through + 1),
+      }),
     },
     () => through > 0,
   );
@@ -132,8 +135,8 @@ function sessionSummary(statements: number): Option.Option<SessionSummary> {
 const retrieval = {
   role: "assistant" as const,
   content:
-    "[Retrieval appendix for content omitted from this request. Leads require read_evidence and trace_evidence.]\n" +
-    `- node ${nodeId(14)} (current session · user): ${userText(14)}`,
+    "[Related memories for content omitted from this request. They require read_evidence and trace_evidence.]\n" +
+    `- memory node ${memoryNodeId(14)} (current session · user): ${userText(14)}`,
 };
 
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
@@ -147,10 +150,10 @@ const currentRequest = Effect.fnUntraced(function* (messages: readonly StoredMes
     state,
     sources: {
       ...lookupSources({
-        toolResultId: (toolCallId) => (toolCallId === "long-tool" ? "node-tool-result" : null),
-        nodeText,
+        toolResultId: (toolCallId) => (toolCallId === "long-tool" ? "entry-tool-result" : null),
+        memoryNodeText,
       }),
-      retrievalAppendix: () => Effect.succeed(retrieval),
+      relatedMemories: () => Effect.succeed(retrieval),
     },
     budget: { leaveOutAt: 1_000_000, inputCeiling: 1_000_000 },
   });
@@ -199,12 +202,16 @@ export const evaluateCompactionEffect: Effect.Effect<
     concurrency: "unbounded",
   });
   const final = currentRequests.at(-1) ?? [];
-  const appendix = final.find((message) => messageText(message).startsWith("[Retrieval appendix"));
-  const appendixText = isTruthy(appendix) ? messageText(appendix) : "";
-  const retrievalTokens = isTruthy(appendix) ? estimateTokens(appendix) : 0;
-  const evidenceReachRate = appendixText.includes(nodeId(14)) ? 1 : 0;
+  const relatedMemories = final.find((message) =>
+    messageText(message).startsWith("[Related memories"),
+  );
+  const relatedMemoriesText = isTruthy(relatedMemories) ? messageText(relatedMemories) : "";
+  const retrievalTokens = isTruthy(relatedMemories) ? estimateTokens(relatedMemories) : 0;
+  const evidenceReachRate = relatedMemoriesText.includes(memoryNodeId(14)) ? 1 : 0;
   const correctionAppliedRate =
-    appendixText.includes("목요일 오후") && !appendixText.includes(nodeId(3)) ? 1 : 0;
+    relatedMemoriesText.includes("목요일 오후") && !relatedMemoriesText.includes(memoryNodeId(3))
+      ? 1
+      : 0;
   const legacy = profile(
     "legacy-conservative (10-statement combined summary, 4 raw statements, no retrieval)",
     legacyRequests,

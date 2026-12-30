@@ -12,16 +12,13 @@ import {
 } from "effect";
 import { SqlClient, type Statement } from "effect/sql";
 import { Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
-import { AppEvents } from "../events/app-events.ts";
+import { ChangeEvents } from "../events/changes.ts";
 import { BoardStorageFailed, BoardStorageReason } from "./goal-task-attempts.ts";
-import { BoardAuthor, type GoalTaskStatus } from "../workflow/goal-task.ts";
-import {
-  ownerWorkflowEngineLayer,
-  suspendedRetrySchedule,
-} from "../workflow/owner-workflow-engine.ts";
-import { executionSubjects } from "../workflow/execution-subjects.ts";
-import { OwnerWorkflowAdmission } from "../workflow/owner-workflow-storage.ts";
-import { Workflows, WorkflowStorageError } from "../workflow/workflow.ts";
+import { BoardAuthor, type GoalTaskStatus } from "../goals/goal-task.ts";
+import { durableWorkflowEngineLayer, suspendedRetrySchedule } from "../durable-workflows/engine.ts";
+import { executionSubjects } from "../goals/execution-subjects.ts";
+import { DurableWorkflowStarts } from "../durable-workflows/storage.ts";
+import { GoalStates, GoalStateStorageError } from "../goals/goal-state.ts";
 import { tagOf } from "../runtime/failure-tag.ts";
 import {
   DecisionAnswer,
@@ -29,7 +26,7 @@ import {
   type DecisionState as DecisionStateCases,
   goalWideDecisionId,
   DeveloperDecisionRequest,
-  preReleaseChoices,
+  goalMergeReviewChoices,
 } from "./contracts.ts";
 import {
   DecisionKind,
@@ -49,7 +46,7 @@ const decisionSubject: (kind: DecisionKind) => "goalTask" | "goal" = DecisionKin
   ProtectedBranchMerge: () => "goal" as const,
   MergeConflict: () => "goal" as const,
   SpecVerificationRejected: () => "goal" as const,
-  PreReleaseReview: () => "goal" as const,
+  GoalMergeReview: () => "goal" as const,
 });
 
 /**
@@ -65,7 +62,7 @@ const decisionChoices = {
   MergeConflict: { resolved: null, stop: null },
   FileOverlap: { wait: "ready", proceed: "ready" },
   SpecVerificationRejected: { redesign: null, update_wiki: null },
-  PreReleaseReview: { merge: null, create_pr: null, manual_merge: null, rework: null },
+  GoalMergeReview: { merge: null, create_pr: null, manual_merge: null, rework: null },
 } as const satisfies {
   readonly [Tag in keyof typeof DecisionAnswer.cases]: Record<
     (typeof DecisionAnswer.cases)[Tag]["to"]["fields"]["choice"]["Type"],
@@ -82,7 +79,7 @@ const answeredGoalTaskStatus: (answer: DecisionAnswer) => GoalTaskStatus | null 
     MergeConflict: ({ choice }) => decisionChoices.MergeConflict[choice],
     FileOverlap: ({ choice }) => decisionChoices.FileOverlap[choice],
     SpecVerificationRejected: ({ choice }) => decisionChoices.SpecVerificationRejected[choice],
-    PreReleaseReview: ({ choice }) => decisionChoices.PreReleaseReview[choice],
+    GoalMergeReview: ({ choice }) => decisionChoices.GoalMergeReview[choice],
   });
 
 /** Where a request stands (`contracts.ts`). */
@@ -105,7 +102,7 @@ export type DecisionOccasion = Data.TaggedEnum<{
    * Keyed by the Goal head, so a rework's new head asks anew, and by the Goal's closed reviews,
    * so a review a 4-A answer closed is asked anew at the same head.
    */
-  PreReleaseReview: { readonly head: string; readonly closed: number };
+  GoalMergeReview: { readonly head: string; readonly closed: number };
 }>;
 export const DecisionOccasion = Data.taggedEnum<DecisionOccasion>();
 
@@ -120,7 +117,7 @@ const occasionKey = (occasion: DecisionOccasion) =>
     MergeConflict: ({ goalHead, targetHead }) => `merge_conflict:${goalHead}:${targetHead}`,
     FileOverlap: ({ otherGoalInstanceId }) => `file_overlap:${otherGoalInstanceId}`,
     SpecVerificationRejected: ({ answered }) => `spec_verification_rejected:${answered}`,
-    PreReleaseReview: ({ head, closed }) => `pre_release_review:${head}:${closed}`,
+    GoalMergeReview: ({ head, closed }) => `goal_merge_review:${head}:${closed}`,
   });
 
 /** An occasion and the facts seen at it, both of one kind. */
@@ -182,7 +179,7 @@ export class DeveloperDecisionRefused extends Schema.TaggedError<
 export const DeveloperDecisionExecution = Workflow.make(developerDecisionWorkflow, {
   payload: DeveloperDecisionPayload,
   success: Schema.Struct({ answer: DecisionAnswer, applied: Schema.Boolean }),
-  error: WorkflowStorageError,
+  error: GoalStateStorageError,
   idempotencyKey: ({ sessionId, goalInstanceId, goalTaskId, key }) =>
     [sessionId, goalInstanceId, goalTaskId, key].join("\u0000"),
   suspendedRetrySchedule,
@@ -198,14 +195,14 @@ const DecisionAnswered = DurableDeferred.make("DeveloperDecision/Answer", {
  */
 const applyAnswer = (payload: DeveloperDecisionPayload, answer: DecisionAnswer) =>
   Effect.gen(function* () {
-    const workflows = yield* Workflows;
+    const goalStates = yield* GoalStates;
     const to = answeredGoalTaskStatus(answer);
     if (
       to === null ||
-      (yield* workflows.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId
+      (yield* goalStates.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId
     )
       return false;
-    return yield* workflows
+    return yield* goalStates
       .transitionGoalTask(
         payload.sessionId,
         {
@@ -228,7 +225,7 @@ const decisionHandler = (payload: DeveloperDecisionPayload) =>
     const applied = yield* Activity.make({
       name: "DeveloperDecision/ApplyAnswer",
       success: Schema.Boolean,
-      error: WorkflowStorageError,
+      error: GoalStateStorageError,
       execute: applyAnswer(payload, answer),
     });
     return { answer, applied };
@@ -257,9 +254,9 @@ const answerFits = (kind: DecisionKind, answer: DecisionAnswer) =>
       ProtectedBranchMerge: ({ prAvailable }) =>
         DecisionAnswer.guards.ProtectedBranchMerge(answer) &&
         (answer.choice !== "create_pr" || prAvailable),
-      PreReleaseReview: (facts) =>
-        DecisionAnswer.guards.PreReleaseReview(answer) &&
-        preReleaseChoices(facts).includes(answer.choice),
+      GoalMergeReview: (facts) =>
+        DecisionAnswer.guards.GoalMergeReview(answer) &&
+        goalMergeReviewChoices(facts).includes(answer.choice),
     },
     (other) => tagOf(other) === tagOf(answer),
   );
@@ -269,12 +266,12 @@ const sameAnswer = (left: DecisionAnswer, right: DecisionAnswer) =>
 
 const make = Effect.gen(function* () {
   const engine = yield* WorkflowEngine.WorkflowEngine;
-  const admission = yield* OwnerWorkflowAdmission;
-  const workflows = yield* Workflows;
+  const workflowStarts = yield* DurableWorkflowStarts;
+  const goalStates = yield* GoalStates;
   const sql = yield* SqlClient.SqlClient;
   const subjects = yield* executionSubjects;
   // Requests ride on board changes, so pages refresh them with the board.
-  const events = yield* AppEvents;
+  const events = yield* ChangeEvents;
   const provideEngine = <A, E>(effect: Effect.Effect<A, E, WorkflowEngine.WorkflowEngine>) =>
     Effect.provideService(effect, WorkflowEngine.WorkflowEngine, engine);
   const storageFailed = <C>(cause: C) =>
@@ -326,11 +323,11 @@ const make = Effect.gen(function* () {
       END AS state,
       answer.exit_json -> '$.value' AS answer_json,
       closure.reason AS close_reason
-    FROM owner_workflow_executions e
+    FROM durable_workflow_executions e
     JOIN developer_decision_facts facts ON facts.execution_id = e.execution_id
       AND facts.seq = (SELECT max(latest.seq) FROM developer_decision_facts latest
         WHERE latest.execution_id = e.execution_id)
-    LEFT JOIN owner_workflow_deferreds answer ON answer.execution_id = e.execution_id
+    LEFT JOIN durable_workflow_deferreds answer ON answer.execution_id = e.execution_id
       AND answer.deferred_name = ${DecisionAnswered.name}
       AND answer.exit_json ->> '$._tag' = 'Success'
     LEFT JOIN developer_decision_closures closure ON closure.execution_id = e.execution_id
@@ -355,7 +352,7 @@ const make = Effect.gen(function* () {
     `request.state = 'Pending' AND request.execution_status IN ('running', 'suspended')`,
   );
   /** The request's Goal is still its session's current Goal. */
-  const currentGoal = sql.literal(`EXISTS (SELECT 1 FROM workflow_goal_identities identity
+  const currentGoal = sql.literal(`EXISTS (SELECT 1 FROM goal_identities identity
     WHERE identity.session_id = request.session_id
       AND identity.goal_instance_id = request.goal_instance_id)`);
   const replacedGoal: Condition = sql`NOT ${currentGoal}`;
@@ -435,7 +432,7 @@ const make = Effect.gen(function* () {
         VALUES (${executionId}, ${seq}, ${json}, ${now})`,
     );
 
-  const pointer = (sessionId: string) => workflows.goalInstanceId(sessionId);
+  const pointer = (sessionId: string) => goalStates.goalInstanceId(sessionId);
 
   /** Records why, then interrupts. A restart finishes a close whose interrupt did not happen. */
   const closeOne = (
@@ -466,7 +463,7 @@ const make = Effect.gen(function* () {
 
   // Finish closes that a crash interrupted, and close waits whose Goal was replaced meanwhile.
   const unfinishedCloses = yield* sql`
-    SELECT e.execution_id AS "requestId" FROM owner_workflow_executions e
+    SELECT e.execution_id AS "requestId" FROM durable_workflow_executions e
     JOIN developer_decision_closures closure ON closure.execution_id = e.execution_id
     WHERE e.workflow_name = ${developerDecisionWorkflow} AND e.status IN ('running', 'suspended')
     ORDER BY e.execution_id`.pipe(decoded(RequestIdRow));
@@ -510,7 +507,7 @@ const make = Effect.gen(function* () {
             ),
           ),
           Match.when("goalTask", () =>
-            workflows.get(input.sessionId).pipe(
+            goalStates.get(input.sessionId).pipe(
               Effect.flatMap((state) =>
                 Effect.fromOption(
                   Option.fromUndefinedOr(
@@ -522,7 +519,7 @@ const make = Effect.gen(function* () {
               // The Goal task moves first: a wait never exists for a Goal task Goal orchestration still runs.
               Effect.flatMap((goalTask) =>
                 Effect.when(
-                  workflows.transitionGoalTask(
+                  goalStates.transitionGoalTask(
                     input.sessionId,
                     {
                       goalTaskId: input.goalTaskId,
@@ -541,7 +538,7 @@ const make = Effect.gen(function* () {
         );
         const json = yield* mapStoreFailure(encodeKind(input.kind));
         const admitted = yield* mapStoreFailure(
-          admission.admit(
+          workflowStarts.admit(
             { workflow: DeveloperDecisionExecution, executionId: requestId, payload },
             insertFacts(requestId, 1, json).pipe(
               Effect.andThen(
@@ -670,8 +667,8 @@ const make = Effect.gen(function* () {
         WHERE ${sql.and([
           inScope(DecisionScope.Goal({ sessionId, goalInstanceId })),
           answered,
-          sql`NOT EXISTS (SELECT 1 FROM developer_decision_followups followup
-            WHERE followup.request_id = request.request_id)`,
+          sql`NOT EXISTS (SELECT 1 FROM applied_developer_decisions applied
+            WHERE applied.request_id = request.request_id)`,
         ])}`.pipe(aggregated(Schema.Array(AnsweredRequest))),
 
     /**
@@ -721,7 +718,7 @@ export class DeveloperDecisions extends Context.Service<
     Layer.effect(DeveloperDecisions, make),
     DeveloperDecisionExecution.toLayer(decisionHandler),
   ).pipe(
-    Layer.provide([Workflows.layer, AppEvents.layer]),
-    Layer.provideMerge(ownerWorkflowEngineLayer),
+    Layer.provide([GoalStates.layer, ChangeEvents.layer]),
+    Layer.provideMerge(durableWorkflowEngineLayer),
   );
 }

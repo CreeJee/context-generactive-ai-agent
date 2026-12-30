@@ -3,7 +3,7 @@ import { Option } from "effect";
 import { modelOptions, offeredModels, pickedModel } from "./model-options.ts";
 
 const endpointModels = offeredModels({
-  catalog: {
+  modelList: {
     models: [
       {
         provider: "openai-compatible",
@@ -35,7 +35,7 @@ describe("modelOptions", () => {
     ).toEqual(current);
   });
 
-  it("still offers a running model no catalog listed", () => {
+  it("still offers a running model no model list listed", () => {
     const current = Option.some({ provider: "openai", model: "gone-1", reasoningEffort: "low" });
     expect(modelOptions({ models: endpointModels, current })).toMatchObject([
       { currentValue: "gone-1", options: [{ value: "home:glm" }, { value: "gone-1" }] },

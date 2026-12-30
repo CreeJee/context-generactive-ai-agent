@@ -2,12 +2,12 @@ import { NodeServices } from "@effect/platform-node";
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { layer } from "@effect/vitest";
 import { expect } from "vite-plus/test";
-import { GlobalConfig } from "../../src/config/global-config.ts";
-import { runImportPass } from "../../src/cli/import-run.ts";
-import { importStatus } from "../../src/cli/import-status.ts";
+import { GlobalSettings } from "../../src/settings/global.ts";
+import { runConversationImport } from "../../src/cli/import-run.ts";
+import { conversationImportStatus } from "../../src/cli/import-status.ts";
 import { readOnlyMemoryLayer } from "../../src/cli/read-only-storage.ts";
 import { writableMemoryLayer } from "../../src/cli/writable-storage.ts";
-import { StorageLockHeld, lockStorageRoot } from "../../src/runtime/storage-lock.ts";
+import { StorageLockHeld, lockStorageFolder } from "../../src/runtime/storage-lock.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { fakeEmbedderLayer } from "../../src/testing/fake-embedder.ts";
@@ -15,7 +15,7 @@ import { claudeLines, writeTranscript } from "../support/transcripts.ts";
 
 /**
  * What types cannot show about importing from the CLI: that a second writer is refused instead of
- * taking a storage folder the app owns, that one pass over a transcript the app never saw ends up
+ * taking a storage folder the engine owns, that one pass over a transcript the engine never saw ends up
  * in memory that `find-memory` reaches, and that interpretation stays off unless it is asked for.
  */
 
@@ -36,11 +36,11 @@ const fixture = Effect.fnUntraced(function* () {
 
 layer(NodeServices.layer)((it) => {
   it.effect(
-    "imports a conversation the app never saw and finds it again",
+    "imports a conversation the engine never saw and finds it again",
     () =>
       Effect.gen(function* () {
         const { home, projectRoot, storage } = yield* fixture();
-        const result = yield* runImportPass({
+        const result = yield* runConversationImport({
           storage,
           interpret: false,
           noIndex: false,
@@ -64,7 +64,7 @@ layer(NodeServices.layer)((it) => {
           const project = projects.find((entry) => entry.root === projectRoot);
           if (project === undefined)
             return expect.unreachable("the transcript's folder was not registered");
-          const status = yield* importStatus({ storage, importsHome: home });
+          const status = yield* conversationImportStatus({ storage, importsHome: home });
           const search = yield* MemorySearch;
           const matches = yield* search.find({
             query: "회상 기준",
@@ -86,12 +86,16 @@ layer(NodeServices.layer)((it) => {
     { timeout: 120_000 },
   );
 
-  it.effect("refuses to import while another backend owns the storage", () =>
+  it.effect("refuses to import while another engine owns the storage", () =>
     Effect.gen(function* () {
       const { home, storage } = yield* fixture();
-      // The app's own lock, taken exactly as the server takes it.
-      yield* lockStorageRoot({ storageRoot: storage, port: 5173, instanceId: "app-under-test" });
-      const refused = yield* GlobalConfig.pipe(
+      // The engine's own lock, taken exactly as the server takes it.
+      yield* lockStorageFolder({
+        storageFolder: storage,
+        port: 5173,
+        instanceId: "app-under-test",
+      });
+      const refused = yield* GlobalSettings.pipe(
         Effect.flatMap((config) => config.read),
         // @effect-diagnostics-next-line strictEffectProvide:off
         Effect.provide(

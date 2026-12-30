@@ -4,10 +4,10 @@ import { FetchHttpClient } from "effect/http";
 import {
   ReportDelivery,
   parseWebhookUrl,
-  webhookConfigKey,
-  type ReportSend,
-} from "../../src/report/discord-webhook.ts";
-import { ReportDeliveryResult } from "../../src/report/delivery-contract.ts";
+  webhookSettingsKey,
+  type ReviewedProblemReport,
+} from "../../src/problem-reports/discord-webhook.ts";
+import { ReportDeliveryResult } from "../../src/problem-reports/delivery-contract.ts";
 
 interface Reply {
   readonly status: number;
@@ -51,9 +51,9 @@ const fakeDiscord = Effect.fnUntraced(function* (replies: readonly Reply[]) {
       }),
     );
   };
-  const configured = yield* deliveryWith({ [webhookConfigKey]: webhookUrl });
+  const configured = yield* deliveryWith({ [webhookSettingsKey]: webhookUrl });
   const delivery = {
-    send: (report: ReportSend, resend: boolean) =>
+    send: (report: ReviewedProblemReport, resend: boolean) =>
       configured.send(report, resend).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch)),
   };
   return { delivery, received, arrived, release };
@@ -76,11 +76,11 @@ describe("report delivery to a Discord webhook", () => {
       expect(yield* Effect.flip(missing.send(report("a"), false))).toMatchObject({
         reason: "not_configured",
       });
-      const invalid = yield* deliveryWith({ [webhookConfigKey]: "https://example.com/hook" });
+      const invalid = yield* deliveryWith({ [webhookSettingsKey]: "https://example.com/hook" });
       expect(yield* Effect.flip(invalid.send(report("a"), false))).toMatchObject({
         reason: "invalid_webhook_url",
       });
-      const configured = yield* deliveryWith({ [webhookConfigKey]: webhookUrl });
+      const configured = yield* deliveryWith({ [webhookSettingsKey]: webhookUrl });
       expect(yield* configured.status).toEqual({ configured: true, webhookIdSuffix: "5678" });
     }).pipe(Effect.scoped),
   );

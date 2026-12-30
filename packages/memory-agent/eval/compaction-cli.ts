@@ -10,7 +10,7 @@ const report = Effect.tap(evaluateCompactionEffect, (result) =>
       `- current: ${result.current.averageInputTokens} avg input tokens, ${percent(result.current.averageCacheableRatio)} cacheable prefix, ${result.current.providerCalls} provider calls (${result.current.summaryCalls} summary)`,
       `- input token reduction: ${percent(result.inputTokenReduction)}`,
       `- cacheable-prefix gain: ${percent(result.cacheableRatioGain)}`,
-      `- evidence reach: ${percent(result.evidenceReachRate)}, correction applied: ${percent(result.correctionAppliedRate)}, retrieval appendix: ${result.retrievalTokens}/600 tokens`,
+      `- evidence reach: ${percent(result.evidenceReachRate)}, correction applied: ${percent(result.correctionAppliedRate)}, related memories: ${result.retrievalTokens}/600 tokens`,
       `- thresholds: ${JSON.stringify(result.thresholds)}`,
     ].join("\n"),
   ),

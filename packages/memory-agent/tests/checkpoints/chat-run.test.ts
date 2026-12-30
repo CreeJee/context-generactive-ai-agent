@@ -1,7 +1,7 @@
 import { Array as Arr, Effect, FileSystem, HashMap, Option, Path, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { git } from "../../src/testing/goal-board.ts";
 import type { ScriptedResponder, ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { openPage } from "../support/chat-client.ts";
@@ -118,8 +118,8 @@ testAgent({ testProvider: { responder } })("a chat run's point to go back to", (
         const { sessionId, page, points } = yield* conversation;
         yield* page.send("only look");
         // Both calls were let through to run.
-        const results = (yield* (yield* Nodes).session(sessionId)).filter(
-          (node) => node.kind === "tool_result",
+        const results = (yield* (yield* MemoryNodes).session(sessionId)).filter(
+          (memoryNode) => memoryNode.kind === "tool_result",
         );
         expect(results).toHaveLength(2);
         expect(yield* points).toEqual([]);

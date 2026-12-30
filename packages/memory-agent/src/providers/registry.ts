@@ -3,7 +3,7 @@ import { Iterable, MutableHashMap, Option, Context, Effect, Layer } from "effect
 import {
   ProviderUnavailable,
   type AgentModelRuntime,
-  type CatalogTarget,
+  type ModelListTarget,
   type ModelSelection,
   type ProviderConfiguration,
   type ProviderId,
@@ -17,7 +17,7 @@ export interface ProviderRegistryApi {
    * it names, not of the selected one.
    */
   readonly configurationOf: (
-    target: CatalogTarget,
+    target: ModelListTarget,
   ) => Effect.Effect<ProviderConfiguration, ProviderUnavailable>;
   /** The runtime a selection runs on; a compatible one runs on the endpoint account it names. */
   readonly runtime: (

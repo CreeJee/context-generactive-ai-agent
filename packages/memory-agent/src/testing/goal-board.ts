@@ -3,17 +3,17 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Context, Effect, FileSystem, Layer, Option, Path, Schedule, type Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SqlClient } from "effect/sql";
-import { GlobalConfig } from "../config/global-config.ts";
-import { BoardSettings } from "../config/board-settings.ts";
-import { StorageRoot } from "../config/storage-root.ts";
+import { GlobalSettings } from "../settings/global.ts";
+import { BoardSettings } from "../settings/board-settings.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { Database } from "../db/database.ts";
-import { AppEvents } from "../events/app-events.ts";
+import { ChangeEvents } from "../events/changes.ts";
 import { canonicalPathEffect } from "../files/paths.ts";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import {
   GoalTaskAgent,
   GoalTaskAgentResult,
-  GoalTaskVerdict,
+  VerificationResult,
   GoalTaskVerifier,
   GoalConflictResolver,
   GoalVerifier,
@@ -26,14 +26,14 @@ import {
 } from "../goal-board/goal-task-agent.ts";
 import { GoalTaskFailure } from "../goal-board/goal-task-failure-reasons.ts";
 import { GoalTaskApprovalReviewer } from "../goal-board/goal-task-approval.ts";
-import { GoalOrder } from "../goal-board/goal-order.ts";
-import { GoalSchedules } from "../goal-board/goal-schedules.ts";
-import { BoardHealth } from "../goal-board/board-health.ts";
-import { GoalMerges } from "../goal-board/merge-queue.ts";
-import { ProjectScheduler } from "../goal-board/scheduler.ts";
+import { GoalExecutionOrder } from "../goal-board/goal-execution-order.ts";
+import { GoalMergeSettingsStore } from "../goal-board/goal-merge-settings.ts";
+import { GoalOrchestrationHealth } from "../goal-board/goal-orchestration-health.ts";
+import { GoalMergeQueue } from "../goal-board/goal-merge-queue.ts";
+import { GoalScheduler } from "../goal-board/goal-scheduler.ts";
 import { GoalTaskAttempts, type GoalTaskAttemptKey } from "../goal-board/goal-task-attempts.ts";
-import { executionSubjects } from "../workflow/execution-subjects.ts";
-import { ExpectedResultLedger } from "../workflow/expected-result-ledger.ts";
+import { executionSubjects } from "../goals/execution-subjects.ts";
+import { ExpectedResultVerdicts } from "../goals/expected-result-verdicts.ts";
 import { DeveloperDecisions } from "../goal-board/developer-decision.ts";
 import {
   goalTaskAttemptExecutionLayer,
@@ -41,26 +41,26 @@ import {
   goalTaskQueueFactoryLayer,
   GoalTaskQueueGate,
   goalTaskQueueWorkerLayer,
-  GoalTaskRuns,
+  ActiveGoalTaskAgents,
 } from "../goal-board/goal-task-queue.ts";
 import { gitGoalTaskWorktreesLayer } from "../goal-board/git-worktrees.ts";
 import { persistedQueueStoreLayer } from "../goal-board/goal-task-queue-store.ts";
-import { GoalTaskWorkspaceJanitor } from "../goal-board/workspace-janitor.ts";
+import { GoalTaskWorktreeCleanup } from "../goal-board/worktree-cleanup.ts";
 import { GoalTaskWorktrees } from "../goal-board/worktree.ts";
 import { Projects } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
-import { ownerWorkflowEngineLayer } from "../workflow/owner-workflow-engine.ts";
-import { StartingRuns, workflowRunBindings } from "../workflow/run-bindings.ts";
-import { BoardAuthor } from "../workflow/goal-task.ts";
+import { durableWorkflowEngineLayer } from "../durable-workflows/engine.ts";
+import { StartingRuns, goalExecutionBindings } from "../goals/run-bindings.ts";
+import { BoardAuthor } from "../goals/goal-task.ts";
 import {
   NewGoalResolution,
-  Workflows,
+  GoalStates,
   type GoalTask,
   type WritePlan,
-} from "../workflow/workflow.ts";
-import { BoardActions } from "../goal-board/board-actions.ts";
+} from "../goals/goal-state.ts";
+import { BoardEdits } from "../goal-board/board-edits.ts";
 import { GoalOrchestration } from "../goal-board/goal-orchestration.ts";
-import { boardOps } from "../goal-board/board-ops.ts";
+import { goalOrchestrationEdits } from "../goal-board/goal-orchestration-edits.ts";
 
 /**
  * Goal board test owners: the Goal task queue, its workflow engine and store over one SQLite file, with
@@ -139,27 +139,27 @@ export const scriptedAgent = (run: (run: GoalTaskAgentRun) => Effect.Effect<Goal
 const goalTaskQueueOwnerBase = (fixture: BoardFixture, cores: number) =>
   goalTaskQueueFactoryLayer.pipe(
     Layer.provideMerge(GoalTaskQueueGate.layer),
-    Layer.provideMerge(GoalTaskWorkspaceJanitor.layer),
+    Layer.provideMerge(GoalTaskWorktreeCleanup.layer),
     Layer.provideMerge(BoardSettings.layer(cores)),
-    Layer.provideMerge(GlobalConfig.layer),
-    Layer.provideMerge(ownerWorkflowEngineLayer),
+    Layer.provideMerge(GlobalSettings.layer),
+    Layer.provideMerge(durableWorkflowEngineLayer),
     Layer.provideMerge(persistedQueueStoreLayer({ pollInterval: "50 millis" })),
     Layer.provideMerge(
       Layer.mergeAll(
-        Workflows.layer,
+        GoalStates.layer,
         DeveloperDecisions.layer,
         GoalTaskAttempts.layer,
-        GoalTaskRuns.layer,
-        GoalOrder.layer,
-        GoalSchedules.layer,
+        ActiveGoalTaskAgents.layer,
+        GoalExecutionOrder.layer,
+        GoalMergeSettingsStore.layer,
         gitGoalTaskWorktreesLayer(fixture.worktrees),
         Sessions.layer.pipe(Layer.provideMerge(Projects.layer)),
-        AppEvents.layer,
+        ChangeEvents.layer,
         StartingRuns.layer,
       ),
     ),
     Layer.provideMerge(
-      Layer.mergeAll(Database.layer(fixture.database), StorageRoot.layer(fixture.storage)),
+      Layer.mergeAll(Database.layer(fixture.database), EngineDataDirectory.layer(fixture.storage)),
     ),
     Layer.provideMerge(nodePlatformLayer),
   );
@@ -168,7 +168,7 @@ const goalTaskQueueOwnerBase = (fixture: BoardFixture, cores: number) =>
 const passingGoalVerifier = Layer.succeed(
   GoalVerifier,
   GoalVerifier.of({
-    verify: () => Effect.succeed(GoalTaskVerdict.Passed({ evidence: ["goal verified"] })),
+    verify: () => Effect.succeed(VerificationResult.Passed({ evidence: ["goal verified"] })),
   }),
 );
 
@@ -178,7 +178,7 @@ const passingExpectedResultVerifier = Layer.succeed(
   ExpectedResultVerifier.of({
     verify: (input) =>
       Effect.succeed(
-        GoalTaskVerdict.Passed({ evidence: [`expected result ${input.expectedResult.id} met`] }),
+        VerificationResult.Passed({ evidence: [`expected result ${input.expectedResult.id} met`] }),
       ),
   }),
 );
@@ -203,7 +203,7 @@ const approvingGoalTaskReviewer = Layer.succeed(
 );
 
 /**
- * An owner with Goal orchestration, the project scheduler, the merge queue and the board
+ * An owner with Goal orchestration, the Goal Scheduler, the Goal Merge queue and the board
  * actions; looks happen every 50ms.
  */
 export const boardOwner = (owner: {
@@ -216,19 +216,19 @@ export const boardOwner = (owner: {
   readonly goalTaskReviewer?: Layer.Layer<GoalTaskApprovalReviewer>;
   readonly cores?: number;
 }) =>
-  BoardActions.layer.pipe(
+  BoardEdits.layer.pipe(
     Layer.provideMerge(
       GoalOrchestration.layer({ pollInterval: "50 millis", backoff: "50 millis" }),
     ),
     Layer.provideMerge(owner.goalTaskReviewer ?? approvingGoalTaskReviewer),
-    Layer.provideMerge(GoalMerges.layer),
-    Layer.provideMerge(BoardHealth.layer),
-    Layer.provideMerge(ProjectScheduler.layer),
+    Layer.provideMerge(GoalMergeQueue.layer),
+    Layer.provideMerge(GoalOrchestrationHealth.layer),
+    Layer.provideMerge(GoalScheduler.layer),
     Layer.provideMerge(owner.verifier),
     Layer.provideMerge(owner.goalVerifier ?? passingGoalVerifier),
     Layer.provideMerge(owner.expectedResultVerifier ?? passingExpectedResultVerifier),
     Layer.provideMerge(owner.conflictResolver ?? unavailableConflictResolver),
-    Layer.provideMerge(ExpectedResultLedger.layer),
+    Layer.provideMerge(ExpectedResultVerdicts.layer),
     Layer.provideMerge(DomainQuestions.layer),
     Layer.provideMerge(goalTaskQueueOwner(owner)),
   );
@@ -244,11 +244,11 @@ export const openBoardOwner = Effect.fnUntraced(function* (
   scope: Scope.Scope,
   options: {
     readonly agent: (run: GoalTaskAgentRun) => Effect.Effect<GoalTaskAgentResult>;
-    readonly verify?: (input: GoalTaskVerification) => Effect.Effect<GoalTaskVerdict>;
-    readonly verifyGoal?: (input: GoalVerification) => Effect.Effect<GoalTaskVerdict>;
+    readonly verify?: (input: GoalTaskVerification) => Effect.Effect<VerificationResult>;
+    readonly verifyGoal?: (input: GoalVerification) => Effect.Effect<VerificationResult>;
     readonly verifyExpectedResult?: (
       input: ExpectedResultVerification,
-    ) => Effect.Effect<GoalTaskVerdict>;
+    ) => Effect.Effect<VerificationResult>;
     /** Resolves a conflict with the user's branch; without it every conflict goes to a person. */
     readonly resolveConflict?: (
       input: GoalConflictResolution,
@@ -270,7 +270,7 @@ export const openBoardOwner = Effect.fnUntraced(function* (
               options.verify ??
               ((input) =>
                 Effect.succeed(
-                  GoalTaskVerdict.Passed({ evidence: [`verified ${input.goalTask.id}`] }),
+                  VerificationResult.Passed({ evidence: [`verified ${input.goalTask.id}`] }),
                 )),
           }),
         ),
@@ -279,7 +279,7 @@ export const openBoardOwner = Effect.fnUntraced(function* (
           GoalVerifier.of({
             verify:
               options.verifyGoal ??
-              (() => Effect.succeed(GoalTaskVerdict.Passed({ evidence: ["goal verified"] }))),
+              (() => Effect.succeed(VerificationResult.Passed({ evidence: ["goal verified"] }))),
           }),
         ),
         expectedResultVerifier: Layer.succeed(
@@ -289,7 +289,7 @@ export const openBoardOwner = Effect.fnUntraced(function* (
               options.verifyExpectedResult ??
               ((input) =>
                 Effect.succeed(
-                  GoalTaskVerdict.Passed({
+                  VerificationResult.Passed({
                     evidence: [`expected result ${input.expectedResult.id} met`],
                   }),
                 )),
@@ -323,8 +323,8 @@ export const waitForGoalTasks = Effect.fn("waitForGoalTasks")(function* (
   sessionId: string,
   ready: (goalTasks: ReadonlyArray<GoalTask>) => boolean,
 ) {
-  const workflows = yield* Workflows;
-  return yield* workflows.get(sessionId).pipe(
+  const goalStates = yield* GoalStates;
+  return yield* goalStates.get(sessionId).pipe(
     Effect.map((state) => state.plan?.goalTasks ?? []),
     Effect.repeat({ until: ready, schedule: Schedule.spaced("10 millis") }),
     Effect.timeout("15 seconds"),
@@ -403,20 +403,20 @@ export const executingSession = Effect.fn("executingSession")(function* (
 ) {
   const project = { id: projectId };
   const session = yield* (yield* Sessions).create(project.id, null, null, null, worktreePath);
-  const workflows = yield* Workflows;
-  yield* workflows.writeGoal(session.id, goalInput);
-  yield* workflows.writePlan(session.id, {
+  const goalStates = yield* GoalStates;
+  yield* goalStates.writeGoal(session.id, goalInput);
+  yield* goalStates.writePlan(session.id, {
     summary: "Goal tasks",
     goalTasks,
     risks: [],
     openQuestions: [],
     status: "ready",
   });
-  const ops = boardOps(workflows);
+  const goalTaskEdits = goalOrchestrationEdits(goalStates);
   yield* Effect.forEach(
     Object.entries(boundaries),
     ([goalTaskId, files]) =>
-      ops.editGoalTask(
+      goalTaskEdits.editGoalTask(
         session.id,
         goalTaskId,
         { boundaries: files },
@@ -424,9 +424,9 @@ export const executingSession = Effect.fn("executingSession")(function* (
       ),
     { discard: true, concurrency: 1 },
   );
-  yield* workflows.move(session.id, "run");
+  yield* goalStates.move(session.id, "run");
   const goalInstanceId = Option.getOrThrow(
-    Option.fromNullishOr(yield* workflows.goalInstanceId(session.id)),
+    Option.fromNullishOr(yield* goalStates.goalInstanceId(session.id)),
   );
   return { sessionId: session.id, projectId: project.id, goalInstanceId };
 });
@@ -456,9 +456,9 @@ export const assignGoalTask = Effect.fn("assignGoalTask")(function* (
   goalTaskId: string,
   notes: readonly string[] = [],
 ) {
-  const workflows = yield* Workflows;
+  const goalStates = yield* GoalStates;
   const attempts = yield* GoalTaskAttempts;
-  const state = yield* workflows.transitionGoalTask(
+  const state = yield* goalStates.transitionGoalTask(
     board.sessionId,
     { goalTaskId, from: "ready", to: "in_progress" },
     BoardAuthor.cases.Run.make({ runId: "test" }),
@@ -490,23 +490,23 @@ export const assignGoalTask = Effect.fn("assignGoalTask")(function* (
  */
 export const replaceGoal = Effect.fn("replaceGoal")(function* (sessionId: string) {
   const sql = yield* SqlClient.SqlClient;
-  const workflows = yield* Workflows;
+  const goalStates = yield* GoalStates;
   const runId = `${sessionId}:new-goal`;
-  yield* workflows.move(sessionId, "goal");
+  yield* goalStates.move(sessionId, "goal");
   const [revision] = yield* sql<{ readonly id: number | null }>`SELECT MAX(id) AS id
-    FROM workflow_state_revisions WHERE session_id = ${sessionId}`;
-  yield* (yield* workflowRunBindings).bind(sessionId, runId, Number(revision?.id));
+    FROM goal_state_revisions WHERE session_id = ${sessionId}`;
+  yield* (yield* goalExecutionBindings).bind(sessionId, runId, Number(revision?.id));
   yield* sql`INSERT INTO chat_runs (run_id, thread_id, status, started_at)
     VALUES (${runId}, ${sessionId}, 'running', 0)`;
-  yield* workflows.requestNewGoal(sessionId, runId, {
+  yield* goalStates.requestNewGoal(sessionId, runId, {
     action: "new_independent_goal",
-    previousGoalInstanceId: yield* workflows.goalInstanceId(sessionId),
+    previousGoalInstanceId: yield* goalStates.goalInstanceId(sessionId),
     reason: "Another task",
     goal: { ...goalInput, statement: "Run other Goal tasks" },
   });
   yield* sql`UPDATE chat_runs SET status = 'completed' WHERE run_id = ${runId}`;
   yield* (yield* StartingRuns).leave(runId);
-  const resolution = yield* workflows.resolveNewGoalRequest(sessionId, runId);
+  const resolution = yield* goalStates.resolveNewGoalRequest(sessionId, runId);
   if (!NewGoalResolution.$is("applied")(resolution))
     return yield* Effect.die(`the new Goal was not applied: ${resolution._tag}`);
   return resolution.goalInstanceId;

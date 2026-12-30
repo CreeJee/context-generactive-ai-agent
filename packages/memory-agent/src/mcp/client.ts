@@ -12,8 +12,8 @@ import type { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 
 /**
- * The app's MCP client on the SDK, with what a run's tools need: connect, list, call, and hand the
- * result on to the model. It declares no elicitation or sampling, which the app does not answer.
+ * The engine's MCP client on the SDK, with what a run's tools need: connect, list, call, and hand the
+ * result on to the model. It declares no elicitation or sampling, which the engine does not answer.
  */
 
 export class McpConnectFailed extends Schema.TaggedError<
@@ -167,7 +167,7 @@ const resultOf = (tool: McpTool) => (result: CallToolResult) =>
       : contentOf(result.content);
 
 const inputRequired = McpToolFailed.make({
-  message: "The MCP server asked for input, which this app does not answer.",
+  message: "The MCP server asked for input, which this engine does not answer.",
 });
 
 const InputRequest = Schema.Struct({

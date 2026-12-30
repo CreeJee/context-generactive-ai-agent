@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { GoalTaskWorktreeFailed, BoardActionRefused } from "memory-agent";
+import { GoalTaskWorktreeFailed, BoardIntentRefused } from "memory-agent";
 import { boardRefusal } from "./board-failures";
 
 describe("boardRefusal", () => {
@@ -8,8 +8,8 @@ describe("boardRefusal", () => {
     Effect.gen(function* () {
       expect(
         yield* Effect.flip(
-          boardRefusal.BoardActionRefused(
-            BoardActionRefused.make({ reason: "goal_task_not_blocked" }),
+          boardRefusal.BoardIntentRefused(
+            BoardIntentRefused.make({ reason: "goal_task_not_blocked" }),
           ),
         ),
       ).toEqual({ error: "goal_task_not_blocked" });

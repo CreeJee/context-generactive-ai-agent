@@ -10,24 +10,24 @@ const { join } = path;
 import { DateTime, Clock, Effect, Layer, ManagedRuntime, Schedule, Schema, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { Prompt } from "effect/ai";
-import { AgUiEvent } from "../src/loop/chunks.ts";
+import { AgUiEvent } from "../src/runs/chunks.ts";
 import { ApiUsage } from "../src/agent/api-usage.ts";
-import { RunStore } from "../src/loop/store.ts";
+import { RunStore } from "../src/runs/store.ts";
 import { messageText } from "../src/agent/compaction.ts";
-import { GlobalConfig } from "../src/config/global-config.ts";
-import { defaultStorageRoot } from "../src/config/storage-root.ts";
+import { GlobalSettings } from "../src/settings/global.ts";
+import { defaultStorageFolder } from "../src/settings/storage-folder.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
 import {
   AuthConnectionState,
-  type CatalogTarget,
+  type ModelListTarget,
   type ModelRun,
   type ModelSelection,
   type ProviderId,
 } from "../src/providers/contracts.ts";
 import { SubscriptionProviderRegistry } from "../src/providers/subscriptions.ts";
-import { storedOAuthProfiles } from "./stored-profiles.ts";
+import { storedOAuthAccounts } from "./stored-accounts.ts";
 import { providerProtocols } from "../src/oauth/protocol.ts";
 import { createSubscriptionOAuthClient, OAuthKeychain } from "../src/oauth/subscription-oauth.ts";
 import { createSubscriptionProvider } from "../src/providers/subscription-provider.ts";
@@ -63,7 +63,7 @@ const selection = EffectFunction.flow(
 )(
   await nodePlatform.runPromise(
     Effect.flatMap(FileSystem.FileSystem, (fs) =>
-      Effect.flatMap(defaultStorageRoot, (root) => fs.readFileString(join(root, "config.json"))),
+      Effect.flatMap(defaultStorageFolder, (root) => fs.readFileString(join(root, "config.json"))),
     ),
   ),
 );
@@ -73,17 +73,17 @@ const oauth = ManagedRuntime.make(
 const client = await oauth.runPromise(
   Effect.gen(function* () {
     const vault = yield* OAuthKeychain;
-    const selectedProfile = (yield* storedOAuthProfiles(selection.provider)).find(
-      (profile) => profile.selected,
+    const selectedAccount = (yield* storedOAuthAccounts(selection.provider)).find(
+      (account) => account.selected,
     )?.id;
-    // A stored profile id is always a valid keychain slot id.
-    const store = isTruthy(selectedProfile)
-      ? yield* Effect.orDie(vault.profileStore(selectedProfile))
+    // A stored account id is always a valid keychain slot id.
+    const store = isTruthy(selectedAccount)
+      ? yield* Effect.orDie(vault.accountStore(selectedAccount))
       : vault.store;
     return yield* createSubscriptionOAuthClient({ protocol: providerProtocols.openai, store });
   }),
 );
-const baseline = `You can delegate with run_subagent, optionally to a named helper. A child sees only the task and uses the same workspace, model and permissions. Dispatch returns immediately. Retrieve its report with get_subagent_reports before relying on it.`;
+const baseline = `You can delegate with run_subagent, optionally to a named helper. A child sees only the task and uses the same working folder, model and permissions. Dispatch returns immediately. Retrieve its report with read_subagent_reports before relying on it.`;
 const Busy = Schema.Struct({ busy: Schema.Finite });
 /**
  * Until the session's children and the follow-ups they started are over: a child's report can
@@ -93,13 +93,13 @@ const Busy = Schema.Struct({ busy: Schema.Finite });
 const delegatedWorkEnded = (sessionId: string) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql`SELECT
-        (SELECT count(*) FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
+        (SELECT count(*) FROM agent_run_attempts a JOIN agent_delegations t ON t.id = a.delegation_id
          WHERE t.origin_session_id = ${sessionId}
            AND a.status IN ('queued', 'running', 'waiting', 'blocked'))
         + (SELECT count(*) FROM chat_runs WHERE thread_id = ${sessionId} AND status = 'running')
-        + (SELECT count(*) FROM app_notifications n
-           WHERE n.session_id = ${sessionId} AND n.sender = 'task'
-             AND json_extract(n.payload, '$.type') = 'TaskStatus' AND n.state = 'waiting') AS busy`.pipe(
+        + (SELECT count(*) FROM model_notices n
+           WHERE n.session_id = ${sessionId} AND n.sender = 'delegation'
+             AND json_extract(n.payload, '$.type') = 'DelegationStatus' AND n.state = 'waiting') AS busy`.pipe(
       Effect.flatMap((rows) => Schema.decodeUnknownEffect(Busy)(rows[0])),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), while: ({ busy }) => busy > 0 }),
     ),
@@ -165,7 +165,7 @@ const arm = Effect.fn("eval.arm")(function* (variant: "baseline-guidance" | "opt
     ProviderRegistry,
     Effect.gen(function* () {
       const upstream = yield* ProviderRegistry;
-      const config = yield* GlobalConfig;
+      const config = yield* GlobalSettings;
       const openai = yield* createSubscriptionProvider({
         protocol: providerProtocols.openai,
         config,
@@ -174,13 +174,13 @@ const arm = Effect.fn("eval.arm")(function* (variant: "baseline-guidance" | "opt
       const openaiRuntime = createSubscriptionRuntime({
         provider: "openai",
         client: Effect.succeed(client),
-        catalogWindow: openai.contextWindow,
+        modelListWindow: openai.contextWindow,
       });
       return {
         ...upstream,
         get: (provider: ProviderId) =>
           provider === "openai" ? Effect.succeed(openai) : upstream.get(provider),
-        configurationOf: (chosen: CatalogTarget) =>
+        configurationOf: (chosen: ModelListTarget) =>
           chosen.provider === "openai" ? Effect.succeed(openai) : upstream.configurationOf(chosen),
         runtime: (chosen: ModelSelection) =>
           Effect.map(
@@ -203,16 +203,16 @@ const arm = Effect.fn("eval.arm")(function* (variant: "baseline-guidance" | "opt
       embedder: fakeEmbedderLayer,
       interpretAutomatically: false,
       summarizeAutomatically: false,
-      importsWatching: false,
+      watchConversationImports: false,
       importsHome: home,
       skillsHome: home,
       skillsBuiltin: join(home, "builtin"),
-      sweepSecrets: false,
+      redactStoredSecrets: false,
     }),
   );
   const services = yield* Effect.provideContext(
     Effect.gen(function* () {
-      yield* (yield* GlobalConfig).update(selection);
+      yield* (yield* GlobalSettings).update(selection);
       const provider = yield* (yield* ProviderRegistry).get(selection.provider);
       if (!AuthConnectionState.$is("signed-in")(yield* provider.auth.status))
         return yield* PilotFailed.make({ message: "pilot_not_signed_in" });
@@ -267,7 +267,7 @@ const arm = Effect.fn("eval.arm")(function* (variant: "baseline-guidance" | "opt
     selection,
     durationMs: DateTime.toEpochMillis(DateTime.nowUnsafe()) - started,
     independentWorkBeforeChildCompletion: independent,
-    reportCalls: Arr.countBy(calls, (call) => call.function.name === "get_subagent_reports"),
+    reportCalls: Arr.countBy(calls, (call) => call.function.name === "read_subagent_reports"),
     toolCalls: calls.map((call) => call.function.name),
     correctTotals: answer.includes("10") && answer.includes("18"),
     answer,

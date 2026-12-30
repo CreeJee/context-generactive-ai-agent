@@ -8,14 +8,14 @@ import type { BoardMode } from "./goal-task-attempts.ts";
  * The contract of Goal task worktrees. A Goal
  * gets its own line of history from the user's current HEAD; each Goal task works in a worktree of its
  * own, finished Goal tasks join the Goal one at a time, and the Goal then merges into the user's branch.
- * The Goal task queue, Goal orchestration and the merge queue depend on this contract only; the git
+ * The Goal task queue, Goal orchestration and the Goal Merge queue depend on this contract only; the git
  * implementation is `git-worktrees.ts`.
  */
 
 export interface GoalRef {
   /**
    * The folder the Goal runs for: its conversation's folder, which is the project's folder or its
-   * place in a linked worktree of the repository. It may be below the checkout's top.
+   * place in a linked worktree of the repository. It may be below the worktree's top.
    */
   readonly projectRoot: string;
   readonly goalInstanceId: string;
@@ -42,7 +42,7 @@ export const goalTaskBranchName: {
 export interface GoalTaskWorktree {
   /** Where the project sits inside the worktree; the Goal task's file tools and commands start here. */
   readonly toolRoot: string;
-  /** Folders the Goal task's tools must not reach, such as the user's checkout and other worktrees. */
+  /** Folders the Goal task's tools must not reach, such as the user's worktree and other worktrees. */
   readonly deniedRoots: readonly string[];
 }
 
@@ -69,8 +69,8 @@ export const WorktreeDisposition = Data.taggedEnum<WorktreeDisposition>();
 export interface GoalFolder {
   /** Goal tasks with a folder in it. */
   readonly goalTaskIds: readonly string[];
-  /** Whether the Goal-level checkout's folder is there. */
-  readonly goalCheckout: boolean;
+  /** Whether the Goal-level worktree's folder is there. */
+  readonly goalWorktree: boolean;
 }
 
 export type WorktreeCleanup = Data.TaggedEnum<{
@@ -95,12 +95,12 @@ export type DependencySeed = Data.TaggedEnum<{
 }>;
 export const DependencySeed = Data.taggedEnum<DependencySeed>();
 
-export type GoalTaskIntegration = Data.TaggedEnum<{
-  Integrated: { readonly commit: string };
-  AlreadyIntegrated: { readonly commit: string };
+export type GoalTaskMerge = Data.TaggedEnum<{
+  Merged: { readonly commit: string };
+  AlreadyMerged: { readonly commit: string };
   NoChanges: {};
 }>;
-export const GoalTaskIntegration = Data.taggedEnum<GoalTaskIntegration>();
+export const GoalTaskMerge = Data.taggedEnum<GoalTaskMerge>();
 
 /** The user's branch taken into the Goal branch. */
 export type TargetSync = Data.TaggedEnum<{
@@ -119,7 +119,7 @@ export type TargetAdvance = Data.TaggedEnum<{
   Advanced: { readonly commit: string };
   /** The branch moved past what the Goal branch contains; take it in and check again. */
   TargetMoved: {};
-  /** The branch is checked out with uncommitted changes, or the checkout refused to move. */
+  /** The branch is checked out with uncommitted changes, or the worktree refused to move. */
   WorktreeBusy: { readonly worktree: string };
 }>;
 export const TargetAdvance = Data.taggedEnum<TargetAdvance>();
@@ -135,13 +135,13 @@ export type GoalMergeResolution = Data.TaggedEnum<{
 }>;
 export const GoalMergeResolution = Data.taggedEnum<GoalMergeResolution>();
 
-/** A checkout holding a conflicted take-in of the user's branch, and how to commit it. */
-export interface GoalConflictCheckout {
+/** A worktree holding a conflicted take-in of the user's branch, and how to commit it. */
+export interface GoalConflictWorktree {
   /** Where the resolving agent's tools are rooted. */
-  readonly checkout: GoalTaskWorktree;
+  readonly worktree: GoalTaskWorktree;
   /**
    * Commits the resolved merge and moves the Goal branch to it, only from the head the merge
-   * started at. `Unresolved` while markers remain; the checkout stays for another try.
+   * started at. `Unresolved` while markers remain; the worktree stays for another try.
    */
   readonly commit: Effect.Effect<GoalMergeResolution, GoalTaskWorktreeFailed>;
 }
@@ -159,7 +159,7 @@ export const GoalRetarget = Data.taggedEnum<GoalRetarget>();
 
 /**
  * The project as a Goal task's tools see it: rooted at the Goal task worktree, with what the worktree denies
- * excluded from the outside tools. Credential and storage-root refusals are unchanged; this only
+ * excluded from the outside tools. Credential and storage-folder refusals are unchanged; this only
  * narrows. The user's project folder stays known, so an absolute path into it is read at the same
  * place in the worktree. The scope marks the run as one the board started.
  */
@@ -186,7 +186,7 @@ export const GoalTaskWorktreeFailedReason = Schema.TaggedUnion({
   /** No worktree can exist here: run the Goal's Goal tasks one after another instead. */
   SequentialRequired: { cause: SequentialCause },
   InvalidId: {},
-  /** The worktree base would sit inside the project or the storage root. */
+  /** The worktree base would sit inside the project or the storage folder. */
   UnsafeWorktreeBase: {},
   GoalBranchMissing: {},
   /** Something other than this Goal task's worktree occupies its folder. */
@@ -217,7 +217,7 @@ export class GoalTaskWorktreeFailed extends Schema.TaggedError<
     "sync",
     "squash",
     "goal_merge",
-    "checkout",
+    "goal_worktree",
     "push",
     "list",
     "remove_goal_folder",
@@ -232,10 +232,10 @@ export class GoalTaskWorktreeFailed extends Schema.TaggedError<
  * Merging the Goal branch into the Goal task stopped on conflicts. The merge stays in the Goal task's
  * worktree, with conflict markers in `files`, for the Goal task to resolve.
  */
-export class GoalTaskIntegrationConflict extends Schema.TaggedError<
-  GoalTaskIntegrationConflict,
+export class GoalTaskMergeConflict extends Schema.TaggedError<
+  GoalTaskMergeConflict,
   { readonly brand: unique symbol }
->()("GoalTaskIntegrationConflict", {
+>()("GoalTaskMergeConflict", {
   goalInstanceId: Schema.String,
   goalTaskId: Schema.String,
   files: Schema.Array(Schema.String),
@@ -253,8 +253,8 @@ export class GoalMergeConflict extends Schema.TaggedError<
   files: Schema.Array(Schema.String),
 }) {}
 
-/** What a Goal task's run, verification and integration do with its worktree. */
-export interface GoalTaskWorkspace {
+/** What a Goal task's run, verification and merge do with its worktree. */
+export interface GoalTaskWorktreeOperations {
   /**
    * The Goal task's worktree for one attempt: made from the Goal branch HEAD, or the existing one when
    * the Goal task continues. While the scope is open nothing removes or cleans the worktree.
@@ -272,8 +272,8 @@ export interface GoalTaskWorkspace {
     disposition: WorktreeDisposition,
   ) => Effect.Effect<WorktreeCleanup, GoalTaskWorktreeFailed>;
   /**
-   * Commits the Goal task's uncommitted work, for verify and integration to see; none when there was
-   * nothing. A merge left by {@link GoalTaskWorkspace.syncWithGoal} is committed as the merge once its
+   * Commits the Goal task's uncommitted work, for verification and merging; none when there was
+   * nothing. A merge left by {@link GoalTaskWorktreeOperations.syncWithGoal} is committed as the merge once its
    * conflicts are resolved; `ConflictUnresolved` while markers remain.
    */
   readonly commitWork: (
@@ -284,14 +284,14 @@ export interface GoalTaskWorkspace {
    * Brings Goal branch changes made since the Goal task started into the Goal task. Conflicts are reported
    * by file and left in the worktree as an unfinished merge; nothing is resolved automatically and
    * the caller decides who resolves them. A `Merged` Goal task must be verified again before
-   * {@link GoalTaskWorkspace.squashIntoGoal}.
+   * {@link GoalTaskWorktreeOperations.squashIntoGoal}.
    */
   readonly syncWithGoal: (
     goalTask: GoalTaskRef,
-  ) => Effect.Effect<GoalSync, GoalTaskWorktreeFailed | GoalTaskIntegrationConflict>;
+  ) => Effect.Effect<GoalSync, GoalTaskWorktreeFailed | GoalTaskMergeConflict>;
   /**
    * Merges the Goal branch into a clean worktree that is not already in a merge; aborts the merge
-   * and leaves the worktree as it was when the merge conflicts, so {@link GoalTaskWorkspace.syncWithGoal}
+   * and leaves the worktree as it was when the merge conflicts, so {@link GoalTaskWorktreeOperations.syncWithGoal}
    * reports the conflict after the Goal task finishes.
    */
   readonly catchUpWithGoal: (
@@ -303,7 +303,7 @@ export interface GoalTaskWorkspace {
    */
   readonly hasOwnWork: (goalTask: GoalTaskRef) => Effect.Effect<boolean, GoalTaskWorktreeFailed>;
   /**
-   * Starts a Goal task that has no work of its own ({@link GoalTaskWorkspace.hasOwnWork}) on the Goal branch
+   * Starts a Goal task that has no work of its own ({@link GoalTaskWorktreeOperations.hasOwnWork}) on the Goal branch
    * together with the committed work of its predecessors in verify, given prerequisites first. The
    * combined commit is recorded, so a later merge of the Goal branch brings only the Goal task's own
    * edits over. Anything but `Seeded` leaves the worktree as it was.
@@ -320,25 +320,25 @@ export interface GoalTaskWorkspace {
   readonly cleanAfterVerify: (goalTask: GoalTaskRef) => Effect.Effect<void, GoalTaskWorktreeFailed>;
   /**
    * Puts the Goal task on the Goal branch as one commit. The Goal task must already contain the Goal HEAD
-   * ({@link GoalTaskWorkspace.syncWithGoal}); otherwise `GoalAdvanced`. Integrations of one Goal run one
+   * ({@link GoalTaskWorktreeOperations.syncWithGoal}); otherwise `GoalAdvanced`. Goal task merges within a Goal run one
    * at a time.
    */
   readonly squashIntoGoal: (
     goalTask: GoalTaskRef,
     title: string,
-  ) => Effect.Effect<GoalTaskIntegration, GoalTaskWorktreeFailed>;
+  ) => Effect.Effect<GoalTaskMerge, GoalTaskWorktreeFailed>;
 }
 
 /** Goal task worktrees together with the Goal branch they join and its way into the user's branch. */
-export interface GoalTaskWorktreesApi extends GoalTaskWorkspace {
+export interface GoalTaskWorktreesApi extends GoalTaskWorktreeOperations {
   /**
-   * Starts the Goal branch at the user's current HEAD unless it exists; the user's checkout, index
+   * Starts the Goal branch at the user's current HEAD unless it exists; the user's worktree, index
    * and current branch stay as they are. `SequentialRequired` where no worktree can exist.
    */
   readonly prepareGoal: (goal: GoalRef) => Effect.Effect<void, GoalTaskWorktreeFailed>;
   /**
-   * One string for the repository `projectRoot` is a checkout of: the same for its main checkout
-   * and every linked worktree, so Goals started in different checkouts of one repository are told
+   * One string for the repository `projectRoot` is a worktree of: the same for its main worktree
+   * and every linked worktree, so Goals started in different worktrees of one repository are told
    * to be in the same one. The folder itself where git cannot say.
    */
   readonly repositoryKey: (projectRoot: string) => Effect.Effect<string>;
@@ -359,7 +359,7 @@ export interface GoalTaskWorktreesApi extends GoalTaskWorkspace {
     to: string,
   ) => Effect.Effect<GoalRetarget, GoalTaskWorktreeFailed>;
   /**
-   * Takes the user's branch into the Goal branch without touching any checkout. Conflicts write
+   * Takes the user's branch into the Goal branch without touching any worktree. Conflicts write
    * nothing and are reported by file.
    */
   readonly mergeTargetIntoGoal: (
@@ -367,7 +367,7 @@ export interface GoalTaskWorktreesApi extends GoalTaskWorkspace {
     target: string,
   ) => Effect.Effect<TargetSync, GoalTaskWorktreeFailed | GoalMergeConflict>;
   /**
-   * Moves the user's branch forward to `head` of the Goal branch. A checkout with uncommitted
+   * Moves the user's branch forward to `head` of the Goal branch. A worktree with uncommitted
    * changes is waited for, never overwritten.
    */
   readonly advanceTarget: (
@@ -376,22 +376,22 @@ export interface GoalTaskWorktreesApi extends GoalTaskWorkspace {
     head: string,
   ) => Effect.Effect<TargetAdvance, GoalTaskWorktreeFailed>;
   /**
-   * A checkout of the Goal branch at `head`, reused across the Goal's checks and cleaned when the
+   * A worktree of the Goal branch at `head`, reused across the Goal's checks and cleaned when the
    * scope closes. Removed by {@link GoalTaskWorktreesApi.removeGoalFolder} when the Goal finishes.
    */
-  readonly goalCheckout: (
+  readonly goalWorktree: (
     goal: GoalRef,
     head: string,
   ) => Effect.Effect<GoalTaskWorktree, GoalTaskWorktreeFailed, Scope.Scope>;
   /**
-   * A checkout of the Goal branch at the conflict's Goal head with the conflict's target commit
+   * A worktree of the Goal branch at the conflict's Goal head with the conflict's target commit
    * merged in and the conflicts left as markers, for an agent to resolve. It shares the Goal-level
-   * checkout, so it waits for a running check, and is cleaned when the scope closes.
+   * worktree, so it waits for a running check, and is cleaned when the scope closes.
    */
-  readonly conflictCheckout: (
+  readonly conflictWorktree: (
     goal: GoalRef,
     conflict: GoalMergeConflict,
-  ) => Effect.Effect<GoalConflictCheckout, GoalTaskWorktreeFailed, Scope.Scope>;
+  ) => Effect.Effect<GoalConflictWorktree, GoalTaskWorktreeFailed, Scope.Scope>;
   /**
    * Pushes the Goal branch to `origin`, for a pull request a person asked for: the pushed branch,
    * or none when the push failed. A push is never repeated.
@@ -406,7 +406,7 @@ export interface GoalTaskWorktreesApi extends GoalTaskWorkspace {
     goalInstanceId: string,
   ) => Effect.Effect<GoalFolder, GoalTaskWorktreeFailed>;
   /**
-   * Removes the Goal-level checkout unless a check still holds it, then the Goal's folder when
+   * Removes the Goal-level worktree unless a check still holds it, then the Goal's folder when
    * nothing is left in it: true once the folder is gone. Goal task worktrees in it are cleaned up one by
    * one.
    */
@@ -418,7 +418,7 @@ export interface GoalTaskWorktreesApi extends GoalTaskWorkspace {
   /** Makes the project's repository forget worktrees whose folders are gone (`git worktree prune`). */
   readonly prune: (projectRoot: string) => Effect.Effect<void, GoalTaskWorktreeFailed>;
   /**
-   * The tracked files of the checkout at `root` that differ from its HEAD, each with its change as
+   * The tracked files of the worktree at `root` that differ from its HEAD, each with its change as
    * a binary-safe diff. Files git does not track are not in it. Two readings differ where a file's
    * content changed in between.
    */
@@ -439,7 +439,7 @@ export class GoalTaskWorktrees extends Context.Service<GoalTaskWorktrees, GoalTa
 ) {}
 
 /**
- * The Goals among `others` that run in the repository `goal` runs in, whichever of its checkouts
+ * The Goals among `others` that run in the repository `goal` runs in, whichever of its projectWorktrees
  * each started in: the main one or a linked worktree.
  */
 export const goalsInRepositoryOf = Effect.fnUntraced(function* <
@@ -466,7 +466,7 @@ const projectItself = (goalTask: GoalTaskRef): GoalTaskWorktree => ({
  * The Goal tasks of a project that cannot have worktrees: each runs in the project itself, one at a
  * time, so its work is already where it belongs and there is nothing to keep, commit or merge.
  */
-const sequentialWorkspace: GoalTaskWorkspace = {
+const sequentialWorktreeOperations: GoalTaskWorktreeOperations = {
   lease: (goalTask) => Effect.succeed(projectItself(goalTask)),
   present: (goalTask) => Effect.succeed(projectItself(goalTask)),
   cleanup: () => Effect.succeed(WorktreeCleanup.Retained()),
@@ -477,15 +477,15 @@ const sequentialWorkspace: GoalTaskWorkspace = {
   hasOwnWork: () => Effect.succeed(true),
   seedVerifyDependencies: () => Effect.succeed(DependencySeed.Seeded()),
   cleanAfterVerify: () => Effect.void,
-  squashIntoGoal: () => Effect.succeed(GoalTaskIntegration.NoChanges()),
+  squashIntoGoal: () => Effect.succeed(GoalTaskMerge.NoChanges()),
 };
 
 /** Where a Goal's Goal tasks run, by the mode its board started in. */
-export const goalTaskWorkspace: {
-  (mode: BoardMode): (worktrees: GoalTaskWorkspace) => GoalTaskWorkspace;
-  (worktrees: GoalTaskWorkspace, mode: BoardMode): GoalTaskWorkspace;
+export const goalTaskWorktreeOperations: {
+  (mode: BoardMode): (worktrees: GoalTaskWorktreeOperations) => GoalTaskWorktreeOperations;
+  (worktrees: GoalTaskWorktreeOperations, mode: BoardMode): GoalTaskWorktreeOperations;
 } = EffectFunction.dual(
   2,
-  (worktrees: GoalTaskWorkspace, mode: BoardMode): GoalTaskWorkspace =>
-    ({ worktree: worktrees, sequential: sequentialWorkspace })[mode],
+  (worktrees: GoalTaskWorktreeOperations, mode: BoardMode): GoalTaskWorktreeOperations =>
+    ({ worktree: worktrees, sequential: sequentialWorktreeOperations })[mode],
 );

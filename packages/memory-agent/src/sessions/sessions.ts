@@ -3,7 +3,7 @@ import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { Clock, Context, DateTime, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlError, SqlSchema } from "effect/sql";
-import { Checkouts, ProjectCheckout } from "../imports/checkouts.ts";
+import { ProjectWorktrees, ProjectWorktree } from "../conversation-imports/worktree-projects.ts";
 import { firstMessageTitle } from "./title.ts";
 import { Projects } from "../projects/projects.ts";
 import { PermissionMode, type Project } from "../projects/contracts.ts";
@@ -69,7 +69,7 @@ export class SessionNotFound extends Schema.TaggedError<
 }) {}
 
 /**
- * The folder a new conversation asked to run in is not a checkout of its project's repository: it
+ * The folder a new conversation asked to run in is not a worktree of its project's repository: it
  * does not exist, belongs to another repository, or is another place inside this one.
  */
 export class SessionFolderRejected extends Schema.TaggedError<
@@ -94,12 +94,14 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const crypto = yield* SecureRandom.SecureRandom;
   const projects = yield* Projects;
-  const checkouts = yield* Checkouts;
+  const projectWorktrees = yield* ProjectWorktrees;
   const fs = yield* FileSystem.FileSystem;
   /** What a run's folder is read with: this service's own git and file system. */
-  const withRunServices = <A>(effect: Effect.Effect<A, never, FileSystem.FileSystem | Checkouts>) =>
+  const withRunServices = <A>(
+    effect: Effect.Effect<A, never, FileSystem.FileSystem | ProjectWorktrees>,
+  ) =>
     effect.pipe(
-      Effect.provideService(Checkouts, checkouts),
+      Effect.provideService(ProjectWorktrees, projectWorktrees),
       Effect.provideService(FileSystem.FileSystem, fs),
     );
   const isoNow = Effect.map(Clock.currentTimeMillis, (millis) =>
@@ -109,7 +111,7 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: Schema.Struct({ text: Schema.String }),
     execute: (sessionId) => sql`
-      SELECT text FROM nodes WHERE session_id = ${sessionId} AND kind = 'user'
+      SELECT text FROM memory_nodes WHERE session_id = ${sessionId} AND kind = 'user'
       ORDER BY seq LIMIT 1`,
   });
   // Older local conversations predate automatic title persistence.
@@ -161,7 +163,7 @@ const make = Effect.gen(function* () {
       SELECT ${columns},
         CASE WHEN sessions.title IS NULL AND NOT EXISTS
             (SELECT 1 FROM imported_sessions imported WHERE imported.session_id = sessions.id)
-          THEN (SELECT message.text FROM nodes message
+          THEN (SELECT message.text FROM memory_nodes message
             WHERE message.session_id = sessions.id AND message.kind = 'user'
             ORDER BY message.seq LIMIT 1)
         END AS first_message
@@ -210,8 +212,8 @@ const make = Effect.gen(function* () {
 
     /**
      * Fails with ProjectNotFound when the project is not registered. `worktreePath` is the folder
-     * the conversation's runs work in: another checkout of the project's repository, as git says
-     * (`Checkouts.projectCheckout`), stored as a real path with the branch checked out there. The
+     * the conversation's runs work in: another worktree of the project's repository, as git says
+     * (`ProjectWorktrees.projectWorktree`), stored as a real path with the branch checked out there. The
      * project's own folder is stored as none; any other folder fails with SessionFolderRejected.
      */
     create: (
@@ -227,10 +229,10 @@ const make = Effect.gen(function* () {
           worktreePath === null
             ? { worktreePath: null, branch: null }
             : yield* Effect.flatMap(
-                checkouts.projectCheckout(project.root, worktreePath),
-                ProjectCheckout.$match({
+                projectWorktrees.projectWorktree(project.root, worktreePath),
+                ProjectWorktree.$match({
                   ProjectRoot: () => Effect.succeed({ worktreePath: null, branch: null }),
-                  OtherCheckout: ({ path, branch }) =>
+                  OtherWorktree: ({ path, branch }) =>
                     Effect.succeed({ worktreePath: path, branch }),
                   Unrelated: () => Effect.fail(SessionFolderRejected.make({ path: worktreePath })),
                 }),
@@ -304,7 +306,7 @@ const make = Effect.gen(function* () {
         return yield* found(id)(row);
       }),
 
-    /** Gives the conversation a model of its own, or with null lets it follow the app's again. */
+    /** Gives the conversation a model of its own, or with null lets it follow the engine's again. */
     setModel: (id: string, model: ModelSelection | null) =>
       Effect.gen(function* () {
         const row = yield* storeModel({ id, modelSelection: yield* encodeModel(model) });
@@ -329,6 +331,6 @@ export class Sessions extends Context.Service<Sessions, Effect.Success<typeof ma
   "memory-agent/sessions/sessions",
 ) {
   static readonly layer = Layer.effect(Sessions, make).pipe(
-    Layer.provide(Layer.mergeAll(NodeCrypto.layer, NodeFileSystem.layer, Checkouts.layer)),
+    Layer.provide(Layer.mergeAll(NodeCrypto.layer, NodeFileSystem.layer, ProjectWorktrees.layer)),
   );
 }

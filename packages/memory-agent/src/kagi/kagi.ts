@@ -2,8 +2,8 @@ import { Result, Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { Context, Effect, Layer, Match, Option, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
-import { GlobalConfig } from "../config/global-config.ts";
-import { SecretStore, type SecretStoreFailed } from "../config/secrets.ts";
+import { GlobalSettings } from "../settings/global.ts";
+import { SecretStore, type SecretStoreFailed } from "../secrets/store.ts";
 import type { KagiStatus } from "./contracts.ts";
 
 // Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
@@ -128,13 +128,13 @@ export interface KagiOptions {
 const make = (options: KagiOptions) =>
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
-    const config = yield* GlobalConfig;
+    const config = yield* GlobalSettings;
     const secrets = yield* SecretStore;
     const baseUrl = options.baseUrl ?? kagiBaseUrl;
 
     const status: Effect.Effect<
       KagiStatus,
-      SecretStoreFailed | import("../config/global-config.ts").GlobalConfigFailed
+      SecretStoreFailed | import("../settings/global.ts").GlobalSettingsFailed
     > = Effect.gen(function* () {
       const key = yield* secrets.get("kagi-api-key");
       const settings = yield* config.read;

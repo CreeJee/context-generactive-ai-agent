@@ -1,5 +1,6 @@
 import { eslintCompatPlugin } from "vite-plus/lint/plugins";
 
+import noRetiredVocabulary from "./rules/no-retired-vocabulary.ts";
 import { contentRule } from "./rules/content.ts";
 
 /**
@@ -9,6 +10,7 @@ import { contentRule } from "./rules/content.ts";
 const wordingPlugin = eslintCompatPlugin({
   meta: { name: "wording" },
   rules: {
+    "no-retired-vocabulary": noRetiredVocabulary,
     content: contentRule,
   },
 });

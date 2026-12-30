@@ -7,7 +7,7 @@ import {
   folderMentions,
   isPlainPath,
   mapUserFolderMentions,
-  resolveOutsideToolPath,
+  resolveProjectExternalFilePath,
   resolveRootPath,
   resolveWorkingDirectory,
   type ToolRoots,
@@ -15,7 +15,7 @@ import {
 import type { PathRejected } from "../src/files/paths.ts";
 import { withTestPlatform } from "./support/platform.ts";
 
-/** A user's project, a Goal task worktree copy of it, a folder outside both, and the storage root. */
+/** A user's project, a Goal task worktree copy of it, a folder outside both, and the storage folder. */
 const layout = Effect.fn("pathPolicy.layout")(function* () {
   const context = yield* Layer.build(Layer.merge(NodeFileSystem.layer, NodePath.layer));
   return yield* Effect.gen(function* () {
@@ -139,7 +139,7 @@ describe("outside tool paths", () => {
     Effect.gen(function* () {
       const { user, outside, storage, project, goalTaskRun, path } = yield* layout();
       const refusal = (roots: ToolRoots, given: string) =>
-        resolveOutsideToolPath(roots, storage, given, "file").pipe(
+        resolveProjectExternalFilePath(roots, storage, given, "file").pipe(
           Effect.as({ reason: "ok", target: undefined }),
           Effect.catchTag("PathRejected", ({ reason, target }) =>
             Effect.succeed({ reason, target }),
@@ -162,8 +162,12 @@ describe("outside tool paths", () => {
         target: undefined,
       });
       expect(
-        (yield* resolveOutsideToolPath(project, storage, path.join(outside, "notes.md"), "file"))
-          .absolute,
+        (yield* resolveProjectExternalFilePath(
+          project,
+          storage,
+          path.join(outside, "notes.md"),
+          "file",
+        )).absolute,
       ).toBe(path.join(outside, "notes.md"));
     }).pipe(withTestPlatform),
   );

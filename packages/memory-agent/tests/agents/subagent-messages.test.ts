@@ -3,18 +3,18 @@ import { Array as Arr, Deferred, Effect, Fiber, Option, Ref, Schema, Stream } fr
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
-import { AppEvents } from "../../src/events/app-events.ts";
+import { ChangeEvents } from "../../src/events/changes.ts";
 import { GoalTaskAgent, GoalTaskVerifier } from "../../src/goal-board/goal-task-agent.ts";
 import { reopenedGoalTaskNote } from "../../src/goal-board/goal-task-agent-messages.ts";
 import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { RunStore } from "../../src/loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { endedBeforeReading, Subagents } from "../../src/subagents/subagents.ts";
 import type { SubagentMessageSent } from "../../src/subagents/subagent-state.ts";
 import type { ScriptedInvocation } from "../../src/testing/scripted-model.ts";
 import { goalTask, goalInput } from "../../src/testing/goal-board.ts";
-import type { GoalTask } from "../../src/workflow/contracts.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import type { GoalTask } from "../../src/goals/contracts.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlGet } from "../support/sql.ts";
 import { testAgent } from "../support/test-env.ts";
@@ -192,7 +192,7 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
       yield* current(selectTestModel());
       const { project, sessionId } = yield* freshProject();
       const frames = yield* current(
-        Effect.flatMap(AppEvents, (events) => events.sessionStream(sessionId)),
+        Effect.flatMap(ChangeEvents, (events) => events.sessionStream(sessionId)),
       );
       const progress = yield* Ref.make(0);
       yield* Effect.forkChild(
@@ -226,7 +226,7 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
         worktree: { toolRoot: project.root, deniedRoots: [] },
         report: "done",
       });
-      yield* delegate(sessionId, 'call run_subagent {"task":"list what matters"}');
+      yield* delegate(sessionId, 'call run_subagent {"request":"list what matters"}');
       const agents = yield* current(
         Effect.flatMap(Subagents, (all) => all.statuses(sessionId, Option.none())),
       );
@@ -254,17 +254,17 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
       Effect.gen(function* () {
         yield* current(selectTestModel());
         const { project, sessionId } = yield* freshProject();
-        const workflows = yield* current(Workflows);
-        yield* workflows.writeGoal(sessionId, goalInput);
-        yield* workflows.writePlan(sessionId, {
+        const goalStates = yield* current(GoalStates);
+        yield* goalStates.writeGoal(sessionId, goalInput);
+        yield* goalStates.writePlan(sessionId, {
           summary: "Goal tasks",
           goalTasks: [goalTask("waiting")],
           risks: [],
           openQuestions: [],
           status: "ready",
         });
-        yield* workflows.move(sessionId, "run");
-        const goalInstanceId = (yield* workflows.goalInstanceId(sessionId))!;
+        yield* goalStates.move(sessionId, "run");
+        const goalInstanceId = (yield* goalStates.goalInstanceId(sessionId))!;
         const attempts = yield* current(GoalTaskAttempts);
         // A board whose orchestration does not run: the Goal task stays where the message leaves it.
         yield* attempts.registerGoal({

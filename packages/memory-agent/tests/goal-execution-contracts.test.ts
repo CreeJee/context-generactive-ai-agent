@@ -3,14 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   goalExecutionIdempotencyKey,
   type GoalExecutionIdentity,
-} from "../src/workflow/goal-execution-contracts.ts";
+} from "../src/goals/goal-execution-contracts.ts";
 
 const identity = (overrides: Partial<GoalExecutionIdentity> = {}): GoalExecutionIdentity => ({
   owner: { ownerId: "owner-a", generation: "generation-1" },
   sessionId: "session-a",
   runId: "run-a",
   goalInstanceId: "goal-a",
-  workflowRevisionId: 7,
+  goalStateRevisionId: 7,
   ...overrides,
 });
 
@@ -34,7 +34,7 @@ describe("GoalExecution contracts", () => {
       identity({ sessionId: "session-b" }),
       identity({ runId: "run-b" }),
       identity({ goalInstanceId: "goal-b" }),
-      identity({ workflowRevisionId: 8 }),
+      identity({ goalStateRevisionId: 8 }),
     ];
     expect(
       Arr.dedupe([

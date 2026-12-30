@@ -1,6 +1,6 @@
 import { Cause, Deferred, Effect, MutableHashMap, Option } from "effect";
 import { AgentChat } from "../../src/agent/chat.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponder } from "../../src/testing/scripted-model.ts";
 import { defaultTestResponder } from "../support/provider.ts";
@@ -32,9 +32,11 @@ export const freshSession = Effect.gen(function* () {
 
 export const userTexts = (sessionId: string) =>
   current(
-    Effect.flatMap(Nodes, (nodes) =>
-      Effect.map(nodes.session(sessionId), (session) =>
-        session.filter((node) => node.kind === "user").map((node) => node.text),
+    Effect.flatMap(MemoryNodes, (memoryNodes) =>
+      Effect.map(memoryNodes.session(sessionId), (session) =>
+        session
+          .filter((memoryNode) => memoryNode.kind === "user")
+          .map((memoryNode) => memoryNode.text),
       ),
     ),
   );

@@ -97,11 +97,11 @@ const scripts = {
   fail: [{ failAfterText: "partial answer" }],
   cancel: [{ text: "never shown", waitFor: Effect.never }],
   "subagent-first": [
-    { toolCalls: [call("first", "run_subagent", { agent: "helper", task: "first task" })] },
+    { toolCalls: [call("first", "run_subagent", { agent: "helper", request: "first task" })] },
     { text: "first started" },
   ],
   "subagent-second": [
-    { toolCalls: [call("second", "run_subagent", { agent: "helper", task: "second task" })] },
+    { toolCalls: [call("second", "run_subagent", { agent: "helper", request: "second task" })] },
     { text: "second started" },
   ],
   // The calls of a step run at once, so the listing leaves out the file the write makes.
@@ -121,7 +121,7 @@ const scripts = {
   ],
   // The read waits, so a message queued meanwhile goes out when it returns. The queued message is
   // then the last user message, and the shared model answers it.
-  queue: [
+  "queued-message": [
     {
       toolCalls: [call("queue-read", "read_file", { path: "notes.txt" })],
       waitFor: responses.waits,
@@ -138,13 +138,13 @@ const scripts = {
     { text: "unknown tool done" },
   ],
   // Steering cuts this answer; the queued messages start the next runs.
-  steer: [{ text: "never shown", waitFor: Effect.never }],
+  "steering-message": [{ text: "never shown", waitFor: Effect.never }],
   // The command still runs when the agent restarts, so its result is unknown.
   "goal-restart": [
     { toolCalls: [runShell("goal-run", "sleep 3; printf slept")] },
     { text: "never reached" },
   ],
-  // The Goal's next run after the user continued past the cut run.
+  // The Goal's next run after the user continued past the disconnected run.
   "goal-after-restart": [
     {
       toolCalls: [
@@ -187,8 +187,8 @@ const Scenario = Schema.Literals([
   "goal-restart",
   "goal-after-restart",
   "goal-parallel",
-  "queue",
-  "steer",
+  "queued-message",
+  "steering-message",
   "unknown-tool",
   "hand-written",
 ]);

@@ -11,17 +11,17 @@ import {
   Struct,
 } from "effect";
 import type {
-  AppApi,
-  AppRequestFailed,
+  EngineApi,
+  EngineRequestFailed,
   BoardSummary,
   RunningBoardSummary,
   ProjectBoardSummary,
-} from "../acp/app-api.ts";
+} from "../acp/engine-api.ts";
 import {
   DecisionAnswer,
   goalWideDecisionId,
   type DeveloperDecisionRequest,
-  preReleaseChoices,
+  goalMergeReviewChoices,
 } from "../goal-board/contracts.ts";
 import type {
   GoalMergeState,
@@ -35,25 +35,20 @@ import type {
 import { DecisionKind } from "../goal-board/developer-decision-schema.ts";
 import { actionUnion, eachAction } from "../each-action.ts";
 import { optionalProperty } from "../optional-property.ts";
-import { SessionChange } from "../api/app-api/sessions.ts";
-import { loopStopped } from "../runtime/loop-health.ts";
-import { GoalTaskRisk, type GoalTaskStatus } from "../workflow/goal-task.ts";
-import {
-  BoardEdit,
-  BoardIntent,
-  type GoalTaskPatch,
-  type PlanStatus,
-} from "../workflow/contracts.ts";
+import { SessionChange } from "../api/engine-api/sessions.ts";
+import { retryStopped } from "../runtime/supervised-retry.ts";
+import { GoalTaskRisk, type GoalTaskStatus } from "../goals/goal-task.ts";
+import { BoardEdit, BoardIntent, type GoalTaskPatch, type PlanStatus } from "../goals/contracts.ts";
 
 /**
- * A Goal's board as tools outside the app's page read and change it: the ACP bridge's `/board`
- * commands and the engine's MCP endpoint. Both go through the app's HTTP API, so the app's own
+ * A Goal's board as tools outside the engine's page read and change it: the ACP bridge's `/board`
+ * commands and the engine's MCP endpoint. Both go through the engine's HTTP API, so the engine's own
  * rules (what a Goal task's column allows, who is told the board changed) stay in one place.
  */
 
-/** The app API calls the board takes. */
+/** The engine API calls the board takes. */
 export type GoalBoardApi = Pick<
-  AppApi,
+  EngineApi,
   | "projects"
   | "projectBoards"
   | "board"
@@ -62,10 +57,10 @@ export type GoalBoardApi = Pick<
   | "editBoard"
   | "boardIntent"
   | "answerDecision"
-  | "changeWorkflow"
+  | "changeGoalState"
   | "startBoard"
   | "restartGoalOrchestration"
-  | "rerunUnjudgedVerifications"
+  | "retryVerification"
   | "setGoalDependencies"
   | "retargetGoal"
   | "moveGoal"
@@ -98,7 +93,7 @@ export interface ShownGoalTask {
   readonly notBefore: number | null;
   /** Why Goal orchestration stopped or delayed the Goal task, or null. */
   readonly pendingReason: GoalTaskPendingReason | null;
-  /** The Goal branch commit the Goal task's work landed as; null before it integrates. */
+  /** The Goal branch commit the Goal task's work landed as; null before the Goal task merge. */
   readonly commitSha: string | null;
 }
 
@@ -114,7 +109,7 @@ export interface ShownDecision {
   readonly factsChanged: boolean;
   /** The answers it takes. */
   readonly choices: ReadonlyArray<DecisionChoice>;
-  /** The Goal instance it belongs to and the facts an answer is for, as the app checks them. */
+  /** The Goal instance it belongs to and the facts an answer is for, as the engine checks them. */
   readonly goalInstanceId: string;
   readonly factsSeq: number;
 }
@@ -148,24 +143,24 @@ export interface RunningBoard {
   readonly allGoalTasksSuspended: boolean;
   /** Where the Goal's merge stands, or null. */
   readonly merge: GoalMergeState | null;
-  /** The Goal-level verification that ended without a verdict, or null. */
-  readonly unjudgedGoal: { readonly failure: VerdictFailure; readonly needsUser: boolean } | null;
+  /** The Goal-level verification that ended without a result, or null. */
+  readonly unverifiedGoal: { readonly failure: VerdictFailure; readonly needsUser: boolean } | null;
   /** Goal orchestration stopped on exhausted retries or a defect; `restart` runs it again. */
   readonly orchestrationStopped: boolean;
   /** The Goal is paused: no new Goal task starts. */
   readonly paused: boolean;
-  /** Goal tasks whose last verification ended without a verdict; `reverify` verifies them again. */
-  readonly unjudgedGoalTasks: ReadonlyArray<string>;
+  /** Goal tasks whose last verification ended without a result; `reverify` verifies them again. */
+  readonly unverifiedGoalTasks: ReadonlyArray<string>;
   /**
-   * Expected results whose last verification ended without a verdict; `reverify` verifies them
+   * Expected results whose last verification ended without a result; `reverify` verifies them
    * again.
    */
-  readonly unjudgedExpectedResults: ReadonlyArray<string>;
+  readonly unverifiedExpectedResults: ReadonlyArray<string>;
   /** The branch the Goal merges into; null on a detached HEAD or before it is scheduled. */
   readonly targetBranch: string | null;
   /** The project's other Goals, each marked when this one waits for it. */
   readonly otherGoals: ReadonlyArray<OtherGoal>;
-  /** The Goal instances this Goal waits for, as the app stores them. */
+  /** The Goal instances this Goal waits for, as the engine stores them. */
   readonly dependsOn: ReadonlyArray<string>;
 }
 
@@ -183,7 +178,7 @@ export interface GoalBoard {
   readonly decisions: ReadonlyArray<ShownDecision>;
 }
 
-/** A conversation's open Plan among its project's, in the project's Goal order. */
+/** A conversation's open Plan among its project's, in the project's Goal Execution Order. */
 export interface ProjectGoal extends NamedGoal {
   readonly plan: {
     readonly version: number;
@@ -191,11 +186,11 @@ export interface ProjectGoal extends NamedGoal {
     readonly summary: string;
   };
   readonly boardRunning: boolean;
-  /** Its place in the project's Goal order, from 1: boards take free slots in this order. */
+  /** Its place in the project's Goal Execution Order, from 1: the Goal Scheduler considers ready Goals in this order. */
   readonly order: number;
 }
 
-/** The project a conversation's Plan belongs to, and that project's open Plans in Goal order. */
+/** The project a conversation's Plan belongs to, and that project's open Plans in Goal Execution Order. */
 export interface ProjectGoals {
   readonly projectId: string;
   readonly goals: ReadonlyArray<ProjectGoal>;
@@ -302,7 +297,7 @@ export const DecisionReply = Schema.Struct({
 export type DecisionReply = typeof DecisionReply.Type;
 
 /**
- * The app or the board refused a change; `reason` is the app's refusal code, or one of the board's
+ * The engine or the board refused a change; `reason` is the engine's refusal code, or one of the board's
  * own: `goal_task_not_found` for a Goal task the board does not have (`goalTask` is the name the change gave
  * it), `conversation_not_found` for another Goal it cannot name (`conversation`),
  * `decision_not_found` for a decision that is not open (`decision`), `choice_invalid` for an
@@ -355,7 +350,7 @@ const choicesOf: (kind: DecisionKind) => ReadonlyArray<DecisionChoice> = Decisio
   FileOverlap: () => DecisionAnswer.cases.FileOverlap.to.fields.choice.literals,
   SpecVerificationRejected: () =>
     DecisionAnswer.cases.SpecVerificationRejected.to.fields.choice.literals,
-  PreReleaseReview: preReleaseChoices,
+  GoalMergeReview: goalMergeReviewChoices,
 });
 
 const decodeAnswer = Schema.decodeUnknownOption(Schema.toType(DecisionAnswer));
@@ -377,28 +372,28 @@ const runningBoardOf = ({
   plannerStalled,
   goalPaused,
   allGoalTasksSuspended,
-  unjudgedGoalTasks,
-  unjudgedExpectedResults,
-  unjudgedGoal,
-  schedule,
+  unverifiedGoalTasks,
+  unverifiedExpectedResults,
+  unverifiedGoal,
+  mergeSettings,
 }: Extract<RunningBoardSummary, { readonly active: true }>): RunningBoard => {
-  const dependsOn = schedule?.dependsOn ?? [];
+  const dependsOn = mergeSettings?.dependsOn ?? [];
   return {
     goalInstanceId,
     mode,
     plannerStalled,
-    waitingOn: schedule?.waitingOn ?? [],
+    waitingOn: mergeSettings?.waitingOn ?? [],
     allGoalTasksSuspended,
-    merge: schedule?.merge ?? null,
-    unjudgedGoal,
-    orchestrationStopped: loopStopped(orchestration),
+    merge: mergeSettings?.merge ?? null,
+    unverifiedGoal,
+    orchestrationStopped: retryStopped(orchestration),
     paused: goalPaused,
-    unjudgedGoalTasks: unjudgedGoalTasks.map(({ goalTaskId }) => goalTaskId),
-    unjudgedExpectedResults: unjudgedExpectedResults.map(
+    unverifiedGoalTasks: unverifiedGoalTasks.map(({ goalTaskId }) => goalTaskId),
+    unverifiedExpectedResults: unverifiedExpectedResults.map(
       ({ expectedResultId }) => expectedResultId,
     ),
-    targetBranch: schedule?.targetBranch ?? null,
-    otherGoals: (schedule?.otherGoals ?? []).map((other) => ({
+    targetBranch: mergeSettings?.targetBranch ?? null,
+    otherGoals: (mergeSettings?.otherGoals ?? []).map((other) => ({
       goalInstanceId: other.goalInstanceId,
       conversation: other.sessionId,
       title: other.sessionTitle,
@@ -447,14 +442,14 @@ const shownBoard = (
   decisions: decisions.map(shownDecision),
 });
 
-const byGoalOrder = Order.mapInput(Order.Number, (goal: ProjectGoal) => goal.order);
+const byGoalExecutionOrder = Order.mapInput(Order.Number, (goal: ProjectGoal) => goal.order);
 
 const projectGoal = (listed: ProjectBoardSummary): ProjectGoal => ({
   conversation: listed.sessionId,
   title: listed.sessionTitle,
   plan: listed.plan,
   boardRunning: listed.boardRunning,
-  order: listed.rank + 1,
+  order: listed.position + 1,
 });
 
 /**
@@ -516,10 +511,10 @@ const decisionNamed = (board: GoalBoard, name: string): Option.Option<ShownDecis
   );
 };
 
-/** An app refusal of a change is the board's refusal; an app that cannot answer stays a failure. */
-const refusedByApp = (
-  failed: AppRequestFailed,
-): Effect.Effect<never, AppRequestFailed | BoardChangeRefused> =>
+/** An engine refusal of a change is the board's refusal; an engine that cannot answer stays a failure. */
+const refusedByEngine = (
+  failed: EngineRequestFailed,
+): Effect.Effect<never, EngineRequestFailed | BoardChangeRefused> =>
   failed.reason._tag === "RequestRejected"
     ? Effect.fail(BoardChangeRefused.make({ reason: failed.code }))
     : Effect.fail(failed);
@@ -531,7 +526,7 @@ interface BoardChangeResult {
   readonly other: Option.Option<NamedGoal>;
 }
 
-/** The board of a conversation's Goal over the app's API: read it, change it, answer it. */
+/** The board of a conversation's Goal over the engine's API: read it, change it, answer it. */
 export const goalBoard = (api: GoalBoardApi) => {
   const read = Effect.fn("GoalBoard.read")(function* (sessionId: string) {
     const [view, runningBoard, decisions] = yield* Effect.all(
@@ -564,10 +559,10 @@ export const goalBoard = (api: GoalBoardApi) => {
       );
       return {
         projectId,
-        goals: Arr.sort(boards.map(projectGoal), byGoalOrder),
+        goals: Arr.sort(boards.map(projectGoal), byGoalExecutionOrder),
       } satisfies ProjectGoals;
     },
-    Effect.catchTag("AppRequestFailed", refusedByApp),
+    Effect.catchTag("EngineRequestFailed", refusedByEngine),
   );
 
   const change = Effect.fn("GoalBoard.change")(
@@ -603,7 +598,7 @@ export const goalBoard = (api: GoalBoardApi) => {
         requested: answer._tag === "Requested",
         other: Option.none(),
       });
-      /** Sends what a person means by dragging the Goal task; the app decides where it lands. */
+      /** Sends what a person means by dragging the Goal task; the engine decides where it lands. */
       const intent = (name: string, make: (goalTaskId: string) => BoardIntent) =>
         Effect.flatMap(named(name), (goalTask) =>
           Effect.map(api.boardIntent(sessionId, make(goalTask.id)), (answer) =>
@@ -643,9 +638,9 @@ export const goalBoard = (api: GoalBoardApi) => {
           resume: ({ goalTask }) =>
             goalTask === undefined
               ? command(
-                  api.changeWorkflow(
+                  api.changeGoalState(
                     sessionId,
-                    SessionChange.cases.Control.make({ workflowAction: "resume" }),
+                    SessionChange.cases.Control.make({ goalAction: "resume" }),
                   ),
                 )
               : intent(goalTask, (goalTaskId) => BoardIntent.cases.Resume.make({ goalTaskId })),
@@ -744,17 +739,17 @@ export const goalBoard = (api: GoalBoardApi) => {
           start: () =>
             command(
               plan.status === "ready"
-                ? api.changeWorkflow(sessionId, SessionChange.cases.Move.make({ move: "run" }))
+                ? api.changeGoalState(sessionId, SessionChange.cases.Move.make({ move: "run" }))
                 : api.startBoard(sessionId),
             ),
           restart: () => command(api.restartGoalOrchestration(sessionId)),
-          reverify: () => command(api.rerunUnjudgedVerifications(sessionId)),
+          reverify: () => command(api.retryVerification(sessionId)),
           retarget: () => command(api.retargetGoal(sessionId)),
           pause: () =>
             command(
-              api.changeWorkflow(
+              api.changeGoalState(
                 sessionId,
-                SessionChange.cases.Control.make({ workflowAction: "pause" }),
+                SessionChange.cases.Control.make({ goalAction: "pause" }),
               ),
             ),
           wait: ({ goal }) => waiting(goal, (dependsOn, id) => Arr.dedupe([...dependsOn, id])),
@@ -802,10 +797,10 @@ export const goalBoard = (api: GoalBoardApi) => {
         board,
       } satisfies BoardChanged;
     },
-    Effect.catchTag("AppRequestFailed", refusedByApp),
+    Effect.catchTag("EngineRequestFailed", refusedByEngine),
   );
 
-  /** Answers one open decision; the app moves its Goal task as the answer says. */
+  /** Answers one open decision; the engine moves its Goal task as the answer says. */
   const answer = Effect.fn("GoalBoard.answer")(
     function* (sessionId: string, reply: DecisionReply) {
       const before = yield* read(sessionId);
@@ -838,7 +833,7 @@ export const goalBoard = (api: GoalBoardApi) => {
         board,
       } satisfies DecisionAnswered;
     },
-    Effect.catchTag("AppRequestFailed", refusedByApp),
+    Effect.catchTag("EngineRequestFailed", refusedByEngine),
   );
 
   return { read, goals, change, answer };

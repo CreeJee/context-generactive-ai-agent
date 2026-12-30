@@ -33,8 +33,8 @@ type SkillFolder = Pick<Project, "root">;
 const { dirname, join } = path;
 
 /**
- * The skills this app ships: `skills/` in this package, which the executable unpacks next to its
- * other runtime files. Resolved from the package rather than this module, because the app bundles
+ * The skills this engine ships: `skills/` in this package, which the executable unpacks next to its
+ * other runtime files. Resolved from the package rather than this module, because the engine bundles
  * this module into its server build.
  */
 export const builtinSkillsDirectory = Effect.gen(function* () {
@@ -132,7 +132,7 @@ type SkillReadFailure =
 export interface SkillsOptions {
   /** Where global skills live; tests use a temporary home. */
   readonly home?: string;
-  /** Where the app's own skills live; tests point it elsewhere to control what is listed. */
+  /** Where the engine's own skills live; tests point it elsewhere to control what is listed. */
   readonly builtin?: string;
 }
 
@@ -277,7 +277,7 @@ const make = (options: SkillsOptions) =>
         Match.exhaustive,
       );
     });
-    /** The scopes every project has: the app's defaults, then the user's. */
+    /** The scopes every project has: the engine's defaults, then the user's. */
     const sharedScans = [scan("builtin", builtinRoot), scan("global", globalSkillsDirectory(home))];
     /** Later scopes win on a shared name. */
     const merged = Effect.fnUntraced(function* (scans: ReadonlyArray<ReturnType<typeof scan>>) {

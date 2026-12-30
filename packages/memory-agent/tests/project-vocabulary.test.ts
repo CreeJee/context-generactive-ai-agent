@@ -1,6 +1,6 @@
 import { Effect, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
-import type { RunScope } from "../src/loop/run.ts";
+import type { RunScope } from "../src/runs/run.ts";
 import { ProjectVocabularyCommand } from "../src/projects/vocabulary-command.ts";
 import {
   ProjectVocabulary,
@@ -97,7 +97,7 @@ testAgent()("project vocabulary", (it) => {
 
       // The conversation's Goal, and so its Goal task agents, read the word as the Goal's Overlay has it.
       yield* sqlExec(
-        `INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at)
+        `INSERT INTO goal_identities (session_id, goal_instance_id, created_at)
          VALUES ('${conversation.sessionId}', 'goal', 'now')`,
       );
       yield* wiki.overlay.saveVocabularyEntry(conversation.projectId, "goal", {

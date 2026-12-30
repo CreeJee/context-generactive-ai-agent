@@ -14,7 +14,7 @@ import {
 } from "effect";
 import type { SubscriptionAccountProvider } from "../providers/contracts.ts";
 import { SubscriptionAccountClients } from "./account-bound.ts";
-import { OAuthProfiles } from "./accounts.ts";
+import { OAuthAccounts } from "./accounts.ts";
 import {
   SubscriptionQuotaStatus,
   type SubscriptionQuotaReport,
@@ -38,7 +38,7 @@ export class SubscriptionQuotaError extends Schema.TaggedError<
   SubscriptionQuotaError,
   { readonly brand: unique symbol }
 >()("SubscriptionQuotaError", {
-  reason: Schema.Literal("profiles_unreadable"),
+  reason: Schema.Literal("accounts_unreadable"),
   cause: Schema.Defect(),
 }) {}
 
@@ -110,7 +110,7 @@ export class SubscriptionQuota extends Context.Service<
   static readonly layer = Layer.effect(
     SubscriptionQuota,
     Effect.gen(function* () {
-      const oauthProfiles = yield* OAuthProfiles;
+      const oauthAccounts = yield* OAuthAccounts;
       const usage = yield* SubscriptionUsage;
       const lastObserved = yield* Ref.make(HashMap.empty<string, ObservedQuota>());
       const observe = Effect.fn("SubscriptionQuota.observe")(function* (
@@ -174,7 +174,7 @@ export class SubscriptionQuota extends Context.Service<
         });
         return { quota, holdFor };
       });
-      // Profile ids are unique across providers, so one cache per provider keys by id alone.
+      // Account ids are unique across providers, so one cache per provider keys by id alone.
       const providerCache = (provider: SubscriptionAccountProvider) =>
         Cache.makeWith((accountId: string) => observe(provider, accountId), {
           capacity: 64,
@@ -190,21 +190,21 @@ export class SubscriptionQuota extends Context.Service<
       const accounts = Effect.fn("SubscriptionQuota.accounts")(function* (
         provider: SubscriptionAccountProvider,
       ) {
-        const profiles = yield* oauthProfiles
+        const accounts = yield* oauthAccounts
           .list(provider)
           .pipe(
             Effect.mapError((cause) =>
-              SubscriptionQuotaError.make({ reason: "profiles_unreadable", cause }),
+              SubscriptionQuotaError.make({ reason: "accounts_unreadable", cause }),
             ),
           );
         const checkedAt = DateTime.formatIso(yield* DateTime.now);
         const quotas = yield* Effect.forEach(
-          profiles,
-          (profile) =>
-            Effect.map(quotaFor(provider, profile.id), (quota) => ({
-              accountId: profile.id,
-              label: profile.label,
-              selected: profile.selected,
+          accounts,
+          (account) =>
+            Effect.map(quotaFor(provider, account.id), (quota) => ({
+              accountId: account.id,
+              label: account.label,
+              selected: account.selected,
               quota,
             })),
           { concurrency: 2 },

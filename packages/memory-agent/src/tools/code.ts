@@ -18,8 +18,8 @@ import {
   ProgramResult,
   type CodeSandboxFailed,
   type ProgramFunction,
-} from "../code/sandbox.ts";
-import { nothingWritten, writtenIn, type Written } from "../code/written-strings.ts";
+} from "../code-execution/sandbox.ts";
+import { nothingWritten, writtenIn, type Written } from "../code-execution/written-strings.ts";
 import { JsonValue } from "../json.ts";
 import type { builtinToolEffects } from "./effects.ts";
 import { ToolFailed } from "./failure.ts";
@@ -69,7 +69,7 @@ const programCallable = {
   kagi_extract: true,
   run_subagent: false,
   resume_subagent: false,
-  get_subagent_reports: false,
+  read_subagent_reports: false,
   edit_memo: false,
   start_new_goal: false,
   write_goal: false,
@@ -80,16 +80,16 @@ const programCallable = {
   read_goal_board: true,
   edit_goal_board: false,
   read_wiki: false,
-  resolve_plan_graph: false,
+  read_plan_code_dependency_analysis: false,
   edit_wiki_overlay: false,
-  record_goal_task_verdict: false,
+  record_verification_result: false,
   run_code: false,
   // A note for later runs: what is worth keeping is the model's own call, not a program's.
   edit_project_commands: false,
   // What a word means is agreed with the user, never decided by a program.
   edit_vocabulary: false,
   // Fetching a public page changes no domain state and costs nothing, so a program may loop over pages.
-  web_fetch: true,
+  read_web_page: true,
   request_goal_task_decision: false,
   // Domain questions and assumptions are the planner's and Goal task agent's own judgement.
   read_domain_questions: false,
@@ -370,7 +370,7 @@ const make = Effect.gen(function* () {
       },
     ) => {
       const callable = tools.filter(({ tool }) => programMayCall(tool.name));
-      /** The tool asks before it runs here: by its own approval, or by the permission review. */
+      /** The tool asks before it runs here: by its own approval, or by the auto review. */
       const reviewed = ({ tool }: RunTool) =>
         isTruthy(tool.needsApproval) || HashSet.has(asking, tool.name);
       const free = callable.filter(Predicate.not(reviewed));

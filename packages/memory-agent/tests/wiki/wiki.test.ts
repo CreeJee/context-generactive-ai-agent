@@ -3,7 +3,7 @@ import { Effect, Layer, Option } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
 import { inspect } from "node:util";
-import { sqlExec, sqlGet } from "../../tests/support/sql.ts";
+import { sqlExec, sqlGet } from "../support/sql.ts";
 import { Database, migrateDatabase } from "../../src/db/database.ts";
 import type { WikiVocabularyEntry } from "../../src/wiki/contracts.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";

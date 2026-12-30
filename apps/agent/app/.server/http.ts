@@ -1,5 +1,5 @@
 /**
- * Why a state-changing request came from another site, or null when it did not (PRD R14). The app
+ * Why a state-changing request came from another site, or null when it did not (PRD R14). The engine
  * is local, but any web page the user opens could otherwise POST to it.
  */
 export function crossSiteRefusal(request: Request): "cross_site_request" | "invalid_origin" | null {

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { backendEnvironment } from "../../scripts/dev-environment.ts";
+import { engineEnvironment } from "../../scripts/dev-environment.ts";
 
 const vitePlus = "/Users/me/.local/share/vite-plus";
 
-describe("development backend environment", () => {
+describe("development engine environment", () => {
   it("drops what vp run put first on PATH and keeps the user's own folders", () => {
-    const overrides = backendEnvironment("darwin")({
+    const overrides = engineEnvironment("darwin")({
       VP_RUN: "1",
       PATH: [
         "/repo/apps/agent/node_modules/.bin",
@@ -26,7 +26,7 @@ describe("development backend environment", () => {
   });
 
   it("removes the file-access tracer and the task runner's variables but keeps other preloads", () => {
-    const overrides = backendEnvironment("darwin")({
+    const overrides = engineEnvironment("darwin")({
       VP_RUN: "1",
       FSPY: "1",
       PATH: "/usr/bin",
@@ -39,7 +39,7 @@ describe("development backend environment", () => {
 
   it("changes nothing outside vp run", () => {
     expect(
-      backendEnvironment("darwin")({ PATH: "/repo/node_modules/.bin:/usr/bin", FSPY: "1" }),
+      engineEnvironment("darwin")({ PATH: "/repo/node_modules/.bin:/usr/bin", FSPY: "1" }),
     ).toEqual({});
   });
 });

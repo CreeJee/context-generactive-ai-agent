@@ -433,19 +433,19 @@ export interface OutsidePath {
  * approval-required writes).
  *
  * The credential check runs on both the spelling and the canonical target, so a harmless-looking
- * symlink cannot reach `~/.ssh`. Paths inside the project, or inside the app storage root, are
+ * symlink cannot reach `~/.ssh`. Paths inside the project, or inside the engine storage folder, are
  * refused: project files have their own tools with their own link rules.
  */
 export const resolveOutsidePath: {
   (
-    storageRoot: string,
+    storageFolder: string,
     path: string,
     kind: "file" | "directory" | "new-or-file",
   ): (projectRoot: string) => ReturnType<typeof resolveOutsidePathBody>;
 } & typeof resolveOutsidePathBody = EffectFunction.dual(4, resolveOutsidePathBody);
 function resolveOutsidePathBody(
   projectRoot: string,
-  storageRoot: string,
+  storageFolder: string,
   path: string,
   kind: "file" | "directory" | "new-or-file",
 ): Effect.Effect<OutsidePath, PathRejected | PlatformError.PlatformError, FileSystem.FileSystem> {
@@ -461,7 +461,7 @@ function resolveOutsidePathBody(
     if (canonical.split(sep).some((segment) => segment.toLowerCase() === ".git"))
       return yield* reject(path, "git_internal");
     if (yield* isSameOrBelow(projectRoot, canonical)) return yield* reject(path, "inside_project");
-    if (yield* isSameOrBelow(storageRoot, canonical)) return yield* reject(path, "credential");
+    if (yield* isSameOrBelow(storageFolder, canonical)) return yield* reject(path, "credential");
 
     if (!(stats !== undefined)) return yield* Effect.succeed({ absolute: canonical, stats });
     if (kind === "directory") {
@@ -475,8 +475,8 @@ function resolveOutsidePathBody(
 }
 
 /**
- * Roots a run's outside tools must not reach besides the project and storage roots. A Goal task's
- * tools run with the Goal task worktree as their project root and scope off the user's checkout and
+ * Roots a run's outside tools must not reach besides the project and storage folders. A Goal task's
+ * tools run with the Goal task worktree as their project root and scope off the user's worktree and
  * every other Goal task worktree. It only adds refusals; the outside rules above still apply first.
  */
 export interface ToolScope {
@@ -504,7 +504,7 @@ export type WithToolScope<P> = P & { readonly toolScope?: ToolScope | undefined 
 export const resolveScopedOutsidePath = Effect.fn("Paths.resolveScopedOutsidePath")(function* (
   scope: ToolScope | undefined,
   projectRoot: string,
-  storageRoot: string,
+  storageFolder: string,
   path: string,
   kind: "file" | "directory" | "new-or-file",
 ): Effect.fn.Return<
@@ -512,7 +512,7 @@ export const resolveScopedOutsidePath = Effect.fn("Paths.resolveScopedOutsidePat
   PathRejected | PlatformError.PlatformError,
   FileSystem.FileSystem
 > {
-  const resolved = yield* resolveOutsidePathBody(projectRoot, storageRoot, path, kind);
+  const resolved = yield* resolveOutsidePathBody(projectRoot, storageFolder, path, kind);
   yield* Effect.forEach(
     scope?.deniedRoots ?? [],
     (denied) =>

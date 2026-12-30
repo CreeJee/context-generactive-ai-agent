@@ -1,10 +1,10 @@
 import { Predicate, Schema } from "effect";
 import { RunStatus } from "../agent/run-state.ts";
 import { JsonValue } from "../json.ts";
-import { PermissionReviewPayload } from "../tools/definitions.ts";
+import { ApprovalRequestPayload } from "../tools/definitions.ts";
 
 /**
- * Chat rows as the app stores them: TanStack's shapes without its metadata.
+ * Chat rows as the engine stores them: TanStack's shapes without its metadata.
  * `tanstack-migration.ts` moves the rows TanStack stored to these shapes.
  */
 
@@ -48,38 +48,38 @@ export const MessageSource = Schema.Struct({
   model: Schema.String,
 });
 
-/** Why the app, not the user, sent a message: to start a run, or into one. */
-export const AppMessageNote = Schema.Struct({
+/** Why the engine, not the user, sent a message: to start a run, or into one. */
+export const EngineMessageToModelNote = Schema.Struct({
   /**
-   * What the run goes on with: the ended tasks' results, the approved Plan, the Goal board, or
+   * What the run goes on with: the ended agent delegations' results, the approved Plan, the Goal board, or
    * the user's request a restart cut off (`restarted`), for a message that starts a run; its own
-   * work (`run`), for task notifications that joined the run in progress.
+   * work (`run`), for delegation notices that joined the run in progress.
    */
   next: Schema.Literals(["results", "plan", "board", "run", "restarted"]),
   /** The background tasks and subagents whose end the message reports. */
   ended: Schema.Struct({ background: Schema.Int, subagent: Schema.Int }),
   /**
    * The skills it suggested for the user's message before it, by name. Only messages stored while
-   * the app suggested skills after every message (2026-11-13) have it; none is made any more.
+   * the engine suggested skills after every message (2026-11-13) have it; none is made any more.
    */
   skills: Schema.optionalKey(Schema.Array(Schema.String)),
-  /** How many tool calls of a cut step the message tells; absent on a message that tells none. */
-  cutCalls: Schema.optionalKey(Schema.Int),
+  /** How many tool calls of a disconnected step the message tells; absent on a message that tells none. */
+  disconnectedCalls: Schema.optionalKey(Schema.Int),
 });
-export type AppMessageNote = typeof AppMessageNote.Type;
+export type EngineMessageToModelNote = typeof EngineMessageToModelNote.Type;
 
 export const StoredUserMessage = Schema.Struct({
   role: Schema.Literal("user"),
   id: Schema.optionalKey(Schema.String),
   createdAt: Schema.optionalKey(IsoTime),
   content: Content,
-  /** The app sent it. The model still reads it as a user message; the page shows who sent it. */
-  appNote: Schema.optionalKey(AppMessageNote),
+  /** The engine sent it. The model still reads it as a user message; the page shows who sent it. */
+  modelNotice: Schema.optionalKey(EngineMessageToModelNote),
   /**
-   * The app's notifications (`app_notifications.id`) the message tells the model. Absent on a
+   * The engine's notices (`model_notices.id`) the message tells the model. Absent on a
    * message that tells none.
    */
-  toldNotifications: Schema.optionalKey(Schema.Array(Schema.String)),
+  toldNotices: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 export const StoredAssistantMessage = Schema.Struct({
@@ -168,13 +168,13 @@ export const StoredInterruptPayload = Schema.Union([
       input: JsonValue,
     }),
   }),
-  /** The permission review or an every-call tool asks the user. */
+  /** The auto review or an every-call tool asks the user. */
   Schema.Struct({
     id: Schema.String,
-    reason: Schema.Literal("permission_review"),
+    reason: Schema.Literal("approval_request"),
     message: Schema.String,
     responseSchema: JsonValue,
-    metadata: Schema.Struct({ payload: PermissionReviewPayload }),
+    metadata: Schema.Struct({ payload: ApprovalRequestPayload }),
   }),
 ]);
 export type StoredInterruptPayload = typeof StoredInterruptPayload.Type;

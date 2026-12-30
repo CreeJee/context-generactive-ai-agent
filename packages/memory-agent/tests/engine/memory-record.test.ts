@@ -1,10 +1,10 @@
 import { layer } from "@effect/vitest";
 import { Context, Effect, Layer, Scope } from "effect";
 import { expect } from "vite-plus/test";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { makeRecordingHook } from "../../src/memory/record.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { scriptedRun } from "../support/loop-run.ts";
+import { scriptedRun } from "../support/scripted-run.ts";
 import { TestEnv } from "../support/test-env.ts";
 
 /** A second agent over its own storage, to check what is bound to which owner. */
@@ -34,8 +34,8 @@ layer(otherAgent.pipe(Layer.provideMerge(TestEnv.layer())), { excludeTestService
         const recordHello = Effect.fnUntraced(function* () {
           const { project } = yield* TestEnv;
           const session = yield* (yield* Sessions).create(project.id);
-          const nodes = yield* Nodes;
-          const user = yield* nodes.append({
+          const memoryNodes = yield* MemoryNodes;
+          const user = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "user",
@@ -54,10 +54,9 @@ layer(otherAgent.pipe(Layer.provideMerge(TestEnv.layer())), { excludeTestService
             conversation: [{ role: "user", content: "hello" }],
             hooks: [hook],
           });
-          expect((yield* nodes.session(session.id)).map((node) => node.text)).toEqual([
-            "hello",
-            "owner answer",
-          ]);
+          expect(
+            (yield* memoryNodes.session(session.id)).map((memoryNode) => memoryNode.text),
+          ).toEqual(["hello", "owner answer"]);
           return session.id;
         });
         yield* recordHello();
@@ -65,7 +64,7 @@ layer(otherAgent.pipe(Layer.provideMerge(TestEnv.layer())), { excludeTestService
         const otherSession = yield* other.use(
           recordHello().pipe(Effect.provideService(TestEnv, other)),
         );
-        expect(yield* (yield* Nodes).session(otherSession)).toEqual([]);
+        expect(yield* (yield* MemoryNodes).session(otherSession)).toEqual([]);
       }),
     );
   },

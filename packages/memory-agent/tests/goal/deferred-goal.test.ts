@@ -4,8 +4,8 @@ import { expect } from "vite-plus/test";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponder } from "../../src/testing/scripted-model.ts";
 import { isTruthy } from "../../src/truthy.ts";
-import { BoardAuthor } from "../../src/workflow/goal-task.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { BoardAuthor } from "../../src/goals/goal-task.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { sendStatement, streamedText } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -42,7 +42,7 @@ const scripts = MutableHashMap.empty<string, Script>();
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const requestStatus = (runId: string) =>
-  sqlGet("SELECT status FROM workflow_new_goal_requests WHERE run_id = ?", runId);
+  sqlGet("SELECT status FROM new_goal_requests WHERE run_id = ?", runId);
 
 /** The continuation after `start_new_goal`, by scenario. */
 const continuation = Effect.fnUntraced(function* (threadId: string, runId: string, script: Script) {
@@ -55,7 +55,7 @@ const continuation = Effect.fnUntraced(function* (threadId: string, runId: strin
             {
               request: requestStatus(runId),
               identity: sqlGet(
-                "SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?",
+                "SELECT goal_instance_id FROM goal_identities WHERE session_id = ?",
                 threadId,
               ),
             },
@@ -109,28 +109,28 @@ const responder: ScriptedResponder = (invocation) =>
 /** A fresh session whose Goal reached `phase`, answered by its scenario script. */
 const sessionIn = Effect.fnUntraced(function* (scenario: Scenario) {
   const { project } = yield* TestEnv;
-  const workflows = yield* Workflows;
+  const goalStates = yield* GoalStates;
   yield* selectTestModel();
   const session = (yield* (yield* Sessions).create(project.id)).id;
   MutableHashMap.set(scripts, session, { scenario, sql: yield* SqlClient.SqlClient });
   yield* Effect.addFinalizer(() => Effect.sync(() => MutableHashMap.remove(scripts, session)));
-  yield* workflows.move(session, "goal");
-  yield* workflows.writeGoal(session, goal);
+  yield* goalStates.move(session, "goal");
+  yield* goalStates.writeGoal(session, goal);
   if (scenario === "completed") {
-    yield* workflows.writePlan(session, {
+    yield* goalStates.writePlan(session, {
       summary: "original method",
       goalTasks: [],
       risks: [],
       openQuestions: [],
       status: "ready",
     });
-    yield* workflows.move(session, "run");
-    yield* workflows.completeFromExpectedResults(
+    yield* goalStates.move(session, "run");
+    yield* goalStates.completeFromExpectedResults(
       session,
       { goalVersion: 1, planVersion: 1, met: [{ expectedResultId: "O1", summary: "verified" }] },
       BoardAuthor.cases.Run.make({ runId: "test" }),
     );
-    expect((yield* workflows.get(session)).phase).toBe("completed");
+    expect((yield* goalStates.get(session)).phase).toBe("completed");
   }
   return session;
 });
@@ -158,9 +158,9 @@ testAgent({ testProvider: { responder } })("deferred new Goal through chat", (it
     "chat in %s accepts intent, then applies it after run completion",
     (phase) =>
       Effect.gen(function* () {
-        const workflows = yield* Workflows;
+        const goalStates = yield* GoalStates;
         const session = yield* sessionIn(phase);
-        const previousId = yield* workflows.goalInstanceId(session);
+        const previousId = yield* goalStates.goalInstanceId(session);
         const { runId, body } = yield* requestNewGoal(session);
         const script = Option.getOrUndefined(MutableHashMap.get(scripts, session));
         expect(script?.seenId).toBe(previousId);
@@ -174,28 +174,25 @@ testAgent({ testProvider: { responder } })("deferred new Goal through chat", (it
           status: "completed",
         });
         expect(yield* requestStatus(runId)).toEqual({ status: "applied" });
-        expect(yield* workflows.goalInstanceId(session)).not.toBe(previousId);
-        expect((yield* workflows.get(session)).goal?.statement).toBe("new task");
+        expect(yield* goalStates.goalInstanceId(session)).not.toBe(previousId);
+        expect((yield* goalStates.get(session)).goal?.statement).toBe("new task");
       }),
   );
 
   it.effect("chat with failed-run never applies a new Goal", () =>
     Effect.gen(function* () {
-      const workflows = yield* Workflows;
+      const goalStates = yield* GoalStates;
       const session = yield* sessionIn("failed-run");
-      const previousId = yield* workflows.goalInstanceId(session);
+      const previousId = yield* goalStates.goalInstanceId(session);
       const { runId } = yield* requestNewGoal(session);
       expect(
-        yield* sqlAll(
-          "SELECT status, reason FROM workflow_new_goal_requests WHERE session_id = ?",
-          session,
-        ),
+        yield* sqlAll("SELECT status, reason FROM new_goal_requests WHERE session_id = ?", session),
       ).toEqual([{ status: "rejected", reason: "run_end_uncertain" }]);
       expect(yield* sqlGet("SELECT status FROM chat_runs WHERE run_id = ?", runId)).toEqual({
         status: "failed",
       });
-      expect(yield* workflows.goalInstanceId(session)).toBe(previousId);
-      expect((yield* workflows.get(session)).goal?.statement).toBe("original");
+      expect(yield* goalStates.goalInstanceId(session)).toBe(previousId);
+      expect((yield* goalStates.get(session)).goal?.statement).toBe("original");
     }),
   );
 });

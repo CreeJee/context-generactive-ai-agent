@@ -8,7 +8,7 @@ import { isTruthy } from "../app/truthy.ts";
 import { homeDirectory } from "memory-agent/host-system";
 import { Schema } from "effect";
 
-/** The folder the app opens as a project, or why it opens none. */
+/** The folder the engine opens as a project, or why it opens none. */
 const { dirname, isAbsolute, relative, resolve } = path;
 
 export type LaunchFolder =
@@ -28,29 +28,31 @@ const canonical = Effect.fn("launch.canonical")(function* (path: string) {
 
 /**
  * `context-agent <folder>` opens that folder; without one, the folder it was started from. A start
- * with no real working folder opens no project and the app shows its project list as before: a
- * drive or filesystem root (a macOS double-click starts in `/`), the home folder, the storage root,
+ * with no real working folder opens no project and the engine shows its project list as before: a
+ * drive or filesystem root (a macOS double-click starts in `/`), the home folder, the storage folder,
  * and the executable's own folder (a Windows double-click starts there, e.g. Downloads).
  */
 export const launchFolder: {
   (
     cwd: string,
-    storageRoot: string,
+    storageFolder: string,
     executableFolder: string | null,
   ): (argument: string | undefined) => ReturnType<typeof launchFolderBody>;
 } & typeof launchFolderBody = EffectFunction.dual(4, launchFolderBody);
 function launchFolderBody(
   argument: string | undefined,
   cwd: string,
-  storageRoot: string,
+  storageFolder: string,
   executableFolder: string | null,
 ): Promise<LaunchFolder> {
-  return nodePlatform.runPromise(launchFolderEffect(argument, cwd, storageRoot, executableFolder));
+  return nodePlatform.runPromise(
+    launchFolderEffect(argument, cwd, storageFolder, executableFolder),
+  );
 }
 const launchFolderEffect = Effect.fn("launch.folder")(function* (
   argument: string | undefined,
   cwd: string,
-  storageRoot: string,
+  storageFolder: string,
   executableFolder: string | null,
 ): Effect.fn.Return<LaunchFolder, never, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem;
@@ -64,14 +66,14 @@ const launchFolderEffect = Effect.fn("launch.folder")(function* (
     return argument === undefined ? { kind: "none" } : { kind: "invalid", path: candidate };
   if (argument !== undefined) return { kind: "folder", root };
   const home = yield* canonical(yield* homeDirectory);
-  const storage = yield* canonical(storageRoot);
+  const storage = yield* canonical(storageFolder);
   const executable = executableFolder === null ? null : yield* canonical(executableFolder);
   if (root === dirname(root) || root === home || isInside(root, storage) || root === executable)
     return { kind: "none" };
   return { kind: "folder", root };
 });
 
-/** Runs the launch requests for callers outside Effect; they reach the app over fetch. */
+/** Runs the launch requests for callers outside Effect; they reach the engine over fetch. */
 const launchRuntime = ManagedRuntime.make(FetchHttpClient.layer);
 export const runLaunchRequest = <A, E>(request: Effect.Effect<A, E, HttpClient.HttpClient>) =>
   launchRuntime.runPromise(request);
@@ -86,9 +88,9 @@ export type OpenedProject =
   | { readonly kind: "opened"; readonly projectId: string; readonly added: boolean }
   | { readonly kind: "rejected"; readonly reason: string };
 
-/** Whether something answering on this address is this app (it lists projects). */
+/** Whether something answering on this address is this engine (it lists projects). */
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-const isThisAppEffect = Effect.fn("launch.isThisApp")(function* (baseUrl: string) {
+const isThisEngineEffect = Effect.fn("launch.isThisEngine")(function* (baseUrl: string) {
   const response = yield* (yield* HttpClient.HttpClient)
     .get(`${baseUrl}/api/projects`)
     .pipe(Effect.timeout(3_000));
@@ -98,12 +100,12 @@ const isThisAppEffect = Effect.fn("launch.isThisApp")(function* (baseUrl: string
     Schema.is(Schema.Array(Project))(yield* response.json)
   );
 });
-export const isThisApp = (baseUrl: string) =>
-  launchRuntime.runPromise(isThisAppEffect(baseUrl).pipe(Effect.orElseSucceed(() => false)));
+export const isThisEngine = (baseUrl: string) =>
+  launchRuntime.runPromise(isThisEngineEffect(baseUrl).pipe(Effect.orElseSucceed(() => false)));
 
 /**
- * Registers the folder as a project on the running app, or finds it if it is registered already.
- * Goes through the app's own API, so the same path checks apply as when adding in the browser.
+ * Registers the folder as a project on the running engine, or finds it if it is registered already.
+ * Goes through the engine's own API, so the same path checks apply as when adding in the browser.
  */
 
 export const openProject = Effect.fn("launch.openProject")(function* (

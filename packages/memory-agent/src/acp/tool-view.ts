@@ -2,13 +2,14 @@ import { Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
+import { GoalTaskEdit, PlanEdit } from "../goals/contracts.ts";
 import { i18n } from "../i18n.ts";
 import { JsonValue } from "../json.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { scriptLines } from "../shell/script-text.ts";
-import { discoveryToolName } from "../tools/discovery.ts";
+import { readDeferredToolsName } from "../tools/deferred.ts";
 import type { ToolKind } from "@agentclientprotocol/sdk";
-import { Array as Arr, HashMap, HashSet, Option, Predicate, Schema } from "effect";
+import { Array as Arr, HashMap, HashSet, Match, Option, Predicate, Schema } from "effect";
 
 /** How an editor should show one of the agent's tools: a title and an ACP tool kind. */
 export interface ToolView {
@@ -24,7 +25,7 @@ interface ToolViewMessage {
 
 /** Tool call titles the editor shows, keyed by tool name. */
 const titles = {
-  find_memory: msg({ message: "기억 검색", comment: "Tool call title in the editor" }),
+  find_memory: msg({ message: "메모리 검색", comment: "Tool call title in the editor" }),
   read_evidence: msg({ message: "원문 읽기", comment: "Tool call title in the editor" }),
   trace_evidence: msg({ message: "근거 추적", comment: "Tool call title in the editor" }),
   list_files: msg({ message: "파일 목록", comment: "Tool call title in the editor" }),
@@ -82,8 +83,8 @@ const titles = {
   }),
   read_tool_result: msg({ message: "도구 결과 읽기", comment: "Tool call title in the editor" }),
   web_search: msg({ message: "웹 검색", comment: "Tool call title in the editor" }),
-  web_fetch: msg({ message: "웹 페이지 읽기", comment: "Tool call title in the editor" }),
-  edit_memo: msg({ message: "진행 메모 편집", comment: "Tool call title in the editor" }),
+  read_web_page: msg({ message: "웹 페이지 읽기", comment: "Tool call title in the editor" }),
+  edit_memo: msg({ message: "에이전트 진행 메모 편집", comment: "Tool call title in the editor" }),
   get_background_result: msg({
     message: "백그라운드 작업 결과 읽기",
     comment: "Tool call title in the editor",
@@ -96,7 +97,7 @@ const titles = {
     message: "서브에이전트 다시 실행",
     comment: "Tool call title in the editor",
   }),
-  get_subagent_reports: msg({
+  read_subagent_reports: msg({
     message: "서브에이전트 보고 읽기",
     comment: "Tool call title in the editor",
   }),
@@ -111,7 +112,12 @@ const titles = {
   edit_plan: msg({ message: "Plan 편집", comment: "Tool call title in the editor" }),
   close_plan: msg({ message: "Plan 닫기", comment: "Tool call title in the editor" }),
   read_goal_board: msg({ message: "Goal 보드 읽기", comment: "Tool call title in the editor" }),
-  edit_goal_board: msg({ message: "Goal 보드 편집", comment: "Tool call title in the editor" }),
+  goalTaskEdit: msg({ message: "Goal 태스크 편집", comment: "Tool call title in the editor" }),
+  goalTaskStatus: msg({
+    message: "Goal 태스크 상태 변경",
+    comment: "Tool call title in the editor",
+  }),
+  edit_goal_board: msg({ message: "Goal 보드", comment: "Tool call title in the editor" }),
   read_domain_questions: msg({
     message: "도메인 질문 읽기",
     comment: "Tool call title in the editor",
@@ -122,11 +128,11 @@ const titles = {
   }),
   read_wiki: msg({ message: "위키 읽기", comment: "Tool call title in the editor" }),
   edit_wiki_overlay: msg({ message: "위키 편집", comment: "Tool call title in the editor" }),
-  resolve_plan_graph: msg({
-    message: "Plan 의존 관계 확인",
+  read_plan_code_dependency_analysis: msg({
+    message: "코드 의존 관계 분석",
     comment: "Tool call title in the editor",
   }),
-  discover_tools: msg({ message: "도구 찾기", comment: "Tool call title in the editor" }),
+  read_deferred_tools: msg({ message: "도구 찾기", comment: "Tool call title in the editor" }),
 } satisfies Readonly<Record<string, MessageDescriptor>>;
 
 const views = HashMap.fromIterable<string, ToolViewMessage>([
@@ -166,12 +172,12 @@ const views = HashMap.fromIterable<string, ToolViewMessage>([
   ["delegate_to_agent", { title: titles.delegate_to_agent, kind: "other" }],
   ["read_tool_result", { title: titles.read_tool_result, kind: "read" }],
   ["web_search", { title: titles.web_search, kind: "search" }],
-  ["web_fetch", { title: titles.web_fetch, kind: "fetch" }],
+  ["read_web_page", { title: titles.read_web_page, kind: "fetch" }],
   ["edit_memo", { title: titles.edit_memo, kind: "other" }],
   ["get_background_result", { title: titles.get_background_result, kind: "other" }],
   ["cancel_background_task", { title: titles.cancel_background_task, kind: "other" }],
   ["resume_subagent", { title: titles.resume_subagent, kind: "other" }],
-  ["get_subagent_reports", { title: titles.get_subagent_reports, kind: "other" }],
+  ["read_subagent_reports", { title: titles.read_subagent_reports, kind: "other" }],
   ["notify_session", { title: titles.notify_session, kind: "other" }],
   ["start_new_goal", { title: titles.start_new_goal, kind: "other" }],
   ["write_goal", { title: titles.write_goal, kind: "other" }],
@@ -185,8 +191,11 @@ const views = HashMap.fromIterable<string, ToolViewMessage>([
   ["edit_domain_questions", { title: titles.edit_domain_questions, kind: "other" }],
   ["read_wiki", { title: titles.read_wiki, kind: "other" }],
   ["edit_wiki_overlay", { title: titles.edit_wiki_overlay, kind: "other" }],
-  ["resolve_plan_graph", { title: titles.resolve_plan_graph, kind: "other" }],
-  [discoveryToolName, { title: titles.discover_tools, kind: "other" }],
+  [
+    "read_plan_code_dependency_analysis",
+    { title: titles.read_plan_code_dependency_analysis, kind: "other" },
+  ],
+  [readDeferredToolsName, { title: titles.read_deferred_tools, kind: "other" }],
 ]);
 
 export function toolView(name: string): ToolView {
@@ -211,7 +220,7 @@ const PathArguments = Schema.fromJsonString(
     command: Schema.optional(Schema.String),
     script: Schema.optional(Schema.String),
     query: Schema.optional(Schema.String),
-    task: Schema.optional(Schema.String),
+    request: Schema.optional(Schema.String),
   }),
 );
 const decodePathArguments = Schema.decodeUnknownOption(PathArguments);
@@ -222,7 +231,7 @@ function toolDetail(argumentsJson: string): string | null {
     onNone: () => null,
     onSome: (args) => {
       const scriptStart = args.script === undefined ? undefined : scriptLines(args.script)[0];
-      const detail = args.path ?? args.command ?? scriptStart ?? args.query ?? args.task ?? null;
+      const detail = args.path ?? args.command ?? scriptStart ?? args.query ?? args.request ?? null;
       return detail === null ? null : shortened(detail);
     },
   });
@@ -313,6 +322,10 @@ const nameSubjects = subjectsOf(Schema.Struct({ name: Schema.String, file: text 
 ]);
 const querySubjects = subjectsOf(Schema.Struct({ query: Schema.String }), ({ query }) => [query]);
 const taskSubjects = subjectsOf(Schema.Struct({ taskId: Schema.String }), ({ taskId }) => [taskId]);
+const delegationSubjects = subjectsOf(
+  Schema.Struct({ delegationId: Schema.String }),
+  ({ delegationId }) => [delegationId],
+);
 /** An entry taken off a list, as a title tells it from one put on. */
 const removed = (entry: string) => `-${entry}`;
 const vocabularySubjects = subjectsOf(
@@ -355,13 +368,13 @@ const subjectReaders = HashMap.fromIterable<
   // t3code puts what was searched for after the title itself.
   ["kagi_search", () => []],
   ["web_search", () => []],
-  ["web_fetch", subjectsOf(Schema.Struct({ url: Schema.String }), ({ url }) => [url])],
+  ["read_web_page", subjectsOf(Schema.Struct({ url: Schema.String }), ({ url }) => [url])],
   [
     "kagi_extract",
     subjectsOf(Schema.Struct({ urls: Schema.Array(Schema.String) }), ({ urls }) => urls),
   ],
   [
-    discoveryToolName,
+    readDeferredToolsName,
     subjectsOf(
       Schema.Struct({ toolNames: Schema.Array(Schema.String) }),
       ({ toolNames }) => toolNames,
@@ -397,12 +410,12 @@ const subjectReaders = HashMap.fromIterable<
   ],
   ["get_background_result", taskSubjects],
   ["cancel_background_task", taskSubjects],
-  ["resume_subagent", taskSubjects],
+  ["resume_subagent", delegationSubjects],
   [
-    "get_subagent_reports",
+    "read_subagent_reports",
     subjectsOf(
-      Schema.Struct({ attempts: Schema.Array(Schema.Struct({ taskId: Schema.String })) }),
-      ({ attempts }) => attempts.map(({ taskId }) => taskId),
+      Schema.Struct({ attempts: Schema.Array(Schema.Struct({ delegationId: Schema.String })) }),
+      ({ attempts }) => attempts.map(({ delegationId }) => delegationId),
     ),
   ],
   ["notify_session", subjectsOf(Schema.Struct({ body: Schema.String }), ({ body }) => [body])],
@@ -418,9 +431,7 @@ const subjectReaders = HashMap.fromIterable<
   ],
   ["edit_goal", editsSubjects],
   ["write_plan", editsSubjects],
-  ["edit_plan", editsSubjects],
   ["close_plan", subjectsOf(Schema.Struct({ reason: Schema.String }), ({ reason }) => [reason])],
-  ["edit_goal_board", editSubjects],
   ["edit_domain_questions", editSubjects],
   ["edit_wiki_overlay", editSubjects],
 ]);
@@ -459,6 +470,38 @@ function toolRawInputBody(name: string, argumentsJson: string) {
   });
 }
 
+const readPlanEdit = Schema.decodeUnknownOption(Schema.fromJsonString(PlanEdit));
+const isGoalTaskEdit = Schema.is(GoalTaskEdit);
+const readBoardAction = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ edit: EditSubject })),
+);
+
+const withSubjects = (title: string, subjects: ReadonlyArray<string>) =>
+  Arr.isReadonlyArrayNonEmpty(subjects) ? `${title} · ${shortened(subjects.join(", "))}` : title;
+
+const planEditTitle = ({ summary, status, risks, openQuestions, edits = [] }: PlanEdit) => {
+  const onlyGoalTasks =
+    summary === undefined &&
+    status === undefined &&
+    risks === undefined &&
+    openQuestions === undefined &&
+    edits.length > 0 &&
+    edits.every(isGoalTaskEdit);
+  return withSubjects(
+    i18n._(onlyGoalTasks ? titles.goalTaskEdit : titles.edit_plan),
+    [summary, ...edits.map(editSubject)].filter(Predicate.isNotUndefined),
+  );
+};
+
+const boardActionTitle = ({ edit }: { readonly edit: typeof EditSubject.Type }) => {
+  const title = Match.value(edit.action).pipe(
+    Match.whenOr("split", "merge", "insert_prerequisite", () => titles.edit_plan),
+    Match.whenOr("move", "requeue", "cancel", () => titles.goalTaskStatus),
+    Match.orElse(() => titles.edit_goal_board),
+  );
+  return withSubjects(i18n._(title), [editSubject(edit)]);
+};
+
 /**
  * The editor's title for a call. A tool that reads or changes files, runs a command or searches
  * them shows its {@link toolDetail} alone; any other keeps its own title and adds what the call is
@@ -469,15 +512,24 @@ export const toolTitle: {
   (name: string, argumentsJson: string): string;
 } = EffectFunction.dual(2, (name: string, argumentsJson: string): string => {
   const { title } = toolView(name);
+  if (name === "edit_plan") {
+    return Option.match(readPlanEdit(argumentsJson), {
+      onNone: () => title,
+      onSome: planEditTitle,
+    });
+  }
+  if (name === "edit_goal_board") {
+    return Option.match(readBoardAction(argumentsJson), {
+      onNone: () => title,
+      onSome: boardActionTitle,
+    });
+  }
   const reader = Option.orElse(HashMap.get(subjectReaders, name), () =>
     Option.liftPredicate(mcpSubjects, () => name.startsWith("mcp_")),
   );
   return Option.match(reader, {
     onNone: () => toolDetail(argumentsJson) ?? title,
-    onSome: (subjects) => {
-      const read = subjects(argumentsJson);
-      return Arr.isReadonlyArrayNonEmpty(read) ? `${title} · ${shortened(read.join(", "))}` : title;
-    },
+    onSome: (subjects) => withSubjects(title, subjects(argumentsJson)),
   });
 });
 

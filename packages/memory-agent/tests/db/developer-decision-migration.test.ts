@@ -21,9 +21,9 @@ import {
 } from "../../src/goal-board/goal-task-attempts.ts";
 import { GoalTaskFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import {
-  OwnerWorkflowStorage,
-  ownerWorkflowStorageLayer,
-} from "../../src/workflow/owner-workflow-storage.ts";
+  DurableWorkflowStorage,
+  durableWorkflowStorageLayer,
+} from "../../src/durable-workflows/storage.ts";
 import { sqlAll } from "../support/sql.ts";
 
 const identity = (goalTaskId: string) => ({
@@ -103,14 +103,14 @@ describe("developer decision rows from 0.0.17", () => {
 
         const scope = yield* Scope.make();
         const context = yield* Layer.build(
-          ownerWorkflowStorageLayer.pipe(Layer.provideMerge(Database.layer(file))),
+          durableWorkflowStorageLayer.pipe(Layer.provideMerge(Database.layer(file))),
         ).pipe(Effect.provideService(Scope.Scope, scope));
         const sql = Context.get(context, SqlClient.SqlClient);
-        const storage = Context.get(context, OwnerWorkflowStorage);
+        const storage = Context.get(context, DurableWorkflowStorage);
         yield* Effect.gen(function* () {
           expect(
             yield* sqlAll(
-              "SELECT payload_json, created_at FROM owner_workflow_executions ORDER BY payload_json ->> '$.goalTaskId'",
+              "SELECT payload_json, created_at FROM durable_workflow_executions ORDER BY payload_json ->> '$.goalTaskId'",
             ),
           ).toEqual([
             { payload_json: yield* encodePayload(identity("a")), created_at: 1_000 },
@@ -124,7 +124,7 @@ describe("developer decision rows from 0.0.17", () => {
           expect(
             yield* sqlAll(
               `SELECT e.payload_json ->> '$.goalTaskId' AS goalTask, f.seq, f.kind_json, f.observed_at
-               FROM developer_decision_facts f JOIN owner_workflow_executions e USING (execution_id)
+               FROM developer_decision_facts f JOIN durable_workflow_executions e USING (execution_id)
                ORDER BY goalTask`,
             ),
           ).toEqual(
@@ -234,20 +234,20 @@ describe("decisions about a Goal task's run whose effects are unknown", () => {
 
   const board = sqlAll(
     `SELECT c.value ->> '$.id' AS id, c.value ->> '$.status' AS status
-     FROM session_workflows w JOIN workflow_state_revisions r ON r.id = w.revision_id,
+     FROM session_goal_states w JOIN goal_state_revisions r ON r.id = w.revision_id,
        json_each(r.plan_json, '$.goalTasks') c
      WHERE w.session_id = 's' ORDER BY c.key`,
   );
   const boardChanges = sqlAll(
     `SELECT c.revision_id, c.goal_task_ids_json, r.goal_instance_id, r.author_json
-     FROM workflow_board_changes c JOIN workflow_state_revisions r ON r.id = c.revision_id`,
+     FROM goal_board_changes c JOIN goal_state_revisions r ON r.id = c.revision_id`,
   );
   /** The requests `table` holds rows of, by their occasion: a later step gives them new ids. */
   const requestsIn = (table: string) =>
     Effect.map(
       sqlAll(
         `SELECT DISTINCT e.payload_json ->> '$.key' AS key
-         FROM ${table} t LEFT JOIN owner_workflow_executions e USING (execution_id) ORDER BY key`,
+         FROM ${table} t LEFT JOIN durable_workflow_executions e USING (execution_id) ORDER BY key`,
       ),
       (rows) => rows.map(({ key }) => key),
     );
@@ -295,14 +295,12 @@ describe("decisions about a Goal task's run whose effects are unknown", () => {
           `,
           check: Effect.gen(function* () {
             const left = ["key:other-retry", "key:retry"];
-            expect(yield* requestsIn("owner_workflow_executions")).toEqual(left);
+            expect(yield* requestsIn("durable_workflow_executions")).toEqual(left);
             expect(yield* requestsIn("developer_decision_facts")).toEqual(left);
-            expect(yield* requestsIn("owner_workflow_deferreds")).toEqual([]);
-            expect(yield* requestsIn("owner_workflow_activities")).toEqual([]);
-            expect(yield* sqlAll("SELECT request_id FROM developer_decision_followups")).toEqual(
-              [],
-            );
-            expect(yield* requestsIn("workflow_execution_subjects")).toEqual(["key:retry"]);
+            expect(yield* requestsIn("durable_workflow_deferreds")).toEqual([]);
+            expect(yield* requestsIn("durable_workflow_activities")).toEqual([]);
+            expect(yield* sqlAll("SELECT request_id FROM applied_developer_decisions")).toEqual([]);
+            expect(yield* requestsIn("durable_workflow_subjects")).toEqual(["key:retry"]);
             // a waited only on the request that went; c still waits on another one.
             expect(yield* board).toEqual([
               { id: "a", status: "ready" },
@@ -382,8 +380,8 @@ describe("decisions about a Goal task's run whose effects are unknown", () => {
                 author_json: null,
               },
             ]);
-            expect(yield* requestsIn("owner_workflow_executions")).toEqual(["key:g-retry"]);
-            expect(yield* requestsIn("owner_workflow_deferreds")).toEqual(["key:g-retry"]);
+            expect(yield* requestsIn("durable_workflow_executions")).toEqual(["key:g-retry"]);
+            expect(yield* requestsIn("durable_workflow_deferreds")).toEqual(["key:g-retry"]);
           }),
         });
       }),
@@ -437,14 +435,14 @@ describe("Goal task attempt workflows that ended Fenced", () => {
           Effect.provideService(Scope.Scope, scope),
         );
         yield* Effect.gen(function* () {
-          const [deferred] = yield* sqlAll("SELECT exit_json FROM owner_workflow_deferreds");
+          const [deferred] = yield* sqlAll("SELECT exit_json FROM durable_workflow_deferreds");
           expect(
             yield* Schema.decodeUnknownEffect(Schema.fromJsonString(AttemptExit))(
               deferred?.exit_json,
             ),
           ).toEqual(notStarted);
           const [execution] = yield* sqlAll(
-            "SELECT result_json FROM owner_workflow_executions WHERE execution_id = 'ended'",
+            "SELECT result_json FROM durable_workflow_executions WHERE execution_id = 'ended'",
           );
           expect(
             (yield* Schema.decodeUnknownEffect(StoredResult)(execution?.result_json)).exit,

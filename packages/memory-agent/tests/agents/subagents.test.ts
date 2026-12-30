@@ -1,13 +1,13 @@
 import { Effect, Fiber, FileSystem, Option, Path, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
-import { RelayedApprovals } from "../../src/approvals/relayed.ts";
+import { SubagentApprovalRequests } from "../../src/approvals/subagent-requests.ts";
 import { chatSnapshot } from "../../src/chat-state/snapshot.ts";
-import { PermissionReviews } from "../../src/permissions/reviews.ts";
+import { ApprovalDecisions } from "../../src/approvals/reviews.ts";
 import type { PermissionMode } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { Subagents, subagentThreadId } from "../../src/subagents/subagents.ts";
-import { WorkTraceStore } from "../../src/work-trace/store.ts";
+import { AgentDelegations } from "../../src/agent-delegations/store.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import {
@@ -33,7 +33,7 @@ const TraceSummary = Schema.Struct({
   chat_run_id: Schema.String,
   event_kinds: Schema.String,
 });
-const ResumeIds = Schema.Struct({ task_id: Schema.String, attempt_id: Schema.String });
+const ResumeIds = Schema.Struct({ delegation_id: Schema.String, attempt_id: Schema.String });
 const ResumeResult = Schema.Struct({ attempts: Schema.Finite, latest_status: Schema.String });
 const RestartedTrace = Schema.Struct({
   attempt_status: Schema.String,
@@ -53,8 +53,8 @@ const latestAttempt = (sessionId: string) =>
   Effect.gen(function* () {
     return yield* Schema.decodeUnknownEffect(ResumeIds)(
       yield* sqlGet(
-        `SELECT t.id AS task_id, a.id AS attempt_id
-         FROM work_tasks t JOIN agent_run_attempts a ON a.task_id = t.id
+        `SELECT t.id AS delegation_id, a.id AS attempt_id
+         FROM agent_delegations t JOIN agent_run_attempts a ON a.delegation_id = t.id
          WHERE t.origin_session_id = ? ORDER BY a.created_at DESC LIMIT 1`,
         sessionId,
       ),
@@ -74,14 +74,17 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
           (yield* Path.Path).join(project.root, "AGENTS.md"),
           "ROOT INSTRUCTIONS FOR EVERY AGENT",
         );
-        const answer = yield* delegate(sessionId, 'call run_subagent {"task":"list what matters"}');
+        const answer = yield* delegate(
+          sessionId,
+          'call run_subagent {"request":"list what matters"}',
+        );
         expect(answer).toContain("child done: list what matters (earlier user messages: 0)");
         expect(answer).toContain('"status":"completed"');
         const [child] = yield* subagents.statuses(sessionId, Option.none());
         expect(Option.getOrNull(yield* subagents.find(sessionId, child.id))).toMatchObject({
           name: null,
           status: "completed",
-          lastTask: "list what matters",
+          lastRequest: "list what matters",
         });
         const invocations = provider!.invocations;
         const parentStart = invocations.find((invocation) => invocation.run.threadId === sessionId);
@@ -129,20 +132,23 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
           yield* Effect.flip(chat.subagentTranscript(sessionId, "no-such-child", 20, undefined)),
         ).toEqual({ error: "subagent_not_found" });
         // The child's conversation is a session of its own under the parent's, kept in memory. Its
-        // task is the parent's words, not the user's: it has no user node, and its answer replies to
+        // task is the parent's words, not the user's: it has no user memory node, and its answer replies to
         // the parent's call that gave the task.
         const childSessionId = subagentThreadId(child.id);
         expect(
           yield* sqlGet("SELECT parent_session_id FROM sessions WHERE id = ?", childSessionId),
         ).toEqual({ parent_session_id: sessionId });
         expect(
-          yield* sqlAll("SELECT kind FROM nodes WHERE session_id = ? ORDER BY seq", childSessionId),
+          yield* sqlAll(
+            "SELECT kind FROM memory_nodes WHERE session_id = ? ORDER BY seq",
+            childSessionId,
+          ),
         ).toEqual([{ kind: "assistant" }]);
         expect(
           yield* sqlGet(
             `SELECT c.session_id, json_extract(c.detail, '$.toolName') AS tool_name
-             FROM nodes a JOIN edges e ON e.from_id = a.id AND e.kind = 'reply'
-             JOIN nodes c ON c.id = e.to_id
+             FROM memory_nodes a JOIN memory_edges e ON e.from_id = a.id AND e.kind = 'reply'
+             JOIN memory_nodes c ON c.id = e.to_id
              WHERE a.session_id = ?`,
             childSessionId,
           ),
@@ -159,8 +165,8 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
                   a.heartbeat_step, t.parent_run_id, t.parent_tool_call_id, a.chat_run_id,
                   (SELECT group_concat(kind, ',') FROM run_events e
                    WHERE e.attempt_id = a.id ORDER BY e.attempt_sequence) AS event_kinds
-               FROM work_tasks t
-               JOIN agent_run_attempts a ON a.task_id = t.id
+               FROM agent_delegations t
+               JOIN agent_run_attempts a ON a.delegation_id = t.id
                WHERE t.agent_id = ?`,
             child.id,
           ),
@@ -204,7 +210,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
         { concurrency: 1 },
       );
       const receiptOf = (task: string) =>
-        answer.indexOf(views.find((child) => child.lastTask === task)!.id);
+        answer.indexOf(views.find((child) => child.lastRequest === task)!.id);
       expect(receiptOf("nap A")).toBeGreaterThan(-1);
       expect(receiptOf("nap A")).toBeLessThan(receiptOf("nap B"));
     }),
@@ -216,7 +222,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
       const { sessionId } = yield* parentSession();
       const chat = yield* AgentChat;
       const subagents = yield* Subagents;
-      yield* send(sessionId, 'call run_subagent {"task":"nap live"}');
+      yield* send(sessionId, 'call run_subagent {"request":"nap live"}');
       // The child's model call has started and cannot finish: nothing of its step is saved yet.
       yield* responses.waitFor("nap live");
       const [child] = yield* subagents.statuses(sessionId, Option.none());
@@ -263,10 +269,10 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
   it.effect("a named child keeps its own conversation across the session's runs", () =>
     Effect.gen(function* () {
       const { sessionId } = yield* parentSession();
-      yield* delegate(sessionId, 'call run_subagent {"agent":"helper","task":"first task"}');
+      yield* delegate(sessionId, 'call run_subagent {"agent":"helper","request":"first task"}');
       const second = yield* delegate(
         sessionId,
-        'call run_subagent {"agent":"helper","task":"second task"}',
+        'call run_subagent {"agent":"helper","request":"second task"}',
       );
       expect(second).toContain("child done: second task (earlier user messages: 1)");
       const subagents = yield* Subagents;
@@ -274,7 +280,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
       expect(children).toHaveLength(1);
       expect(Option.getOrNull(yield* subagents.find(sessionId, children[0].id))).toMatchObject({
         name: "helper",
-        lastTask: "second task",
+        lastRequest: "second task",
       });
     }),
   );
@@ -285,33 +291,37 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
       Effect.gen(function* () {
         const { sessionId } = yield* parentSession("ask");
         const subagents = yield* Subagents;
-        const relayed = yield* RelayedApprovals;
+        const approvalRequests = yield* SubagentApprovalRequests;
         const approved = yield* Effect.forkChild(
-          delegate(sessionId, 'call run_subagent {"task":"shell: printf child-approved $1"}'),
+          delegate(sessionId, 'call run_subagent {"request":"shell: printf child-approved $1"}'),
         );
         yield* until(
-          Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
+          Effect.map(approvalRequests.pending(sessionId), (pending) => pending.length === 1),
           "the child's approval",
         );
-        const [request] = yield* relayed.pending(sessionId);
+        const [request] = yield* approvalRequests.pending(sessionId);
         expect(request).toMatchObject({ toolName: "run_command", askedBy: "every_call" });
         expect(request.requester).toMatchObject({ name: null });
-        expect(yield* relayed.answer("another-session", request.id, true)).toBe(false);
-        expect(yield* relayed.answer(sessionId, request.id, true)).toBe(true);
+        expect(yield* approvalRequests.answer("another-session", request.id, true)).toBe(false);
+        expect(yield* approvalRequests.answer(sessionId, request.id, true)).toBe(true);
         const approvedAnswer = yield* Fiber.join(approved);
         expect(approvedAnswer).toContain("child-approved");
         const denied = yield* Effect.forkChild(
-          delegate(sessionId, 'call run_subagent {"task":"shell: printf child-denied $1"}'),
+          delegate(sessionId, 'call run_subagent {"request":"shell: printf child-denied $1"}'),
         );
         yield* until(
-          Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
+          Effect.map(approvalRequests.pending(sessionId), (pending) => pending.length === 1),
           "the second approval",
         );
-        yield* relayed.answer(sessionId, (yield* relayed.pending(sessionId))[0].id, false);
+        yield* approvalRequests.answer(
+          sessionId,
+          (yield* approvalRequests.pending(sessionId))[0].id,
+          false,
+        );
         const deniedAnswer = yield* Fiber.join(denied);
         expect(deniedAnswer).toContain("User denied this action");
         expect(deniedAnswer).not.toContain("child-denied");
-        const reviews = yield* PermissionReviews;
+        const reviews = yield* ApprovalDecisions;
         const children = yield* subagents.statuses(sessionId, Option.none());
         expect(
           (yield* reviews.latest(sessionId, `subagent-${children[0].id}:call-shell`))?.decision,
@@ -322,10 +332,10 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
         // The results in each child's session carry the user's answer, as the parent's would.
         expect(
           yield* sqlAll(
-            `SELECT json_extract(detail, '$.permission.decision') AS decision FROM nodes
-           WHERE session_id IN (?, ?) AND kind = 'tool_result'
+            `SELECT json_extract(detail, '$.approvalDecision.decision') AS decision FROM memory_nodes
+                       WHERE session_id IN (?, ?) AND kind = 'tool_result'
              AND json_extract(detail, '$.toolCallId') = 'call-shell'
-           ORDER BY seq`,
+                       ORDER BY seq`,
             subagentThreadId(children[0].id),
             subagentThreadId(children[1].id),
           ),
@@ -340,12 +350,12 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
         const { sessionId } = yield* parentSession("full");
         const answer = yield* delegate(
           sessionId,
-          'call run_subagent {"task":"call edit_memo {\\"add\\":[{\\"kind\\":\\"open\\",\\"text\\":\\"which config wins\\"}]}"}',
+          'call run_subagent {"request":"call edit_memo {\\"add\\":[{\\"kind\\":\\"open\\",\\"text\\":\\"which config wins\\"}]}"}',
         );
         const [child] = yield* (yield* Subagents).statuses(sessionId, Option.none());
         expect(
           yield* sqlAll(
-            "SELECT session_id, json_extract(detail, '$.memo') AS memo FROM nodes WHERE kind = 'note' AND text = 'which config wins'",
+            "SELECT session_id, json_extract(detail, '$.memo') AS memo FROM memory_nodes WHERE kind = 'note' AND text = 'which config wins'",
           ),
         ).toEqual([{ session_id: subagentThreadId(child.id), memo: "open" }]);
         expect(answer).toContain('"memo":[{');
@@ -356,7 +366,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
   it.effect("resume_subagent retries the task as a new child attempt", () =>
     Effect.gen(function* () {
       const { sessionId } = yield* parentSession();
-      yield* delegate(sessionId, 'call run_subagent {"task":"collect facts"}');
+      yield* delegate(sessionId, 'call run_subagent {"request":"collect facts"}');
       const ids = yield* latestAttempt(sessionId);
       yield* sqlTransaction(
         Effect.gen(function* () {
@@ -365,25 +375,25 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
             ids.attempt_id,
           );
           yield* sqlRun(
-            "UPDATE work_tasks SET status = 'resumable', active_attempt_id = NULL WHERE id = ?",
-            ids.task_id,
+            "UPDATE agent_delegations SET status = 'resumable', active_attempt_id = NULL WHERE id = ?",
+            ids.delegation_id,
           );
         }),
       );
       const resumed = yield* delegate(
         sessionId,
-        `call resume_subagent ${yield* encodeJson({ taskId: ids.task_id, expectedAttemptId: ids.attempt_id })}`,
+        `call resume_subagent ${yield* encodeJson({ delegationId: ids.delegation_id, expectedAttemptId: ids.attempt_id })}`,
       );
       expect(resumed).toContain('"status":"completed"');
-      expect(resumed).toContain("Retry this task as a new execution attempt");
+      expect(resumed).toContain("Retry this request as a new execution attempt");
       const result = yield* Schema.decodeUnknownEffect(ResumeResult)(
         yield* sqlGet(
           `SELECT count(*) AS attempts,
-                  (SELECT status FROM agent_run_attempts WHERE task_id = ?
+                  (SELECT status FROM agent_run_attempts WHERE delegation_id = ?
                    ORDER BY attempt_number DESC LIMIT 1) AS latest_status
-             FROM agent_run_attempts WHERE task_id = ?`,
-          ids.task_id,
-          ids.task_id,
+             FROM agent_run_attempts WHERE delegation_id = ?`,
+          ids.delegation_id,
+          ids.delegation_id,
         ),
       );
       expect(result).toEqual({ attempts: 2, latest_status: "completed" });
@@ -403,7 +413,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
           const env = yield* TestEnv;
           const { provider } = env;
           const { sessionId } = yield* parentSession();
-          yield* delegate(sessionId, 'call run_subagent {"task":"write externally"}');
+          yield* delegate(sessionId, 'call run_subagent {"request":"write externally"}');
           const ids = yield* latestAttempt(sessionId);
           const [child] = yield* (yield* Subagents).statuses(sessionId, Option.none());
           const threadId = subagentThreadId(child.id);
@@ -423,9 +433,9 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
                 ids.attempt_id,
               );
               yield* sqlRun(
-                "UPDATE work_tasks SET status = 'running', active_attempt_id = ? WHERE id = ?",
+                "UPDATE agent_delegations SET status = 'running', active_attempt_id = ? WHERE id = ?",
                 ids.attempt_id,
-                ids.task_id,
+                ids.delegation_id,
               );
             }),
           );
@@ -435,11 +445,11 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
             Effect.map(
               sqlGet(
                 `SELECT count(*) AS attempts,
-                (SELECT status FROM agent_run_attempts WHERE task_id = ?
-                 ORDER BY attempt_number DESC LIMIT 1) AS latest_status
-               FROM agent_run_attempts WHERE task_id = ?`,
-                ids.task_id,
-                ids.task_id,
+(SELECT status FROM agent_run_attempts WHERE delegation_id = ?
+ ORDER BY attempt_number DESC LIMIT 1) AS latest_status
+               FROM agent_run_attempts WHERE delegation_id = ?`,
+                ids.delegation_id,
+                ids.delegation_id,
               ),
               (row) =>
                 Schema.is(ResumeResult)(row) &&
@@ -450,9 +460,9 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
           );
           expect(
             yield* sqlAll(
-              `SELECT failure, resume_reason FROM agent_run_attempts WHERE task_id = ?
+              `SELECT failure, resume_reason FROM agent_run_attempts WHERE delegation_id = ?
              ORDER BY attempt_number`,
-              ids.task_id,
+              ids.delegation_id,
             ),
           ).toEqual([
             {
@@ -464,10 +474,10 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
           // The parent is not asked or told; the child hears of the call that may have run.
           expect(
             yield* sqlGet(
-              `SELECT count(*) AS told FROM app_notifications
-             WHERE json_extract(payload, '$.taskId') = ?
-               AND json_extract(payload, '$.kind') = 'interrupted'`,
-              ids.task_id,
+              `SELECT count(*) AS told FROM model_notices
+             WHERE json_extract(payload, '$.delegationId') = ?
+ AND json_extract(payload, '$.kind') = 'interrupted'`,
+              ids.delegation_id,
             ),
           ).toEqual({ told: 0 });
           const continued = provider!.invocations
@@ -491,7 +501,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("resumable task 
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const { sessionId } = yield* parentSession();
-      yield* delegate(sessionId, 'call run_subagent {"task":"left for the user"}');
+      yield* delegate(sessionId, 'call run_subagent {"request":"left for the user"}');
       const ids = yield* latestAttempt(sessionId);
       yield* sqlTransaction(
         Effect.gen(function* () {
@@ -500,18 +510,18 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("resumable task 
             ids.attempt_id,
           );
           yield* sqlRun(
-            "UPDATE work_tasks SET status = 'resumable', active_attempt_id = NULL WHERE id = ?",
-            ids.task_id,
+            "UPDATE agent_delegations SET status = 'resumable', active_attempt_id = NULL WHERE id = ?",
+            ids.delegation_id,
           );
         }),
       );
       yield* env.reopen;
       // The server continues only what this start found cut off.
-      expect((yield* env.use(WorkTraceStore)).recoveredAttempts).toEqual([]);
+      expect((yield* env.use(AgentDelegations)).recoveredAttempts).toEqual([]);
       expect(
         yield* sqlGet(
-          "SELECT count(*) AS attempts FROM agent_run_attempts WHERE task_id = ?",
-          ids.task_id,
+          "SELECT count(*) AS attempts FROM agent_run_attempts WHERE delegation_id = ?",
+          ids.delegation_id,
         ),
       ).toEqual({ attempts: 1 });
     }),
@@ -525,7 +535,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
       Effect.gen(function* () {
         const env = yield* TestEnv;
         const { sessionId } = yield* parentSession();
-        yield* delegate(sessionId, 'call run_subagent {"task":"verify an expected result"}');
+        yield* delegate(sessionId, 'call run_subagent {"request":"verify an expected result"}');
         const ids = yield* latestAttempt(sessionId);
         // The board's verifier stopped mid tool call, as a restart once left one blocked for good.
         yield* sqlTransaction(
@@ -536,10 +546,10 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
               ids.attempt_id,
             );
             yield* sqlRun(
-              `UPDATE work_tasks SET status = 'running', active_attempt_id = ?,
+              `UPDATE agent_delegations SET status = 'running', active_attempt_id = ?,
               parent_run_id = 'board:goal:expected-result:O1:verify:run' WHERE id = ?`,
               ids.attempt_id,
-              ids.task_id,
+              ids.delegation_id,
             );
           }),
         );
@@ -547,7 +557,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
         expect(
           yield* sqlGet(
             `SELECT a.status AS attempt_status, t.status AS task_status, t.active_attempt_id
-           FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id WHERE a.id = ?`,
+           FROM agent_run_attempts a JOIN agent_delegations t ON t.id = a.delegation_id WHERE a.id = ?`,
             ids.attempt_id,
           ),
         ).toEqual({
@@ -570,12 +580,12 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
           const env = yield* TestEnv;
           const { sessionId } = yield* parentSession("ask");
           const subagents = yield* Subagents;
-          const relayed = yield* RelayedApprovals;
+          const approvalRequests = yield* SubagentApprovalRequests;
           const run = yield* Effect.forkChild(
-            send(sessionId, 'call run_subagent {"task":"shell: printf never-runs $1"}'),
+            send(sessionId, 'call run_subagent {"request":"shell: printf never-runs $1"}'),
           );
           yield* until(
-            Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
+            Effect.map(approvalRequests.pending(sessionId), (pending) => pending.length === 1),
             "the child's approval",
           );
           yield* (yield* AgentChat).cancel(sessionId);
@@ -587,10 +597,10 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
             ),
             "the child to stop",
           );
-          expect(yield* relayed.pending(sessionId)).toEqual([]);
+          expect(yield* approvalRequests.pending(sessionId)).toEqual([]);
           // Finish a child with no unfinished tool call, then simulate a crash while that newest
           // child attempt is still running.
-          yield* delegate(sessionId, 'call run_subagent {"task":"recover facts"}');
+          yield* delegate(sessionId, 'call run_subagent {"request":"recover facts"}');
           const ids = yield* latestAttempt(sessionId);
           yield* sqlTransaction(
             Effect.gen(function* () {
@@ -603,9 +613,9 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
                 ids.attempt_id,
               );
               yield* sqlRun(
-                "UPDATE work_tasks SET status = 'running', active_attempt_id = ? WHERE id = ?",
+                "UPDATE agent_delegations SET status = 'running', active_attempt_id = ? WHERE id = ?",
                 ids.attempt_id,
-                ids.task_id,
+                ids.delegation_id,
               );
             }),
           );
@@ -615,11 +625,11 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
             Effect.map(
               sqlGet(
                 `SELECT count(*) AS attempts,
-                  (SELECT status FROM agent_run_attempts WHERE task_id = ?
+                  (SELECT status FROM agent_run_attempts WHERE delegation_id = ?
                    ORDER BY attempt_number DESC LIMIT 1) AS latest_status
-               FROM agent_run_attempts WHERE task_id = ?`,
-                ids.task_id,
-                ids.task_id,
+                               FROM agent_run_attempts WHERE delegation_id = ?`,
+                ids.delegation_id,
+                ids.delegation_id,
               ),
               (row) =>
                 Schema.is(ResumeResult)(row) &&
@@ -630,8 +640,8 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
           );
           expect(
             yield* sqlGet(
-              "SELECT s.status FROM subagents s JOIN work_tasks t ON t.agent_id = s.id WHERE t.id = ?",
-              ids.task_id,
+              "SELECT s.status FROM subagents s JOIN agent_delegations t ON t.agent_id = s.id WHERE t.id = ?",
+              ids.delegation_id,
             ),
           ).toEqual({ status: "completed" });
           expect(
@@ -639,8 +649,8 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
               yield* sqlGet(
                 `SELECT a.status AS attempt_status, a.resume_reason, t.status AS task_status,
                   t.active_attempt_id
-               FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
-               WHERE a.id = ?`,
+                               FROM agent_run_attempts a JOIN agent_delegations t ON t.id = a.delegation_id
+                               WHERE a.id = ?`,
                 ids.attempt_id,
               ),
             ),
@@ -652,10 +662,10 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
           });
           expect(
             yield* sqlGet(
-              `SELECT count(*) AS told FROM app_notifications
-             WHERE json_extract(payload, '$.taskId') = ?
+              `SELECT count(*) AS told FROM model_notices
+                           WHERE json_extract(payload, '$.delegationId') = ?
                AND json_extract(payload, '$.kind') = 'interrupted'`,
-              ids.task_id,
+              ids.delegation_id,
             ),
           ).toEqual({ told: 0 });
         }),

@@ -7,7 +7,7 @@ import {
   Option,
   Schema,
 } from "effect";
-import { DefectReporter } from "./defect-reporter.ts";
+import { DefectRecorder } from "./defect-recorder.ts";
 import { causeTagsOf, failureNameOf, failureNameOfUnknown } from "./failure-tag.ts";
 
 /**
@@ -92,7 +92,7 @@ function logDefectBody(message: string, annotations: Annotations = {}) {
   return <E>(cause: Cause.Cause<E>) =>
     Effect.gen(function* () {
       yield* Effect.logError(message, { ...annotations, error: failureTags(cause) });
-      yield* (yield* DefectReporter).report({ message, annotations, cause });
+      yield* (yield* DefectRecorder).report({ message, annotations, cause });
     });
 }
 

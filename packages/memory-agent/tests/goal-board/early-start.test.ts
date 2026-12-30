@@ -15,7 +15,7 @@ import {
 } from "../../src/testing/goal-board.ts";
 import {
   GoalTaskAgentResult,
-  GoalTaskVerdict,
+  VerificationResult,
   type GoalTaskAgentRun,
 } from "../../src/goal-board/goal-task-agent.ts";
 import {
@@ -24,8 +24,8 @@ import {
 } from "../../src/goal-board/goal-task-attempts.ts";
 import { GoalTaskFailure, VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
-import type { GoalTask } from "../../src/workflow/workflow.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import type { GoalTask } from "../../src/goals/goal-state.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 
 /**
  * Early starts: a Goal task starts on the committed work of its dependencies while they are still in
@@ -33,7 +33,7 @@ import { Workflows } from "../../src/workflow/workflow.ts";
  */
 
 const finished = GoalTaskAgentResult.Finished({ report: "done" });
-const passed = GoalTaskVerdict.Passed({ evidence: ["ok"] });
+const passed = VerificationResult.Passed({ evidence: ["ok"] });
 
 // These tests run real git repositories and worktrees; beside other test files they pass 5s.
 const gitTimeout = { timeout: 30_000 };
@@ -125,7 +125,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               if (input.goalTask.id !== "a") return passed;
               if ((yield* Ref.updateAndGet(checks, Num.increment)) > 1) return passed;
               yield* Deferred.await(builtOn);
-              return GoalTaskVerdict.Failed({
+              return VerificationResult.Failed({
                 failure: VerdictFailure.cases.Rejected.make({ note: "fix it" }),
               });
             }),
@@ -382,7 +382,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) =>
             Effect.gen(function* () {
               yield* agent
-                .register({ runId: `run-${agent.attemptNo}`, traceAttemptId: null })
+                .register({ subagentRunId: `run-${agent.attemptNo}`, traceAttemptId: null })
                 .pipe(Effect.orDie);
               yield* Ref.update(told, Arr.append({ attempt: agent.attemptNo, notes: agent.notes }));
               return finished;
@@ -391,7 +391,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const attempts = yield* GoalTaskAttempts;
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             const board = yield* executingPlan(fixture, [goalTask("a")]);
             yield* attempts.updateProgress(board.goalInstanceId, "a", (current) => ({
               ...current,
@@ -399,13 +399,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             }));
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* install.started;
-            yield* workflows.controlGoal(board.sessionId, "pause");
+            yield* goalStates.controlGoal(board.sessionId, "pause");
             yield* install.letGo;
             const first = { goalInstanceId: board.goalInstanceId, goalTaskId: "a", attemptNo: 1 };
             expect(yield* attemptResult(first)).toEqual(
               GoalTaskAttemptResult.cases.Stopped.make({ goalTaskStatus: "in_progress" }),
             );
-            yield* workflows.controlGoal(board.sessionId, "resume");
+            yield* goalStates.controlGoal(board.sessionId, "resume");
             yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
             yield* waitForGoalTasks(board.sessionId, allDone);
             expect((yield* attempts.progress(board.goalInstanceId, "a")).notes).toEqual([]);

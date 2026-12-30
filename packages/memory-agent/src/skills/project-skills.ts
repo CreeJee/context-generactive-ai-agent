@@ -33,7 +33,7 @@ import {
 /** The file every skill folder has; the others are what `files` lists. */
 const skillDocument = "SKILL.md";
 
-/** A skill a run can use: one the app keeps, or one in a skill folder. */
+/** A skill a run can use: one the engine keeps, or one in a skill folder. */
 type FoundSkill = Data.TaggedEnum<{
   stored: { readonly skill: Skill; readonly stored: StoredSkill };
   folder: { readonly skill: Skill };
@@ -102,7 +102,7 @@ const make = Effect.gen(function* () {
 
   /**
    * Every skill a run of `sessionId` sees in `project`, with the folder skills git has committed
-   * in the run's folder (all of them outside git) and the skills the app keeps. A kept skill
+   * in the run's folder (all of them outside git) and the skills the engine keeps. A kept skill
    * replaces a folder skill of the same name. The skills the conversation's editor turned off are
    * left out.
    */
@@ -212,7 +212,7 @@ const make = Effect.gen(function* () {
       });
     }),
 
-    /** One other file of a skill the app keeps, by its path inside the skill. */
+    /** One other file of a skill the engine keeps, by its path inside the skill. */
     storedFile: Effect.fn("ProjectSkills.storedFile")(function* (
       project: WithToolScope<Project>,
       sessionId: string | undefined,
@@ -229,7 +229,7 @@ const make = Effect.gen(function* () {
 
 /**
  * The skills a run sees: built-in and the user's, the project's committed skill folders, and the
- * skills the app keeps for the project and the run's conversation.
+ * skills the engine keeps for the project and the run's conversation.
  */
 export class ProjectSkills extends Context.Service<ProjectSkills, Effect.Success<typeof make>>()(
   "memory-agent/skills/project-skills/ProjectSkills",

@@ -8,7 +8,7 @@ import { answer } from "./serve";
 const script = "export const answer = 42;\n".repeat(200);
 const ready = "event: ready\ndata: {}\n\n";
 
-describe("serving the app", () => {
+describe("serving the engine", () => {
   it.live(
     "compresses files and streamed answers with brotli, and lets a leaving client end the route",
     () =>

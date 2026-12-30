@@ -1,7 +1,7 @@
 import { Effect, HashMap, Match, Option, Ref, Schema } from "effect";
 import { JsonValue } from "../json.ts";
-import { RunFailed, type RunHook } from "../loop/run.ts";
-import { type CallAnswer } from "../loop/scheduler.ts";
+import { RunFailed, type RunHook } from "../runs/run.ts";
+import { type CallAnswer } from "../runs/tool-call-order.ts";
 import { ToolFailed } from "./failure.ts";
 
 /** How many times in a row one call may return the same result before it is refused. */

@@ -2,7 +2,7 @@ import { it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
-import { sqlExec } from "../../tests/support/sql.ts";
+import { sqlExec } from "../support/sql.ts";
 import { Database, migrateDatabase } from "../../src/db/database.ts";
 import type { DomainQuestionInput } from "../../src/questions/contracts.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
@@ -106,7 +106,7 @@ describe("DomainQuestions", () => {
           "INSERT INTO sessions (id, project_id, title, created_at) VALUES ('s1', 'project', '결제 개편', 'now')",
         );
         yield* sqlExec(
-          "INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at) VALUES ('s1', 'goal-1', 'now')",
+          "INSERT INTO goal_identities (session_id, goal_instance_id, created_at) VALUES ('s1', 'goal-1', 'now')",
         );
         yield* store.saveQuestion(
           "project",

@@ -1,8 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, HashSet } from "effect";
-import { BundleEvent, type BundleRun, type ReportBundle } from "../src/report/bundle-contract.ts";
-import { bundlePlaces, diagnosisDigest, digestLimits } from "../src/report/bundle-digest.ts";
-import { parseDiagnosis } from "../src/report/diagnosis.ts";
+import {
+  BundleEvent,
+  type BundleRun,
+  type DiagnosticBundle,
+} from "../src/problem-reports/diagnostic-bundle-contract.ts";
+import {
+  bundlePlaces,
+  diagnosisDigest,
+  digestLimits,
+} from "../src/problem-reports/diagnostic-bundle-digest.ts";
+import { parseDiagnosis } from "../src/problem-reports/diagnosis.ts";
 
 const text = (value: string) => ({ text: value, cut: false });
 const section = <T>(items: readonly T[]) => ({
@@ -34,7 +42,7 @@ const run = (seq: number, failed: boolean): BundleRun => ({
   ],
 });
 
-const bundleOf = (runs: readonly BundleRun[]): ReportBundle => ({
+const bundleOf = (runs: readonly BundleRun[]): DiagnosticBundle => ({
   version: 3,
   collectedAt: "2026-10-18T00:00:00Z",
   limits: { runs: 30, eventsPerRun: 60, textChars: 1_500, failureChars: 6_000 },
@@ -48,7 +56,7 @@ const bundleOf = (runs: readonly BundleRun[]): ReportBundle => ({
   },
   session: { ref: "abc", title: null, runCount: runs.length },
   integrations: section([]),
-  loops: section([]),
+  conversationImports: section([]),
   boards: section([]),
   defects: section([]),
   timeline: section(runs),
