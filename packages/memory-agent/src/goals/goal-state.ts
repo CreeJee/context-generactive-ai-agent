@@ -41,7 +41,6 @@ import {
   type GoalTaskApproval,
 } from "./goal-task.ts";
 import {
-  type EditPlan,
   GoalArtifact,
   ExpectedResults,
   OpenQuestion,
@@ -49,6 +48,7 @@ import {
   GoalHistoryEvent,
   PlanArtifact,
   type PlanEdit,
+  type PlanEditItem,
   GoalTask,
   goalTaskFields,
   GoalTaskWork,
@@ -144,9 +144,9 @@ const replannedProgress = (
     ? { status: prior.status, evidence: prior.evidence }
     : { status: "pending", evidence: [] };
 
-/** The board change a model's Plan edit is, against Plan version `planVersion`. */
-const boardEditOf = (
-  edit: PlanEdit,
+/** Translate one item of edit_plan to the command checked against the current Plan version. */
+const boardCommandOf = (
+  edit: PlanEditItem,
   planVersion: number,
   plan: PlanArtifact | null,
 ): { readonly edit: BoardEdit; readonly newGoalTaskId: string } =>
@@ -1529,7 +1529,7 @@ generation = generation + 1
        * Applies a run's header and Goal task edits in order to the Plan version it read and saves the
        * result as one next version. A refused edit saves none of them.
        */
-      editPlan: (sessionId: string, input: EditPlan, author: BoardAuthor) =>
+      editPlan: (sessionId: string, input: PlanEdit, author: BoardAuthor) =>
         transacted(
           Effect.gen(function* () {
             const current = yield* get(sessionId);
@@ -1548,8 +1548,8 @@ generation = generation + 1
                 version: input.planVersion,
                 details: Chunk.empty<string>(),
               }),
-              (done, planEdit) => {
-                const { edit, newGoalTaskId } = boardEditOf(planEdit, done.version, done.plan);
+              (done, item) => {
+                const { edit, newGoalTaskId } = boardCommandOf(item, done.version, done.plan);
                 return Effect.flatMap(
                   planBoardEdit(
                     done.plan,

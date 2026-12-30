@@ -37,13 +37,38 @@ describe("the title of a tool that keeps its name", () => {
     ],
     [
       "edit_plan",
+      { planVersion: 3, edits: [{ action: "edit", goalTaskId: "S7", patch: { title: "Store" } }] },
+      "Goal 태스크 편집 · edit S7",
+    ],
+    [
+      "edit_plan",
+      {
+        planVersion: 3,
+        edits: [
+          { action: "patch_items", goalTaskId: "S7", list: "acceptanceCriteria", add: ["Saved"] },
+        ],
+      },
+      "Goal 태스크 편집 · patch_items S7",
+    ],
+    [
+      "edit_plan",
+      {
+        planVersion: 3,
+        risks: [],
+        edits: [{ action: "edit", goalTaskId: "S7", patch: { title: "Store" } }],
+      },
+      "Plan 편집 · edit S7",
+    ],
+    ["edit_goal_board", { edit: { action: "split", goalTaskId: "s6" } }, "Plan 편집 · split s6"],
+    [
+      "edit_plan",
       { planVersion: 3, edits: [{ action: "remove", goalTaskId: "S7" }] },
       "Plan 편집 · remove S7",
     ],
     [
       "edit_goal_board",
       { edit: { action: "move", goalTaskId: "s6", from: "blocked", to: "ready" } },
-      "Goal 보드 편집 · move s6",
+      "Goal 태스크 상태 변경 · move s6",
     ],
     [
       "edit_domain_questions",

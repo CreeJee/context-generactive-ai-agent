@@ -340,7 +340,7 @@ export type GoalTaskPatch = typeof GoalTaskPatch.Type;
 
 const Index = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)));
 
-/** A user's board change. `planVersion` is the Plan the user saw; a newer one refuses it. */
+/** Wire commands from the Goal board. Goal task edits, Plan changes and closing a Plan share a version check. */
 export const BoardEdit = JsonTaggedUnion({
   AddGoalTask: {
     planVersion: Schema.Int,
@@ -375,14 +375,8 @@ export const GoalTaskList = Schema.Literals([
 ]).annotate({ identifier: "GoalTaskList" });
 export type GoalTaskList = typeof GoalTaskList.Type;
 
-/** One change the model makes to the current Plan's Goal tasks; `action` picks it. */
-export const PlanEdit = Schema.Union([
-  Schema.Struct({
-    action: Schema.Literal("add"),
-    // The model names the id so dependencies and later edits can refer to the new Goal task.
-    goalTask: Schema.Struct(goalTaskFields),
-    index: Schema.optionalKey(GoalTaskPosition),
-  }),
+/** Changes to the content of an existing Goal task. */
+export const GoalTaskEdit = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("edit"),
     goalTaskId: Schema.String,
@@ -395,6 +389,17 @@ export const PlanEdit = Schema.Union([
     add: Schema.optionalKey(Schema.Array(GoalTaskText)),
     remove: Schema.optionalKey(Schema.Array(GoalTaskText)),
   }),
+]);
+
+/** A change to the Plan's composition or order, or an edit to one of its Goal tasks. */
+const PlanEditItem = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("add"),
+    // The model names the id so dependencies and later edits can refer to the new Goal task.
+    goalTask: Schema.Struct(goalTaskFields),
+    index: Schema.optionalKey(GoalTaskPosition),
+  }),
+  ...GoalTaskEdit.members,
   Schema.Struct({
     action: Schema.Literal("move"),
     goalTaskId: Schema.String,
@@ -402,18 +407,18 @@ export const PlanEdit = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("remove"), goalTaskId: Schema.String }),
 ]);
-export type PlanEdit = typeof PlanEdit.Type;
+export type PlanEditItem = typeof PlanEditItem.Type;
 
 /** Changes to the Plan version the model read, applied in order and saved as its next version. */
-export const EditPlan = Schema.Struct({
+export const PlanEdit = Schema.Struct({
   planVersion: Schema.Int,
   summary: Schema.optionalKey(GoalTaskText),
   status: Schema.optionalKey(Schema.Literals(["draft", "ready"])),
   risks: Schema.optionalKey(Schema.Array(Schema.String)),
   openQuestions: Schema.optionalKey(Schema.Array(Schema.String)),
-  edits: Schema.optionalKey(Schema.Array(PlanEdit).pipe(Schema.check(Schema.isMinLength(1)))),
+  edits: Schema.optionalKey(Schema.Array(PlanEditItem).pipe(Schema.check(Schema.isMinLength(1)))),
 });
-export type EditPlan = typeof EditPlan.Type;
+export type PlanEdit = typeof PlanEdit.Type;
 
 /** What a user asked of an executing Goal task; the planner resolves it. */
 export const UserChange = JsonTaggedUnion({

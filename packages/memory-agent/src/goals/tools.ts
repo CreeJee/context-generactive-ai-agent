@@ -27,7 +27,7 @@ import {
 import { GoalExecutionStates } from "./execution.ts";
 import { BoardAuthor, goalTaskProgressStatus } from "./goal-task.ts";
 import { goalTaskCapabilities } from "./goal-task-capabilities.ts";
-import { EditPlan, type ExpectedResult } from "./contracts.ts";
+import { PlanEdit, type ExpectedResult } from "./contracts.ts";
 import { EditGoal } from "./goal-edit.ts";
 import { koreanNames } from "./prompts.ts";
 import { Wiki } from "../wiki/wiki.ts";
@@ -106,7 +106,7 @@ const editPlan = {
 - move: put a Goal task at index (0-based).
 - remove: take a Goal task off the Plan. A done Goal task cannot be removed.
 dependsOn and expectedResults follow the write_plan rules. Other Goal tasks keep their progress and the Goal phase stays as it is. A Goal task added while the Plan runs on a Goal board waits for approval before it runs. Never call this in parallel with write_plan or edit_plan.`,
-  parameters: EditPlan,
+  parameters: PlanEdit,
 } as const;
 
 const closePlan = {
@@ -287,7 +287,7 @@ const make = Effect.gen(function* () {
           Effect.provideContext(runtime),
         ),
 
-      editPlan: (input: EditPlan, call: ToolCall) =>
+      editPlan: (input: PlanEdit, call: ToolCall) =>
         Effect.flatMap(GoalStates, (goalStates) =>
           goalStates.editPlan(sessionId, input, author(call)),
         ).pipe(

@@ -287,13 +287,13 @@ msgstr "Goal 변경의 영향 판단"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
-msgid "Goal 보드 읽기"
-msgstr "Goal 보드 읽기"
+msgid "Goal 보드"
+msgstr "Goal 보드"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
-msgid "Goal 보드 편집"
-msgstr "Goal 보드 편집"
+msgid "Goal 보드 읽기"
+msgstr "Goal 보드 읽기"
 
 #: src/acp/bridge.ts
 msgid "Goal 보드를 보고 Goal 태스크, 판단, 보드를 고칩니다. 모델을 부르지 않습니다."
@@ -352,6 +352,11 @@ msgstr "Goal 태스크 브랜치가 이미 생겨 대상 브랜치를 바꿀 수
 msgid "Goal 태스크 사이의 순서(의존 관계)가 맞지 않게 됩니다."
 msgstr "Goal 태스크 사이의 순서(의존 관계)가 맞지 않게 됩니다."
 
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Goal 태스크 상태 변경"
+msgstr "Goal 태스크 상태 변경"
+
 #. Kind of improvement item: a Goal task failed or was replanned
 #: src/improvements/contracts.ts
 msgid "Goal 태스크 실패"
@@ -361,6 +366,11 @@ msgstr "Goal 태스크 실패"
 #: src/acp/bridge.ts
 msgid "Goal 태스크 작업"
 msgstr "Goal 태스크 작업"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Goal 태스크 편집"
+msgstr "Goal 태스크 편집"
 
 #: src/acp/board-command.ts
 msgid "Goal 태스크가 없습니다."

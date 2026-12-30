@@ -2,13 +2,14 @@ import { Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
+import { GoalTaskEdit, PlanEdit } from "../goals/contracts.ts";
 import { i18n } from "../i18n.ts";
 import { JsonValue } from "../json.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { scriptLines } from "../shell/script-text.ts";
 import { readDeferredToolsName } from "../tools/deferred.ts";
 import type { ToolKind } from "@agentclientprotocol/sdk";
-import { Array as Arr, HashMap, HashSet, Option, Predicate, Schema } from "effect";
+import { Array as Arr, HashMap, HashSet, Match, Option, Predicate, Schema } from "effect";
 
 /** How an editor should show one of the agent's tools: a title and an ACP tool kind. */
 export interface ToolView {
@@ -111,7 +112,12 @@ const titles = {
   edit_plan: msg({ message: "Plan 편집", comment: "Tool call title in the editor" }),
   close_plan: msg({ message: "Plan 닫기", comment: "Tool call title in the editor" }),
   read_goal_board: msg({ message: "Goal 보드 읽기", comment: "Tool call title in the editor" }),
-  edit_goal_board: msg({ message: "Goal 보드 편집", comment: "Tool call title in the editor" }),
+  goalTaskEdit: msg({ message: "Goal 태스크 편집", comment: "Tool call title in the editor" }),
+  goalTaskStatus: msg({
+    message: "Goal 태스크 상태 변경",
+    comment: "Tool call title in the editor",
+  }),
+  edit_goal_board: msg({ message: "Goal 보드", comment: "Tool call title in the editor" }),
   read_domain_questions: msg({
     message: "도메인 질문 읽기",
     comment: "Tool call title in the editor",
@@ -422,9 +428,7 @@ const subjectReaders = HashMap.fromIterable<
   ],
   ["edit_goal", editsSubjects],
   ["write_plan", editsSubjects],
-  ["edit_plan", editsSubjects],
   ["close_plan", subjectsOf(Schema.Struct({ reason: Schema.String }), ({ reason }) => [reason])],
-  ["edit_goal_board", editSubjects],
   ["edit_domain_questions", editSubjects],
   ["edit_wiki_overlay", editSubjects],
 ]);
@@ -463,6 +467,38 @@ function toolRawInputBody(name: string, argumentsJson: string) {
   });
 }
 
+const readPlanEdit = Schema.decodeUnknownOption(Schema.fromJsonString(PlanEdit));
+const isGoalTaskEdit = Schema.is(GoalTaskEdit);
+const readBoardAction = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ edit: EditSubject })),
+);
+
+const withSubjects = (title: string, subjects: ReadonlyArray<string>) =>
+  Arr.isReadonlyArrayNonEmpty(subjects) ? `${title} · ${shortened(subjects.join(", "))}` : title;
+
+const planEditTitle = ({ summary, status, risks, openQuestions, edits = [] }: PlanEdit) => {
+  const onlyGoalTasks =
+    summary === undefined &&
+    status === undefined &&
+    risks === undefined &&
+    openQuestions === undefined &&
+    edits.length > 0 &&
+    edits.every(isGoalTaskEdit);
+  return withSubjects(
+    i18n._(onlyGoalTasks ? titles.goalTaskEdit : titles.edit_plan),
+    [summary, ...edits.map(editSubject)].filter(Predicate.isNotUndefined),
+  );
+};
+
+const boardActionTitle = ({ edit }: { readonly edit: typeof EditSubject.Type }) => {
+  const title = Match.value(edit.action).pipe(
+    Match.whenOr("split", "merge", "insert_prerequisite", () => titles.edit_plan),
+    Match.whenOr("move", "requeue", "cancel", () => titles.goalTaskStatus),
+    Match.orElse(() => titles.edit_goal_board),
+  );
+  return withSubjects(i18n._(title), [editSubject(edit)]);
+};
+
 /**
  * The editor's title for a call. A tool that reads or changes files, runs a command or searches
  * them shows its {@link toolDetail} alone; any other keeps its own title and adds what the call is
@@ -473,15 +509,24 @@ export const toolTitle: {
   (name: string, argumentsJson: string): string;
 } = EffectFunction.dual(2, (name: string, argumentsJson: string): string => {
   const { title } = toolView(name);
+  if (name === "edit_plan") {
+    return Option.match(readPlanEdit(argumentsJson), {
+      onNone: () => title,
+      onSome: planEditTitle,
+    });
+  }
+  if (name === "edit_goal_board") {
+    return Option.match(readBoardAction(argumentsJson), {
+      onNone: () => title,
+      onSome: boardActionTitle,
+    });
+  }
   const reader = Option.orElse(HashMap.get(subjectReaders, name), () =>
     Option.liftPredicate(mcpSubjects, () => name.startsWith("mcp_")),
   );
   return Option.match(reader, {
     onNone: () => toolDetail(argumentsJson) ?? title,
-    onSome: (subjects) => {
-      const read = subjects(argumentsJson);
-      return Arr.isReadonlyArrayNonEmpty(read) ? `${title} · ${shortened(read.join(", "))}` : title;
-    },
+    onSome: (subjects) => withSubjects(title, subjects(argumentsJson)),
   });
 });
 
