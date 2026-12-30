@@ -134,7 +134,7 @@ export interface GoalTaskProgress {
   /** Clock milliseconds before which the Goal task is not assigned again. */
   readonly notBefore: number | null;
   readonly reason: GoalTaskPendingReason | null;
-  /** The Goal branch commit the Goal task's work landed as; null before it integrates. */
+  /** The Goal branch commit the Goal task's work landed as; null before the Goal task merge. */
   readonly commitSha: string | null;
   /**
    * Goal branch conflicts the Goal task was sent to resolve in its worktree since it last joined the

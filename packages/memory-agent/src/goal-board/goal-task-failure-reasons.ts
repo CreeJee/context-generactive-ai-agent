@@ -41,7 +41,7 @@ export const VerdictFailure = Schema.Union([
   Schema.TaggedStruct("ModelSelectionRequired", {}).pipe(jsonTagged),
   /** The verifier could not run: its session, project or run failed. */
   Schema.TaggedStruct("Unavailable", {}).pipe(jsonTagged),
-  /** The verifier changed tracked files of the work it judged; what it changed would not be integrated. */
+  /** The verifier changed tracked files of the work it judged; what it changed would not be merged. */
   Schema.TaggedStruct("ChangedWork", { files: Schema.Array(Schema.String) }).pipe(jsonTagged),
 ]).pipe(Schema.toTaggedUnion("_tag"));
 export type VerdictFailure = typeof VerdictFailure.Type;

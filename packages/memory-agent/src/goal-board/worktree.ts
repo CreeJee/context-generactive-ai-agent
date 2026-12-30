@@ -95,12 +95,12 @@ export type DependencySeed = Data.TaggedEnum<{
 }>;
 export const DependencySeed = Data.taggedEnum<DependencySeed>();
 
-export type GoalTaskIntegration = Data.TaggedEnum<{
-  Integrated: { readonly commit: string };
-  AlreadyIntegrated: { readonly commit: string };
+export type GoalTaskMerge = Data.TaggedEnum<{
+  Merged: { readonly commit: string };
+  AlreadyMerged: { readonly commit: string };
   NoChanges: {};
 }>;
-export const GoalTaskIntegration = Data.taggedEnum<GoalTaskIntegration>();
+export const GoalTaskMerge = Data.taggedEnum<GoalTaskMerge>();
 
 /** The user's branch taken into the Goal branch. */
 export type TargetSync = Data.TaggedEnum<{
@@ -232,10 +232,10 @@ export class GoalTaskWorktreeFailed extends Schema.TaggedError<
  * Merging the Goal branch into the Goal task stopped on conflicts. The merge stays in the Goal task's
  * worktree, with conflict markers in `files`, for the Goal task to resolve.
  */
-export class GoalTaskIntegrationConflict extends Schema.TaggedError<
-  GoalTaskIntegrationConflict,
+export class GoalTaskMergeConflict extends Schema.TaggedError<
+  GoalTaskMergeConflict,
   { readonly brand: unique symbol }
->()("GoalTaskIntegrationConflict", {
+>()("GoalTaskMergeConflict", {
   goalInstanceId: Schema.String,
   goalTaskId: Schema.String,
   files: Schema.Array(Schema.String),
@@ -253,7 +253,7 @@ export class GoalMergeConflict extends Schema.TaggedError<
   files: Schema.Array(Schema.String),
 }) {}
 
-/** What a Goal task's run, verification and integration do with its worktree. */
+/** What a Goal task's run, verification and merge do with its worktree. */
 export interface GoalTaskWorktreeOperations {
   /**
    * The Goal task's worktree for one attempt: made from the Goal branch HEAD, or the existing one when
@@ -272,7 +272,7 @@ export interface GoalTaskWorktreeOperations {
     disposition: WorktreeDisposition,
   ) => Effect.Effect<WorktreeCleanup, GoalTaskWorktreeFailed>;
   /**
-   * Commits the Goal task's uncommitted work, for verify and integration to see; none when there was
+   * Commits the Goal task's uncommitted work, for verification and merging; none when there was
    * nothing. A merge left by {@link GoalTaskWorktreeOperations.syncWithGoal} is committed as the merge once its
    * conflicts are resolved; `ConflictUnresolved` while markers remain.
    */
@@ -288,7 +288,7 @@ export interface GoalTaskWorktreeOperations {
    */
   readonly syncWithGoal: (
     goalTask: GoalTaskRef,
-  ) => Effect.Effect<GoalSync, GoalTaskWorktreeFailed | GoalTaskIntegrationConflict>;
+  ) => Effect.Effect<GoalSync, GoalTaskWorktreeFailed | GoalTaskMergeConflict>;
   /**
    * Merges the Goal branch into a clean worktree that is not already in a merge; aborts the merge
    * and leaves the worktree as it was when the merge conflicts, so {@link GoalTaskWorktreeOperations.syncWithGoal}
@@ -320,13 +320,13 @@ export interface GoalTaskWorktreeOperations {
   readonly cleanAfterVerify: (goalTask: GoalTaskRef) => Effect.Effect<void, GoalTaskWorktreeFailed>;
   /**
    * Puts the Goal task on the Goal branch as one commit. The Goal task must already contain the Goal HEAD
-   * ({@link GoalTaskWorktreeOperations.syncWithGoal}); otherwise `GoalAdvanced`. Integrations of one Goal run one
+   * ({@link GoalTaskWorktreeOperations.syncWithGoal}); otherwise `GoalAdvanced`. Goal task merges within a Goal run one
    * at a time.
    */
   readonly squashIntoGoal: (
     goalTask: GoalTaskRef,
     title: string,
-  ) => Effect.Effect<GoalTaskIntegration, GoalTaskWorktreeFailed>;
+  ) => Effect.Effect<GoalTaskMerge, GoalTaskWorktreeFailed>;
 }
 
 /** Goal task worktrees together with the Goal branch they join and its way into the user's branch. */
@@ -477,7 +477,7 @@ const sequentialWorktreeOperations: GoalTaskWorktreeOperations = {
   hasOwnWork: () => Effect.succeed(true),
   seedVerifyDependencies: () => Effect.succeed(DependencySeed.Seeded()),
   cleanAfterVerify: () => Effect.void,
-  squashIntoGoal: () => Effect.succeed(GoalTaskIntegration.NoChanges()),
+  squashIntoGoal: () => Effect.succeed(GoalTaskMerge.NoChanges()),
 };
 
 /** Where a Goal's Goal tasks run, by the mode its board started in. */

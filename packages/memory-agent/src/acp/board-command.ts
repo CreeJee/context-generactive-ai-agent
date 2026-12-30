@@ -60,7 +60,7 @@ const usageTexts = {
   start: msg`\`/board start\`: 실행 중인 Plan의 보드를 시작합니다. Goal 태스크마다 에이전트가 따로 일합니다.`,
   restart: msg`\`/board restart\`: 멈춘 Goal 오케스트레이션을 다시 시작합니다.`,
   reverify: msg`\`/board reverify\`: 판정 없이 끝난 검증을 다시 합니다.`,
-  retarget: msg`\`/board retarget\`: 프로젝트에 지금 checkout한 브랜치를 Goal의 대상 브랜치로 삼습니다. Goal 태스크 브랜치가 생기기 전에만 됩니다.`,
+  retarget: msg`\`/board retarget\`: 프로젝트에 지금 checkout한 브랜치를 Goal 대상 브랜치로 삼습니다. Goal 태스크 브랜치가 생기기 전에만 됩니다.`,
   wait: msg`\`/board wait <대화>\`: 그 대화의 Goal이 먼저 merge될 때까지 이 Goal의 Goal 태스크를 시작하지 않습니다.`,
   unwait: msg`\`/board unwait <대화>\`: 그 대화의 Goal을 더는 기다리지 않습니다.`,
   order: msg`\`/board order <대화|last>\`: 프로젝트의 Goal 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. \`last\`면 맨 뒤로 보냅니다.`,
@@ -350,8 +350,8 @@ const decisionTexts: (kind: DecisionKind) => {
   readonly detail: MessageDescriptor;
 } = DecisionKind.match({
   IntegrationConflict: ({ files }) => ({
-    title: msg`Goal 브랜치 통합 충돌`,
-    detail: msg`Goal 태스크가 충돌을 여러 번 풀었지만 Goal 브랜치와 다시 충돌했습니다. Goal 태스크 작업 폴더에 merge가 진행 중인 채로 남아 있습니다. 충돌한 파일: ${{ files: files.join(", ") }}`,
+    title: msg`Goal 태스크 병합 충돌`,
+    detail: msg`Goal 태스크가 충돌을 여러 번 풀었지만 Goal 브랜치와 다시 충돌했습니다. Goal 태스크 작업 폴더에 병합이 진행 중인 채로 남아 있습니다. 충돌한 파일: ${{ files: files.join(", ") }}`,
   }),
   ImpactUnclear: ({ fromGoalVersion, toGoalVersion }) => ({
     title: msg`Goal 변경의 영향 판단`,
@@ -362,14 +362,14 @@ const decisionTexts: (kind: DecisionKind) => {
     detail: msg`${{ attempts }}번 시도했지만 끝내지 못했습니다.`,
   }),
   ProtectedBranchMerge: ({ targetBranch, prAvailable }) => ({
-    title: msg`보호 브랜치 merge`,
+    title: msg`보호 브랜치로 Goal 병합`,
     detail: prAvailable
-      ? msg`${{ targetBranch }}는 보호 브랜치라 자동으로 merge하지 않습니다. PR을 만들거나 직접 merge해 주십시오.`
-      : msg`${{ targetBranch }}는 보호 브랜치라 자동으로 merge하지 않습니다. PR은 gh가 없어 만들 수 없습니다. Goal 브랜치를 남겨 두었으니 직접 merge해 주십시오.`,
+      ? msg`${{ targetBranch }}는 보호 브랜치라 자동으로 병합하지 않습니다. PR을 만들거나 직접 병합해 주십시오.`
+      : msg`${{ targetBranch }}는 보호 브랜치라 자동으로 병합하지 않습니다. PR은 gh가 없어 만들 수 없습니다. Goal 브랜치를 남겨 두었으니 직접 병합해 주십시오.`,
   }),
   MergeConflict: ({ targetBranch, files }) => ({
-    title: msg`사용자 브랜치 merge 충돌`,
-    detail: msg`${{ targetBranch }}를 Goal 브랜치에 merge하다 충돌했습니다. 충돌한 파일: ${{ files: files.join(", ") }}`,
+    title: msg`Goal 병합 충돌`,
+    detail: msg`${{ targetBranch }}를 Goal 브랜치에 반영하다 충돌했습니다. 충돌한 파일: ${{ files: files.join(", ") }}`,
   }),
   FileOverlap: ({ otherGoalTaskId, files }) => ({
     title: msg`다른 Goal과 파일 겹침`,
@@ -461,7 +461,7 @@ const runningLines = (board: GoalBoard) =>
         : []),
       ...(running.targetBranch === null
         ? []
-        : [i18n._(msg`대상 브랜치: \`${{ branch: running.targetBranch }}\``)]),
+        : [i18n._(msg`Goal 대상 브랜치: \`${{ branch: running.targetBranch }}\``)]),
       ...Option.toArray(
         Option.map(
           Option.liftPredicate(
@@ -680,10 +680,10 @@ const changedText = (change: BoardChange, done: BoardChanged) => {
       reverify: () => i18n._(msg`판정 없이 끝난 검증을 다시 합니다.`),
       retarget: () =>
         Option.match(Option.fromNullishOr(done.board.running?.targetBranch), {
-          onNone: () => i18n._(msg`Goal의 대상 브랜치를 바꿨습니다.`),
+          onNone: () => i18n._(msg`Goal 대상 브랜치를 바꿨습니다.`),
           onSome: (branch) =>
             i18n._(
-              msg`Goal의 대상 브랜치를 \`${{ branch }}\` 브랜치로 바꿨습니다. Goal 브랜치는 그 브랜치에서 다시 시작합니다.`,
+              msg`Goal 대상 브랜치를 \`${{ branch }}\` 브랜치로 바꿨습니다. Goal 브랜치는 그 브랜치에서 다시 시작합니다.`,
             ),
         }),
       wait: () =>
@@ -753,11 +753,11 @@ const refusalTexts = {
   goal_missing: msg`이 대화에는 Goal이 없습니다.`,
   plan_not_executing: msg`승인한 Plan이 실행 중일 때만 보드를 시작할 수 있습니다. Plan은 \`/execute\`로 승인합니다.`,
   worktree_unavailable: msg`Goal 태스크의 작업 폴더를 만들 수 없어 보드를 시작하지 못했습니다.`,
-  not_worktree: msg`Goal 태스크를 프로젝트 폴더에서 하나씩 실행하는 보드라서 바꿀 대상 브랜치가 없습니다.`,
-  merge_started: msg`Goal의 merge가 이미 시작돼 대상 브랜치를 바꿀 수 없습니다.`,
+  not_worktree: msg`Goal 태스크를 프로젝트 폴더에서 하나씩 실행하는 보드라서 바꿀 Goal 대상 브랜치가 없습니다.`,
+  merge_started: msg`Goal 병합이 이미 시작돼 Goal 대상 브랜치를 바꿀 수 없습니다.`,
   detached_head: msg`프로젝트에 checkout한 브랜치가 없어 대상으로 삼을 수 없습니다.`,
-  goal_has_work: msg`Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 대상 브랜치를 바꿀 수 없습니다.`,
-  goal_tasks_started: msg`Goal 태스크 브랜치가 이미 생겨 대상 브랜치를 바꿀 수 없습니다.`,
+  goal_has_work: msg`Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 Goal 대상 브랜치를 바꿀 수 없습니다.`,
+  goal_tasks_started: msg`Goal 태스크 브랜치가 이미 생겨 Goal 대상 브랜치를 바꿀 수 없습니다.`,
   self_dependency: msg`Goal은 자기 자신을 기다릴 수 없습니다.`,
   other_project: msg`다른 프로젝트의 Goal은 기다릴 수 없습니다.`,
   dependency_cycle: msg`Goal끼리 서로 기다리게 되어 그렇게 할 수 없습니다.`,

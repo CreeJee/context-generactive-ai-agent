@@ -13,8 +13,8 @@ import {
 } from "../../src/files/paths.ts";
 import { BoardTemplate, boardTestLayer } from "../../src/testing/goal-board.ts";
 import {
-  GoalTaskIntegration,
-  GoalTaskIntegrationConflict,
+  GoalTaskMerge,
+  GoalTaskMergeConflict,
   goalTaskToolProject,
   GoalTaskWorktreeFailedReason,
   GoalTaskWorktrees,
@@ -81,10 +81,10 @@ const standInPnpm = Effect.fnUntraced(function* (
   yield* git(project, "commit", "-qm", "lockfile");
 });
 
-/** The integration's tag, beside the failure reason's tag, in one list. */
-const integrationName = GoalTaskIntegration.$match({
-  Integrated: () => "Integrated" as const,
-  AlreadyIntegrated: () => "AlreadyIntegrated" as const,
+/** The Goal task merge's tag, beside the failure reason's tag, in one list. */
+const mergeName = GoalTaskMerge.$match({
+  Merged: () => "Merged" as const,
+  AlreadyMerged: () => "AlreadyMerged" as const,
   NoChanges: () => "NoChanges" as const,
 });
 
@@ -251,9 +251,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* Effect.scoped(worktrees.lease(goalTask));
         expect(yield* git(folder, "branch", "--show-current")).toBe("ctx/goal-task/g4/c1");
         expect(yield* git(project, "branch", "--list", "ctx/card/*")).toBe("");
-        expect(integrationName(yield* worktrees.squashIntoGoal(goalTask, "c1"))).toBe(
-          "AlreadyIntegrated",
-        );
+        expect(mergeName(yield* worktrees.squashIntoGoal(goalTask, "c1"))).toBe("AlreadyMerged");
       }),
     ),
   );
@@ -287,29 +285,29 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             ["a", "b"],
             (id) =>
               worktrees.squashIntoGoal(goalTask(id), `Goal task ${id}`).pipe(
-                Effect.map((integration) => ({ id, integration: integrationName(integration) })),
+                Effect.map((mergeResult) => ({ id, mergeResult: mergeName(mergeResult) })),
                 Effect.catchTag("GoalTaskWorktreeFailed", (failure) =>
-                  Effect.succeed({ id, integration: tagOf(failure.reason) }),
+                  Effect.succeed({ id, mergeResult: tagOf(failure.reason) }),
                 ),
               ),
             { concurrency: "unbounded" },
           );
-          expect(results.map(({ integration }) => integration).toSorted()).toEqual([
+          expect(results.map(({ mergeResult }) => mergeResult).toSorted()).toEqual([
             "GoalAdvanced",
-            "Integrated",
+            "Merged",
           ]);
           const behind =
-            results.find(({ integration }) => integration === "GoalAdvanced")?.id ?? "";
+            results.find(({ mergeResult }) => mergeResult === "GoalAdvanced")?.id ?? "";
           expect(GoalSync.$is("Merged")(yield* worktrees.syncWithGoal(goalTask(behind)))).toBe(
             true,
           );
           expect(
-            GoalTaskIntegration.$is("Integrated")(
+            GoalTaskMerge.$is("Merged")(
               yield* worktrees.squashIntoGoal(goalTask(behind), `Goal task ${behind}`),
             ),
           ).toBe(true);
           expect(
-            GoalTaskIntegration.$is("AlreadyIntegrated")(
+            GoalTaskMerge.$is("AlreadyMerged")(
               yield* worktrees.squashIntoGoal(goalTask("a"), "Goal task a"),
             ),
           ).toBe(true);
@@ -332,7 +330,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
 
           // A conflict stays in the Goal task's worktree as an unfinished merge for the Goal task to resolve.
           const conflict = yield* Effect.flip(worktrees.syncWithGoal(goalTask("c")));
-          expect(conflict).toBeInstanceOf(GoalTaskIntegrationConflict);
+          expect(conflict).toBeInstanceOf(GoalTaskMergeConflict);
           expect(conflict).toMatchObject({ files: ["a.txt"] });
           const cWorktree = yield* worktrees.present(goalTask("c"));
           expect((yield* git(cWorktree.toolRoot, "status", "--porcelain")).split("\n")).toEqual([
@@ -353,7 +351,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             (yield* git(cWorktree.toolRoot, "rev-list", "--parents", "-n", "1", "HEAD")).split(" "),
           ).toHaveLength(3);
           expect(
-            GoalTaskIntegration.$is("Integrated")(
+            GoalTaskMerge.$is("Merged")(
               yield* worktrees.squashIntoGoal(goalTask("c"), "Goal task c"),
             ),
           ).toBe(true);
@@ -530,7 +528,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           yield* edit("b", { "b.txt": "final b\n" });
           yield* join("a");
           yield* join("b");
-          expect(GoalTaskIntegration.$is("Integrated")(yield* join("c"))).toBe(true);
+          expect(GoalTaskMerge.$is("Merged")(yield* join("c"))).toBe(true);
           expect(yield* git(project, "show", "ctx/goal/g1:a.txt")).toBe("final a");
           expect(yield* git(project, "show", "ctx/goal/g1:b.txt")).toBe("final b");
           expect(yield* git(project, "show", "ctx/goal/g1:c.txt")).toBe("from c");
@@ -573,14 +571,14 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           expect(yield* git(toolRoot, "status", "--porcelain")).toBe("");
 
           const conflict = yield* Effect.flip(worktrees.syncWithGoal(goalTask("c")));
-          expect(conflict).toBeInstanceOf(GoalTaskIntegrationConflict);
+          expect(conflict).toBeInstanceOf(GoalTaskMergeConflict);
           expect(conflict).toMatchObject({ files: ["a.txt"] });
           expect(yield* git(toolRoot, "show", "HEAD:a.txt")).toBe("from c");
           yield* fs.writeFileString(path.join(toolRoot, "a.txt"), "final a, and c\n");
           yield* worktrees.commitWork(goalTask("c"), "c resolves");
           expect(yield* worktrees.syncWithGoal(goalTask("c"))).toEqual(GoalSync.UpToDate());
           expect(
-            GoalTaskIntegration.$is("Integrated")(
+            GoalTaskMerge.$is("Merged")(
               yield* worktrees.squashIntoGoal(goalTask("c"), "Goal task c"),
             ),
           ).toBe(true);
@@ -817,8 +815,8 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               yield* worktrees.commitWork(goalTask, "Goal task work");
             }),
           );
-          expect(integrationName(yield* worktrees.squashIntoGoal(goalTask, "Goal task c1"))).toBe(
-            "Integrated",
+          expect(mergeName(yield* worktrees.squashIntoGoal(goalTask, "Goal task c1"))).toBe(
+            "Merged",
           );
           const head = yield* worktrees.goalHead(goal);
           expect(

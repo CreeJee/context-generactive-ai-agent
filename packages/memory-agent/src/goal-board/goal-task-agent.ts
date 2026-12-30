@@ -113,7 +113,7 @@ export interface GoalVerification {
 }
 
 /**
- * The Goal-level integration check before the Goal branch merges into the user's branch. It runs
+ * Verifies the Goal branch before the Goal merge. Verification runs
  * again for every new Goal branch commit, such as after the user's branch was taken in.
  */
 export class GoalVerifier extends Context.Service<

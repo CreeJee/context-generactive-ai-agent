@@ -112,7 +112,7 @@ import { BoardStartRefusalReason } from "./contracts.ts";
 
 /**
  * Runs a Goal's Goal tasks by fixed rules, without a model: it assigns Ready Goal tasks, takes up how attempts
- * ended, verifies and integrates finished Goal tasks, and climbs the failure progress. Judgements it
+ * ended, verifies and merges finished Goal tasks, and climbs the failure progress. Judgements it
  * cannot make (replanning, user change requests, a changed Goal) are raised as requests to the
  * planner, which answers with the board tools in `tools.ts`.
  *
@@ -248,14 +248,14 @@ const orchestrationAuthor = (goalInstanceId: string): BoardAuthor =>
   BoardAuthor.cases.Run.make({ runId: boardRunId(goalInstanceId) });
 
 /** A squash attempt or Goal sync, read as what Goal orchestration does next. */
-type Integration = Data.TaggedEnum<{
-  Integrated: { readonly commit: string | null };
+type GoalTaskMergeResult = Data.TaggedEnum<{
+  Merged: { readonly commit: string | null };
   GoalAdvanced: {};
   Synced: {};
   Conflict: { readonly files: readonly string[] };
   Failed: { readonly failure: GoalTaskFailure };
 }>;
-const Integration = Data.taggedEnum<Integration>();
+const GoalTaskMergeResult = Data.taggedEnum<GoalTaskMergeResult>();
 
 interface UnjudgedGoalTask {
   readonly goalInstanceId: string;
@@ -317,7 +317,7 @@ const make = (options: GoalOrchestrationOptions) =>
     const backoff = Duration.fromInputUnsafe(options.backoff ?? Duration.minutes(2));
     const goalOrchestrationScope = yield* Effect.scope;
     const orchestrations = yield* FiberMap.make<string>();
-    const integrations = yield* FiberMap.make<string>();
+    const goalTaskMerges = yield* FiberMap.make<string>();
     const unjudgedGoalTasks = yield* Ref.make(HashMap.empty<string, UnjudgedGoalTask>());
     // One auto mode review of a board's waiting Goal tasks at a time; it runs beside Goal orchestration.
     const approvals = yield* FiberMap.make<string>();
@@ -605,18 +605,19 @@ const make = (options: GoalOrchestrationOptions) =>
         .pipe(
           Effect.map((result) =>
             Match.valueTags(result, {
-              Integrated: ({ commit }): Integration => Integration.Integrated({ commit }),
-              AlreadyIntegrated: ({ commit }): Integration => Integration.Integrated({ commit }),
-              NoChanges: (): Integration => Integration.Integrated({ commit: null }),
+              Merged: ({ commit }): GoalTaskMergeResult => GoalTaskMergeResult.Merged({ commit }),
+              AlreadyMerged: ({ commit }): GoalTaskMergeResult =>
+                GoalTaskMergeResult.Merged({ commit }),
+              NoChanges: (): GoalTaskMergeResult => GoalTaskMergeResult.Merged({ commit: null }),
             }),
           ),
           Effect.catchReason(
             "GoalTaskWorktreeFailed",
             "GoalAdvanced",
-            () => Effect.succeed<Integration>(Integration.GoalAdvanced()),
+            () => Effect.succeed<GoalTaskMergeResult>(GoalTaskMergeResult.GoalAdvanced()),
             (_, failure) =>
-              Effect.succeed<Integration>(
-                Integration.Failed({ failure: worktreeFailure(failure) }),
+              Effect.succeed<GoalTaskMergeResult>(
+                GoalTaskMergeResult.Failed({ failure: worktreeFailure(failure) }),
               ),
           ),
         );
@@ -624,13 +625,15 @@ const make = (options: GoalOrchestrationOptions) =>
       worktreeOperations(goal)
         .syncWithGoal(goalTaskRef(goal, goalTask.id))
         .pipe(
-          Effect.as<Integration>(Integration.Synced()),
+          Effect.as<GoalTaskMergeResult>(GoalTaskMergeResult.Synced()),
           Effect.catchTags({
-            GoalTaskIntegrationConflict: (conflict) =>
-              Effect.succeed<Integration>(Integration.Conflict({ files: conflict.files })),
+            GoalTaskMergeConflict: (conflict) =>
+              Effect.succeed<GoalTaskMergeResult>(
+                GoalTaskMergeResult.Conflict({ files: conflict.files }),
+              ),
             GoalTaskWorktreeFailed: (failure) =>
-              Effect.succeed<Integration>(
-                Integration.Failed({ failure: worktreeFailure(failure) }),
+              Effect.succeed<GoalTaskMergeResult>(
+                GoalTaskMergeResult.Failed({ failure: worktreeFailure(failure) }),
               ),
           }),
         );
@@ -755,7 +758,7 @@ const make = (options: GoalOrchestrationOptions) =>
     });
 
     /** Verifies a finished Goal task and puts it on the Goal branch, syncing when the Goal moved. */
-    const verifyAndIntegrate = Effect.fnUntraced(function* (
+    const verifyAndMergeGoalTask = Effect.fnUntraced(function* (
       goal: BoardGoal,
       goalTaskId: string,
       report: string,
@@ -763,7 +766,7 @@ const make = (options: GoalOrchestrationOptions) =>
       const reportedBy = yield* latestAttempt(goal, goalTaskId);
       /**
        * The Goal task while it is still in verify with the work of the attempt that reported, and
-       * does not wait to be classified. A changed Goal pauses integration at this boundary; the Goal
+       * does not wait to be classified. A changed Goal pauses the Goal task merge at this boundary; the Goal
        * task is verified again once it is classified. A Goal task that ran again meanwhile has other
        * work, and Goal orchestration's next look verifies that.
        */
@@ -781,8 +784,8 @@ const make = (options: GoalOrchestrationOptions) =>
           ? goalTask
           : undefined;
       });
-      /** Moves an integrated Goal task to done, cleans up its worktree and clears its failure streak. */
-      const completeIntegration = Effect.fnUntraced(function* (
+      /** Moves a merged Goal task to done, cleans up its worktree and clears its failure streak. */
+      const completeGoalTaskMerge = Effect.fnUntraced(function* (
         commit: string | null,
         evidence: readonly string[],
       ) {
@@ -796,7 +799,7 @@ const make = (options: GoalOrchestrationOptions) =>
             goalTaskId,
             "verify",
             "done",
-            `Goal task ${goalTaskId} integrated${commit === null ? " (no changes)" : ` as ${commit}`}; evidence: ${evidence.join("; ")}`,
+            `Goal task ${goalTaskId} merged${commit === null ? " (no changes)" : ` as ${commit}`}; evidence: ${evidence.join("; ")}`,
           ),
         );
         yield* attempts.updateProgress(goal.goalInstanceId, goalTaskId, (current) => ({
@@ -810,13 +813,13 @@ const make = (options: GoalOrchestrationOptions) =>
         return true;
       });
       /** Puts a verified Goal task on the Goal branch. True once the Goal task ends; false asks for another round. */
-      const integrate = Effect.fnUntraced(function* (
+      const mergeGoalTask = Effect.fnUntraced(function* (
         goalTask: GoalTask,
         evidence: readonly string[],
       ) {
         const squashed = yield* squash(goal, goalTask);
         return yield* Match.valueTags(squashed, {
-          Integrated: ({ commit }) => completeIntegration(commit, evidence),
+          Merged: ({ commit }) => completeGoalTaskMerge(commit, evidence),
           Synced: () => Effect.succeed(false),
           GoalAdvanced: () => Effect.succeed(false),
           Conflict: ({ files }) =>
@@ -881,7 +884,7 @@ const make = (options: GoalOrchestrationOptions) =>
                 Effect.as(failGoalTask(goal, goalTaskId, "verify", failure), VerifyRound.Done()),
               ),
             Synced: () => Effect.succeed(VerifyRound.Done()),
-            Integrated: () => Effect.succeed(VerifyRound.Done()),
+            Merged: () => Effect.succeed(VerifyRound.Done()),
             GoalAdvanced: () => Effect.succeed(VerifyRound.Done()),
           });
         const current = yield* verifying;
@@ -907,7 +910,7 @@ const make = (options: GoalOrchestrationOptions) =>
               ? keepUnjudgedGoalTask(stillVerifying, failure)
               : finishFailure(failure),
           Passed: ({ evidence }) =>
-            Effect.map(integrate(stillVerifying, evidence), (done) =>
+            Effect.map(mergeGoalTask(stillVerifying, evidence), (done) =>
               done ? VerifyRound.Done() : VerifyRound.RetrySync(),
             ),
         });
@@ -950,21 +953,21 @@ const make = (options: GoalOrchestrationOptions) =>
       return VerifyRound.$is("Unjudged")(result) ? Option.some(result.entry) : Option.none();
     });
 
-    /** Runs a Goal task's verification and integration once, beside Goal orchestration. */
-    const startIntegration = Effect.fnUntraced(function* (
+    /** Runs a Goal task's verification and merge once, beside Goal orchestration. */
+    const startGoalTaskMerge = Effect.fnUntraced(function* (
       goal: BoardGoal,
       goalTaskId: string,
       report: string,
     ) {
       const key = `${goal.goalInstanceId}:${goalTaskId}`;
-      if (yield* FiberMap.has(integrations, key)) return;
+      if (yield* FiberMap.has(goalTaskMerges, key)) return;
       const fiber = yield* FiberMap.run(
-        integrations,
+        goalTaskMerges,
         key,
-        verifyAndIntegrate(goal, goalTaskId, report).pipe(
+        verifyAndMergeGoalTask(goal, goalTaskId, report).pipe(
           // The Goal task stays in verify. A failure that outlasts the retries stops the board, and the
-          // look after a restart starts the integration again.
-          health.supervise(goal, "Goal task integration stopped", { goalTaskId }),
+          // look after a restart restarts the Goal task merge.
+          health.supervise(goal, "Goal task merge stopped", { goalTaskId }),
         ),
         { onlyIfMissing: true },
       );
@@ -1054,7 +1057,7 @@ const make = (options: GoalOrchestrationOptions) =>
                   (goalTask) => goalTask.id === attempt.goalTaskId,
                 );
                 if (current !== undefined && dependenciesDone(latestGoalTasks)(current))
-                  yield* startIntegration(goal, attempt.goalTaskId, report);
+                  yield* startGoalTaskMerge(goal, attempt.goalTaskId, report);
                 return true;
               }),
       });
@@ -1101,7 +1104,7 @@ const make = (options: GoalOrchestrationOptions) =>
             );
           return Match.value(choice).pipe(
             // The Goal task is in verify again. The person's resolution is committed as the merge,
-            // and Goal orchestration verifies and integrates it; markers left over go back to the Goal task.
+            // and Goal orchestration verifies and merges it; markers left over go back to the Goal task.
             Match.when("resolved", () =>
               Effect.andThen(
                 resumeConflicted(null),
@@ -1196,7 +1199,7 @@ const make = (options: GoalOrchestrationOptions) =>
     });
 
     /**
-     * Stops a board: its running Goal tasks and integrations stop, the board is stopped so its orchestration
+     * Stops a board: its running Goal tasks and Goal task merges stop, the board is stopped so its orchestration
      * ends at the next look, and its people's waits close with the Goal tasks.
      */
     const halt = Effect.fnUntraced(function* (goal: BoardGoal, goalTasks: readonly GoalTask[]) {
@@ -1206,7 +1209,7 @@ const make = (options: GoalOrchestrationOptions) =>
         (goalTask) =>
           Effect.andThen(
             runs.stop(goalInstanceId, goalTask.id),
-            FiberMap.remove(integrations, `${goalInstanceId}:${goalTask.id}`),
+            FiberMap.remove(goalTaskMerges, `${goalInstanceId}:${goalTask.id}`),
           ),
         { discard: true, concurrency: 1 },
       );
@@ -1496,10 +1499,10 @@ const make = (options: GoalOrchestrationOptions) =>
           ExpectedResultStatus.guards.NotMet(standing.status),
       );
 
-      // Goal tasks in verify that no integration is working on (after a restart, or a person moved
+      // Goal tasks in verify with no merge in progress (after a restart, or a person moved
       // them there) are verified again, unless their last verification ended without a verdict and
       // waits to be asked for again. A changed Goal verifies none until its Goal tasks are classified:
-      // the integration would end at once and wake the board for another look, over and over.
+      // the Goal task merge would end at once and wake the board for another look, over and over.
       const activeUnjudgedGoalTasks = yield* pruneUnjudgedGoalTasks(
         goalInstanceId,
         goalTasks,
@@ -1519,8 +1522,8 @@ const make = (options: GoalOrchestrationOptions) =>
         readyToVerify,
         (goalTask) =>
           Effect.gen(function* () {
-            if (yield* FiberMap.has(integrations, `${goalInstanceId}:${goalTask.id}`)) return;
-            yield* startIntegration(goal, goalTask.id, yield* latestReport(goal, goalTask.id));
+            if (yield* FiberMap.has(goalTaskMerges, `${goalInstanceId}:${goalTask.id}`)) return;
+            yield* startGoalTaskMerge(goal, goalTask.id, yield* latestReport(goal, goalTask.id));
           }),
         { discard: true, concurrency: 1 },
       );
@@ -1724,7 +1727,7 @@ const make = (options: GoalOrchestrationOptions) =>
      * Goal orchestration: a look after every recorded result, poke, change to the board's
      * conversation, or poll interval; an idle board's interval is `idlePollInterval`. A look that
      * fails is retried with backoff (`retrySchedule`); the board and records are unchanged by
-     * it. When the retries run out or a defect happens, here or in an integration or merge step
+     * it. When the retries run out or a defect happens, here or during a Goal task merge or a Goal merge
      * beside it, Goal orchestration stops and the board shows why until a person restarts it.
      */
     const orchestrate = (board: BoardRef) =>

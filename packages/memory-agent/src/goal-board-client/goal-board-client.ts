@@ -93,7 +93,7 @@ export interface ShownGoalTask {
   readonly notBefore: number | null;
   /** Why Goal orchestration stopped or delayed the Goal task, or null. */
   readonly pendingReason: GoalTaskPendingReason | null;
-  /** The Goal branch commit the Goal task's work landed as; null before it integrates. */
+  /** The Goal branch commit the Goal task's work landed as; null before the Goal task merge. */
   readonly commitSha: string | null;
 }
 

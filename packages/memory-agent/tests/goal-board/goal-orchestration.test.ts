@@ -359,7 +359,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "catches a retried Goal task's clean worktree up with an integrated sibling before running again",
+    "catches a retried Goal task's clean worktree up with a merged sibling before running again",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -367,7 +367,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const path = yield* Path.Path;
         const write = yield* writer;
         const bStarted = yield* Deferred.make<void>();
-        const aIntegrated = yield* Deferred.make<void>();
+        const aMerged = yield* Deferred.make<void>();
         const retrySawShared = yield* Ref.make(false);
         const run = yield* openOwner(
           fixture,
@@ -383,7 +383,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                   .register({ runId: "b-attempt-1", traceAttemptId: null })
                   .pipe(Effect.orDie);
                 yield* Deferred.succeed(bStarted, undefined);
-                yield* Deferred.await(aIntegrated);
+                yield* Deferred.await(aMerged);
                 return GoalTaskAgentResult.Failed({
                   failure: GoalTaskFailure.cases.Agent.make({ code: "failed" }),
                 });
@@ -405,7 +405,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               board.sessionId,
               (goalTasks) => status(goalTasks, "a") === "done",
             );
-            yield* Deferred.succeed(aIntegrated, undefined);
+            yield* Deferred.succeed(aMerged, undefined);
             yield* waitForGoalTasks(board.sessionId, allDone);
             return board;
           }),

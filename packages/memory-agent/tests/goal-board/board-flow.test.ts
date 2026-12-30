@@ -733,7 +733,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             expect(yield* Queue.take(started)).toBe("c");
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
             expect(yield* waitForGoalTasks(board.sessionId, allDone)).toHaveLength(3);
-            const integrated = Option.getOrUndefined(
+            const afterTaskMerge = Option.getOrUndefined(
               yield* (yield* BoardEdits).view(board.sessionId),
             );
             // Merged with its one expected result met, the Goal and its Plan complete from the
@@ -748,12 +748,12 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               verification: { status: "passed", evidence: ["O1: expected result O1 met"] },
             });
             expect(completed.plan?.status).toBe("completed");
-            return { goalInstanceId: board.goalInstanceId, integrated };
+            return { goalInstanceId: board.goalInstanceId, afterTaskMerge };
           }),
         );
         // The board shows each Goal task's squash commit; c landed last, as the Goal branch head.
         const commitOf = (id: string) =>
-          goal.integrated?.goalTasks.find((view) => view.goalTaskId === id)?.commitSha;
+          goal.afterTaskMerge?.goalTasks.find((view) => view.goalTaskId === id)?.commitSha;
         expect(commitOf("c")).toBe(
           yield* git(fixture.project, "rev-parse", `ctx/goal/${goal.goalInstanceId}`),
         );
@@ -1113,7 +1113,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "does not integrate work verified before the Goal task was amended during its verification",
+    "does not merge work verified before the Goal task was amended during its verification",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;

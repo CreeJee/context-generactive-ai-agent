@@ -50,7 +50,7 @@ export const builtinToolEffects = {
   read_wiki: "read",
   read_plan_code_analysis: "read",
   edit_wiki_overlay: "effectful",
-  // A Goal task verifier's verdict decides whether the Goal task is integrated.
+  // A Goal task verifier's verdict decides whether the Goal task is merged.
   record_goal_task_verdict: "effectful",
   // Changes the project's command list, which later runs read.
   edit_project_commands: "effectful",

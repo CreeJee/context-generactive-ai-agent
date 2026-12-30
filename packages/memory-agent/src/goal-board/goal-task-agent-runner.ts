@@ -96,7 +96,7 @@ import {
 /**
  * Production Goal task agents: each Goal task attempt and each verification is a named session subagent
  * whose file tools and commands are rooted at the Goal task worktree, or at the project itself when its
- * Goal tasks run one at a time. The owner commits and integrates a worktree Goal task's work; a command of
+ * Goal tasks run one at a time. The owner commits and merges a worktree Goal task's work; a command of
  * the agent's that would change git state is refused before it runs (`tools/approved.ts`). The
  * instructions hold for both.
  */
@@ -124,7 +124,7 @@ const verifierInstructions = [
 ].join("\n");
 
 const goalVerifierInstructions = [
-  "You verify a whole Goal branch after every Goal task of its Goal board was integrated, before it merges into the user's branch. Your tools are rooted at a worktree of that branch; read its files and run its checks.",
+  "Verify the Goal branch after all Goal task merges and before the Goal merge into the Goal target branch. Your tools are rooted at a worktree of that branch; read its files and run its checks.",
   "- Check that the Goal tasks together meet the Goal's expected results and constraints. Run the project's tests or builds with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_goal_task_verdict exactly once with your verdict before your final message.",
@@ -795,7 +795,7 @@ const make = Effect.gen(function* () {
           );
           const after = yield* trackedStateAt(project.root);
           // The Goal task's work was committed before this run, so what the verifier changed would not
-          // be integrated: a verdict that passes it would pass something else than what merges.
+          // be merged: a verdict that passes it would pass something else than what merges.
           const changed = Option.match(Option.all([before, after]), {
             onNone: () => [],
             onSome: ([was, now]) => changedBetween(was, now),
@@ -996,7 +996,7 @@ const make = Effect.gen(function* () {
         ),
         ...listed("Constraints", input.goal.constraints),
         ...listed(
-          "Goal tasks integrated into the Goal branch",
+          "Goal tasks merged into the Goal branch",
           input.goalTasks.map((goalTask) => `${goalTask.id}: ${goalTask.title}`),
         ),
         ...[wikiText(view)].filter((part) => part !== ""),

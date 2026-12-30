@@ -11,7 +11,7 @@ export const SpecVerificationKind = Schema.Literals(["wiki_rule", "behavioral_te
 
 /** What a Goal task waits on a person for. The metadata is safe to show: no provider text or paths. */
 export const DecisionKind = JsonTaggedUnion({
-  /** Integrating the Goal task into the Goal branch conflicted in these files. */
+  /** A Goal task merge conflict. Existing decisions use the IntegrationConflict tag. */
   IntegrationConflict: { files: Schema.Array(Schema.String) },
   /** A Goal change whose effect on the Goal task the planner could not judge (NeedsDecision). */
   ImpactUnclear: { fromGoalVersion: Schema.Int, toGoalVersion: Schema.Int },

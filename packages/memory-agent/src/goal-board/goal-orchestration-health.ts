@@ -60,9 +60,8 @@ const make = Effect.gen(function* () {
 });
 
 /**
- * How each Goal's orchestration stands (decided 2026-10-18): it and the integration
- * and merge steps beside it report here, and the board view shows it. A stopped board waits for a
- * person to restart it.
+ * Goal orchestration, Goal task merges and Goal merges report their health here.
+ * The board shows the status and waits for a person to restart it after a stop.
  */
 export class GoalOrchestrationHealth extends Context.Service<
   GoalOrchestrationHealth,

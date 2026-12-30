@@ -26,8 +26,8 @@ import { nulSeparated } from "../runtime/run-process.ts";
 import { requireRuntime } from "../runtime/resources.ts";
 import { path as hostPath } from "../runtime/synchronous-path.ts";
 import {
-  GoalTaskIntegration,
-  GoalTaskIntegrationConflict,
+  GoalTaskMerge,
+  GoalTaskMergeConflict,
   GoalTaskWorktreeFailed,
   GoalTaskWorktreeFailedReason,
   GoalTaskWorktrees,
@@ -777,10 +777,10 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
    * git takes that work as the common base and brings only the Goal task's own edits over. HEAD keeps
    * the Goal task's work throughout; a conflicted merge stays in the worktree.
    */
-  const mergeGoal = Effect.fnUntraced(function* (
+  const mergeGoalBranchIntoGoalTask = Effect.fnUntraced(function* (
     worktree: GitWorktree,
     goalTask: GoalTaskRef,
-  ): Effect.fn.Return<GoalSync, GoalTaskWorktreeFailed | GoalTaskIntegrationConflict> {
+  ): Effect.fn.Return<GoalSync, GoalTaskWorktreeFailed | GoalTaskMergeConflict> {
     const goalBranch = goalBranchName(goalTask.goalInstanceId);
     const baseRef = baseRefName(goalTask.goalInstanceId, goalTask.goalTaskId);
     const head = yield* goalHead("sync", worktree.repository, goalTask.goalInstanceId);
@@ -831,7 +831,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
           fail("sync", reasons.GitFailed.make({ exitCode: merged.exitCode })),
         )
       : Effect.fail(
-          GoalTaskIntegrationConflict.make({
+          GoalTaskMergeConflict.make({
             goalInstanceId: goalTask.goalInstanceId,
             goalTaskId: goalTask.goalTaskId,
             files,
@@ -1273,9 +1273,9 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     syncWithGoal: Effect.fn("GoalTaskWorktrees.syncWithGoal")((goalTask: GoalTaskRef) =>
       movingGoalTask(goalTask, (worktree) =>
         requireClean("sync", worktree.path).pipe(
-          Effect.andThen(mergeGoal(worktree, goalTask)),
+          Effect.andThen(mergeGoalBranchIntoGoalTask(worktree, goalTask)),
           // Once resolved, the merge holds the Goal branch, and the next one starts from there.
-          Effect.tapErrorTag("GoalTaskIntegrationConflict", () =>
+          Effect.tapErrorTag("GoalTaskMergeConflict", () =>
             deleteRefIfPresent(
               "sync",
               worktree.repository,
@@ -1294,8 +1294,8 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       movingGoalTask(goalTask, (worktree) =>
         Effect.flatMap(allCommitted(worktree), (committed) =>
           committed
-            ? mergeGoal(worktree, goalTask).pipe(
-                Effect.catchTag("GoalTaskIntegrationConflict", () =>
+            ? mergeGoalBranchIntoGoalTask(worktree, goalTask).pipe(
+                Effect.catchTag("GoalTaskMergeConflict", () =>
                   expect("sync", worktree.path, ["merge", "--abort"]).pipe(
                     Effect.uninterruptible,
                     Effect.as(GoalSync.UpToDate()),
@@ -1433,7 +1433,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         goalKey(goalTask),
         serially(
           goalTaskKey(goalTask),
-          Effect.gen(function* (): Effect.fn.Return<GoalTaskIntegration, GoalTaskWorktreeFailed> {
+          Effect.gen(function* (): Effect.fn.Return<GoalTaskMerge, GoalTaskWorktreeFailed> {
             const worktree = yield* presentWorktree("squash", goalTask);
             const trailer = goalTaskTrailer(goalTask.goalInstanceId, goalTask.goalTaskId);
             const goalBranch = `refs/heads/${goalBranchName(goalTask.goalInstanceId)}`;
@@ -1448,8 +1448,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
                 head,
               ]),
             )[0];
-            if (earlier !== undefined)
-              return GoalTaskIntegration.AlreadyIntegrated({ commit: earlier });
+            if (earlier !== undefined) return GoalTaskMerge.AlreadyMerged({ commit: earlier });
             yield* requireClean("squash", worktree.path);
             yield* Effect.when(
               fail("squash", reasons.GoalAdvanced.make({})),
@@ -1463,7 +1462,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
               tree ===
               (yield* expect("squash", worktree.repository, ["rev-parse", `${head}^{tree}`]))
             )
-              return GoalTaskIntegration.NoChanges();
+              return GoalTaskMerge.NoChanges();
             const commit = yield* expect("squash", worktree.repository, [
               "commit-tree",
               tree,
@@ -1477,12 +1476,12 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             yield* expect("squash", worktree.repository, [
               "update-ref",
               "-m",
-              `ctx: integrate Goal task ${goalTask.goalTaskId}`,
+              `ctx: merge Goal task ${goalTask.goalTaskId}`,
               goalBranch,
               commit,
               head,
             ]).pipe(Effect.uninterruptible);
-            return GoalTaskIntegration.Integrated({ commit });
+            return GoalTaskMerge.Merged({ commit });
           }),
         ),
       );
@@ -1571,7 +1570,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
 
     /**
      * The merge commit is written by `merge-tree` and `commit-tree`, so no worktree is touched.
-     * Integrations of the same Goal wait for it, and the ref moves only from the HEAD that was read.
+     * Goal task merges within the same Goal wait for it, and the ref moves only from the HEAD that was read.
      */
     mergeTargetIntoGoal: Effect.fn("GoalTaskWorktrees.mergeTargetIntoGoal")(function* (
       goal: GoalRef,

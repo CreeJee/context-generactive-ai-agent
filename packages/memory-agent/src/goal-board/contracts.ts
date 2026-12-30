@@ -139,7 +139,7 @@ export const RunningBoardGoalTaskView = Schema.Struct({
   conflictRounds: Schema.Finite,
   /** Clock milliseconds before which the Goal task is not assigned again. */
   notBefore: Schema.NullOr(Schema.Finite),
-  /** The Goal branch commit the Goal task's work landed as; null before it integrates. */
+  /** The Goal branch commit the Goal task's work landed as; null before the Goal task merge. */
   commitSha: Schema.NullOr(Schema.String),
 });
 export type RunningBoardGoalTaskView = typeof RunningBoardGoalTaskView.Type;
