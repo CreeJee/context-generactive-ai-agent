@@ -30,16 +30,17 @@ export { GoalMergeState };
 const defaultProtectedBranches = ["main", "staging"] as const;
 
 /** Choosing to merge by hand unblocks dependent Goals immediately. Opening a pull request does not. */
-export const mergeReleases = (state: GoalMergeState | null) =>
+export const unblocksDependentGoals = (state: GoalMergeState | null) =>
   state !== null &&
   (GoalMergeState.guards.Merged(state) || GoalMergeState.guards.ManualMerge(state));
 
-export const mergeDelivers = (state: GoalMergeState | null) =>
-  mergeReleases(state) || (state !== null && GoalMergeState.guards.PullRequestCreated(state));
+export const mergeAllowsGoalCompletion = (state: GoalMergeState | null) =>
+  unblocksDependentGoals(state) ||
+  (state !== null && GoalMergeState.guards.PullRequestCreated(state));
 
 /** Once the engine tries to open a pull request, even a failed push requires a follow-up Goal. */
 export const mergePreventsApplyingAnswer = (state: GoalMergeState | null) =>
-  mergeDelivers(state) ||
+  mergeAllowsGoalCompletion(state) ||
   (state !== null &&
     (GoalMergeState.guards.PullRequestPending(state) ||
       GoalMergeState.guards.PullRequestUncertain(state) ||
@@ -62,7 +63,7 @@ const queueFinished = GoalMergeState.match({
   ManualMerge: () => true,
 });
 
-export const mergeCompleted = (state: GoalMergeState | null) =>
+export const isGoalMergeQueueProcessingFinished = (state: GoalMergeState | null) =>
   state !== null && queueFinished(state);
 
 export interface GoalMergeSettings {
@@ -201,7 +202,7 @@ const make = Effect.gen(function* () {
         ORDER BY ${dependencyOrder}`.pipe(
       rows(DependencyMergeRow),
       Effect.mapBoth({
-        onSuccess: (found) => found.filter((row) => !mergeReleases(row.merge_json)),
+        onSuccess: (found) => found.filter((row) => !unblocksDependentGoals(row.merge_json)),
         onFailure: failed,
       }),
     );
@@ -385,7 +386,8 @@ const make = Effect.gen(function* () {
         found
           .filter(
             (mergeSettings) =>
-              mergeSettings.targetBranch === target && !mergeCompleted(mergeSettings.merge),
+              mergeSettings.targetBranch === target &&
+              !isGoalMergeQueueProcessingFinished(mergeSettings.merge),
           )
           .map((mergeSettings) => mergeSettings.goalInstanceId),
         sql`upstream_pending = 1`,

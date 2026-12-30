@@ -206,13 +206,21 @@ export class ExpectedResultVerdicts extends Context.Service<
           Effect.gen(function* () {
             const rows = yield* latest(goalInstanceId);
             if (rows.length === 0) return [];
-            // A published or discarded Goal keeps its evidence. Only active work can need a new verdict.
+            // Completed Goals keep their evidence, including a manual merge with an approved Overlay.
+            // Compare stamped verdicts even after the last question or assumption was removed.
+            const versioned = rows.some(({ specVersion }) => specVersion !== null);
             const current = yield* sql<{ readonly project_id: string }>`
-            SELECT s.project_id FROM goal_identities g JOIN sessions s ON g.session_id=s.id
-            LEFT JOIN wiki_overlays o ON o.project_id=s.project_id AND o.goal_instance_id=g.goal_instance_id
-            WHERE g.goal_instance_id=${goalInstanceId}
-              AND (o.status IN ('draft','approved') OR (o.status IS NULL AND EXISTS(
-                SELECT 1 FROM domain_questions q WHERE q.goal_instance_id=g.goal_instance_id)))`;
+              SELECT s.project_id FROM goal_identities g JOIN sessions s ON g.session_id=s.id
+              JOIN session_goal_states w ON w.session_id=g.session_id
+              JOIN goal_state_revisions r ON r.id=w.revision_id
+              LEFT JOIN wiki_overlays o ON o.project_id=s.project_id AND o.goal_instance_id=g.goal_instance_id
+              WHERE g.goal_instance_id=${goalInstanceId} AND r.phase <> 'completed'
+                AND (o.status IN ('draft','approved') OR (o.status IS NULL AND (
+                  ${versioned ? 1 : 0}
+                  OR EXISTS (SELECT 1 FROM domain_questions q WHERE q.project_id=s.project_id
+                    AND q.goal_instance_id=g.goal_instance_id)
+                  OR EXISTS (SELECT 1 FROM agent_assumptions a WHERE a.project_id=s.project_id
+                    AND a.goal_instance_id=g.goal_instance_id))))`;
             const project = current[0]?.project_id;
             const version =
               project === undefined ? null : yield* history.specVersion(project, goalInstanceId);

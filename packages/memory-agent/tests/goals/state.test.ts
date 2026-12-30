@@ -5,6 +5,7 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { ChangeEvents } from "../../src/events/changes.ts";
 import { evaluateGoalAction, GoalActionRequest, goalActions } from "../../src/goals/actions.ts";
 import { BoardAuthor } from "../../src/goals/goal-task.ts";
+import { Boards } from "../../src/goals/board.ts";
 import { GoalTools } from "../../src/goals/tools.ts";
 import { PlanDependencyIssue } from "../../src/goals/goal-task-dependencies.ts";
 import { GoalState } from "../../src/goals/contracts.ts";
@@ -843,7 +844,11 @@ testAgent()("server workflow action policy", (it) => {
       expect(snapshot.actions).toEqual(
         goalActions(snapshot.goalState, { running: snapshot.running !== null }),
       );
-      const changed = yield* Effect.result(agent.moveGoalPhase(id, "run"));
+      const { approval } = yield* (yield* Boards).view(id);
+      expect(yield* Effect.flip(agent.moveGoalPhase(id, "run"))).toMatchObject({
+        error: "plan_outdated",
+      });
+      const changed = yield* Effect.result(agent.moveGoalPhase(id, "run", undefined, approval));
       expect(Result.isSuccess(changed)).toBe(snapshot.actions.moves.run.allowed);
     }),
   );

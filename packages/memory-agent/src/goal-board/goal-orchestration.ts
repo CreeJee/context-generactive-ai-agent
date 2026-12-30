@@ -29,6 +29,7 @@ import { Projects } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { Wiki } from "../wiki/wiki.ts";
+import type { OverlayStatus } from "../wiki/contracts.ts";
 import { DomainQuestions } from "../questions/questions.ts";
 import { GoalTaskApprovalChange, type BoardEditRefused } from "../goals/board-edit-rules.ts";
 import { BoardAuthor, goalTaskWaitsForNobody, type GoalTaskStatus } from "../goals/goal-task.ts";
@@ -83,7 +84,7 @@ import {
   type DecisionAnswer,
   type DeveloperDecisionRequest,
 } from "./developer-decision.ts";
-import { GoalMergeSettingsStore, mergeDelivers } from "./goal-merge-settings.ts";
+import { GoalMergeSettingsStore, mergeAllowsGoalCompletion } from "./goal-merge-settings.ts";
 import {
   ExpectedResultVerdicts,
   expectedResultStandings,
@@ -1567,7 +1568,7 @@ const make = (options: GoalOrchestrationOptions) =>
       const goalCompleted =
         readyToMerge &&
         (goal.mode === "sequential" ||
-          Option.exists(mergeSettings, (found) => mergeDelivers(found.merge)));
+          Option.exists(mergeSettings, (found) => mergeAllowsGoalCompletion(found.merge)));
       yield* Effect.when(
         goalStates.completeFromExpectedResults(
           goal.sessionId,
@@ -1897,6 +1898,14 @@ const make = (options: GoalOrchestrationOptions) =>
 
       /** Wakes a Goal's orchestration now, after a change it should see. */
       poke: (goalInstanceId: string) => PubSub.publish(pokes, goalInstanceId),
+
+      specChanged: Effect.fn("GoalOrchestration.specChanged")(function* (
+        goalInstanceId: string,
+        status: OverlayStatus | null,
+      ) {
+        if (status === "approved") yield* goalMergeQueue.reverify(goalInstanceId);
+        yield* PubSub.publish(pokes, goalInstanceId);
+      }),
 
       /**
        * The user spoke to the planner: the board counts its planner rounds again from zero and

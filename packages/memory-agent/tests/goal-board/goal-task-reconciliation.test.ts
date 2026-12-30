@@ -179,8 +179,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               sessionId: board.sessionId,
               goalInstanceId: board.goalInstanceId,
               goalTaskId: goalWideDecisionId,
-              occasion: DecisionOccasion.GoalMergeReview({ head: "abc", closed: 0 }),
+              occasion: DecisionOccasion.GoalMergeReview({
+                head: "abc",
+                closed: 0,
+                specVersion: "before-answer",
+              }),
               kind: DecisionKind.cases.GoalMergeReview.make({
+                specVersion: "before-answer",
                 targetBranch: "main",
                 protectedBranch: false,
                 prAvailable: false,

@@ -39,7 +39,11 @@ import {
 import { GoalTaskAttempts, type BoardGoal } from "./goal-task-attempts.ts";
 import { GoalTaskPendingReason, VerdictFailure } from "./goal-task-failure-reasons.ts";
 import { clearUnverifiedForRetry } from "./unverified.ts";
-import { GoalMergeState, GoalMergeSettingsStore, mergeCompleted } from "./goal-merge-settings.ts";
+import {
+  GoalMergeState,
+  GoalMergeSettingsStore,
+  isGoalMergeQueueProcessingFinished,
+} from "./goal-merge-settings.ts";
 import {
   DecisionAnswer,
   type DecisionAsked,
@@ -433,13 +437,14 @@ const make = Effect.gen(function* () {
     const request = yield* decisions.get(requestId);
     if (
       Option.isSome(request) &&
-      DecisionKind.guards.GoalMergeReview(request.value.kind) &&
+      (DecisionKind.guards.GoalMergeReview(request.value.kind) ||
+        DecisionKind.guards.ProtectedBranchMerge(request.value.kind)) &&
       request.value.kind.specVersion !==
         (yield* wiki.specVersion(goal.projectId, goal.goalInstanceId))
     ) {
       yield* decisions.closeKinds(
         DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId: goal.goalInstanceId }),
-        ["GoalMergeReview"],
+        ["GoalMergeReview", "ProtectedBranchMerge"],
         "planner_cancelled",
       );
       yield* mergeSettingsStore.setVerifiedHead(goal.goalInstanceId, null);
@@ -654,7 +659,7 @@ const make = Effect.gen(function* () {
               AwaitingDecision: ({ requestId }) =>
                 followDecision(goal, requestId, goalTargetBranch),
             }),
-            Match.orElse((other) => Effect.succeed(!mergeCompleted(other))),
+            Match.orElse((other) => Effect.succeed(!isGoalMergeQueueProcessingFinished(other))),
           );
     if (!resumes) return;
     // An answer waiting for the planner to reconcile it (4-A) holds the Goal before it verifies.
@@ -753,14 +758,16 @@ const make = Effect.gen(function* () {
         Effect.provideService(DomainQuestions, questions),
       );
       if (yield* changedDuringVerification) return Option.none();
-      if (hasGoalMergeBriefing(briefing)) {
-        // Goal merge review: a merge answer for this head goes on; anything else waits for a person.
-        // A closed review never answers, so each one closed makes the next ask a new occasion.
-        const closed = yield* decisions.count(
+      // Removing a question or assumption can restore a previous spec at the same head.
+      // A closed request for that spec cannot be answered again.
+      const closedRequests = (kind: "GoalMergeReview" | "ProtectedBranchMerge") =>
+        decisions.count(
           DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId: goal.goalInstanceId }),
-          "GoalMergeReview",
+          kind,
           "Closed",
         );
+      if (hasGoalMergeBriefing(briefing)) {
+        const closed = yield* closedRequests("GoalMergeReview");
         const request = yield* requestGoal(goal, {
           occasion: DecisionOccasion.GoalMergeReview({ head, closed, specVersion }),
           kind: DecisionKind.cases.GoalMergeReview.make({
@@ -781,8 +788,13 @@ const make = Effect.gen(function* () {
         }
       } else if (protectedBranch) {
         yield* askGoal(goal, {
-          occasion: DecisionOccasion.ProtectedBranchMerge({ head }),
+          occasion: DecisionOccasion.ProtectedBranchMerge({
+            head,
+            closed: yield* closedRequests("ProtectedBranchMerge"),
+            specVersion,
+          }),
           kind: DecisionKind.cases.ProtectedBranchMerge.make({
+            specVersion,
             targetBranch: goalTargetBranch,
             prAvailable: yield* prAvailable,
           }),
@@ -1140,7 +1152,7 @@ const make = Effect.gen(function* () {
     offer: Effect.fn("GoalMergeQueue.offer")(function* (goal: BoardGoal) {
       const mergeSettings = yield* mergeSettingsStore.get(goal.goalInstanceId);
       yield* mergeSettings.pipe(
-        Option.filter((found) => !mergeCompleted(found.merge)),
+        Option.filter((found) => !isGoalMergeQueueProcessingFinished(found.merge)),
         Option.map((found) => runFor(goal, "merge", mergeGoal(goal), found.targetBranch)),
         Effect.transposeOption,
       );

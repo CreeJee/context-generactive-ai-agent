@@ -37,7 +37,7 @@ import {
   BoardAuthor,
   GoalTaskStatus,
   goalTaskContract,
-  GoalTaskProgressStatus,
+  GoalTaskStatusSummary,
   type GoalTaskApproval,
 } from "./goal-task.ts";
 import {
@@ -100,7 +100,7 @@ export {
 // Plans saved before Goal boards hold pending/completed.
 const PersistedGoalTask = Schema.Struct({
   ...keptGoalTaskFields,
-  status: Schema.Union([GoalTaskStatus, GoalTaskProgressStatus]),
+  status: Schema.Union([GoalTaskStatus, GoalTaskStatusSummary]),
 });
 
 /** The saved Goal tasks, each with its column on the board. */

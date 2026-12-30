@@ -10,6 +10,7 @@ import { QueuedMessageEdit } from "../../src/queued-messages/queue-state.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponder, ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { BoardAuthor } from "../../src/goals/goal-task.ts";
+import { Boards } from "../../src/goals/board.ts";
 import { GoalExecutionStates } from "../../src/goals/execution.ts";
 import { AgentDelegations } from "../../src/agent-delegations/store.ts";
 import { GoalStates, type WriteGoal, type WritePlan } from "../../src/goals/goal-state.ts";
@@ -125,6 +126,11 @@ const started = Effect.fnUntraced(function* (
 /** A fresh session whose Goal has a ready Plan, answered by `responses`. */
 const planned = (responses: readonly ScriptedResponse[]) => started(responses, { goal, plan });
 
+const approvePlan = Effect.fnUntraced(function* (sessionId: string) {
+  const { approval } = yield* (yield* Boards).view(sessionId);
+  return yield* (yield* AgentChat).moveGoalPhase(sessionId, "run", undefined, approval);
+});
+
 /** For the rest of the test the owner approves a ready Plan; afterwards the user does again. */
 const ownerApproves = Effect.gen(function* () {
   const env = yield* TestEnv;
@@ -210,7 +216,7 @@ const stoppedWhileGoalTaskRuns = Effect.fnUntraced(function* (marker: string) {
       goalTasks: plan.goalTasks.map((goalTask) => ({ ...goalTask, title: marker })),
     },
   });
-  yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveGoalPhase(session.id, "run")));
+  yield* env.use(approvePlan(session.id));
   yield* waitForBoard(session.board);
   yield* eventually(
     Effect.sync(() =>
@@ -235,7 +241,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       const env = yield* TestEnv;
       const session = yield* planned([]);
       expect(yield* session.board).toBe(false);
-      yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveGoalPhase(session.id, "run")));
+      yield* env.use(approvePlan(session.id));
       yield* waitForBoard(session.board);
       // The board executes it; no model call ran for the approval.
       expect(session.invocations()).toHaveLength(0);
@@ -362,7 +368,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       expect([waiting.phase, waiting.plan?.status]).toEqual(["planning", "ready"]);
       expect(yield* session.board).toBe(false);
       // Move run starts the board and clears the flag.
-      yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveGoalPhase(session.id, "run")));
+      yield* env.use(approvePlan(session.id));
       yield* waitForBoard(session.board);
       expect((yield* state).stageOnly).toBe(false);
     }),
@@ -396,7 +402,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       );
       expect([state.phase, state.plan?.status]).toEqual(["planning", "ready"]);
       expect(yield* session.board).toBe(false);
-      yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveGoalPhase(session.id, "run")));
+      yield* env.use(approvePlan(session.id));
       yield* waitForBoard(session.board);
     }),
   );
@@ -438,7 +444,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           ),
         ),
       );
-      yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveGoalPhase(session.id, "run")));
+      yield* env.use(approvePlan(session.id));
       yield* waitForBoard(session.board);
       yield* sendStatement(session.id, `${session.id}-run`, "How is the board going?");
       const tools = session.invocations()[0]?.toolNames ?? [];
@@ -461,7 +467,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           ),
         ),
       );
-      yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveGoalPhase(session.id, "run")));
+      yield* env.use(approvePlan(session.id));
       yield* waitForBoard(session.board);
       // A revised Plan waits to be confirmed in planning while its board stays active.
       const state = yield* env.use(
@@ -493,7 +499,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           ),
         ),
       );
-      yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveGoalPhase(session.id, "run")));
+      yield* env.use(approvePlan(session.id));
       yield* waitForBoard(session.board);
       // Back in planning the board stays active while the planner writes the next Plan.
       yield* env.use(
@@ -531,7 +537,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           ),
         ),
       );
-      yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveGoalPhase(session.id, "run")));
+      yield* env.use(approvePlan(session.id));
       yield* waitForBoard(session.board);
       yield* env.use(
         Effect.flatMap(GoalStates, (goalStates) => goalStates.move(session.id, "goal")),
@@ -542,9 +548,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         Effect.flatMap(GoalStates, (goalStates) => goalStates.get(session.id)),
       );
       expect([waiting.phase, waiting.plan?.status]).toEqual(["planning", "ready"]);
-      const approved = yield* env.use(
-        Effect.flatMap(AgentChat, (chat) => chat.moveGoalPhase(session.id, "run")),
-      );
+      const approved = yield* env.use(approvePlan(session.id));
       expect([approved.phase, approved.plan?.status]).toEqual(["running", "executing"]);
       expect(yield* session.board).toBe(true);
     }),
@@ -618,7 +622,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
             ),
           ),
         );
-        yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveGoalPhase(session.id, "run")));
+        yield* env.use(approvePlan(session.id));
         yield* waitForBoard(session.board);
         const planningRun = yield* Effect.forkChild(
           sendStatement(session.id, `${session.id}-run`, "Plan the rest"),

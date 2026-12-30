@@ -40,6 +40,7 @@ import { BoardAuthor } from "../../src/goals/goal-task.ts";
 import { GoalTaskAgent } from "../../src/goal-board/goal-task-agent.ts";
 import { goalTask, git, goalInput } from "../../src/testing/goal-board.ts";
 import { GoalStates } from "../../src/goals/goal-state.ts";
+import { Boards } from "../../src/goals/board.ts";
 import { engineFetch } from "./engine-fetch.ts";
 import { current, freshProject, goalWithGoalTasks, idleBoard, sdk, until } from "./agent-env.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
@@ -2120,6 +2121,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       // Without a running board, the commands that need one say so.
       expect(yield* reply("/board restart")).toContain("보드가 실행 중일 때만");
       expect(yield* reply("/board retarget")).toContain("보드가 실행 중일 때만");
+      const { approval } = yield* current(
+        Effect.flatMap(Boards, (boards) => boards.view(sessionId)),
+      );
+      expect(approval).toBeDefined();
       expect(yield* reply("/board start")).toContain("승인한 Plan이 실행 중일 때만");
       expect(yield* reply(`/board wait ${other}`)).toContain("보드가 실행 중일 때만");
       expect(yield* reply("/board reverify")).toContain("결과 없이 끝난 검증을 다시 합니다.");
@@ -2145,7 +2150,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       ).toEqual([
         { type: "RestartOrchestration" },
         { type: "Retarget" },
-        { type: "Start" },
+        { type: "Start", approval },
         { type: "RetryVerification" },
       ]);
 

@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { expect } from "vite-plus/test";
 import { createEngineApi } from "../../src/acp/engine-api.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
@@ -7,6 +7,12 @@ import { GoalStates } from "../../src/goals/goal-state.ts";
 import { sqlGet } from "../support/sql.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 import { engineFetch } from "./engine-fetch.ts";
+import { idleBoard } from "./agent-env.ts";
+import {
+  GoalMergeSettingsStore,
+  GoalMergeState,
+} from "../../src/goal-board/goal-merge-settings.ts";
+import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 
 const goal = {
   statement: "Refunds go out the same day",
@@ -123,6 +129,35 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
       // A closed Overlay still shows its status.
       yield* wiki.discardOverlay(goalId);
       expect((yield* api.wiki(id)).overlayStatus).toBe("discarded");
+    }),
+  );
+
+  it.effect("resumes a failed Goal verification at the same head only after spec approval", () =>
+    Effect.gen(function* () {
+      const { api, id, project, goalId } = yield* withGoal;
+      yield* idleBoard({ goalInstanceId: goalId, projectRoot: (yield* TestEnv).project.root });
+      const settings = yield* GoalMergeSettingsStore;
+      const failed = GoalMergeState.cases.VerifyFailed.make({
+        head: "a".repeat(40),
+        verdict: VerdictFailure.cases.Rejected.make({ note: "spec" }),
+      });
+      yield* settings.setMerge(goalId, failed);
+      yield* (yield* Wiki).overlay.saveDomainPage(project, goalId, {
+        slug: "refund",
+        title: "Refunds",
+        summary: "Paid the same day",
+      });
+      const merge = Effect.map(
+        settings.get(goalId),
+        Option.map((row) => row.merge),
+      );
+      expect(yield* merge).toEqual(Option.some(failed));
+      const { specVersion } = yield* api.wiki(id);
+      yield* api.changeWiki(id, {
+        _tag: "ApproveOverlay",
+        approval: { goalInstanceId: goalId, specVersion: specVersion ?? "" },
+      });
+      expect(yield* merge).toEqual(Option.some(null));
     }),
   );
 

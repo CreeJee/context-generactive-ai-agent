@@ -471,6 +471,55 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
+    "verifies a new assumption before accepting a protected branch decision at the same head",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* boardFixture;
+        const write = yield* writer;
+        const expectedChecks = yield* Ref.make(0);
+        const run = yield* openBoardOwner(fixture, yield* Effect.scope, {
+          agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
+          verifyExpectedResult: () => Effect.as(Ref.update(expectedChecks, Num.increment), passed),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const decisions = yield* DeveloperDecisions;
+            const board = yield* executingPlan(fixture, [goalTask("a1")]);
+            const orchestration = yield* GoalOrchestration;
+            yield* orchestration.start(board.sessionId);
+            const [request] = yield* eventually(decisions.pending(board.sessionId), (pending) =>
+              pending.some(({ kind }) => DecisionKind.guards.ProtectedBranchMerge(kind)),
+            );
+            yield* (yield* DomainQuestions).recordAgentAssumption(
+              board.projectId,
+              board.goalInstanceId,
+              {
+                assumptionId: "period",
+                summary: "Refunds take one day",
+                rationale: "Default",
+                goalTaskId: null,
+                recordedBy: "planner",
+              },
+            );
+            const refused = yield* Effect.flip(
+              decisions.answer({
+                ...request,
+                answer: DecisionAnswer.cases.ProtectedBranchMerge.make({ choice: "manual_merge" }),
+              }),
+            );
+            expect(refused).toMatchObject({ reason: "facts_changed" });
+            yield* orchestration.poke(board.goalInstanceId);
+            const review = yield* answerGoalMergeReview(board, "manual_merge");
+            expect(review.kind).toMatchObject({ assumptions: 1 });
+            expect(yield* Ref.get(expectedChecks)).toBe(2);
+            yield* eventually(mergeOf(board.goalInstanceId), mergeIs("ManualMerge"));
+          }).pipe(withQuestions),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
     "asks only the Goal merge review, not ProtectedBranchMerge, for a wiki Goal into a protected branch",
     () =>
       Effect.gen(function* () {

@@ -732,16 +732,15 @@ const route = Effect.fnUntraced(function* (
           "POST /api/sessions/:session/wiki",
           Effect.gen(function* () {
             const { projectId, goalInstanceId } = yield* goalOf(sessionId);
-            yield* wiki.changeSpec(
+            const overlayStatus = yield* wiki.changeSpec(
               projectId,
               goalInstanceId,
               command.approval,
               WikiCommand.guards.ApproveOverlay(command) ? "approve" : "reopen",
             );
-            const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
             yield* events.publishSession(sessionId, "run-state");
-            yield* (yield* GoalOrchestration).poke(goalInstanceId);
-            return { overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)) };
+            yield* (yield* GoalOrchestration).specChanged(goalInstanceId, overlayStatus);
+            return { overlayStatus };
           }).pipe(
             Effect.catchTags({
               SpecChanged: () => Effect.fail({ error: "spec_changed" } as const),

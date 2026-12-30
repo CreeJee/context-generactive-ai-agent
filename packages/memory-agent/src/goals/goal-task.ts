@@ -36,15 +36,15 @@ export const noGoalTasks: GoalTaskCounts = {
 };
 
 /** How far a Goal task is, as the model reads it. Plans saved before Goal boards hold these too. */
-export const GoalTaskProgressStatus = Schema.Literals([
+export const GoalTaskStatusSummary = Schema.Literals([
   "pending",
   "in_progress",
   "completed",
   "blocked",
 ]);
-export type GoalTaskProgressStatus = typeof GoalTaskProgressStatus.Type;
+export type GoalTaskStatusSummary = typeof GoalTaskStatusSummary.Type;
 
-const progressOfGoalTask = {
+const summaryByStatus = {
   backlog: "pending",
   ready: "pending",
   in_progress: "in_progress",
@@ -52,11 +52,11 @@ const progressOfGoalTask = {
   developer_decision: "blocked",
   blocked: "blocked",
   done: "completed",
-} as const satisfies Record<GoalTaskStatus, GoalTaskProgressStatus>;
+} as const satisfies Record<GoalTaskStatus, GoalTaskStatusSummary>;
 
 /** How a Goal task reads in the model-facing progress vocabulary, which Goal execution keeps. */
-export function goalTaskProgressStatus(status: GoalTaskStatus): GoalTaskProgressStatus {
-  return progressOfGoalTask[status];
+export function summarizeGoalTaskStatus(status: GoalTaskStatus): GoalTaskStatusSummary {
+  return summaryByStatus[status];
 }
 
 export const GoalTaskRisk = Schema.Literals(["low", "medium", "high"]).annotate({

@@ -21,7 +21,11 @@ export const DecisionKind = JsonTaggedUnion({
    * The Goal would merge into a protected branch, which is never automatic. A pull request is
    * offered only when the GitHub CLI was found when the Goal asked.
    */
-  ProtectedBranchMerge: { targetBranch: Schema.String, prAvailable: Schema.Boolean },
+  ProtectedBranchMerge: {
+    specVersion: Schema.optionalKey(Schema.String),
+    targetBranch: Schema.String,
+    prAvailable: Schema.Boolean,
+  },
   /** Merging the user's branch into the Goal branch conflicted in these files. */
   MergeConflict: { targetBranch: Schema.String, files: Schema.Array(Schema.String) },
   /**

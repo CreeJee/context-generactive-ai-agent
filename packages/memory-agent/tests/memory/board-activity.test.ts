@@ -34,7 +34,7 @@ describe("board activity", () => {
   it.effect("counts running board agents only, not agents a chat started", () =>
     run(
       Effect.gen(function* () {
-        const { hasActiveRun: active } = yield* BoardActivity;
+        const { hasRunningBoardAgents: active } = yield* BoardActivity;
         yield* seed;
         yield* startRun("chat-agent", "run-1");
         expect(yield* active).toBe(false);

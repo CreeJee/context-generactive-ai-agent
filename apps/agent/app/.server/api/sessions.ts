@@ -204,14 +204,16 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           return { goalInstanceId, overlayStatus };
         }).pipe(
           sql.withTransaction,
-          Effect.tap(({ goalInstanceId }) =>
+          Effect.tap(({ goalInstanceId, overlayStatus }) =>
             Effect.andThen(
               events.publishSession(session, "run-state"),
-              goalOrchestration.poke(goalInstanceId),
+              goalOrchestration.specChanged(goalInstanceId, overlayStatus),
             ),
           ),
           Effect.catchTags({
             ...factoryReadRefusals,
+            BoardStorageFailed: boardRefusal.BoardStorageFailed,
+            GoalMergeSettingsStorageFailed: boardRefusal.GoalMergeSettingsStorageFailed,
             SpecChanged: () => Effect.fail({ error: "spec_changed" } as const),
             OverlayEmpty: () => Effect.fail({ error: "spec_empty" } as const),
             DomainLayerImpure: ({ field, matched }) =>

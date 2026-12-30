@@ -256,7 +256,9 @@ const make = Effect.gen(function* () {
    * model does not take the processor from Goal task builds and tests.
    */
   const skipEmbedding = (project: WithToolScope<Project>) =>
-    project.toolScope?.boardRun === true ? Effect.succeed(true) : boardActivity.hasActiveRun;
+    project.toolScope?.boardRun === true
+      ? Effect.succeed(true)
+      : boardActivity.hasRunningBoardAgents;
 
   return {
     /** Starts embedding the vectors a run's skills miss, so its first search finds them made. */

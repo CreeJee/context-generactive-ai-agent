@@ -25,7 +25,7 @@ import {
   type ExpectedResultStanding,
 } from "./expected-result-verdicts.ts";
 import { GoalExecutionStates } from "./execution.ts";
-import { BoardAuthor, goalTaskProgressStatus } from "./goal-task.ts";
+import { BoardAuthor, summarizeGoalTaskStatus } from "./goal-task.ts";
 import { goalTaskCapabilities } from "./goal-task-capabilities.ts";
 import { PlanEdit, type ExpectedResult } from "./contracts.ts";
 import { EditGoal } from "./goal-edit.ts";
@@ -393,8 +393,8 @@ export class GoalTools extends Context.Service<GoalTools, Effect.Success<typeof 
   static readonly layer = Layer.effect(GoalTools, make);
 }
 
-const progressStatusOf = (goalTask: GoalTask | undefined) =>
-  goalTask === undefined ? "unknown" : goalTaskProgressStatus(goalTask.status);
+const statusSummaryOf = (goalTask: GoalTask | undefined) =>
+  goalTask === undefined ? "unknown" : summarizeGoalTaskStatus(goalTask.status);
 
 const compactList = (items: readonly string[], limit = 6) =>
   items.length === 0
@@ -580,7 +580,7 @@ ${
   isTruthy(state.plan)
     ? `Approved Plan v${state.plan.version}: ${state.plan.summary}
 Current Goal tasks:
-${state.plan.goalTasks.map((goalTask) => `- ${goalTask.id} [${goalTaskProgressStatus(goalTask.status)}]: ${goalTask.title}${goalTask.status === "done" ? "" : `\n  Description: ${goalTask.description}\n  Depends on: ${goalTask.dependsOn.map((id) => `${id} [${progressStatusOf(state.plan?.goalTasks.find((candidate) => candidate.id === id))}]`).join(", ") || "(none)"}\n  Acceptance criteria:\n${compactList(goalTask.acceptanceCriteria, goalTask.acceptanceCriteria.length)}\n  Goal Task Rule ids: ${goalTask.ruleRefs.join(", ") || "(none)"}\n  Serves expected results: ${goalTask.expectedResults.join(", ") || "(none)"}\n  Recent evidence (historical evidence is not fresh verification):\n${compactList(goalTask.evidence.slice(-6))}`}`).join("\n")}${dependencyStateText(state.plan.goalTasks)}`
+${state.plan.goalTasks.map((goalTask) => `- ${goalTask.id} [${summarizeGoalTaskStatus(goalTask.status)}]: ${goalTask.title}${goalTask.status === "done" ? "" : `\n  Description: ${goalTask.description}\n  Depends on: ${goalTask.dependsOn.map((id) => `${id} [${statusSummaryOf(state.plan?.goalTasks.find((candidate) => candidate.id === id))}]`).join(", ") || "(none)"}\n  Acceptance criteria:\n${compactList(goalTask.acceptanceCriteria, goalTask.acceptanceCriteria.length)}\n  Goal Task Rule ids: ${goalTask.ruleRefs.join(", ") || "(none)"}\n  Serves expected results: ${goalTask.expectedResults.join(", ") || "(none)"}\n  Recent evidence (historical evidence is not fresh verification):\n${compactList(goalTask.evidence.slice(-6))}`}`).join("\n")}${dependencyStateText(state.plan.goalTasks)}`
     : "Approved Plan: missing."
 }`,
       ),

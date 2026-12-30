@@ -3,8 +3,8 @@ import { healthyRetry, SupervisedRetryHealth } from "../runtime/supervised-retry
 import { BoardAuthor } from "../goals/goal-task.ts";
 import {
   type BoardGoalTaskState,
-  type AllGoalTasksSuspendedInput,
-  areAllGoalTasksSuspended,
+  type GoalTaskResumeWaitInput,
+  isWaitingForGoalTaskResume,
 } from "./all-goal-tasks-suspended.ts";
 
 const suspended = { by: BoardAuthor.cases.User.make({}), at: "2026-12-18T00:00:00Z" };
@@ -18,7 +18,7 @@ const goalTask = (id: string, extra: Partial<BoardGoalTaskState> = {}): BoardGoa
   ...extra,
 });
 
-const board = (extra: Partial<AllGoalTasksSuspendedInput> = {}): AllGoalTasksSuspendedInput => ({
+const board = (extra: Partial<GoalTaskResumeWaitInput> = {}): GoalTaskResumeWaitInput => ({
   active: true,
   goalPaused: false,
   orchestration: healthyRetry,
@@ -28,11 +28,11 @@ const board = (extra: Partial<AllGoalTasksSuspendedInput> = {}): AllGoalTasksSus
   ...extra,
 });
 
-describe("areAllGoalTasksSuspended", () => {
+describe("isWaitingForGoalTaskResume", () => {
   it("is true for a suspended Goal task and for one behind a suspended unfinished Goal task", () => {
-    expect(areAllGoalTasksSuspended(board())).toBe(true);
+    expect(isWaitingForGoalTaskResume(board())).toBe(true);
     expect(
-      areAllGoalTasksSuspended(
+      isWaitingForGoalTaskResume(
         board({
           goalTasks: [
             goalTask("a", { suspended }),
@@ -44,7 +44,7 @@ describe("areAllGoalTasksSuspended", () => {
     ).toBe(true);
   });
 
-  it.each<[string, Partial<AllGoalTasksSuspendedInput>]>([
+  it.each<[string, Partial<GoalTaskResumeWaitInput>]>([
     ["paused Goal", { goalPaused: true }],
     [
       "stopped orchestration",
@@ -83,6 +83,6 @@ describe("areAllGoalTasksSuspended", () => {
     ],
     ["no unfinished Goal task", { goalTasks: [goalTask("d", { status: "done" })] }],
   ])("is false for %s", (_name, extra) => {
-    expect(areAllGoalTasksSuspended(board(extra))).toBe(false);
+    expect(isWaitingForGoalTaskResume(board(extra))).toBe(false);
   });
 });
