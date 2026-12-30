@@ -29,7 +29,6 @@ import {
   WikiCommand,
   WikiCommandResult,
 } from "../api/engine-api/sessions.ts";
-import { GoalMergeBriefingView } from "../goal-board/goal-merge-briefing.ts";
 import { QuestionAnswer } from "../questions/contracts.ts";
 import {
   EngineVersion,
@@ -60,6 +59,7 @@ import {
   DeveloperDecisionRequest,
   RunningBoardGoalTaskView,
   BoardMode,
+  GoalMergeBriefingView,
   GoalMergeSettingsView,
   BoardStarted,
 } from "../goal-board/contracts.ts";

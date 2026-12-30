@@ -242,7 +242,7 @@ const Changes = <S extends Schema.Top>(value: S) =>
  * Overlay's entry, removed the Base entry it deletes. An ADR the Overlay newly marks superseded is
  * listed under `superseded`, not `modified`.
  */
-export const overlayChangesFields = {
+const overlayChangesFields = {
   domainPages: Changes(DomainPageHeader),
   domainRules: Changes(DomainRule),
   knowledgeArticles: Changes(KnowledgeArticle),
@@ -251,6 +251,13 @@ export const overlayChangesFields = {
 } as const;
 export const OverlayChanges = Schema.Struct(overlayChangesFields);
 export type OverlayChanges = typeof OverlayChanges.Type;
+
+/** What a Goal's Overlay changes against Base, with a Korean markdown summary. */
+export const WikiDiff = Schema.Struct({
+  ...overlayChangesFields,
+  summaryMarkdown: Schema.String,
+});
+export type WikiDiff = typeof WikiDiff.Type;
 
 /** The keys Base holds, each kind apart; the vocabulary's names lowercased. */
 export const BaseKeys = Schema.Struct({

@@ -67,7 +67,8 @@ import { SupervisedStep } from "../runtime/supervised-retry.ts";
 import { fallbackLogged } from "../runtime/logged-failures.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { DomainQuestions } from "../questions/questions.ts";
-import { goalMergeBriefing, type GoalMergeBriefingView } from "./goal-merge-briefing.ts";
+import type { GoalMergeBriefingView } from "./contracts.ts";
+import { goalMergeBriefing } from "./goal-merge-briefing.ts";
 
 /**
  * The Goal Merge queue of the Goal Scheduler. A Goal whose Goal tasks are all done and whose expected

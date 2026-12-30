@@ -1,4 +1,6 @@
 import { Schema } from "effect";
+import { AgentAssumption, DomainQuestion } from "../questions/contracts.ts";
+import { OverlayStatus, WikiDiff } from "../wiki/contracts.ts";
 import { SupervisedRetryHealth } from "../runtime/supervised-retry.ts";
 import { GoalTaskStatus } from "../goals/goal-task.ts";
 import { GoalTaskPendingReason, VerdictFailure } from "./goal-task-failure-reasons.ts";
@@ -10,6 +12,21 @@ import { jsonLabeled, JsonTaggedUnion } from "../json-tagged-union.ts";
  * module imports no server code, so the browser bundle can use it; `developer-decision.ts`,
  * `goal-merge-settings.ts`, `goal-task-attempts.ts` and `board-edits.ts` keep them.
  */
+
+export const GoalMergeBriefingView = Schema.Struct({
+  specVersion: Schema.optionalKey(Schema.String),
+  goalInstanceId: Schema.String,
+  overlayStatus: Schema.NullOr(OverlayStatus),
+  wikiDiff: WikiDiff,
+  questions: Schema.Struct({
+    implementedDefaults: Schema.Array(DomainQuestion),
+    answered: Schema.Array(DomainQuestion),
+    reconcilingCount: Schema.Int,
+  }),
+  assumptions: Schema.Array(AgentAssumption),
+  canRelease: Schema.Boolean,
+});
+export type GoalMergeBriefingView = typeof GoalMergeBriefingView.Type;
 
 /** Branches a project's Goals never merge into on their own. */
 export const ProtectedBranches = Schema.Array(

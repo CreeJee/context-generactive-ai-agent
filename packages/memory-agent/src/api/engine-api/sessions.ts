@@ -6,6 +6,7 @@ import {
   GoalTaskFolderView,
   DecisionAnswer,
   DeveloperDecisionRequest,
+  GoalMergeBriefingView,
   GoalMergeSettingsRefusalReason,
   BoardIntentRefusalReason,
   RunningBoardView,
@@ -60,9 +61,14 @@ import {
   SelectedProviderUnavailable,
 } from "./providers.ts";
 import { jsonTagged, JsonTaggedUnion } from "../../json-tagged-union.ts";
-import { GoalMergeBriefingView, WikiDiff } from "../../goal-board/goal-merge-briefing.ts";
 import { QuestionAnswer, DomainQuestion } from "../../questions/contracts.ts";
-import { SpecVersion, OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
+import {
+  SpecVersion,
+  OverlayStatus,
+  WikiConflict,
+  WikiDiff,
+  WikiView,
+} from "../../wiki/contracts.ts";
 
 const engineRefusal = refusalWith(engineRefusalFields);
 
