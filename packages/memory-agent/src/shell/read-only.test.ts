@@ -1,14 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Option } from "effect";
-import {
-  gitStateChange,
-  looksOnly,
-  looksOnlyOn,
-  pathsLeaving,
-  runsArguments,
-} from "./read-only.ts";
+import { gitStateChange, isReadOnlyScript, isReadOnlyScriptOn, pathsLeaving } from "./read-only.ts";
 
-describe("looksOnly", () => {
+describe("isReadOnlyScript", () => {
   it.each([
     "git status --short",
     "git diff HEAD~1 -- src/a.ts",
@@ -38,7 +32,7 @@ describe("looksOnly", () => {
     "go version",
     "set -e\ngit status",
   ])("a script that only looks: %s", (script) => {
-    expect(looksOnly(script)).toBe(true);
+    expect(isReadOnlyScript(script)).toBe(true);
   });
 
   it.each([
@@ -130,58 +124,21 @@ describe("looksOnly", () => {
     // A comment line inside a quoted text hides nothing that follows it.
     "echo 'x\n#'; rm -rf y; echo 'z\n'",
   ])("a script that takes the approval path: %s", (script) => {
-    expect(looksOnly(script)).toBe(false);
+    expect(isReadOnlyScript(script)).toBe(false);
   });
 });
 
-describe("looksOnlyOn", () => {
+describe("isReadOnlyScriptOn", () => {
   it("counts nothing as only looking on Windows, where a script is not read as sh", () => {
-    expect(looksOnlyOn("win32", "git status --short")).toBe(false);
-    expect(looksOnlyOn("darwin", "git status --short")).toBe(true);
-  });
-});
-
-describe("runsArguments", () => {
-  it.each([
-    '"$@"',
-    'exec "$@"',
-    "$1 --flag",
-    'eval "$1"',
-    'sh -c "$*"',
-    "CMD=$1\n$CMD",
-    'node -e "$1"',
-    'python -c "$1"',
-    'awk "$1"',
-    'timeout 5 "$@"',
-    'find . "$@"',
-    'rg "$@"',
-    'git "$@"',
-    'gh api "$@"',
-    'pnpm exec "$@"',
-    'ssh h "$1"',
-    'vp check "$@"',
-  ])("a script that runs its arguments: %s", (script) => {
-    expect(runsArguments(script)).toBe(true);
-  });
-
-  it.each([
-    'git add -- "$@"',
-    'vp run eval:memory-lab -- "$1"',
-    'exec /usr/bin/tern resolve -- "$id"',
-    'node eval/recall.ts "$@"',
-    "printf '%s\\n' \"$out\"",
-    'x="${1:-10}"',
-    '[ -z "$1" ]',
-    'cd "$dir"',
-  ])("a script that names the program it runs: %s", (script) => {
-    expect(runsArguments(script)).toBe(false);
+    expect(isReadOnlyScriptOn("win32", "git status --short")).toBe(false);
+    expect(isReadOnlyScriptOn("darwin", "git status --short")).toBe(true);
   });
 });
 
 describe("pathsLeaving", () => {
   const options = {
-    cwd: "/w/card",
-    roots: ["/w/card", "/tmp"],
+    cwd: "/w/goal-task",
+    roots: ["/w/goal-task", "/tmp"],
     home: "/Users/u",
     rootEntries: Option.some(["Users", "tmp", "usr", "w"]),
   };

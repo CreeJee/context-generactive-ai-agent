@@ -89,7 +89,7 @@ const program = Effect.gen(function* () {
   // model, and the vector channel reports itself degraded without it.
   const childEnv = {
     CONTEXT_AGENT_BUILD_ID: undefined,
-    CONTEXT_AGENT_DEV_BACKEND: undefined,
+    CONTEXT_AGENT_DEV_ENGINE: undefined,
     CONTEXT_AGENT_MODEL_DOWNLOADS: "false",
   };
   const start = (port: number) =>
@@ -158,7 +158,7 @@ const program = Effect.gen(function* () {
     60_000,
   );
   yield* check(
-    "first start serves the app",
+    "first start serves the web app",
     true,
     `${(yield* Clock.currentTimeMillis) - started} ms`,
   );
@@ -213,13 +213,25 @@ const program = Effect.gen(function* () {
   );
   yield* check(
     "project vocabulary answered for its folder",
-    vocabulary.prompt.includes("save_vocabulary"),
+    vocabulary.prompt.includes("edit_vocabulary"),
     `${vocabulary.prompt.length} characters`,
   );
 
-  const word = { term: "Card", codeTerm: null, meaning: "One step.", forbiddenSynonyms: [] };
-  const changed = yield* post(`/api/projects/${projectId}/vocabulary`, { type: "put", ...word });
-  yield* check("vocabulary term added by the user", changed.status === 200, String(changed.status));
+  const goalTask = {
+    koreanName: "Goal task",
+    englishName: null,
+    meaning: "One step.",
+    forbiddenSynonyms: [],
+  };
+  const changed = yield* post(`/api/projects/${projectId}/vocabulary`, {
+    type: "save",
+    ...goalTask,
+  });
+  yield* check(
+    "vocabulary entry added by the user",
+    changed.status === 200,
+    String(changed.status),
+  );
 
   const initialize = yield* Schema.encodeEffect(
     Schema.fromJsonString(
@@ -277,7 +289,7 @@ const program = Effect.gen(function* () {
     try {
       database
         .prepare(
-          "INSERT INTO nodes (id, project_id, session_id, kind, text, created_at) VALUES ('smoke-secret', ?, ?, 'tool_result', ?, ?)",
+          "INSERT INTO memory_nodes (id, project_id, session_id, kind, text, created_at) VALUES ('smoke-secret', ?, ?, 'tool_result', ?, ?)",
         )
         .run(projectId, sessionId, `GITHUB_TOKEN=${smokeToken}`, seededAt);
       return true;
@@ -305,7 +317,9 @@ const program = Effect.gen(function* () {
     Effect.sync(() => {
       const database = new DatabaseSync(join(storage, "agent.db"), { readOnly: true });
       try {
-        const row = database.prepare("SELECT text FROM nodes WHERE id = 'smoke-secret'").get();
+        const row = database
+          .prepare("SELECT text FROM memory_nodes WHERE id = 'smoke-secret'")
+          .get();
         const text = isTruthy(row)
           ? Schema.decodeUnknownOption(Text)(row).pipe(
               Option.map((value) => value.text),

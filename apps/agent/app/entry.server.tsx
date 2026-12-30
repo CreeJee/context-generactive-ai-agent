@@ -8,7 +8,7 @@ import {
 import { renderToReadableStream } from "react-dom/server";
 import { isbot } from "isbot";
 
-export { configureAgentBackend, disposeAgent } from "./.server/agent.ts";
+export { configureAgentEngine, disposeAgent } from "./.server/agent.ts";
 export const streamTimeout = 5_000;
 
 /** React could not render the document; the renderer's error goes to `handleError`'s log only. */

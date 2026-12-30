@@ -21,7 +21,7 @@ testAgent({ testProvider: {} })(function (it) {
       const env = yield* TestEnv;
       const { project } = env;
       const created = yield* env.use(
-        Effect.flatMap(Sessions, (sessions) => sessions.create(project.id, null, null, selection)),
+        Effect.flatMap(Sessions, (sessions) => sessions.create(project.id, null, selection)),
       );
       expect(created.model).toEqual(selection);
       const fetched = yield* env.use(
@@ -96,7 +96,6 @@ testAgent({ testProvider: {} })(function (it) {
             const pinnedConversation = yield* sessions.create(
               project.id,
               null,
-              null,
               pinnedConversationModel,
             );
             expect(yield* active.forConversation(pinnedConversation.model)).toEqual(
@@ -105,7 +104,7 @@ testAgent({ testProvider: {} })(function (it) {
             expect(yield* active.selectedFor("planner", pinnedConversation.model)).toEqual(
               pinnedConversationModel,
             );
-            expect(yield* active.selectedFor("executor", pinnedConversation.model)).toEqual(
+            expect(yield* active.selectedFor("goalTaskAgent", pinnedConversation.model)).toEqual(
               pinnedConversationModel,
             );
             const defaultConversation = yield* sessions.create(project.id);
@@ -150,19 +149,18 @@ testAgent({
           const pinnedConversation = yield* sessions.create(
             project.id,
             null,
-            null,
             pinnedConversationModel,
           );
           const agentSkills = yield* AgentSkills;
-          yield* agentSkills.saveCandidate({
-            projectId: project.id,
-            sessionId: pinnedConversation.id,
-            name: "promote-me",
-            files: {
-              "SKILL.md": "---\nname: promote-me\ndescription: Promote\n---\nPromote\n",
+          yield* agentSkills.syncFound(project.id, "outside", [
+            {
+              name: "promote-me",
+              files: {
+                "SKILL.md": "---\nname: promote-me\ndescription: Promote\n---\nPromote\n",
+              },
             },
-          });
-          yield* (yield* SkillReviews).afterRun(project, pinnedConversation.id, []);
+          ]);
+          yield* (yield* SkillReviews).afterRun(project, pinnedConversation.id);
           expect(
             yield* sqlAll(
               "SELECT model FROM api_usage_responses WHERE root_session_id = ? AND purpose = 'skill-review'",

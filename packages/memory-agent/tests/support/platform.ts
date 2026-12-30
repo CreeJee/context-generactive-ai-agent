@@ -1,7 +1,7 @@
 import { NodeCrypto, NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Context, Effect, Layer } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
-import { OAuthKeychain } from "../../src/oauth/validation-harness.ts";
+import { OAuthKeychain } from "../../src/oauth/subscription-oauth.ts";
 import { nodePlatformLayer } from "../../src/runtime/node-platform.ts";
 
 /** Build filesystem services in the entry point's Scope and retain its other requirements. */

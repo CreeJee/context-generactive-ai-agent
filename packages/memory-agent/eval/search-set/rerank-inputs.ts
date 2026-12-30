@@ -1,5 +1,5 @@
 /**
- * The app's reranker over the candidates the app's search gives it, with its input made in several
+ * The engine's reranker over the candidates the engine's search gives it, with its input made in several
  * ways: each way is a run `<name>-<variant>`. The candidates are the first `depth` ids of the native
  * read's vector, morph and text lists in turns, as `MemorySearch` reranks them. The variants differ
  * in three things:
@@ -9,7 +9,7 @@
  *   not recall needs have one query, so all four are the item's.
  * - how a pair longer than the model reads is cut (`PairCut`).
  * - how pairs go to the model: one batch padded to the longest pair; each pair alone, which no
- *   padding can move; or a shorter and a longer batch, as the app runs them (`lengthBatches`).
+ *   padding can move; or a shorter and a longer batch, as the engine runs them (`lengthBatches`).
  *
  * All variants of an item run back to back, so load on the machine falls on all of them alike. A
  * variant whose pairs and batching match one already run for the item takes its scores and time.
@@ -32,9 +32,9 @@ import {
 import { lengthBatches, PairCut, paddedBatch, pairTokens } from "../../src/memory/rerank/pairs.ts";
 import { rerankModel } from "../../src/memory/rerank/reranker.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
-import { appReranker } from "./app-reranker.ts";
+import { engineReranker } from "./engine-reranker.ts";
 import { appendRows, type Item, type Need, readRows, setFiles } from "./files.ts";
-import { nodeRecords, statementsBefore } from "./nodes.ts";
+import { memoryNodeRecords, statementsBefore } from "./memory-nodes.ts";
 import { alternate, keptIds } from "./pool.ts";
 import { latestFirstQuery } from "./user-statements.ts";
 
@@ -70,7 +70,7 @@ const VariantName = Schema.Literals([
 type VariantName = typeof VariantName.Type;
 const variantNames = VariantName.literals;
 
-/** The variants. `closest-split` is what the app runs now. */
+/** The variants. `closest-split` is what the engine runs now. */
 const inputVariants = {
   head: { query: "latest-first", cut: head, batching: "padded" },
   "head-single": { query: "latest-first", cut: head, batching: "single" },
@@ -121,7 +121,7 @@ const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     value,
   }));
 
-/** The pairs in batches: all together, each alone, or split by length as the app does. */
+/** The pairs in batches: all together, each alone, or split by length as the engine does. */
 const batchesOf = (
   pairs: ReadonlyArray<ReadonlyArray<number>>,
   batching: Batching,
@@ -161,7 +161,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
       : Option.toArray(HashMap.get(needs, item.need)).map((need) => ({ item, need })),
   );
   yield* Console.log(`items to rerank ${items.length}`);
-  const reranker = yield* appReranker(storage);
+  const reranker = yield* engineReranker(storage);
   const tokenizer = reranker.tokenizer;
   const padId = tokenizer.pad_token_id;
   /** A cut's name, by which its pairs are shared between variants. */
@@ -186,7 +186,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
     paddedBatch({ pairs: [tokenizer.encode("준비", { text_pair: "준비" })], padId }),
   );
 
-  /** Scores of the pairs, the same pairs scored once as the app does, in the variant's batches. */
+  /** Scores of the pairs, the same pairs scored once as the engine does, in the variant's batches. */
   const scored = (pairs: ReadonlyArray<ReadonlyArray<number>>, batching: Batching) =>
     Effect.gen(function* () {
       const scoredPairs = yield* Effect.forEach(
@@ -212,7 +212,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
           ),
         ),
       );
-      const nodes = yield* nodeRecords(candidates);
+      const memoryNodes = yield* memoryNodeRecords(candidates);
       const statements =
         need.kind === "recall" && need.beforeSeq !== null
           ? (yield* statementsBefore(need.beforeSeq)).filter((text) => text.length > 0)
@@ -232,7 +232,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
             latest: [item.query],
             each: [item.query],
           };
-      const texts = nodes.map((node) => node.text);
+      const texts = memoryNodes.map((memoryNode) => memoryNode.text);
 
       // Each (cut, query) is built once and each (batching, pairs) scored once for the item, all
       // back to back; a variant adds up the time of the parts it uses.
@@ -313,7 +313,10 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
             {
               item: item.item,
               ids: Arr.sort(
-                nodes.map((node, index) => ({ id: node.id, score: scoresOf(variant)[index] })),
+                memoryNodes.map((memoryNode, index) => ({
+                  id: memoryNode.id,
+                  score: scoresOf(variant)[index],
+                })),
                 Order.mapInput(Order.flip(Order.Number), (each: { score: number }) => each.score),
               )
                 .map(({ id }) => id)
@@ -338,7 +341,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
       ]);
       const row = {
         item: item.item,
-        candidates: nodes.length,
+        candidates: memoryNodes.length,
         queryTokens,
         ms: Object.fromEntries(
           variantNames.map((variant) => [
@@ -347,8 +350,8 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
           ]),
         ),
         paddingGap: {
-          head: Arr.isReadonlyArrayNonEmpty(nodes) ? gap("head", "head-single") : 0,
-          longest: Arr.isReadonlyArrayNonEmpty(nodes) ? gap("longest", "longest-single") : 0,
+          head: Arr.isReadonlyArrayNonEmpty(memoryNodes) ? gap("head", "head-single") : 0,
+          longest: Arr.isReadonlyArrayNonEmpty(memoryNodes) ? gap("longest", "longest-single") : 0,
         },
       };
       yield* appendRows(costFile)([row]);

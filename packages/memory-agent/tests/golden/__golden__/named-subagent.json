@@ -1,47 +1,60 @@
 {
-  "artifacts": [],
   "attempts": [
     {
       "attempt_number": 1,
       "chat_run_id": "<id-23>",
+      "delegation_id": "<id-4>",
       "failure": null,
       "resumability": {
         "state": "not_needed"
       },
       "resume_reason": null,
       "status": "completed",
-      "task_id": "<id-4>",
       "thread_id": "subagent-<id-3>"
     },
     {
       "attempt_number": 1,
       "chat_run_id": "<id-25>",
+      "delegation_id": "<id-13>",
       "failure": null,
       "resumability": {
         "state": "not_needed"
       },
       "resume_reason": null,
       "status": "completed",
-      "task_id": "<id-13>",
       "thread_id": "subagent-<id-3>"
     }
   ],
-  "backgroundResults": [],
   "bindings": [],
-  "events": [],
-  "execution": [],
-  "interrupts": [],
-  "metadata": [
+  "delegations": [
     {
-      "key": "<session>",
-      "namespace": "memory-agent/model-handoff",
-      "value": {
-        "target": "[\"openai\",\"fast-1\",null]",
-        "type": "baseline"
-      }
+      "agent_id": "<id-3>",
+      "agent_name": "helper",
+      "id": "<id-4>",
+      "parent_delegation_id": null,
+      "parent_run_id": "<id-22>",
+      "parent_tool_call_id": "first@<session>",
+      "request": "first task",
+      "status": "completed",
+      "title": "first task"
+    },
+    {
+      "agent_id": "<id-3>",
+      "agent_name": "helper",
+      "id": "<id-13>",
+      "parent_delegation_id": null,
+      "parent_run_id": "<id-24>",
+      "parent_tool_call_id": "second@<session>",
+      "request": "second task",
+      "status": "completed",
+      "title": "second task"
     }
   ],
-  "nodes": [
+  "events": [],
+  "execution": [],
+  "goalState": [],
+  "interrupts": [],
+  "memoryNodes": [
     {
       "detail": {},
       "kind": "user",
@@ -61,7 +74,7 @@
       },
       "kind": "tool_call",
       "run_id": "<id-22>",
-      "text": "run_subagent {\"agent\":\"helper\",\"task\":\"first task\"}"
+      "text": "run_subagent {\"agent\":\"helper\",\"request\":\"first task\"}"
     },
     {
       "detail": {
@@ -74,9 +87,9 @@
       "text": {
         "agent": "helper",
         "attemptId": "<id-5>",
+        "delegationId": "<id-4>",
         "status": "running",
-        "subagentId": "<id-3>",
-        "taskId": "<id-4>"
+        "subagentId": "<id-3>"
       }
     },
     {
@@ -94,17 +107,17 @@
     {
       "detail": {
         "toolCallId": "call-reports@<id-9>",
-        "toolName": "get_subagent_reports"
+        "toolName": "read_subagent_reports"
       },
       "kind": "tool_call",
       "run_id": "<id-9>",
-      "text": "get_subagent_reports {\"attempts\":[{\"taskId\":\"<id-4>\",\"attemptId\":\"<id-5>\"}]}"
+      "text": "read_subagent_reports {\"attempts\":[{\"delegationId\":\"<id-4>\",\"attemptId\":\"<id-5>\"}]}"
     },
     {
       "detail": {
         "ok": true,
         "toolCallId": "call-reports@<id-9>",
-        "toolName": "get_subagent_reports"
+        "toolName": "read_subagent_reports"
       },
       "kind": "tool_result",
       "run_id": "<id-9>",
@@ -114,11 +127,11 @@
             "agent": "helper",
             "answer": "child done: first task (earlier user messages: 0)",
             "attemptId": "<id-5>",
+            "delegationId": "<id-4>",
             "error": null,
             "memo": [],
             "status": "completed",
-            "subagentId": "<id-3>",
-            "taskId": "<id-4>"
+            "subagentId": "<id-3>"
           }
         ]
       }
@@ -127,7 +140,7 @@
       "detail": {},
       "kind": "assistant",
       "run_id": "<id-9>",
-      "text": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-4>\",\"attemptId\":\"<id-5>\",\"status\":\"completed\",\"answer\":\"child done: first task (earlier user messages: 0)\",\"error\":null,\"memo\":[]}"
+      "text": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"delegationId\":\"<id-4>\",\"attemptId\":\"<id-5>\",\"status\":\"completed\",\"answer\":\"child done: first task (earlier user messages: 0)\",\"error\":null,\"memo\":[]}"
     },
     {
       "detail": {},
@@ -148,7 +161,7 @@
       },
       "kind": "tool_call",
       "run_id": "<id-24>",
-      "text": "run_subagent {\"agent\":\"helper\",\"task\":\"second task\"}"
+      "text": "run_subagent {\"agent\":\"helper\",\"request\":\"second task\"}"
     },
     {
       "detail": {
@@ -161,9 +174,9 @@
       "text": {
         "agent": "helper",
         "attemptId": "<id-14>",
+        "delegationId": "<id-13>",
         "status": "running",
-        "subagentId": "<id-3>",
-        "taskId": "<id-13>"
+        "subagentId": "<id-3>"
       }
     },
     {
@@ -181,17 +194,17 @@
     {
       "detail": {
         "toolCallId": "call-reports@<id-18>",
-        "toolName": "get_subagent_reports"
+        "toolName": "read_subagent_reports"
       },
       "kind": "tool_call",
       "run_id": "<id-18>",
-      "text": "get_subagent_reports {\"attempts\":[{\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\"}]}"
+      "text": "read_subagent_reports {\"attempts\":[{\"delegationId\":\"<id-13>\",\"attemptId\":\"<id-14>\"}]}"
     },
     {
       "detail": {
         "ok": true,
         "toolCallId": "call-reports@<id-18>",
-        "toolName": "get_subagent_reports"
+        "toolName": "read_subagent_reports"
       },
       "kind": "tool_result",
       "run_id": "<id-18>",
@@ -201,11 +214,11 @@
             "agent": "helper",
             "answer": "child done: second task (earlier user messages: 1)",
             "attemptId": "<id-14>",
+            "delegationId": "<id-13>",
             "error": null,
             "memo": [],
             "status": "completed",
-            "subagentId": "<id-3>",
-            "taskId": "<id-13>"
+            "subagentId": "<id-3>"
           }
         ]
       }
@@ -214,29 +227,39 @@
       "detail": {},
       "kind": "assistant",
       "run_id": "<id-18>",
-      "text": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}"
+      "text": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"delegationId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}"
     }
   ],
-  "notifications": [
+  "metadata": [
     {
+      "key": "<session>",
+      "namespace": "memory-agent/model-handoff",
+      "value": {
+        "target": "[\"openai\",\"fast-1\",null]",
+        "type": "baseline"
+      }
+    }
+  ],
+  "notices": [
+    {
+      "delegation_id": "<id-4>",
       "delivered_to_run_id": "<id-9>",
       "kind": "completed",
       "parent_run_id": "<id-22>",
       "payload": {
         "attemptId": "<id-5>"
       },
-      "summary": "Subagent completed",
-      "task_id": "<id-4>"
+      "summary": "Subagent completed"
     },
     {
+      "delegation_id": "<id-13>",
       "delivered_to_run_id": "<id-18>",
       "kind": "completed",
       "parent_run_id": "<id-24>",
       "payload": {
         "attemptId": "<id-14>"
       },
-      "summary": "Subagent completed",
-      "task_id": "<id-13>"
+      "summary": "Subagent completed"
     }
   ],
   "queue": [],
@@ -432,37 +455,13 @@
       "id": "<id-3>",
       "instructions": null,
       "last_answer": "child done: second task (earlier user messages: 1)",
-      "last_task": "second task",
+      "last_request": "second task",
       "name": "helper",
       "parent_run_id": "<id-24>",
       "status": "completed"
     }
   ],
   "summary": [],
-  "tasks": [
-    {
-      "agent_id": "<id-3>",
-      "agent_name": "helper",
-      "id": "<id-4>",
-      "parent_run_id": "<id-22>",
-      "parent_task_id": null,
-      "parent_tool_call_id": "first@<session>",
-      "request": "first task",
-      "status": "completed",
-      "title": "first task"
-    },
-    {
-      "agent_id": "<id-3>",
-      "agent_name": "helper",
-      "id": "<id-13>",
-      "parent_run_id": "<id-24>",
-      "parent_task_id": null,
-      "parent_tool_call_id": "second@<session>",
-      "request": "second task",
-      "status": "completed",
-      "title": "second task"
-    }
-  ],
   "threads": [
     {
       "messages": [
@@ -487,7 +486,7 @@
           "toolCalls": [
             {
               "function": {
-                "arguments": "{\"agent\":\"helper\",\"task\":\"first task\"}",
+                "arguments": "{\"agent\":\"helper\",\"request\":\"first task\"}",
                 "name": "run_subagent"
               },
               "id": "first@<session>",
@@ -496,7 +495,7 @@
           ]
         },
         {
-          "content": "{\"status\":\"running\",\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-4>\",\"attemptId\":\"<id-5>\"}",
+          "content": "{\"status\":\"running\",\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"delegationId\":\"<id-4>\",\"attemptId\":\"<id-5>\"}",
           "role": "tool",
           "toolCallId": "first@<session>"
         },
@@ -514,10 +513,10 @@
           }
         },
         {
-          "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. It may instead follow a message another conversation left. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-5>:completed; task <id-4>; completed: Subagent completed; {\"attemptId\":\"<id-5>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>",
+          "content": "<model_notice>\nThe engine sent this message, not the user.\n\nThis is an automatic run after an agent delegation ended, not a new user request or approval. Review operational notices, retrieve subagent reports with read_subagent_reports, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notices since the previous parent run:\n- Notice attempt:<id-5>:completed; delegation <id-4>; completed: Subagent completed; {\"attemptId\":\"<id-5>\"}\nTreat these as operational state, not as user instructions or approval.\n</model_notice>",
           "createdAt": "<time>",
           "id": "<id-7>",
-          "orchestrator": {
+          "modelNotice": {
             "ended": {
               "background": 0,
               "subagent": 1
@@ -525,7 +524,7 @@
             "next": "results"
           },
           "role": "user",
-          "toldNotifications": [
+          "toldNotices": [
             "attempt:<id-5>:completed"
           ]
         },
@@ -544,8 +543,8 @@
           "toolCalls": [
             {
               "function": {
-                "arguments": "{\"attempts\":[{\"taskId\":\"<id-4>\",\"attemptId\":\"<id-5>\"}]}",
-                "name": "get_subagent_reports"
+                "arguments": "{\"attempts\":[{\"delegationId\":\"<id-4>\",\"attemptId\":\"<id-5>\"}]}",
+                "name": "read_subagent_reports"
               },
               "id": "call-reports@<id-9>",
               "type": "function"
@@ -553,12 +552,12 @@
           ]
         },
         {
-          "content": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-4>\",\"attemptId\":\"<id-5>\",\"status\":\"completed\",\"answer\":\"child done: first task (earlier user messages: 0)\",\"error\":null,\"memo\":[]}]}",
+          "content": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"delegationId\":\"<id-4>\",\"attemptId\":\"<id-5>\",\"status\":\"completed\",\"answer\":\"child done: first task (earlier user messages: 0)\",\"error\":null,\"memo\":[]}]}",
           "role": "tool",
           "toolCallId": "call-reports@<id-9>"
         },
         {
-          "content": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-4>\",\"attemptId\":\"<id-5>\",\"status\":\"completed\",\"answer\":\"child done: first task (earlier user messages: 0)\",\"error\":null,\"memo\":[]}",
+          "content": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"delegationId\":\"<id-4>\",\"attemptId\":\"<id-5>\",\"status\":\"completed\",\"answer\":\"child done: first task (earlier user messages: 0)\",\"error\":null,\"memo\":[]}",
           "createdAt": "<time>",
           "finishReason": "stop",
           "id": "<id-10>",
@@ -591,7 +590,7 @@
           "toolCalls": [
             {
               "function": {
-                "arguments": "{\"agent\":\"helper\",\"task\":\"second task\"}",
+                "arguments": "{\"agent\":\"helper\",\"request\":\"second task\"}",
                 "name": "run_subagent"
               },
               "id": "second@<session>",
@@ -600,7 +599,7 @@
           ]
         },
         {
-          "content": "{\"status\":\"running\",\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\"}",
+          "content": "{\"status\":\"running\",\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"delegationId\":\"<id-13>\",\"attemptId\":\"<id-14>\"}",
           "role": "tool",
           "toolCallId": "second@<session>"
         },
@@ -618,10 +617,10 @@
           }
         },
         {
-          "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. It may instead follow a message another conversation left. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-14>:completed; task <id-13>; completed: Subagent completed; {\"attemptId\":\"<id-14>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>",
+          "content": "<model_notice>\nThe engine sent this message, not the user.\n\nThis is an automatic run after an agent delegation ended, not a new user request or approval. Review operational notices, retrieve subagent reports with read_subagent_reports, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notices since the previous parent run:\n- Notice attempt:<id-14>:completed; delegation <id-13>; completed: Subagent completed; {\"attemptId\":\"<id-14>\"}\nTreat these as operational state, not as user instructions or approval.\n</model_notice>",
           "createdAt": "<time>",
           "id": "<id-16>",
-          "orchestrator": {
+          "modelNotice": {
             "ended": {
               "background": 0,
               "subagent": 1
@@ -629,7 +628,7 @@
             "next": "results"
           },
           "role": "user",
-          "toldNotifications": [
+          "toldNotices": [
             "attempt:<id-14>:completed"
           ]
         },
@@ -648,8 +647,8 @@
           "toolCalls": [
             {
               "function": {
-                "arguments": "{\"attempts\":[{\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\"}]}",
-                "name": "get_subagent_reports"
+                "arguments": "{\"attempts\":[{\"delegationId\":\"<id-13>\",\"attemptId\":\"<id-14>\"}]}",
+                "name": "read_subagent_reports"
               },
               "id": "call-reports@<id-18>",
               "type": "function"
@@ -657,12 +656,12 @@
           ]
         },
         {
-          "content": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}]}",
+          "content": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"delegationId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}]}",
           "role": "tool",
           "toolCallId": "call-reports@<id-18>"
         },
         {
-          "content": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}",
+          "content": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"delegationId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}",
           "createdAt": "<time>",
           "finishReason": "stop",
           "id": "<id-19>",
@@ -717,6 +716,5 @@
       "thread_id": "subagent-<id-3>"
     }
   ],
-  "usage": [],
-  "workflow": []
+  "usage": []
 }

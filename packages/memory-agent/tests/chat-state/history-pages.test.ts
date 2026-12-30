@@ -4,7 +4,7 @@ import { describe, expect, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { StoredMessage } from "../../src/chat-store/schema.ts";
 import { Database } from "../../src/db/database.ts";
-import { RunStore } from "../../src/loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { displayMessages } from "../../src/chat-state/display-messages.ts";
 import {
   HistoryPageRequest,
@@ -13,8 +13,8 @@ import {
   historyPageQueries,
 } from "../../src/chat-state/history-pages.ts";
 import { chatSnapshot } from "../../src/chat-state/snapshot.ts";
-import { sqlAll, sqlExec, sqlGet, sqlRun } from "../../tests/support/sql.ts";
-import { threadRevision, threadText, writeThread } from "../../tests/support/chat-thread.ts";
+import { sqlAll, sqlExec, sqlGet, sqlRun } from "../support/sql.ts";
+import { threadRevision, threadText, writeThread } from "../support/chat-thread.ts";
 
 const encodeThread = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(StoredMessage)));
 const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(StoredMessage));

@@ -3,14 +3,14 @@ import { Effect, Layer, Schema } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
 import { Database, migrateDatabase } from "../../src/db/database.ts";
-import { wikiBaseEntriesMigration } from "../../src/db/migrations.ts";
+import { migrations, wikiBaseEntriesMigration } from "../../src/db/migrations.ts";
 import {
   Adr,
   AdrStatus,
   DomainRule,
-  VocabularyTerm,
+  WikiVocabularyEntry,
   KnowledgeArticle,
-  Provenance,
+  WikiProvenance,
 } from "../../src/wiki/contracts.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 
@@ -39,9 +39,9 @@ const adr: Adr = {
   relatedDomainSlugs: [],
   modulePaths: [],
 };
-const term: VocabularyTerm = {
-  domainTerm: "Order",
-  codeTerm: "Order",
+const vocabularyEntry: WikiVocabularyEntry = {
+  koreanName: "Order",
+  englishName: "Order",
   meaning: "주문",
   forbiddenSynonyms: ["Purchase"],
   provenance: { source: "user", quote: "주문" },
@@ -56,26 +56,20 @@ const toJson = <S extends Schema.Top & { readonly EncodingServices: never }>(
 const migratedFromPerKindTables = Effect.acquireRelease(
   Effect.gen(function* () {
     const sqlite = new DatabaseSync(":memory:");
-    yield* migrateDatabase(sqlite);
-    sqlite.exec(`
-      DROP TABLE wiki_base_entries;
+    const before = migrations.indexOf(wikiBaseEntriesMigration);
+    migrations.slice(0, before).forEach((step) => sqlite.exec(step));
+    sqlite.exec(`PRAGMA user_version = ${before};
       INSERT INTO projects (id, root, name, created_at) VALUES ('project', '/test', 'test', 'now');
       INSERT INTO wiki_base_revisions (project_id, base_revision) VALUES ('project', 1);
-      CREATE TABLE wiki_domain_pages (project_id TEXT, slug TEXT, title TEXT, summary TEXT,
-        changed_revision INTEGER);
-      CREATE TABLE wiki_domain_rules (project_id TEXT, slug TEXT, rule_id TEXT, rule TEXT,
-        changed_revision INTEGER);
-      CREATE TABLE wiki_knowledge (project_id TEXT, slug TEXT, article TEXT,
-        changed_revision INTEGER);
-      CREATE TABLE wiki_adrs (project_id TEXT, adr_id TEXT, adr TEXT, changed_revision INTEGER);
-      CREATE TABLE wiki_glossary (project_id TEXT, domain_term TEXT, code_term TEXT, meaning TEXT,
-        forbidden_synonyms TEXT, provenance TEXT, changed_revision INTEGER);
       INSERT INTO wiki_domain_pages VALUES ('project', 'order', '주문', '주문 요약', 1);`);
     const ruleJson = yield* toJson(DomainRule, rule);
     const articleJson = yield* toJson(KnowledgeArticle, article);
     const adrJson = yield* toJson(Adr, adr);
-    const synonymsJson = yield* toJson(Schema.Array(Schema.String), term.forbiddenSynonyms);
-    const provenanceJson = yield* toJson(Provenance, term.provenance);
+    const synonymsJson = yield* toJson(
+      Schema.Array(Schema.String),
+      vocabularyEntry.forbiddenSynonyms,
+    );
+    const provenanceJson = yield* toJson(WikiProvenance, vocabularyEntry.provenance);
     sqlite
       .prepare("INSERT INTO wiki_domain_rules VALUES ('project', 'order', 'paid-once', ?, 1)")
       .run(ruleJson);
@@ -86,7 +80,7 @@ const migratedFromPerKindTables = Effect.acquireRelease(
     sqlite
       .prepare("INSERT INTO wiki_glossary VALUES ('project', 'Order', 'Order', '주문', ?, ?, 1)")
       .run(synonymsJson, provenanceJson);
-    sqlite.exec(wikiBaseEntriesMigration);
+    yield* migrateDatabase(sqlite);
     return sqlite;
   }),
   (sqlite) => Effect.sync(() => sqlite.close()),
@@ -108,12 +102,15 @@ describe("wikiBaseEntriesMigration", () => {
       ]);
       expect(view.knowledgeArticles).toEqual([{ value: article, fromOverlay: false }]);
       expect(view.adrs).toEqual([{ value: adr, fromOverlay: false }]);
-      expect(view.vocabularyTerms).toEqual([{ value: term, fromOverlay: false }]);
+      expect(view.vocabularyEntries).toEqual([{ value: vocabularyEntry, fromOverlay: false }]);
 
-      const takenCodeTerm = yield* Effect.flip(
-        wiki.putVocabularyTerm("project", "goal", { ...term, domainTerm: "구매" }),
+      const takenEnglishName = yield* Effect.flip(
+        wiki.overlay.saveVocabularyEntry("project", "goal", {
+          ...vocabularyEntry,
+          koreanName: "구매",
+        }),
       );
-      expect(takenCodeTerm._tag).toBe("VocabularyTermTaken");
+      expect(takenEnglishName._tag).toBe("EnglishNameTaken");
     }).pipe((program) =>
       Effect.flatMap(Layer.build(testLayer), (context) => Effect.provideContext(program, context)),
     ),

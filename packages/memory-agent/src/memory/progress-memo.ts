@@ -19,28 +19,28 @@ import type { CompactionMessage, ConversationMessage } from "../agent/compaction
 import { optionalProperty } from "../optional-property.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import { runTool } from "../tools/run-tool.ts";
-import { changeAuthoritySql } from "./changes.ts";
-import type { NodeLink } from "./edges.ts";
-import { Nodes } from "./nodes.ts";
+import { changeAuthoritySql } from "./corrections.ts";
+import type { NewMemoryEdge } from "./edges.ts";
+import { MemoryNodes } from "./nodes.ts";
 
 /**
- * A session's progress memo (docs/decisions.md 2026-11-13 "진행 중인 run도 줄이고, 진행 메모는
- * 근거와 함께 남긴다"): the agent's own notes of what it found, did, tried and left open, each resting
- * on memory nodes. Every entry is a `note` node that `cites` its evidence; changing or removing one
+ * A session's progress memo:
+ * the agent's own notes of what it found, did, tried and left open, each resting
+ * on memory nodes. Every entry is a `note` memory node that `cites` its evidence; changing or removing one
  * writes a later note that `supersedes` it, so nothing written is lost. The model reads the memo in
- * update_memo's answer; a request that no longer has that answer is given the memo as a message, so
+ * edit_memo's answer; a request that no longer has that answer is given the memo as a message, so
  * it outlasts what compaction leaves out.
  */
 
-export const MemoKind = Schema.Literals(["found", "done", "tried", "open"]);
-export type MemoKind = typeof MemoKind.Type;
+const MemoKind = Schema.Literals(["found", "done", "tried", "open"]);
+type MemoKind = typeof MemoKind.Type;
 
 /** One entry of a session's memo as it stands. */
 const MemoEntry = Schema.Struct({
   id: Schema.String,
   kind: MemoKind,
   text: Schema.String,
-  /** The nodes it rests on. */
+  /** The memory nodes it rests on. */
   evidence: Schema.fromJsonString(Schema.Array(Schema.String)),
   runId: Schema.NullOr(Schema.String),
   createdAt: Schema.String,
@@ -70,7 +70,7 @@ const entryFields = {
   ),
 };
 
-const UpdateMemoInput = Schema.Struct({
+const EditMemoInput = Schema.Struct({
   add: Schema.optionalKey(Schema.Array(Schema.Struct(entryFields))),
   replace: Schema.optionalKey(
     Schema.Array(
@@ -88,14 +88,17 @@ const UpdateMemoInput = Schema.Struct({
 });
 type WrittenEntry = Schema.Struct.Type<typeof entryFields>;
 
-const updateMemo = {
-  name: "update_memo",
+const editMemo = {
+  name: "edit_memo",
   description: `Keep this conversation's progress memo: what you found, did and tried, each with the evidence it rests on, and what is still open. The memo stays in view when older messages are left out, so keep it current and short (at most ${summaryCharacters} characters). Entries are your notes, not the user's words.`,
-  parameters: UpdateMemoInput,
+  parameters: EditMemoInput,
 } as const;
 
+/** The memo's tool, and its name up to 0.11.4: memory keeps a call as it was made. */
+const memoChangeTools = [editMemo.name, "update_memo"];
+
 const memoHeading =
-  "Progress memo: your own notes for this conversation as they stand here, kept when older messages are left out. They are not the user's words. A later update_memo answer or progress memo replaces them. Keep them current with update_memo.";
+  "Progress memo: your own notes for this conversation as they stand here, kept when older messages are left out. They are not the user's words. A later edit_memo answer or progress memo replaces them. Keep them current with edit_memo.";
 
 /** The memo as a message of a request. */
 export const memoText = (entries: ReadonlyArray<MemoEntry>) =>
@@ -133,7 +136,7 @@ export const memoView = (entries: ReadonlyArray<MemoEntry>) =>
 const sameView = Schema.toEquivalence(MemoView);
 const decodeUpdated = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ memo: MemoView })));
 
-/** Whether the memo `messages` showed last, as a message or update_memo's answer, is `entries`. */
+/** Whether the memo `messages` showed last, as a message or edit_memo's answer, is `entries`. */
 const showsMemo = (
   messages: ReadonlyArray<ConversationMessage>,
   entries: ReadonlyArray<MemoEntry>,
@@ -141,7 +144,7 @@ const showsMemo = (
   const updates = HashSet.fromIterable(
     Iterable.flatMap(messages, ({ toolCalls = [] }) =>
       Iterable.filterMap(toolCalls, (call) =>
-        call.function.name === updateMemo.name ? Result.succeed(call.id) : Result.failVoid,
+        call.function.name === editMemo.name ? Result.succeed(call.id) : Result.failVoid,
       ),
     ),
   );
@@ -238,7 +241,7 @@ const quotedCall = (
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const nodes = yield* Nodes;
+  const memoryNodes = yield* MemoryNodes;
   const redactor = yield* SecretRedactor;
   const oneAtATime = yield* Semaphore.make(1);
   const changeAuthority = sql.literal(changeAuthoritySql("source", "note"));
@@ -249,27 +252,27 @@ const make = Effect.gen(function* () {
     Result: MemoEntry,
     execute: (sessionId) => sql`
       SELECT note.id, json_extract(note.detail, '$.memo') AS kind, note.text,
-        (SELECT json_group_array(cite.to_id ORDER BY cite.created_at, cite.rowid) FROM edges cite
+        (SELECT json_group_array(cite.to_id ORDER BY cite.created_at, cite.rowid) FROM memory_edges cite
           WHERE cite.kind = 'cites' AND cite.from_id = note.id) AS evidence,
         note.run_id AS "runId", note.created_at AS "createdAt",
-        EXISTS (SELECT 1 FROM edges change JOIN nodes source ON source.id = change.from_id
+        EXISTS (SELECT 1 FROM memory_edges change JOIN memory_nodes source ON source.id = change.from_id
           WHERE change.to_id = note.id AND change.kind IN ('corrects', 'retracts')
             AND ${changeAuthority}
         ) AS "changedByUser"
-      FROM nodes note
+      FROM memory_nodes note
       WHERE note.session_id = ${sessionId} AND note.kind = 'note'
         AND json_extract(note.detail, '$.memo') IN ${sql.in(MemoKind.literals)}
-        AND NOT EXISTS (SELECT 1 FROM edges supersession
-          JOIN nodes later ON later.id = supersession.from_id
-          WHERE supersession.to_id = note.id AND supersession.kind = 'supersedes'
-            AND later.session_id = note.session_id AND later.seq > note.seq)
+AND NOT EXISTS (SELECT 1 FROM memory_edges supersession
+  JOIN memory_nodes later ON later.id = supersession.from_id
+  WHERE supersession.to_id = note.id AND supersession.kind = 'supersedes'
+    AND later.session_id = note.session_id AND later.seq > note.seq)
       ORDER BY note.seq`,
   });
-  const projectNodes = SqlSchema.findAll({
+  const projectEntries = SqlSchema.findAll({
     Request: Schema.Struct({ projectId: Schema.String, ids: Schema.Array(Schema.String) }),
     Result: Schema.Struct({ id: Schema.String }),
     execute: ({ projectId, ids }) =>
-      sql`SELECT id FROM nodes WHERE id IN ${sql.in(ids)} AND project_id = ${projectId}`,
+      sql`SELECT id FROM memory_nodes WHERE id IN ${sql.in(ids)} AND project_id = ${projectId}`,
   });
   /** The conversation's answered calls but its memo changes, latest first. */
   const answeredCalls = SqlSchema.findAll({
@@ -278,22 +281,22 @@ const make = Effect.gen(function* () {
     execute: (sessionId) => sql`
       SELECT json_extract(call.detail, '$.toolName') AS "toolName",
         substr(call.text, 1, ${quotableCharacters}) AS text, answer.to_id AS "resultId"
-      FROM nodes call JOIN edges answer ON answer.from_id = call.id AND answer.kind = 'returns'
+      FROM memory_nodes call JOIN memory_edges answer ON answer.from_id = call.id AND answer.kind = 'returns'
       WHERE call.session_id = ${sessionId} AND call.kind = 'tool_call'
-        AND json_extract(call.detail, '$.toolName') <> ${updateMemo.name}
+        AND json_extract(call.detail, '$.toolName') NOT IN ${sql.in(memoChangeTools)}
       ORDER BY call.seq DESC`,
   });
 
   /**
-   * The node each piece of evidence names: a node of the project by its id, or the result of the
+   * The memory node each piece of evidence names: a memory node of the project by its id, or the result of the
    * call it quotes. A call is recorded as its step ends, beside the run, so a call the model just
    * read is looked for again a few times.
    */
   const resolve = (binding: MemoBinding, cited: ReadonlyArray<string>) => {
     const asked = Arr.dedupe(cited);
     return Effect.gen(function* () {
-      const asNodes = Arr.isReadonlyArrayNonEmpty(asked)
-        ? yield* projectNodes({ projectId: binding.projectId, ids: asked })
+      const asEntries = Arr.isReadonlyArrayNonEmpty(asked)
+        ? yield* projectEntries({ projectId: binding.projectId, ids: asked })
         : [];
       const calls = (yield* answeredCalls(binding.sessionId)).map((call) => ({
         ...call,
@@ -305,7 +308,7 @@ const make = Effect.gen(function* () {
           ({ resultId }) => [quote, resultId] as const,
         ),
       );
-      const byId = asNodes.map(({ id }) => [id, id] as const);
+      const byId = asEntries.map(({ id }) => [id, id] as const);
       return { calls, found: HashMap.fromIterable([...byQuote, ...byId]) };
     }).pipe(
       Effect.repeat({
@@ -320,9 +323,9 @@ const make = Effect.gen(function* () {
     binding: MemoBinding,
     memo: MemoKind | "removed",
     text: string,
-    links: ReadonlyArray<NodeLink>,
+    links: ReadonlyArray<NewMemoryEdge>,
   ) =>
-    nodes.append({
+    memoryNodes.append({
       projectId: binding.projectId,
       sessionId: binding.sessionId,
       runId: binding.runId,
@@ -337,7 +340,7 @@ const make = Effect.gen(function* () {
   const cites = (entry: WrittenEntry, found: HashMap.HashMap<string, string>) =>
     Arr.dedupe(
       (entry.evidence ?? []).flatMap((cited) => Option.toArray(HashMap.get(found, cited))),
-    ).map((nodeId): NodeLink => ({ kind: "cites", nodeId }));
+    ).map((memoryNodeId): NewMemoryEdge => ({ kind: "cites", memoryNodeId }));
 
   /** The entries as memory keeps them: without the secrets that the tool's answer hides too. */
   const withoutSecrets = <Entry extends WrittenEntry>(entries: ReadonlyArray<Entry>) =>
@@ -348,7 +351,7 @@ const make = Effect.gen(function* () {
     );
 
   /** Applies a memo change, all of it or, when any part is refused, none of it. */
-  const write = (binding: MemoBinding, input: typeof UpdateMemoInput.Type) =>
+  const write = (binding: MemoBinding, input: typeof EditMemoInput.Type) =>
     Effect.gen(function* () {
       const before = yield* current(binding.sessionId);
       const known = HashSet.fromIterable(Iterable.map(before, (entry) => entry.id));
@@ -405,13 +408,13 @@ const make = Effect.gen(function* () {
           (entry) =>
             note(binding, entry.kind, entry.text, [
               ...cites(entry, found),
-              { kind: "supersedes", nodeId: entry.id },
+              { kind: "supersedes", memoryNodeId: entry.id },
             ]),
           { discard: true, concurrency: 1 },
         );
         yield* Effect.forEach(
           removed,
-          (id) => note(binding, "removed", "removed", [{ kind: "supersedes", nodeId: id }]),
+          (id) => note(binding, "removed", "removed", [{ kind: "supersedes", memoryNodeId: id }]),
           { discard: true, concurrency: 1 },
         );
       }).pipe(sql.withTransaction);
@@ -421,9 +424,9 @@ const make = Effect.gen(function* () {
   return {
     current,
 
-    /** update_memo for a run of the session. */
+    /** edit_memo for a run of the session. */
     toolFor: (binding: MemoBinding) =>
-      runTool({ ...updateMemo, handler: (input) => write(binding, input) }),
+      runTool({ ...editMemo, handler: (input) => write(binding, input) }),
 
     /** The session's memo as a message, unless it has none or `sent` shows it as it stands. */
     noteFor:
@@ -444,8 +447,9 @@ const make = Effect.gen(function* () {
 });
 
 /** Each session's progress memo: notes the agent keeps with their evidence. */
-export class ProgressMemos extends Context.Service<ProgressMemos, Effect.Success<typeof make>>()(
-  "memory-agent/memory/progress-memo/ProgressMemos",
-) {
-  static readonly layer = Layer.effect(ProgressMemos, make);
+export class AgentProgressMemos extends Context.Service<
+  AgentProgressMemos,
+  Effect.Success<typeof make>
+>()("memory-agent/memory/progress-memo/AgentProgressMemos") {
+  static readonly layer = Layer.effect(AgentProgressMemos, make);
 }

@@ -64,7 +64,7 @@ export function stopAllCommands(force = false) {
   Array.from(activeCommands).forEach((command) => (force ? command.force : command.cancel)());
 }
 
-// The app installs graceful signal handlers. Its eventual process.exit reaches this final,
+// The engine installs graceful signal handlers. Its eventual process.exit reaches this final,
 // synchronous safety net even if runtime disposal did not interrupt a running command.
 if (!shellProcessState.exitListenerInstalled) {
   shellProcessState.exitListenerInstalled = true;
@@ -84,7 +84,7 @@ const secretVariable =
 
 /**
  * The agent's own trace export settings. A command given them sends its spans to the agent's
- * collector, so a test run from a card fills the dev span file with spans of test workers.
+ * collector, so a test run from a Goal task fills the dev span file with spans of test workers.
  * `OTEL_EXPORTER_OTLP_HEADERS` can also carry an authorization header that `secretVariable` misses.
  */
 const agentTelemetryVariable = /^OTEL_/i;
@@ -220,11 +220,11 @@ const processGroupEnded = (pid: number) =>
       );
 
 /** How a running command ended: the process exited and its pipes closed, or it was stopped. */
-type CommandOutcome = Data.TaggedEnum<{
+type CommandEnd = Data.TaggedEnum<{
   Finished: { readonly status: ChildProcessSpawner.ExitStatus };
   Stopped: { readonly reason: "timed_out" | "cancelled" };
 }>;
-const CommandOutcome = Data.taggedEnum<CommandOutcome>();
+const CommandEnd = Data.taggedEnum<CommandEnd>();
 
 /**
  * Runs one command line on the host, in its own process group on POSIX. Timeout, interruption and
@@ -325,7 +325,7 @@ export const runCommand = (options: CommandOptions) =>
         { concurrency: 1, discard: true },
       );
 
-      const outcome = yield* Effect.raceAll([
+      const end = yield* Effect.raceAll([
         // Done once the process exited and every pipe it shared closed. Background jobs of the shell
         // print until they end; a detached descendant that kept the pipes gets `closeGraceMs`.
         Effect.tap(handle.exitStatus, () =>
@@ -333,13 +333,11 @@ export const runCommand = (options: CommandOptions) =>
             drained,
             Effect.andThen(processGroupEnded(handle.pid), Effect.sleep(closeGraceMs)),
           ),
-        ).pipe(Effect.map((status) => CommandOutcome.Finished({ status }))),
+        ).pipe(Effect.map((status) => CommandEnd.Finished({ status }))),
         Effect.sleep(Duration.seconds(options.timeoutSeconds)).pipe(
-          Effect.as(CommandOutcome.Stopped({ reason: "timed_out" })),
+          Effect.as(CommandEnd.Stopped({ reason: "timed_out" })),
         ),
-        Deferred.await(stopRequested).pipe(
-          Effect.as(CommandOutcome.Stopped({ reason: "cancelled" })),
-        ),
+        Deferred.await(stopRequested).pipe(Effect.as(CommandEnd.Stopped({ reason: "cancelled" }))),
       ]);
       const stop = Effect.fnUntraced(function* (reason: "timed_out" | "cancelled") {
         // SIGTERM to the group, then SIGKILL after the grace period. Nothing is left to signal
@@ -362,7 +360,7 @@ export const runCommand = (options: CommandOptions) =>
         );
         return { status, reason };
       });
-      const ended = yield* CommandOutcome.$match(outcome, {
+      const ended = yield* CommandEnd.$match(end, {
         Finished: ({ status }) => Effect.succeed({ status: Option.some(status), reason: null }),
         Stopped: ({ reason }) => stop(reason),
       });

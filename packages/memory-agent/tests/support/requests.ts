@@ -4,15 +4,15 @@ import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { JsonValue } from "../../src/json.ts";
 import {
-  compatibleRequest,
-  compatibleTarget,
-  type CompatiblePayload,
-} from "../../src/model/compatible.ts";
+  compatibleEndpointRequest,
+  compatibleEndpointTarget,
+  type CompatibleEndpointPayload,
+} from "../../src/model/compatible-endpoint.ts";
 import { providerPrompt } from "../../src/model/history.ts";
 import { toPrompt } from "../../src/model/prompt.ts";
 import { subscriptionBody } from "../../src/model/subscription.ts";
 import type { SubscriptionModelSelection } from "../../src/providers/contracts.ts";
-import { lazyToolsFor } from "../../src/tools/discovery.ts";
+import { deferredToolsFor } from "../../src/tools/deferred.ts";
 import type { RunTool } from "../../src/tools/run-tool.ts";
 
 /**
@@ -66,18 +66,18 @@ const endpoint = {
 };
 
 // `OpenAiClient` sends the payload with its stream fields set again, which keeps their place.
-const wireBody = (payload: CompatiblePayload) =>
+const wireBody = (payload: CompatibleEndpointPayload) =>
   JSON.stringify({ ...payload, stream: true, stream_options: { include_usage: true } });
 
 /** The body the Effect AI compatible model sends for `history`; none when refused. */
-const effectCompatibleBody = (
+const effectCompatibleEndpointBody = (
   history: ReadonlyArray<StoredMessage>,
   modelTools: ReadonlyArray<Tool.Any>,
 ) =>
-  compatibleRequest({
+  compatibleEndpointRequest({
     endpoint,
     reasoningEffort: "default",
-    prompt: providerPrompt(toPrompt(history, [system]), compatibleTarget(endpoint.model)),
+    prompt: providerPrompt(toPrompt(history, [system]), compatibleEndpointTarget(endpoint.model)),
     tools: modelTools,
   }).pipe(
     Effect.map(wireBody),
@@ -125,11 +125,11 @@ const subscriptionBodies = (
     ]),
   );
 
-const compatibleBody = (
+const compatibleEndpointBody = (
   stored: ReadonlyArray<StoredMessage>,
   modelTools: ReadonlyArray<Tool.Any>,
 ) =>
-  Effect.map(effectCompatibleBody(stored, modelTools), (body) =>
+  Effect.map(effectCompatibleEndpointBody(stored, modelTools), (body) =>
     body === undefined ? null : parseBody(body),
   );
 
@@ -144,26 +144,26 @@ export const requestBodies = ({
   readonly threadId: string;
   readonly stored: ReadonlyArray<StoredMessage>;
 }) =>
-  Effect.map(compatibleBody(stored, effectTools), (compatible) => ({
+  Effect.map(compatibleEndpointBody(stored, effectTools), (compatible) => ({
     subscription: subscriptionBodies(threadId, stored, effectTools),
     compatible,
   }));
 
 /** The request each subscription provider gets for a one-message thread that offers `modelTools`. */
-export const subscriptionToolRequestBodies = (modelTools: ReadonlyArray<Tool.Any>) =>
+const subscriptionToolRequestBodies = (modelTools: ReadonlyArray<Tool.Any>) =>
   subscriptionBodies("thread-1", [next], modelTools);
 
 /** The same for every provider; the compatible one is null when the model refused it. */
 export const toolRequestBodies = (modelTools: ReadonlyArray<Tool.Any>) =>
-  Effect.map(compatibleBody([next], modelTools), (compatible) => ({
+  Effect.map(compatibleEndpointBody([next], modelTools), (compatible) => ({
     subscription: subscriptionToolRequestBodies(modelTools),
     compatible,
   }));
 
-/** The requests for a tool set as the loop offers it, lazy ones by name. */
+/** The requests for a tool set as the loop offers it, deferred ones by name. */
 export const runToolRequestBodies = (runTools: ReadonlyArray<RunTool>) =>
-  Effect.flatMap(lazyToolsFor(runTools, []), (lazyTools) =>
-    Effect.flatMap(lazyTools.offered, ({ tools: offered }) =>
+  Effect.flatMap(deferredToolsFor(runTools, []), (deferredTools) =>
+    Effect.flatMap(deferredTools.offered, ({ tools: offered }) =>
       toolRequestBodies(offered.map((tool) => tool.tool)),
     ),
   );

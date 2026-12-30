@@ -1,8 +1,8 @@
 import { it as effectTest } from "@effect/vitest";
 import { Effect, FileSystem, Path, Result, Layer, Schema } from "effect";
 import { describe, expect } from "vite-plus/test";
-import { GlobalConfig } from "../src/config/global-config.ts";
-import { StorageRoot } from "../src/config/storage-root.ts";
+import { GlobalSettings } from "../src/settings/global.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { ActiveProvider } from "../src/providers/active-provider.ts";
 import {
   AuthConnectionState,
@@ -53,9 +53,9 @@ describe("provider-neutral contracts", () => {
       );
 
       const services = yield* Layer.build(
-        GlobalConfig.layer.pipe(Layer.provide(StorageRoot.layer(storage))),
+        GlobalSettings.layer.pipe(Layer.provide(EngineDataDirectory.layer(storage))),
       );
-      const config = yield* Effect.provideContext(GlobalConfig, services);
+      const config = yield* Effect.provideContext(GlobalSettings, services);
 
       expect(yield* config.read).toEqual({
         provider: "openai",
@@ -132,7 +132,9 @@ describe("provider-neutral contracts", () => {
             }),
           },
         };
-        const foundation = GlobalConfig.layer.pipe(Layer.provide(StorageRoot.layer(storage)));
+        const foundation = GlobalSettings.layer.pipe(
+          Layer.provide(EngineDataDirectory.layer(storage)),
+        );
         const providers = ActiveProvider.layer.pipe(
           Layer.provideMerge(
             ProviderRegistry.layer([openai, anthropic], [openai.runtime, anthropic.runtime]),
@@ -140,7 +142,7 @@ describe("provider-neutral contracts", () => {
           Layer.provideMerge(foundation),
         );
         const services = yield* Layer.build(providers);
-        const config = yield* Effect.provideContext(GlobalConfig, services);
+        const config = yield* Effect.provideContext(GlobalSettings, services);
         yield* config.update({
           provider: "anthropic",
           model: "claude-test",
@@ -187,10 +189,12 @@ describe("provider-neutral contracts", () => {
       const services = yield* Layer.build(
         ActiveProvider.layer.pipe(
           Layer.provideMerge(ProviderRegistry.layer([fakeProvider("openai"), anthropic], [])),
-          Layer.provideMerge(GlobalConfig.layer.pipe(Layer.provide(StorageRoot.layer(storage)))),
+          Layer.provideMerge(
+            GlobalSettings.layer.pipe(Layer.provide(EngineDataDirectory.layer(storage))),
+          ),
         ),
       );
-      const config = yield* Effect.provideContext(GlobalConfig, services);
+      const config = yield* Effect.provideContext(GlobalSettings, services);
       yield* config.update({ provider: "anthropic", model: "claude-test", reasoningEffort: "low" });
       const active = yield* Effect.provideContext(ActiveProvider, services);
       const planner = {
@@ -201,15 +205,17 @@ describe("provider-neutral contracts", () => {
 
       yield* active.chooseFor("planner", planner);
       expect(yield* active.selectedFor("planner")).toEqual(planner);
-      expect(yield* active.selectedFor("executor")).toBe(yield* active.selected);
+      expect(yield* active.selectedFor("goalTaskAgent")).toBe(yield* active.selected);
       const conversationModel = {
         provider: "openai" as const,
         model: "gpt-conversation",
         reasoningEffort: "medium",
       };
       expect(yield* active.selectedFor("planner", conversationModel)).toEqual(planner);
-      expect(yield* active.selectedFor("executor", conversationModel)).toEqual(conversationModel);
-      expect(yield* active.selectedFor("executor", null)).toBe(yield* active.selected);
+      expect(yield* active.selectedFor("goalTaskAgent", conversationModel)).toEqual(
+        conversationModel,
+      );
+      expect(yield* active.selectedFor("goalTaskAgent", null)).toBe(yield* active.selected);
       expect((yield* config.read).model).toBe("claude-test");
 
       const unlisted = yield* Effect.result(
@@ -238,7 +244,9 @@ describe("provider-neutral contracts", () => {
       const services = yield* Layer.build(
         ActiveProvider.layer.pipe(
           Layer.provide(ProviderRegistry.layer([fakeProvider("openai")], [])),
-          Layer.provide(GlobalConfig.layer.pipe(Layer.provide(StorageRoot.layer(storage)))),
+          Layer.provide(
+            GlobalSettings.layer.pipe(Layer.provide(EngineDataDirectory.layer(storage))),
+          ),
         ),
       );
 
@@ -252,7 +260,7 @@ describe("provider-neutral contracts", () => {
       expect(yield* active.authFor("anthropic")).toEqual(
         AuthConnectionState.error({
           provider: "anthropic",
-          message: "공급자 로그인 상태를 확인하지 못했습니다.",
+          message: "제공자 로그인 상태를 확인하지 못했습니다.",
         }),
       );
     }).pipe(withTestPlatform),

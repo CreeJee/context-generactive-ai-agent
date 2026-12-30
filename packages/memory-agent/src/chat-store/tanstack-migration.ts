@@ -11,11 +11,11 @@ import {
 import { SqlClient, SqlSchema } from "effect/sql";
 import {
   fingerprint,
-  HandoffState,
+  ConversationHandoffState,
   legacyFingerprint,
   modelHandoffNamespace,
-  type SavedHandoff,
-} from "../agent/handoff-state.ts";
+  type SavedConversationHandoff,
+} from "../agent/model-handoff-state.ts";
 import { legacyMoves, moveTagsInText } from "../db/type-key-migration.ts";
 import { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
@@ -55,7 +55,7 @@ const metadataEntry = (metadata: JsonValue): Entries =>
   });
 
 /**
- * The fields of a message's `metadata.tanstack` the app keeps. Replay reads `source`,
+ * The fields of a message's `metadata.tanstack` the engine keeps. Replay reads `source`,
  * `finishReason` and `stopReason`; model handoff reads `model`. `createdAt` repeats the
  * message's own.
  */
@@ -149,7 +149,7 @@ function agUiUsage({
 }
 
 /**
- * An interrupt without TanStack's binding. The permission review's request, which TanStack kept
+ * An interrupt without TanStack's binding. The auto review's request, which TanStack kept
  * as `tanstack:interruptPayload`, becomes `metadata.payload`.
  */
 export const migrateInterruptPayload = (payload: JsonValue): JsonValue =>
@@ -167,12 +167,12 @@ export const migrateInterruptPayload = (payload: JsonValue): JsonValue =>
     : payload;
 
 /** Where the handoff's boundary was in the messages before the migration, or -1 if it is gone. */
-const boundaryIndex = (saved: SavedHandoff, before: readonly JsonValue[]) =>
+const boundaryIndex = (saved: SavedConversationHandoff, before: readonly JsonValue[]) =>
   saved.anchor.startsWith("v2:")
     ? v2BoundaryIndex(saved, before)
     : before.findIndex((message) => legacyFingerprint(message) === saved.anchor);
 
-const v2BoundaryIndex = (saved: SavedHandoff, before: readonly JsonValue[]) => {
+const v2BoundaryIndex = (saved: SavedConversationHandoff, before: readonly JsonValue[]) => {
   const through =
     saved.anchorId === undefined
       ? saved.through
@@ -185,11 +185,11 @@ const v2BoundaryIndex = (saved: SavedHandoff, before: readonly JsonValue[]) => {
  * which the migration changes. A legacy anchor moves to v2 as `modelHandoffHistoryEffect` does.
  * A boundary that no longer matched stays as it was; replay refuses it either way.
  */
-const migrateHandoff = (
-  saved: SavedHandoff,
+const migrateConversationHandoff = (
+  saved: SavedConversationHandoff,
   before: readonly JsonValue[],
   after: readonly JsonValue[],
-): Option.Option<SavedHandoff> => {
+): Option.Option<SavedConversationHandoff> => {
   const index = boundaryIndex(saved, before);
   return Option.flatMap(Arr.get(after, index), (boundary) => {
     const anchor = fingerprint(boundary);
@@ -215,11 +215,13 @@ const decodeMessages = (text: string) =>
   Effect.orDie(Schema.decodeEffect(Schema.fromJsonString(Schema.Array(JsonValue)))(text));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 /** A handoff of a release before `type` keys reads in that form too. */
-const decodeHandoff = (text: string) =>
-  Schema.decodeEffect(Schema.fromJsonString(HandoffState))(
+const decodeConversationHandoff = (text: string) =>
+  Schema.decodeEffect(Schema.fromJsonString(ConversationHandoffState))(
     moveTagsInText(legacyMoves.handoffState)(text),
   );
-const encodeHandoff = Schema.encodeEffect(Schema.fromJsonString(HandoffState));
+const encodeConversationHandoff = Schema.encodeEffect(
+  Schema.fromJsonString(ConversationHandoffState),
+);
 
 /**
  * The history projection's tables as this step made them in the releases that shipped it (0.0.18
@@ -374,19 +376,19 @@ export const migrateTanStackRows = Effect.fn("ChatStore.migrateTanStackRows")(fu
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.succeedNone,
-          onSome: (stored) => Effect.option(decodeHandoff(stored.value)),
+          onSome: (stored) => Effect.option(decodeConversationHandoff(stored.value)),
         }),
       ),
     );
     yield* Option.match(
       saved.pipe(
-        Option.filter(HandoffState.guards.handoff),
-        Option.flatMap((state) => migrateHandoff(state, before, after)),
+        Option.filter(ConversationHandoffState.guards.handoff),
+        Option.flatMap((state) => migrateConversationHandoff(state, before, after)),
       ),
       {
         onNone: () => Effect.void,
         onSome: (state) =>
-          encodeHandoff(state).pipe(
+          encodeConversationHandoff(state).pipe(
             Effect.flatMap(
               (value) => sql`
                 UPDATE chat_metadata SET value = ${value}

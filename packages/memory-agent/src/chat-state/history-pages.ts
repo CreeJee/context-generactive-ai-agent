@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql";
 import { displayFormat } from "./display-messages.ts";
 
 /**
- * Pages of a thread's shown messages (`display-messages.ts`), newest first, on the app's
+ * Pages of a thread's shown messages (`display-messages.ts`), newest first, on the engine's
  * SqlClient. A page reads only its own messages from the transcript's rows.
  */
 
@@ -27,7 +27,7 @@ const stateFields = {
   has_earlier: Schema.Literals([0, 1]),
 };
 /** One row per shown message of the page, or one row of state alone when it shows none. */
-export const HistoryPageRows = Schema.Array(
+const HistoryPageRows = Schema.Array(
   Schema.Union([
     Schema.Struct({
       ...stateFields,
@@ -112,7 +112,7 @@ WITH state AS (
 ${pageResult}`,
 } as const;
 
-export const HistoryPageReadReason = Schema.TaggedUnion({
+const HistoryPageReadReason = Schema.TaggedUnion({
   InvalidRequest: {},
   SqliteRead: { phase: Schema.Literal("query") },
   InvalidSnapshot: {},
@@ -127,7 +127,7 @@ export class HistoryPageReadFailed extends Schema.TaggedError<
 const decodeRequest = Schema.decodeUnknownEffect(HistoryPageRequest);
 const decodeRows = Schema.decodeUnknownEffect(HistoryPageRows);
 
-/** Reads pages of shown messages, on the app's SqlClient. */
+/** Reads pages of shown messages, on the engine's SqlClient. */
 export class HistoryPageReader extends Context.Service<
   HistoryPageReader,
   {

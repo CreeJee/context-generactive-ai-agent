@@ -13,18 +13,18 @@ import {
   Schema,
   Stream,
 } from "effect";
-import { defaultStorageRoot } from "../src/config/storage-root.ts";
+import { defaultStorageFolder } from "../src/settings/storage-folder.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
 import { readStructuredEvidence } from "../src/memory/evidence.ts";
-import { storedOAuthProfiles } from "./stored-profiles.ts";
+import { storedOAuthAccounts } from "./stored-accounts.ts";
 import { NormalizedStreamEvent, providerProtocols } from "../src/oauth/protocol.ts";
-import { createSubscriptionOAuthClient, OAuthKeychain } from "../src/oauth/validation-harness.ts";
+import { createSubscriptionOAuthClient, OAuthKeychain } from "../src/oauth/subscription-oauth.ts";
 import { ModelSelection } from "../src/providers/contracts.ts";
 import { toPrompt } from "../src/model/prompt.ts";
 import { subscriptionBody } from "../src/model/subscription.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { fakeEmbedderLayer } from "../src/testing/fake-embedder.ts";
-import { MemoryToolScope, memoryReadRunTools } from "../src/tools/memory.ts";
+import { MemoryToolScope, memoryRunTools } from "../src/tools/memory.ts";
 import { MemorySearch } from "../src/memory/search.ts";
 import { seedChainCases, seedEvidenceCases } from "./structured-memory-fixtures.ts";
 import { evidenceNarrative } from "./evidence-narrative.ts";
@@ -34,7 +34,7 @@ class BenchmarkFailed extends Schema.TaggedError<
   BenchmarkFailed,
   { readonly brand: unique symbol }
 >()("BenchmarkFailed", {
-  reason: Schema.Literals(["configuration", "profile", "fixture", "budget", "provider", "output"]),
+  reason: Schema.Literals(["configuration", "account", "fixture", "budget", "provider", "output"]),
 }) {}
 
 interface ReportedUsage {
@@ -68,7 +68,7 @@ const repeats = 2;
 const inputLimit = 6_000;
 const outputLimit = 2_048;
 const system =
-  'Answer the question using only the supplied memory evidence. Distinguish user decisions from observations, applied changes from unconfirmed proposals, current scope from historical scope, and the target of each correction. An applied relation is a recorded interpretation, not independent proof. Do not guess missing values. Return only JSON: {"value":"literal configuration value or UNKNOWN","explanation":"brief reasoning","evidence":[{"id":"source node id","quote":"exact supporting text from the supplied evidence"}]}. Use UNKNOWN if the requested value is not established, has been withdrawn without replacement, or remains unresolved. Give no more than 3 short quotes. Do not call tools.';
+  'Answer the question using only the supplied memory evidence. Distinguish user decisions from observations, applied changes from unconfirmed proposals, current scope from historical scope, and the target of each correction. An applied relation is a recorded interpretation, not independent proof. Do not guess missing values. Return only JSON: {"value":"literal configuration value or UNKNOWN","explanation":"brief reasoning","evidence":[{"id":"source memory node id","quote":"exact supporting text from the supplied evidence"}]}. Use UNKNOWN if the requested value is not established, has been withdrawn without replacement, or remains unresolved. Give no more than 3 short quotes. Do not call tools.';
 
 const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -91,7 +91,7 @@ const program = Effect.gen(function* () {
   );
   const live = process.argv.includes("--live");
   const selection = yield* fs
-    .readFileString(path.join(yield* defaultStorageRoot, "config.json"))
+    .readFileString(path.join(yield* defaultStorageFolder, "config.json"))
     .pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(ModelSelection))));
   // The installed subscription serializer's Anthropic max_tokens contract is known. Do not
   // invent an output-budget parameter for another provider or silently change the chosen model.
@@ -108,8 +108,8 @@ const program = Effect.gen(function* () {
       interpretAutomatically: false,
       summarizeAutomatically: false,
       importsHome: home,
-      importsWatching: false,
-      sweepSecrets: false,
+      watchConversationImports: false,
+      redactStoredSecrets: false,
       skillsHome: home,
       skillsBuiltin: path.join(home, "builtin"),
     }),
@@ -124,9 +124,9 @@ const program = Effect.gen(function* () {
     }),
     services,
   );
-  const traceTool = memoryReadRunTools({
+  const traceTool = memoryRunTools({
     env: seeded.env,
-    projectId: seeded.projectId,
+    binding: { projectId: seeded.projectId, sessionId: "reader" },
     scope: MemoryToolScope.AllowedProjects({ others: [] }),
   }).find(({ tool }) => tool.name === "trace_evidence");
   // Freeze the question time after all fixture events, before any model requests.
@@ -330,18 +330,18 @@ const program = Effect.gen(function* () {
       `Prepared ${snapshots.flat().length} contexts; no model requests. ${output}`,
     );
 
-  const profile = yield* storedOAuthProfiles("anthropic").pipe(
+  const account = yield* storedOAuthAccounts("anthropic").pipe(
     Effect.mapBoth({
-      onSuccess: (profiles) => profiles.find((entry) => entry.selected),
-      onFailure: () => BenchmarkFailed.make({ reason: "profile" }),
+      onSuccess: (accounts) => accounts.find((entry) => entry.selected),
+      onFailure: () => BenchmarkFailed.make({ reason: "account" }),
     }),
   );
-  if (profile === undefined) return yield* BenchmarkFailed.make({ reason: "profile" });
+  if (account === undefined) return yield* BenchmarkFailed.make({ reason: "account" });
   const vault = yield* OAuthKeychain;
   const client = yield* createSubscriptionOAuthClient({
     protocol: providerProtocols.anthropic,
-    // A stored profile id is always a valid keychain slot id.
-    store: yield* Effect.orDie(vault.profileStore(profile.id)),
+    // A stored account id is always a valid keychain slot id.
+    store: yield* Effect.orDie(vault.accountStore(account.id)),
   });
   // Serial execution, balanced arm order, a per-request timeout and a fixed request count.
   // Save every completed answer; transport errors stop the run and never become wrong answers.

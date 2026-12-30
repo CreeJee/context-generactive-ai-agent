@@ -20,7 +20,7 @@ interface ModelFile {
   readonly file: string;
   /**
    * Names the file's vectors in the embedder identity. A change to the model's entry that changes
-   * its vectors, prompts included, takes a new tag, so the indexer embeds every node again.
+   * its vectors, prompts included, takes a new tag, so the indexer embeds every memory node again.
    */
   readonly tag: string;
 }
@@ -36,7 +36,7 @@ export interface EmbeddingModel {
   readonly prompts: Readonly<Record<EmbeddingRole, string>>;
   /**
    * The cosine from which two document vectors say the same thing, for grouping corrections
-   * (improve/items.ts). Set by hand for granite; calibrated for a new model against the grouping it
+   * (improvements/items.ts). Set by hand for granite; calibrated for a new model against the grouping it
    * replaces, on real corrections.
    */
   readonly sameMeaning: number;
@@ -56,14 +56,14 @@ export interface EmbeddingModel {
   readonly files: Readonly<Record<EmbeddingMode, ModelFile>>;
 }
 
-export const EmbeddingModelName = Schema.Literals(["granite-97m-r2", "embeddinggemma-2"]);
-export type EmbeddingModelName = typeof EmbeddingModelName.Type;
+const EmbeddingModelName = Schema.Literals(["granite-97m-r2", "embeddinggemma-2"]);
+type EmbeddingModelName = typeof EmbeddingModelName.Type;
 
 const embeddingModels = {
   /**
    * Chosen 2026-09: Apache-2.0, 384 dims, 32k context, Korean in its enhanced-support set. On the CPU
    * `quint8` has about 1 GB less memory and is twice as fast as `fp32`, for MRR 0.831 instead of
-   * 0.852 on the Korean recall set. WebGPU runs `fp32` as fast as the CPU runs `quint8`.
+   * 0.852 on the Korean memory search set. WebGPU runs `fp32` as fast as the CPU runs `quint8`.
    */
   "granite-97m-r2": {
     id: "ibm-granite/granite-embedding-97m-multilingual-r2",
@@ -83,7 +83,7 @@ const embeddingModels = {
     },
   },
   /**
-   * Chosen 2026-11 (docs/decisions.md): Apache-2.0, a 270M text model with 768 dims, 8k context and
+   * Chosen 2026-11: Apache-2.0, a 270M text model with 768 dims, 8k context and
    * 100+ languages, trained with a prompt per task (its sentence-transformers config). The ONNX
    * export also holds vision and audio encoders; only the text model is loaded. Both files stay
    * within 0.9998 (fp16) and 0.9997 (q8) cosine of fp32. Measured on Apple Silicon with 512-token
@@ -111,7 +111,7 @@ const embeddingModels = {
   },
 } as const satisfies Record<EmbeddingModelName, EmbeddingModel>;
 
-/** The model the app runs. Changing it embeds every node again with the new model. */
+/** The model the engine runs. Changing it embeds every memory node again with the new model. */
 export const localModel: EmbeddingModel = embeddingModels["embeddinggemma-2"];
 
 /** Where the file a mode runs sits in the model cache, relative to the model's folder. */

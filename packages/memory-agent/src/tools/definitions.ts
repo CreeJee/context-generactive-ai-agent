@@ -1,75 +1,10 @@
 /**
- * Definitions of the tools that need the user's approval before they run (R04/R05), with the
- * contracts the chat UI shares with the server.
- *
- * This module is safe to import in the browser. The server implementations live in `approved.ts`.
+ * Definitions of the tools that need the user's approval before they run (R04/R05). Their
+ * implementations live in `approved.ts`.
  */
 import { Function as EffectFunction, HashSet, Schema } from "effect";
 import type { PermissionMode } from "../projects/contracts.ts";
 
-export { attachmentIdOf, attachmentUrl } from "../attachments/urls.ts";
-export {
-  contextUsageEvent,
-  serverRestartedCode,
-  type CancelResult,
-  type CompactResult,
-  type ContextView,
-  type SessionRunState,
-} from "../agent/run-state.ts";
-export {
-  ReportDiagnosis,
-  ReportDiagnosisFailure,
-  ReportDiagnosisInput,
-} from "../report/diagnosis-contract.ts";
-export {
-  ReportBundle,
-  BundleEvent,
-  type BundleRun,
-  type BundleText,
-} from "../report/bundle-contract.ts";
-export { runHasFailure, runPlace, spanLine, spanTotalLine } from "../report/bundle-digest.ts";
-export {
-  ReportDeliveryFailure,
-  ReportDeliveryResult,
-  ReportDeliveryStatus,
-} from "../report/delivery-contract.ts";
-export {
-  ConfigFileFailureCode,
-  ExternalAgentFailureCode,
-  McpFailureCode,
-  McpLoginFailureCode,
-  RunFailureCode,
-  externalAgentFailureText,
-  runFailureCodeOf,
-  runFailureText,
-  type ShownFailure,
-} from "../runtime/shown-failure.ts";
-export type {
-  BoardAgentRole,
-  SubagentStatus,
-  SubagentStatusView,
-  SubagentView,
-} from "../subagents/subagent-state.ts";
-export { loopRetrySchedule, type LoopHealth } from "../runtime/loop-health.ts";
-export type { ProviderRetryView } from "../workflow/provider-retry.ts";
-export { ApprovalRequester, type RelayedApprovalView } from "../approvals/relayed-state.ts";
-export { type WaitingApproval } from "../approvals/waiting-approvals.ts";
-export {
-  queueDeliveredEvent,
-  NextDelivery,
-  QueueEdit,
-  QueueItemState,
-  type DeliveryVia,
-  type QueuedMessage,
-  type QueueSnapshot,
-  UserMessageDelivery,
-} from "../queue/queue-state.ts";
-export {
-  type WaitingNotification,
-  type WaitingNotifications,
-} from "../sessions/waiting-notifications.ts";
-
-/** Skill names as the Agent Skills format spells them: lowercase words joined by hyphens. */
 export const RunCommandInput = Schema.Struct({
   script: Schema.NonEmptyString.annotate({
     description:
@@ -143,17 +78,15 @@ export const deleteOutsideFileSpec = {
 } as const;
 
 /**
- * Names of the tools that never run without an approval, in either permission mode. Three call
- * plans make exceptions: a run_command call that only looks (`approved.ts`), a
- * run_code program that names none of these tools (`code.ts`), and a notify_session call that
- * wakes no conversation (`sessions/dispatches.ts`).
+ * Names of the tools that never run without an approval, in either permission mode. Two call plans
+ * make exceptions: a run_command call that only looks (`approved.ts`), and a run_code program that
+ * names none of these tools (`code.ts`).
  */
 export const approvalRequiredToolNames = HashSet.fromIterable([
   runCommandSpec.name,
   writeOutsideFileSpec.name,
   deleteOutsideFileSpec.name,
   "run_code",
-  "notify_session",
 ]);
 
 /** The tools that change a file inside the project. Only `supervised` asks about them. */
@@ -179,7 +112,7 @@ export const programAskingTools: {
   },
 );
 
-export const PermissionReviewPayload = Schema.Struct({
+export const ApprovalRequestPayload = Schema.Struct({
   toolCallId: Schema.String,
   toolName: Schema.String,
   /** The call's arguments as JSON, exactly as the model sent them. */
@@ -187,12 +120,8 @@ export const PermissionReviewPayload = Schema.Struct({
   /** Why the review wants the user to decide. */
   reason: Schema.String,
   /**
-   * `review`: the permission review was unsure. `every_call`: the tool asks on every call (MCP
+   * `review`: the auto review was unsure. `every_call`: the tool asks on every call (MCP
    * tools in `ask` mode). Absent on requests stored before this existed, which were all reviews.
    */
   askedBy: Schema.optionalKey(Schema.Literals(["review", "every_call"])),
 });
-
-export const PermissionReviewResponse = Schema.Struct({ approved: Schema.Boolean });
-export { reportedTitle, ScanState, sourceLabels } from "../improve/contracts.ts";
-export type { ScanFailure } from "../improve/contracts.ts";

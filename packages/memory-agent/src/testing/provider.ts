@@ -12,7 +12,6 @@ import {
   Cause,
   Deferred,
   Duration,
-  Function,
   Iterable,
   MutableHashMap,
   MutableRef,
@@ -22,7 +21,7 @@ import {
   Schema,
 } from "effect";
 import type { StoredMessage } from "../chat-store/schema.ts";
-import { GlobalConfig } from "../config/global-config.ts";
+import { GlobalSettings } from "../settings/global.ts";
 import type { JsonValue as Json } from "../json.ts";
 import type { MemoryAgentLayerOptions } from "../layers.ts";
 import {
@@ -63,9 +62,9 @@ const messageText = (message: StoredMessage) =>
     : (message.content ?? [])
         .flatMap((part) => (part.type === "text" ? [part.content] : []))
         .join("");
-/** Task notifications the orchestrator added to a run; the scripted model reads past them. */
+/** Task notices the engine added to a run; the scripted model reads past them. */
 export const joinedNotice = (message: StoredMessage) =>
-  message.role === "user" && message.orchestrator?.next === "run";
+  message.role === "user" && message.modelNotice?.next === "run";
 const lastUserText = (messages: ReadonlyArray<StoredMessage>) =>
   messageText(
     messages.findLast((message) => message.role === "user" && !joinedNotice(message)) ?? {
@@ -85,7 +84,7 @@ const call = (id: string, name: string, args: Json): ScriptedResponse => ({
   toolCalls: [{ id, name, arguments: JSON.stringify(args) }],
 });
 
-/** Provider-neutral behavior shared by orchestration tests formerly backed by a child process. */
+/** The scripted answers, of no provider in particular, of the tests that name no responder of their own. */
 export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedResponse => {
   const instructions = invocation.system.join("\n");
   const user = lastUserText(invocation.history);
@@ -177,9 +176,9 @@ export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedRe
         };
   }
 
-  // A child's completion notification reaches the parent before its next model step, or in an
+  // A child's completion notice reaches the parent before its next model step, or in an
   // idle follow-up once the parent's run ended; the parent retrieves the reports it names.
-  const followUp = user.includes("This is an automatic task completion follow-up");
+  const followUp = user.includes("This is an automatic run after an agent delegation ended");
   const reports = tools.find((message) => message.toolCallId === "call-reports");
   if (isTruthy(reports)) {
     const parsed = JSON.parse(toolText(reports));
@@ -189,15 +188,18 @@ export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedRe
       : toolText(reports);
     return { text: followUp ? `Background work completed. ${parts}` : parts };
   }
-  // In a run: "Notification <id>; task <task>; completed: …". In a follow-up, the orchestrator's
-  // message: "Notification <id>; Task <task> (completed): …".
+  // In a run: "Notice <id>; delegation <delegation>; completed: …". In a follow-up, the engine's
+  // message: "Notice <id>; Task <task> (completed): …".
   const notified = [
     ...`${instructions}\n${user}`.matchAll(
-      /Notification \S+; [Tt]ask ([^\s;]+)(?:; \w+:| \(\w+\):) Subagent (?:completed|failed); (\{.*\})$/gmu,
+      /Notice \S+; delegation ([^\s;]+)(?:; \w+:| \(\w+\):) Subagent (?:completed|failed); (\{.*\})$/gmu,
     ),
-  ].map(([, taskId, payload]) => ({ taskId, attemptId: JSON.parse(payload).attemptId }));
+  ].map(([, delegationId, payload]) => ({
+    delegationId,
+    attemptId: JSON.parse(payload).attemptId,
+  }));
   if (notified.length > 0)
-    return call("call-reports", "get_subagent_reports", { attempts: notified });
+    return call("call-reports", "read_subagent_reports", { attempts: notified });
   if (followUp) return { text: "Background work completed." };
 
   if (tools.length > 0) {
@@ -239,7 +241,7 @@ export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedRe
   }
 
   if (user === "dispatch only")
-    return call("call-background", "run_subagent", { task: "nap background" });
+    return call("call-background", "run_subagent", { request: "nap background" });
   const generic = user.match(/^call (\S+) (\{.*\})$/s);
   if (isTruthy(generic)) return call(`call-${generic[1]}`, generic[1], JSON.parse(generic[2]));
   if (user.includes("remember"))
@@ -254,8 +256,8 @@ export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedRe
   if (user.includes("delegate twice"))
     return {
       toolCalls: [
-        { id: "call-delegate-0", name: "run_subagent", arguments: '{"task":"nap A"}' },
-        { id: "call-delegate-1", name: "run_subagent", arguments: '{"task":"nap B"}' },
+        { id: "call-delegate-0", name: "run_subagent", arguments: '{"request":"nap A"}' },
+        { id: "call-delegate-1", name: "run_subagent", arguments: '{"request":"nap B"}' },
       ],
     };
   if (user.includes("slow")) return { text: "done", delayMs: 2_000 };
@@ -291,7 +293,7 @@ export interface TestProviderOptions {
   readonly delayedResponseGate?: ScriptedResponse["waitFor"];
   /** Run chats on this model instead of the scripted one, such as a provider's own model. */
   readonly runModel?: AgentModelRuntime["model"];
-  /** Wraps the scripted model the Effect AI loop runs on, such as to hold its stream. */
+  /** Wraps the scripted model, for example to hold its stream. */
   readonly model?: (model: LanguageModel.LanguageModel) => LanguageModel.LanguageModel;
 }
 
@@ -308,7 +310,7 @@ export interface TestProvider {
   readonly invocations: ReadonlyArray<ScriptedInvocation>;
   readonly layer: NonNullable<MemoryAgentLayerOptions["providerRegistry"]>;
   readonly select: (
-    runtime: { runPromise<A, E>(effect: Effect.Effect<A, E, GlobalConfig>): Promise<A> },
+    runtime: { runPromise<A, E>(effect: Effect.Effect<A, E, GlobalSettings>): Promise<A> },
     model?: string,
     effort?: string,
   ) => Promise<ModelSelection>;
@@ -319,7 +321,7 @@ export const selectTestModel = Effect.fn("selectTestModel")(function* (
   model: string = "fast-1",
   effort: string = "low",
 ) {
-  const config = yield* GlobalConfig;
+  const config = yield* GlobalSettings;
   yield* config
     .update({ provider: "openai", model, reasoningEffort: effort })
     .pipe(
@@ -354,7 +356,7 @@ export function testProvider(options: TestProviderOptions = {}): TestProvider {
     ),
   );
   const invocations: Array<ScriptedInvocation> = [];
-  /** Each step the loop asks for is recorded, then answered by the responder. */
+  /** Each model request is recorded, then answered by the responder. */
   const respondToStep = (invocation: ScriptedInvocation) => {
     invocations.push(invocation);
     return respond(invocation);
@@ -362,7 +364,7 @@ export function testProvider(options: TestProviderOptions = {}): TestProvider {
   const layer = Layer.effect(
     ProviderRegistry,
     Effect.gen(function* () {
-      const config = yield* GlobalConfig;
+      const config = yield* GlobalSettings;
       const scripted = yield* scriptedModel(respondToStep);
       const configuration = {
         provider: "openai" as const,
@@ -445,14 +447,3 @@ export function testProvider(options: TestProviderOptions = {}): TestProvider {
     select: (runtime, model, effort) => runtime.runPromise(selectTestModel(model, effort)),
   };
 }
-
-const isProvider = Schema.is(Schema.Struct({ invocations: Schema.ObjectKeyword }));
-
-export const providerInvocation: {
-  (provider: TestProvider, index?: number): ScriptedInvocation | undefined;
-  (index?: number): (provider: TestProvider) => ScriptedInvocation | undefined;
-} = Function.dual(
-  (args) => isProvider(args[0]),
-  (provider: TestProvider, index = -1): ScriptedInvocation | undefined =>
-    index < 0 ? provider.invocations.at(index) : provider.invocations[index],
-);

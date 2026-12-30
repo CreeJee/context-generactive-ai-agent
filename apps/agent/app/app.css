@@ -1,46 +1,11 @@
 @import "tailwindcss";
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
 
 @custom-variant dark (&:is(.dark *));
 
-/* shadcn/tailwind.css's `data-selected` custom variant only matches a literal `data-selected="true"`
-   (Base UI's convention). ui-sdk's tabs part instead emits `data-selected=""`, an empty, boolean-style
-   attribute like its own `data-open`/`data-checked` (which shadcn's variants already accept that way).
-   Redefining the variant here adds the same presence check, so tabs.tsx's `data-selected:` classes
-   apply to the tab ui-sdk actually marks selected (2026-12-08, card s14). */
-@custom-variant data-selected {
-  &:where([data-selected="true"]),
-  &:where([data-selected]:not([data-selected="false"])) {
-    @slot;
-  }
-}
-
-/* A Shiki token in a tool code block; the highlighter's two colors arrive as properties. */
-@utility code-token {
-  color: var(--token-light);
-  @variant dark {
-    color: var(--token-dark);
-  }
-}
-
 @theme {
-  --font-sans:
-    "Inter", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
-    "Segoe UI Symbol", "Noto Color Emoji";
-  /* Below text-xs: section labels and key hints (2xs); image number badges, keyboard keys and
-     the smallest component sizes (3xs). */
-  --text-2xs: 0.6875rem;
+  /* Below text-xs, for the badge. */
   --text-3xs: 0.625rem;
-  /* The message scroller's jump button leaves with the first and comes back with the second. */
-  --ease-in-expo: cubic-bezier(0.7, 0, 0.84, 0);
-  --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-/* A box that takes its parent's corners, such as a scroll viewport inside a rounded frame. */
-@utility rounded-inherit {
-  border-radius: inherit;
 }
 
 html,
@@ -49,94 +14,38 @@ body {
 }
 
 @theme inline {
-  --font-heading: var(--font-sans);
   --font-sans: "Inter Variable", sans-serif;
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
   --color-warning: var(--warning);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
   --color-muted: var(--muted);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-secondary: var(--secondary);
-  /* Hover fills: the surface pulled 5% toward the text color. */
-  --color-secondary-hover: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
-  --color-muted-hover: color-mix(in oklch, var(--muted), var(--foreground) 5%);
-  /* A pale fill in the primary hue, for a tinted bubble. */
-  --color-primary-tint: var(--primary-tint);
-  --color-primary-tint-hover: var(--primary-tint-hover);
-  /* A 1px outline drawn as a shadow, so it adds no size; for the outline sidebar button. */
-  --shadow-sidebar-outline: 0 0 0 1px var(--sidebar-border);
-  --shadow-sidebar-outline-hover: 0 0 0 1px var(--sidebar-accent);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
-  --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
 :root {
   --background: oklch(1 0 0);
   --foreground: oklch(0.141 0.005 285.823);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.141 0.005 285.823);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.141 0.005 285.823);
   --primary: oklch(0.488 0.243 264.376);
   --primary-foreground: oklch(0.97 0.014 254.604);
-  --primary-tint: oklch(from var(--primary) 0.93 calc(c * 0.4) h);
-  --primary-tint-hover: oklch(from var(--primary) 0.88 calc(c * 0.5) h);
   --secondary: oklch(0.967 0.001 286.375);
   --secondary-foreground: oklch(0.21 0.006 285.885);
   --muted: oklch(0.967 0.001 286.375);
   --muted-foreground: oklch(0.552 0.016 285.938);
-  --accent: oklch(0.967 0.001 286.375);
-  --accent-foreground: oklch(0.21 0.006 285.885);
   --destructive: oklch(0.577 0.245 27.325);
   --warning: oklch(0.666 0.179 58.318);
   --border: oklch(0.92 0.004 286.32);
   --input: oklch(0.92 0.004 286.32);
   --ring: oklch(0.705 0.015 286.067);
-  --chart-1: oklch(0.809 0.105 251.813);
-  --chart-2: oklch(0.623 0.214 259.815);
-  --chart-3: oklch(0.546 0.245 262.881);
-  --chart-4: oklch(0.488 0.243 264.376);
-  --chart-5: oklch(0.424 0.199 265.638);
   --radius: 0.45rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.141 0.005 285.823);
-  --sidebar-primary: oklch(0.546 0.245 262.881);
-  --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
-  --sidebar-accent: oklch(0.967 0.001 286.375);
-  --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
-  --sidebar-border: oklch(0.92 0.004 286.32);
-  --sidebar-ring: oklch(0.705 0.015 286.067);
 }
 
 .dark {
@@ -144,38 +53,17 @@ body {
   color-scheme: dark;
   --background: oklch(0.141 0.005 285.823);
   --foreground: oklch(0.985 0 0);
-  --card: oklch(0.21 0.006 285.885);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.21 0.006 285.885);
-  --popover-foreground: oklch(0.985 0 0);
   --primary: oklch(0.424 0.199 265.638);
   --primary-foreground: oklch(0.97 0.014 254.604);
-  --primary-tint: oklch(from var(--primary) 0.3 calc(c * 0.4) h);
-  --primary-tint-hover: oklch(from var(--primary) 0.35 calc(c * 0.5) h);
   --secondary: oklch(0.274 0.006 286.033);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.274 0.006 286.033);
   --muted-foreground: oklch(0.705 0.015 286.067);
-  --accent: oklch(0.274 0.006 286.033);
-  --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --warning: oklch(0.828 0.189 84.429);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.552 0.016 285.938);
-  --chart-1: oklch(0.809 0.105 251.813);
-  --chart-2: oklch(0.623 0.214 259.815);
-  --chart-3: oklch(0.546 0.245 262.881);
-  --chart-4: oklch(0.488 0.243 264.376);
-  --chart-5: oklch(0.424 0.199 265.638);
-  --sidebar: oklch(0.21 0.006 285.885);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.623 0.214 259.815);
-  --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
-  --sidebar-accent: oklch(0.274 0.006 286.033);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.552 0.016 285.938);
 }
 
 @layer base {
@@ -191,18 +79,15 @@ body {
   }
   /* No single word left alone on the last line of a paragraph, and titles split evenly. */
   p,
-  li,
-  [data-slot$="description"] {
+  li {
     text-wrap: pretty;
   }
   h1,
   h2,
-  h3,
-  [data-slot$="title"] {
+  h3 {
     text-wrap: balance;
   }
-  button:not(:disabled),
-  [role="button"]:not(:disabled) {
+  button:not(:disabled) {
     cursor: pointer;
   }
   html {

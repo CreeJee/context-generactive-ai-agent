@@ -5,7 +5,7 @@ import { Projects } from "../../src/projects/projects.ts";
 import { ActiveProvider } from "../../src/providers/active-provider.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { ProjectSkills } from "../../src/skills/project-skills.ts";
-import { routerInstructions } from "../../src/skills/skill-router.ts";
+import { skillSelectionInstructions } from "../../src/skills/selection.ts";
 import {
   Skills,
   builtinSkillsDirectory,
@@ -13,7 +13,7 @@ import {
 } from "../../src/skills/skills.ts";
 import type { ScriptedResponder } from "../../src/testing/index.ts";
 import { SkillTools } from "../../src/tools/skills.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { sendStatement, toolResults } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { callTool } from "../support/run-tools.ts";
@@ -203,7 +203,7 @@ testAgent()("built-in skills", (it) => {
           ["draw", "global", "My drawing."],
           ["tidy", "builtin", "App tidying."],
         ]);
-        // The executable unpacks built-in skills under the storage root, which the file tools refuse,
+        // The executable unpacks built-in skills under the storage folder, which the file tools refuse,
         // so a built-in skill never points the model at files beside it.
         expect(yield* skills.read(project, "tidy")).toMatchObject({
           scope: "builtin",
@@ -306,17 +306,17 @@ testAgent({ testProvider: {} })("skills in a run", (it) => {
           Match.when("chat", () => Effect.void),
           Match.when("goal", () =>
             Effect.gen(function* () {
-              const workflows = yield* Workflows;
-              yield* workflows.updateGoal(session, {
+              const goalStates = yield* GoalStates;
+              yield* goalStates.writeGoal(session, {
                 statement: "Greet the user using the available skill",
-                outcomes: [{ id: "O1", text: "Say hello in Korean" }],
+                expectedResults: [{ id: "O1", text: "Say hello in Korean" }],
                 constraints: [],
                 nonGoals: [],
                 assumptions: [],
                 openQuestions: [],
                 status: "active",
               });
-              yield* workflows.move(session, "goal");
+              yield* goalStates.move(session, "goal");
             }),
           ),
           Match.exhaustive,
@@ -336,7 +336,7 @@ testAgent({ testProvider: {} })("skills in a run", (it) => {
         expect(found.invocation?.system.join("\n")).not.toContain("Greet warmly.");
         expect(found.results.join("\n")).toContain("Greet warmly.");
         // Nothing is added after the user's message: the model finds skills when it searches.
-        expect(found.invocation?.history.at(-1)).not.toHaveProperty("orchestrator");
+        expect(found.invocation?.history.at(-1)).not.toHaveProperty("modelNotice");
         const withSkill = yield* send(
           session,
           `${session}:with`,
@@ -348,54 +348,57 @@ testAgent({ testProvider: {} })("skills in a run", (it) => {
 });
 
 /** The router's answers, in order, and the requests it was asked. */
-const routerAnswers: string[] = [];
-const routerPrompts: string[] = [];
-const routerResponder: ScriptedResponder = (invocation) => {
-  if (!invocation.system.join("\n").includes(routerInstructions))
+const skillSelectionAnswers: string[] = [];
+const skillSelectionPrompts: string[] = [];
+const skillSelectionResponder: ScriptedResponder = (invocation) => {
+  if (!invocation.system.join("\n").includes(skillSelectionInstructions))
     return { text: "Not a router call." };
-  routerPrompts.push(JSON.stringify(invocation.history));
-  return { text: routerAnswers.shift() ?? "no answer queued" };
+  skillSelectionPrompts.push(JSON.stringify(invocation.history));
+  return { text: skillSelectionAnswers.shift() ?? "no answer queued" };
 };
 
-testAgent({ testProvider: { responder: routerResponder } })("skill router", (it) => {
-  it.effect(
-    "chooses find_skill's results among the search's when the user chose a model for it",
-    () =>
-      Effect.gen(function* () {
-        const { project, skills } = yield* freshProject;
-        const session = (yield* (yield* Sessions).create(project.id)).id;
-        yield* writeSkill(skills, "release", "description: Write the release notes.");
-        yield* writeSkill(skills, "deploy", "description: Deploy the app to production.");
-        yield* writeSkill(skills, "review", "description: Review the release branch.");
-        const tools = yield* (yield* SkillTools).toolsFor(project, session);
-        const found = (query: string) => callTool(tools.tools, "find_skill", { query });
-        const named = (name: string) => expect.objectContaining({ name });
-        // Off until the user chooses a model: the search's own order, no model call.
-        expect(yield* found("release notes")).toMatchObject({
-          skills: expect.arrayContaining([named("release")]),
-        });
-        expect(routerPrompts).toEqual([]);
-        const active = yield* ActiveProvider;
-        yield* active.chooseFor("skillRouter", yield* selectTestModel());
-        // The router keeps only candidates, in its order, and may choose none.
-        routerAnswers.push('{"skills":["release","invented","release"]}');
-        expect(yield* found("release notes")).toMatchObject({ skills: [named("release")] });
-        expect(routerPrompts.at(-1)).toContain("Query: release notes");
-        expect(routerPrompts.at(-1)).toContain("- deploy: Deploy the app to production.");
-        routerAnswers.push('{"skills":[]}');
-        expect(yield* found("bake bread")).toMatchObject({ skills: [] });
-        // An unreadable answer gives the search's best, saying they may not fit.
-        routerAnswers.push("I think release fits.");
-        expect(yield* found("release notes")).toMatchObject({
-          skills: expect.arrayContaining([named("release")]),
-          note: expect.stringContaining("The skill router did not answer"),
-        });
-        // Cleared, it is off again.
-        yield* active.chooseFor("skillRouter", null);
-        expect(yield* active.chosenFor("skillRouter")).toBeNull();
-        const asked = routerPrompts.length;
-        yield* found("release notes");
-        expect(routerPrompts).toHaveLength(asked);
-      }),
-  );
-});
+testAgent({ testProvider: { responder: skillSelectionResponder } })(
+  "skill selection model",
+  (it) => {
+    it.effect(
+      "chooses find_skill's results among the search's when the user chose a model for it",
+      () =>
+        Effect.gen(function* () {
+          const { project, skills } = yield* freshProject;
+          const session = (yield* (yield* Sessions).create(project.id)).id;
+          yield* writeSkill(skills, "release", "description: Write the release notes.");
+          yield* writeSkill(skills, "deploy", "description: Deploy the app to production.");
+          yield* writeSkill(skills, "review", "description: Review the release branch.");
+          const tools = yield* (yield* SkillTools).toolsFor(project, session);
+          const found = (query: string) => callTool(tools.tools, "find_skill", { query });
+          const named = (name: string) => expect.objectContaining({ name });
+          // Off until the user chooses a model: the search's own order, no model call.
+          expect(yield* found("release notes")).toMatchObject({
+            skills: expect.arrayContaining([named("release")]),
+          });
+          expect(skillSelectionPrompts).toEqual([]);
+          const active = yield* ActiveProvider;
+          yield* active.chooseFor("skillSelection", yield* selectTestModel());
+          // The router keeps only candidates, in its order, and may choose none.
+          skillSelectionAnswers.push('{"skills":["release","invented","release"]}');
+          expect(yield* found("release notes")).toMatchObject({ skills: [named("release")] });
+          expect(skillSelectionPrompts.at(-1)).toContain("Query: release notes");
+          expect(skillSelectionPrompts.at(-1)).toContain("- deploy: Deploy the app to production.");
+          skillSelectionAnswers.push('{"skills":[]}');
+          expect(yield* found("bake bread")).toMatchObject({ skills: [] });
+          // An unreadable answer gives the search's best, saying they may not fit.
+          skillSelectionAnswers.push("I think release fits.");
+          expect(yield* found("release notes")).toMatchObject({
+            skills: expect.arrayContaining([named("release")]),
+            note: expect.stringContaining("the skill selection model did not answer"),
+          });
+          // Cleared, it is off again.
+          yield* active.chooseFor("skillSelection", null);
+          expect(yield* active.chosenFor("skillSelection")).toBeNull();
+          const asked = skillSelectionPrompts.length;
+          yield* found("release notes");
+          expect(skillSelectionPrompts).toHaveLength(asked);
+        }),
+    );
+  },
+);

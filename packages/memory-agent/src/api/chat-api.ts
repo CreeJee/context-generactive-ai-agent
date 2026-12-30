@@ -2,13 +2,13 @@ import { Schema } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import {
   ImagePart,
-  OrchestratorNote,
+  EngineMessageToModelNote,
   StoredInterruptPayload,
   StoredUserMessage,
   TextPart,
 } from "../chat-store/schema.ts";
 import { JsonValue } from "../json.ts";
-import { AgUiEvent } from "../loop/chunks.ts";
+import { AgUiEvent } from "../runs/chunks.ts";
 import { refusalStatusIn, refusalWith, SameSite } from "./refusal.ts";
 
 export { SameSite };
@@ -23,10 +23,8 @@ export { SameSite };
 /** Fields some refusals add to their code. */
 const details = {
   runId: Schema.optionalKey(Schema.String),
-  agent: Schema.optionalKey(Schema.String),
   provider: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(Schema.String),
-  route: Schema.optionalKey(Schema.String),
 };
 
 const chatRefusal = refusalWith(details);
@@ -39,35 +37,27 @@ const BadRequest = chatRefusal(400, [
 const Unauthorized = chatRefusal(401, ["login_required"]);
 const NotFound = chatRefusal(404, ["session_not_found", "project_not_found", "run_not_found"]);
 const Conflict = chatRefusal(409, [
-  "report_requires_local_model",
   "run_in_progress",
-  "external_agent_unavailable",
   "run_id_conflict",
   "approval_pending",
   "run_already_completed",
-  "workflow_changed",
+  "goal_state_changed",
   "legacy_unbound",
   "owner_mismatch",
   "automatic_goal_admission_unavailable",
   "queued_message_not_next",
   "no_user_statement",
   "model_unavailable_for_account",
-  "image_direct_workflow_required",
-  "notification_followup_deferred",
+  "automatic_run_deferred",
   "approval_not_pending",
 ]);
 const PreconditionFailed = chatRefusal(412, ["model_selection_required"]);
-const Unprocessable = chatRefusal(422, [
-  "images_not_supported",
-  "provider_image_generation_unavailable",
-  "report_image_generation_unavailable",
-  "image_route_unavailable",
-]);
-const Internal = chatRefusal(500, ["goal_workflow_admission_failed"]);
+const Unprocessable = chatRefusal(422, ["images_not_supported"]);
+const Internal = chatRefusal(500, ["goal_execution_start_failed"]);
 const Unavailable = chatRefusal(503, [
   "provider_auth_unavailable",
   "provider_unavailable",
-  "goal_workflow_saturated",
+  "goal_executions_saturated",
 ]);
 
 /** What the endpoints refuse with; the cross-site refusal belongs to `SameSite`. */
@@ -117,10 +107,7 @@ export const RunInput = Schema.Struct({
   messages: Schema.Array(UserMessage),
   resume: Schema.optionalKey(Schema.Array(ResumeEntry)),
   forwardedProps: Schema.optionalKey(
-    Schema.Struct({
-      imageIntent: Schema.optionalKey(Schema.Literal("generate_image")),
-      editorInstructions: Schema.optionalKey(Schema.String),
-    }),
+    Schema.Struct({ editorInstructions: Schema.optionalKey(Schema.String) }),
   ),
 });
 export type RunInput = typeof RunInput.Type;
@@ -135,7 +122,7 @@ export const RunEvent = Schema.Struct({
 export type RunEvent = typeof RunEvent.Type;
 
 /** The run's log could not be read, so its stream ended before the run did. */
-export const RunEventsLost = Schema.Struct({ error: Schema.Literal("run_events_unavailable") });
+const RunEventsLost = Schema.Struct({ error: Schema.Literal("run_events_unavailable") });
 
 /** A run's events over SSE: the chat's own runs, and its subagents' (`subagentRunEvents`). */
 export const RunEvents = HttpApiSchema.StreamSse({ events: RunEvent, error: RunEventsLost });
@@ -178,8 +165,8 @@ export type MessagePart = typeof MessagePart.Type;
 
 /**
  * A message of the conversation. An assistant message holds one run's text and tool calls. The
- * orchestrator's message started a run in the user's stead, or told the run in progress how its
- * tasks went; its parts are what the model read.
+ * app's own message started a run in the user's stead, or told the run in progress how its tasks
+ * went; its parts are what the model read.
  */
 export const ChatMessage = Schema.Union([
   Schema.Struct({
@@ -189,8 +176,8 @@ export const ChatMessage = Schema.Union([
   }),
   Schema.Struct({
     id: Schema.String,
-    role: Schema.Literal("orchestrator"),
-    note: OrchestratorNote,
+    role: Schema.Literal("engine"),
+    note: EngineMessageToModelNote,
     parts: Schema.Array(MessagePart),
   }),
 ]);
@@ -222,7 +209,7 @@ export const PageSize = Schema.FiniteFromString.pipe(
   Schema.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: maxPageSize })),
 );
 
-export class ChatGroup extends HttpApiGroup.make("chat").add(
+class ChatGroup extends HttpApiGroup.make("chat").add(
   /** The newest `limit` messages, or those before `before`, with the run and approvals pending. */
   HttpApiEndpoint.get("snapshot", "/api/sessions/:session/messages", {
     params: { session: Schema.String },

@@ -42,23 +42,23 @@ export const LoadEvent = Schema.TaggedUnion({
 export type LoadEvent = typeof LoadEvent.Type;
 
 /** Loads the model once per worker; ends with the device it runs on. */
-export const Load = Rpc.make("Load", {
+const Load = Rpc.make("Load", {
   success: LoadEvent,
   error: EmbeddingWorkerFailed,
   stream: true,
 });
-export const CountTokens = Rpc.make("CountTokens", {
+const CountTokens = Rpc.make("CountTokens", {
   payload: Texts,
   success: Schema.Array(Schema.Finite),
   error: EmbeddingWorkerFailed,
 });
 /** The batch's sentence vectors, not yet normalized; the buffer is transferred, not copied. */
-export const Embed = Rpc.make("Embed", {
+const Embed = Rpc.make("Embed", {
   payload: Texts,
   success: Transferable.schema(Schema.instanceOf(Float32Array), (rows) => [rows.buffer]),
   error: EmbeddingWorkerFailed,
 });
-export const Chunk = Rpc.make("Chunk", {
+const Chunk = Rpc.make("Chunk", {
   payload: Texts,
   success: Schema.Array(Schema.Array(ChunkSpan)),
   error: EmbeddingWorkerFailed,

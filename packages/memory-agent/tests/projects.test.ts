@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { NodeCrypto, NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Context, Effect, FileSystem, Layer, Path, PlatformError } from "effect";
-import { StorageRoot } from "../src/config/storage-root.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { Database } from "../src/db/database.ts";
 import {
   ProjectHostFailed,
@@ -24,7 +24,7 @@ const workspace = Effect.fnUntraced(function* () {
     const services = yield* Layer.build(
       Projects.layerNoDeps.pipe(
         Layer.provide(Database.layer(path.join(storage, "agent.db"))),
-        Layer.provide(StorageRoot.layer(storage)),
+        Layer.provide(EngineDataDirectory.layer(storage)),
         Layer.provide(
           Layer.mergeAll(
             NodeCrypto.layer,
@@ -53,7 +53,11 @@ it.live("registers a canonical root once and lists it after reopening", () =>
         return { project, again };
       }),
     );
-    expect(added.project).toMatchObject({ root: app, name: "app", crossRecallExcluded: false });
+    expect(added.project).toMatchObject({
+      root: app,
+      name: "app",
+      crossProjectMemorySearchExcluded: false,
+    });
     expect(added.again).toEqual(
       ProjectRootRejected.make({ root: app, reason: "already_registered" }),
     );
@@ -85,15 +89,16 @@ it.live("rejects missing, file and storage-overlapping roots", () =>
   }),
 );
 
-it.live("toggles cross-project recall exclusion and reports unknown ids", () =>
+it.live("toggles cross-project memory search exclusion and reports unknown ids", () =>
   Effect.gen(function* () {
     const fixture = yield* workspace();
     const projects = yield* fixture.open(fixture.fs);
     const project = yield* projects.add(fixture.app);
-    expect((yield* projects.setCrossRecallExcluded(project.id, true)).crossRecallExcluded).toBe(
-      true,
-    );
-    expect(yield* Effect.flip(projects.setCrossRecallExcluded("nope", true))).toEqual(
+    expect(
+      (yield* projects.setCrossProjectMemorySearchExcluded(project.id, true))
+        .crossProjectMemorySearchExcluded,
+    ).toBe(true);
+    expect(yield* Effect.flip(projects.setCrossProjectMemorySearchExcluded("nope", true))).toEqual(
       ProjectNotFound.make({ id: "nope" }),
     );
   }),

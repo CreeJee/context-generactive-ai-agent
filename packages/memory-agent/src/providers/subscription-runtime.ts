@@ -1,11 +1,11 @@
-import { Duration, Effect, Function as EffectFunction, Schema, type Scope } from "effect";
+import { Duration, Effect, Schema, type Scope } from "effect";
 import {
   subscriptionModel,
   shownSubscriptionFailure,
   type StreamingOAuthClient,
 } from "../model/subscription.ts";
-import type { OAuthProfileRejected } from "../oauth/accounts.ts";
-import type { OAuthHarnessError } from "../oauth/validation-harness.ts";
+import type { OAuthAccountRejected } from "../oauth/accounts.ts";
+import type { SubscriptionOAuthError } from "../oauth/subscription-oauth.ts";
 import {
   ModelUnavailable,
   SubscriptionModelSelection,
@@ -31,96 +31,60 @@ const promptCacheFor: Readonly<
   anthropic: { none: Duration.zero, short: Duration.minutes(5), long: Duration.hours(1) },
 };
 
-export interface SubscriptionRuntimeDependencies {
-  /** The client, or the run's account client, held until the run's scope closes. */
-  readonly client:
-    | StreamingOAuthClient
-    | Effect.Effect<StreamingOAuthClient, OAuthHarnessError | OAuthProfileRejected, Scope.Scope>;
+/** A signed-in client, held until the run's scope closes. */
+type RunClient = Effect.Effect<
+  StreamingOAuthClient,
+  SubscriptionOAuthError | OAuthAccountRejected,
+  Scope.Scope
+>;
+
+export interface SubscriptionRuntimeOptions {
+  readonly provider: SubscriptionAccountProvider;
+  /** Taken once per run's model, so the account a run started on never changes mid-run. */
+  readonly client: RunClient;
   /**
-   * A stored account's client, held until the run's scope closes, for a selection that names its
-   * account. Without it such a selection runs on `client`.
+   * A stored account's client, for a selection that names its account. Without it such a selection
+   * runs on `client`.
    */
-  readonly accountClient?: (
-    account: string,
-  ) => Effect.Effect<StreamingOAuthClient, OAuthHarnessError | OAuthProfileRejected, Scope.Scope>;
-  readonly catalogWindow?: (model: string) => number | null;
+  readonly accountClient?: (account: string) => RunClient;
+  readonly modelListWindow?: (model: string) => number | null;
 }
 
-/**
- * Retain code, not a runtime bound to an account or run. The central owner supplies dependencies
- * anew at bind time; account selection still happens once per run's model through client.forRun.
- * This SDK boundary owns no auth, broker, active-run registry, or application resources.
- */
-export function createSubscriptionRuntimeImplementation(provider: SubscriptionAccountProvider) {
-  const fallbackWindow = contextWindows[provider];
-  return Object.freeze({
-    bind({
-      client,
-      accountClient,
-      catalogWindow = () => null,
-    }: SubscriptionRuntimeDependencies): AgentModelRuntime {
-      const clientFor = (chosen: SubscriptionModelSelection) =>
+/** The models of one subscription provider. Making it neither selects an account nor holds one. */
+export const createSubscriptionRuntime = ({
+  provider,
+  client,
+  accountClient,
+  modelListWindow = () => null,
+}: SubscriptionRuntimeOptions): AgentModelRuntime => ({
+  provider,
+  model: (selection, run) =>
+    Effect.gen(function* () {
+      const chosen = yield* Effect.filterOrFail(
+        Effect.succeed(selection),
+        (candidate): candidate is SubscriptionModelSelection =>
+          Schema.is(SubscriptionModelSelection)(candidate) && candidate.provider === provider,
+        () => ModelUnavailable.make(selection),
+      );
+      // A run without a usable account is a defect, as the client factory's throw was.
+      const pinned = yield* Effect.orDie(
         chosen.account !== undefined && accountClient !== undefined
           ? accountClient(chosen.account)
-          : client;
+          : client,
+      );
       return {
-        provider,
-        model: (selection, run) =>
-          Effect.gen(function* () {
-            const chosen = yield* Effect.filterOrFail(
-              Effect.succeed(selection),
-              (candidate): candidate is SubscriptionModelSelection =>
-                Schema.is(SubscriptionModelSelection)(candidate) && candidate.provider === provider,
-              () => ModelUnavailable.make(selection),
-            );
-            // Pinned for the run, so the account never changes mid-run. A run without a usable
-            // account is a defect, as the client factory's throw was.
-            const source = clientFor(chosen);
-            const pinned = yield* Effect.isEffect(source)
-              ? Effect.orDie(source)
-              : Effect.succeed(source);
-            return {
-              model: yield* subscriptionModel({
-                client: pinned,
-                selection: chosen,
-                promptCache: { retention: run.cacheRetention, key: run.threadId },
-              }),
-              // As TanStack wrote it: the adapter's name and kind.
-              source: { provider, api: "text", model: chosen.model },
-              shownFailure: shownSubscriptionFailure,
-              defersTools: provider === "anthropic",
-              promptCacheFor: promptCacheFor[provider][run.cacheRetention],
-            };
-          }),
-        contextWindow: (model) => catalogWindow(model) ?? fallbackWindow,
-        contextWindowKnown: (model) => catalogWindow(model) !== null,
+        model: yield* subscriptionModel({
+          client: pinned,
+          selection: chosen,
+          promptCache: { retention: run.cacheRetention, key: run.threadId },
+        }),
+        // Stored with each answer, as in the conversations already kept.
+        source: { provider, api: "text", model: chosen.model },
+        shownFailure: shownSubscriptionFailure,
+        defersTools: provider === "anthropic",
+        promptCacheFor: promptCacheFor[provider][run.cacheRetention],
       };
-    },
-  });
-}
-
-type SubscriptionClient = SubscriptionRuntimeDependencies["client"];
-type CatalogWindow = NonNullable<SubscriptionRuntimeDependencies["catalogWindow"]>;
-export const createSubscriptionRuntime: {
-  (client: SubscriptionClient): (provider: SubscriptionAccountProvider) => AgentModelRuntime;
-  (
-    client: SubscriptionClient,
-    catalogWindow: CatalogWindow | undefined,
-  ): (provider: SubscriptionAccountProvider) => AgentModelRuntime;
-  (provider: SubscriptionAccountProvider, client: SubscriptionClient): AgentModelRuntime;
-  (
-    provider: SubscriptionAccountProvider,
-    client: SubscriptionClient,
-    catalogWindow: CatalogWindow | undefined,
-  ): AgentModelRuntime;
-} = EffectFunction.dual(
-  (args) => Schema.is(Schema.Literals(["openai", "anthropic"]))(args[0]),
-  createSubscriptionRuntimeBody,
-);
-function createSubscriptionRuntimeBody(
-  provider: SubscriptionAccountProvider,
-  client: SubscriptionClient,
-  catalogWindow: (model: string) => number | null = () => null,
-): AgentModelRuntime {
-  return createSubscriptionRuntimeImplementation(provider).bind({ client, catalogWindow });
-}
+    }),
+  contextWindow: (model) => modelListWindow(model) ?? contextWindows[provider],
+  contextWindowKnown: (model) => modelListWindow(model) !== null,
+});

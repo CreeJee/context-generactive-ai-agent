@@ -143,8 +143,7 @@ const windowsAround = (
  * are Unicode's words (UAX #29), Chinese, Japanese and Korean in pairs of letters as Lucene's
  * `CJKBigramFilter` reads them, and other words in runs of four (McNamee and Mayfield, 2004), which
  * match other endings of a word without a stemmer for its language. The part is chosen as SQLite
- * FTS5's `snippet()` chooses one. What they were compared with, over 19 languages:
- * docs/memory-search-measurements.md, "질문과 가까운 부분".
+ * FTS5's `snippet()` chooses one.
  */
 export const closestPart = (question: string) => {
   const terms = questionTerms(question);

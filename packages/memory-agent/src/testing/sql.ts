@@ -25,7 +25,7 @@ const RunResult = Schema.Struct({
   lastInsertRowid: Schema.Union([Schema.Finite, Schema.BigInt]),
 });
 
-/** Fixture seeding and inspection through the app's `SqlClient`, with `?` placeholders. */
+/** Fixture seeding and inspection through the engine's `SqlClient`, with `?` placeholders. */
 export const sqlAll = (query: string, ...params: ReadonlyArray<SqlValue>) =>
   Effect.flatMap(client, (sql) => sql.unsafe<SqlRow>(query, params));
 
@@ -44,7 +44,3 @@ export const sqlExec = (script: string) =>
 /** Runs `effect` in one transaction on the open agent's `SqlClient`. */
 export const sqlTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.flatMap(client, (sql) => sql.withTransaction(effect));
-
-/** Runs an app Effect that needs a `SqlClient` on the open agent's. */
-export const withOpenSql = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.provideServiceEffect(effect, SqlClient.SqlClient, client);

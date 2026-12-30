@@ -1,5 +1,5 @@
 import { Effect, FileSystem, Path } from "effect";
-import { git } from "../../src/testing/kanban.ts";
+import { git } from "../../src/testing/goal-board.ts";
 
 /** A git repository in a temporary folder, with no commit yet. */
 export const emptyRepository = Effect.gen(function* () {

@@ -1,10 +1,10 @@
 import { Array as Arr, Effect, MutableRef, Option, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
-import { ProgressMemos } from "../../src/memory/progress-memo.ts";
+import { AgentProgressMemos } from "../../src/memory/progress-memo.ts";
 import { NormalizedStreamEvent } from "../../src/oauth/protocol.ts";
 import { createSubscriptionRuntime } from "../../src/providers/subscription-runtime.ts";
 import { Subagents, subagentThreadId } from "../../src/subagents/subagents.ts";
-import { discoveryToolName } from "../../src/tools/discovery.ts";
+import { readDeferredToolsName } from "../../src/tools/deferred.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { callTool } from "../support/run-tools.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -27,41 +27,50 @@ const bodies = MutableRef.make<ReadonlyArray<string>>([]);
 const nextMessage = "now the rest";
 const secret = `ghp_${"a1B2".repeat(9)}`;
 const isChild = (body: string) => body.includes("You are a subagent");
-const isWork = (body: string) => body.includes(discoveryToolName);
+const isWork = (body: string) => body.includes(readDeferredToolsName);
 
 /** What each conversation calls, in order: it finds a tool, uses it, and the chat delegates. */
 const callsOf = (body: string) =>
   isChild(body)
     ? [
-        ["child-find", discoveryToolName, '{"toolNames":["delete_file"]}'],
+        ["child-find", readDeferredToolsName, '{"toolNames":["delete_file"]}'],
         ["child-use", "delete_file", '{"path":"none.txt","expectedSha256":"0"}'],
       ]
     : [
-        ["chat-find", discoveryToolName, '{"toolNames":["delete_file"]}'],
+        ["chat-find", readDeferredToolsName, '{"toolNames":["delete_file"]}'],
         ["chat-use", "delete_file", '{"path":"none.txt","expectedSha256":"0"}'],
-        ["chat-delegate", "run_subagent", '{"agent":"cleaner","task":"clean up"}'],
+        ["chat-delegate", "run_subagent", '{"agent":"cleaner","request":"clean up"}'],
         ...(body.includes(nextMessage)
           ? [
-              ["chat-memo", "update_memo", `{"add":[{"kind":"open","text":"rotate ${secret}"}]}`],
-              ["chat-delegate-again", "run_subagent", '{"agent":"cleaner","task":"and the rest"}'],
+              ["chat-memo", "edit_memo", `{"add":[{"kind":"open","text":"rotate ${secret}"}]}`],
+              [
+                "chat-delegate-again",
+                "run_subagent",
+                '{"agent":"cleaner","request":"and the rest"}',
+              ],
             ]
           : []),
       ];
 
 /** Makes each conversation's calls that its request does not show yet, then answers. */
-const anthropic = createSubscriptionRuntime("anthropic", {
-  stream: (body) => {
-    if (!isWork(body)) return Stream.make(NormalizedStreamEvent.text({ text: "title" }));
-    MutableRef.update(bodies, Arr.append(body));
-    return Option.match(
-      Arr.findFirst(callsOf(body), ([id]) => !body.includes(`"${id}"`)),
-      {
-        onNone: () => Stream.make(NormalizedStreamEvent.text({ text: "done" })),
-        onSome: ([id, name, args]) =>
-          Stream.make(NormalizedStreamEvent["tool-call"]({ index: 0, id, name, arguments: args })),
-      },
-    );
-  },
+const anthropic = createSubscriptionRuntime({
+  provider: "anthropic",
+  client: Effect.succeed({
+    stream: (body) => {
+      if (!isWork(body)) return Stream.make(NormalizedStreamEvent.text({ text: "title" }));
+      MutableRef.update(bodies, Arr.append(body));
+      return Option.match(
+        Arr.findFirst(callsOf(body), ([id]) => !body.includes(`"${id}"`)),
+        {
+          onNone: () => Stream.make(NormalizedStreamEvent.text({ text: "done" })),
+          onSome: ([id, name, args]) =>
+            Stream.make(
+              NormalizedStreamEvent["tool-call"]({ index: 0, id, name, arguments: args }),
+            ),
+        },
+      );
+    },
+  }),
 });
 
 /** The conversation's requests, without the cache markers that move to each one's end. */
@@ -98,10 +107,10 @@ testAgent({
         [sessionId, subagentThreadId(child.id)],
         (threadId) =>
           current(
-            Effect.flatMap(ProgressMemos, (memos) =>
+            Effect.flatMap(AgentProgressMemos, (memos) =>
               callTool(
                 [memos.toolFor({ projectId: project.id, sessionId: threadId, runId: "earlier" })],
-                "update_memo",
+                "edit_memo",
                 { add: [{ kind: "open", text: `left by ${threadId}` }] },
               ),
             ),

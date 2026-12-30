@@ -1,9 +1,9 @@
-// Memory the run loop takes while many runs go at once, as a kanban board's card agents do. Each
+// Memory used by concurrent Runs, as when several Goal task agents work on one Goal board. Each
 // scenario runs in a process of its own so peaks do not mix:
 //   node --expose-gc --no-warnings eval/run-memory.ts                    all scenarios
 //   node --expose-gc --no-warnings eval/run-memory.ts <runs> <messages>  one scenario
 // No model is asked: every run streams the same made-up answer and calls one made-up tool. The
-// commands cards start are processes of their own and are not measured here
+// commands Goal tasks start are processes of their own and are not measured here
 // (`tools/profile`'s `collect-memory` measures those).
 import { NodeCrypto } from "@effect/platform-node";
 import {
@@ -20,18 +20,18 @@ import {
   Schema,
   Stream,
 } from "effect";
-import { LanguageModel, type Response } from "effect/ai";
+import { LanguageModel, type Response, Tool } from "effect/ai";
 import * as Num from "effect/Number";
 import { DatabaseSync } from "node:sqlite";
 import { getHeapStatistics } from "node:v8";
-import { uncheckedCutCall } from "../src/agent/cut-call-check.ts";
-import { cutCallsMessage } from "../src/agent/orchestrator-message.ts";
+
+import { disconnectedCallsMessage } from "../src/agent/model-notice.ts";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
 import { connectionContext } from "../src/db/database.ts";
 import { migrations } from "../src/db/migrations.ts";
 import { JsonValue } from "../src/json.ts";
-import { RunFailed, runChat } from "../src/loop/run.ts";
-import { RunStore } from "../src/loop/store.ts";
+import { RunFailed, runChat } from "../src/runs/run.ts";
+import { DisconnectedCallCheck, RunStore } from "../src/runs/store.ts";
 import { nodePlatform } from "../src/runtime/node-platform.ts";
 import { runProcess } from "../src/runtime/run-process.ts";
 import { path } from "../src/runtime/synchronous-path.ts";
@@ -45,7 +45,7 @@ interface Scenario {
 }
 
 /**
- * A card agent's thread in the user's storage (2026-12-25, 1,690 threads): 165,000 characters at
+ * A Goal task agent's thread in the user's storage (2026-12-25, 1,690 threads): 165,000 characters at
  * the median, 1.3 million at p95, 21 million at most.
  */
 const scenarios: ReadonlyArray<Scenario> = [
@@ -62,7 +62,8 @@ const deltaInterval = Duration.millis(50);
 const sampleInterval = Duration.millis(100);
 const toolResultCharacters = 8_000;
 
-const paragraph = "카드의 완료 조건을 확인하려고 run_command로 테스트를 돌리고 결과를 읽었다. ";
+const paragraph =
+  "Goal 태스크의 완료 조건을 확인하려고 run_command로 테스트를 돌리고 결과를 읽었다. ";
 const messageText = paragraph.repeat(Math.ceil(1_500 / paragraph.length));
 
 /** A finished conversation: a task, then calls and their results by turns. */
@@ -95,7 +96,7 @@ const earlierMessages = (run: number, count: number): ReadonlyArray<StoredMessag
 const look = runTool({
   name: "look",
   description: "Looks at something.",
-  parameters: Schema.Struct({}),
+  parameters: Tool.EmptyParams,
   handler: () => Effect.succeed({ text: "x".repeat(toolResultCharacters) }),
 });
 
@@ -142,7 +143,7 @@ const peakFootprint = Effect.gen(function* () {
   return /phys_footprint_peak: ([0-9.]+ [KMG]B)/.exec(stdout)?.[1] ?? "unknown";
 }).pipe(Effect.orElseSucceed(() => "unknown"));
 
-/** One card agent's run, its thread held from before it is read, as a child run holds it. */
+/** One Goal task agent's run, its thread held from before it is read, as a child run holds it. */
 const oneRun = Effect.fnUntraced(function* (run: number) {
   const store = yield* RunStore;
   const threadId = `thread-${run}`;
@@ -156,15 +157,15 @@ const oneRun = Effect.fnUntraced(function* (run: number) {
         tools: [look],
         hooks: [],
         modelFailure: () => RunFailed.make({ message: "The model failed." }),
-        cutCallsMessage,
-        checkCutCall: uncheckedCutCall,
+        disconnectedCallsMessage,
+        checkDisconnectedCall: () => Effect.succeed(DisconnectedCallCheck.NotChecked()),
       },
       {
         threadId,
         runId: `run-${run}`,
         conversation: [
           ...(yield* store.thread(threadId)),
-          { role: "user", content: "Go on with the card." },
+          { role: "user", content: "Go on with the Goal task." },
         ],
         resume: [],
         cancel: Effect.never,

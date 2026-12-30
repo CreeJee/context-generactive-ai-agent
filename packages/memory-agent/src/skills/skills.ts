@@ -24,7 +24,7 @@ import { homeDirectory } from "../runtime/host-system.ts";
 import { runtimeRequire, runtimeRoot } from "../runtime/resources.ts";
 import { SkillScope, type Skill, type SkillCatalog, type SkillProblem } from "./contracts.ts";
 
-export { SkillScope, type Skill, type SkillCatalog, type SkillProblem };
+export { SkillScope, type Skill, type SkillCatalog };
 
 /** What reading skills needs of a project: the folder its own skills sit in, registered or not. */
 type SkillFolder = Pick<Project, "root">;
@@ -33,8 +33,8 @@ type SkillFolder = Pick<Project, "root">;
 const { dirname, join } = path;
 
 /**
- * The skills this app ships: `skills/` in this package, which the executable unpacks next to its
- * other runtime files. Resolved from the package rather than this module, because the app bundles
+ * The skills this engine ships: `skills/` in this package, which the executable unpacks next to its
+ * other runtime files. Resolved from the package rather than this module, because the engine bundles
  * this module into its server build.
  */
 export const builtinSkillsDirectory = Effect.gen(function* () {
@@ -50,7 +50,7 @@ export const builtinSkillsDirectory = Effect.gen(function* () {
 });
 
 /** Shared with other agents: `npx skills add -g` installs here. */
-export const globalSkillsDirectory = (home: string) => join(home, ".agents", "skills");
+const globalSkillsDirectory = (home: string) => join(home, ".agents", "skills");
 /** A project's own skills, checked into the repository. */
 export const projectSkillsDirectory = (projectRoot: string) =>
   join(projectRoot, ".agents", "skills");
@@ -58,7 +58,7 @@ export const projectSkillsDirectory = (projectRoot: string) =>
 /** Longest SKILL.md read, in characters, and longest description shown to the model. */
 const maxSkillCharacters = 32_000;
 /** Size past which a SKILL.md cannot fit: UTF-8 spends at most 3 bytes per UTF-16 unit. */
-export const maxSkillBytes = maxSkillCharacters * 3;
+const maxSkillBytes = maxSkillCharacters * 3;
 export const maxDescriptionCharacters = 1_024;
 
 export interface SkillDocument extends Skill {
@@ -132,7 +132,7 @@ type SkillReadFailure =
 export interface SkillsOptions {
   /** Where global skills live; tests use a temporary home. */
   readonly home?: string;
-  /** Where the app's own skills live; tests point it elsewhere to control what is listed. */
+  /** Where the engine's own skills live; tests point it elsewhere to control what is listed. */
   readonly builtin?: string;
 }
 
@@ -277,7 +277,7 @@ const make = (options: SkillsOptions) =>
         Match.exhaustive,
       );
     });
-    /** The scopes every project has: the app's defaults, then the user's. */
+    /** The scopes every project has: the engine's defaults, then the user's. */
     const sharedScans = [scan("builtin", builtinRoot), scan("global", globalSkillsDirectory(home))];
     /** Later scopes win on a shared name. */
     const merged = Effect.fnUntraced(function* (scans: ReadonlyArray<ReturnType<typeof scan>>) {

@@ -16,7 +16,7 @@ const { basename, dirname, isAbsolute, join, relative, resolve, sep } = path;
  * - `git_internal`: inside `.git` (R04: direct changes are excluded)
  * - `inside_project`: an outside tool was pointed at the project; use the project tools
  * - `outside_project`: a project tool was pointed outside the project; use the outside tools
- * - `outside_tool_root`: a scoped run (a kanban card) reached a root it must not touch
+ * - `outside_tool_root`: a scoped run (a Goal task) reached a root it must not touch
  * - `symlink` / `hard_link`: a link could redirect the operation past these checks
  * - `not_found` / `not_file` / `not_directory`: the filesystem does not match the request
  */
@@ -173,17 +173,34 @@ export const hasControlCharacter = (path: string) =>
     return code < 32 || code === 127;
   });
 
+/**
+ * Where `candidate` sits in `directory`: its relative path (`""` for the directory itself), or none
+ * when it is elsewhere. Two absolute paths compared by spelling, so neither has to exist.
+ */
+export const relativeBySpelling = ({
+  directory,
+  candidate,
+}: {
+  readonly directory: string;
+  readonly candidate: string;
+}) =>
+  Option.liftPredicate(
+    relative(directory, candidate),
+    (path) => path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path),
+  );
+
 /** True when one absolute path equals or contains the other, compared by spelling. */
 export const pathsOverlap: {
   (right: string): (left: string) => ReturnType<typeof pathsOverlapBody>;
 } & typeof pathsOverlapBody = EffectFunction.dual(2, pathsOverlapBody);
 function pathsOverlapBody(left: string, right: string): boolean {
-  const contains = (root: string, candidate: string) => {
-    const path = relative(root, candidate);
-    return path === "" || (path !== ".." && !path.startsWith(".." + sep) && !isAbsolute(path));
-  };
-  return contains(left, right) || contains(right, left);
+  return (
+    Option.isSome(relativeBySpelling({ directory: left, candidate: right })) ||
+    Option.isSome(relativeBySpelling({ directory: right, candidate: left }))
+  );
 }
+
+const slashSeparated = (path: string) => path.split(sep).join("/");
 
 const lstat = (path: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.lstat(path)).pipe(
@@ -226,12 +243,8 @@ export const relativeBelow = Effect.fn("Paths.relativeBelow")(function* (
   // A linked root protects what it points to; lstat on the link itself never matches a candidate.
   const root = yield* canonicalPathEffect(directory);
   const target = yield* lstat(root);
-  const spelled = (from: string) => relative(from, candidate).split(sep).join("/");
-  if (!(target !== undefined))
-    return Option.liftPredicate(
-      spelled(root),
-      (path) => path !== ".." && !path.startsWith("../") && !isAbsolute(path),
-    );
+  if (target === undefined)
+    return Option.map(relativeBySpelling({ directory: root, candidate }), slashSeparated);
   if (Option.isNone(target.ino)) return yield* reject(candidate, "invalid_path");
   // The candidate and each of its parents up to the filesystem root.
   const ancestors = Arr.unfold(
@@ -258,7 +271,7 @@ export const relativeBelow = Effect.fn("Paths.relativeBelow")(function* (
           ),
     ),
   );
-  return Option.map(reached, spelled);
+  return Option.map(reached, (from) => slashSeparated(relative(from, candidate)));
 });
 
 /**
@@ -284,17 +297,15 @@ const linkRejected = (root: string, path: string, segments: ReadonlyArray<string
   Effect.gen(function* () {
     const base = yield* canonicalPathEffect(root);
     const target = yield* canonicalPathEffect(join(root, ...segments));
-    return relative(base, target).split(sep).join("/");
+    return Option.map(relativeBySpelling({ directory: base, candidate: target }), slashSeparated);
   }).pipe(
     Effect.option,
+    Effect.map(Option.flatten),
     Effect.map(
       Option.filter(
         (target) =>
           target !== "" &&
           target !== segments.join("/") &&
-          target !== ".." &&
-          !target.startsWith("../") &&
-          !isAbsolute(target) &&
           !target.split("/").some((segment) => segment.toLowerCase() === ".git") &&
           !isCredentialPath(target),
       ),
@@ -422,19 +433,19 @@ export interface OutsidePath {
  * approval-required writes).
  *
  * The credential check runs on both the spelling and the canonical target, so a harmless-looking
- * symlink cannot reach `~/.ssh`. Paths inside the project, or inside the app storage root, are
+ * symlink cannot reach `~/.ssh`. Paths inside the project, or inside the engine storage folder, are
  * refused: project files have their own tools with their own link rules.
  */
 export const resolveOutsidePath: {
   (
-    storageRoot: string,
+    storageFolder: string,
     path: string,
     kind: "file" | "directory" | "new-or-file",
   ): (projectRoot: string) => ReturnType<typeof resolveOutsidePathBody>;
 } & typeof resolveOutsidePathBody = EffectFunction.dual(4, resolveOutsidePathBody);
 function resolveOutsidePathBody(
   projectRoot: string,
-  storageRoot: string,
+  storageFolder: string,
   path: string,
   kind: "file" | "directory" | "new-or-file",
 ): Effect.Effect<OutsidePath, PathRejected | PlatformError.PlatformError, FileSystem.FileSystem> {
@@ -450,7 +461,7 @@ function resolveOutsidePathBody(
     if (canonical.split(sep).some((segment) => segment.toLowerCase() === ".git"))
       return yield* reject(path, "git_internal");
     if (yield* isSameOrBelow(projectRoot, canonical)) return yield* reject(path, "inside_project");
-    if (yield* isSameOrBelow(storageRoot, canonical)) return yield* reject(path, "credential");
+    if (yield* isSameOrBelow(storageFolder, canonical)) return yield* reject(path, "credential");
 
     if (!(stats !== undefined)) return yield* Effect.succeed({ absolute: canonical, stats });
     if (kind === "directory") {
@@ -464,19 +475,19 @@ function resolveOutsidePathBody(
 }
 
 /**
- * Roots a run's outside tools must not reach besides the project and storage roots. A kanban card's
- * tools run with the card worktree as their project root and scope off the user's checkout and
- * every other card worktree. It only adds refusals; the outside rules above still apply first.
+ * Roots a run's outside tools must not reach besides the project and storage folders. A Goal task's
+ * tools run with the Goal task worktree as their project root and scope off the user's worktree and
+ * every other Goal task worktree. It only adds refusals; the outside rules above still apply first.
  */
 export interface ToolScope {
   readonly deniedRoots: ReadonlyArray<string>;
   /**
-   * The user's project folder when the run's root is a worktree copy of it (a kanban card). An
+   * The user's project folder when the run's root is a worktree copy of it (a Goal task). An
    * absolute path below it means the same place below the run's root (`path-policy.ts`).
    */
   readonly userRoot?: string | undefined;
   /**
-   * The board started this run (a card's agent, a verifier, a conflict resolver): the owner
+   * The board started this run (a Goal task's agent, a verifier, a conflict resolver): the owner
    * commits and merges its work, so its commands may not change git state or name paths outside
    * its folder.
    */
@@ -493,7 +504,7 @@ export type WithToolScope<P> = P & { readonly toolScope?: ToolScope | undefined 
 export const resolveScopedOutsidePath = Effect.fn("Paths.resolveScopedOutsidePath")(function* (
   scope: ToolScope | undefined,
   projectRoot: string,
-  storageRoot: string,
+  storageFolder: string,
   path: string,
   kind: "file" | "directory" | "new-or-file",
 ): Effect.fn.Return<
@@ -501,7 +512,7 @@ export const resolveScopedOutsidePath = Effect.fn("Paths.resolveScopedOutsidePat
   PathRejected | PlatformError.PlatformError,
   FileSystem.FileSystem
 > {
-  const resolved = yield* resolveOutsidePathBody(projectRoot, storageRoot, path, kind);
+  const resolved = yield* resolveOutsidePathBody(projectRoot, storageFolder, path, kind);
   yield* Effect.forEach(
     scope?.deniedRoots ?? [],
     (denied) =>

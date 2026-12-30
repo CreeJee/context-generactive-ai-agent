@@ -6,7 +6,7 @@ import { notWording, wordingExempt, wordingScope } from "./lint/wording/policy.t
 /**
  * Effect Language Service rules that are off by default and that these packages adopted, on top of
  * the `strict` preset (every default rule as an error). Effect errors and warnings both fail the
- * check (docs/decisions.md), so every adopted rule is an error.
+ * check, so every adopted rule is an error.
  */
 const effectAdoptedRules = {
   "effecttsgo/any-unknown-in-error-context": "error",
@@ -176,6 +176,11 @@ export default defineConfig({
     },
     overrides: [
       {
+        files: wordingScope,
+        excludeFiles: ["**/*.test.{ts,tsx}", "**/*.spec.{ts,tsx}", "**/db/*migration*.ts"],
+        rules: { "wording/no-retired-vocabulary": "error" },
+      },
+      {
         files: ["**/*.{tsx,jsx}", "apps/agent/app/**/*.{ts,tsx}"],
         rules: {
           "shadcn/no-restyle": [
@@ -186,12 +191,9 @@ export default defineConfig({
                 // Wrappers the shadcn CLI ships without styles: callers give them their look.
                 // Keep components/ui identical to `shadcn add <name> --diff` before adding a name here.
                 {
-                  pattern:
-                    "^(Collapsible(Trigger|Content)?|TooltipTrigger|DropdownMenuTrigger|HoverCardTrigger)$",
+                  pattern: "^Collapsible(Trigger|Content)?$",
                   allow: ["layout", "color", "typography", "spacing", "shape", "effects", "motion"],
                 },
-                // The scroller's content is the conversation column; each screen sets its padding and gaps.
-                { pattern: "^MessageScrollerContent$", allow: ["layout", "spacing"] },
               ],
             },
           ],
@@ -285,7 +287,7 @@ export default defineConfig({
         files: [
           "packages/memory-agent/src/tools/input-repair.ts",
           "packages/memory-agent/tests/engine/native-vector-index.test.ts",
-          "packages/memory-agent/tests/model/compatible.test.ts",
+          "packages/memory-agent/tests/model/compatible-endpoint.test.ts",
           "packages/memory-agent/tests/model/subscription.test.ts",
         ],
         rules: {

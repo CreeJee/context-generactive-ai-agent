@@ -4,6 +4,7 @@ import {
   Function as EffectFunction,
   MutableRef,
   Option,
+  Predicate,
   Schema,
   Stream,
 } from "effect";
@@ -16,17 +17,10 @@ import {
   type RunEvent,
   type RunInput,
 } from "../../src/api/chat-api.ts";
-import { partsOf, type UserContent } from "../../src/api/chat-session.ts";
-import {
-  applyEvent,
-  caughtUp,
-  type ChatView,
-  streamStarted,
-  viewOf,
-} from "../../src/api/chat-view.ts";
-import { AgUiEvent } from "../../src/loop/chunks.ts";
+import { AgUiEvent } from "../../src/runs/chunks.ts";
 import { optionalProperty } from "../../src/optional-property.ts";
 import { chatApi } from "./chat-api.ts";
+import { applyEvent, caughtUp, type ChatView, streamStarted, viewOf } from "./chat-view.ts";
 import type { ScriptedResponder, ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { defaultTestResponder } from "./provider.ts";
 
@@ -60,13 +54,19 @@ export const sessionScopedResponder: ScriptedResponder = (invocation) => {
       };
 };
 
-/** An approval a session waits for, as the page lists it. */
+/** An approval a session waits for, as a client lists it. */
 export type PendingApproval = PendingInterrupts["pending"][number];
 
+/** What a user message a client sends holds. */
+export type UserContent = RunInput["messages"][number]["content"];
+
+/** A user message's content as the view shows it. */
+const partsOf = (content: UserContent): ReadonlyArray<MessagePart> =>
+  Predicate.isString(content) ? [{ type: "text", content }] : content;
+
 /**
- * A browser tab on the chat API, answered in-process by the agent open now. It reads the session as
- * the page's hook does (`src/api/chat-session.ts`): the newest messages, then each run it starts or
- * answers, then the newest messages again.
+ * A client of the chat API, answered in-process by the agent open now. It reads the newest
+ * messages, then each run it starts or answers, then the newest messages again.
  */
 export const openPage = Effect.fnUntraced(function* (session: string) {
   const api = yield* chatApi;
@@ -197,6 +197,3 @@ export const sdk = <A>(operation: () => PromiseLike<A>) =>
     try: () => Promise.resolve(operation()),
     catch: (cause) => new Cause.UnknownError(cause),
   });
-
-/** Read a JSON response body at the HTTP boundary. */
-export const json = (response: Response) => sdk(() => response.json());

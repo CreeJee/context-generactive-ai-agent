@@ -1,5 +1,5 @@
 import { Duration, Effect, Option, Ref, Stream } from "effect";
-import type { AppEventFrame } from "../events/contracts.ts";
+import type { ChangeStreamFrame } from "../events/contracts.ts";
 
 /**
  * wait_goal_board: what a Goal's board waits for, and a wait on the conversation's app events
@@ -11,8 +11,8 @@ import type { AppEventFrame } from "../events/contracts.ts";
 const wakeReasons = [
   "decision",
   "approval",
-  "all_held",
-  "loop_stopped",
+  "all_goal_tasks_suspended",
+  "orchestration_stopped",
   "planner_stalled",
   "blocked",
   "staged",
@@ -27,31 +27,30 @@ export interface WaitSnapshot {
   readonly goal: { readonly status: string } | null;
   readonly stageOnly: boolean;
   readonly plan: { readonly version: number; readonly status: string } | null;
-  readonly kanbanActive: boolean;
   readonly running: {
-    readonly loopStopped: boolean;
+    readonly orchestrationStopped: boolean;
     readonly paused: boolean;
     readonly plannerStalled: boolean;
-    readonly allHeld: boolean;
+    readonly allGoalTasksSuspended: boolean;
     readonly merge: { readonly state: string } | null;
-    readonly unjudgedCards?: ReadonlyArray<string>;
-    readonly unjudgedOutcomes?: ReadonlyArray<string>;
-    readonly goalCheck?: object | null;
+    readonly unverifiedGoalTasks?: ReadonlyArray<string>;
+    readonly unverifiedExpectedResults?: ReadonlyArray<string>;
+    readonly unverifiedGoal?: object | null;
   } | null;
-  readonly cards: ReadonlyArray<{
+  readonly goalTasks: ReadonlyArray<{
     readonly id: string;
     readonly status: string;
     readonly dependsOn?: ReadonlyArray<string>;
-    readonly held: boolean;
+    readonly suspended: boolean;
     readonly awaitingApproval: boolean;
     readonly failures: number;
     readonly notBefore: number | null;
-    readonly stop: object | null;
+    readonly pendingReason: object | null;
     readonly commitSha: string | null;
   }>;
   readonly decisions: ReadonlyArray<{ readonly request: string }>;
   readonly approvals: ReadonlyArray<{ readonly id: string }>;
-  /** The Goal's Overlay status (null without one) and how many page, rule and ADR entries it has. */
+  /** The Goal's Overlay status (null without one) and how many entries its spec has. */
   readonly overlay: { readonly status: string | null; readonly specEntries: number };
 }
 
@@ -64,30 +63,28 @@ const completedMerges: ReadonlyArray<string> = [
   "PullRequestUncertain",
 ];
 
-/** A not-started card the loop may start once any timer ends: unheld, approved, deps done. */
-const canRunWhenDue = (snapshot: WaitSnapshot, card: WaitSnapshot["cards"][number]) =>
-  (card.status === "ready" || card.status === "backlog") &&
-  !card.held &&
-  !card.awaitingApproval &&
-  (card.dependsOn ?? []).every((id) =>
-    snapshot.cards.some((other) => other.id === id && other.status === "done"),
+/** A not-started Goal task Goal orchestration may start once any timer ends: not suspended, approved, deps done. */
+const canRunWhenDue = (snapshot: WaitSnapshot, goalTask: WaitSnapshot["goalTasks"][number]) =>
+  (goalTask.status === "ready" || goalTask.status === "backlog") &&
+  !goalTask.suspended &&
+  !goalTask.awaitingApproval &&
+  (goalTask.dependsOn ?? []).every((id) =>
+    snapshot.goalTasks.some((other) => other.id === id && other.status === "done"),
   );
 
-/** A running board that cannot move without a person: nothing runs or can run, a card blocked. */
-const isBlocked = (snapshot: WaitSnapshot) => {
-  const working = snapshot.cards.some(
-    ({ status }) => status === "in_progress" || status === "verify",
+/**
+ * A running board that cannot move without a person: a Goal task is blocked, and none runs or can run
+ * now or once its timer ends.
+ */
+const isBlocked = (snapshot: WaitSnapshot) =>
+  snapshot.running !== null &&
+  snapshot.goalTasks.some(({ status }) => status === "blocked") &&
+  !snapshot.goalTasks.some(
+    (goalTask) =>
+      goalTask.status === "in_progress" ||
+      goalTask.status === "verify" ||
+      canRunWhenDue(snapshot, goalTask),
   );
-  const assignable = snapshot.cards.some(
-    (card) => card.notBefore === null && canRunWhenDue(snapshot, card),
-  );
-  // Only a card the loop will start once its timer ends keeps the board from being blocked.
-  const delayed = snapshot.cards.some(
-    (card) => card.notBefore !== null && canRunWhenDue(snapshot, card),
-  );
-  const blocked = snapshot.cards.some(({ status }) => status === "blocked");
-  return snapshot.kanbanActive && !working && !assignable && !delayed && blocked;
-};
 
 /** The first 깨움 사유 the snapshot holds, in priority order, or null. */
 export const wakeReason = (snapshot: WaitSnapshot): WakeReason | null => {
@@ -96,17 +93,13 @@ export const wakeReason = (snapshot: WaitSnapshot): WakeReason | null => {
     decision: snapshot.decisions.length > 0,
     approval:
       snapshot.approvals.length > 0 ||
-      snapshot.cards.some(({ awaitingApproval }) => awaitingApproval) ||
+      snapshot.goalTasks.some(({ awaitingApproval }) => awaitingApproval) ||
       (snapshot.overlay.status === "draft" && snapshot.overlay.specEntries > 0),
-    all_held: running?.allHeld ?? false,
-    loop_stopped: running?.loopStopped ?? false,
+    all_goal_tasks_suspended: running?.allGoalTasksSuspended ?? false,
+    orchestration_stopped: running?.orchestrationStopped ?? false,
     planner_stalled: running?.plannerStalled ?? false,
     blocked: isBlocked(snapshot),
-    staged:
-      snapshot.stageOnly &&
-      snapshot.plan?.status === "ready" &&
-      !snapshot.kanbanActive &&
-      running === null,
+    staged: snapshot.stageOnly && snapshot.plan?.status === "ready" && running === null,
     merged:
       running?.merge !== null &&
       running?.merge !== undefined &&
@@ -125,17 +118,16 @@ const boardFingerprint = (snapshot: WaitSnapshot): string =>
   JSON.stringify({
     plan: snapshot.plan === null ? null : [snapshot.plan.version, snapshot.plan.status],
     goal: snapshot.goal?.status ?? null,
-    kanbanActive: snapshot.kanbanActive,
     stageOnly: snapshot.stageOnly,
-    cards: snapshot.cards.map((card) => [
-      card.id,
-      card.status,
-      card.held,
-      card.awaitingApproval,
-      card.failures,
-      card.notBefore,
-      card.stop,
-      card.commitSha,
+    goalTasks: snapshot.goalTasks.map((goalTask) => [
+      goalTask.id,
+      goalTask.status,
+      goalTask.suspended,
+      goalTask.awaitingApproval,
+      goalTask.failures,
+      goalTask.notBefore,
+      goalTask.pendingReason,
+      goalTask.commitSha,
     ]),
     decisions: snapshot.decisions.map(({ request }) => request),
     approvals: snapshot.approvals.map(({ id }) => id),
@@ -144,22 +136,22 @@ const boardFingerprint = (snapshot: WaitSnapshot): string =>
       snapshot.running === null
         ? null
         : [
-            snapshot.running.loopStopped,
+            snapshot.running.orchestrationStopped,
             snapshot.running.paused,
             snapshot.running.plannerStalled,
-            snapshot.running.allHeld,
+            snapshot.running.allGoalTasksSuspended,
             snapshot.running.merge,
-            snapshot.running.unjudgedCards ?? [],
-            snapshot.running.unjudgedOutcomes ?? [],
-            snapshot.running.goalCheck ?? null,
+            snapshot.running.unverifiedGoalTasks ?? [],
+            snapshot.running.unverifiedExpectedResults ?? [],
+            snapshot.running.unverifiedGoal ?? null,
           ],
   });
 
 /** The session topics whose change may move the board. */
-const boardTopics: ReadonlyArray<string> = ["all", "run-state", "relayed-approvals"];
+const boardTopics: ReadonlyArray<string> = ["all", "run-state", "subagent-approval-requests"];
 
 /** A frame that asks for a fresh read: the subscription's start, or a board-moving change. */
-const readsAgain = (frame: AppEventFrame) =>
+const readsAgain = (frame: ChangeStreamFrame) =>
   frame.event === "ready" || (frame.event === "changed" && boardTopics.includes(frame.data.topic));
 
 export interface WaitAnswer<S> {
@@ -171,11 +163,11 @@ export interface WaitAnswer<S> {
 /**
  * Waits on the conversation's events until the board holds a 깨움 사유 (or, with
  * `waitForChange`, until its fingerprint moves), or `timeoutMs` passes. The stream must start with
- * its `ready` frame (AppEvents does): the first read happens then, so no change is lost between
+ * its `ready` frame (ChangeEvents does): the first read happens then, so no change is lost between
  * reading and subscribing. The stream ends with the wait, on answer, timeout or interruption.
  */
 export const waitForBoard = Effect.fnUntraced(function* <S extends WaitSnapshot, E, R>(options: {
-  readonly events: Effect.Effect<Stream.Stream<AppEventFrame>>;
+  readonly events: Effect.Effect<Stream.Stream<ChangeStreamFrame>>;
   readonly read: Effect.Effect<S, E, R>;
   readonly timeoutMs: number;
   readonly waitForChange: boolean;

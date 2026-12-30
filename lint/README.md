@@ -1,11 +1,17 @@
 # lint
 
-## Overview
+이 저장소에만 있는 Oxlint 규칙을 모은 폴더다. 규칙이 무엇을 막고 대신 무엇을 쓰는지는 규칙의 메시지와 파일 주석에 있다. 규칙을 새로 만들면 `index.ts`에 넣고, 루트 `vite.config.ts`의 `lint.rules`에서도 켜야 동작한다.
 
-`lint`는 이 저장소의 커스텀 린트 규칙을 두는 디렉터리다. 직접 소스는 없고, 하위 디렉터리 `anti-slop`이 Oxlint JS 플러그인 `anti-slop`과 하위 플러그인 `anti-slop-effect`를 담는다. 루트 `vite.config.ts`가 두 플러그인을 `lint.jsPlugins`에 `./lint/anti-slop/index.ts`, `./lint/anti-slop/effect/index.ts`로 등록하고 규칙을 모두 `"error"`로 켠다. 가져온 코드라 `agentAndVendoredIgnorePatterns`의 `lint/anti-slop/**`로 lint·fmt 대상에서 빠지고, 저장소의 반복·분기 기준도 적용하지 않는다(`docs/decisions.md`). 하위 디렉터리 `allocation`은 이 저장소가 직접 쓴 플러그인 `allocation`이라 lint·fmt 대상이고, 규칙을 `"warn"`으로 켠다. 하위 디렉터리 `wording`은 한국어 문구 정책을 한곳에 모은다. 플러그인 `wording`(문구를 어디에 두는지)과 Kiwi 문구 검사 CLI(무엇을 말하는지)가 같은 `policy.ts`를 읽는다. `tools`는 개발 도구만 두며 린트 규칙과 문구 검사는 이곳에 둔다.
+- `anti-slop`은 밖에서 가져온 코드다. 그래서 이 폴더 자체는 lint와 포맷 대상이 아니고, 이 저장소의 반복문과 분기 규칙도 적용하지 않는다. Effect 서비스와 Layer에 관한 규칙은 하위 플러그인 `anti-slop/effect`에 둔다.
+- `allocation`은 결과에 필요한 것보다 훨씬 많이 복사하는 코드를 잡는다. 소스에서 이 규칙을 끄지 않는다. 배열이 작아도 코드를 고친다. 원소마다 결과를 내면 `Array.mapAccum`을 쓰고, 누적값을 계속 키우면 `Chunk`나 `HashMap`에 담는다.
+- `Set`과 `Map`을 직접 쓰지 못하게 하는 규칙은 `packages/**`에만 켠다. SDK나 플랫폼 API가 요구하는 파일은 소스의 주석이 아니라 `vite.config.ts`에서 예외로 둔다. 예외가 한곳에 보여야 늘어나는지 알 수 있다.
 
-## Subdirectories & Boundaries
+## 한국어 문구 (`wording`)
 
-- anti-slop: [`./anti-slop/README.md`](./anti-slop/README.md) - `index.ts`가 `rules/`의 규칙 15개를 `eslintCompatPlugin({ meta: { name: "anti-slop" }, rules })`로 묶어 default export한다. 증거가 약하고 신호가 낮은 구현 패턴(타입 단언 남용, 넓은 타입, 런타임 `typeof`, `Reflect.apply`/`Reflect.get`, 모듈 mocking 등)을 막는다. Effect 서비스·Layer 구조용 규칙은 하위 플러그인 `effect/index.ts`(`anti-slop-effect`)로 따로 등록한다.
-- allocation: [`./allocation/README.md`](./allocation/README.md) - 결과에 필요한 것보다 훨씬 많이 할당하는 코드를 잡는 규칙 3개(`no-accumulator-copy`, `no-intermediate-array`, `prefer-iterable-grouping`)를 묶는다. fold 단계마다 누적값을 복사하는 코드, 한 번 읽고 버릴 배열을 `filter`·`map`으로 만드는 체인, 조각마다 나머지 배열을 복사하는 Effect `Array.groupWith`·`group`·`chunksOf`를 보고한다.
-- wording: [`./wording/README.md`](./wording/README.md) - 한국어 문구 정책(`policy.ts`)과, Lingui 메시지를 금지 표현·권장 표기·말투(Kiwi)로 검사하는 규칙 `wording/content`, 카탈로그와 Claude hook용 CLI(`check/`). 문구를 메시지 안에 두는 lint는 공식 `eslint-plugin-lingui`가 이 정책의 범위로 맡는다.
+문구를 어디에 두는지는 공식 `eslint-plugin-lingui`가 보고, 문구가 무엇을 말하는지는 `wording/content` 규칙이 본다. 금지 표현, 권장 표기, 말투를 형태소 분석(Kiwi)으로 검사한다.
+
+- 정책은 `wording/policy.ts` 한 파일에서만 고친다. lint 범위, 커밋 훅, Claude 훅이 모두 이 파일을 읽는다.
+- 서술과 요청은 합니다체, 질문은 해요체로 쓴다. 문장이 아닌 라벨은 마침표로 끝내지 않는다.
+- 금지 표현에는 오래 유지될 패턴만 넣는다. 모델이 바뀔 때마다 달라지는 상투어는 넣지 않는다. 검사 결과가 매번 같아야 하므로 모델에게 판정을 맡기지 않는다.
+- 서비스가 쓰는 말은 [어휘](../docs/vocabulary.md)가 정한다. 권장 표기는 거기서 정한 말만 더한다.
+- 번역 파일(`.po`)은 oxlint가 읽지 못하므로 커밋 훅이 `wording/check/main.ts`로 따로 검사한다.

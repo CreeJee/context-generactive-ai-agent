@@ -1,8 +1,5 @@
-import * as NodePath from "@effect/platform-node/NodePath";
-import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { isTruthy } from "../truthy.ts";
 // Effect Path has no glob matcher; minimatch is what Node's `path.matchesGlob` runs.
 import { minimatch } from "minimatch";
@@ -21,8 +18,7 @@ import {
   Array as EffectArray,
 } from "effect";
 import { SecureRandom } from "effect/crypto";
-import { findExecutable } from "../runtime/host.ts";
-import { gitEnvironment, gitNames } from "./git-grep.ts";
+import { listGitNames } from "./git-names.ts";
 import { isCredentialPath } from "./paths.ts";
 
 const { join } = hostPath;
@@ -66,45 +62,17 @@ export interface FileListing {
   readonly truncated: boolean;
 }
 
+/** What Git lists below `directory`; null without a usable answer, and the caller walks it itself. */
 const gitFiles = Effect.fn("FileListing.gitFiles")(function* (root: string, directory: string) {
-  const git = yield* Effect.scoped(
-    Layer.build(NodeFileSystem.layer).pipe(
-      Effect.flatMap((services) => Effect.provideContext(findExecutable("git"), services)),
-    ),
-  );
-  if (!isTruthy(git)) return null;
-  return yield* Effect.scoped(
-    Effect.gen(function* () {
-      const services = yield* Layer.build(
-        NodeChildProcessSpawner.layer.pipe(
-          Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
-        ),
-      );
-      const spawner = Context.get(services, ChildProcessSpawner.ChildProcessSpawner);
-      const child = yield* spawner.spawn(
-        ChildProcess.make(
-          git,
-          ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", directory],
-          {
-            cwd: root,
-            windowsHide: true,
-            env: gitEnvironment(git),
-            extendEnv: false,
-            stderr: "ignore",
-          },
-        ),
-      );
-      const listed = yield* gitNames({ stdout: child.stdout, limit: walkLimit });
-      // A listing cut short is stopped with its Scope, without waiting for its exit.
-      return yield* listed.truncated
-        ? Effect.succeed({ paths: listed.names, truncated: true })
-        : Effect.map(child.exitCode, (code) =>
-            Number(code) === 0 ? { paths: listed.names, truncated: false } : null,
-          );
-    }),
-  ).pipe(
-    // Without a usable git listing the caller walks the directory itself.
-    Effect.catchTag("PlatformError", () => Effect.succeed(null)),
+  const listed = yield* listGitNames({
+    cwd: root,
+    args: ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", directory],
+    limit: walkLimit,
+  });
+  return listed.pipe(
+    Option.filter(({ exitCode }) => Option.getOrElse(exitCode, () => 0) === 0),
+    Option.map(({ names, exitCode }) => ({ paths: names, truncated: Option.isNone(exitCode) })),
+    Option.getOrNull,
   );
 });
 

@@ -1,30 +1,12 @@
 {
-  "artifacts": [],
   "attempts": [],
-  "backgroundResults": [],
   "bindings": [],
+  "delegations": [],
   "events": [],
   "execution": [],
+  "goalState": [],
   "interrupts": [],
-  "metadata": [
-    {
-      "key": "<session>",
-      "namespace": "memory-agent/manual-compaction",
-      "value": {
-        "clearedThrough": 8,
-        "summarizedTurns": 2
-      }
-    },
-    {
-      "key": "<session>",
-      "namespace": "memory-agent/model-handoff",
-      "value": {
-        "target": "[\"openai\",\"fast-1\",null]",
-        "type": "baseline"
-      }
-    }
-  ],
-  "nodes": [
+  "memoryNodes": [
     {
       "detail": {},
       "kind": "user",
@@ -86,7 +68,25 @@
       "text": "Hello from fast-1"
     }
   ],
-  "notifications": [],
+  "metadata": [
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/manual-compaction",
+      "value": {
+        "clearedThrough": 8,
+        "summarizedStatements": 2
+      }
+    },
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/model-handoff",
+      "value": {
+        "target": "[\"openai\",\"fast-1\",null]",
+        "type": "baseline"
+      }
+    }
+  ],
+  "notices": [],
   "queue": [],
   "runs": [
     {
@@ -221,12 +221,11 @@
   "summary": [
     {
       "next_call_id": null,
-      "next_turn": 2,
-      "next_turn_node_id": "<id-16>",
+      "next_statement": 2,
+      "next_statement_memory_node_id": "<id-16>",
       "text": "- 사용자 메시지 2개"
     }
   ],
-  "tasks": [],
   "threads": [
     {
       "messages": [
@@ -329,6 +328,5 @@
       "thread_id": "<session>"
     }
   ],
-  "usage": [],
-  "workflow": []
+  "usage": []
 }

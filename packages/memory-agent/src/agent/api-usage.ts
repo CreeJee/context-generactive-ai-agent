@@ -2,7 +2,7 @@ import { optionalProperty } from "../optional-property.ts";
 import { Clock, Context, Effect, Function as EffectFunction, Layer, Option, Schema } from "effect";
 import type { Response } from "effect/ai";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { asRunFailed, type RunHook } from "../loop/run.ts";
+import { asRunFailed, type RunHook } from "../runs/run.ts";
 import type { ProviderId } from "../providers/contracts.ts";
 
 export type ApiUsageProvider = ProviderId;
@@ -32,7 +32,7 @@ const ApiUsageTotals = Schema.Struct({
   totalInputTokens: Schema.NullOr(Schema.Finite),
 });
 export type ApiUsageTotals = typeof ApiUsageTotals.Type;
-/** A usage record the ledger refuses: it would make the totals wrong or unattributed. */
+/** A usage record that is refused: it would make the totals wrong or unattributed. */
 export class ApiUsageRejected extends Schema.TaggedError<
   ApiUsageRejected,
   { readonly brand: unique symbol }
@@ -135,7 +135,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-type UsageLedger = Pick<Effect.Success<typeof make>, "record">;
+type UsageRecords = Pick<Effect.Success<typeof make>, "record">;
 
 /** An Effect AI response: who it counts for, and the provider's counts. */
 type UsageResponse = Omit<
@@ -143,7 +143,7 @@ type UsageResponse = Omit<
   "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens"
 > & { readonly usage: Response.Usage };
 
-/** An Effect AI response's counts as the ledger keeps them. */
+/** An Effect AI response's counts as usage records keep them. */
 const usageRecord = ({
   usage: { inputTokens, outputTokens },
   ...response
@@ -163,25 +163,25 @@ const usageRecord = ({
 });
 
 /** Records an Effect AI response; one whose provider reported no counts leaves no row. */
-const recordUsageBody = (ledger: UsageLedger, response: UsageResponse) =>
+const recordUsageBody = (usageRecords: UsageRecords, response: UsageResponse) =>
   Effect.when(
-    ledger.record(usageRecord(response)),
+    usageRecords.record(usageRecord(response)),
     Effect.succeed(
       response.usage.inputTokens.total !== undefined ||
         response.usage.outputTokens.total !== undefined,
     ),
   );
 export const recordUsage: {
-  (response: UsageResponse): (ledger: UsageLedger) => ReturnType<typeof recordUsageBody>;
+  (response: UsageResponse): (usageRecords: UsageRecords) => ReturnType<typeof recordUsageBody>;
 } & typeof recordUsageBody = EffectFunction.dual(2, recordUsageBody);
 
 /** Counts-only provider response capture; never persist prompts, messages or tool arguments. */
 const apiUsageHookBody = (
-  ledger: UsageLedger,
+  usageRecords: UsageRecords,
   source: Pick<ApiUsageResponse, "rootSessionId" | "purpose" | "provider" | "model">,
 ): RunHook => ({
   usage: ({ runId, threadId }, usage) =>
-    recordUsage(ledger, { ...source, runId, threadId, usage }).pipe(
+    recordUsage(usageRecords, { ...source, runId, threadId, usage }).pipe(
       Effect.asVoid,
       Effect.mapError(asRunFailed),
     ),
@@ -189,7 +189,7 @@ const apiUsageHookBody = (
 export const apiUsageHook: {
   (
     source: Pick<ApiUsageResponse, "rootSessionId" | "purpose" | "provider" | "model">,
-  ): (ledger: UsageLedger) => ReturnType<typeof apiUsageHookBody>;
+  ): (usageRecords: UsageRecords) => ReturnType<typeof apiUsageHookBody>;
 } & typeof apiUsageHookBody = EffectFunction.dual(2, apiUsageHookBody);
 
 export class ApiUsage extends Context.Service<ApiUsage, Effect.Success<typeof make>>()(

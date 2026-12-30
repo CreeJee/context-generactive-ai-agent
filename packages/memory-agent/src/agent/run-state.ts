@@ -1,11 +1,11 @@
 import { Schema } from "effect";
 import {
   ProviderRetryView,
-  WorkflowActions,
-  WorkflowDisplay,
-  WorkflowExecutionState,
-  WorkflowState,
-} from "../workflow/contracts.ts";
+  GoalActions,
+  GoalDisplay,
+  GoalExecutionState,
+  GoalState,
+} from "../goals/contracts.ts";
 
 /**
  * Browser-safe shapes of the session run endpoints. This module imports no server code, so the
@@ -30,9 +30,6 @@ export const serverRestartedCode = "server_restarted";
 /** The error of those runs. */
 export const serverRestartedMessage = "The server stopped before this answer finished.";
 
-/** Error code after the user discards an approval whose continuation can no longer start. */
-export const interruptContinuationLostCode = "interrupt_continuation_lost";
-
 /** Answer to a cancel: `stopped` is false when the run had not ended by the time we answered. */
 export const CancelResult = Schema.Struct({
   runId: Schema.String,
@@ -44,7 +41,8 @@ export type CancelResult = typeof CancelResult.Type;
 /**
  * Answer to `/compact`: how many earlier tool outputs the model is no longer sent in full, how
  * many more user statements now go, with what answered them, as their summary, and the
- * conversation's estimated tokens before and after. `summaryFailed` when they could not be summarized; the tool output is cleared anyway.
+ * conversation's estimated tokens before and after. `summaryFailed` when they could not be
+ * summarized; the tool output is cleared anyway.
  */
 export const CompactResult = Schema.Struct({
   cleared: Schema.Finite,
@@ -76,13 +74,11 @@ export const ContextView = Schema.Struct({
   usedTokens: Schema.NullOr(Schema.Finite),
   /** Prompt tokens served from the provider cache. Null when the provider did not report it. */
   cachedTokens: Schema.NullOr(Schema.Finite),
-  /** `cachedTokens / usedTokens`. Null when either value was unavailable or input was empty. */
-  cacheRatio: Schema.NullOr(Schema.Finite),
   /** The strongest compaction operation applied to the latest model request. */
   compactionStage: Schema.NullOr(CompactionStage),
   /** Model-advertised input window, or a fallback used only for compaction. */
   windowTokens: Schema.Finite,
-  /** Whether windowTokens came from the selected model's catalog metadata. */
+  /** Whether windowTokens came from the selected model's model list metadata. */
   windowKnown: Schema.Boolean,
   /** Estimated conversation size past which the oldest messages are left out (`budgetFor(windowTokens).leaveOutAt`). */
   leaveOutAtTokens: Schema.Finite,
@@ -93,20 +89,6 @@ export const ContextView = Schema.Struct({
   promptCacheExpiresAt: Schema.optionalKey(Schema.String),
 });
 export type ContextView = typeof ContextView.Type;
-
-/** What a background task runs: a sh skill, or a prompt to an external agent. */
-export const BackgroundKind = Schema.Literals(["shell", "external_agent"]);
-export type BackgroundKind = typeof BackgroundKind.Type;
-
-/** A background task of the session that is still going. */
-export const RunningBackgroundTask = Schema.Struct({
-  id: Schema.String,
-  kind: BackgroundKind,
-  /** The command or task, with secrets hidden, on one line of at most 80 characters. */
-  title: Schema.String,
-  startedAt: Schema.Finite,
-});
-export type RunningBackgroundTask = typeof RunningBackgroundTask.Type;
 
 /** `GET /api/sessions/:session`: run state that the transcript does not carry. */
 export const SessionRunState = Schema.Struct({
@@ -120,23 +102,16 @@ export const SessionRunState = Schema.Struct({
       ),
     }),
   ),
-  /**
-   * The last run was cut off by this server start, and the server goes on with the conversation's
-   * request in a new run by itself.
-   */
-  continuing: Schema.optionalKey(Schema.Boolean),
   context: ContextView,
   /** Durable Goal/Plan phase and artifacts for this conversation. */
-  workflow: WorkflowState,
-  /** A note beside the workflow that its state alone does not show. */
-  display: Schema.optionalKey(Schema.NullOr(WorkflowDisplay)),
-  execution: Schema.optionalKey(WorkflowExecutionState),
+  goalState: GoalState,
+  /** A note beside the Goal state that its state alone does not show. */
+  display: Schema.optionalKey(Schema.NullOr(GoalDisplay)),
+  execution: Schema.optionalKey(GoalExecutionState),
   /** The latest pending wait before resending a provider request that was never sent. */
   providerRetry: Schema.optionalKey(Schema.NullOr(ProviderRetryView)),
   /** Server decisions for this snapshot and requesting page; mutations recheck latest state. */
-  actions: WorkflowActions,
-  /** Background tasks still going, oldest first. */
-  background: Schema.Array(RunningBackgroundTask),
+  actions: GoalActions,
 });
 export type SessionRunState = typeof SessionRunState.Type;
 

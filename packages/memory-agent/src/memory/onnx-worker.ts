@@ -1,8 +1,9 @@
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-import type { Worker as NodeThreadWorker } from "node:worker_threads";
-import { Cause, Deferred, Effect, Exit, Layer, Scope } from "effect";
+import { Worker as NodeThreadWorker } from "node:worker_threads";
+import { Cause, Deferred, Effect, Exit, Layer, MutableRef, Option, Scope } from "effect";
+import { RpcClient } from "effect/rpc";
 import * as EffectWorker from "effect/workers/Worker";
 import { WorkerError, WorkerReceiveError } from "effect/workers/WorkerError";
+import { type RuntimeWorker, runtimeWorker, runtimeWorkerOptions } from "../runtime/resources.ts";
 
 /**
  * Worker platform for `onnxruntime-node` workers (`embed-worker`, `rerank-worker`).
@@ -84,3 +85,48 @@ const onnxWorkerPlatform = Layer.succeed(EffectWorker.WorkerPlatform)(
 
 export const onnxWorkerLayer = (spawn: (id: number) => NodeThreadWorker) =>
   Layer.merge(EffectWorker.layerSpawner(spawn), onnxWorkerPlatform);
+
+/**
+ * A thread that runs a model, as the protocol an RPC client reaches it by. The thread starts with
+ * `setup` and lives as long as the scope. `busy` keeps the process alive while work runs; an idle
+ * worker must not.
+ */
+export const onnxWorker = ({
+  name,
+  setup,
+}: {
+  readonly name: Extract<RuntimeWorker, "embed-worker" | "rerank-worker">;
+  readonly setup: object;
+}) =>
+  Effect.gen(function* () {
+    const activeWorker = MutableRef.make(Option.none<NodeThreadWorker>());
+    const workerRefs = MutableRef.make(0);
+    const busy = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          MutableRef.set(workerRefs, MutableRef.get(workerRefs) + 1);
+          const current = MutableRef.get(activeWorker);
+          if (Option.isSome(current)) current.value.ref();
+        }),
+        () => work,
+        () =>
+          Effect.sync(() => {
+            const next = Math.max(0, MutableRef.get(workerRefs) - 1);
+            MutableRef.set(workerRefs, next);
+            const current = MutableRef.get(activeWorker);
+            if (next === 0 && Option.isSome(current)) current.value.unref();
+          }),
+      );
+    const file = yield* runtimeWorker(name);
+    const options = yield* runtimeWorkerOptions(setup);
+    const workers = onnxWorkerLayer(() => {
+      const worker = new NodeThreadWorker(file, options);
+      if (MutableRef.get(workerRefs) === 0) worker.unref();
+      MutableRef.set(activeWorker, Option.some(worker));
+      return worker;
+    });
+    const protocol = yield* Layer.build(
+      RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 }).pipe(Layer.provide(workers)),
+    );
+    return { protocol, busy };
+  });

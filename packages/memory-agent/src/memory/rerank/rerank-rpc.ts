@@ -37,13 +37,13 @@ export const RerankLoadEvent = Schema.TaggedUnion({
 export type RerankLoadEvent = typeof RerankLoadEvent.Type;
 
 /** Loads the model on WebGPU once per worker and runs it on a short pair. */
-export const Load = Rpc.make("Load", {
+const Load = Rpc.make("Load", {
   success: RerankLoadEvent,
   error: RerankWorkerFailed,
   stream: true,
 });
 /** One relevance logit per text for the query, in order; higher is more relevant. */
-export const Score = Rpc.make("Score", {
+const Score = Rpc.make("Score", {
   payload: Schema.Struct({ query: Schema.String, texts: Schema.Array(Schema.String) }),
   success: Schema.Array(Schema.Finite),
   error: RerankWorkerFailed,

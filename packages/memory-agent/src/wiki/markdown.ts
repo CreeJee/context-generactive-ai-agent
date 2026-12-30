@@ -3,9 +3,9 @@ import {
   AdrStatus,
   type DomainPage,
   type DomainRule,
-  type VocabularyTerm,
+  type WikiVocabularyEntry,
   type KnowledgeArticle,
-  type Provenance,
+  type WikiProvenance,
   type WikiView,
 } from "./contracts.ts";
 
@@ -29,8 +29,8 @@ const sorted = <A>(items: ReadonlyArray<A>, key: (a: A) => string): ReadonlyArra
 const overlayMark = (fromOverlay: boolean): ReadonlyArray<string> =>
   fromOverlay ? ["> Changed by the Goal Overlay.", ""] : [];
 
-const provenanceLine = (provenance: Provenance): string =>
-  `Provenance: ${provenance.source}${provenance.nodeId === undefined ? "" : ` (${provenance.nodeId})`} — "${provenance.quote}"`;
+const provenanceLine = (provenance: WikiProvenance): string =>
+  `WikiProvenance: ${provenance.source}${provenance.memoryNodeId === undefined ? "" : ` (${provenance.memoryNodeId})`} — "${provenance.quote}"`;
 
 const ruleLines = (rule: DomainRule): ReadonlyArray<string> => [
   `### ${rule.ruleId}`,
@@ -98,8 +98,11 @@ const adrText = (adr: Adr, fromOverlay: boolean): string =>
     ),
   ].join("\n");
 
-const vocabularyLines = (entry: VocabularyTerm, fromOverlay: boolean): ReadonlyArray<string> => [
-  `## ${entry.domainTerm} — \`${entry.codeTerm}\``,
+const vocabularyLines = (
+  entry: WikiVocabularyEntry,
+  fromOverlay: boolean,
+): ReadonlyArray<string> => [
+  `## ${entry.koreanName} — \`${entry.englishName}\``,
   "",
   ...overlayMark(fromOverlay),
   entry.meaning,
@@ -127,7 +130,10 @@ const knowledgeText = (article: KnowledgeArticle, fromOverlay: boolean): string 
     "",
   ].join("\n");
 
-/** Renders a wiki view as markdown files keyed by path, with paths in sorted order. */
+/**
+ * Renders a wiki view as markdown files keyed by path: the vocabulary, then the entries by path.
+ * Context Agent v0.11.0 copies only the first 40, and the vocabulary is what the others are read by.
+ */
 export const renderWikiMarkdown = (view: WikiView): Readonly<Record<string, string>> => {
   const pages = view.domainPages.map(
     ({ value, fromOverlay }) =>
@@ -140,19 +146,15 @@ export const renderWikiMarkdown = (view: WikiView): Readonly<Record<string, stri
   const adrs = view.adrs.map(
     ({ value, fromOverlay }) => [`adr/${value.adrId}.md`, adrText(value, fromOverlay)] as const,
   );
-  const vocabularyTerms = [
-    [
-      "vocabulary.md",
-      [
-        "# Vocabulary",
-        "",
-        ...sorted(view.vocabularyTerms, (entry) => entry.value.domainTerm.toLowerCase()).flatMap(
-          ({ value, fromOverlay }) => vocabularyLines(value, fromOverlay),
-        ),
-      ].join("\n"),
-    ] as const,
-  ];
-  return Object.fromEntries(
-    sorted([...pages, ...knowledgeArticles, ...adrs, ...vocabularyTerms], ([path]) => path),
-  );
+  const vocabulary = [
+    "# Vocabulary",
+    "",
+    ...sorted(view.vocabularyEntries, (entry) => entry.value.koreanName.toLowerCase()).flatMap(
+      ({ value, fromOverlay }) => vocabularyLines(value, fromOverlay),
+    ),
+  ].join("\n");
+  return Object.fromEntries([
+    ["vocabulary.md", vocabulary] as const,
+    ...sorted([...pages, ...knowledgeArticles, ...adrs], ([path]) => path),
+  ]);
 };

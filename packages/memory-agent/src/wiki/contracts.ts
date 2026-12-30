@@ -2,18 +2,18 @@ import { Match, Schema } from "effect";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
- * The project wiki's values (decisions.md "위키는 엔진 SQLite의 Base와 Goal Overlay에 둔다"): domain
+ * The project wiki's values: domain
  * pages and their rules, developer ADRs and the bilingual vocabulary, as Base or as a Goal's
  * effective view (Base + its active Overlay).
  */
 
 /** Where an entry came from; `quote` is the words it rests on. */
-export const Provenance = Schema.Struct({
+export const WikiProvenance = Schema.Struct({
   source: Schema.Literals(["user", "memory", "code_confirmed"]),
   quote: Schema.String,
-  nodeId: Schema.optional(Schema.String),
+  memoryNodeId: Schema.optional(Schema.String),
 });
-export type Provenance = typeof Provenance.Type;
+export type WikiProvenance = typeof WikiProvenance.Type;
 
 /** The spec that checks a rule. */
 export const SpecAnchor = Schema.Struct({
@@ -26,7 +26,7 @@ export const DomainRule = Schema.Struct({
   slug: Schema.String,
   ruleId: Schema.String,
   body: Schema.String,
-  provenance: Provenance,
+  provenance: WikiProvenance,
   specAnchor: Schema.optional(SpecAnchor),
 });
 export type DomainRule = typeof DomainRule.Type;
@@ -71,27 +71,28 @@ export const Adr = Schema.Struct({
 });
 export type Adr = typeof Adr.Type;
 
-/** A Korean domain term and its English code term root. */
-export const VocabularyTerm = Schema.Struct({
-  domainTerm: Schema.String,
-  codeTerm: Schema.String,
+/** A vocabulary entry as the wiki keeps it: always with an English name, and where it is from. */
+export const WikiVocabularyEntry = Schema.Struct({
+  koreanName: Schema.String,
+  englishName: Schema.String,
   meaning: Schema.String,
   forbiddenSynonyms: Schema.Array(Schema.String),
-  provenance: Provenance,
+  provenance: WikiProvenance,
 });
-export type VocabularyTerm = typeof VocabularyTerm.Type;
+export type WikiVocabularyEntry = typeof WikiVocabularyEntry.Type;
 
 /**
- * A word of the project as a run reads it: a wiki vocabulary term, a term a conversation saved
- * (`project_terms`, which has no codeTerm), or one both keep.
+ * One word of the project's vocabulary as a run reads it: the wiki's entry, one without an English
+ * name (`vocabulary_entries_without_english_name`), or one both keep. A word the project has in
+ * English only is its koreanName as it is.
  */
-export const ProjectVocabularyEntry = Schema.Struct({
-  term: Schema.String,
-  codeTerm: Schema.NullOr(Schema.String),
+export const VocabularyEntry = Schema.Struct({
+  koreanName: Schema.String,
+  englishName: Schema.NullOr(Schema.String),
   meaning: Schema.String,
   forbiddenSynonyms: Schema.Array(Schema.String),
 });
-export type ProjectVocabularyEntry = typeof ProjectVocabularyEntry.Type;
+export type VocabularyEntry = typeof VocabularyEntry.Type;
 
 /** Reusable, non-normative domain background knowledge (split-wiki `Knowledge/` boundary). */
 export const KnowledgeArticle = Schema.Struct({
@@ -99,7 +100,7 @@ export const KnowledgeArticle = Schema.Struct({
   title: Schema.String,
   summary: Schema.String,
   body: Schema.String,
-  provenance: Provenance,
+  provenance: WikiProvenance,
   relatedDomainSlugs: Schema.Array(Schema.String),
 });
 export type KnowledgeArticle = typeof KnowledgeArticle.Type;
@@ -108,7 +109,7 @@ export type KnowledgeArticle = typeof KnowledgeArticle.Type;
 export const OverlayStatus = Schema.Literals(["draft", "approved", "promoted", "discarded"]);
 
 /**
- * Who opened an Overlay: a Goal, the compile job proposing wiki entries, or the user changing an
+ * Who opened an Overlay: a Goal, the wiki proposal job, or the user changing an
  * entry by hand, whose Overlay is promoted at once.
  */
 export const OverlayOrigin = Schema.Literals(["goal", "wiki_proposal", "user_edit"]);
@@ -124,15 +125,48 @@ export const isOverlayActive = (status: OverlayStatus): boolean =>
     Match.exhaustive,
   );
 
-/** The key spaces of wiki entries, as wiki_overlay_entries.kind stores them. */
+/** The key spaces of wiki entries. */
 export const WikiEntryKind = Schema.Literals([
   "domain_page",
   "domain_rule",
   "adr",
-  "vocabulary_term",
   "knowledge_article",
+  "vocabulary_entry",
 ]);
 export type WikiEntryKind = typeof WikiEntryKind.Type;
+
+export const SpecVersion = Schema.Struct({
+  goalInstanceId: Schema.NonEmptyString,
+  specVersion: Schema.NonEmptyString,
+});
+export type SpecVersion = typeof SpecVersion.Type;
+
+export const WikiHistoryEntry = Schema.Struct({
+  kind: WikiEntryKind,
+  key: Schema.String,
+  before: Schema.NullOr(Schema.String),
+  after: Schema.NullOr(Schema.String),
+  dependency: Schema.Boolean,
+});
+
+export const GoalWikiHistory = Schema.Struct({
+  statement: Schema.NullOr(Schema.String),
+  planVersion: Schema.NullOr(Schema.Int),
+  commits: Schema.Array(Schema.String),
+  assumptions: Schema.Array(Schema.String),
+  id: Schema.Int,
+  action: Schema.Literals(["approved", "reopened", "promoted", "discarded"]),
+  recordedAt: Schema.String,
+  baseRevision: Schema.Int,
+  revisionId: Schema.NullOr(Schema.Int),
+  entries: Schema.Array(
+    Schema.Struct({
+      ...WikiHistoryEntry.fields,
+      current: Schema.NullOr(Schema.String),
+    }),
+  ),
+  questions: Schema.Array(Schema.String),
+});
 
 /** An effective-view value; `fromOverlay` marks one the Goal's Overlay changed. */
 const Viewed = <S extends Schema.Top>(value: S) =>
@@ -146,7 +180,7 @@ export const WikiView = Schema.Struct({
   domainPages: Schema.Array(Viewed(DomainPage)),
   knowledgeArticles: Schema.Array(Viewed(KnowledgeArticle)),
   adrs: Schema.Array(Viewed(Adr)),
-  vocabularyTerms: Schema.Array(Viewed(VocabularyTerm)),
+  vocabularyEntries: Schema.Array(Viewed(WikiVocabularyEntry)),
 });
 export type WikiView = typeof WikiView.Type;
 
@@ -192,7 +226,7 @@ export const WikiIndex = Schema.Struct({
       fromOverlay: Schema.Boolean,
     }),
   ),
-  vocabularyTermCount: Schema.Int,
+  vocabularyEntryCount: Schema.Int,
 });
 export type WikiIndex = typeof WikiIndex.Type;
 
@@ -208,35 +242,43 @@ const Changes = <S extends Schema.Top>(value: S) =>
  * Overlay's entry, removed the Base entry it deletes. An ADR the Overlay newly marks superseded is
  * listed under `superseded`, not `modified`.
  */
-export const OverlayChanges = Schema.Struct({
+const overlayChangesFields = {
   domainPages: Changes(DomainPageHeader),
   domainRules: Changes(DomainRule),
   knowledgeArticles: Changes(KnowledgeArticle),
   adrs: Schema.Struct({ ...Changes(Adr).fields, superseded: Schema.Array(Adr) }),
-  vocabularyTerms: Changes(VocabularyTerm),
-});
+  vocabularyEntries: Changes(WikiVocabularyEntry),
+} as const;
+export const OverlayChanges = Schema.Struct(overlayChangesFields);
 export type OverlayChanges = typeof OverlayChanges.Type;
 
-/** The keys Base holds, each kind apart; vocabulary terms lowercased. */
+/** What a Goal's Overlay changes against Base, with a Korean markdown summary. */
+export const WikiDiff = Schema.Struct({
+  ...overlayChangesFields,
+  summaryMarkdown: Schema.String,
+});
+export type WikiDiff = typeof WikiDiff.Type;
+
+/** The keys Base holds, each kind apart; the vocabulary's names lowercased. */
 export const BaseKeys = Schema.Struct({
   pageSlugs: Schema.Array(Schema.String),
   ruleKeys: Schema.Array(Schema.String),
   knowledgeSlugs: Schema.Array(Schema.String),
   adrIds: Schema.Array(Schema.String),
-  domainTerms: Schema.Array(Schema.String),
-  codeTerms: Schema.Array(Schema.String),
+  koreanNames: Schema.Array(Schema.String),
+  englishNames: Schema.Array(Schema.String),
 });
 export type BaseKeys = typeof BaseKeys.Type;
 
 /** A memory node a wiki entry cites as provenance that later statements corrected or retracted. */
-export const ChallengedProvenanceNode = Schema.Struct({
-  nodeId: Schema.String,
+export const ChallengedProvenanceEntry = Schema.Struct({
+  memoryNodeId: Schema.String,
   appliedCount: Schema.Int,
   unconfirmedCount: Schema.Int,
   latestReason: Schema.NullOr(Schema.String),
-  latestChallengingNodeId: Schema.NullOr(Schema.String),
+  latestChallengingEntryId: Schema.NullOr(Schema.String),
 });
-export type ChallengedProvenanceNode = typeof ChallengedProvenanceNode.Type;
+export type ChallengedProvenanceEntry = typeof ChallengedProvenanceEntry.Type;
 
 /** An Overlay of the project as its list shows it: the Goal's conversation, size and conflicts. */
 export const OverlaySummary = Schema.Struct({
@@ -253,14 +295,11 @@ export const OverlaySummary = Schema.Struct({
 });
 export type OverlaySummary = typeof OverlaySummary.Type;
 
-/** A vocabulary write whose domainTerm or codeTerm another entry already holds, case aside. */
-export class VocabularyTermTaken extends Schema.TaggedError<
-  VocabularyTermTaken,
+/** A vocabulary write whose englishName another entry already has, case aside. */
+export class EnglishNameTaken extends Schema.TaggedError<
+  EnglishNameTaken,
   { readonly brand: unique symbol }
->()("VocabularyTermTaken", {
-  field: Schema.Literals(["domainTerm", "codeTerm"]),
-  term: Schema.String,
-}) {}
+>()("EnglishNameTaken", { englishName: Schema.String }) {}
 
 /** An Overlay write or promotion for a Goal whose Overlay is closed (promoted or discarded). */
 export class OverlayNotActive extends Schema.TaggedError<
@@ -279,15 +318,6 @@ export class OverlayNotFound extends Schema.TaggedError<
   goalInstanceId: Schema.String,
 }) {}
 
-/** The project's Base has never been at this revision. */
-export class WikiRevisionNotFound extends Schema.TaggedError<
-  WikiRevisionNotFound,
-  { readonly brand: unique symbol }
->()("WikiRevisionNotFound", {
-  projectId: Schema.String,
-  revision: Schema.Int,
-}) {}
-
 /** The Goal's Overlay is approved (spec locked) and refuses writes until it is reopened. */
 export class OverlayLocked extends Schema.TaggedError<
   OverlayLocked,
@@ -296,7 +326,7 @@ export class OverlayLocked extends Schema.TaggedError<
   goalInstanceId: Schema.String,
 }) {}
 
-/** The Goal's Overlay has no entries, so its spec cannot be approved. */
+/** The Goal's Overlay changes nothing but the vocabulary, so it has no spec to approve. */
 export class OverlayEmpty extends Schema.TaggedError<
   OverlayEmpty,
   { readonly brand: unique symbol }

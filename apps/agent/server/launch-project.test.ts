@@ -7,7 +7,7 @@ import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { NetAddress } from "effect/net";
 import { homeDirectory } from "memory-agent/host-system";
 import { describe, expect } from "vite-plus/test";
-import { isThisApp, launchFolder, openProject } from "./launch-project";
+import { isThisEngine, launchFolder, openProject, runLaunchRequest } from "./launch-project";
 
 const withPlatform = Effect.fn("LaunchProjectTest.platform")(function* <A, E, R>(
   test: Effect.Effect<A, E, R>,
@@ -79,7 +79,7 @@ describe("launch folder", () => {
   );
 });
 
-describe("opening the folder on the app", () => {
+describe("opening the folder on the engine", () => {
   it.live("adds it, or finds it when it is registered already, and reports refusals", () =>
     Effect.gen(function* () {
       const projects = [{ id: "p-1", root: "/work/known" }];
@@ -113,19 +113,21 @@ describe("opening the folder on the app", () => {
         return yield* Effect.die(new Error("HTTP fixture requires TCP"));
       const baseUrl = `http://127.0.0.1:${address.port}`;
 
-      expect(yield* sdkCall(() => isThisApp(baseUrl))).toBe(true);
-      expect(yield* sdkCall(() => isThisApp("http://127.0.0.1:1"))).toBe(false);
-      expect(yield* sdkCall(() => openProject(baseUrl, "/work/new"))).toEqual({
+      expect(yield* sdkCall(() => isThisEngine(baseUrl))).toBe(true);
+      expect(yield* sdkCall(() => isThisEngine("http://127.0.0.1:1"))).toBe(false);
+      expect(yield* sdkCall(() => runLaunchRequest(openProject(baseUrl, "/work/new")))).toEqual({
         kind: "opened",
         projectId: "p-2",
         added: true,
       });
-      expect(yield* sdkCall(() => openProject(baseUrl, "/work/known"))).toEqual({
+      expect(yield* sdkCall(() => runLaunchRequest(openProject(baseUrl, "/work/known")))).toEqual({
         kind: "opened",
         projectId: "p-1",
         added: false,
       });
-      expect(yield* sdkCall(() => openProject(baseUrl, "/storage/inside"))).toEqual({
+      expect(
+        yield* sdkCall(() => runLaunchRequest(openProject(baseUrl, "/storage/inside"))),
+      ).toEqual({
         kind: "rejected",
         reason: "overlaps_storage",
       });

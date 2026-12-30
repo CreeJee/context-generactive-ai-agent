@@ -1,4 +1,4 @@
-import { gatedTransport } from "../../../tests/support/native-owner.ts";
+import { gatedTransport, workerFile } from "../../../tests/support/native-owner.ts";
 import { withTestPlatform } from "../../../tests/support/platform.ts";
 import { Deferred, Effect, Fiber, FileSystem } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -82,7 +82,7 @@ it("closes native controls on rejected input, queued/active interruption, worker
               bits: 4,
               cacheDirectory: directory,
             },
-            new URL("./worker.ts", import.meta.url),
+            workerFile,
             // Gate transport, not native CPU. Lifetime/cleanup assertion only.
             gatedTransport((command, transport) =>
               OwnerCommand.guards["vector-search-controlled"](command) &&
@@ -129,14 +129,14 @@ it("closes native controls on rejected input, queued/active interruption, worker
             }),
           );
           expect(SearchControl.count()).toBe(baseline + 1);
-          const outcome =
+          const result =
             mode === "failure"
               ? yield* transport.terminate.pipe(
                   Effect.andThen(Effect.flip(Fiber.join(pending))),
                   Effect.map((error) => ({ reason: error.reason, count: SearchControl.count() })),
                 )
               : { reason: "shutdown", count: baseline }; // Scope owns the remaining queued control and worker.
-          expect(outcome).toEqual({
+          expect(result).toEqual({
             reason: mode === "failure" ? "worker-exit" : "shutdown",
             count: baseline,
           });

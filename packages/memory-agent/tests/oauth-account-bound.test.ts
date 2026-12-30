@@ -19,14 +19,14 @@ import { describe, expect } from "vite-plus/test";
 import { SqlClient } from "effect/sql";
 import { Database } from "../src/db/database.ts";
 import { createAccountBoundSubscriptionClients } from "../src/oauth/account-bound.ts";
-import { OAuthProfiles, type ProfileCredentialStore } from "../src/oauth/accounts.ts";
+import { OAuthAccounts, type AccountCredentialStore } from "../src/oauth/accounts.ts";
 import {
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   type CredentialStore,
   type OAuthConnectionStatus,
   type StoredCredential,
-} from "../src/oauth/validation-harness.ts";
-import type { SubscriptionOAuthClient } from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
+import type { SubscriptionOAuthClient } from "../src/oauth/subscription-oauth.ts";
 import { providerProtocols, type OAuthProvider } from "../src/oauth/protocol.ts";
 import { createSubscriptionProvider } from "../src/providers/subscription-provider.ts";
 import { createSubscriptionRuntime } from "../src/providers/subscription-runtime.ts";
@@ -59,7 +59,7 @@ const fakeClient = (
   operations: Partial<SubscriptionOAuthClient> = {},
 ): SubscriptionOAuthClient => ({
   status: Effect.succeed(connection(provider, true)),
-  modelCatalog: Effect.succeed([]),
+  modelList: Effect.succeed([]),
   subscriptionUsage: Effect.die("unexpected usage lookup"),
   stream: () => Stream.empty,
   refreshForValidation: Effect.succeed(connection(provider, true)),
@@ -67,38 +67,38 @@ const fakeClient = (
   startLogin: () => Effect.die("unexpected login"),
   ...operations,
 });
-/** A profile store over a fresh database that `seed` filled before the store first read it. */
-const seededProfiles = Effect.fn("oauthBound.seededProfiles")(function* <E>(
+/** An account store over a fresh database that `seed` filled before the store first read it. */
+const seededAccounts = Effect.fn("oauthBound.seededAccounts")(function* <E>(
   seed: Effect.Effect<unknown, E, SqlClient.SqlClient>,
 ) {
   const database = yield* Layer.build(Database.layer(":memory:"));
   yield* Effect.provideContext(seed, database);
   const services = yield* Layer.build(
-    OAuthProfiles.layer.pipe(Layer.provide(Layer.succeedContext(database))),
+    OAuthAccounts.layer.pipe(Layer.provide(Layer.succeedContext(database))),
   );
-  return Context.get(services, OAuthProfiles);
+  return Context.get(services, OAuthAccounts);
 });
-/** Two profiles with intact vault slots; the first is selected. */
+/** Two accounts with intact vault slots; the first is selected. */
 const dbFixture = Effect.fn("oauthBound.dbFixture")(function* (provider: OAuthProvider = "openai") {
-  const profiles = yield* seededProfiles(
+  const accounts = yield* seededAccounts(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* Effect.forEach(
         ids,
         (id, index) =>
-          sql`INSERT INTO oauth_profiles(id, provider, label, selected, created_at)
+          sql`INSERT INTO accounts(id, provider, label, selected, created_at)
           VALUES (${id}, ${provider}, ${`account ${index}`}, ${index === 0 ? 1 : 0}, ${index})`,
         { discard: true, concurrency: 1 },
       );
     }),
   );
-  const vault: ProfileCredentialStore = {
+  const vault: AccountCredentialStore = {
     read: () => Effect.succeed(storedCredential),
     write: () => Effect.void,
     remove: () => Effect.void,
   };
-  const select = (id: string) => profiles.select(provider, id, vault);
-  return { profiles, select };
+  const select = (id: string) => accounts.select(provider, id, vault);
+  return { accounts, select };
 });
 
 describe("account-bound subscription provider", () => {
@@ -107,10 +107,10 @@ describe("account-bound subscription provider", () => {
     (provider) =>
       Effect.gen(function* () {
         const legacyId = `legacy-${provider}`;
-        const profiles = yield* seededProfiles(
+        const accounts = yield* seededAccounts(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* sql`INSERT INTO oauth_profiles(id, provider, label, selected, created_at)
+            yield* sql`INSERT INTO accounts(id, provider, label, selected, created_at)
               VALUES (${legacyId}, ${provider}, 'old account', 1, 0)`;
           }),
         );
@@ -122,7 +122,7 @@ describe("account-bound subscription provider", () => {
         const vault = MutableHashMap.fromIterable<string, StoredCredential>([
           [legacyId, credential],
         ]);
-        const accounts: ProfileCredentialStore = {
+        const accountCredentials: AccountCredentialStore = {
           read: (_provider, id) =>
             Effect.sync(() => Option.getOrNull(MutableHashMap.get(vault, id))),
           write: (_provider, id, value) =>
@@ -146,7 +146,7 @@ describe("account-bound subscription provider", () => {
         const created: string[] = [];
         const finish = MutableRef.make<Effect.Effect<boolean>>(Effect.die("login not started"));
         const bound = yield* createAccountBoundSubscriptionClients({
-          profiles,
+          accounts,
           provider: provider,
           createClient: (id) =>
             Effect.succeed(
@@ -175,14 +175,14 @@ describe("account-bound subscription provider", () => {
                   }),
               }),
             ),
-          accounts: accounts,
+          accountCredentials: accountCredentials,
           legacy: legacy,
         });
         const configured = yield* createSubscriptionProvider({
           protocol: providerProtocols[provider],
           config: { read: Effect.succeed({}), update: (patch) => Effect.succeed(patch) },
           client: bound.client,
-          catalogKey: bound.catalogKey,
+          modelListKey: bound.modelListKey,
         });
         yield* Effect.forEach(
           [0, 1],
@@ -190,10 +190,10 @@ describe("account-bound subscription provider", () => {
             expect(AuthConnectionState.$is("signed-out")(yield* configured.auth.disconnect)).toBe(
               true,
             );
-            expect(yield* profiles.list(provider)).toEqual([]);
+            expect(yield* accounts.list(provider)).toEqual([]);
             yield* rejects(Effect.scoped(bound.forRun), "not_connected");
             expect(AuthConnectionState.$is("pending")(yield* configured.auth.connect)).toBe(true);
-            expect(yield* profiles.list(provider)).toEqual([]);
+            expect(yield* accounts.list(provider)).toEqual([]);
             yield* MutableRef.get(finish);
             expect(
               AuthConnectionState.$is("signed-in")(
@@ -206,7 +206,7 @@ describe("account-bound subscription provider", () => {
                 ),
               ),
             ).toBe(true);
-            expect(yield* profiles.list(provider)).toMatchObject([
+            expect(yield* accounts.list(provider)).toMatchObject([
               { id: created[round], provider, selected: true },
             ]);
             yield* Effect.scoped(bound.forRun);
@@ -215,7 +215,7 @@ describe("account-bound subscription provider", () => {
         );
         expect(MutableRef.get(legacyRemoved)).toBe(true);
         expect(EffectArray.dedupe(created).length).toBe(2);
-        expect(profiles.committed(provider).legacyRemoved).toBe(true);
+        expect(accounts.committed(provider).legacyRemoved).toBe(true);
       }).pipe(withOAuthTestPlatform),
   );
 
@@ -223,14 +223,14 @@ describe("account-bound subscription provider", () => {
     "%s leaves no newly connected account",
     (intent) =>
       Effect.gen(function* () {
-        const profiles = yield* seededProfiles(
+        const accounts = yield* seededAccounts(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* sql`INSERT INTO oauth_legacy_removed(provider, removed_at) VALUES ('openai', 0)`;
           }),
         );
         const removed: string[] = [];
-        const accounts: ProfileCredentialStore = {
+        const accountCredentials: AccountCredentialStore = {
           read: () => Effect.succeed(null),
           write: () => Effect.void,
           remove: (_provider, id) =>
@@ -241,7 +241,7 @@ describe("account-bound subscription provider", () => {
         const disconnected = Effect.succeed(connection("openai", false));
         const finish = MutableRef.make<Effect.Effect<boolean>>(Effect.die("login not started"));
         const bound = yield* createAccountBoundSubscriptionClients({
-          profiles,
+          accounts,
           provider: "openai",
           createClient: () =>
             Effect.succeed(
@@ -252,12 +252,15 @@ describe("account-bound subscription provider", () => {
                   Effect.gen(function* () {
                     const completion = yield* Deferred.make<
                       OAuthConnectionStatus,
-                      OAuthHarnessError
+                      SubscriptionOAuthError
                     >();
                     MutableRef.set(
                       finish,
                       intent === "reject"
-                        ? Deferred.fail(completion, OAuthHarnessError.fromCode("provider_rejected"))
+                        ? Deferred.fail(
+                            completion,
+                            SubscriptionOAuthError.fromCode("provider_rejected"),
+                          )
                         : Deferred.succeed(completion, connection("openai", true)),
                     );
                     return {
@@ -270,14 +273,14 @@ describe("account-bound subscription provider", () => {
                   }),
               }),
             ),
-          accounts: accounts,
+          accountCredentials: accountCredentials,
         });
         const attempt = yield* bound.client.startLogin;
         yield* Effect.when(attempt.cancel, Effect.succeed(intent === "cancel"));
         yield* MutableRef.get(finish);
         yield* rejects(attempt.completed, intent === "cancel" ? "cancelled" : "provider_rejected");
         expect(removed).toHaveLength(1);
-        expect(yield* profiles.list("openai")).toEqual([]);
+        expect(yield* accounts.list("openai")).toEqual([]);
         expect((yield* bound.client.status).connected).toBe(false);
         yield* rejects(Effect.scoped(bound.forRun), "not_connected");
       }).pipe(withOAuthTestPlatform),
@@ -285,7 +288,7 @@ describe("account-bound subscription provider", () => {
 
   effectTest.live("a failed slot cleanup keeps the login's own failure", () =>
     Effect.gen(function* () {
-      const profiles = yield* seededProfiles(
+      const accounts = yield* seededAccounts(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`INSERT INTO oauth_legacy_removed(provider, removed_at) VALUES ('openai', 0)`;
@@ -293,7 +296,7 @@ describe("account-bound subscription provider", () => {
       );
       const disconnected = Effect.succeed(connection("openai", false));
       const bound = yield* createAccountBoundSubscriptionClients({
-        profiles,
+        accounts,
         provider: "openai",
         createClient: () =>
           Effect.succeed(
@@ -304,16 +307,17 @@ describe("account-bound subscription provider", () => {
                 Effect.succeed({
                   provider: "openai" as const,
                   authorizationUrl: "https://example.com/login",
-                  completed: Effect.fail(OAuthHarnessError.fromCode("provider_rejected")),
+                  completed: Effect.fail(SubscriptionOAuthError.fromCode("provider_rejected")),
                   cancel: Effect.void,
                   receiveCallback: () => Effect.die("unexpected pasted callback"),
                 }),
             }),
           ),
-        accounts: {
+        accountCredentials: {
           read: () => Effect.succeed(null),
           write: () => Effect.void,
-          remove: () => Effect.fail(OAuthHarnessError.fromCode("credential_store_unavailable")),
+          remove: () =>
+            Effect.fail(SubscriptionOAuthError.fromCode("credential_store_unavailable")),
         },
       });
       const attempt = yield* bound.client.startLogin;
@@ -322,14 +326,14 @@ describe("account-bound subscription provider", () => {
   );
 
   effectTest.live(
-    "catalog/status and a pinned run keep their original account on A/B switches",
+    "model list/status and a pinned run keep their original account on A/B switches",
     () =>
       Effect.gen(function* () {
-        const { profiles, select } = yield* dbFixture();
+        const { accounts, select } = yield* dbFixture();
         const calls: string[] = [];
         const created: string[] = [];
         const bound = yield* createAccountBoundSubscriptionClients({
-          profiles,
+          accounts,
           provider: "openai",
           createClient: (id) =>
             Effect.sync(() => {
@@ -339,8 +343,8 @@ describe("account-bound subscription provider", () => {
                   calls.push(`status:${id}`);
                   return connection("openai", true);
                 }),
-                modelCatalog: Effect.sync(() => {
-                  calls.push(`catalog:${id}`);
+                modelList: Effect.sync(() => {
+                  calls.push(`model list:${id}`);
                   return [{ models: [{ slug: `model-${id}` }] }];
                 }),
                 stream: () =>
@@ -355,7 +359,7 @@ describe("account-bound subscription provider", () => {
               });
             }),
         });
-        const runtime = createSubscriptionRuntime("openai", bound.forRun);
+        const runtime = createSubscriptionRuntime({ provider: "openai", client: bound.forRun });
         const selection = {
           provider: "openai",
           model: "gpt-test",
@@ -365,13 +369,13 @@ describe("account-bound subscription provider", () => {
         const firstModel = yield* Scope.make();
         yield* Scope.provide(runtime.model(selection, run), firstModel);
         const aRun = yield* bound.forRun;
-        expect(bound.catalogKey()).toBe(ids[0]);
+        expect(bound.modelListKey()).toBe(ids[0]);
         yield* select(ids[1]);
         const secondModel = yield* Scope.make();
         yield* Scope.provide(runtime.model(selection, run), secondModel);
         const bRun = yield* bound.forRun;
         yield* bound.client.status;
-        yield* bound.client.modelCatalog;
+        yield* bound.client.modelList;
         yield* Stream.runDrain(aRun.stream("{}"));
         yield* Stream.runDrain(bRun.stream("{}"));
         yield* aRun.refreshForValidation;
@@ -379,7 +383,7 @@ describe("account-bound subscription provider", () => {
         expect(created).toEqual([ids[0], ids[1]]);
         expect(calls).toEqual([
           `status:${ids[1]}`,
-          `catalog:${ids[1]}`,
+          `model list:${ids[1]}`,
           `stream:${ids[0]}`,
           `stream:${ids[1]}`,
           `refresh:${ids[0]}`,
@@ -391,19 +395,19 @@ describe("account-bound subscription provider", () => {
   );
 
   effectTest.effect(
-    "OpenAI model cache and context window cannot leak across selected profiles",
+    "OpenAI model cache and context window cannot leak across selected accounts",
     () =>
       Effect.gen(function* () {
-        const { profiles, select } = yield* dbFixture();
+        const { accounts, select } = yield* dbFixture();
         const requests: string[] = [];
 
         const bound = yield* createAccountBoundSubscriptionClients({
-          profiles,
+          accounts,
           provider: "openai",
           createClient: (id) =>
             Effect.succeed(
               fakeClient("openai", {
-                modelCatalog: Effect.sync(() => {
+                modelList: Effect.sync(() => {
                   requests.push(id!);
                   return [
                     {
@@ -423,7 +427,7 @@ describe("account-bound subscription provider", () => {
           protocol: providerProtocols.openai,
           config: { read: Effect.succeed({}), update: (patch) => Effect.succeed(patch) },
           client: bound.client,
-          catalogKey: bound.catalogKey,
+          modelListKey: bound.modelListKey,
         });
         expect((yield* provider.models.list).map((m) => m.id)).toEqual(["model-a"]);
         expect(provider.contextWindow("model-a")).toBe(100_000);
@@ -436,10 +440,10 @@ describe("account-bound subscription provider", () => {
   );
 
   effectTest.live(
-    "an active run blocks only its own profile deletion until released, even after A/B switch",
+    "an active run blocks only its own account deletion until released, even after A/B switch",
     () =>
       Effect.gen(function* () {
-        const { profiles, select } = yield* dbFixture();
+        const { accounts, select } = yield* dbFixture();
         const credential: StoredCredential = {
           accessToken: "fake",
           refreshToken: "fake",
@@ -448,7 +452,7 @@ describe("account-bound subscription provider", () => {
         const vault = MutableHashMap.fromIterable<string, StoredCredential>(
           Iterable.map(ids, (id) => [id, credential]),
         );
-        const accounts: ProfileCredentialStore = {
+        const accountCredentials: AccountCredentialStore = {
           read: (_provider, id) =>
             Effect.sync(() => Option.getOrNull(MutableHashMap.get(vault, id))),
           write: (_provider, id, value) =>
@@ -466,7 +470,7 @@ describe("account-bound subscription provider", () => {
           remove: () => Effect.void,
         };
         const bound = yield* createAccountBoundSubscriptionClients({
-          profiles,
+          accounts,
           provider: "openai",
           createClient: () => Effect.succeed(fakeClient("openai")),
         });
@@ -475,17 +479,23 @@ describe("account-bound subscription provider", () => {
         yield* select(ids[1]);
         const pinnedB = yield* Scope.make();
         yield* Scope.provide(bound.forRun, pinnedB);
-        yield* rejects(profiles.remove("openai", ids[0], accounts, legacy), "oauth_profile_in_use");
+        yield* rejects(
+          accounts.remove("openai", ids[0], accountCredentials, legacy),
+          "oauth_account_in_use",
+        );
         expect(MutableHashMap.has(vault, ids[0])).toBe(true);
         yield* Scope.close(pinnedA, Exit.void);
         yield* Scope.close(pinnedA, Exit.void); // release is idempotent
-        yield* profiles.remove("openai", ids[0], accounts, legacy);
+        yield* accounts.remove("openai", ids[0], accountCredentials, legacy);
         expect(MutableHashMap.has(vault, ids[0])).toBe(false);
         expect(MutableHashMap.has(vault, ids[1])).toBe(true);
-        expect((yield* profiles.list("openai")).filter((p) => p.selected).map((p) => p.id)).toEqual(
+        expect((yield* accounts.list("openai")).filter((p) => p.selected).map((p) => p.id)).toEqual(
           [ids[1]],
         );
-        yield* rejects(profiles.remove("openai", ids[1], accounts, legacy), "oauth_profile_in_use");
+        yield* rejects(
+          accounts.remove("openai", ids[1], accountCredentials, legacy),
+          "oauth_account_in_use",
+        );
         yield* Scope.close(pinnedB, Exit.void);
       }).pipe(withOAuthTestPlatform),
   );
@@ -494,7 +504,7 @@ describe("account-bound subscription provider", () => {
     "a pending vault deletion rejects a newly started run before any credential is removed",
     () =>
       Effect.gen(function* () {
-        const { profiles } = yield* dbFixture();
+        const { accounts } = yield* dbFixture();
         const reading = yield* Deferred.make<void>();
         const held = yield* Deferred.make<void>();
         yield* Effect.addFinalizer(() => Deferred.succeed(held, undefined));
@@ -503,7 +513,7 @@ describe("account-bound subscription provider", () => {
           refreshToken: "fake",
           expiresAt: 123,
         };
-        const accounts: ProfileCredentialStore = {
+        const accountCredentials: AccountCredentialStore = {
           read: () =>
             Effect.gen(function* () {
               yield* Deferred.succeed(reading, undefined);
@@ -519,16 +529,21 @@ describe("account-bound subscription provider", () => {
           remove: () => Effect.void,
         };
         const bound = yield* createAccountBoundSubscriptionClients({
-          profiles,
+          accounts,
           provider: "openai",
           createClient: () => Effect.succeed(fakeClient("openai")),
         });
         const removal = yield* Effect.forkChild(
-          profiles.remove("openai", ids[0], accounts, legacy).pipe(Effect.uninterruptible),
+          accounts
+            .remove("openai", ids[0], accountCredentials, legacy)
+            .pipe(Effect.uninterruptible),
         );
         yield* Deferred.await(reading);
-        yield* rejects(Effect.scoped(bound.forRun), "oauth_profile_removing");
-        yield* rejects(profiles.select("openai", ids[0], accounts), "oauth_profile_removing");
+        yield* rejects(Effect.scoped(bound.forRun), "oauth_account_removing");
+        yield* rejects(
+          accounts.select("openai", ids[0], accountCredentials),
+          "oauth_account_removing",
+        );
         yield* Deferred.succeed(held, undefined);
         yield* Fiber.join(removal);
         yield* Effect.scoped(bound.forRun); // fallback selected B can run
@@ -537,11 +552,11 @@ describe("account-bound subscription provider", () => {
 
   effectTest.live("leases are provider-scoped on the same database", () =>
     Effect.gen(function* () {
-      const { profiles } = yield* dbFixture();
+      const { accounts } = yield* dbFixture();
       yield* Effect.scoped(
         Effect.andThen(
-          profiles.acquireRun("openai", ids[0]),
-          profiles.acquireRun("anthropic", ids[0]),
+          accounts.acquireRun("openai", ids[0]),
+          accounts.acquireRun("anthropic", ids[0]),
         ),
       );
     }).pipe(withOAuthTestPlatform),

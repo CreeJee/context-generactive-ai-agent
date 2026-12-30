@@ -15,9 +15,9 @@ import { optionalProperty } from "../optional-property.ts";
 import { fromPrompt, toPrompt } from "./prompt.ts";
 
 /**
- * The history a provider request carries, built from stored messages the way TanStack 1.0 built it
- * (`transformMessagesForReplay`, then `sanitizeProviderRequest`). A conversation continued after
- * the switch must send the requests it sent before.
+ * The history a provider request carries, built from stored messages: replayed for the model it goes
+ * to, then sanitized. The golden requests under `tests/model/__golden__` keep the result, so a
+ * conversation goes on with the requests it sent before.
  */
 
 type AssistantMessage = Extract<StoredMessage, { readonly role: "assistant" }>;
@@ -105,7 +105,7 @@ const freeId = (rule: ReplayTarget["toolCallId"], id: string, used: HashSet.Hash
   Arr.findFirst(Arr.range(0, 999), (attempt) =>
     Option.liftPredicate(rule(id, attempt), (candidate) => !HashSet.has(used, candidate)),
   ).pipe(
-    // The same limit as TanStack: a rule that never yields a free id is a bug in the rule.
+    // A rule that never yields a free id is a bug in the rule.
     Option.getOrThrowWith(() => new Error(`Tool ID rule could not allocate a unique ID for ${id}`)),
   );
 

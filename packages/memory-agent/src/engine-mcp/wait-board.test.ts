@@ -1,26 +1,26 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Queue, Ref, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import type { AppEventFrame } from "../events/contracts.ts";
+import type { ChangeStreamFrame } from "../events/contracts.ts";
 import { type WaitSnapshot, waitForBoard, wakeReason } from "./wait-board.ts";
 
-const card = {
+const goalTask = {
   id: "a",
   status: "ready",
   dependsOn: [],
-  held: false,
+  suspended: false,
   awaitingApproval: false,
   failures: 0,
   notBefore: null,
-  stop: null,
+  pendingReason: null,
   commitSha: null,
 };
 
 const running = {
-  loopStopped: false,
+  orchestrationStopped: false,
   paused: false,
   plannerStalled: false,
-  allHeld: false,
+  allGoalTasksSuspended: false,
   merge: null,
 };
 
@@ -28,30 +28,31 @@ const quiet: WaitSnapshot = {
   goal: { status: "active" },
   stageOnly: false,
   plan: { version: 1, status: "executing" },
-  kanbanActive: true,
   running,
-  cards: [card],
+  goalTasks: [goalTask],
   decisions: [],
   approvals: [],
   overlay: { status: null, specEntries: 0 },
 };
 
-const changedFrame: AppEventFrame = {
+const changedFrame: ChangeStreamFrame = {
   id: "1",
   event: "changed",
   data: { scope: "session", projectId: "p", sessionId: "s", topic: "run-state", revision: 1 },
 };
 
 describe("wakeReason", () => {
-  it("puts an open decision before every held card", () => {
+  it("puts an open decision before all Goal tasks being suspended", () => {
     expect(
       wakeReason({
         ...quiet,
         decisions: [{ request: "r" }],
-        running: { ...running, allHeld: true },
+        running: { ...running, allGoalTasksSuspended: true },
       }),
     ).toBe("decision");
-    expect(wakeReason({ ...quiet, running: { ...running, allHeld: true } })).toBe("all_held");
+    expect(wakeReason({ ...quiet, running: { ...running, allGoalTasksSuspended: true } })).toBe(
+      "all_goal_tasks_suspended",
+    );
   });
 
   it("counts a draft Overlay as an approval only when it has a spec entry", () => {
@@ -64,47 +65,48 @@ describe("wakeReason", () => {
       ...quiet,
       stageOnly: true,
       plan: { version: 1, status: "ready" },
-      kanbanActive: false,
     };
     expect(wakeReason({ ...staged, running: null })).toBe("staged");
     expect(wakeReason(staged)).toBeNull();
   });
 
-  it("is blocked when no card works, can run or waits out a delay", () => {
-    expect(wakeReason({ ...quiet, cards: [{ ...card, status: "blocked" }] })).toBe("blocked");
+  it("is blocked when no Goal task works, can run or waits out a delay", () => {
+    expect(wakeReason({ ...quiet, goalTasks: [{ ...goalTask, status: "blocked" }] })).toBe(
+      "blocked",
+    );
     expect(
       wakeReason({
         ...quiet,
-        cards: [
-          { ...card, status: "blocked" },
-          { ...card, id: "b" },
+        goalTasks: [
+          { ...goalTask, status: "blocked" },
+          { ...goalTask, id: "b" },
         ],
       }),
     ).toBeNull();
   });
 
-  it("counts a delay only on a card the loop starts once it ends", () => {
-    const blockedWith = (delayed: WaitSnapshot["cards"][number]) =>
-      wakeReason({ ...quiet, cards: [{ ...card, status: "blocked" }, delayed] });
-    const due = { ...card, id: "b", notBefore: 1 };
+  it("counts a delay only on a Goal task Goal orchestration starts once it ends", () => {
+    const blockedWith = (delayed: WaitSnapshot["goalTasks"][number]) =>
+      wakeReason({ ...quiet, goalTasks: [{ ...goalTask, status: "blocked" }, delayed] });
+    const due = { ...goalTask, id: "b", notBefore: 1 };
     expect(blockedWith(due)).toBeNull();
-    expect(blockedWith({ ...due, held: true })).toBe("blocked");
+    expect(blockedWith({ ...due, suspended: true })).toBe("blocked");
     expect(blockedWith({ ...due, dependsOn: ["a"] })).toBe("blocked");
   });
 
-  it("reads a merge made by hand as merged, after loop_stopped", () => {
+  it("reads a merge made by hand as merged, after orchestration_stopped", () => {
     const merged = { ...quiet, running: { ...running, merge: { state: "ManualMerge" } } };
     expect(wakeReason(merged)).toBe("merged");
-    expect(wakeReason({ ...merged, running: { ...merged.running, loopStopped: true } })).toBe(
-      "loop_stopped",
-    );
+    expect(
+      wakeReason({ ...merged, running: { ...merged.running, orchestrationStopped: true } }),
+    ).toBe("orchestration_stopped");
   });
 });
 
 /** A fake session stream that starts with its ready frame and records when it ends. */
 const fakeBoard = (snapshot: WaitSnapshot) =>
   Effect.gen(function* () {
-    const frames = yield* Queue.unbounded<AppEventFrame>();
+    const frames = yield* Queue.unbounded<ChangeStreamFrame>();
     yield* Queue.offer(frames, { event: "ready", data: { revision: 0 } });
     const closed = yield* Ref.make(false);
     const board = yield* Ref.make(snapshot);
@@ -134,11 +136,11 @@ describe("waitForBoard", () => {
         waitForBoard({ ...fake, timeoutMs: 1000, waitForChange: true }),
       );
       yield* Deferred.await(fake.firstRead);
-      yield* Ref.set(fake.board, { ...quiet, cards: [{ ...card, failures: 1 }] });
+      yield* Ref.set(fake.board, { ...quiet, goalTasks: [{ ...goalTask, failures: 1 }] });
       yield* Queue.offer(fake.frames, changedFrame);
       const answer = yield* Fiber.join(fiber);
       expect(answer.reason).toBe("changed");
-      expect(answer.snapshot.cards[0]?.failures).toBe(1);
+      expect(answer.snapshot.goalTasks[0]?.failures).toBe(1);
       expect(yield* Ref.get(fake.closed)).toBe(true);
     }),
   );

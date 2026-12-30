@@ -9,7 +9,7 @@ import {
   type StoredUserMessage,
   contentText,
 } from "../chat-store/schema.ts";
-import { RunStore } from "../loop/store.ts";
+import { RunStore } from "../runs/store.ts";
 import {
   HistoryPageRequest,
   HistoryPageSnapshot,
@@ -18,8 +18,7 @@ import {
 
 /**
  * The chat API's `snapshot`: a page of the thread's shown messages, each run of transcript messages
- * shown as one message the way TanStack's `modelMessagesToUIMessages` showed it, with the run still
- * going and the approvals the thread waits for.
+ * shown as one message, with the run still going and the approvals the thread waits for.
  */
 
 const decodeShown = Schema.decodeEffect(Schema.fromJsonString(StoredShownMessages));
@@ -81,7 +80,7 @@ const partsAfter = (parts: ReadonlyArray<MessagePart>, message: StoredMessage) =
   );
 
 /** One shown message as the page shows it; a result without its call is the assistant's. */
-export const shownMessage = ({
+const shownMessage = ({
   id,
   messages,
 }: {
@@ -91,9 +90,9 @@ export const shownMessage = ({
   const [first] = messages;
   const parts = messages.reduce(partsAfter, []);
   if (first.role !== "user") return { id, role: "assistant", parts };
-  return first.orchestrator === undefined
+  return first.modelNotice === undefined
     ? { id, role: "user", parts }
-    : { id, role: "orchestrator", note: first.orchestrator, parts };
+    : { id, role: "engine", note: first.modelNotice, parts };
 };
 
 const noMessages: Pick<ChatSnapshot, "messages" | "older"> = { messages: [], older: null };

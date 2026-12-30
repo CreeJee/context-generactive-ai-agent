@@ -3,7 +3,7 @@ import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { projectUnder } from "../../src/index.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { git } from "../../src/testing/kanban.ts";
+import { git } from "../../src/testing/goal-board.ts";
 import type { ScriptedResponder, ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { openPage } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -78,7 +78,7 @@ const create = (worktreePath: string) =>
     const env = yield* TestEnv;
     return yield* env.use(
       Effect.flatMap(Sessions, (sessions) =>
-        sessions.create(env.project.id, null, null, null, null, worktreePath),
+        sessions.create(env.project.id, null, null, null, worktreePath),
       ),
     );
   });
@@ -90,7 +90,7 @@ testAgent({ testProvider: { responder } })("a conversation in a worktree", (it) 
       const session = yield* create(folder);
       expect(session.worktreePath).toBe(folder);
       expect(session.branch).toBe("kept");
-      // A folder below the worktree's top is not where the project sits in that checkout.
+      // A folder below the worktree's top is not where the project sits in that worktree.
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       yield* fs.makeDirectory(path.join(folder, "inside"));
@@ -193,7 +193,7 @@ testAgent({ testProvider: { responder } })("a conversation in a worktree", (it) 
         expect(projectUnder(project, migrated).root).toBe(root);
         expect((yield* sessions.projectForRun(project, migrated)).root).toBe(folder);
         const elsewhere = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
-          prefix: "not-a-checkout-",
+          prefix: "not-a-worktree-",
         });
         expect(
           (yield* sessions.projectForRun(project, { ...migrated, worktreePath: elsewhere })).root,

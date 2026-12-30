@@ -1,8 +1,12 @@
 import { Array as EffectArray, Effect, HashSet, Schema } from "effect";
-import { inScope, isChangeAuthority, type MemoryScope, scopedChain } from "./changes.ts";
-import { Graph, type Provenance } from "./graph.ts";
-import { Interpretations, type Interpretation, type PendingChange } from "./interpretations.ts";
-import { Nodes, textWindow, type EvidencePage, type Node } from "./nodes.ts";
+import { inScope, isChangeAuthority, type MemoryScope, scopedChain } from "./corrections.ts";
+import { MemoryEdgeSearch, type Provenance } from "./edge-search.ts";
+import {
+  StatementInterpretations,
+  type StatementInterpretation,
+  type PendingChange,
+} from "./interpretations.ts";
+import { MemoryNodes, textWindow, type EvidencePage, type MemoryNode } from "./nodes.ts";
 import { MemorySearch } from "./search.ts";
 
 const ReadStage = Schema.Literals([
@@ -30,7 +34,7 @@ type EvidenceAssessment =
   | { readonly kind: "no_recorded_change" };
 
 interface Change {
-  readonly source: Node;
+  readonly source: MemoryNode;
   readonly targetId: string;
   readonly relation: "corrects" | "retracts";
   readonly status: "applied" | "unconfirmed";
@@ -53,7 +57,7 @@ const provenanceLimit = 4;
 const storageRead = <A, E>(stage: ReadStage, read: Effect.Effect<A, E>) =>
   Effect.mapError(read, () => EvidenceReadFailed.make({ reason: StorageRead.make({ stage }) }));
 
-/** What this read may show: the projects recall allows, and the conversations the user linked. */
+/** What this read may show: the projects the memory search allows, and the conversations the user linked. */
 const visibleScope = Effect.fnUntraced(function* (
   projectId: string,
   crossProject: boolean,
@@ -69,10 +73,10 @@ const visibleScope = Effect.fnUntraced(function* (
   );
 });
 
-/** The visible chain of a node; an unknown or out-of-scope node fails with NoSuchElementError. */
+/** The visible chain of a memory node; an unknown or out-of-scope memory node fails with NoSuchElementError. */
 const visibleTrace = Effect.fnUntraced(function* (id: string, allowed: MemoryScope) {
-  const graph = yield* Graph;
-  const trace = yield* storageRead("trace", graph.trace(id));
+  const linkSearch = yield* MemoryEdgeSearch;
+  const trace = yield* storageRead("trace", linkSearch.trace(id));
   const chain = yield* Effect.succeed(scopedChain(trace, allowed)).pipe(
     Effect.filterOrFail(EffectArray.isReadonlyArrayNonEmpty),
   );
@@ -80,8 +84,8 @@ const visibleTrace = Effect.fnUntraced(function* (id: string, allowed: MemorySco
 });
 
 /** Pending corrections/retractions of the chain by authorized sources, with those sources. */
-const pendingChanges = Effect.fnUntraced(function* (chain: readonly Node[]) {
-  const interpretations = yield* Interpretations;
+const pendingChanges = Effect.fnUntraced(function* (chain: readonly MemoryNode[]) {
+  const interpretations = yield* StatementInterpretations;
   return yield* storageRead(
     "pending_changes",
     interpretations.pendingChanges(chain.map((entry) => entry.id)),
@@ -93,23 +97,23 @@ const pendingChanges = Effect.fnUntraced(function* (chain: readonly Node[]) {
  * in trace order. A question later resolved into an applied relation is no longer unconfirmed.
  */
 function collectChanges(
-  chain: readonly Node[],
+  chain: readonly MemoryNode[],
   trace: Provenance | null,
   pending: readonly PendingChange[],
 ) {
-  const hasAuthority = (source: Node, targetId: string) => {
+  const hasAuthority = (source: MemoryNode, targetId: string) => {
     const target = chain.find((entry) => entry.id === targetId);
     return target !== undefined && isChangeAuthority(source, target);
   };
   const applied: Change[] = (trace?.challengedBy ?? [])
-    .filter((change) => hasAuthority(change.node, change.target))
+    .filter((change) => hasAuthority(change.memoryNode, change.target))
     .map((change) => ({
-      source: change.node,
+      source: change.memoryNode,
       targetId: change.target,
       relation: change.kind,
       status: "applied",
     }));
-  const resolved = (source: Node, entry: PendingChange) =>
+  const resolved = (source: MemoryNode, entry: PendingChange) =>
     applied.some(
       (change) =>
         change.source.id === source.id &&
@@ -133,15 +137,15 @@ function collectChanges(
 }
 
 /** Exact excerpts retain UTF-16 source coordinates and a continuation, never a generated summary. */
-function excerpt(node: Node) {
-  const window = textWindow(node.text, 0, relatedCharacters);
+function excerpt(memoryNode: MemoryNode) {
+  const window = textWindow(memoryNode.text, 0, relatedCharacters);
   return {
-    id: node.id,
-    kind: node.kind,
-    projectId: node.projectId,
-    sessionId: node.sessionId,
-    recordedAt: node.createdAt,
-    detail: node.detail,
+    id: memoryNode.id,
+    kind: memoryNode.kind,
+    projectId: memoryNode.projectId,
+    sessionId: memoryNode.sessionId,
+    recordedAt: memoryNode.createdAt,
+    detail: memoryNode.detail,
     text: window.text,
     span: { start: 0, end: window.text.length, unit: "utf16" as const },
     nextOffset: window.nextOffset,
@@ -163,27 +167,27 @@ function assess(id: string, traced: boolean, changes: readonly Change[]): Eviden
 }
 
 function assemble(
-  node: Node,
+  memoryNode: MemoryNode,
   page: EvidencePage,
   trace: Provenance | null,
-  chain: readonly Node[],
+  chain: readonly MemoryNode[],
   found: readonly Change[],
 ) {
   // Keep direct applied changes ahead of contextual/pending ones; assess the complete set.
   const priority = (change: Change) =>
-    (change.status === "applied" ? 2 : 0) + (change.targetId === node.id ? 1 : 0);
+    (change.status === "applied" ? 2 : 0) + (change.targetId === memoryNode.id ? 1 : 0);
   const changes = [...found].toSorted(
     (a, b) => priority(b) - priority(a) || b.source.seq - a.source.seq,
   );
   const causes = chain.slice(1);
   return {
     ...page,
-    projectId: node.projectId,
-    sessionId: node.sessionId,
-    createdAt: node.createdAt,
-    detail: node.detail,
+    projectId: memoryNode.projectId,
+    sessionId: memoryNode.sessionId,
+    createdAt: memoryNode.createdAt,
+    detail: memoryNode.detail,
     evidenceContext: {
-      assessment: assess(node.id, trace !== null, changes),
+      assessment: assess(memoryNode.id, trace !== null, changes),
       hasUnconfirmedChanges: changes.some((change) => change.status === "unconfirmed"),
       provenanceScopeLimited: trace !== null && chain.length < trace.chain.length,
       sourceSpan: {
@@ -204,26 +208,26 @@ function assemble(
   };
 }
 
-function summary(node: Node) {
+function summary(memoryNode: MemoryNode) {
   return {
-    id: node.id,
-    kind: node.kind,
-    projectId: node.projectId,
-    createdAt: node.createdAt,
-    snippet: node.text.slice(0, traceSnippetCharacters),
-    detail: node.detail,
+    id: memoryNode.id,
+    kind: memoryNode.kind,
+    projectId: memoryNode.projectId,
+    createdAt: memoryNode.createdAt,
+    snippet: memoryNode.text.slice(0, traceSnippetCharacters),
+    detail: memoryNode.detail,
   };
 }
 
 function summarizeTrace(
-  chain: readonly Node[],
+  chain: readonly MemoryNode[],
   changes: ReturnType<typeof collectChanges>,
-  reasons: readonly Interpretation[],
+  reasons: readonly StatementInterpretation[],
 ) {
   const reasonFor = (change: Change) =>
     reasons.find(
       (entry) =>
-        entry.nodeId === change.source.id &&
+        entry.memoryNodeId === change.source.id &&
         entry.targetId === change.targetId &&
         entry.kind === change.relation,
     )?.reason ?? null;
@@ -257,28 +261,28 @@ export const readStructuredEvidence = Effect.fn("Memory.readStructuredEvidence")
     crossProject: boolean,
     linkedSessions: ReadonlyArray<string> = [],
   ) {
-    const nodes = yield* Nodes;
+    const memoryNodes = yield* MemoryNodes;
     const allowed = yield* visibleScope(projectId, crossProject, linkedSessions);
-    const node = yield* storageRead("source", nodes.get(id)).pipe(
+    const memoryNode = yield* storageRead("source", memoryNodes.get(id)).pipe(
       Effect.flatMap(Effect.fromNullishOr),
       Effect.filterOrFail(inScope(allowed)),
     );
-    const page = yield* nodes.page(node, offset);
+    const page = yield* memoryNodes.page(memoryNode, offset);
     // A visible source whose provenance cannot be traced is still evidence, reported as untraced.
     const { trace, chain } = yield* visibleTrace(id, allowed).pipe(
       Effect.catchTag("NoSuchElementError", () =>
-        Effect.succeed({ trace: null, chain: EffectArray.empty<Node>() }),
+        Effect.succeed({ trace: null, chain: EffectArray.empty<MemoryNode>() }),
       ),
     );
     const changes = collectChanges(chain, trace, yield* pendingChanges(chain));
-    return assemble(node, page, trace, chain, [...changes.applied, ...changes.unconfirmed]);
+    return assemble(memoryNode, page, trace, chain, [...changes.applied, ...changes.unconfirmed]);
   },
   Effect.catchTag("NoSuchElementError", () => Effect.succeed(null)),
 );
 
 /**
- * Provenance and changes of a node under the same scope and authority rules as read_evidence.
- * A missing or out-of-scope node succeeds with null.
+ * Provenance and changes of a memory node under the same scope and authority rules as read_evidence.
+ * A missing or out-of-scope memory node succeeds with null.
  */
 export const traceStructuredEvidence = Effect.fn("Memory.traceStructuredEvidence")(
   function* (
@@ -287,7 +291,7 @@ export const traceStructuredEvidence = Effect.fn("Memory.traceStructuredEvidence
     crossProject: boolean,
     linkedSessions: ReadonlyArray<string> = [],
   ) {
-    const interpretations = yield* Interpretations;
+    const interpretations = yield* StatementInterpretations;
     const allowed = yield* visibleScope(projectId, crossProject, linkedSessions);
     const { trace, chain } = yield* visibleTrace(id, allowed);
     const [pending, reasons] = yield* Effect.all(

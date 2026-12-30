@@ -2,7 +2,7 @@ import { Array as Arr, Option, Schema, SchemaAST } from "effect";
 import { HttpApiMiddleware, HttpApiSchema } from "effect/http-api";
 
 /**
- * What the app's HTTP APIs refuse with, shared by `ChatApi` and `AppApi`: the code under `error`,
+ * What the engine's HTTP APIs refuse with, shared by `ChatApi` and `EngineApi`: the code under `error`,
  * any fields the code carries, and the status it is answered with. This module imports no server
  * code, so the browser bundle can use it.
  */
@@ -13,8 +13,8 @@ export const refusalWith =
   <const Codes extends readonly [string, ...Array<string>]>(status: number, codes: Codes) =>
     Schema.Struct({ error: Schema.Literals(codes), ...fields }).pipe(HttpApiSchema.status(status));
 
-/** What an app API refusal carries beside its code: for some codes a reason the page shows. */
-export const appRefusalFields = { reason: Schema.optionalKey(Schema.String) };
+/** What an engine API refusal carries beside its code: for some codes a reason the page shows. */
+export const engineRefusalFields = { reason: Schema.optionalKey(Schema.String) };
 
 const ownStatus = SchemaAST.resolveAt<number>("httpApiStatus");
 
@@ -37,7 +37,7 @@ export const refusalStatusIn =
     );
 
 /** What `SameSite` refuses another site's request with. */
-export const SameSiteRefusal = refusalWith({})(403, ["cross_site_request", "invalid_origin"]);
+const SameSiteRefusal = refusalWith({})(403, ["cross_site_request", "invalid_origin"]);
 
 /** Refuses a request that changes something when another site sent it (PRD R14). */
 export class SameSite extends HttpApiMiddleware.Service<SameSite>()(

@@ -22,7 +22,7 @@ const notSelfContained =
   /\b(?:src|packages)\/|\.(?:ts|tsx)\b|\bwiki:|\[\[[^\]]*\]\]|\b[0-9a-f]{7,40}\b/i;
 
 /** The first field shown to whoever answers the question that is not self-contained. */
-export const selfContainmentProblem = (
+const selfContainmentProblem = (
   question: DomainQuestionInput,
 ): Option.Option<{ readonly field: string; readonly matched: string }> => {
   const fields: ReadonlyArray<readonly [string, string]> = [
@@ -51,7 +51,7 @@ const QuestionRow = Schema.Struct({
   answer_json: Schema.NullOr(Schema.fromJsonString(QuestionAnswer)),
 });
 
-const ProjectQuestionRow = Schema.Struct({
+const ProjectDomainQuestionRow = Schema.Struct({
   goal_instance_id: Schema.String,
   session_id: Schema.NullOr(Schema.String),
   session_title: Schema.NullOr(Schema.String),
@@ -63,7 +63,7 @@ const ProjectQuestionRow = Schema.Struct({
   answer_json: Schema.NullOr(Schema.fromJsonString(QuestionAnswer)),
 });
 
-const ProjectAssumption = Schema.Struct({
+const ProjectAssumptionRow = Schema.Struct({
   goalInstanceId: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
   sessionTitle: Schema.NullOr(Schema.String),
@@ -89,7 +89,7 @@ const make = Effect.gen(function* () {
     Request: GoalKey,
     Result: QuestionRow,
     execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT question_id, position, question_json, answer_json FROM goal_questions
+      SELECT question_id, position, question_json, answer_json FROM domain_questions
       WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
       ORDER BY position, question_id`,
   });
@@ -98,12 +98,12 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ ...GoalKey.fields, questionId: Schema.String }),
     Result: Schema.Struct({ stored: Schema.BooleanFromBit }),
     execute: ({ projectId, goalInstanceId, questionId }) => sql`
-      SELECT EXISTS (SELECT 1 FROM goal_questions
+      SELECT EXISTS (SELECT 1 FROM domain_questions
         WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
           AND question_id = ${questionId}) AS "stored"`,
   });
   /** Whether the Goal has a question with this id. */
-  const hasQuestion = Effect.fn("GoalQuestions.hasQuestion")(function* (
+  const hasQuestion = Effect.fn("DomainQuestions.hasQuestion")(function* (
     projectId: string,
     goalInstanceId: string,
     questionId: string,
@@ -112,7 +112,7 @@ const make = Effect.gen(function* () {
   });
 
   /** The Goal's questions in position order, numbered from 1. */
-  const listQuestions = Effect.fn("GoalQuestions.listQuestions")(function* (
+  const listQuestions = Effect.fn("DomainQuestions.listQuestions")(function* (
     projectId: string,
     goalInstanceId: string,
   ) {
@@ -125,7 +125,7 @@ const make = Effect.gen(function* () {
   });
 
   /** Adds the question at the end, or replaces the one with its id in place, keeping its answer. */
-  const putQuestion = Effect.fn("GoalQuestions.putQuestion")(function* (
+  const saveQuestion = Effect.fn("DomainQuestions.saveQuestion")(function* (
     projectId: string,
     goalInstanceId: string,
     question: DomainQuestionInput,
@@ -146,10 +146,10 @@ const make = Effect.gen(function* () {
     const json = yield* encodeQuestion(question);
     const savedAt = yield* isoNow;
     yield* sql`
-        INSERT INTO goal_questions (project_id, goal_instance_id, question_id, position,
+        INSERT INTO domain_questions (project_id, goal_instance_id, question_id, position,
           recipient_role, origin, question_json, answer_json, saved_at)
         VALUES (${projectId}, ${goalInstanceId}, ${question.questionId},
-          (SELECT COALESCE(MAX(position), 0) + 1 FROM goal_questions
+          (SELECT COALESCE(MAX(position), 0) + 1 FROM domain_questions
             WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}),
           ${question.recipientRole}, ${question.origin}, ${json}, NULL, ${savedAt})
         ON CONFLICT (project_id, goal_instance_id, question_id) DO UPDATE SET
@@ -157,20 +157,20 @@ const make = Effect.gen(function* () {
           question_json = excluded.question_json, saved_at = excluded.saved_at`;
   }, sql.withTransaction);
 
-  const deleteQuestion = Effect.fn("GoalQuestions.deleteQuestion")(function* (
+  const deleteQuestion = Effect.fn("DomainQuestions.deleteQuestion")(function* (
     projectId: string,
     goalInstanceId: string,
     questionId: string,
   ) {
     const deleted = yield* sql<{ readonly question_id: string }>`
-        DELETE FROM goal_questions WHERE project_id = ${projectId}
+        DELETE FROM domain_questions WHERE project_id = ${projectId}
           AND goal_instance_id = ${goalInstanceId} AND question_id = ${questionId}
         RETURNING question_id`;
     if (deleted.length === 0) return yield* QuestionNotFound.make({ goalInstanceId, questionId });
   }, sql.withTransaction);
 
   /** Stores (or clears, with null) a question's answer; the answer flow decides what it holds. */
-  const saveAnswer = Effect.fn("GoalQuestions.saveAnswer")(function* (
+  const saveAnswer = Effect.fn("DomainQuestions.saveAnswer")(function* (
     projectId: string,
     goalInstanceId: string,
     questionId: string,
@@ -179,7 +179,7 @@ const make = Effect.gen(function* () {
     const json = answer === null ? null : yield* encodeAnswer(answer);
     const savedAt = yield* isoNow;
     const updated = yield* sql<{ readonly question_id: string }>`
-        UPDATE goal_questions SET answer_json = ${json}, saved_at = ${savedAt}
+        UPDATE domain_questions SET answer_json = ${json}, saved_at = ${savedAt}
         WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
           AND question_id = ${questionId}
         RETURNING question_id`;
@@ -187,30 +187,30 @@ const make = Effect.gen(function* () {
   }, sql.withTransaction);
 
   /** Records the assumption, replacing one with the same id. */
-  const recordAssumption = Effect.fn("GoalQuestions.recordAssumption")(function* (
+  const recordAgentAssumption = Effect.fn("DomainQuestions.recordAgentAssumption")(function* (
     projectId: string,
     goalInstanceId: string,
     assumption: AgentAssumptionInput,
   ) {
     const createdAt = yield* isoNow;
     yield* sql`
-      INSERT INTO goal_assumptions (project_id, goal_instance_id, assumption_id, summary,
-        rationale, card_id, recorded_by, created_at)
+      INSERT INTO agent_assumptions (project_id, goal_instance_id, assumption_id, summary,
+        rationale, goal_task_id, recorded_by, created_at)
       VALUES (${projectId}, ${goalInstanceId}, ${assumption.assumptionId}, ${assumption.summary},
-        ${assumption.rationale}, ${assumption.cardId}, ${assumption.recordedBy}, ${createdAt})
+        ${assumption.rationale}, ${assumption.goalTaskId}, ${assumption.recordedBy}, ${createdAt})
       ON CONFLICT (project_id, goal_instance_id, assumption_id) DO UPDATE SET
-        summary = excluded.summary, rationale = excluded.rationale, card_id = excluded.card_id,
+        summary = excluded.summary, rationale = excluded.rationale, goal_task_id = excluded.goal_task_id,
         recorded_by = excluded.recorded_by`;
     return { ...assumption, createdAt } satisfies AgentAssumption;
   });
 
-  const deleteAssumption = Effect.fn("GoalQuestions.deleteAssumption")(function* (
+  const deleteAssumption = Effect.fn("DomainQuestions.deleteAssumption")(function* (
     projectId: string,
     goalInstanceId: string,
     assumptionId: string,
   ) {
     const deleted = yield* sql<{ readonly assumption_id: string }>`
-      DELETE FROM goal_assumptions WHERE project_id = ${projectId}
+      DELETE FROM agent_assumptions WHERE project_id = ${projectId}
         AND goal_instance_id = ${goalInstanceId} AND assumption_id = ${assumptionId}
       RETURNING assumption_id`;
     if (deleted.length === 0) {
@@ -222,14 +222,14 @@ const make = Effect.gen(function* () {
     Request: GoalKey,
     Result: AgentAssumption,
     execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT assumption_id AS "assumptionId", summary, rationale, card_id AS "cardId",
+      SELECT assumption_id AS "assumptionId", summary, rationale, goal_task_id AS "goalTaskId",
         recorded_by AS "recordedBy", created_at AS "createdAt"
-      FROM goal_assumptions
+      FROM agent_assumptions
       WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
       ORDER BY created_at, assumption_id`,
   });
 
-  const listAssumptions = Effect.fn("GoalQuestions.listAssumptions")(function* (
+  const listAssumptions = Effect.fn("DomainQuestions.listAssumptions")(function* (
     projectId: string,
     goalInstanceId: string,
   ) {
@@ -241,13 +241,13 @@ const make = Effect.gen(function* () {
     Result: ReconcilingAnswer,
     execute: (goalInstanceId) => sql`
       SELECT question_id AS "questionId", json_extract(answer_json, '$.choiceId') AS "choiceId"
-      FROM goal_questions WHERE goal_instance_id = ${goalInstanceId}
+      FROM domain_questions WHERE goal_instance_id = ${goalInstanceId}
         AND json_extract(answer_json, '$.resolution') = 'reconciling'
       ORDER BY question_id`,
   });
 
-  /** The Goal's answers that wait for the planner to reconcile them (4-A 재조정), oldest first. */
-  const reconcilingAnswers = Effect.fn("GoalQuestions.reconcilingAnswers")(function* (
+  /** The Goal's answers that wait for the planner to reconcile them (Goal 태스크 재조정), oldest first. */
+  const reconcilingAnswers = Effect.fn("DomainQuestions.reconcilingAnswers")(function* (
     goalInstanceId: string,
   ) {
     return yield* reconcilingAnswerRows(goalInstanceId);
@@ -255,13 +255,13 @@ const make = Effect.gen(function* () {
 
   /**
    * Whether an answer of the Goal still waits for the planner to reconcile it. While one does,
-   * the Goal does not verify, ask for its pre-release review or merge.
+   * the Goal does not verify, ask for its Goal merge review or merge.
    */
   const reconcilingExists = SqlSchema.findOne({
     Request: Schema.String,
     Result: Schema.Struct({ waiting: Schema.BooleanFromBit }),
     execute: (goalInstanceId) => sql`
-      SELECT EXISTS (SELECT 1 FROM goal_questions question
+      SELECT EXISTS (SELECT 1 FROM domain_questions question
         WHERE question.goal_instance_id = ${goalInstanceId}
           AND json_extract(question.answer_json, '$.resolution') = 'reconciling') AS waiting`,
   });
@@ -270,7 +270,7 @@ const make = Effect.gen(function* () {
 
   const projectQuestionRows = SqlSchema.findAll({
     Request: Schema.String,
-    Result: ProjectQuestionRow,
+    Result: ProjectDomainQuestionRow,
     execute: (projectId) => sql`
       SELECT q.goal_instance_id,
         g.session_id AS session_id,
@@ -281,9 +281,9 @@ const make = Effect.gen(function* () {
         q.position,
         q.question_json,
         q.answer_json
-      FROM goal_questions q
-      LEFT JOIN workflow_goal_instances g ON g.goal_instance_id = q.goal_instance_id
-      LEFT JOIN kanban_goals k ON k.goal_instance_id = q.goal_instance_id
+      FROM domain_questions q
+      LEFT JOIN goal_instances g ON g.goal_instance_id = q.goal_instance_id
+      LEFT JOIN goal_boards k ON k.goal_instance_id = q.goal_instance_id
       LEFT JOIN sessions s ON s.id = g.session_id
       WHERE q.project_id = ${projectId}
       ORDER BY q.saved_at DESC, q.goal_instance_id, q.position, q.question_id`,
@@ -291,23 +291,23 @@ const make = Effect.gen(function* () {
 
   const projectAssumptionRows = SqlSchema.findAll({
     Request: Schema.String,
-    Result: ProjectAssumption,
+    Result: ProjectAssumptionRow,
     execute: (projectId) => sql`
       SELECT assumption.goal_instance_id AS "goalInstanceId",
         goal.session_id AS "sessionId",
         session.title AS "sessionTitle",
         json_object('assumptionId', assumption.assumption_id, 'summary', assumption.summary,
-          'rationale', assumption.rationale, 'cardId', assumption.card_id,
+          'rationale', assumption.rationale, 'goalTaskId', assumption.goal_task_id,
           'recordedBy', assumption.recorded_by, 'createdAt', assumption.created_at) AS assumption
-      FROM goal_assumptions assumption
-      LEFT JOIN workflow_goal_instances goal ON goal.goal_instance_id = assumption.goal_instance_id
+      FROM agent_assumptions assumption
+      LEFT JOIN goal_instances goal ON goal.goal_instance_id = assumption.goal_instance_id
       LEFT JOIN sessions session ON session.id = goal.session_id
       WHERE assumption.project_id = ${projectId}
       ORDER BY assumption.created_at DESC, assumption.goal_instance_id, assumption.assumption_id`,
   });
 
   /** Every domain question recorded across the project's Goals, newest saved first. */
-  const listProjectQuestions = Effect.fn("GoalQuestions.listProjectQuestions")(function* (
+  const listProjectQuestions = Effect.fn("DomainQuestions.listProjectQuestions")(function* (
     projectId: string,
   ) {
     const rows = yield* projectQuestionRows(projectId);
@@ -326,7 +326,7 @@ const make = Effect.gen(function* () {
   });
 
   /** Every agent assumption recorded across the project's Goals, newest first. */
-  const listProjectAssumptions = Effect.fn("GoalQuestions.listProjectAssumptions")(function* (
+  const listProjectAssumptions = Effect.fn("DomainQuestions.listProjectAssumptions")(function* (
     projectId: string,
   ) {
     return yield* projectAssumptionRows(projectId);
@@ -338,10 +338,10 @@ const make = Effect.gen(function* () {
     listProjectQuestions,
     hasReconciling,
     reconcilingAnswers,
-    putQuestion,
+    saveQuestion,
     deleteQuestion,
     saveAnswer,
-    recordAssumption,
+    recordAgentAssumption,
     deleteAssumption,
     listAssumptions,
     listProjectAssumptions,
@@ -349,8 +349,9 @@ const make = Effect.gen(function* () {
 });
 
 /** Each Goal's domain questions and agent assumptions, in the owner's `SqlClient`. */
-export class GoalQuestions extends Context.Service<GoalQuestions, Effect.Success<typeof make>>()(
-  "memory-agent/questions/questions/GoalQuestions",
-) {
-  static readonly layer = Layer.effect(GoalQuestions, make);
+export class DomainQuestions extends Context.Service<
+  DomainQuestions,
+  Effect.Success<typeof make>
+>()("memory-agent/questions/questions/DomainQuestions") {
+  static readonly layer = Layer.effect(DomainQuestions, make);
 }

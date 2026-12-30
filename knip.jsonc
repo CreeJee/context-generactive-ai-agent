@@ -27,7 +27,6 @@
       "entry": [
         "server/main.ts!",
         "app/**/*.browser.tsx",
-        "app/components/ui/*.tsx",
         "lingui.config.ts",
         "server/lingui.config.ts",
         "vite.browser.config.ts",
@@ -35,17 +34,20 @@
       ],
       // @react-router/dev enables Node SSR resolve conditions only when @react-router/node is in dependencies.
       "ignoreDependencies": ["@react-router/node"],
-      // UI component modules keep named subcomponents even before every caller uses them.
-      "ignoreIssues": { "app/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
     },
     "packages/memory-agent": {
-      "entry": ["scripts/*.ts", "eval/**/*.ts", "tests/support/*.ts", "lingui.config.ts"],
+      "entry": ["scripts/*.ts", "eval/**/*.ts", "lingui.config.ts"],
+      // The package is private: a name `src/index.ts` exports is used only when a workspace imports it.
+      "includeEntryExports": true,
       // tests/support/{bundled-script,fake-mcp}.ts import `vite/rolldown`.
       "ignoreDependencies": ["vite"],
-      // Individual append-only migrations and the public imageRouteContracts alias stay exported.
+      // Individual append-only migrations stay exported.
       "ignoreIssues": {
+        // The Lingui CLI loads its default export.
+        "lingui.config.ts": ["exports"],
         "src/db/migrations.ts": ["exports"],
-        "src/providers/image-contracts.ts": ["duplicates"],
+        // Tests read these through `export *` in tests/support, which Knip does not follow.
+        "src/testing/{provider,run-cancellation,sql,test-env,wait-until}.ts": ["exports", "types"],
       },
     },
     "packages/native-io": {

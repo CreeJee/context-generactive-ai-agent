@@ -6,19 +6,19 @@ import {
   Effect,
   Layer,
   Match,
-  Number as Num,
   Option,
   Schema,
 } from "effect";
+import { goalWikiQueries } from "./goal-history.ts";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import {
   Adr,
   BaseKeys,
-  ChallengedProvenanceNode,
+  ChallengedProvenanceEntry,
   DomainPageHeader,
   DomainRule,
-  VocabularyTerm,
-  VocabularyTermTaken,
+  WikiVocabularyEntry,
+  EnglishNameTaken,
   KnowledgeArticle,
   DomainLayerImpure,
   DomainPage,
@@ -31,46 +31,31 @@ import {
   OverlayChanges,
   OverlayStatus,
   OverlaySummary,
-  ProjectVocabularyEntry,
+  WikiProvenance,
+  VocabularyEntry,
   WikiConflict,
   WikiEntryKind,
   WikiIndex,
-  WikiRevisionNotFound,
+  type SpecVersion,
   type WikiView,
 } from "./contracts.ts";
 
 /**
- * The project wiki over the engine SQLite tables (decisions.md "위키는 엔진 SQLite의 Base와 Goal
- * Overlay에 둔다"). Writes go to a Goal's Overlay, which the first write opens at the project's
+ * The project wiki over the engine SQLite tables.
+ * Writes go to a Goal's Overlay, which the first write opens at the project's
  * current base_revision. A read gives Base, or Base with a Goal's active Overlay applied and the
  * entries it changed marked. Promotion applies an Overlay to Base and raises base_revision by one;
  * discarding closes it and leaves Base as it was.
  */
 
-const OverlayRow = Schema.Struct({
-  project_id: Schema.String,
-  goal_instance_id: Schema.String,
+/** A Goal's Overlay as the service reports it. */
+const Overlay = Schema.Struct({
+  projectId: Schema.String,
+  goalInstanceId: Schema.String,
   origin: OverlayOrigin,
   status: OverlayStatus,
-  base_revision_at_open: Schema.Int,
 });
-
-/** A Goal's Overlay as the service reports it. */
-export interface Overlay {
-  readonly projectId: string;
-  readonly goalInstanceId: string;
-  readonly origin: OverlayOrigin;
-  readonly status: OverlayStatus;
-  readonly baseRevisionAtOpen: number;
-}
-
-const toOverlay = (row: typeof OverlayRow.Type): Overlay => ({
-  projectId: row.project_id,
-  goalInstanceId: row.goal_instance_id,
-  origin: row.origin,
-  status: row.status,
-  baseRevisionAtOpen: row.base_revision_at_open,
-});
+export type Overlay = typeof Overlay.Type;
 
 /** The single row of an aggregate query, its JSON in `value`. */
 const AggregateRow = Schema.Tuple([Schema.Struct({ value: Schema.String })]);
@@ -81,18 +66,30 @@ const decodeJson = <S extends Schema.Top & { readonly DecodingServices: never }>
 const encodeJson = <S extends Schema.Top & { readonly EncodingServices: never }>(schema: S) =>
   Schema.encodeEffect(Schema.fromJsonString(schema));
 
-const storedEntryKind = (kind: WikiEntryKind) =>
-  kind === "vocabulary_term" ? "glossary_term" : kind;
+/** An entry's kind as the tables name it. */
+type StoredEntryKind = typeof WikiEntryKind.Encoded;
+
 const ruleKey = (rule: { readonly slug: string; readonly ruleId: string }) =>
   `${rule.slug}/${rule.ruleId}`;
-const vocabularyTermKey = (entry: { readonly domainTerm: string }) =>
-  entry.domainTerm.toLowerCase();
+const vocabularyEntryKey = (entry: { readonly koreanName: string }) =>
+  entry.koreanName.toLowerCase();
 
 /** A row of the view: the entry's JSON value, and 1 when the Goal's Overlay changed it. */
 const ViewedRow = <S extends Schema.Top & { readonly DecodingServices: never }>(value: S) =>
   Schema.Array(
     Schema.Struct({ value: Schema.fromJsonString(value), fromOverlay: Schema.BooleanFromBit }),
   );
+
+/** A row of the project's vocabulary, as a run reads it and as one looking an entry up does. */
+const VocabularyEntryRow = Schema.Struct({
+  ...VocabularyEntry.fields,
+  forbiddenSynonyms: Schema.fromJsonString(VocabularyEntry.fields.forbiddenSynonyms),
+});
+const FoundVocabularyEntryRow = Schema.Struct({
+  ...VocabularyEntryRow.fields,
+  provenance: Schema.fromJsonString(WikiProvenance),
+  fromOverlay: Schema.BooleanFromBit,
+});
 
 /** Repository path pieces and code file extensions a domain-layer text must not name. */
 const implementationDetail =
@@ -143,8 +140,14 @@ export const knowledgeLayerImpurity = (
       ),
   );
 
+export class SpecChanged extends Schema.TaggedError<
+  SpecChanged,
+  { readonly brand: unique symbol }
+>()("SpecChanged", {}) {}
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const history = goalWikiQueries(sql);
   const isoNow = Effect.map(Clock.currentTimeMillis, (millis) =>
     DateTime.formatIso(DateTime.makeUnsafe(millis)),
   );
@@ -163,32 +166,25 @@ const make = Effect.gen(function* () {
       Effect.catchTag("NoSuchElementError", Effect.die),
     );
 
+  /** The columns of `wiki_overlays` an {@link Overlay} is read from. */
+  const overlayColumns = sql.literal(
+    `project_id AS "projectId", goal_instance_id AS "goalInstanceId", origin, status`,
+  );
+
   const overlayInProject = SqlSchema.findOneOption({
     Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
-    Result: OverlayRow,
+    Result: Overlay,
     execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT project_id, goal_instance_id, origin, status, base_revision_at_open FROM wiki_overlays
+      SELECT ${overlayColumns} FROM wiki_overlays
       WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`,
   });
-
-  const activeOverlayInProject = SqlSchema.findOneOption({
-    Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
-    Result: OverlayRow,
-    execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT project_id, goal_instance_id, origin, status, base_revision_at_open FROM wiki_overlays
-      WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
-        AND status IN ('draft', 'approved')`,
-  });
-
-  const overlayOf = (projectId: string, goalInstanceId: string) =>
-    Effect.map(overlayInProject({ projectId, goalInstanceId }), Option.map(toOverlay));
 
   /** The Goal's Overlay, found by the Goal alone: a Goal works in one project. */
   const overlayOfGoal = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: OverlayRow,
+    Result: Overlay,
     execute: (goalInstanceId) => sql`
-      SELECT project_id, goal_instance_id, origin, status, base_revision_at_open FROM wiki_overlays
+      SELECT ${overlayColumns} FROM wiki_overlays
       WHERE goal_instance_id = ${goalInstanceId} ORDER BY id LIMIT 1`,
   });
 
@@ -203,29 +199,27 @@ const make = Effect.gen(function* () {
     if (Option.isNone(found)) return yield* OverlayNotFound.make({ goalInstanceId });
     const { status } = found.value;
     if (!isOverlayActive(status)) return yield* OverlayNotActive.make({ goalInstanceId, status });
-    return toOverlay(found.value);
-  });
-
-  /** The Goal's active (draft or approved) Overlay in the project, if any. */
-  const activeOverlay = Effect.fn("Wiki.activeOverlay")(function* (
-    projectId: string,
-    goalInstanceId: string,
-  ) {
-    return Option.map(yield* activeOverlayInProject({ projectId, goalInstanceId }), toOverlay);
+    return found.value;
   });
 
   /** The Goal's Overlay in the project whatever its status, if it has one. Read-only. */
-  const findOverlay = Effect.fn("Wiki.findOverlay")(function* (
-    projectId: string,
-    goalInstanceId: string,
-  ) {
-    return yield* overlayOf(projectId, goalInstanceId);
-  });
+  const findOverlay = Effect.fn("Wiki.findOverlay")((projectId: string, goalInstanceId: string) =>
+    overlayInProject({ projectId, goalInstanceId }),
+  );
+
+  /** The Goal's active (draft or approved) Overlay in the project, if any. */
+  const activeOverlay = Effect.fn("Wiki.activeOverlay")(
+    (projectId: string, goalInstanceId: string) =>
+      Effect.map(
+        overlayInProject({ projectId, goalInstanceId }),
+        Option.filter(({ status }) => isOverlayActive(status)),
+      ),
+  );
 
   /** Opens an Overlay as a draft at the current base_revision, or gives the one already open. */
   const openOverlayOf = (origin: OverlayOrigin) =>
     Effect.fn("Wiki.openOverlay")(function* (projectId: string, goalInstanceId: string) {
-      const existing = yield* overlayOf(projectId, goalInstanceId);
+      const existing = yield* overlayInProject({ projectId, goalInstanceId });
       if (Option.isSome(existing)) return existing.value;
       const baseRevision = yield* baseRevisionOf(projectId);
       const openedAt = yield* isoNow;
@@ -233,13 +227,7 @@ const make = Effect.gen(function* () {
         INSERT INTO wiki_overlays
           (project_id, goal_instance_id, origin, status, base_revision_at_open, opened_at)
         VALUES (${projectId}, ${goalInstanceId}, ${origin}, 'draft', ${baseRevision}, ${openedAt})`;
-      return {
-        projectId,
-        goalInstanceId,
-        origin,
-        status: "draft",
-        baseRevisionAtOpen: baseRevision,
-      } satisfies Overlay;
+      return { projectId, goalInstanceId, origin, status: "draft" } satisfies Overlay;
     }, sql.withTransaction);
 
   /** The Goal's Overlay, opened as a draft at the current base_revision when it has none. */
@@ -277,22 +265,8 @@ const make = Effect.gen(function* () {
           AND entry IS NOT NULL`,
     });
 
-  /** Base's entries at `revision`: for each key, the last promotion up to it, unless it deleted it. */
-  const entriesAtRevision = (projectId: string, revision: number) => sql`
-    SELECT kind, entry_key, entry, 0 AS from_overlay FROM (
-      SELECT overlay_entry.kind, overlay_entry.entry_key, overlay_entry.entry,
-        row_number() OVER (
-          PARTITION BY overlay_entry.kind, overlay_entry.entry_key ORDER BY overlay.promoted_revision DESC
-        ) AS recency
-      FROM wiki_overlays overlay
-      JOIN wiki_overlay_entries overlay_entry
-        ON overlay_entry.project_id = overlay.project_id AND overlay_entry.goal_instance_id = overlay.goal_instance_id
-      WHERE overlay.project_id = ${projectId} AND overlay.status = 'promoted'
-        AND overlay.promoted_revision <= ${revision})
-    WHERE recency = 1 AND entry IS NOT NULL`;
-
   /** A query giving entry rows (kind, entry_key, entry, from_overlay), as the view reads them. */
-  type EntriesQuery = ReturnType<typeof entriesAtRevision>;
+  type EntriesQuery = ReturnType<typeof effectiveEntries>;
 
   /**
    * Domain pages with their rules as rows (value, fromOverlay), by slug; rules without a page head
@@ -327,13 +301,13 @@ const make = Effect.gen(function* () {
 
   const readEntriesOfKind = <S extends Schema.Top & { readonly DecodingServices: never }>(
     entries: EntriesQuery,
-    kind: WikiEntryKind,
+    kind: StoredEntryKind,
     value: S,
   ) =>
     Effect.flatMap(
       sql`
         SELECT entry AS value, from_overlay AS "fromOverlay" FROM (${entries})
-        WHERE kind = ${storedEntryKind(kind)} ORDER BY entry_key`,
+        WHERE kind = ${kind} ORDER BY entry_key`,
       Schema.decodeUnknownEffect(ViewedRow(value)),
     );
 
@@ -346,7 +320,7 @@ const make = Effect.gen(function* () {
         domainPages: readDomainPages(entries),
         knowledgeArticles: readEntriesOfKind(entries, "knowledge_article", KnowledgeArticle),
         adrs: readEntriesOfKind(entries, "adr", Adr),
-        vocabularyTerms: readEntriesOfKind(entries, "vocabulary_term", VocabularyTerm),
+        vocabularyEntries: readEntriesOfKind(entries, "vocabulary_entry", WikiVocabularyEntry),
       },
       { concurrency: 1 },
     );
@@ -373,21 +347,6 @@ const make = Effect.gen(function* () {
     return yield* readViewOf(effectiveEntries(overlay.projectId, Option.some(overlay)));
   });
 
-  /**
-   * Base as it was at `revision`, rebuilt from the promotions up to it. Fails with
-   * `WikiRevisionNotFound` for a revision Base has never been at.
-   */
-  const readBaseAtRevision = Effect.fn("Wiki.readBaseAtRevision")(function* (
-    projectId: string,
-    revision: number,
-  ) {
-    const baseRevision = yield* baseRevisionOf(projectId);
-    if (!Num.between(revision, { minimum: 0, maximum: baseRevision })) {
-      return yield* WikiRevisionNotFound.make({ projectId, revision });
-    }
-    return yield* readViewOf(entriesAtRevision(projectId, revision));
-  });
-
   /** The one JSON value an aggregate query gives in its `value` column, decoded. */
   const readAggregate = <S extends Schema.Top & { readonly DecodingServices: never }>(
     query: EntriesQuery,
@@ -400,7 +359,7 @@ const make = Effect.gen(function* () {
   /** The view's entry of one kind and key with its Overlay mark, if the view holds it. */
   const findViewedEntry = <S extends Schema.Top & { readonly DecodingServices: never }>(
     entries: EntriesQuery,
-    kind: WikiEntryKind,
+    kind: StoredEntryKind,
     key: string,
     value: S,
   ) =>
@@ -450,76 +409,79 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The vocabulary terms whose domainTerm or codeTerm contains `query`, case aside (SQLite folds
-   * ASCII letters only), by key; an empty query keeps them all.
+   * The project's entries without an English name, in the order they were saved, and then its wiki
+   * entries by key. A word both keep, by its koreanName or its englishName, is one entry with the
+   * saved meaning, which the user can correct at any time, and the forbidden synonyms of both.
+   * Letter case makes no other word (SQLite folds ASCII letters only). An entry without an English
+   * name has the provenance `edit_vocabulary` would give it in the wiki.
    */
-  const readVocabularyTerms = Effect.fn("Wiki.readVocabularyTerms")(function* (
+  const projectVocabulary = (projectId: string, overlay: Option.Option<Overlay>) => sql`
+    WITH named AS (
+      SELECT entry_key, json_extract(entry, '$.koreanName') AS korean_name,
+        json_extract(entry, '$.englishName') AS english_name,
+        json_extract(entry, '$.meaning') AS meaning,
+        json_extract(entry, '$.forbiddenSynonyms') AS forbidden_synonyms,
+        json_extract(entry, '$.provenance') AS provenance, from_overlay
+      FROM (${effectiveEntries(projectId, overlay)}) WHERE kind = 'vocabulary_entry'),
+    unnamed AS (
+      SELECT rowid AS saved_order, korean_name, meaning, forbidden_synonyms,
+        json_object(
+          'source', iif(source = 'code', 'code_confirmed', 'user'),
+          'quote', iif(source IN ('document', 'web'), source || ': ' || reference, reference)
+        ) AS provenance
+      FROM vocabulary_entries_without_english_name WHERE project_id = ${projectId})
+    SELECT korean_name AS "koreanName", english_name AS "englishName", meaning,
+      forbidden_synonyms AS "forbiddenSynonyms", provenance, from_overlay AS "fromOverlay"
+    FROM (
+      SELECT 0 AS from_wiki, saved_order, '' AS entry_key, korean_name, NULL AS english_name,
+        meaning, forbidden_synonyms, provenance, 0 AS from_overlay
+      FROM unnamed
+      WHERE NOT EXISTS (
+        SELECT 1 FROM named WHERE unnamed.korean_name IN (named.korean_name, named.english_name))
+      UNION ALL
+      SELECT 1, 0, entry_key, named.korean_name, english_name,
+        coalesce(same.meaning, named.meaning),
+        (SELECT json_group_array(value ORDER BY from_same, key) FROM (
+          SELECT 0 AS from_same, key, value FROM json_each(named.forbidden_synonyms)
+          UNION ALL
+          SELECT 1, key, value FROM json_each(coalesce(same.forbidden_synonyms, '[]'))
+          WHERE value NOT IN (SELECT value FROM json_each(named.forbidden_synonyms)))),
+        coalesce(same.provenance, named.provenance), from_overlay
+      FROM named LEFT JOIN unnamed same ON same.saved_order = (
+        SELECT saved_order FROM unnamed
+        WHERE unnamed.korean_name = named.korean_name
+          OR unnamed.korean_name = named.english_name
+        ORDER BY unnamed.korean_name = named.korean_name DESC LIMIT 1))
+    ORDER BY from_wiki, saved_order, entry_key`;
+
+  /** The project's vocabulary as a run reads it. */
+  const readProjectVocabulary = Effect.fn("Wiki.readProjectVocabulary")(function* (
+    projectId: string,
+    overlay: Option.Option<Overlay>,
+  ) {
+    return yield* Effect.flatMap(
+      projectVocabulary(projectId, overlay),
+      Schema.decodeUnknownEffect(Schema.Array(VocabularyEntryRow)),
+    );
+  });
+
+  /**
+   * The project's vocabulary entries whose koreanName or englishName contains `query`, case aside
+   * (SQLite folds ASCII letters only), each with where it is from and its Overlay mark, those
+   * without an English name first; an empty query keeps them all.
+   */
+  const findVocabularyEntries = Effect.fn("Wiki.findVocabularyEntries")(function* (
     projectId: string,
     overlay: Option.Option<Overlay>,
     query: string,
   ) {
     return yield* Effect.flatMap(
       sql`
-        SELECT entry AS value, from_overlay AS "fromOverlay"
-        FROM (${effectiveEntries(projectId, overlay)})
-        WHERE kind = 'glossary_term'
-          AND (instr(lower(json_extract(entry, '$.domainTerm')), lower(${query})) > 0
-            OR instr(lower(json_extract(entry, '$.codeTerm')), lower(${query})) > 0)
-        ORDER BY entry_key`,
-      Schema.decodeUnknownEffect(ViewedRow(VocabularyTerm)),
-    );
-  });
-
-  /**
-   * The project's saved terms, in the order they were saved, and then its wiki terms by key. A
-   * word both keep, as the domainTerm or the codeTerm, is one entry with the saved meaning, which
-   * the user can correct at any time, and the forbidden synonyms of both. Letter case makes no
-   * other word (SQLite folds ASCII letters only).
-   */
-  const readProjectVocabulary = Effect.fn("Wiki.readProjectVocabulary")(function* (
-    projectId: string,
-    overlay: Option.Option<Overlay>,
-  ) {
-    return yield* Effect.flatMap(
-      sql`
-        WITH vocabulary AS (
-          SELECT entry_key, json_extract(entry, '$.domainTerm') AS domain_term,
-            json_extract(entry, '$.codeTerm') AS code_term,
-            json_extract(entry, '$.meaning') AS meaning,
-            json_extract(entry, '$.forbiddenSynonyms') AS forbidden_synonyms
-          FROM (${effectiveEntries(projectId, overlay)}) WHERE kind = 'glossary_term'),
-        saved AS (
-          SELECT rowid AS saved_order, term, meaning, forbidden_synonyms
-          FROM project_terms WHERE project_id = ${projectId})
-        SELECT term, codeTerm AS "codeTerm", meaning, forbiddenSynonyms AS "forbiddenSynonyms"
-        FROM (
-          SELECT 0 AS from_wiki, saved_order, '' AS entry_key, term, NULL AS codeTerm, meaning,
-            forbidden_synonyms AS forbiddenSynonyms
-          FROM saved
-          WHERE NOT EXISTS (
-            SELECT 1 FROM vocabulary
-            WHERE saved.term = vocabulary.domain_term OR saved.term = vocabulary.code_term)
-          UNION ALL
-          SELECT 1, 0, entry_key, domain_term, code_term, coalesce(same.meaning, vocabulary.meaning),
-            (SELECT json_group_array(value) FROM (
-              SELECT value FROM json_each(vocabulary.forbidden_synonyms)
-              UNION
-              SELECT value FROM json_each(coalesce(same.forbidden_synonyms, '[]'))))
-          FROM vocabulary LEFT JOIN saved same ON same.saved_order = (
-            SELECT saved_order FROM saved
-            WHERE saved.term = vocabulary.domain_term OR saved.term = vocabulary.code_term
-            ORDER BY saved.term = vocabulary.domain_term DESC LIMIT 1))
-        ORDER BY from_wiki, saved_order, entry_key`,
-      Schema.decodeUnknownEffect(
-        Schema.Array(
-          Schema.Struct({
-            ...ProjectVocabularyEntry.fields,
-            forbiddenSynonyms: Schema.fromJsonString(
-              ProjectVocabularyEntry.fields.forbiddenSynonyms,
-            ),
-          }),
-        ),
-      ),
+        SELECT * FROM (${projectVocabulary(projectId, overlay)})
+        WHERE instr(lower("koreanName"), lower(${query})) > 0
+          OR instr(lower("englishName"), lower(${query})) > 0
+        ORDER BY "englishName" IS NOT NULL, lower("koreanName")`,
+      Schema.decodeUnknownEffect(Schema.Array(FoundVocabularyEntryRow)),
     );
   });
 
@@ -547,7 +509,7 @@ const make = Effect.gen(function* () {
     overlay: Option.Option<Overlay>,
   ) {
     const entries = effectiveEntries(projectId, overlay);
-    const titledEntries = (kind: WikiEntryKind, fields: EntriesQuery) => sql`
+    const titledEntries = (kind: StoredEntryKind, fields: EntriesQuery) => sql`
       json((SELECT json_group_array(json_object(${fields}, 'fromOverlay', ${jsonBoolean("from_overlay")})
           ORDER BY entry_key)
         FROM (${entries}) WHERE kind = ${kind}))`;
@@ -572,14 +534,15 @@ const make = Effect.gen(function* () {
             sql`'adrId', entry_key, 'title', json_extract(entry, '$.title'),
               'status', json_extract(entry, '$.status.type')`,
           )},
-          'vocabularyTermCount', (SELECT count(*) FROM (${entries}) WHERE kind = 'glossary_term')
+          'vocabularyEntryCount', (
+            SELECT count(*) FROM (${projectVocabulary(projectId, overlay)}))
         ) AS value`,
       WikiIndex,
     );
   });
 
   /**
-   * The memory nodes the view's rules, knowledge articles and vocabulary terms cite as provenance
+   * The memory nodes the view's rules, knowledge articles and vocabulary entries cite as provenance
    * that a later memory corrects or retracts, the most recently challenged first.
    */
   const listChallengedProvenance = Effect.fn("Wiki.listChallengedProvenance")(function* (
@@ -589,35 +552,35 @@ const make = Effect.gen(function* () {
     return yield* Effect.flatMap(
       sql`
         WITH cited AS (
-          SELECT DISTINCT json_extract(entry, '$.provenance.nodeId') AS node_id
+          SELECT DISTINCT json_extract(entry, '$.provenance.memoryNodeId') AS memory_node_id
           FROM (${effectiveEntries(projectId, overlay)})
-          WHERE kind IN ('domain_rule', 'knowledge_article', 'glossary_term')
-            AND coalesce(json_extract(entry, '$.provenance.nodeId'), '') <> ''),
+WHERE kind IN ('domain_rule', 'knowledge_article', 'vocabulary_entry')
+  AND coalesce(json_extract(entry, '$.provenance.memoryNodeId'), '') <> ''),
         challenge AS (
-          SELECT interpretation.id, interpretation.target_id, interpretation.node_id,
-            interpretation.status, interpretation.reason,
-            row_number() OVER (
-              PARTITION BY interpretation.target_id ORDER BY interpretation.id DESC) AS recency
-          FROM interpretations interpretation
-          JOIN cited ON cited.node_id = interpretation.target_id
-          WHERE interpretation.kind IN ('corrects', 'retracts'))
-        SELECT target_id AS "nodeId",
-          sum(status = 'applied') AS "appliedCount",
-          sum(status = 'unconfirmed') AS "unconfirmedCount",
-          max(CASE WHEN recency = 1 THEN reason END) AS "latestReason",
-          max(CASE WHEN recency = 1 THEN node_id END) AS "latestChallengingNodeId"
+SELECT interpretation.id, interpretation.target_id, interpretation.memory_node_id,
+  interpretation.status, interpretation.reason,
+  row_number() OVER (
+    PARTITION BY interpretation.target_id ORDER BY interpretation.id DESC) AS recency
+FROM interpretations interpretation
+JOIN cited ON cited.memory_node_id = interpretation.target_id
+WHERE interpretation.kind IN ('corrects', 'retracts'))
+        SELECT target_id AS "memoryNodeId",
+sum(status = 'applied') AS "appliedCount",
+sum(status = 'unconfirmed') AS "unconfirmedCount",
+max(CASE WHEN recency = 1 THEN reason END) AS "latestReason",
+max(CASE WHEN recency = 1 THEN memory_node_id END) AS "latestChallengingEntryId"
         FROM challenge
         GROUP BY target_id
         ORDER BY max(id) DESC`,
-      Schema.decodeUnknownEffect(Schema.Array(ChallengedProvenanceNode)),
+      Schema.decodeUnknownEffect(Schema.Array(ChallengedProvenanceEntry)),
     );
   });
 
   /** Every key Base holds, each kind apart, for a job that must not propose one twice. */
   const readBaseKeys = Effect.fn("Wiki.readBaseKeys")(function* (projectId: string) {
-    const keysOf = (kind: WikiEntryKind, key: string) => sql`
+    const keysOf = (kind: StoredEntryKind, key: string) => sql`
       json((SELECT json_group_array(${sql.literal(key)} ORDER BY entry_key)
-        FROM wiki_base_entries WHERE project_id = ${projectId} AND kind = ${storedEntryKind(kind)}))`;
+        FROM wiki_base_entries WHERE project_id = ${projectId} AND kind = ${kind}))`;
     return yield* readAggregate(
       sql`
         SELECT json_object(
@@ -631,8 +594,8 @@ const make = Effect.gen(function* () {
           'ruleKeys', ${keysOf("domain_rule", "entry_key")},
           'knowledgeSlugs', ${keysOf("knowledge_article", "entry_key")},
           'adrIds', ${keysOf("adr", "entry_key")},
-          'domainTerms', ${keysOf("vocabulary_term", "entry_key")},
-          'codeTerms', ${keysOf("vocabulary_term", "lower(json_extract(entry, '$.codeTerm'))")}
+          'koreanNames', ${keysOf("vocabulary_entry", "entry_key")},
+          'englishNames', ${keysOf("vocabulary_entry", "lower(json_extract(entry, '$.englishName'))")}
         ) AS value`,
       BaseKeys,
     );
@@ -646,10 +609,10 @@ const make = Effect.gen(function* () {
     projectId: string,
     goalInstanceId: string,
   ) {
-    const entriesOf = (kind: WikiEntryKind, change: string) => sql`
+    const entriesOf = (kind: StoredEntryKind, change: string) => sql`
       json((SELECT json_group_array(json(value) ORDER BY entry_key)
-        FROM overlay_change WHERE kind = ${storedEntryKind(kind)} AND change = ${change}))`;
-    const changesOf = (kind: WikiEntryKind) => sql`
+        FROM overlay_change WHERE kind = ${kind} AND change = ${change}))`;
+    const changesOf = (kind: StoredEntryKind) => sql`
       json_object(
         'added', ${entriesOf(kind, "added")},
         'modified', ${entriesOf(kind, "modified")},
@@ -687,42 +650,10 @@ const make = Effect.gen(function* () {
             'modified', ${entriesOf("adr", "modified")},
             'removed', ${entriesOf("adr", "removed")},
             'superseded', ${entriesOf("adr", "superseded")}),
-          'vocabularyTerms', ${changesOf("vocabulary_term")}
+          'vocabularyEntries', ${changesOf("vocabulary_entry")}
         ) AS value`,
       OverlayChanges,
     );
-  });
-
-  const listEntryPromotions = SqlSchema.findAll({
-    Request: Schema.Struct({
-      projectId: Schema.String,
-      kind: WikiEntryKind,
-      entryKey: Schema.String,
-    }),
-    Result: Schema.Struct({
-      revision: Schema.Int,
-      goalInstanceId: Schema.String,
-      promotedAt: Schema.String,
-      entry: Schema.OptionFromNullOr(Schema.String),
-    }),
-    execute: ({ projectId, kind, entryKey }) => sql`
-      SELECT overlay.promoted_revision AS revision, overlay.goal_instance_id AS "goalInstanceId",
-        overlay.closed_at AS "promotedAt", overlay_entry.entry
-      FROM wiki_overlays overlay
-      JOIN wiki_overlay_entries overlay_entry
-        ON overlay_entry.project_id = overlay.project_id AND overlay_entry.goal_instance_id = overlay.goal_instance_id
-      WHERE overlay.project_id = ${projectId} AND overlay.status = 'promoted'
-        AND overlay_entry.kind = ${storedEntryKind(kind)} AND overlay_entry.entry_key = ${entryKey}
-      ORDER BY overlay.promoted_revision`,
-  });
-
-  /** Every promotion that set or deleted one entry, oldest first; a deletion has no entry. */
-  const listEntryHistory = Effect.fn("Wiki.listEntryHistory")(function* (
-    projectId: string,
-    kind: WikiEntryKind,
-    entryKey: string,
-  ) {
-    return yield* listEntryPromotions({ projectId, kind, entryKey });
   });
 
   /**
@@ -741,10 +672,10 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const putEntry = (
+  const saveEntry = (
     projectId: string,
     goalInstanceId: string,
-    kind: WikiEntryKind,
+    kind: StoredEntryKind,
     key: string,
     entry: string | null,
   ) =>
@@ -752,20 +683,20 @@ const make = Effect.gen(function* () {
       isoNow,
       (savedAt) => sql`
       INSERT INTO wiki_overlay_entries (project_id, goal_instance_id, kind, entry_key, entry, saved_at)
-      VALUES (${projectId}, ${goalInstanceId}, ${storedEntryKind(kind)}, ${key}, ${entry}, ${savedAt})
+      VALUES (${projectId}, ${goalInstanceId}, ${kind}, ${key}, ${entry}, ${savedAt})
       ON CONFLICT(project_id, goal_instance_id, kind, entry_key) DO UPDATE
         SET entry = excluded.entry, saved_at = excluded.saved_at`,
     ).pipe(Effect.asVoid);
 
-  /** Puts a domain page's title and summary in the Goal's Overlay; its rules are put one by one. */
-  const putDomainPage = Effect.fn("Wiki.putDomainPage")(function* (
+  /** Saves a domain page's title and summary in the Goal's Overlay; its rules are saved one by one. */
+  const saveDomainPage = Effect.fn("Wiki.overlay.saveDomainPage")(function* (
     projectId: string,
     goalInstanceId: string,
     page: DomainPageHeader,
   ) {
     yield* writableOverlay(projectId, goalInstanceId);
     const head: DomainPageHeader = { slug: page.slug, title: page.title, summary: page.summary };
-    yield* putEntry(
+    yield* saveEntry(
       projectId,
       goalInstanceId,
       "domain_page",
@@ -774,13 +705,13 @@ const make = Effect.gen(function* () {
     );
   }, sql.withTransaction);
 
-  const putDomainRule = Effect.fn("Wiki.putDomainRule")(function* (
+  const saveDomainRule = Effect.fn("Wiki.overlay.saveDomainRule")(function* (
     projectId: string,
     goalInstanceId: string,
     rule: DomainRule,
   ) {
     yield* writableOverlay(projectId, goalInstanceId);
-    yield* putEntry(
+    yield* saveEntry(
       projectId,
       goalInstanceId,
       "domain_rule",
@@ -789,13 +720,13 @@ const make = Effect.gen(function* () {
     );
   }, sql.withTransaction);
 
-  const putKnowledgeArticle = Effect.fn("Wiki.putKnowledgeArticle")(function* (
+  const saveKnowledgeArticle = Effect.fn("Wiki.overlay.saveKnowledgeArticle")(function* (
     projectId: string,
     goalInstanceId: string,
     article: KnowledgeArticle,
   ) {
     yield* writableOverlay(projectId, goalInstanceId);
-    yield* putEntry(
+    yield* saveEntry(
       projectId,
       goalInstanceId,
       "knowledge_article",
@@ -804,40 +735,50 @@ const make = Effect.gen(function* () {
     );
   }, sql.withTransaction);
 
-  const putAdr = Effect.fn("Wiki.putAdr")(function* (
+  const saveAdr = Effect.fn("Wiki.overlay.saveAdr")(function* (
     projectId: string,
     goalInstanceId: string,
     adr: Adr,
   ) {
     yield* writableOverlay(projectId, goalInstanceId);
-    yield* putEntry(projectId, goalInstanceId, "adr", adr.adrId, yield* encodeJson(Adr)(adr));
+    yield* saveEntry(projectId, goalInstanceId, "adr", adr.adrId, yield* encodeJson(Adr)(adr));
   }, sql.withTransaction);
 
   /**
-   * Puts a vocabulary term in the Goal's Overlay, replacing the one with the same domainTerm (case
-   * aside). A codeTerm another entry of the Goal's effective view holds, case aside, is refused.
+   * Puts a vocabulary entry in the Goal's Overlay, replacing the one with the same koreanName (case
+   * aside). An englishName another entry has, case aside, is refused, be it in the Goal's effective
+   * view or in the active Overlay of another Goal, whose entry Base gets when that Goal merges. A
+   * wiki proposal holds no name: the user has not approved it.
    */
-  const putVocabularyTerm = Effect.fn("Wiki.putVocabularyTerm")(function* (
+  const saveVocabularyEntry = Effect.fn("Wiki.overlay.saveVocabularyEntry")(function* (
     projectId: string,
     goalInstanceId: string,
-    entry: VocabularyTerm,
+    entry: WikiVocabularyEntry,
   ) {
     const overlay = yield* writableOverlay(projectId, goalInstanceId);
-    const key = vocabularyTermKey(entry);
-    const holdersOfCodeTerm = yield* sql`
-      SELECT entry_key FROM (${effectiveEntries(projectId, Option.some(overlay))})
-      WHERE kind = 'glossary_term' AND entry_key <> ${key}
-        AND lower(json_extract(entry, '$.codeTerm')) = lower(${entry.codeTerm})
+    const key = vocabularyEntryKey(entry);
+    const holdersOfEnglishName = yield* sql`
+      SELECT entry_key FROM (
+        SELECT kind, entry_key, entry FROM (${effectiveEntries(projectId, Option.some(overlay))})
+        UNION ALL
+        SELECT changed.kind, changed.entry_key, changed.entry
+        FROM wiki_overlays other JOIN wiki_overlay_entries changed
+          ON changed.project_id = other.project_id
+            AND changed.goal_instance_id = other.goal_instance_id
+        WHERE other.project_id = ${projectId} AND other.goal_instance_id <> ${goalInstanceId}
+          AND other.origin = 'goal' AND other.status IN ('draft', 'approved'))
+      WHERE kind = 'vocabulary_entry' AND entry_key <> ${key}
+        AND lower(json_extract(entry, '$.englishName')) = lower(${entry.englishName})
       LIMIT 1`;
-    if (holdersOfCodeTerm.length > 0) {
-      return yield* VocabularyTermTaken.make({ field: "codeTerm", term: entry.codeTerm });
+    if (holdersOfEnglishName.length > 0) {
+      return yield* EnglishNameTaken.make({ englishName: entry.englishName });
     }
-    yield* putEntry(
+    yield* saveEntry(
       projectId,
       goalInstanceId,
-      "vocabulary_term",
+      "vocabulary_entry",
       key,
-      yield* encodeJson(VocabularyTerm)(entry),
+      yield* encodeJson(WikiVocabularyEntry)(entry),
     );
   }, sql.withTransaction);
 
@@ -845,19 +786,19 @@ const make = Effect.gen(function* () {
   const deleteEntry = (
     projectId: string,
     goalInstanceId: string,
-    kind: WikiEntryKind,
+    kind: StoredEntryKind,
     key: string,
   ) =>
     Effect.andThen(
       writableOverlay(projectId, goalInstanceId),
-      putEntry(projectId, goalInstanceId, kind, key, null),
+      saveEntry(projectId, goalInstanceId, kind, key, null),
     ).pipe(sql.withTransaction);
 
-  const deleteDomainPage = Effect.fn("Wiki.deleteDomainPage")(
+  const deleteDomainPage = Effect.fn("Wiki.overlay.deleteDomainPage")(
     (projectId: string, goalInstanceId: string, slug: string) =>
       Effect.gen(function* () {
         const overlay = yield* writableOverlay(projectId, goalInstanceId);
-        yield* putEntry(projectId, goalInstanceId, "domain_page", slug, null);
+        yield* saveEntry(projectId, goalInstanceId, "domain_page", slug, null);
         const savedAt = yield* isoNow;
         // The page's rules go with it, so a page opened again under the slug starts empty.
         yield* sql`
@@ -870,21 +811,26 @@ const make = Effect.gen(function* () {
             SET entry = excluded.entry, saved_at = excluded.saved_at`;
       }).pipe(sql.withTransaction),
   );
-  const deleteDomainRule = Effect.fn("Wiki.deleteDomainRule")(
+  const deleteDomainRule = Effect.fn("Wiki.overlay.deleteDomainRule")(
     (projectId: string, goalInstanceId: string, slug: string, ruleId: string) =>
       deleteEntry(projectId, goalInstanceId, "domain_rule", ruleKey({ slug, ruleId })),
   );
-  const deleteKnowledgeArticle = Effect.fn("Wiki.deleteKnowledgeArticle")(
+  const deleteKnowledgeArticle = Effect.fn("Wiki.overlay.deleteKnowledgeArticle")(
     (projectId: string, goalInstanceId: string, slug: string) =>
       deleteEntry(projectId, goalInstanceId, "knowledge_article", slug),
   );
-  const deleteAdr = Effect.fn("Wiki.deleteAdr")(
+  const deleteAdr = Effect.fn("Wiki.overlay.deleteAdr")(
     (projectId: string, goalInstanceId: string, adrId: string) =>
       deleteEntry(projectId, goalInstanceId, "adr", adrId),
   );
-  const deleteVocabularyTerm = Effect.fn("Wiki.deleteVocabularyTerm")(
-    (projectId: string, goalInstanceId: string, domainTerm: string) =>
-      deleteEntry(projectId, goalInstanceId, "vocabulary_term", vocabularyTermKey({ domainTerm })),
+  const deleteVocabularyEntry = Effect.fn("Wiki.overlay.deleteVocabularyEntry")(
+    (projectId: string, goalInstanceId: string, koreanName: string) =>
+      deleteEntry(
+        projectId,
+        goalInstanceId,
+        "vocabulary_entry",
+        vocabularyEntryKey({ koreanName }),
+      ),
   );
 
   /** The Overlay's page heads, rules and articles it sets, the entries a layer boundary binds. */
@@ -902,15 +848,30 @@ const make = Effect.gen(function* () {
       ORDER BY kind, entry_key`,
   });
 
-  /** How many pages, rules, articles and ADRs the Overlay sets: its spec, vocabulary aside. */
-  const countSpecEntries = SqlSchema.findOne({
+  const specEntryCount = SqlSchema.findOne({
     Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
     Result: Schema.Struct({ specEntries: Schema.Int }),
     execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT count(*) AS "specEntries" FROM wiki_overlay_entries
-      WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
-        AND entry IS NOT NULL AND kind <> 'glossary_term'`,
+      SELECT count(*) AS "specEntries" FROM wiki_overlay_entries overlay_entry
+      LEFT JOIN wiki_base_entries base
+        ON base.project_id = overlay_entry.project_id AND base.kind = overlay_entry.kind
+          AND base.entry_key = overlay_entry.entry_key
+      WHERE overlay_entry.project_id = ${projectId}
+        AND overlay_entry.goal_instance_id = ${goalInstanceId}
+        AND overlay_entry.kind <> 'vocabulary_entry'
+        AND coalesce(overlay_entry.entry, base.entry) IS NOT NULL`,
   });
+
+  /**
+   * How many pages, rules, articles and ADRs the Overlay sets or deletes from Base: its spec,
+   * vocabulary aside. Deleting what Base does not have is no part of it.
+   */
+  const countSpecEntries = (projectId: string, goalInstanceId: string) =>
+    specEntryCount({ projectId, goalInstanceId }).pipe(
+      Effect.map(({ specEntries }) => specEntries),
+      // A count always gives one row.
+      Effect.catchTag("NoSuchElementError", Effect.die),
+    );
 
   /** The first domain- or knowledge-layer purity violation among the Overlay's own entries. */
   const overlayImpurity = Effect.fn("Wiki.overlayImpurity")(function* (
@@ -963,30 +924,28 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Locks the Goal's spec: a draft Overlay with at least one page, rule or ADR and no domain-layer
-   * purity violation becomes approved; an approved one is given as is. Fails with
-   * `OverlayNotFound` for a Goal that never wrote to the wiki.
+   * Locks the Goal's spec: a draft Overlay that sets or deletes at least one page, rule, article or
+   * ADR and has no domain-layer purity violation becomes approved; an approved one is given as is.
+   * Fails with `OverlayNotFound` for a Goal that never wrote to the wiki.
    */
   const approveOverlay = Effect.fn("Wiki.approveOverlay")(function* (
     projectId: string,
     goalInstanceId: string,
   ) {
-    const found = yield* overlayOf(projectId, goalInstanceId);
+    const found = yield* overlayInProject({ projectId, goalInstanceId });
     if (Option.isNone(found)) return yield* OverlayNotFound.make({ goalInstanceId });
     const overlay = found.value;
     return yield* Match.value(overlay.status).pipe(
       Match.when("approved", () => Effect.succeed(overlay)),
       Match.when("draft", () =>
         Effect.gen(function* () {
-          const { specEntries } = yield* countSpecEntries({ projectId, goalInstanceId }).pipe(
-            // A count always gives one row.
-            Effect.catchTag("NoSuchElementError", Effect.die),
-          );
-          if (specEntries === 0) return yield* OverlayEmpty.make({ goalInstanceId });
+          if ((yield* countSpecEntries(projectId, goalInstanceId)) === 0)
+            return yield* OverlayEmpty.make({ goalInstanceId });
           const impurity = yield* overlayImpurity(projectId, goalInstanceId);
           if (Option.isSome(impurity)) return yield* impurity.value;
+          yield* history.record(projectId, goalInstanceId, "approved", yield* isoNow);
           yield* sql`
-            UPDATE wiki_overlays SET status = 'approved'
+            UPDATE wiki_overlays SET status = 'approved', awaiting_spec_approval = 0
             WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`;
           const approved: Overlay = { ...overlay, status: "approved" };
           return approved;
@@ -997,36 +956,73 @@ const make = Effect.gen(function* () {
   }, sql.withTransaction);
 
   /** Unlocks the Goal's spec: an approved Overlay goes back to draft; any other changes nothing. */
-  const reopenOverlay = Effect.fn("Wiki.reopenOverlay")(function* (goalInstanceId: string) {
-    yield* sql`
-      UPDATE wiki_overlays SET status = 'draft'
-      WHERE goal_instance_id = ${goalInstanceId} AND status = 'approved'`;
-  });
+  const reopenOverlay = Effect.fn("Wiki.reopenOverlay")(function* (
+    goalInstanceId: string,
+    awaitApproval: boolean = false,
+  ) {
+    const rows = yield* sql<{ readonly project_id: string }>`
+      UPDATE wiki_overlays SET status = 'draft', awaiting_spec_approval = ${awaitApproval ? 1 : 0}
+      WHERE goal_instance_id = ${goalInstanceId} AND status = 'approved' RETURNING project_id`;
+    for (const row of rows)
+      yield* history.record(row.project_id, goalInstanceId, "reopened", yield* isoNow);
+  }, sql.withTransaction);
 
   /**
    * In one transaction, applies the Goal's active Overlay to Base, raises the project's
    * base_revision by one and marks the Overlay promoted. Gives the new base_revision. Fails with
    * `OverlayNotFound` for a Goal that never wrote to the wiki and `OverlayNotActive` for a closed
-   * Overlay.
+   * Overlay. A vocabulary entry whose englishName Base gave another entry since it was written stays
+   * out of Base, and the rest is applied. A promoted Overlay's entries are the history of what
+   * changed in Base, so those, and what Base has already, are taken off the Overlay first.
    */
   const promoteOverlay = Effect.fn("Wiki.promoteOverlay")(function* (goalInstanceId: string) {
     const { projectId } = yield* requireActiveOverlay(goalInstanceId);
     const revision = (yield* baseRevisionOf(projectId)) + 1;
-    // Every key the Overlay changes leaves Base first, so moving a codeTerm between domainTerms
-    // in one Overlay never trips the code term's unique index.
+    const ofOverlay = sql`project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`;
+    yield* sql`
+        DELETE FROM wiki_overlay_entries
+        WHERE ${ofOverlay} AND entry IS (
+          SELECT base.entry FROM wiki_base_entries base
+          WHERE base.project_id = wiki_overlay_entries.project_id
+            AND base.kind = wiki_overlay_entries.kind
+            AND base.entry_key = wiki_overlay_entries.entry_key)`;
+    // An entry the Overlay changes gives up its englishName in Base, unless it is left out itself.
+    const leftOut = yield* sql`
+        WITH RECURSIVE own AS (
+          SELECT entry_key, lower(json_extract(entry, '$.englishName')) AS english_name
+          FROM wiki_overlay_entries WHERE ${ofOverlay} AND kind = 'vocabulary_entry'),
+        held AS (
+          SELECT entry_key, lower(json_extract(entry, '$.englishName')) AS english_name
+          FROM wiki_base_entries WHERE project_id = ${projectId} AND kind = 'vocabulary_entry'),
+        left_out AS (
+          SELECT own.entry_key FROM own JOIN held USING (english_name)
+          WHERE held.entry_key NOT IN (SELECT entry_key FROM own)
+          UNION
+          SELECT own.entry_key FROM left_out
+          JOIN held ON held.entry_key = left_out.entry_key
+          JOIN own ON own.english_name = held.english_name)
+        DELETE FROM wiki_overlay_entries
+        WHERE ${ofOverlay} AND kind = 'vocabulary_entry'
+          AND entry_key IN (SELECT entry_key FROM left_out)
+        RETURNING entry_key`;
+    yield* Effect.when(
+      Effect.logWarning("Vocabulary entries left out of the wiki, their English names are taken", {
+        goalInstanceId,
+        count: leftOut.length,
+      }),
+      Effect.succeed(leftOut.length > 0),
+    );
+    yield* history.record(projectId, goalInstanceId, "promoted", yield* isoNow);
+    // Every key the Overlay changes leaves Base first, so moving an englishName between entries
+    // in one Overlay never trips its unique index.
     yield* sql`
         DELETE FROM wiki_base_entries
-        WHERE project_id = ${projectId} AND EXISTS (
-          SELECT 1 FROM wiki_overlay_entries changed
-          WHERE changed.project_id = wiki_base_entries.project_id
-            AND changed.goal_instance_id = ${goalInstanceId}
-            AND changed.kind = wiki_base_entries.kind
-            AND changed.entry_key = wiki_base_entries.entry_key)`;
+        WHERE project_id = ${projectId} AND (kind, entry_key) IN (
+          SELECT kind, entry_key FROM wiki_overlay_entries WHERE ${ofOverlay})`;
     yield* sql`
         INSERT INTO wiki_base_entries (project_id, kind, entry_key, entry, changed_revision)
         SELECT project_id, kind, entry_key, entry, ${revision} FROM wiki_overlay_entries
-        WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
-          AND entry IS NOT NULL`;
+        WHERE ${ofOverlay} AND entry IS NOT NULL`;
     yield* sql`
         INSERT INTO wiki_base_revisions (project_id, base_revision) VALUES (${projectId}, ${revision})
         ON CONFLICT(project_id) DO UPDATE SET base_revision = excluded.base_revision`;
@@ -1041,18 +1037,23 @@ const make = Effect.gen(function* () {
   /** Marks the Goal's active Overlay discarded; Base stays. A Goal without one changes nothing. */
   const discardOverlay = Effect.fn("Wiki.discardOverlay")(function* (goalInstanceId: string) {
     const closedAt = yield* isoNow;
+    const rows = yield* sql<{ readonly project_id: string }>`SELECT project_id FROM wiki_overlays
+      WHERE goal_instance_id = ${goalInstanceId} AND status IN ('draft','approved')`;
+    for (const row of rows)
+      yield* history.record(row.project_id, goalInstanceId, "discarded", closedAt);
     yield* sql`
       UPDATE wiki_overlays SET status = 'discarded', closed_at = ${closedAt}
       WHERE goal_instance_id = ${goalInstanceId} AND status IN ('draft', 'approved')`;
-  });
+  }, sql.withTransaction);
 
   /**
    * Every conflict of the project's active Overlays, one row each, under the Overlay it is of
    * (`goal_instance_id`): a key it changes that another active Overlay also changes, or that Base
-   * changed after it opened, at the latest such revision. Every Base change comes from a promoted
+   * changed after it opened, at the latest such revision. An entry an active Overlay sets as Base
+   * has it now, or deletes where Base has none, is no change. Every Base change comes from a promoted
    * Overlay, whose entries stay with its promoted_revision, so the promoted Overlays' keys are the
-   * Base change history, deletions too. A vocabulary term also holds its codeTerm, so it gives a
-   * second key for it, `codeTerm:` and the lowercased codeTerm.
+   * Base change history, deletions too. A vocabulary entry also holds its englishName, so it gives a
+   * second key for it, `englishName:` and the lowercased englishName.
    */
   const overlayConflictsOf = (projectId: string) => sql`
     WITH overlay_key AS (
@@ -1063,23 +1064,26 @@ const make = Effect.gen(function* () {
       JOIN wiki_overlay_entries overlay_entry
         ON overlay_entry.project_id = overlay.project_id
           AND overlay_entry.goal_instance_id = overlay.goal_instance_id
+      LEFT JOIN wiki_base_entries base
+        ON base.project_id = overlay_entry.project_id AND base.kind = overlay_entry.kind
+          AND base.entry_key = overlay_entry.entry_key
       WHERE overlay.project_id = ${projectId}
-        AND overlay.status IN ('draft', 'approved', 'promoted')),
+        AND (overlay.status = 'promoted'
+          OR overlay.status IN ('draft', 'approved') AND overlay_entry.entry IS NOT base.entry)),
     changed AS (
       SELECT goal_instance_id, status, base_revision_at_open, promoted_revision, kind, key
       FROM overlay_key
       UNION ALL
       SELECT goal_instance_id, status, base_revision_at_open, promoted_revision, kind,
-        'codeTerm:' || lower(json_extract(entry, '$.codeTerm'))
-      FROM overlay_key WHERE kind = 'glossary_term' AND entry IS NOT NULL),
+        'englishName:' || lower(json_extract(entry, '$.englishName'))
+      FROM overlay_key WHERE kind = 'vocabulary_entry' AND entry IS NOT NULL),
     own AS (
       SELECT DISTINCT goal_instance_id, base_revision_at_open, kind, key FROM changed
       WHERE status IN ('draft', 'approved'))
     SELECT own.goal_instance_id, own.kind, own.key, 'overlay_overlap' AS type,
       other.goal_instance_id AS other_goal_instance_id,
       json_object('type', 'overlay_overlap',
-        'kind', CASE own.kind WHEN 'glossary_term' THEN 'vocabulary_term' ELSE own.kind END,
-        'key', own.key,
+        'kind', own.kind, 'key', own.key,
         'otherGoalInstanceId', other.goal_instance_id) AS conflict
     FROM own
     JOIN changed other
@@ -1088,8 +1092,7 @@ const make = Effect.gen(function* () {
     UNION
     SELECT own.goal_instance_id, own.kind, own.key, 'base_changed', '',
       json_object('type', 'base_changed',
-        'kind', CASE own.kind WHEN 'glossary_term' THEN 'vocabulary_term' ELSE own.kind END,
-        'key', own.key,
+        'kind', own.kind, 'key', own.key,
         'baseRevisionAtOpen', own.base_revision_at_open,
         'changedRevision', max(promotion.promoted_revision))
     FROM own
@@ -1134,7 +1137,7 @@ const make = Effect.gen(function* () {
           (SELECT count(*) FROM conflict
             WHERE conflict.goal_instance_id = overlay.goal_instance_id) AS "conflictCount"
         FROM wiki_overlays overlay
-        LEFT JOIN workflow_goal_instances goal ON goal.goal_instance_id = overlay.goal_instance_id
+        LEFT JOIN goal_instances goal ON goal.goal_instance_id = overlay.goal_instance_id
         LEFT JOIN sessions session ON session.id = goal.session_id
         WHERE overlay.project_id = ${projectId}
         ORDER BY overlay.id DESC`,
@@ -1178,25 +1181,49 @@ const make = Effect.gen(function* () {
     return yield* listPendingWikiProposalRows(projectId);
   });
 
-  const pendingWikiProposalRow = SqlSchema.findOneOption({
-    Request: Schema.Struct({ projectId: Schema.String, proposalId: Schema.String }),
-    Result: OverlayRow,
-    execute: ({ projectId, proposalId }) => sql`
-      SELECT project_id, goal_instance_id, origin, status, base_revision_at_open FROM wiki_overlays
-      WHERE project_id = ${projectId} AND goal_instance_id = ${proposalId}
-        AND origin = 'wiki_proposal' AND status IN ('draft', 'approved')`,
-  });
-
   /** The project's wiki proposal by id while it still waits for a decision, if it does. */
-  const findPendingWikiProposal = Effect.fn("Wiki.findPendingWikiProposal")(function* (
-    projectId: string,
-    proposalId: string,
-  ) {
-    return Option.map(yield* pendingWikiProposalRow({ projectId, proposalId }), toOverlay);
-  });
+  const findPendingWikiProposal = Effect.fn("Wiki.findPendingWikiProposal")(
+    (projectId: string, proposalId: string) =>
+      Effect.map(
+        activeOverlay(projectId, proposalId),
+        Option.filter(({ origin }) => origin === "wiki_proposal"),
+      ),
+  );
 
   return {
-    openOverlay,
+    changeSpec: Effect.fn("Wiki.changeSpec")(function* (
+      projectId: string,
+      goalInstanceId: string,
+      approval: SpecVersion | undefined,
+      action: "approve" | "reopen",
+    ) {
+      if (
+        approval?.goalInstanceId !== goalInstanceId ||
+        approval.specVersion !== (yield* history.specVersion(projectId, goalInstanceId))
+      )
+        return yield* SpecChanged.make({});
+      if (action === "approve") return (yield* approveOverlay(projectId, goalInstanceId)).status;
+      yield* reopenOverlay(goalInstanceId, true);
+      return Option.getOrNull(
+        Option.map(yield* findOverlay(projectId, goalInstanceId), (o) => o.status),
+      );
+    }, sql.withTransaction),
+    // A user reopening the spec must have a chance to edit and approve it before a merge retry.
+    relockForVerification: Effect.fn("Wiki.relockForVerification")(function* (
+      projectId: string,
+      goalInstanceId: string,
+    ) {
+      const awaiting =
+        yield* sql`SELECT 1 FROM wiki_overlays WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId} AND awaiting_spec_approval = 1`;
+      if (awaiting.length > 0) return false;
+      yield* approveOverlay(projectId, goalInstanceId);
+      return true;
+    }, sql.withTransaction),
+    readConsistently: sql.withTransaction,
+    specVersion: history.specVersion,
+    readGoalHistory: history.read,
+    goalHistorySources: history.sources,
+    changedRules: history.changedRules,
     openWikiProposal,
     openUserEdit,
     activeOverlay,
@@ -1204,34 +1231,39 @@ const make = Effect.gen(function* () {
     listOverlays,
     listPendingWikiProposals,
     findPendingWikiProposal,
-    putDomainPage,
-    putDomainRule,
-    putKnowledgeArticle,
-    putAdr,
-    putVocabularyTerm,
-    deleteDomainPage,
-    deleteDomainRule,
-    deleteKnowledgeArticle,
-    deleteAdr,
-    deleteVocabularyTerm,
+    /**
+     * Writes to a draft Overlay, a Goal's, a wiki proposal's or a user edit's, by its id. Base
+     * changes when the Overlay is promoted (`promoteOverlay`).
+     */
+    overlay: {
+      saveDomainPage,
+      saveDomainRule,
+      saveKnowledgeArticle,
+      saveAdr,
+      saveVocabularyEntry,
+      deleteDomainPage,
+      deleteDomainRule,
+      deleteKnowledgeArticle,
+      deleteAdr,
+      deleteVocabularyEntry,
+    },
+    countSpecEntries,
     approveOverlay,
     reopenOverlay,
     readBaseRevision: baseRevisionOf,
     readBase,
     readGoalView,
     readOverlayView,
-    readBaseAtRevision,
     findDomainPage,
     findKnowledgeArticle,
     findAdr,
-    readVocabularyTerms,
     readProjectVocabulary,
+    findVocabularyEntries,
     listAcceptedAdrs,
     readWikiIndex,
     listChallengedProvenance,
     readBaseKeys,
     readOverlayChanges,
-    listEntryHistory,
     promoteOverlay,
     discardOverlay,
     discardPendingWikiProposals,

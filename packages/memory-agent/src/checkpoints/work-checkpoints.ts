@@ -17,7 +17,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { WithToolScope } from "../files/paths.ts";
-import type { RunHook } from "../loop/run.ts";
+import type { RunHook } from "../runs/run.ts";
 import type { Project } from "../projects/projects.ts";
 import { findExecutable } from "../runtime/host.ts";
 import { nulSeparated } from "../runtime/run-process.ts";
@@ -85,7 +85,7 @@ export class CheckpointRestoreRefused extends Schema.TaggedError<
 >()("CheckpointRestoreRefused", { reason: RestoreRefusal }) {}
 
 /** A point as it was taken. */
-export interface WorkCheckpoint {
+export interface WorkspaceCheckpoint {
   readonly key: string;
   /** The commit holding the work tree. */
   readonly commit: string;
@@ -94,7 +94,7 @@ export interface WorkCheckpoint {
 }
 
 /** A point as the repository lists it. */
-export interface ListedCheckpoint extends WorkCheckpoint {
+export interface ListedCheckpoint extends WorkspaceCheckpoint {
   /** When the point was taken, as ISO 8601. */
   readonly takenAt: string;
 }
@@ -269,7 +269,7 @@ const make = Effect.gen(function* () {
             Effect.logWarning("work_checkpoint_prune_failed", { reason }),
           ),
         );
-        return { key, commit, head: Option.getOrNull(head) } satisfies WorkCheckpoint;
+        return { key, commit, head: Option.getOrNull(head) } satisfies WorkspaceCheckpoint;
       }),
     );
   });
@@ -285,16 +285,16 @@ const make = Effect.gen(function* () {
    * repository, an id that cannot name a ref, a failed command, or `takeTimeout` passed), which is
    * logged by its reason and never fails the caller.
    */
-  const take = (slot: CheckpointSlot): Effect.Effect<Option.Option<WorkCheckpoint>> =>
+  const take = (slot: CheckpointSlot): Effect.Effect<Option.Option<WorkspaceCheckpoint>> =>
     timely(slot).pipe(
       Effect.asSome,
       Effect.catch(({ reason }) =>
         Effect.as(
           Effect.logWarning("work_checkpoint_skipped", { reason }),
-          Option.none<WorkCheckpoint>(),
+          Option.none<WorkspaceCheckpoint>(),
         ),
       ),
-      Effect.withSpan("WorkCheckpoints.take"),
+      Effect.withSpan("WorkspaceCheckpoints.take"),
     );
 
   const refused = (reason: CheckpointRestoreRefused["reason"]) => () =>
@@ -424,14 +424,14 @@ const make = Effect.gen(function* () {
      * first, and its key is in the result.
      */
     restore: (input: Parameters<typeof restore>[0]) =>
-      restore(input).pipe(Effect.withSpan("WorkCheckpoints.restore")),
+      restore(input).pipe(Effect.withSpan("WorkspaceCheckpoints.restore")),
 
     /**
      * The hook of one chat run: before the run's first call that can change the work folder
      * (`changesWorkFolder`) runs, it takes a point keyed by the run. It is listed after
-     * permission approval hooks, so a call that is asked about or refused takes none. It never decides a call. A run takes at
+     * approval hooks, so a call that is asked about or refused takes none. It never decides a call. A run takes at
      * most one point and does not try again after one that could not be taken. A run the board
-     * started (a card's agent, a verifier, a conflict resolver) gets a hook that does nothing.
+     * started (a Goal task's agent, a verifier, a conflict resolver) gets a hook that does nothing.
      */
     hookFor: Effect.fnUntraced(function* (binding: {
       readonly project: WithToolScope<Pick<Project, "root">>;
@@ -484,15 +484,15 @@ const make = Effect.gen(function* () {
         });
       }).pipe(
         Effect.orElseSucceed((): ReadonlyArray<ListedCheckpoint> => []),
-        Effect.withSpan("WorkCheckpoints.list"),
+        Effect.withSpan("WorkspaceCheckpoints.list"),
       ),
   };
 });
 
 /** The work folder's points to go back to, in the project's git repository. */
-export class WorkCheckpoints extends Context.Service<
-  WorkCheckpoints,
+export class WorkspaceCheckpoints extends Context.Service<
+  WorkspaceCheckpoints,
   Effect.Success<typeof make>
->()("memory-agent/checkpoints/work-checkpoints/WorkCheckpoints") {
-  static readonly layer = Layer.effect(WorkCheckpoints, make);
+>()("memory-agent/checkpoints/work-checkpoints/WorkspaceCheckpoints") {
+  static readonly layer = Layer.effect(WorkspaceCheckpoints, make);
 }

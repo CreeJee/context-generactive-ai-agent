@@ -16,7 +16,7 @@ export class RedactionFailed extends Schema.TaggedError<
   reason: Schema.Literals(["redaction-failed", "worker-lost"]),
 }) {}
 
-export const Redact = Rpc.make("Redact", {
+const Redact = Rpc.make("Redact", {
   payload: Schema.Struct({ kind: RedactKind, texts: Schema.Array(Schema.String) }),
   /** One per text, in the order they were sent. */
   success: Schema.Array(Schema.Struct({ text: Schema.String, hidden: Schema.Finite })),

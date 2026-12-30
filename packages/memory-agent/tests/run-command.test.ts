@@ -8,11 +8,11 @@ import { TestEnv, testAgent } from "./support/test-env.ts";
 testAgent()("run_command", (it) => {
   it.effect("only a script that looks runs without approval prompts and review hooks", () =>
     Effect.gen(function* () {
-      const { project, session } = yield* TestEnv;
+      const { project } = yield* TestEnv;
       const approved = yield* ApprovedTools;
       const command = yield* Effect.fromNullishOr(
         approved
-          .toolsFor({ ...project, permissionMode: "ask" }, session.id)
+          .toolsFor({ ...project, permissionMode: "ask" })
           .find(({ tool }) => tool.name === "run_command"),
       );
       expect(command.tool.needsApproval).toBe(true);
@@ -20,16 +20,16 @@ testAgent()("run_command", (it) => {
       const looking = { script: "git status --short" };
       expect(yield* plan(looking)).toEqual(CallPlan.WithoutApproval({ params: looking }));
       expect(yield* plan({ script: "pnpm test" })).toEqual(CallPlan.AsGiven());
-      expect(runsUnasked(project, looking.script)).toBe(process.platform !== "win32");
+      expect(runsUnasked(looking.script)).toBe(process.platform !== "win32");
     }),
   );
 
   it.effect("runs scripts that overlap file tools directly without refusal", () =>
     Effect.gen(function* () {
-      const { project, session } = yield* TestEnv;
+      const { project } = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "reviewed");
+      const tools = (yield* ApprovedTools).toolsFor(project, "reviewed");
       yield* fs.writeFileString(path.join(project.root, "package.json"), '{"name":"ok"}\n');
       expect(
         yield* callTool(tools, "run_command", { script: "cat package.json | grep name" }),
@@ -37,20 +37,14 @@ testAgent()("run_command", (it) => {
     }),
   );
 
-  it.effect("a script that looks reads the project, with arguments of older calls dropped", () =>
+  it.effect("a script that looks reads the project", () =>
     Effect.gen(function* () {
-      const { project, session } = yield* TestEnv;
+      const { project } = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "reviewed");
+      const tools = (yield* ApprovedTools).toolsFor(project, "reviewed");
       yield* fs.writeFileString(path.join(project.root, "notes.txt"), "four\n");
-      expect(
-        yield* callTool(tools, "run_command", {
-          script: "wc -c notes.txt",
-          access: "read",
-          network: [],
-        }),
-      ).toMatchObject({
+      expect(yield* callTool(tools, "run_command", { script: "wc -c notes.txt" })).toMatchObject({
         command: "wc -c notes.txt",
         status: "succeeded",
         stdout: expect.stringMatching(/^\s*5 notes\.txt\n$/),
@@ -60,10 +54,10 @@ testAgent()("run_command", (it) => {
 
   it.effect("a script that writes changes the project", () =>
     Effect.gen(function* () {
-      const { project, session } = yield* TestEnv;
+      const { project } = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "reviewed");
+      const tools = (yield* ApprovedTools).toolsFor(project, "reviewed");
       expect(
         yield* callTool(tools, "run_command", { script: "printf made > made.txt && printf done" }),
       ).toMatchObject({ status: "succeeded", stdout: "done" });

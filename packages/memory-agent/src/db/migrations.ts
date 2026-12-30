@@ -74,27 +74,6 @@ export const boardRunNodesMigration = `
   `;
 
 /**
- * Values 0.11.4 stored under `human_decision` and `humanDecision` that no reader converts: the
- * status an attempt stopped at, which its attempt, workflow result and deferred each keep, and the
- * contract field of a card change that still waits for the planner. A quoted name inside a stored
- * text is escaped, so only keys and values match.
- */
-export const developerDecisionValuesMigration = `
-  UPDATE kanban_card_attempts
-    SET outcome_json = replace(outcome_json, '"cardStatus":"human_decision"', '"cardStatus":"developer_decision"')
-    WHERE instr(outcome_json, '"cardStatus":"human_decision"') > 0;
-  UPDATE owner_workflow_executions
-    SET result_json = replace(result_json, '"cardStatus":"human_decision"', '"cardStatus":"developer_decision"')
-    WHERE instr(result_json, '"cardStatus":"human_decision"') > 0;
-  UPDATE owner_workflow_deferreds
-    SET exit_json = replace(exit_json, '"cardStatus":"human_decision"', '"cardStatus":"developer_decision"')
-    WHERE instr(exit_json, '"cardStatus":"human_decision"') > 0;
-  UPDATE board_change_requests
-    SET change_json = replace(change_json, '"humanDecision":', '"developerDecision":')
-    WHERE instr(change_json, '"humanDecision":') > 0;
-  `;
-
-/**
  * The step that splits developer decision requests, `human_decision` in the database, into what
  * they ask and the facts seen when asking. 0.0.17 kept the facts in the workflow payload, JSON that
  * SQL alone cannot move, so startup runs `migrateDeveloperDecisionRows` with this step
@@ -1513,7 +1492,7 @@ export const wikiBaseEntriesMigration = `
 `;
 
 /**
- * Who opened an Overlay is a column, not an id prefix: a Goal, or the compile job's wiki proposal.
+ * Who opened an Overlay is a column, not an id prefix: a Goal, or the memory batch's wiki proposal.
  * Proposals opened as \`wiki-distill:<uuid>\` keep the uuid as their id. Rewriting promoted history
  * is the one thing the append-only triggers refuse, so they step aside for this rename and come
  * back unchanged in meaning.
@@ -1705,6 +1684,611 @@ export const goalQuestionsMigration = `
 export const typeKeysMigration = `
   -- decisions.md "저장하고 주고받는 JSON은 케이스를 type으로 부른다": stored JSON names a case under
   -- type instead of _tag; startup runs migrateTypeKeys with this step.
+`;
+
+export const externalAgentsDropMigration = `
+  -- The app no longer starts external ACP agents; a conversation held with one goes on with the
+  -- app's own model. That is the user's to start: what such a conversation left running, waiting
+  -- for an approval or waiting to run again ends here, so no start continues it by itself.
+  UPDATE chat_interrupts
+  SET status = 'cancelled', resolved_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+  WHERE status = 'pending' AND thread_id IN (SELECT id FROM sessions WHERE agent IS NOT NULL);
+  UPDATE chat_runs
+  SET status = 'failed', finished_at = CAST(unixepoch('subsec') * 1000 AS INTEGER),
+    error = 'The server stopped before this answer finished.', error_code = 'server_restarted'
+  WHERE status IN ('running', 'interrupted')
+    AND thread_id IN (SELECT id FROM sessions WHERE agent IS NOT NULL);
+  UPDATE owner_workflow_executions
+  SET status = 'interrupted', updated_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+  WHERE status IN ('running', 'suspended')
+    AND ((workflow_name = 'ProviderRetryWait'
+        AND payload_json ->> '$.sessionId' IN (SELECT id FROM sessions WHERE agent IS NOT NULL))
+      OR (workflow_name = 'RelayedApprovalExecution'
+        AND payload_json ->> '$.requester.type' = 'external_agent'));
+  DELETE FROM owner_workflow_clocks
+  WHERE status = 'scheduled'
+    AND execution_id IN (SELECT execution_id FROM owner_workflow_executions
+      WHERE status = 'interrupted');
+  ALTER TABLE sessions DROP COLUMN agent;
+  DROP TABLE agent_trust;
+`;
+
+/**
+ * An entry with its two names under their new keys, in the order entries are written in: two are
+ * compared as their JSON text. A removal has no entry and stays NULL.
+ */
+const renamedVocabularyEntrySql = `CASE WHEN entry IS NOT NULL THEN json_object(
+      'koreanName', json(entry -> '$.domainTerm'), 'englishName', json(entry -> '$.codeTerm'),
+      'meaning', json(entry -> '$.meaning'),
+      'forbiddenSynonyms', json(entry -> '$.forbiddenSynonyms'),
+      'provenance', json(entry -> '$.provenance')) END`;
+/**
+ * A wiki entry as entries are written now. A text inside its JSON has its quotes escaped, so only
+ * the field that names the statement an entry came from matches.
+ */
+const renamedWikiEntrySql = `replace(
+      CASE kind WHEN 'glossary_term' THEN ${renamedVocabularyEntrySql} ELSE entry END,
+      '"nodeId":', '"memoryNodeId":')`;
+
+/** What a stored run id of the board says after its Goal, with the colon before it. */
+const afterGoalSql = (runId: string) =>
+  `substr(${runId}, length('kanban:') + instr(substr(${runId}, length('kanban:') + 1), ':'))`;
+
+/**
+ * A stored run id as the board makes one now; one that a chat made stays. Only the runs that verify
+ * an expected result, `kanban:<Goal>:outcome:<id>:verify:<run>`, say outcome for it: a card's id
+ * may be or hold that word too.
+ */
+export const boardRunIdSql = (runId: string) => `CASE
+    WHEN ${runId} GLOB 'kanban:*:*' AND ${afterGoalSql(runId)} GLOB ':outcome:?*:verify:*'
+      THEN 'board:' || substr(${runId}, length('kanban:') + 1,
+          instr(substr(${runId}, length('kanban:') + 1), ':'))
+        || 'expected-result:' || substr(${afterGoalSql(runId)}, length(':outcome:') + 1)
+    WHEN ${runId} GLOB 'kanban:*' THEN 'board:' || substr(${runId}, length('kanban:') + 1)
+    WHEN ${runId} GLOB 'kanban-merge:*' THEN 'board-merge:'
+      || substr(${runId}, length('kanban-merge:') + 1)
+    ELSE ${runId} END`;
+
+/** A stored name of an agent the board started as the board names it now; any other name stays. */
+const boardAgentNameSql = (name: string) => `CASE
+    WHEN ${name} GLOB 'outcome-?*-verify*'
+      THEN 'expected-result-' || substr(${name}, length('outcome-') + 1)
+    WHEN ${name} GLOB 'card-?*-g[0-9]*' OR ${name} GLOB 'card-?*-verify*'
+      THEN 'goal-task-' || substr(${name}, length('card-') + 1)
+    ELSE ${name} END`;
+
+/** Mark each row written since the redaction of stored secrets last read it. */
+const redactionTriggersSql = [
+  { table: "chat_interrupts", columns: "payload, response" },
+  { table: "chat_thread_messages", columns: "message" },
+  { table: "interpretations", columns: "reason" },
+  { table: "approval_decisions", columns: "input" },
+  { table: "queued_messages", columns: "text, draft" },
+  { table: "run_tool_calls", columns: "arguments, result" },
+  { table: "subagents", columns: "last_request, last_answer" },
+]
+  .map(
+    ({ table, columns }) => `
+  CREATE TRIGGER secret_redaction_${table}_insert AFTER INSERT ON ${table} BEGIN
+    INSERT INTO secret_redaction_changes VALUES ('${table}', NEW.rowid, 1)
+      ON CONFLICT DO UPDATE SET writes = writes + 1;
+  END;
+  CREATE TRIGGER secret_redaction_${table}_update AFTER UPDATE OF ${columns} ON ${table} BEGIN
+    INSERT INTO secret_redaction_changes VALUES ('${table}', NEW.rowid, 1)
+      ON CONFLICT DO UPDATE SET writes = writes + 1;
+  END;`,
+  )
+  .join("");
+
+/**
+ * The step that gives what is stored the vocabulary's names. What SQL cannot reach (names inside
+ * JSON, and the ids that hash a workflow's or a queue's name) moves in `migrateVocabularyNames`,
+ * which startup runs with this step (`db/database.ts`).
+ */
+export const vocabularyNamesMigration = `
+  -- decisions.md "저장하고 주고받는 이름도 어휘를 따른다": tables, columns and stored values said
+  -- kanban, card or step, outcome, human decision, glossary term, turn and orchestrator for what the
+  -- vocabulary calls Goal board, Goal task, expected result, developer decision, vocabulary entry,
+  -- run or statement, and the app or the planner. Text people and models wrote stays as it is.
+  ALTER TABLE kanban_goals RENAME TO goal_boards;
+  ALTER TABLE goal_boards RENAME COLUMN hold_json TO goal_change_json;
+  ALTER TABLE kanban_cards RENAME TO goal_tasks;
+  ALTER TABLE goal_tasks RENAME COLUMN card_id TO goal_task_id;
+  ALTER TABLE kanban_project_settings RENAME TO project_board_settings;
+  ALTER TABLE kanban_project_ranks RENAME TO project_order;
+  ALTER TABLE project_order RENAME COLUMN rank TO position;
+  ALTER TABLE kanban_goal_ranks RENAME TO goal_order;
+  ALTER TABLE goal_order RENAME COLUMN rank TO position;
+  ALTER TABLE kanban_goal_dependencies RENAME TO goal_dependencies;
+  ALTER TABLE kanban_goal_schedules RENAME TO goal_merge_settings;
+  ALTER TABLE kanban_card_attempts RENAME TO goal_task_attempts;
+  ALTER TABLE goal_task_attempts RENAME COLUMN card_id TO goal_task_id;
+  ALTER TABLE goal_task_attempts RENAME COLUMN outcome_json TO result_json;
+  DROP INDEX kanban_card_attempts_open;
+  CREATE INDEX goal_task_attempts_open ON goal_task_attempts(goal_instance_id, handled);
+  DROP INDEX kanban_card_attempts_queue_item;
+  CREATE UNIQUE INDEX goal_task_attempts_queue_item ON goal_task_attempts(queue_item_id);
+  ALTER TABLE kanban_card_runs RENAME TO goal_task_runs;
+  ALTER TABLE goal_task_runs RENAME COLUMN card_id TO goal_task_id;
+  DROP INDEX kanban_card_runs_card;
+  CREATE INDEX goal_task_runs_goal_task ON goal_task_runs(goal_instance_id, goal_task_id);
+  ALTER TABLE kanban_decision_followups RENAME TO applied_developer_decisions;
+  ALTER TABLE applied_developer_decisions RENAME COLUMN card_id TO goal_task_id;
+  DROP INDEX kanban_decision_followups_goal;
+  CREATE INDEX applied_developer_decisions_goal ON applied_developer_decisions(goal_instance_id);
+  ALTER TABLE board_change_requests RENAME COLUMN card_id TO goal_task_id;
+  ALTER TABLE workflow_board_changes RENAME COLUMN card_ids_json TO goal_task_ids_json;
+  ALTER TABLE goal_questions RENAME TO domain_questions;
+  ALTER TABLE human_decision_facts RENAME TO developer_decision_facts;
+  ALTER TABLE workflow_outcome_verdicts RENAME TO expected_result_verdicts;
+  ALTER TABLE expected_result_verdicts RENAME COLUMN outcome_id TO expected_result_id;
+  ALTER TABLE expected_result_verdicts RENAME COLUMN outcome_text TO expected_result_text;
+  ALTER TABLE expected_result_verdicts RENAME COLUMN cards_json TO goal_tasks_json;
+  DROP INDEX workflow_outcome_verdicts_outcome;
+  CREATE INDEX expected_result_verdicts_result
+    ON expected_result_verdicts(goal_instance_id, expected_result_id, id);
+  ALTER TABLE run_tool_calls RENAME COLUMN outcome TO end_status;
+  ALTER TABLE workflow_new_goal_requests RENAME COLUMN settled_at TO resolved_at;
+  ALTER TABLE session_summaries RENAME COLUMN next_turn TO next_statement;
+  ALTER TABLE session_summaries
+    RENAME COLUMN next_turn_node_id TO next_statement_memory_node_id;
+  ALTER TABLE project_terms RENAME TO vocabulary_entries_without_english_name;
+  ALTER TABLE vocabulary_entries_without_english_name RENAME COLUMN term TO korean_name;
+  DROP INDEX persisted_queue_items_settled;
+  CREATE INDEX persisted_queue_items_ended
+    ON persisted_queue_items (state, updated_at) WHERE state != 'pending';
+
+  -- SQLite cannot change a CHECK, so a table that checks a renamed value is made again with its rows.
+  CREATE TABLE developer_decision_closures (
+    execution_id TEXT PRIMARY KEY,
+    reason TEXT NOT NULL
+      CHECK (reason IN ('planner_cancelled', 'goal_replaced', 'goal_task_stopped')),
+    closed_at TEXT NOT NULL
+  );
+  INSERT INTO developer_decision_closures (execution_id, reason, closed_at)
+  SELECT execution_id,
+    CASE reason WHEN 'orchestrator_cancelled' THEN 'planner_cancelled'
+      WHEN 'card_stopped' THEN 'goal_task_stopped' ELSE reason END, closed_at
+  FROM human_decision_closures;
+  DROP TABLE human_decision_closures;
+
+  CREATE TABLE agent_assumptions (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal_instance_id TEXT NOT NULL,
+    assumption_id TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    goal_task_id TEXT,
+    recorded_by TEXT NOT NULL CHECK (recorded_by IN ('planner', 'goal_task_agent')),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, goal_instance_id, assumption_id)
+  );
+  INSERT INTO agent_assumptions (project_id, goal_instance_id, assumption_id, summary, rationale,
+    goal_task_id, recorded_by, created_at)
+  SELECT project_id, goal_instance_id, assumption_id, summary, rationale, card_id,
+    CASE recorded_by WHEN 'card_agent' THEN 'goal_task_agent' ELSE recorded_by END, created_at
+  FROM goal_assumptions ORDER BY rowid;
+  DROP TABLE goal_assumptions;
+
+  CREATE TABLE model_notices (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    sender TEXT NOT NULL CHECK (sender IN ('delegation', 'conversation', 'board')),
+    delivery TEXT NOT NULL CHECK (delivery IN ('steer', 'wake', 'next_run')),
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'delivered')),
+    delivered_run_id TEXT,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT,
+    CHECK ((state = 'delivered') = (delivered_run_id IS NOT NULL)),
+    CHECK ((state = 'delivered') = (delivered_at IS NOT NULL))
+  );
+  -- The rowid orders the notices of one moment. A background command's end names no delegation: its
+  -- task is the command.
+  INSERT INTO model_notices (rowid, id, session_id, sender, delivery, payload, state,
+    delivered_run_id, created_at, delivered_at)
+  SELECT rowid, id, session_id, CASE sender WHEN 'task' THEN 'delegation' ELSE sender END,
+    CASE delivery WHEN 'interrupt' THEN 'steer' ELSE delivery END,
+    CASE payload ->> '$.type'
+      WHEN 'TaskStatus' THEN json_set(json_remove(payload, '$.taskId'),
+        '$.type', 'DelegationStatus', '$.delegationId', payload ->> '$.taskId')
+      WHEN 'BoardCall' THEN json_set(payload, '$.type', 'PlannerRequest')
+      ELSE payload END,
+    state, delivered_run_id, created_at, delivered_at
+  FROM orchestrator_notifications ORDER BY rowid;
+  DROP TABLE orchestrator_notifications;
+  CREATE INDEX model_notices_waiting ON model_notices(session_id, state, created_at);
+
+  -- Its rowids stay: secret_redaction_changes names rows by them.
+  CREATE TABLE queued_messages_v4 (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    seq INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'editing', 'suspended', 'delivered', 'failed')),
+    draft TEXT,
+    delivered_via TEXT CHECK (delivered_via IN ('tool_boundary', 'next_run')),
+    run_id TEXT,
+    failure TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    delivery TEXT NOT NULL DEFAULT 'wake' CHECK (delivery IN ('steer', 'wake')),
+    CHECK ((state = 'delivered') = (delivered_via IS NOT NULL))
+  );
+  INSERT INTO queued_messages_v4 (rowid, id, session_id, seq, text, state, draft, delivered_via,
+    run_id, failure, created_at, updated_at, delivery)
+  SELECT rowid, id, session_id, seq, text, CASE state WHEN 'held' THEN 'suspended' ELSE state END,
+    draft, CASE delivered_via WHEN 'next_turn' THEN 'next_run' ELSE delivered_via END,
+    run_id, failure, created_at, updated_at,
+    CASE delivery WHEN 'interrupt' THEN 'steer' ELSE delivery END
+  FROM queued_messages ORDER BY rowid;
+  DROP TABLE queued_messages;
+  ALTER TABLE queued_messages_v4 RENAME TO queued_messages;
+  CREATE INDEX queued_messages_session ON queued_messages(session_id, seq);
+
+  CREATE TABLE wiki_base_entries_v2 (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('domain_page', 'domain_rule', 'adr', 'vocabulary_entry', 'knowledge_article')),
+    entry_key TEXT NOT NULL,
+    entry TEXT NOT NULL CHECK (json_valid(entry)),
+    changed_revision INTEGER NOT NULL,
+    PRIMARY KEY (project_id, kind, entry_key)
+  );
+  INSERT INTO wiki_base_entries_v2 (project_id, kind, entry_key, entry, changed_revision)
+  SELECT project_id, CASE kind WHEN 'glossary_term' THEN 'vocabulary_entry' ELSE kind END, entry_key,
+    ${renamedWikiEntrySql}, changed_revision
+  FROM wiki_base_entries;
+  DROP TABLE wiki_base_entries;
+  ALTER TABLE wiki_base_entries_v2 RENAME TO wiki_base_entries;
+  CREATE UNIQUE INDEX wiki_base_entries_english_name
+    ON wiki_base_entries (project_id, lower(json_extract(entry, '$.englishName')))
+    WHERE kind = 'vocabulary_entry';
+
+  -- Its triggers go with the old table, so the promoted rows move before the new ones close them.
+  CREATE TABLE wiki_overlay_entries_v3 (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal_instance_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('domain_page', 'domain_rule', 'adr', 'vocabulary_entry', 'knowledge_article')),
+    entry_key TEXT NOT NULL,
+    entry TEXT,
+    saved_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, goal_instance_id, kind, entry_key)
+  );
+  INSERT INTO wiki_overlay_entries_v3
+    (project_id, goal_instance_id, kind, entry_key, entry, saved_at)
+  SELECT project_id, goal_instance_id,
+    CASE kind WHEN 'glossary_term' THEN 'vocabulary_entry' ELSE kind END, entry_key,
+    ${renamedWikiEntrySql}, saved_at
+  FROM wiki_overlay_entries;
+  DROP TABLE wiki_overlay_entries;
+  ALTER TABLE wiki_overlay_entries_v3 RENAME TO wiki_overlay_entries;
+  CREATE INDEX wiki_overlay_entries_key ON wiki_overlay_entries (project_id, kind, entry_key);
+  CREATE TRIGGER wiki_history_entries_no_insert BEFORE INSERT ON wiki_overlay_entries
+  WHEN EXISTS (
+    SELECT 1 FROM wiki_overlays overlay
+    WHERE overlay.project_id = new.project_id AND overlay.goal_instance_id = new.goal_instance_id
+      AND overlay.status = 'promoted'
+  )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_entries_no_update BEFORE UPDATE ON wiki_overlay_entries
+  WHEN EXISTS (
+    SELECT 1 FROM wiki_overlays overlay
+    WHERE overlay.project_id = old.project_id AND overlay.goal_instance_id = old.goal_instance_id
+      AND overlay.status = 'promoted'
+  )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_entries_no_delete BEFORE DELETE ON wiki_overlay_entries
+  WHEN EXISTS (SELECT 1 FROM projects project WHERE project.id = old.project_id)
+    AND EXISTS (
+      SELECT 1 FROM wiki_overlays overlay
+      WHERE overlay.project_id = old.project_id AND overlay.goal_instance_id = old.goal_instance_id
+        AND overlay.status = 'promoted'
+    )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+
+  UPDATE workflow_new_goal_requests SET reason = 'run_end_uncertain'
+  WHERE reason = 'run_outcome_uncertain';
+  -- The board's agents that verify one expected result, and those that work on or verify one Goal
+  -- task, as the board names and finds them (goal-board/board-run.ts). A name the session already
+  -- has gets the agent's id.
+  UPDATE subagents SET name = ${boardAgentNameSql("name")}
+    || CASE WHEN EXISTS (SELECT 1 FROM subagents other
+      WHERE other.session_id = subagents.session_id
+        AND other.name = ${boardAgentNameSql("subagents.name")})
+      THEN '-' || id ELSE '' END
+  WHERE parent_run_id GLOB 'kanban:*' AND ${boardAgentNameSql("name")} != name;
+  UPDATE work_tasks SET agent_name = coalesce(
+    (SELECT name FROM subagents WHERE subagents.id = work_tasks.agent_id),
+    ${boardAgentNameSql("agent_name")})
+  WHERE parent_run_id GLOB 'kanban:*' AND ${boardAgentNameSql("agent_name")} != agent_name;
+  -- The runs a board started, by whose ids it finds its agents, their work and their approvals. The
+  -- authors of Plan changes also hold them, and move with the changes' other names.
+  UPDATE subagents SET parent_run_id = ${boardRunIdSql("parent_run_id")}
+  WHERE parent_run_id GLOB 'kanban:*';
+  UPDATE work_tasks SET parent_run_id = ${boardRunIdSql("parent_run_id")},
+    parent_tool_call_id = ${boardRunIdSql("parent_tool_call_id")}
+  WHERE parent_run_id GLOB 'kanban:*';
+  UPDATE agent_invocations SET parent_run_id = ${boardRunIdSql("parent_run_id")},
+    parent_tool_call_id = ${boardRunIdSql("parent_tool_call_id")},
+    idempotency_key = CASE idempotency_key WHEN parent_run_id || ':' || parent_tool_call_id
+      THEN ${boardRunIdSql("parent_run_id")} || ':' || ${boardRunIdSql("parent_tool_call_id")}
+      ELSE idempotency_key END
+  WHERE parent_run_id GLOB 'kanban:*';
+  UPDATE workflow_execution_subjects SET run_id = ${boardRunIdSql("run_id")}
+  WHERE run_id GLOB 'kanban:*';
+  UPDATE owner_workflow_executions
+  SET payload_json = json_replace(payload_json,
+    '$.runId', ${boardRunIdSql("(payload_json ->> '$.runId')")},
+    '$.requester.name', coalesce((SELECT name FROM subagents
+      WHERE subagents.id = payload_json ->> '$.requester.subagentId'),
+      payload_json ->> '$.requester.name'))
+  WHERE workflow_name = 'RelayedApprovalExecution' AND payload_json ->> '$.runId' GLOB 'kanban:*';
+  UPDATE model_notices
+  SET payload = json_set(payload, '$.parentRunId', ${boardRunIdSql("(payload ->> '$.parentRunId')")})
+  WHERE payload ->> '$.parentRunId' GLOB 'kanban:*';
+  -- What a board already told its planner, so an unchanged board stays quiet.
+  UPDATE goal_boards SET planner_situation = replace(replace(replace(replace(replace(replace(replace(
+    planner_situation, 'outcomes_open', 'expected_results_open'),
+    'checks_unjudged', 'unverified'),
+    'goal_unverified', 'goal_verification_failed'),
+    'question_answered', 'goal_task_reconciliation'),
+    'card_yielded', 'goal_task_decision_requested'),
+    '|outcome:', '|expected_result:'), ',outcome:', ',expected_result:')
+  WHERE planner_situation IS NOT NULL;
+  UPDATE model_notices SET payload = replace(replace(replace(replace(replace(payload,
+    '"outcomes_open"', '"expected_results_open"'), '"checks_unjudged"', '"unverified"'),
+    '"goal_unverified"', '"goal_verification_failed"'),
+    '"question_answered"', '"goal_task_reconciliation"'),
+    '"card_yielded"', '"goal_task_decision_requested"')
+  WHERE sender = 'board';
+  UPDATE chat_metadata
+  SET value = replace(value, '"summarizedTurns":', '"summarizedStatements":')
+  WHERE namespace = 'memory-agent/manual-compaction';
+  -- Every Goal execution that succeeded said it was completed, which its success already says.
+  UPDATE owner_workflow_executions SET result_json = json_remove(result_json, '$.exit.value.outcome')
+  WHERE workflow_name = 'GoalExecution' AND result_json -> '$.exit.value.outcome' IS NOT NULL;
+  UPDATE owner_workflow_deferreds SET exit_json = json_remove(exit_json, '$.value.outcome')
+  WHERE workflow_name = 'GoalExecution' AND exit_json -> '$.value.outcome' IS NOT NULL;
+
+  -- A decision request keeps its rows, so one a board waits for goes on waiting.
+  UPDATE owner_workflow_executions
+  SET payload_json = json_set(payload_json, '$.key', 'spec_verification_rejected:'
+    || substr(payload_json ->> '$.key', length('spec_check_rejected:') + 1))
+  WHERE workflow_name = 'HumanDecisionExecution'
+    AND payload_json ->> '$.key' GLOB 'spec_check_rejected:*';
+  UPDATE owner_workflow_executions
+  SET payload_json = json_set(payload_json, '$.key', 'goal_merge_review:'
+    || substr(payload_json ->> '$.key', length('pre_release_review:') + 1))
+  WHERE workflow_name = 'HumanDecisionExecution'
+    AND payload_json ->> '$.key' GLOB 'pre_release_review:*';
+  UPDATE owner_workflow_executions SET workflow_name = 'DeveloperDecisionExecution'
+  WHERE workflow_name = 'HumanDecisionExecution';
+  UPDATE owner_workflow_deferreds
+  SET workflow_name = 'DeveloperDecisionExecution',
+    deferred_name = replace(deferred_name, 'HumanDecision/', 'DeveloperDecision/')
+  WHERE workflow_name = 'HumanDecisionExecution';
+  UPDATE owner_workflow_activities
+  SET activity_name = replace(activity_name, 'HumanDecision/', 'DeveloperDecision/')
+  WHERE activity_name GLOB 'HumanDecision/*';
+  UPDATE owner_workflow_executions SET workflow_name = 'GoalTaskAttemptExecution'
+  WHERE workflow_name = 'KanbanCardAttempt';
+  UPDATE owner_workflow_deferreds SET workflow_name = 'GoalTaskAttemptExecution'
+  WHERE workflow_name = 'KanbanCardAttempt';
+  UPDATE owner_workflow_executions SET workflow_name = 'SubagentApprovalRequestExecution'
+  WHERE workflow_name = 'RelayedApprovalExecution';
+  UPDATE owner_workflow_deferreds
+  SET workflow_name = 'SubagentApprovalRequestExecution',
+    deferred_name = replace(deferred_name, 'RelayedApproval/', 'SubagentApprovalRequest/')
+  WHERE workflow_name = 'RelayedApprovalExecution';
+  UPDATE owner_workflow_clocks
+  SET workflow_name = 'SubagentApprovalRequestExecution',
+    clock_name = replace(clock_name, 'RelayedApproval/', 'SubagentApprovalRequest/'),
+    deferred_name = replace(deferred_name, 'RelayedApproval/', 'SubagentApprovalRequest/')
+  WHERE workflow_name = 'RelayedApprovalExecution';
+  UPDATE owner_workflow_activities
+  SET activity_name = replace(activity_name, 'RelayedApproval/', 'SubagentApprovalRequest/')
+  WHERE activity_name GLOB '*RelayedApproval/*';
+
+  -- The rest of the names: what said node, edge or graph is a memory node or a memory edge, a task
+  -- of the engine an agent delegation, a workflow's Goal state a Goal's own, an owner workflow a
+  -- durable workflow, a permission review an approval decision, a sweep a redaction. These triggers
+  -- hold a name in a text, which a rename leaves; they are made again at the end.
+  DROP TRIGGER secret_sweep_chat_interrupts_insert;
+  DROP TRIGGER secret_sweep_chat_interrupts_update;
+  DROP TRIGGER secret_sweep_chat_thread_messages_insert;
+  DROP TRIGGER secret_sweep_chat_thread_messages_update;
+  DROP TRIGGER secret_sweep_interpretations_insert;
+  DROP TRIGGER secret_sweep_interpretations_update;
+  DROP TRIGGER secret_sweep_run_tool_calls_insert;
+  DROP TRIGGER secret_sweep_run_tool_calls_update;
+  DROP TRIGGER secret_sweep_subagents_insert;
+  DROP TRIGGER secret_sweep_subagents_update;
+  DROP TRIGGER nodes_immutable;
+  DROP TRIGGER workflow_ledger_events_no_update;
+  DROP TRIGGER workflow_state_revisions_no_update;
+
+  ALTER TABLE nodes RENAME TO memory_nodes;
+  ALTER TABLE edges RENAME TO memory_edges;
+  ALTER TABLE node_attachments RENAME TO memory_node_attachments;
+  ALTER TABLE memory_node_attachments RENAME COLUMN node_id TO memory_node_id;
+  ALTER TABLE node_refs RENAME TO memory_node_refs;
+  ALTER TABLE memory_node_refs RENAME COLUMN node_id TO memory_node_id;
+  ALTER TABLE node_vector_chunks RENAME TO memory_node_vector_chunks;
+  ALTER TABLE memory_node_vector_chunks RENAME COLUMN node_seq TO memory_node_seq;
+  ALTER TABLE node_vectors RENAME TO memory_node_vectors;
+  ALTER TABLE memory_node_vectors RENAME COLUMN node_seq TO memory_node_seq;
+  ALTER TABLE node_project_moves RENAME TO memory_node_project_moves;
+  ALTER TABLE imported_nodes RENAME TO imported_memory_nodes;
+  ALTER TABLE imported_memory_nodes RENAME COLUMN node_id TO memory_node_id;
+  ALTER TABLE interpret_jobs RENAME COLUMN node_id TO memory_node_id;
+  ALTER TABLE interpretations RENAME COLUMN node_id TO memory_node_id;
+  ALTER TABLE lexical_changes RENAME COLUMN node_seq TO memory_node_seq;
+  ALTER TABLE memory_graph_edge_repairs RENAME TO memory_edge_repairs;
+  ALTER TABLE memory_graph_interpretation_repairs RENAME TO memory_interpretation_repairs;
+  ALTER TABLE memory_graph_maintenance RENAME TO memory_maintenance;
+  ALTER TABLE memory_maintenance RENAME COLUMN repaired_edges TO repaired_links;
+  ALTER TABLE memory_maintenance RENAME COLUMN suppressed_edges TO suppressed_links;
+  ALTER TABLE memory_graph_suppressed_nodes RENAME TO suppressed_memory_nodes;
+  ALTER TABLE suppressed_memory_nodes RENAME COLUMN node_seq TO memory_node_seq;
+  ALTER TABLE memory_graph_topic_candidates RENAME TO memory_topic_candidates;
+  ALTER TABLE memory_topic_candidates RENAME COLUMN node_seq TO memory_node_seq;
+  ALTER TABLE memory_graph_vector_removals RENAME TO memory_vector_removals;
+  ALTER TABLE memory_vector_removals RENAME COLUMN node_seq TO memory_node_seq;
+  ALTER TABLE projects RENAME COLUMN cross_recall_excluded TO cross_project_memory_search_excluded;
+
+  ALTER TABLE work_tasks RENAME TO agent_delegations;
+  ALTER TABLE agent_delegations RENAME COLUMN parent_task_id TO parent_delegation_id;
+  ALTER TABLE work_artifacts RENAME TO agent_delegation_artifacts;
+  ALTER TABLE agent_delegation_artifacts RENAME COLUMN task_id TO delegation_id;
+  ALTER TABLE agent_invocations RENAME COLUMN task_id TO delegation_id;
+  ALTER TABLE agent_run_attempts RENAME COLUMN task_id TO delegation_id;
+  ALTER TABLE run_events RENAME COLUMN task_id TO delegation_id;
+  ALTER TABLE subagents RENAME COLUMN last_task TO last_request;
+  ALTER TABLE parent_notification_holds RENAME TO suspended_parent_notices;
+  ALTER TABLE suspended_parent_notices RENAME COLUMN held_at TO suspended_at;
+  ALTER TABLE chat_runs RENAME COLUMN continues_cut TO resumes_disconnected;
+
+  ALTER TABLE owner_workflow_executions RENAME TO durable_workflow_executions;
+  ALTER TABLE owner_workflow_activities RENAME TO durable_workflow_activities;
+  ALTER TABLE owner_workflow_clocks RENAME TO durable_workflow_clocks;
+  ALTER TABLE owner_workflow_deferreds RENAME TO durable_workflow_deferreds;
+  ALTER TABLE workflow_execution_subjects RENAME TO durable_workflow_subjects;
+  ALTER TABLE workflow_state_revisions RENAME TO goal_state_revisions;
+  ALTER TABLE goal_state_revisions RENAME COLUMN ledger_length TO history_length;
+  ALTER TABLE session_workflows RENAME TO session_goal_states;
+  ALTER TABLE workflow_executions RENAME TO goal_executions;
+  ALTER TABLE workflow_blocker_evidence RENAME TO goal_blocker_evidence;
+  ALTER TABLE workflow_board_changes RENAME TO goal_board_changes;
+  ALTER TABLE workflow_goal_identities RENAME TO goal_identities;
+  ALTER TABLE workflow_goal_instances RENAME TO goal_instances;
+  ALTER TABLE workflow_ledger_events RENAME TO goal_history_events;
+  ALTER TABLE workflow_new_goal_requests RENAME TO new_goal_requests;
+  ALTER TABLE workflow_run_bindings RENAME TO goal_run_bindings;
+  ALTER TABLE goal_run_bindings RENAME COLUMN workflow_revision_id TO goal_state_revision_id;
+  ALTER TABLE workflow_run_log_entries RENAME TO run_log_entries;
+  ALTER TABLE workflow_run_log_closures RENAME TO run_log_closures;
+
+  ALTER TABLE oauth_profiles RENAME TO accounts;
+  ALTER TABLE report_sessions RENAME TO problem_report_sessions;
+  ALTER TABLE secret_sweeps RENAME TO secret_redactions;
+  ALTER TABLE secret_sweep_changes RENAME TO secret_redaction_changes;
+  ALTER TABLE secret_sweep_permits RENAME TO secret_redaction_permits;
+  ALTER TABLE secret_redaction_permits RENAME COLUMN node_seq TO memory_node_seq;
+
+  CREATE TABLE approval_decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    tool_call_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    input TEXT NOT NULL CHECK (json_valid(input)),
+    decision TEXT NOT NULL CHECK (decision IN ('allow', 'ask', 'block', 'approved', 'denied')),
+    decided_by TEXT NOT NULL CHECK (decided_by IN ('auto_review', 'fallback', 'user')),
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  INSERT INTO approval_decisions (id, session_id, tool_call_id, tool_name, input, decision,
+    decided_by, reason, created_at)
+  SELECT id, session_id, tool_call_id, tool_name, input, decision,
+    CASE decided_by WHEN 'classifier' THEN 'auto_review' ELSE decided_by END, reason, created_at
+  FROM permission_reviews ORDER BY id;
+  DROP TABLE permission_reviews;
+  CREATE INDEX approval_decisions_call ON approval_decisions(session_id, tool_call_id, id);
+
+  CREATE TABLE lifecycle_operations_v2 (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    origin_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    target_kind TEXT NOT NULL CHECK (target_kind IN ('delegation', 'session')),
+    target_id TEXT NOT NULL,
+    intent TEXT NOT NULL CHECK (intent IN ('archive', 'restore', 'delete')),
+    status TEXT NOT NULL CHECK (status IN ('requested', 'cancelling', 'waiting_for_stop', 'purging', 'completed', 'blocked', 'failed')),
+    idempotency_key TEXT NOT NULL UNIQUE,
+    blocker TEXT,
+    requested_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    completed_at INTEGER
+  );
+  INSERT INTO lifecycle_operations_v2 (id, project_id, origin_session_id, target_kind, target_id,
+    intent, status, idempotency_key, blocker, requested_at, updated_at, completed_at)
+  SELECT id, project_id, origin_session_id,
+    CASE target_kind WHEN 'task' THEN 'delegation' ELSE target_kind END, target_id, intent, status,
+    idempotency_key,
+    CASE blocker WHEN 'task_purge_required' THEN 'delegation_purge_required' ELSE blocker END,
+    requested_at, updated_at, completed_at
+  FROM lifecycle_operations ORDER BY rowid;
+
+  CREATE TABLE purge_receipts_v2 (
+    id TEXT PRIMARY KEY,
+    operation_id TEXT NOT NULL UNIQUE REFERENCES lifecycle_operations_v2(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    target_kind TEXT NOT NULL CHECK (target_kind IN ('delegation', 'session')),
+    target_id TEXT NOT NULL,
+    policy_version INTEGER NOT NULL,
+    purged_counts TEXT NOT NULL CHECK (json_valid(purged_counts)),
+    retained_kinds TEXT NOT NULL CHECK (json_valid(retained_kinds)),
+    completed_at INTEGER NOT NULL
+  );
+  INSERT INTO purge_receipts_v2 (id, operation_id, project_id, target_kind, target_id,
+    policy_version, purged_counts, retained_kinds, completed_at)
+  SELECT id, operation_id, project_id,
+    CASE target_kind WHEN 'task' THEN 'delegation' ELSE target_kind END, target_id, policy_version,
+    replace(replace(purged_counts, '"nodes":', '"memoryNodes":'), '"tasks":', '"delegations":'),
+    replace(retained_kinds, '"task_tombstone"', '"delegation_tombstone"'), completed_at
+  FROM purge_receipts ORDER BY rowid;
+  DROP TABLE purge_receipts;
+  DROP TABLE lifecycle_operations;
+  ALTER TABLE lifecycle_operations_v2 RENAME TO lifecycle_operations;
+  ALTER TABLE purge_receipts_v2 RENAME TO purge_receipts;
+  CREATE UNIQUE INDEX lifecycle_one_active_target
+    ON lifecycle_operations(target_kind, target_id)
+    WHERE status IN ('requested', 'cancelling', 'waiting_for_stop', 'purging');
+  CREATE INDEX lifecycle_pending ON lifecycle_operations(status, updated_at, id);
+
+  UPDATE secret_redactions SET target = CASE target WHEN 'nodes' THEN 'memory_nodes'
+    ELSE 'approval_decisions' END
+  WHERE target IN ('nodes', 'permission_reviews');
+  UPDATE secret_redaction_changes SET target = 'approval_decisions'
+  WHERE target = 'permission_reviews';
+  UPDATE goal_history_events SET kind = 'goal_stopped' WHERE kind = 'workflow_stopped';
+  UPDATE goal_executions SET reason = 'goal_state_changed' WHERE reason = 'workflow_changed';
+  UPDATE chat_runs SET error_code = CASE error_code
+      WHEN 'interrupt_continuation_lost' THEN 'approval_resume_lost'
+      ELSE 'automatic_run_deferred' END
+  WHERE error_code IN ('interrupt_continuation_lost', 'notification_followup_deferred');
+  UPDATE chat_interrupts SET payload = json_replace(payload, '$.reason', 'approval_request')
+  WHERE payload ->> '$.reason' = 'permission_review';
+  UPDATE api_usage_responses SET purpose = CASE purpose
+      WHEN 'permission-classification' THEN 'auto-review'
+      WHEN 'skill-routing' THEN 'skill-selection'
+      ELSE 'diagnosis' END
+  WHERE purpose IN ('permission-classification', 'skill-routing', 'report-diagnosis');
+  -- Who allowed or refused a call, which its result's memory node holds.
+  UPDATE memory_nodes SET detail = json_set(json_remove(detail, '$.permission'),
+    '$.approvalDecision', json_replace(detail -> '$.permission', '$.decidedBy',
+      CASE detail ->> '$.permission.decidedBy' WHEN 'classifier' THEN 'auto_review'
+        ELSE detail ->> '$.permission.decidedBy' END))
+  WHERE kind = 'tool_result' AND instr(detail, '"permission":{') > 0
+    AND detail ->> '$.permission.decidedBy' IS NOT NULL;
+
+  CREATE TRIGGER memory_nodes_immutable BEFORE UPDATE ON memory_nodes
+  WHEN NOT (
+    new.seq = old.seq AND new.id = old.id
+    AND new.session_id IS old.session_id AND new.run_id IS old.run_id
+    AND new.kind = old.kind AND new.detail = old.detail AND new.created_at = old.created_at
+    AND (
+      (EXISTS (SELECT 1 FROM secret_redaction_permits WHERE memory_node_seq = old.seq)
+        AND new.project_id = old.project_id)
+      OR (EXISTS (SELECT 1 FROM memory_node_project_moves
+            WHERE from_project = old.project_id AND to_project = new.project_id)
+        AND new.text = old.text)
+    )
+  )
+  BEGIN SELECT RAISE(ABORT, 'memory nodes are immutable evidence'); END;
+  CREATE TRIGGER goal_history_events_no_update BEFORE UPDATE ON goal_history_events
+  BEGIN SELECT RAISE(ABORT, 'goal history events are immutable'); END;
+  CREATE TRIGGER goal_state_revisions_no_update BEFORE UPDATE ON goal_state_revisions
+  BEGIN SELECT RAISE(ABORT, 'Goal state revisions are immutable'); END;
+${redactionTriggersSql}
 `;
 
 /**
@@ -4070,7 +4654,27 @@ export const migrations: readonly string[] = [
   `,
   userEditOriginMigration,
   boardRunNodesMigration,
-  developerDecisionValuesMigration,
+  externalAgentsDropMigration,
+  vocabularyNamesMigration,
+  `
+  ALTER TABLE goal_merge_settings ADD COLUMN verified_spec_version TEXT;
+  ALTER TABLE expected_result_verdicts ADD COLUMN spec_version TEXT;
+  ALTER TABLE wiki_overlays ADD COLUMN awaiting_spec_approval INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE wiki_goal_history (
+    id INTEGER PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal_instance_id TEXT NOT NULL,
+    revision_id INTEGER,
+    action TEXT NOT NULL CHECK(action IN ('approved','reopened','promoted','discarded')),
+    base_revision INTEGER NOT NULL,
+    entries TEXT NOT NULL,
+    questions TEXT NOT NULL,
+    assumptions TEXT NOT NULL,
+    commits TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+  );
+  CREATE INDEX wiki_goal_history_by_goal ON wiki_goal_history(project_id, goal_instance_id, id);
+  `,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

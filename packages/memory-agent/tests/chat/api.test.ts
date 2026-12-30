@@ -1,7 +1,7 @@
 import { Effect, Stream } from "effect";
 import { expect } from "vite-plus/test";
 import type { RunEvent } from "../../src/api/chat-api.ts";
-import { applyEvent, type ChatView, streamStarted, viewOf } from "../../src/api/chat-view.ts";
+import { applyEvent, type ChatView, streamStarted, viewOf } from "../support/chat-view.ts";
 import { chatApi } from "../support/chat-api.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { testAgent } from "../support/test-env.ts";

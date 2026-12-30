@@ -14,7 +14,7 @@ import {
 } from "effect";
 import type { SubscriptionAccountProvider } from "../providers/contracts.ts";
 import { SubscriptionAccountClients } from "./account-bound.ts";
-import { OAuthProfiles } from "./accounts.ts";
+import { OAuthAccounts } from "./accounts.ts";
 import {
   SubscriptionQuotaStatus,
   type SubscriptionQuotaReport,
@@ -25,14 +25,12 @@ import {
   anthropicSubscriptionUsage,
   openAiSubscriptionUsage,
   type SubscriptionUsageRateLimited,
-} from "./subscription-usage-probe.ts";
-import { invalidatesStoredCredential, type OAuthHarnessError } from "./validation-harness.ts";
+} from "./subscription-usage.ts";
+import { invalidatesStoredCredential, type SubscriptionOAuthError } from "./subscription-oauth.ts";
 
 export {
-  SubscriptionAccountQuota,
   SubscriptionQuotaReport,
   SubscriptionQuotaStatus,
-  SubscriptionQuotaUnavailableReason,
   SubscriptionQuotaWindow,
 } from "./contracts.ts";
 
@@ -40,7 +38,7 @@ export class SubscriptionQuotaError extends Schema.TaggedError<
   SubscriptionQuotaError,
   { readonly brand: unique symbol }
 >()("SubscriptionQuotaError", {
-  reason: Schema.Literal("profiles_unreadable"),
+  reason: Schema.Literal("accounts_unreadable"),
   cause: Schema.Defect(),
 }) {}
 
@@ -58,7 +56,7 @@ export class SubscriptionUsage extends Context.Service<
       accountId: string,
     ) => Effect.Effect<
       readonly SubscriptionQuotaWindow[],
-      OAuthHarnessError | SubscriptionUsageRateLimited
+      SubscriptionOAuthError | SubscriptionUsageRateLimited
     >;
   }
 >()("memory-agent/oauth/subscription-quota/SubscriptionUsage") {
@@ -78,7 +76,7 @@ export class SubscriptionUsage extends Context.Service<
 
 type ObservedQuota = typeof SubscriptionQuotaStatus.cases.observed.Type;
 
-/** A provider lookup's outcome and how long it is kept before the provider is asked again. */
+/** A provider lookup's result and how long it is kept before the provider is asked again. */
 interface Lookup {
   readonly windows: Result.Result<
     readonly SubscriptionQuotaWindow[],
@@ -105,15 +103,14 @@ export class SubscriptionQuota extends Context.Service<
   }
 >()("memory-agent/oauth/subscription-quota/SubscriptionQuota") {
   /**
-   * Anthropic reads `/api/oauth/usage` and OpenAI Codex's `/wham/usage` (both adopted 2026-10-12,
-   * see docs/subscription-quota-research.md), refreshing an expiring token first (2026-11-18);
-   * a failed lookup keeps the last observation as `stale`,
-   * and a rate-limited one is not repeated until the provider's `Retry-After` has passed.
+   * Refreshes an expiring token first, so an account nobody selected shows its usage too; a
+   * failed lookup keeps the last observation as `stale`. A rate-limited account waits out the
+   * provider's `Retry-After`, because asking earlier can lengthen the wait.
    */
   static readonly layer = Layer.effect(
     SubscriptionQuota,
     Effect.gen(function* () {
-      const oauthProfiles = yield* OAuthProfiles;
+      const oauthAccounts = yield* OAuthAccounts;
       const usage = yield* SubscriptionUsage;
       const lastObserved = yield* Ref.make(HashMap.empty<string, ObservedQuota>());
       const observe = Effect.fn("SubscriptionQuota.observe")(function* (
@@ -124,7 +121,7 @@ export class SubscriptionQuota extends Context.Service<
           Effect.map((windows) =>
             windows.length > 0 ? Result.succeed(windows) : Result.fail("lookup_failed" as const),
           ),
-          Effect.catchTag("OAuthHarnessError", (error) => {
+          Effect.catchTag("SubscriptionOAuthError", (error) => {
             // A signed-out account, or one whose refresh token the provider just rejected.
             const signedOut = error.code === "not_connected" || invalidatesStoredCredential(error);
             const reason: SubscriptionQuotaUnavailableReason = signedOut
@@ -132,7 +129,7 @@ export class SubscriptionQuota extends Context.Service<
               : "lookup_failed";
             return Effect.when(
               Effect.logWarning("subscription usage lookup failed").pipe(
-                Effect.annotateLogs({ error: "OAuthHarnessError", code: error.code }),
+                Effect.annotateLogs({ error: "SubscriptionOAuthError", code: error.code }),
               ),
               Effect.succeed(!signedOut),
             ).pipe(Effect.as(Result.fail(reason)));
@@ -177,7 +174,7 @@ export class SubscriptionQuota extends Context.Service<
         });
         return { quota, holdFor };
       });
-      // Profile ids are unique across providers, so one cache per provider keys by id alone.
+      // Account ids are unique across providers, so one cache per provider keys by id alone.
       const providerCache = (provider: SubscriptionAccountProvider) =>
         Cache.makeWith((accountId: string) => observe(provider, accountId), {
           capacity: 64,
@@ -193,21 +190,21 @@ export class SubscriptionQuota extends Context.Service<
       const accounts = Effect.fn("SubscriptionQuota.accounts")(function* (
         provider: SubscriptionAccountProvider,
       ) {
-        const profiles = yield* oauthProfiles
+        const accounts = yield* oauthAccounts
           .list(provider)
           .pipe(
             Effect.mapError((cause) =>
-              SubscriptionQuotaError.make({ reason: "profiles_unreadable", cause }),
+              SubscriptionQuotaError.make({ reason: "accounts_unreadable", cause }),
             ),
           );
         const checkedAt = DateTime.formatIso(yield* DateTime.now);
         const quotas = yield* Effect.forEach(
-          profiles,
-          (profile) =>
-            Effect.map(quotaFor(provider, profile.id), (quota) => ({
-              accountId: profile.id,
-              label: profile.label,
-              selected: profile.selected,
+          accounts,
+          (account) =>
+            Effect.map(quotaFor(provider, account.id), (quota) => ({
+              accountId: account.id,
+              label: account.label,
+              selected: account.selected,
               quota,
             })),
           { concurrency: 2 },

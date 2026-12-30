@@ -5,28 +5,26 @@ import {
   type ModelSelection,
 } from "../src/providers/contracts.ts";
 import { Cause, Config, Console, Result, Stream } from "effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { NodeCrypto, NodeServices } from "@effect/platform-node";
 import { Context, FileSystem } from "effect";
 import { SecureRandom } from "effect/crypto";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path } from "../src/runtime/synchronous-path.ts";
 const { join } = path;
 import { Array as Arr, DateTime, Effect, Layer, MutableRef, Option, Schema } from "effect";
 import { AgentChat } from "../src/agent/chat.ts";
 import { ApiUsage } from "../src/agent/api-usage.ts";
 import { compactionStateEffect } from "../src/agent/compaction.ts";
-import { RunStore } from "../src/loop/store.ts";
+import { RunStore } from "../src/runs/store.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
 import { fakeEmbedderLayer } from "../src/testing/fake-embedder.ts";
 import { inProcessChatApi } from "../src/testing/chat-api.ts";
-import { AgUiEvent } from "../src/loop/chunks.ts";
+import { AgUiEvent } from "../src/runs/chunks.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { ActiveProvider } from "../src/providers/active-provider.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
 import { SubscriptionProviderRegistry } from "../src/providers/subscriptions.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
-import { StatementSummaries } from "../src/agent/statement-summaries.ts";
+import { ConversationSummaryWriter } from "../src/agent/conversation-summary-writer.ts";
 import { pilotGuarded, pilotStopped, type PilotRequest } from "./pilot-guard.ts";
 import { exceedsRequestTokenBudget } from "./request-token-budget.ts";
 
@@ -111,8 +109,8 @@ const runArm = Effect.fn("eval.runArm")(function* (variant: "auto" | "auto-plus-
       interpretAutomatically: false,
       summarizeAutomatically: true,
       importsHome: home,
-      importsWatching: false,
-      sweepSecrets: false,
+      watchConversationImports: false,
+      redactStoredSecrets: false,
       skillsHome: home,
       skillsBuiltin: join(home, "builtin-skills"),
     }),
@@ -129,7 +127,7 @@ const runArm = Effect.fn("eval.runArm")(function* (variant: "auto" | "auto-plus-
         agent: yield* AgentChat,
         chat: yield* inProcessChatApi,
         usage: yield* ApiUsage,
-        summaries: yield* StatementSummaries,
+        summaries: yield* ConversationSummaryWriter,
         selection: yield* (yield* ActiveProvider).selected,
         metadata: (yield* RunStore).chatMetadata,
         sessionId: session.id,
@@ -227,14 +225,14 @@ const pilotEnabled = Effect.map(
 const runArms = Effect.forEach(
   ["auto", "auto-plus-manual"] as const,
   (variant) =>
-    Effect.flatMap(runArm(variant), (outcome) =>
+    Effect.flatMap(runArm(variant), (result) =>
       Effect.andThen(
         // Native stdout/stderr or SDK logging boundary preserves the existing output format.
-        Console.log(stringifyJson(outcome)),
+        Console.log(stringifyJson(result)),
         // A comparison of failed coding/evidence tasks is not worth another paid arm.
         Effect.when(
           Effect.die(new Error("pilot_baseline_quality_failed")),
-          Effect.succeed(!outcome.evidenceCorrect || !outcome.computationCorrect),
+          Effect.succeed(!result.evidenceCorrect || !result.computationCorrect),
         ),
       ),
     ),

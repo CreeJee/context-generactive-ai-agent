@@ -82,8 +82,8 @@ const capacity = 32;
 
 /**
  * Workers that only read, beside the owner, when it has a database to read: reads run beside
- * the owner's writes and beside each other instead of in one line (docs/vector-index-design.md,
- * step 3). Each holds its own SQLite connection and searches the owner's indexes in place.
+ * the owner's writes and beside each other instead of in one line.
+ * Each holds its own SQLite connection and searches the owner's indexes in place.
  */
 const readerCount = 2;
 
@@ -95,7 +95,7 @@ const replyTimeout = Duration.seconds(2);
 
 /**
  * How long a new worker may take to answer Open. Most of a start is loading the worker's modules
- * (in a checkout Node compiles them from TypeScript: about 0.3 s alone), which a busy machine
+ * (in a source checkout Node compiles them from TypeScript: about 0.3 s alone), which a busy machine
  * stretches several times, so this only bounds a worker that never answers.
  */
 const startupTimeout = Duration.seconds(15);
@@ -111,7 +111,7 @@ const writeTimeout = Duration.seconds(15);
 
 /**
  * How long a coverage count may take before the host gives up on a hung worker. It walks every
- * embeddable node on the worker's read-only connection: 0.2–0.3 s alone, 2.9 s while a card run,
+ * embeddable memory node on the worker's read-only connection: 0.2–0.3 s alone, 2.9 s while a Goal task run,
  * the local model and a busy disk shared the machine (2026-11-23). The search stops waiting long
  * before this (`MemorySearch`), so, like `writeTimeout`, this only bounds a worker that never
  * answers.
@@ -121,7 +121,7 @@ const countTimeout = Duration.seconds(15);
 /**
  * A budgeted search answers `budget-exceeded` itself once its budget runs out, but an engine call
  * already admitted runs to its end. The host waits that long past the budget, so the typed native
- * outcome reaches the caller instead of a `request-timeout`.
+ * result reaches the caller instead of a `request-timeout`.
  */
 const replyDeadline = OwnerCommand.match({
   "memory-search": (command) =>
@@ -149,7 +149,7 @@ export interface OwnerTransport {
   readonly terminate: Effect.Effect<void>;
 }
 
-export type OwnerWorker = { readonly setup: WorkerSetup; readonly workerFile: string | URL };
+export type OwnerWorker = { readonly setup: WorkerSetup; readonly workerFile: string };
 export type OwnerConnect = (
   worker: OwnerWorker,
 ) => Effect.Effect<OwnerTransport, NativeOwnerFailed, Scope.Scope>;
@@ -225,7 +225,7 @@ const fatal = (error: NativeOwnerFailed) =>
  */
 export const makeNativeOwner = Effect.fn("NativeOwner.make")(function* (
   setup: OwnerSetup,
-  workerFile: string | URL,
+  workerFile: string,
   connect: OwnerConnect = rpcTransport,
 ) {
   const validated = yield* Schema.decodeEffect(OwnerSetup)(setup).pipe(
@@ -643,7 +643,7 @@ export class NativeOwner extends Context.Service<
   NativeOwner,
   Effect.Success<ReturnType<typeof makeNativeOwner>>
 >()("memory-agent/memory/native-search/client/NativeOwner") {
-  static layer(setup: OwnerSetup, workerFile: string | URL) {
+  static layer(setup: OwnerSetup, workerFile: string) {
     return Layer.effect(NativeOwner, makeNativeOwner(setup, workerFile)).pipe(
       Layer.provide(NodeCrypto.layer),
     );

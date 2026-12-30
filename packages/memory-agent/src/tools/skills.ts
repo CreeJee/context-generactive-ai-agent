@@ -4,13 +4,13 @@ import type { Project } from "../projects/projects.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import { fallbackLogged } from "../runtime/logged-failures.ts";
 import { ProjectSkills } from "../skills/project-skills.ts";
-import { SkillRouter } from "../skills/skill-router.ts";
+import { SkillSelection } from "../skills/selection.ts";
 import { SkillSearch } from "../skills/skill-search.ts";
 import type { Skill, SkillScope } from "../skills/skills.ts";
 import { runTool, type RunTool } from "./run-tool.ts";
 
 /**
- * How a skill's other files are read: builtin skills are complete in themselves, the app keeps
+ * How a skill's other files are read: builtin skills are complete in themselves, the engine keeps
  * promoted and candidate skills in its storage, so read_skill reads their files.
  */
 const skillFileReader: Record<SkillScope, string | null> = {
@@ -56,21 +56,21 @@ const findSkill = {
 
 /** How many skills a search gives at most. */
 const foundSkills = 8;
-/** How many of the search's best the skill router chooses among. */
-const routedCandidates = 20;
+/** How many of the search's best the skill selection model chooses among. */
+const selectionCandidates = 20;
 
 /** Why a search may miss a skill described in other words. */
 const wordsOnlyNote = (count: number) =>
   `${count} skills were compared by words only, since the embedding model is loading or has not embedded them yet: a skill described in other words may be missing, so search again later.`;
 /** Why the skills given may include ones that do not fit. */
 const unroutedNote =
-  "The skill router did not answer, so these are the search's best matches by words and meaning, and some may not fit.";
+  "the skill selection model did not answer, so these are the search's best matches by words and meaning, and some may not fit.";
 
 /**
  * How the model finds and treats skills. They are not listed: a list made as a run starts goes
  * stale as skills are saved and deleted, and the same instructions every run keep the prompt cache.
  */
-export const skillsInstructions = `Before a task with steps or a format of its own (tests, a build, a check, release notes, a document), call find_skill with what the task is about. When a description fits, read_skill and follow it before you do the task or ask about it. Skills are saved and deleted while a conversation goes on, so none are listed here.`;
+const skillsInstructions = `Before a task with steps or a format of its own (tests, a build, a check, release notes, a document), call find_skill with what the task is about. When a description fits, read_skill and follow it before you do the task or ask about it. Skills are saved and deleted while a conversation goes on, so none are listed here.`;
 
 /** What skills add to a run. */
 export interface SkillToolset {
@@ -82,7 +82,7 @@ export interface SkillToolset {
 const make = Effect.gen(function* () {
   const skills = yield* ProjectSkills;
   const search = yield* SkillSearch;
-  const skillRouter = yield* SkillRouter;
+  const skillSelection = yield* SkillSelection;
   const active = yield* ActiveProvider;
 
   const instructionsOf = (project: WithToolScope<Project>, sessionId: string, name: string) =>
@@ -124,7 +124,7 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * The search's best skills, or, when the user chose a skill router model, the ones that model
+   * The search's best skills, or, when the user chose a skill selection model, the ones that model
    * chooses among more of them. A router that fails gives the search's best instead.
    */
   const find = Effect.fn("SkillTools.find")(function* (
@@ -133,17 +133,17 @@ const make = Effect.gen(function* () {
     { query }: typeof FindSkillInput.Type,
   ) {
     const router = yield* active
-      .chosenFor("skillRouter")
-      .pipe(fallbackLogged("Skill router setting not read", () => null));
+      .chosenFor("skillSelection")
+      .pipe(fallbackLogged("Skill selection model setting not read", () => null));
     const found = yield* search.find(
       project,
       sessionId,
       query,
-      router === null ? foundSkills : routedCandidates,
+      router === null ? foundSkills : selectionCandidates,
     );
     const wordsOnly = found.wordsOnly === 0 ? [] : [wordsOnlyNote(found.wordsOnly)];
     if (router === null) return answer(found.skills, wordsOnly);
-    const routed = yield* skillRouter
+    const routed = yield* skillSelection
       .choose({
         sessionId,
         selection: router,
@@ -151,7 +151,7 @@ const make = Effect.gen(function* () {
         candidates: found.skills,
         limit: foundSkills,
       })
-      .pipe(Effect.asSome, fallbackLogged("Skill router did not choose", Option.none));
+      .pipe(Effect.asSome, fallbackLogged("Skill selection model did not choose", Option.none));
     return Option.match(routed, {
       onNone: () => answer(found.skills.slice(0, foundSkills), [...wordsOnly, unroutedNote]),
       onSome: (chosen) => answer(chosen, wordsOnly),
@@ -184,8 +184,8 @@ const make = Effect.gen(function* () {
 export class SkillTools extends Context.Service<SkillTools, Effect.Success<typeof make>>()(
   "memory-agent/tools/skills/SkillTools",
 ) {
-  /** Also gives the `SkillSearch` its find_skill reads and the `SkillRouter` that chooses. */
+  /** Also gives the `SkillSearch` its find_skill reads and the `SkillSelection` that chooses. */
   static readonly layer = Layer.effect(SkillTools, make).pipe(
-    Layer.provideMerge(Layer.merge(SkillSearch.layer, SkillRouter.layer)),
+    Layer.provideMerge(Layer.merge(SkillSearch.layer, SkillSelection.layer)),
   );
 }

@@ -6,8 +6,8 @@ import { errorCodesOf } from "../runtime/failure-tag.ts";
 import { contextLimitExceededCode, type RunFailureCode } from "../runtime/shown-failure.ts";
 
 /**
- * A failed model call that carries no failure of the app's own, as the user sees it: the kind of
- * failure in the app's words. A provider's description can hold its own text and the request URL.
+ * A failed model call that carries no failure of the engine's own, as the user sees it: the kind of
+ * failure in the engine's words. A provider's description can hold its own text and the request URL.
  */
 const reasonText = {
   RateLimitError: "The provider is limiting requests. Try again shortly.",

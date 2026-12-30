@@ -2,12 +2,12 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "@effect/vitest";
 import { Clock, Duration, Effect, FileSystem, HashSet, Path, Schedule, Schema } from "effect";
 import { describe, expect } from "vite-plus/test";
-import { RelayedApprovals } from "../../src/approvals/relayed.ts";
+import { SubagentApprovalRequests } from "../../src/approvals/subagent-requests.ts";
 import { DatabaseSchemaRejectedReason, migrateDatabase } from "../../src/db/database.ts";
 import { migrations } from "../../src/db/migrations.ts";
-import { WorkflowExecution } from "../../src/workflow/execution.ts";
-import { ProviderRetries } from "../../src/workflow/provider-retry.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { GoalExecutionStates } from "../../src/goals/execution.ts";
+import { ProviderRetries } from "../../src/goals/provider-retry.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { sqlAll, sqlGet } from "../support/sql.ts";
 import { testAgent } from "../support/test-env.ts";
 
@@ -16,14 +16,14 @@ const release0017Fixture = new URL("../fixtures/release-0.0.17.sql", import.meta
 const expectedTables = [
   "projects",
   "sessions",
-  "nodes",
-  "edges",
+  "memory_nodes",
+  "memory_edges",
   "chat_runs",
   "chat_interrupts",
-  "work_tasks",
+  "agent_delegations",
   "agent_run_attempts",
-  "owner_workflow_executions",
-  "orchestrator_notifications",
+  "durable_workflow_executions",
+  "model_notices",
   "queued_messages",
   "lexical_changes",
 ] as const;
@@ -43,6 +43,11 @@ const droppedLegacyTables = [
   "knowledge_decisions",
   "kanban_card_ranks",
   "turn_summary_blocks",
+  "nodes",
+  "edges",
+  "work_tasks",
+  "owner_workflow_executions",
+  "orchestrator_notifications",
 ] as const;
 
 const sessions = {
@@ -90,7 +95,7 @@ const seed0017 = Effect.fnUntraced(function* (storage: string) {
 
 const completes = (workflowName: string) =>
   Effect.flatMap(
-    sqlGet("SELECT status FROM owner_workflow_executions WHERE workflow_name = ?", workflowName),
+    sqlGet("SELECT status FROM durable_workflow_executions WHERE workflow_name = ?", workflowName),
     Schema.decodeUnknownEffect(Schema.Struct({ status: Schema.String })),
   ).pipe(
     Effect.filterOrFail(
@@ -148,16 +153,18 @@ describe("database migrations", () => {
 testAgent({ beforeOpen: seed0017 })("upgrade from 0.0.17", (it) => {
   it.effect("keeps pending approvals, provider retry waits, and repairs older sessions", () =>
     Effect.gen(function* () {
-      const relayed = yield* RelayedApprovals;
-      const pending = yield* relayed.pending(sessions.waiting);
+      const approvalRequests = yield* SubagentApprovalRequests;
+      const pending = yield* approvalRequests.pending(sessions.waiting);
       expect(pending.map((approval) => approval.toolName)).toEqual(["write_file"]);
       const retries = yield* ProviderRetries;
       expect(yield* retries.pending(sessions.waiting)).toEqual([
         { runId: invoking(sessions.waiting), retryAt: expect.any(Number) },
       ]);
       expect(yield* retries.due(invoking(sessions.waiting))).toBe(true);
-      expect(yield* relayed.answer(sessions.waiting, pending[0]?.id ?? "", true)).toBe(true);
-      yield* completes("RelayedApprovalExecution");
+      expect(yield* approvalRequests.answer(sessions.waiting, pending[0]?.id ?? "", true)).toBe(
+        true,
+      );
+      yield* completes("SubagentApprovalRequestExecution");
 
       expect(
         yield* sqlAll(
@@ -172,26 +179,24 @@ testAgent({ beforeOpen: seed0017 })("upgrade from 0.0.17", (it) => {
           error_code: "server_restarted",
         })),
       );
-      expect(yield* sqlAll("SELECT created_at FROM owner_workflow_executions")).toEqual([
+      expect(yield* sqlAll("SELECT created_at FROM durable_workflow_executions")).toEqual([
         { created_at: null },
         { created_at: null },
       ]);
       expect(
-        yield* sqlAll(
-          "SELECT run_id, status, reason FROM workflow_new_goal_requests ORDER BY run_id",
-        ),
+        yield* sqlAll("SELECT run_id, status, reason FROM new_goal_requests ORDER BY run_id"),
       ).toEqual(
         [sessions.waiting, sessions.interrupted].map((session) => ({
           run_id: invoking(session),
           status: "rejected",
-          reason: "run_outcome_uncertain",
+          reason: "run_end_uncertain",
         })),
       );
 
-      const workflows = yield* Workflows;
-      const execution = yield* WorkflowExecution;
-      const completed = yield* workflows.get(sessions.goalCompleted);
-      const running = yield* workflows.get(sessions.planCompleted);
+      const goalStates = yield* GoalStates;
+      const execution = yield* GoalExecutionStates;
+      const completed = yield* goalStates.get(sessions.goalCompleted);
+      const running = yield* goalStates.get(sessions.planCompleted);
       expect([completed.phase, completed.goal?.status]).toEqual(["completed", "completed"]);
       expect([running.phase, running.goal?.status, running.plan?.status]).toEqual([
         "running",

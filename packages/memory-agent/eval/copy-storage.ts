@@ -1,6 +1,6 @@
 /**
- * The app's memory services over a copy of a real storage folder (agent.db, vectors/ and models/
- * like ~/.context-generactive-agent), opened as the app opens its own: MemorySearch with the local
+ * The engine's memory services over a copy of a real storage folder (agent.db, vectors/ and models/
+ * like ~/.context-generactive-agent), opened as the engine opens its own: MemorySearch with the local
  * embedder and the lexical index. Evaluations run searches on it; nothing they print holds memory
  * text.
  */
@@ -21,10 +21,11 @@ import {
 } from "effect";
 import { Base64 } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { SecretStore } from "../src/config/secrets.ts";
-import { StorageRoot } from "../src/config/storage-root.ts";
+import { SecretStore } from "../src/secrets/store.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { Database } from "../src/db/database.ts";
-import { Embedder, EmbedderRuntime, identityMode } from "../src/memory/embedding/embedder.ts";
+import { EmbeddingMode } from "../src/memory/embedding/contracts.ts";
+import { Embedder, embedderIdentity, EmbedderRuntime } from "../src/memory/embedding/embedder.ts";
 import { Indexer } from "../src/memory/embedding/indexer.ts";
 import type { EmbeddingRole } from "../src/memory/embedding/models.ts";
 import { memoryAgentLayer, type MemoryAgentLayerOptions } from "../src/layers.ts";
@@ -43,6 +44,10 @@ export const copyDatabase = (storage: string) =>
       (sqlite) => Effect.sync(() => sqlite.close()),
     ),
   );
+
+/** The mode whose file made vectors of `identity`, when the local model made them. */
+export const identityMode = (identity: string) =>
+  Arr.findFirst(EmbeddingMode.literals, (mode) => embedderIdentity(mode) === identity);
 
 // Query embeddings reused across runs, keyed by the embedder and the exact query text; the file
 // lives in the copy. A torn final line from an interrupted append fails to decode and is skipped,
@@ -94,7 +99,7 @@ const loadEmbedCache = Effect.fn("copyStorage.loadEmbedCache")(function* (
 });
 
 /**
- * The app's embedder for `identity`, as a non-local runtime: the app then starts no background
+ * The engine's embedder for `identity`, as a non-local runtime: the engine then starts no background
  * backfill or GPU check, which would write to the copy and, failing there, block searches.
  * Query embeddings are cached in the copy, keyed by the exact text, so repeated runs skip the
  * model; a search embeds nothing else, and other roles go to the model.
@@ -149,14 +154,14 @@ const EmbedderVectors = Schema.Struct({ embedder: Schema.String, n: Schema.Finit
  * The model file the copy's vectors were made with: of the embedders the local model is, the one
  * holding the most vectors. Vectors of an earlier model may stay in the copy; searches skip them.
  */
-export const copyEmbedder = (storage: string) =>
+const copyEmbedder = (storage: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const embedders = yield* SqlSchema.findAll({
       Request: Schema.Void,
       Result: EmbedderVectors,
       execute: () =>
-        sql`SELECT embedder, count(*) AS n FROM node_vectors GROUP BY embedder ORDER BY n DESC`,
+        sql`SELECT embedder, count(*) AS n FROM memory_node_vectors GROUP BY embedder ORDER BY n DESC`,
     })(undefined).pipe(Effect.orDie);
     const [top, mode] = yield* Option.match(
       Arr.findFirst(embedders, (row) =>
@@ -174,7 +179,7 @@ export const copyEmbedder = (storage: string) =>
       cachedEmbedder(path.join(storage, "embed-cache.jsonl"), top.embedder),
     ).pipe(
       Layer.provide([Embedder.localFile(mode), NodeFileSystem.layer]),
-      Layer.provide(StorageRoot.layer(storage)),
+      Layer.provide(EngineDataDirectory.layer(storage)),
     );
   }).pipe(
     Layer.unwrap,
@@ -185,7 +190,7 @@ export const copyEmbedder = (storage: string) =>
 
 export interface CopyServices {
   readonly storage: string;
-  /** Replaces the app's search tuning when given. */
+  /** Replaces the engine's search tuning when given. */
   readonly tuning: Option.Option<SearchTuning>;
   /**
    * Runs the local reranker on WebGPU, whose files are downloaded into the copy's `models/`, and
@@ -195,14 +200,14 @@ export interface CopyServices {
 }
 
 /**
- * Applies every journaled node change to the copy's lexical index before the first search: a
- * change still pending drops its node from the text and morph lists. The first run on a copy
+ * Applies every journaled memory node change to the copy's lexical index before the first search: a
+ * change still pending drops its memory node from the text and morph lists. The first run on a copy
  * builds the whole index; later runs apply only what changed.
  */
 const lexicalCaughtUp = Layer.effectDiscard(
   Effect.gen(function* () {
     const applied = yield* Effect.flatMap(Indexer, (indexer) => indexer.lexicalAll()).pipe(
-      // A copy whose lexical index cannot be built cannot be searched as the app searches.
+      // A copy whose lexical index cannot be built cannot be searched as the engine searches.
       Effect.orDie,
     );
     yield* Console.log(`lexical changes applied ${applied}`);
@@ -232,7 +237,7 @@ const rerankerReady = Layer.effectDiscard(
   }),
 );
 
-/** The app's services over the copy, with the copy's embedder and no background work. */
+/** The engine's services over the copy, with the copy's embedder and no background work. */
 export const copyLayer = ({ storage, tuning, reranker }: CopyServices) =>
   Effect.gen(function* () {
     // Inside the copy: the sandbox may refuse the system temp folder.
@@ -242,9 +247,9 @@ export const copyLayer = ({ storage, tuning, reranker }: CopyServices) =>
       embedder: copyEmbedder(storage),
       interpretAutomatically: false,
       summarizeAutomatically: false,
-      importsWatching: false,
+      watchConversationImports: false,
       importsHome: home,
-      sweepSecrets: false,
+      redactStoredSecrets: false,
       secrets: SecretStore.memory,
       skillsHome: home,
       reranker: reranker ? Reranker.localGpu : Reranker.none,

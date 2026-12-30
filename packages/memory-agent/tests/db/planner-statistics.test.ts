@@ -25,7 +25,7 @@ it.live("statistics cover the app's tables but not the ones emptied by design", 
     yield* sql`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
       INSERT INTO planner_fixture SELECT i % 10 FROM n`;
     yield* sql`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
-      INSERT INTO lexical_changes(node_seq) SELECT i FROM n`;
+      INSERT INTO lexical_changes(memory_node_seq) SELECT i FROM n`;
 
     yield* Effect.provideService(refreshPlannerStatistics("all"), SqlClient.SqlClient, sql);
 

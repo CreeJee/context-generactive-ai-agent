@@ -1,6 +1,6 @@
 # Goal 상태 전이
 
-`packages/memory-agent/src/workflow/goal-transitions.test.ts`가 만든다. 새 세션에서 모든 사건을 보내 도달한 상태와, 상태마다 각 사건의 결과다. 결과의 상태 이름은 사건 뒤의 상태이고, 그대로는 바뀐 것이 없다는 뜻이다. 전이를 바꾸면 이 파일이 바뀌므로 diff를 리뷰한다.
+`packages/memory-agent/src/goals/goal-transitions.test.ts`가 만든다. 새 세션에서 모든 사건을 보내 도달한 상태와, 상태마다 각 사건의 결과다. 결과의 상태 이름은 사건 뒤의 상태이고, 그대로는 바뀐 것이 없다는 뜻이다. 전이를 바꾸면 이 파일이 바뀌므로 diff를 리뷰한다.
 
 ## 도달한 상태 수
 
@@ -27,8 +27,8 @@
 - `NewGoalRequested`: 거절: `goal_missing`, 거절: `phase_not_authorized`
 - `NewGoalStarted`: 거절: `goal_missing`, 거절: `phase_not_authorized`
 - `BoardEdited`: NoGoal, 거절: `plan_missing`, 그대로
-- `OutcomesMet`: 거절: `goal_missing`
-- `CardsReclassified`: 거절: `goal_missing`
+- `ExpectedResultsMet`: 거절: `goal_missing`
+- `GoalTasksReclassified`: 거절: `goal_missing`
 
 ## `Planning`
 
@@ -43,8 +43,8 @@
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
 - `NewGoalStarted`: Planning, 거절: `phase_not_authorized`, 그대로
 - `BoardEdited`: Closed, Planning, 거절: `plan_missing`, 그대로
-- `OutcomesMet`: 거절: `plan_not_executing`
-- `CardsReclassified`: 거절: `plan_not_executing`
+- `ExpectedResultsMet`: 거절: `plan_not_executing`
+- `GoalTasksReclassified`: 거절: `plan_not_executing`
 
 ## `Running`
 
@@ -59,8 +59,8 @@
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
 - `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Closed, Running, 그대로
-- `OutcomesMet`: Completed, 거절: `steps_incomplete`
-- `CardsReclassified`: 거절: `plan_current`
+- `ExpectedResultsMet`: Completed, 거절: `goal_tasks_incomplete`
+- `GoalTasksReclassified`: 거절: `plan_current`
 
 ## `GoalChanged`
 
@@ -75,8 +75,8 @@
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
 - `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Closed, GoalChanged, 그대로
-- `OutcomesMet`: Completed, 거절: `steps_incomplete`
-- `CardsReclassified`: Running, 거절: `goal_not_active`
+- `ExpectedResultsMet`: Completed, 거절: `goal_tasks_incomplete`
+- `GoalTasksReclassified`: Running, 거절: `goal_not_active`
 
 ## `Paused`
 
@@ -91,8 +91,8 @@
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
 - `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Closed, Paused, 거절: `plan_missing`, 그대로
-- `OutcomesMet`: 거절: `goal_not_active`
-- `CardsReclassified`: 거절: `goal_not_active`
+- `ExpectedResultsMet`: 거절: `goal_not_active`
+- `GoalTasksReclassified`: 거절: `goal_not_active`
 
 ## `Blocked`
 
@@ -107,8 +107,8 @@
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
 - `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Blocked, Closed, 그대로
-- `OutcomesMet`: 거절: `plan_not_executing`
-- `CardsReclassified`: 거절: `plan_not_executing`
+- `ExpectedResultsMet`: 거절: `plan_not_executing`
+- `GoalTasksReclassified`: 거절: `plan_not_executing`
 
 ## `Stopped`
 
@@ -123,8 +123,8 @@
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
 - `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Stopped, 거절: `plan_missing`, 그대로
-- `OutcomesMet`: 거절: `goal_terminal`
-- `CardsReclassified`: 거절: `goal_terminal`
+- `ExpectedResultsMet`: 거절: `goal_terminal`
+- `GoalTasksReclassified`: 거절: `goal_terminal`
 
 ## `Closed`
 
@@ -139,8 +139,8 @@
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
 - `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Closed, 그대로
-- `OutcomesMet`: 거절: `plan_not_executing`
-- `CardsReclassified`: 거절: `plan_not_executing`
+- `ExpectedResultsMet`: 거절: `plan_not_executing`
+- `GoalTasksReclassified`: 거절: `plan_not_executing`
 
 ## `Completed`
 
@@ -155,5 +155,5 @@
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
 - `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Completed, 그대로
-- `OutcomesMet`: 거절: `goal_terminal`
-- `CardsReclassified`: 거절: `goal_terminal`
+- `ExpectedResultsMet`: 거절: `goal_terminal`
+- `GoalTasksReclassified`: 거절: `goal_terminal`

@@ -1,13 +1,13 @@
 import { Array as Arr, Context, Data, Effect, Layer, Match, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import type { RunHook } from "../loop/run.ts";
+import type { RunHook } from "../runs/run.ts";
 
 /**
- * Conversations the user linked in their own messages (docs/decisions.md 2026-11-24 "사용자가 붙인
- * 대화 링크는 그 대화 하나만 연다"). The app opens a conversation at `?project=<id>&session=<id>`.
+ * Conversations the user linked in their own messages.
+ * A link names its conversation as `?project=<id>&session=<id>`.
  * A link the user pasted is consent to read that one conversation: the linking conversation's runs
- * are told what it holds, and read_evidence and trace_evidence read its messages even when recall
- * across projects is off. find_memory does not search it. A project excluded from recall across
+ * are told what it holds, and read_evidence and trace_evidence read its messages even when memory search
+ * across projects is off. find_memory does not search it. A project excluded from memory search across
  * projects stays closed.
  */
 
@@ -17,13 +17,13 @@ const maxLinkedSessions = 4;
 const linkedMessageLimit = 24;
 const snippetCharacters = 200;
 
-/** A conversation of the app, as its link names it. */
+/** A conversation of the engine, as its link names it. */
 export interface SessionLink {
   readonly projectId: string;
   readonly sessionId: string;
 }
 
-/** A message of a linked conversation, listed so the model can read it by its node id. */
+/** A message of a linked conversation, listed so the model can read it by its memory node id. */
 export interface LinkedMessage {
   readonly id: string;
   readonly kind: "user" | "assistant";
@@ -39,7 +39,7 @@ export type LinkedSession = Data.TaggedEnum<{
     readonly messages: ReadonlyArray<LinkedMessage>;
     readonly total: number;
   };
-  /** Its project is excluded from recall across projects, so it stays closed. */
+  /** Its project is excluded from memory search across projects, so it stays closed. */
   Closed: { readonly link: SessionLink; readonly projectName: string };
   /** No such conversation in the project the link names. */
   Unknown: { readonly link: SessionLink };
@@ -51,7 +51,7 @@ const urlOf = Option.liftThrowable((value: string) => new URL(value));
 const paramOf = (url: URL, name: string) =>
   Option.filter(Option.fromNullishOr(url.searchParams.get(name)), (value) => value.length > 0);
 
-/** The app conversation links in `texts`, in order, each conversation once. */
+/** The engine conversation links in `texts`, in order, each conversation once. */
 const sessionLinksIn = (texts: ReadonlyArray<string>): ReadonlyArray<SessionLink> =>
   Arr.dedupeWith(
     texts.flatMap((text) =>
@@ -76,7 +76,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, snip
 /** What the model is told of the linked conversations. */
 const linkedSessionsText = (linked: ReadonlyArray<LinkedSession>) =>
   [
-    "Conversations the user linked in this conversation. A link with ?project=…&session=… opens a conversation of this app: it is not a file, a design or a web page. Read a listed message with read_evidence by its id; trace_evidence follows it back to its cause. find_memory does not search these conversations.",
+    "Conversations the user linked in this conversation. A link with ?project=…&session=… opens a conversation of this engine: it is not a file, a design or a web page. Read a listed message with read_evidence by its id; trace_evidence follows it back to its cause. find_memory does not search these conversations.",
     ...linked.map(
       LinkedSession.$match({
         Open: ({ link, projectName, title, messages, total }) =>
@@ -98,7 +98,7 @@ const make = Effect.gen(function* () {
   const linkingTexts = SqlSchema.findAll({
     Request: Schema.String,
     Result: Schema.Struct({ text: Schema.String }),
-    execute: (sessionId) => sql`SELECT text FROM nodes
+    execute: (sessionId) => sql`SELECT text FROM memory_nodes
       WHERE session_id = ${sessionId} AND kind = 'user' AND instr(text, 'session=') > 0
       ORDER BY seq`,
   });
@@ -108,11 +108,11 @@ const make = Effect.gen(function* () {
       projectId: Schema.String,
       title: Schema.NullOr(Schema.String),
       projectName: Schema.String,
-      crossRecallExcluded: Schema.BooleanFromBit,
+      crossProjectMemorySearchExcluded: Schema.BooleanFromBit,
     }),
     execute: (sessionId) => sql`
       SELECT session.project_id AS "projectId", session.title, project.name AS "projectName",
-        project.cross_recall_excluded AS "crossRecallExcluded"
+        project.cross_project_memory_search_excluded AS "crossProjectMemorySearchExcluded"
       FROM sessions session JOIN projects project ON project.id = session.project_id
       WHERE session.id = ${sessionId}`,
   });
@@ -135,11 +135,11 @@ const make = Effect.gen(function* () {
       SELECT
         (SELECT json_group_array(json_object('id', latest.id, 'kind', latest.kind, 'text', latest.text)
             ORDER BY latest.seq)
-          FROM (SELECT message.seq, message.id, message.kind, message.text FROM nodes message
+          FROM (SELECT message.seq, message.id, message.kind, message.text FROM memory_nodes message
             WHERE message.session_id = ${sessionId} AND message.kind IN ('user', 'assistant')
               AND message.text <> ''
             ORDER BY message.seq DESC LIMIT ${linkedMessageLimit}) latest) AS messages,
-        (SELECT count(*) FROM nodes message
+        (SELECT count(*) FROM memory_nodes message
           WHERE message.session_id = ${sessionId} AND message.kind IN ('user', 'assistant')
             AND message.text <> '') AS total`,
   });
@@ -154,8 +154,10 @@ const make = Effect.gen(function* () {
             Match.when({ projectId: (id) => id !== link.projectId }, () =>
               Effect.succeed(LinkedSession.Unknown({ link })),
             ),
-            Match.when({ projectId: (id) => id !== projectId, crossRecallExcluded: true }, () =>
-              Effect.succeed(LinkedSession.Closed({ link, projectName: session.projectName })),
+            Match.when(
+              { projectId: (id) => id !== projectId, crossProjectMemorySearchExcluded: true },
+              () =>
+                Effect.succeed(LinkedSession.Closed({ link, projectName: session.projectName })),
             ),
             Match.orElse(() =>
               Effect.map(latestMessages(link.sessionId), ({ messages, total }) =>

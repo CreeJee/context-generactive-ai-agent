@@ -1,7 +1,5 @@
 {
-  "artifacts": [],
   "attempts": [],
-  "backgroundResults": [],
   "bindings": [
     {
       "goal_version": 1,
@@ -9,6 +7,7 @@
       "run_id": "<id-5>"
     }
   ],
+  "delegations": [],
   "events": [
     {
       "event_json": {
@@ -179,18 +178,48 @@
     }
   ],
   "execution": [],
-  "interrupts": [],
-  "metadata": [
+  "goalState": [
     {
-      "key": "<session>",
-      "namespace": "memory-agent/model-handoff",
-      "value": {
-        "target": "[\"openai\",\"fast-1\",null]",
-        "type": "baseline"
+      "state_json": {
+        "goal": {
+          "assumptions": [],
+          "constraints": [],
+          "evidence": [],
+          "expectedResults": [
+            {
+              "id": "O1",
+              "text": "The notes are read and written"
+            }
+          ],
+          "nonGoals": [],
+          "openQuestions": [],
+          "statement": "Keep the golden notes",
+          "status": "active",
+          "updatedAt": "<time>",
+          "verification": {
+            "evidence": [],
+            "recoveryPhase": null,
+            "status": "not_run",
+            "summary": "",
+            "updatedAt": null
+          },
+          "version": 1
+        },
+        "history": [
+          {
+            "at": "<time>",
+            "detail": "goal v1 (active)",
+            "kind": "goal_updated",
+            "sequence": 1
+          }
+        ],
+        "phase": "chat",
+        "plan": null
       }
     }
   ],
-  "nodes": [
+  "interrupts": [],
+  "memoryNodes": [
     {
       "detail": {},
       "kind": "user",
@@ -293,7 +322,17 @@
       "text": "goal tools done"
     }
   ],
-  "notifications": [],
+  "metadata": [
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/model-handoff",
+      "value": {
+        "target": "[\"openai\",\"fast-1\",null]",
+        "type": "baseline"
+      }
+    }
+  ],
+  "notices": [],
   "queue": [],
   "runs": [
     {
@@ -334,7 +373,6 @@
   ],
   "subagents": [],
   "summary": [],
-  "tasks": [],
   "threads": [
     {
       "messages": [
@@ -415,45 +453,5 @@
       "thread_id": "<session>"
     }
   ],
-  "usage": [],
-  "workflow": [
-    {
-      "state_json": {
-        "goal": {
-          "assumptions": [],
-          "constraints": [],
-          "evidence": [],
-          "nonGoals": [],
-          "openQuestions": [],
-          "outcomes": [
-            {
-              "id": "O1",
-              "text": "The notes are read and written"
-            }
-          ],
-          "statement": "Keep the golden notes",
-          "status": "active",
-          "updatedAt": "<time>",
-          "verification": {
-            "evidence": [],
-            "recoveryPhase": null,
-            "status": "not_run",
-            "summary": "",
-            "updatedAt": null
-          },
-          "version": 1
-        },
-        "ledger": [
-          {
-            "at": "<time>",
-            "detail": "goal v1 (active)",
-            "kind": "goal_updated",
-            "sequence": 1
-          }
-        ],
-        "phase": "chat",
-        "plan": null
-      }
-    }
-  ]
+  "usage": []
 }

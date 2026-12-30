@@ -13,122 +13,122 @@ msgid "\"{name}\" skill을 read_skill로 읽고 그 지침을 따르십시오."
 msgstr "\"{name}\" skill을 read_skill로 읽고 그 지침을 따르십시오."
 
 #. Heading of a defect message sent to the developer: error tag, source location, times it happened
-#: src/report/defect-reports.ts
+#: src/problem-reports/defect-reports.ts
 msgid "[결함] {tag} @ {location} ×{count}"
 msgstr "[결함] {tag} @ {location} ×{count}"
 
-#. Stands in for a report bundle text whose secrets could not be checked
-#: src/report/bundle.ts
+#. Stands in for a diagnostic bundle text whose secrets could not be checked
+#: src/problem-reports/diagnostic-bundle.ts
 msgid "[비밀정보 확인 실패로 숨김]"
 msgstr "[비밀정보 확인 실패로 숨김]"
 
 #: src/acp/board-command.ts
-msgid "{added} 카드를 더했습니다."
-msgstr "{added} 카드를 더했습니다."
+msgid "{added} Goal 태스크를 더했습니다."
+msgstr "{added} Goal 태스크를 더했습니다."
 
 #: src/acp/board-command.ts
 msgid "{attempts}번 시도했지만 끝내지 못했습니다."
 msgstr "{attempts}번 시도했지만 끝내지 못했습니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "{name} 로그인이 2분 안에 끝나지 않아 멈췄습니다. 다시 시도해 주십시오."
 msgstr "{name} 로그인이 2분 안에 끝나지 않아 멈췄습니다. 다시 시도해 주십시오."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "{name} 로그인이 취소됐습니다."
 msgstr "{name} 로그인이 취소됐습니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "{name}에 로그인하지 못했습니다. 다시 시도해 주십시오."
 msgstr "{name}에 로그인하지 못했습니다. 다시 시도해 주십시오."
 
-#: src/acp/agent-bridge.ts
-msgid "{name}에 로그인해야 합니다. 에디터의 로그인 방법으로 {name}에 로그인하거나 앱에서 로그인해 주십시오."
-msgstr "{name}에 로그인해야 합니다. 에디터의 로그인 방법으로 {name}에 로그인하거나 앱에서 로그인해 주십시오."
+#: src/acp/bridge.ts
+msgid "{name}에 로그인해야 합니다. 에디터의 로그인 방법으로 {name}에 로그인하거나 Context Agent에서 로그인해 주십시오."
+msgstr "{name}에 로그인해야 합니다. 에디터의 로그인 방법으로 {name}에 로그인하거나 Context Agent에서 로그인해 주십시오."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 오케스트레이터가 처리합니다."
-msgstr "{named} 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 오케스트레이터가 처리합니다."
+msgid "{named} Goal 태스크는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 플래너가 처리합니다."
+msgstr "{named} Goal 태스크는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 플래너가 처리합니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 오케스트레이터가 처리합니다."
-msgstr "{named} 카드는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 오케스트레이터가 처리합니다."
+msgid "{named} Goal 태스크는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 플래너가 처리합니다."
+msgstr "{named} Goal 태스크는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 플래너가 처리합니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드를 {goal} 대화의 Plan 끝으로 옮겼습니다."
-msgstr "{named} 카드를 {goal} 대화의 Plan 끝으로 옮겼습니다."
+msgid "{named} Goal 태스크를 {goal} 대화의 Plan 끝으로 옮겼습니다."
+msgstr "{named} Goal 태스크를 {goal} 대화의 Plan 끝으로 옮겼습니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드를 #{number} 자리로 옮겼습니다."
-msgstr "{named} 카드를 #{number} 자리로 옮겼습니다."
+msgid "{named} Goal 태스크를 #{number} 자리로 옮겼습니다."
+msgstr "{named} Goal 태스크를 #{number} 자리로 옮겼습니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드를 고쳤습니다."
-msgstr "{named} 카드를 고쳤습니다."
+msgid "{named} Goal 태스크를 고쳤습니다."
+msgstr "{named} Goal 태스크를 고쳤습니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드를 다시 대기열에 넣었습니다."
-msgstr "{named} 카드를 다시 대기열에 넣었습니다."
+msgid "{named} Goal 태스크를 다시 대기열에 넣었습니다."
+msgstr "{named} Goal 태스크를 다시 대기열에 넣었습니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드를 보류했습니다. 풀 때까지 실행되지 않습니다."
-msgstr "{named} 카드를 보류했습니다. 풀 때까지 실행되지 않습니다."
+msgid "{named} Goal 태스크를 보류했습니다. 풀 때까지 실행되지 않습니다."
+msgstr "{named} Goal 태스크를 보류했습니다. 풀 때까지 실행되지 않습니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드를 승인했습니다. 보드가 차례대로 실행합니다."
-msgstr "{named} 카드를 승인했습니다. 보드가 차례대로 실행합니다."
+msgid "{named} Goal 태스크를 승인했습니다. 보드가 차례대로 실행합니다."
+msgstr "{named} Goal 태스크를 승인했습니다. 보드가 차례대로 실행합니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드를 옮겼습니다."
-msgstr "{named} 카드를 옮겼습니다."
+msgid "{named} Goal 태스크를 옮겼습니다."
+msgstr "{named} Goal 태스크를 옮겼습니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드를 취소했습니다."
-msgstr "{named} 카드를 취소했습니다."
+msgid "{named} Goal 태스크를 취소했습니다."
+msgstr "{named} Goal 태스크를 취소했습니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드의 보류를 풀었습니다. 지금 {column} 열에 있습니다."
-msgstr "{named} 카드의 보류를 풀었습니다. 지금 {column} 열에 있습니다."
+msgid "{named} Goal 태스크의 보류를 풀었습니다. 지금 {column} 열에 있습니다."
+msgstr "{named} Goal 태스크의 보류를 풀었습니다. 지금 {column} 열에 있습니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드의 판단에 `{choice}`라고 답했습니다."
-msgstr "{named} 카드의 판단에 `{choice}`라고 답했습니다."
+msgid "{named} Goal 태스크의 판단에 `{choice}`라고 답했습니다."
+msgstr "{named} Goal 태스크의 판단에 `{choice}`라고 답했습니다."
 
 #: src/acp/board-command.ts
-msgid "{named} 카드의 판단에 `{choice}`라고 답했습니다. 지금 {column} 열에 있습니다."
-msgstr "{named} 카드의 판단에 `{choice}`라고 답했습니다. 지금 {column} 열에 있습니다."
+msgid "{named} Goal 태스크의 판단에 `{choice}`라고 답했습니다. 지금 {column} 열에 있습니다."
+msgstr "{named} Goal 태스크의 판단에 `{choice}`라고 답했습니다. 지금 {column} 열에 있습니다."
 
 #. Inline part of a problem report too long for one message; the full text is attached
-#: src/report/discord-webhook.ts
+#: src/problem-reports/discord-webhook.ts
 msgid "{start}\n"
 "…(전체 내용은 첨부 파일)"
 msgstr "{start}\n"
 "…(전체 내용은 첨부 파일)"
 
 #: src/acp/board-command.ts
-msgid "{targetBranch}는 보호 브랜치라 자동으로 merge하지 않습니다. PR은 gh가 없어 만들 수 없습니다. Goal 브랜치를 남겨 두었으니 직접 merge해 주십시오."
-msgstr "{targetBranch}는 보호 브랜치라 자동으로 merge하지 않습니다. PR은 gh가 없어 만들 수 없습니다. Goal 브랜치를 남겨 두었으니 직접 merge해 주십시오."
+msgid "{targetBranch}는 보호 브랜치라 자동으로 병합하지 않습니다. PR은 gh가 없어 만들 수 없습니다. Goal 브랜치를 남겨 두었으니 직접 병합해 주십시오."
+msgstr "{targetBranch}는 보호 브랜치라 자동으로 병합하지 않습니다. PR은 gh가 없어 만들 수 없습니다. Goal 브랜치를 남겨 두었으니 직접 병합해 주십시오."
 
 #: src/acp/board-command.ts
-msgid "{targetBranch}는 보호 브랜치라 자동으로 merge하지 않습니다. PR을 만들거나 직접 merge해 주십시오."
-msgstr "{targetBranch}는 보호 브랜치라 자동으로 merge하지 않습니다. PR을 만들거나 직접 merge해 주십시오."
+msgid "{targetBranch}는 보호 브랜치라 자동으로 병합하지 않습니다. PR을 만들거나 직접 병합해 주십시오."
+msgstr "{targetBranch}는 보호 브랜치라 자동으로 병합하지 않습니다. PR을 만들거나 직접 병합해 주십시오."
 
 #: src/acp/board-command.ts
-msgid "{targetBranch}를 Goal 브랜치에 merge하다 충돌했습니다. 충돌한 파일: {files}"
-msgstr "{targetBranch}를 Goal 브랜치에 merge하다 충돌했습니다. 충돌한 파일: {files}"
-
-#. An agent at work on a card: what it does, then the card's title
-#: src/acp/agent-bridge.ts
-msgid "{work}: {cardTitle}"
-msgstr "{work}: {cardTitle}"
+msgid "{targetBranch}를 Goal 브랜치에 반영하다 충돌했습니다. 충돌한 파일: {files}"
+msgstr "{targetBranch}를 Goal 브랜치에 반영하다 충돌했습니다. 충돌한 파일: {files}"
 
 #: src/acp/board-command.ts
-msgid "「{title}」 카드를 더했습니다."
-msgstr "「{title}」 카드를 더했습니다."
+msgid "{targetBranch}에 Goal을 병합하기 전에 다음 내용을 검토하십시오. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {vocabularyChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
+msgstr "{targetBranch}에 Goal을 병합하기 전에 다음 내용을 검토하십시오. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {vocabularyChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
+
+#. An agent at work on a Goal task: what it does, then the Goal task's title
+#: src/acp/bridge.ts
+msgid "{work}: {goalTaskTitle}"
+msgstr "{work}: {goalTaskTitle}"
 
 #: src/acp/board-command.ts
-msgid "`{card}` 카드가 보드에 없습니다. `/board show`로 번호를 확인해 주십시오."
-msgstr "`{card}` 카드가 보드에 없습니다. `/board show`로 번호를 확인해 주십시오."
+msgid "「{title}」 Goal 태스크를 더했습니다."
+msgstr "「{title}」 Goal 태스크를 더했습니다."
 
 #: src/acp/board-command.ts
 msgid "`{conversation}`에 맞는 다른 대화의 Goal이 없습니다. `/board goals`로 대화 id를 확인해 주십시오."
@@ -139,110 +139,110 @@ msgid "`{decision}`에 열린 판단이 없습니다. `/board show`로 판단을
 msgstr "`{decision}`에 열린 판단이 없습니다. `/board show`로 판단을 기다리는 것을 확인해 주십시오."
 
 #: src/acp/board-command.ts
+msgid "`{goalTask}` Goal 태스크가 보드에 없습니다. `/board show`로 번호를 확인해 주십시오."
+msgstr "`{goalTask}` Goal 태스크가 보드에 없습니다. `/board show`로 번호를 확인해 주십시오."
+
+#: src/acp/board-command.ts
 msgid "`/board {word}`라는 명령은 없습니다."
 msgstr "`/board {word}`라는 명령은 없습니다."
 
 #: src/acp/board-command.ts
-msgid "`/board add <제목>`: 카드를 끝에 더합니다. 다음 줄부터는 카드 설명입니다."
-msgstr "`/board add <제목>`: 카드를 끝에 더합니다. 다음 줄부터는 카드 설명입니다."
+msgid "`/board add <제목>`: Goal 태스크를 끝에 더합니다. 다음 줄부터는 Goal 태스크 설명입니다."
+msgstr "`/board add <제목>`: Goal 태스크를 끝에 더합니다. 다음 줄부터는 Goal 태스크 설명입니다."
 
 #: src/acp/board-command.ts
-msgid "`/board answer <카드|goal> <답>`: 카드나 Goal이 기다리는 판단에 답합니다. 고를 수 있는 답은 `/board show`에 나옵니다."
-msgstr "`/board answer <카드|goal> <답>`: 카드나 Goal이 기다리는 판단에 답합니다. 고를 수 있는 답은 `/board show`에 나옵니다."
+msgid "`/board answer <Goal 태스크|goal> <답>`: Goal 태스크나 Goal이 기다리는 판단에 답합니다. 고를 수 있는 답은 `/board show`에 나옵니다."
+msgstr "`/board answer <Goal 태스크|goal> <답>`: Goal 태스크나 Goal이 기다리는 판단에 답합니다. 고를 수 있는 답은 `/board show`에 나옵니다."
 
 #: src/acp/board-command.ts
-msgid "`/board approve <카드>`: 승인을 기다리는 카드를 승인합니다."
-msgstr "`/board approve <카드>`: 승인을 기다리는 카드를 승인합니다."
+msgid "`/board approve <Goal 태스크>`: 승인을 기다리는 Goal 태스크를 승인합니다."
+msgstr "`/board approve <Goal 태스크>`: 승인을 기다리는 Goal 태스크를 승인합니다."
 
 #: src/acp/board-command.ts
-msgid "`/board cancel <카드>`: 카드를 취소합니다. 에이전트가 일하는 카드에는 취소 요청을 남깁니다."
-msgstr "`/board cancel <카드>`: 카드를 취소합니다. 에이전트가 일하는 카드에는 취소 요청을 남깁니다."
+msgid "`/board cancel <Goal 태스크>`: Goal 태스크를 취소합니다. 에이전트가 일하는 Goal 태스크에는 취소 요청을 남깁니다."
+msgstr "`/board cancel <Goal 태스크>`: Goal 태스크를 취소합니다. 에이전트가 일하는 Goal 태스크에는 취소 요청을 남깁니다."
 
 #: src/acp/board-command.ts
-msgid "`/board close`: Plan을 닫습니다. 끝나지 않은 카드는 막힘으로 남습니다."
-msgstr "`/board close`: Plan을 닫습니다. 끝나지 않은 카드는 막힘으로 남습니다."
+msgid "`/board close`: Plan을 닫습니다. 끝나지 않은 Goal 태스크는 막힘으로 남습니다."
+msgstr "`/board close`: Plan을 닫습니다. 끝나지 않은 Goal 태스크는 막힘으로 남습니다."
 
 #: src/acp/board-command.ts
-msgid "`/board criteria <카드>`: 카드의 완료 조건을 다음 줄부터 한 줄에 하나씩 적은 것으로 바꿉니다. 줄이 없으면 모두 지웁니다."
-msgstr "`/board criteria <카드>`: 카드의 완료 조건을 다음 줄부터 한 줄에 하나씩 적은 것으로 바꿉니다. 줄이 없으면 모두 지웁니다."
+msgid "`/board criteria <Goal 태스크>`: Goal 태스크의 완료 조건을 다음 줄부터 한 줄에 하나씩 적은 것으로 바꿉니다. 줄이 없으면 모두 지웁니다."
+msgstr "`/board criteria <Goal 태스크>`: Goal 태스크의 완료 조건을 다음 줄부터 한 줄에 하나씩 적은 것으로 바꿉니다. 줄이 없으면 모두 지웁니다."
 
 #: src/acp/board-command.ts
-msgid "`/board depends <카드> [카드…]`: 카드가 먼저 끝나기를 기다릴 카드를 정합니다. 적지 않으면 아무 카드도 기다리지 않습니다."
-msgstr "`/board depends <카드> [카드…]`: 카드가 먼저 끝나기를 기다릴 카드를 정합니다. 적지 않으면 아무 카드도 기다리지 않습니다."
+msgid "`/board depends <Goal 태스크> [Goal 태스크…]`: Goal 태스크가 먼저 끝나기를 기다릴 Goal 태스크를 정합니다. 적지 않으면 아무 Goal 태스크도 기다리지 않습니다."
+msgstr "`/board depends <Goal 태스크> [Goal 태스크…]`: Goal 태스크가 먼저 끝나기를 기다릴 Goal 태스크를 정합니다. 적지 않으면 아무 Goal 태스크도 기다리지 않습니다."
 
 #: src/acp/board-command.ts
-msgid "`/board edit <카드> [새 제목]`: 카드의 제목을 바꿉니다. 다음 줄부터 적은 글은 새 설명이 되고, 제목 없이 설명만 바꿔도 됩니다."
-msgstr "`/board edit <카드> [새 제목]`: 카드의 제목을 바꿉니다. 다음 줄부터 적은 글은 새 설명이 되고, 제목 없이 설명만 바꿔도 됩니다."
+msgid "`/board edit <Goal 태스크> [새 제목]`: Goal 태스크의 제목을 바꿉니다. 다음 줄부터 적은 글은 새 설명이 되고, 제목 없이 설명만 바꿔도 됩니다."
+msgstr "`/board edit <Goal 태스크> [새 제목]`: Goal 태스크의 제목을 바꿉니다. 다음 줄부터 적은 글은 새 설명이 되고, 제목 없이 설명만 바꿔도 됩니다."
 
 #: src/acp/board-command.ts
-msgid "`/board goals`: 이 프로젝트의 열린 Plan을 Goal 순서대로 대화 id와 함께 보입니다."
-msgstr "`/board goals`: 이 프로젝트의 열린 Plan을 Goal 순서대로 대화 id와 함께 보입니다."
+msgid "`/board goals`: 이 프로젝트의 열린 Plan을 Goal 실행 순서대로 대화 id와 함께 보입니다."
+msgstr "`/board goals`: 이 프로젝트의 열린 Plan을 Goal 실행 순서대로 대화 id와 함께 보입니다."
 
 #: src/acp/board-command.ts
-msgid "`/board hold <카드>`: 카드를 보류합니다. 풀 때까지 실행되지 않습니다."
-msgstr "`/board hold <카드>`: 카드를 보류합니다. 풀 때까지 실행되지 않습니다."
+msgid "`/board move <Goal 태스크> <자리 Goal 태스크>`: Goal 태스크를 같은 열에 있는 다른 Goal 태스크의 자리로 옮깁니다."
+msgstr "`/board move <Goal 태스크> <자리 Goal 태스크>`: Goal 태스크를 같은 열에 있는 다른 Goal 태스크의 자리로 옮깁니다."
 
 #: src/acp/board-command.ts
-msgid "`/board move <카드> <자리 카드>`: 카드를 같은 열에 있는 다른 카드의 자리로 옮깁니다."
-msgstr "`/board move <카드> <자리 카드>`: 카드를 같은 열에 있는 다른 카드의 자리로 옮깁니다."
+msgid "`/board order <대화|last>`: 프로젝트의 Goal 실행 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. `last`면 맨 뒤로 보냅니다."
+msgstr "`/board order <대화|last>`: 프로젝트의 Goal 실행 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. `last`면 맨 뒤로 보냅니다."
 
 #: src/acp/board-command.ts
-msgid "`/board order <대화|last>`: 프로젝트의 Goal 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. `last`면 맨 뒤로 보냅니다."
-msgstr "`/board order <대화|last>`: 프로젝트의 Goal 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. `last`면 맨 뒤로 보냅니다."
+msgid "`/board requeue <Goal 태스크>`: 막힌 Goal 태스크를 다시 대기열에 넣습니다."
+msgstr "`/board requeue <Goal 태스크>`: 막힌 Goal 태스크를 다시 대기열에 넣습니다."
 
 #: src/acp/board-command.ts
-msgid "`/board recheck`: 판정 없이 끝난 결과를 다시 검증합니다."
-msgstr "`/board recheck`: 판정 없이 끝난 결과를 다시 검증합니다."
+msgid "`/board restart`: 멈춘 Goal 오케스트레이션을 다시 시작합니다."
+msgstr "`/board restart`: 멈춘 Goal 오케스트레이션을 다시 시작합니다."
 
 #: src/acp/board-command.ts
-msgid "`/board release <카드>`: 카드의 보류를 풉니다."
-msgstr "`/board release <카드>`: 카드의 보류를 풉니다."
+msgid "`/board resume <Goal 태스크>`: Goal 태스크의 보류를 풉니다."
+msgstr "`/board resume <Goal 태스크>`: Goal 태스크의 보류를 풉니다."
 
 #: src/acp/board-command.ts
-msgid "`/board requeue <카드>`: 막힌 카드를 다시 대기열에 넣습니다."
-msgstr "`/board requeue <카드>`: 막힌 카드를 다시 대기열에 넣습니다."
+msgid "`/board retarget`: 프로젝트에 지금 checkout한 브랜치를 Goal 대상 브랜치로 삼습니다. Goal 태스크 브랜치가 생기기 전에만 됩니다."
+msgstr "`/board retarget`: 프로젝트에 지금 checkout한 브랜치를 Goal 대상 브랜치로 삼습니다. Goal 태스크 브랜치가 생기기 전에만 됩니다."
 
 #: src/acp/board-command.ts
-msgid "`/board restart`: 멈춘 보드 루프를 다시 돌립니다."
-msgstr "`/board restart`: 멈춘 보드 루프를 다시 돌립니다."
+msgid "`/board reverify`: 결과 없이 끝난 검증을 다시 합니다."
+msgstr "`/board reverify`: 결과 없이 끝난 검증을 다시 합니다."
 
 #: src/acp/board-command.ts
-msgid "`/board retarget`: 프로젝트에 지금 checkout한 브랜치를 Goal의 대상 브랜치로 삼습니다. 카드 브랜치가 생기기 전에만 됩니다."
-msgstr "`/board retarget`: 프로젝트에 지금 checkout한 브랜치를 Goal의 대상 브랜치로 삼습니다. 카드 브랜치가 생기기 전에만 됩니다."
+msgid "`/board show [Goal 태스크]`: 보드를 Goal 태스크 번호와 함께 보입니다. Goal 태스크를 적으면 그 Goal 태스크의 설명과 완료 조건을 보입니다."
+msgstr "`/board show [Goal 태스크]`: 보드를 Goal 태스크 번호와 함께 보입니다. Goal 태스크를 적으면 그 Goal 태스크의 설명과 완료 조건을 보입니다."
 
 #: src/acp/board-command.ts
-msgid "`/board show [카드]`: 보드를 카드 번호와 함께 보입니다. 카드를 적으면 그 카드의 설명과 완료 조건을 보입니다."
-msgstr "`/board show [카드]`: 보드를 카드 번호와 함께 보입니다. 카드를 적으면 그 카드의 설명과 완료 조건을 보입니다."
+msgid "`/board start`: 실행 중인 Plan의 보드를 시작합니다. Goal 태스크마다 에이전트가 따로 일합니다."
+msgstr "`/board start`: 실행 중인 Plan의 보드를 시작합니다. Goal 태스크마다 에이전트가 따로 일합니다."
 
 #: src/acp/board-command.ts
-msgid "`/board start`: 실행 중인 Plan을 칸반 보드로 돌립니다. 카드마다 에이전트가 따로 일합니다."
-msgstr "`/board start`: 실행 중인 Plan을 칸반 보드로 돌립니다. 카드마다 에이전트가 따로 일합니다."
+msgid "`/board suspend <Goal 태스크>`: Goal 태스크를 보류합니다. 풀 때까지 실행되지 않습니다."
+msgstr "`/board suspend <Goal 태스크>`: Goal 태스크를 보류합니다. 풀 때까지 실행되지 않습니다."
 
 #: src/acp/board-command.ts
-msgid "`/board transfer <카드> <대화>`: 카드를 같은 프로젝트에 있는 다른 대화의 Plan 끝으로 옮깁니다."
-msgstr "`/board transfer <카드> <대화>`: 카드를 같은 프로젝트에 있는 다른 대화의 Plan 끝으로 옮깁니다."
+msgid "`/board transfer <Goal 태스크> <대화>`: Goal 태스크를 같은 프로젝트에 있는 다른 대화의 Plan 끝으로 옮깁니다."
+msgstr "`/board transfer <Goal 태스크> <대화>`: Goal 태스크를 같은 프로젝트에 있는 다른 대화의 Plan 끝으로 옮깁니다."
 
 #: src/acp/board-command.ts
 msgid "`/board unwait <대화>`: 그 대화의 Goal을 더는 기다리지 않습니다."
 msgstr "`/board unwait <대화>`: 그 대화의 Goal을 더는 기다리지 않습니다."
 
 #: src/acp/board-command.ts
-msgid "`/board wait <대화>`: 그 대화의 Goal이 먼저 merge될 때까지 이 Goal의 카드를 시작하지 않습니다."
-msgstr "`/board wait <대화>`: 그 대화의 Goal이 먼저 merge될 때까지 이 Goal의 카드를 시작하지 않습니다."
+msgid "`/board wait <대화>`: 그 대화의 Goal이 먼저 merge될 때까지 이 Goal의 Goal 태스크를 시작하지 않습니다."
+msgstr "`/board wait <대화>`: 그 대화의 Goal이 먼저 merge될 때까지 이 Goal의 Goal 태스크를 시작하지 않습니다."
 
 #: src/acp/board-command.ts
 msgid "`/board`는 이 대화의 Goal 보드를 모델을 거치지 않고 바로 고칩니다."
 msgstr "`/board`는 이 대화의 Goal 보드를 모델을 거치지 않고 바로 고칩니다."
 
 #: src/acp/board-command.ts
-msgid "`<카드>`는 `/board show`에 나오는 `#번호`나 카드 id입니다. `<대화>`는 `/board goals`에 나오는 대화 id이고, 앞의 여덟 글자만 적어도 됩니다."
-msgstr "`<카드>`는 `/board show`에 나오는 `#번호`나 카드 id입니다. `<대화>`는 `/board goals`에 나오는 대화 id이고, 앞의 여덟 글자만 적어도 됩니다."
+msgid "`<Goal 태스크>`는 `/board show`에 나오는 `#번호`나 Goal 태스크 id입니다. `<대화>`는 `/board goals`에 나오는 대화 id이고, 앞의 여덟 글자만 적어도 됩니다."
+msgstr "`<Goal 태스크>`는 `/board show`에 나오는 `#번호`나 Goal 태스크 id입니다. `<대화>`는 `/board goals`에 나오는 대화 id이고, 앞의 여덟 글자만 적어도 됩니다."
 
-#: src/acp/agent-bridge.ts
-msgid "Card"
-msgstr "Card"
-
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "Chat 모드로 돌아왔습니다."
 msgstr "Chat 모드로 돌아왔습니다."
 
@@ -260,20 +260,40 @@ msgstr "Claude (이전 계정)"
 msgid "Claude 대화에서는 이미지 생성이 꺼져 있습니다. 설정의 \"Claude에서 이미지 생성\"을 \"매번 확인\"이나 \"항상 허용\"으로 바꿔 주십시오."
 msgstr "Claude 대화에서는 이미지 생성이 꺼져 있습니다. 설정의 \"Claude에서 이미지 생성\"을 \"매번 확인\"이나 \"항상 허용\"으로 바꿔 주십시오."
 
+#: src/acp/bridge.ts
+msgid "Context Agent에서 모델을 선택해 주십시오."
+msgstr "Context Agent에서 모델을 선택해 주십시오."
+
+#: src/acp/bridge.ts
+msgid "Goal task"
+msgstr "Goal task"
+
 #: src/acp/board-command.ts
-msgid "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 카드에 어떤 영향을 주는지 오케스트레이터가 판단하지 못했습니다."
-msgstr "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 카드에 어떤 영향을 주는지 오케스트레이터가 판단하지 못했습니다."
+msgid "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 Goal 태스크에 어떤 영향을 주는지 플래너가 판단하지 못했습니다."
+msgstr "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 Goal 태스크에 어떤 영향을 주는지 플래너가 판단하지 못했습니다."
 
 #. An agent at work checking the whole Goal branch before it merges
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "Goal 검증"
 msgstr "Goal 검증"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/board-command.ts
+msgid "Goal 대상 브랜치: `{branch}`"
+msgstr "Goal 대상 브랜치: `{branch}`"
+
+#: src/acp/board-command.ts
+msgid "Goal 대상 브랜치를 `{branch}` 브랜치로 바꿨습니다. Goal 브랜치는 그 브랜치에서 다시 시작합니다."
+msgstr "Goal 대상 브랜치를 `{branch}` 브랜치로 바꿨습니다. Goal 브랜치는 그 브랜치에서 다시 시작합니다."
+
+#: src/acp/board-command.ts
+msgid "Goal 대상 브랜치를 바꿨습니다."
+msgstr "Goal 대상 브랜치를 바꿨습니다."
+
+#: src/acp/bridge.ts
 msgid "Goal 모드로 바꿨습니다. 이루려는 것을 적어 주십시오."
 msgstr "Goal 모드로 바꿨습니다. 이루려는 것을 적어 주십시오."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "Goal 모드에서 나와 Chat 모드로 돌아갑니다."
 msgstr "Goal 모드에서 나와 Chat 모드로 돌아갑니다."
 
@@ -281,31 +301,132 @@ msgstr "Goal 모드에서 나와 Chat 모드로 돌아갑니다."
 msgid "Goal 변경의 영향 판단"
 msgstr "Goal 변경의 영향 판단"
 
-#: src/acp/agent-bridge.ts
-msgid "Goal 보드를 보고 카드, 판단, 보드를 고칩니다. 모델을 부르지 않습니다."
-msgstr "Goal 보드를 보고 카드, 판단, 보드를 고칩니다. 모델을 부르지 않습니다."
+#: src/acp/board-command.ts
+msgid "Goal 병합 검토"
+msgstr "Goal 병합 검토"
+
+#: src/acp/board-command.ts
+msgid "Goal 병합 충돌"
+msgstr "Goal 병합 충돌"
+
+#: src/acp/board-command.ts
+msgid "Goal 병합이 이미 시작돼 Goal 대상 브랜치를 바꿀 수 없습니다."
+msgstr "Goal 병합이 이미 시작돼 Goal 대상 브랜치를 바꿀 수 없습니다."
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Goal 보드"
+msgstr "Goal 보드"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Goal 보드 읽기"
+msgstr "Goal 보드 읽기"
+
+#: src/acp/bridge.ts
+msgid "Goal 보드를 보고 Goal 태스크, 판단, 보드를 고칩니다. 모델을 부르지 않습니다."
+msgstr "Goal 보드를 보고 Goal 태스크, 판단, 보드를 고칩니다. 모델을 부르지 않습니다."
 
 #. An agent at work resolving conflicts between the Goal branch and the user's
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "Goal 브랜치 충돌 해결"
 msgstr "Goal 브랜치 충돌 해결"
 
 #: src/acp/board-command.ts
-msgid "Goal 브랜치 통합 충돌"
-msgstr "Goal 브랜치 통합 충돌"
+msgid "Goal 브랜치가 스펙 검증에서 {rejections}번 연속 거절됐습니다. 스펙 요약: {specSummary} / 추출 시그니처: {extractedSignature} / 거절 사유: {rejectionReason}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검증을 건너뛰는 답은 없습니다."
+msgstr "Goal 브랜치가 스펙 검증에서 {rejections}번 연속 거절됐습니다. 스펙 요약: {specSummary} / 추출 시그니처: {extractedSignature} / 거절 사유: {rejectionReason}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검증을 건너뛰는 답은 없습니다."
 
 #: src/acp/board-command.ts
-msgid "Goal 브랜치가 스펙 검사에서 {rejections}번 연속 거절됐습니다. 스펙 요약: {specSummary} / 추출 시그니처: {extractedSignature} / 거절 사유: {rejectionReason}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검사를 건너뛰는 답은 없습니다."
-msgstr "Goal 브랜치가 스펙 검사에서 {rejections}번 연속 거절됐습니다. 스펙 요약: {specSummary} / 추출 시그니처: {extractedSignature} / 거절 사유: {rejectionReason}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검사를 건너뛰는 답은 없습니다."
-
-#: src/acp/board-command.ts
-msgid "Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 대상 브랜치를 바꿀 수 없습니다."
-msgstr "Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 대상 브랜치를 바꿀 수 없습니다."
+msgid "Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 Goal 대상 브랜치를 바꿀 수 없습니다."
+msgstr "Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 Goal 대상 브랜치를 바꿀 수 없습니다."
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
-msgid "Goal 저장"
-msgstr "Goal 저장"
+msgid "Goal 쓰기"
+msgstr "Goal 쓰기"
+
+#: src/acp/board-command.ts
+msgid "Goal 오케스트레이션을 다시 시작했습니다."
+msgstr "Goal 오케스트레이션을 다시 시작했습니다."
+
+#: src/acp/board-command.ts
+msgid "Goal 오케스트레이션이 멈췄습니다. `/board restart`로 다시 시작합니다."
+msgstr "Goal 오케스트레이션이 멈췄습니다. `/board restart`로 다시 시작합니다."
+
+#. Help heading: /board words that change one Goal task
+#: src/acp/board-command.ts
+msgid "Goal 태스크"
+msgstr "Goal 태스크"
+
+#. An agent at work checking a Goal task's work
+#: src/acp/bridge.ts
+msgid "Goal 태스크 검증"
+msgstr "Goal 태스크 검증"
+
+#. Decision answer: redo the Goal task's work
+#: src/acp/board-command.ts
+msgid "Goal 태스크 다시 작업"
+msgstr "Goal 태스크 다시 작업"
+
+#: src/acp/board-command.ts
+msgid "Goal 태스크 병합 충돌"
+msgstr "Goal 태스크 병합 충돌"
+
+#: src/acp/board-command.ts
+msgid "Goal 태스크 브랜치가 이미 생겨 Goal 대상 브랜치를 바꿀 수 없습니다."
+msgstr "Goal 태스크 브랜치가 이미 생겨 Goal 대상 브랜치를 바꿀 수 없습니다."
+
+#: src/acp/board-command.ts
+msgid "Goal 태스크 사이의 순서(의존 관계)가 맞지 않게 됩니다."
+msgstr "Goal 태스크 사이의 순서(의존 관계)가 맞지 않게 됩니다."
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Goal 태스크 상태 변경"
+msgstr "Goal 태스크 상태 변경"
+
+#. Kind of improvement item: a Goal task failed or was replanned
+#: src/improvements/contracts.ts
+msgid "Goal 태스크 실패"
+msgstr "Goal 태스크 실패"
+
+#. An agent at work on a Goal task of the Goal's board
+#: src/acp/bridge.ts
+msgid "Goal 태스크 작업"
+msgstr "Goal 태스크 작업"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Goal 태스크 편집"
+msgstr "Goal 태스크 편집"
+
+#: src/acp/board-command.ts
+msgid "Goal 태스크가 없습니다."
+msgstr "Goal 태스크가 없습니다."
+
+#: src/acp/board-command.ts
+msgid "Goal 태스크가 충돌을 여러 번 풀었지만 Goal 브랜치와 다시 충돌했습니다. Goal 태스크 작업 폴더에 병합이 진행 중인 채로 남아 있습니다. 충돌한 파일: {files}"
+msgstr "Goal 태스크가 충돌을 여러 번 풀었지만 Goal 브랜치와 다시 충돌했습니다. Goal 태스크 작업 폴더에 병합이 진행 중인 채로 남아 있습니다. 충돌한 파일: {files}"
+
+#: src/acp/board-command.ts
+msgid "Goal 태스크는 `#번호`나 Goal 태스크 id로 가리킵니다. 명령 목록은 `/board`로 봅니다."
+msgstr "Goal 태스크는 `#번호`나 Goal 태스크 id로 가리킵니다. 명령 목록은 `/board`로 봅니다."
+
+#: src/goal-board/goal-task-approval.ts
+msgid "Goal 태스크를 자동으로 검토하지 못해서 직접 확인이 필요합니다."
+msgstr "Goal 태스크를 자동으로 검토하지 못해서 직접 확인이 필요합니다."
+
+#: src/acp/board-command.ts
+msgid "Goal 태스크를 프로젝트 폴더에서 하나씩 실행하는 보드라서 바꿀 Goal 대상 브랜치가 없습니다."
+msgstr "Goal 태스크를 프로젝트 폴더에서 하나씩 실행하는 보드라서 바꿀 Goal 대상 브랜치가 없습니다."
+
+#: src/acp/board-command.ts
+msgid "Goal 태스크의 작업 폴더를 다른 작업이 쓰고 있습니다. 잠시 뒤에 다시 시도해 주십시오."
+msgstr "Goal 태스크의 작업 폴더를 다른 작업이 쓰고 있습니다. 잠시 뒤에 다시 시도해 주십시오."
+
+#: src/acp/board-command.ts
+msgid "Goal 태스크의 작업 폴더를 만들 수 없어 보드를 시작하지 못했습니다."
+msgstr "Goal 태스크의 작업 폴더를 만들 수 없어 보드를 시작하지 못했습니다."
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
@@ -317,61 +438,45 @@ msgid "Goal끼리 서로 기다리게 되어 그렇게 할 수 없습니다."
 msgstr "Goal끼리 서로 기다리게 되어 그렇게 할 수 없습니다."
 
 #: src/acp/board-command.ts
-msgid "Goal에 없는 결과를 가리키는 카드입니다."
-msgstr "Goal에 없는 결과를 가리키는 카드입니다."
+msgid "Goal에 없는 기대 결과를 가리키는 Goal 태스크입니다."
+msgstr "Goal에 없는 기대 결과를 가리키는 Goal 태스크입니다."
 
 #: src/acp/board-command.ts
 msgid "Goal은 자기 자신을 기다릴 수 없습니다."
 msgstr "Goal은 자기 자신을 기다릴 수 없습니다."
 
-#: src/acp/agent-bridge.ts
 #: src/acp/board-command.ts
+#: src/acp/bridge.ts
 msgid "Goal을 다시 시작했습니다."
 msgstr "Goal을 다시 시작했습니다."
 
-#: src/acp/agent-bridge.ts
 #: src/acp/board-command.ts
-msgid "Goal을 일시 중지했습니다. 돌고 있던 card는 끝까지 돕니다."
-msgstr "Goal을 일시 중지했습니다. 돌고 있던 card는 끝까지 돕니다."
+#: src/acp/bridge.ts
+msgid "Goal을 일시 중지했습니다. 실행 중이던 Goal 태스크는 끝까지 실행합니다."
+msgstr "Goal을 일시 중지했습니다. 실행 중이던 Goal 태스크는 끝까지 실행합니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "Goal을 중지했습니다."
 msgstr "Goal을 중지했습니다."
-
-#: src/acp/board-command.ts
-msgid "Goal의 merge가 이미 시작돼 대상 브랜치를 바꿀 수 없습니다."
-msgstr "Goal의 merge가 이미 시작돼 대상 브랜치를 바꿀 수 없습니다."
-
-#: src/acp/board-command.ts
-msgid "Goal의 대상 브랜치를 `{branch}` 브랜치로 바꿨습니다. Goal 브랜치는 그 브랜치에서 다시 시작합니다."
-msgstr "Goal의 대상 브랜치를 `{branch}` 브랜치로 바꿨습니다. Goal 브랜치는 그 브랜치에서 다시 시작합니다."
-
-#: src/acp/board-command.ts
-msgid "Goal의 대상 브랜치를 바꿨습니다."
-msgstr "Goal의 대상 브랜치를 바꿨습니다."
 
 #: src/acp/board-command.ts
 msgid "Goal의 판단에 `{choice}`라고 답했습니다."
 msgstr "Goal의 판단에 `{choice}`라고 답했습니다."
 
 #: src/acp/board-command.ts
-msgid "Goal이 {targetBranch}에 merge되기 전에 검토가 필요합니다. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {vocabularyChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
-msgstr "Goal이 {targetBranch}에 merge되기 전에 검토가 필요합니다. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {vocabularyChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
-
-#: src/acp/board-command.ts
 msgid "Goal이 바뀌어 이 판단 요청은 더 쓰이지 않습니다."
 msgstr "Goal이 바뀌어 이 판단 요청은 더 쓰이지 않습니다."
 
 #: src/acp/board-command.ts
-msgid "Goal이 일시 중지돼 새 카드를 시작하지 않습니다."
-msgstr "Goal이 일시 중지돼 새 카드를 시작하지 않습니다."
+msgid "Goal이 일시 중지돼 새 Goal 태스크를 시작하지 않습니다."
+msgstr "Goal이 일시 중지돼 새 Goal 태스크를 시작하지 않습니다."
 
 #. Decision answer: merge the Goal branch into the target branch
 #: src/acp/board-command.ts
 msgid "merge"
 msgstr "merge"
 
-#: src/permissions/classifier.ts
+#: src/approvals/auto-review.ts
 msgid "npx·pnpx는 패키지가 없으면 내려받아 실행할 수 있습니다. 이미 설치된 프로젝트 패키지만 실행하려면 pnpm exec 또는 npm exec --를 사용해 주십시오."
 msgstr "npx·pnpx는 패키지가 없으면 내려받아 실행할 수 있습니다. 이미 설치된 프로젝트 패키지만 실행하려면 pnpm exec 또는 npm exec --를 사용해 주십시오."
 
@@ -387,11 +492,11 @@ msgstr "OpenAI로 이미지를 만들까요? 만들 때마다 비용이 듭니�
 msgid "OS 키체인을 쓸 수 없습니다."
 msgstr "OS 키체인을 쓸 수 없습니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "OS 키체인을 쓸 수 없어 {name} 로그인을 시작하지 못했습니다. 키체인을 확인한 뒤 다시 시도해 주십시오."
 msgstr "OS 키체인을 쓸 수 없어 {name} 로그인을 시작하지 못했습니다. 키체인을 확인한 뒤 다시 시도해 주십시오."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "Plan"
 msgstr "Plan"
 
@@ -402,13 +507,8 @@ msgstr "Plan 닫기"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
-msgid "Plan 의존 관계 확인"
-msgstr "Plan 의존 관계 확인"
-
-#. Tool call title in the editor
-#: src/acp/tool-view.ts
-msgid "Plan 저장"
-msgstr "Plan 저장"
+msgid "Plan 쓰기"
+msgstr "Plan 쓰기"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
@@ -421,29 +521,29 @@ msgid "Plan과 보드"
 msgstr "Plan과 보드"
 
 #: src/acp/board-command.ts
-msgid "Plan을 닫았습니다. 끝나지 않은 카드는 막힘으로 남습니다."
-msgstr "Plan을 닫았습니다. 끝나지 않은 카드는 막힘으로 남습니다."
+msgid "Plan을 닫았습니다. 끝나지 않은 Goal 태스크는 막힘으로 남습니다."
+msgstr "Plan을 닫았습니다. 끝나지 않은 Goal 태스크는 막힘으로 남습니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "Plan을 승인하고 보드를 시작합니다."
 msgstr "Plan을 승인하고 보드를 시작합니다."
 
-#: src/acp/agent-bridge.ts
-msgid "Plan을 승인했습니다. 보드가 card를 시작합니다."
-msgstr "Plan을 승인했습니다. 보드가 card를 시작합니다."
+#: src/acp/bridge.ts
+msgid "Plan을 승인했습니다. 보드가 Goal 태스크를 시작합니다."
+msgstr "Plan을 승인했습니다. 보드가 Goal 태스크를 시작합니다."
 
 #: src/acp/board-command.ts
-msgid "Plan을 칸반 보드로 돌리기 시작했습니다. 카드마다 에이전트가 따로 일합니다."
-msgstr "Plan을 칸반 보드로 돌리기 시작했습니다. 카드마다 에이전트가 따로 일합니다."
+msgid "Plan의 보드를 시작했습니다. Goal 태스크마다 에이전트가 따로 일합니다."
+msgstr "Plan의 보드를 시작했습니다. Goal 태스크마다 에이전트가 따로 일합니다."
 
 #. Decision answer: open a pull request instead of merging
 #: src/acp/board-command.ts
 msgid "PR 만들기"
 msgstr "PR 만들기"
 
-#: src/acp/agent-bridge.ts
-msgid "show, add, edit, move, hold, approve, cancel, answer, close… (낱말 없이 보내면 전체 목록)"
-msgstr "show, add, edit, move, hold, approve, cancel, answer, close… (낱말 없이 보내면 전체 목록)"
+#: src/acp/bridge.ts
+msgid "show, add, edit, move, suspend, resume, approve, cancel, answer, close… (낱말 없이 보내면 전체 목록)"
+msgstr "show, add, edit, move, suspend, resume, approve, cancel, answer, close… (낱말 없이 보내면 전체 목록)"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
@@ -456,98 +556,65 @@ msgid "skill 찾기"
 msgstr "skill 찾기"
 
 #: src/acp/board-command.ts
-msgid "같은 열에 있는 카드의 자리로만 옮길 수 있습니다."
-msgstr "같은 열에 있는 카드의 자리로만 옮길 수 있습니다."
+msgid "같은 열에 있는 Goal 태스크의 자리로만 옮길 수 있습니다."
+msgstr "같은 열에 있는 Goal 태스크의 자리로만 옮길 수 있습니다."
 
 #: src/acp/board-command.ts
 msgid "같은 프로젝트에서 Plan이 있는 다른 대화로만 옮길 수 있습니다."
 msgstr "같은 프로젝트에서 Plan이 있는 다른 대화로만 옮길 수 있습니다."
 
 #: src/acp/board-command.ts
-msgid "개발자 판단을 기다리는 카드입니다. 판단에 답하면 옮겨집니다."
-msgstr "개발자 판단을 기다리는 카드입니다. 판단에 답하면 옮겨집니다."
+msgid "개발자 판단을 기다리는 Goal 태스크입니다. 판단에 답하면 옮겨집니다."
+msgstr "개발자 판단을 기다리는 Goal 태스크입니다. 판단에 답하면 옮겨집니다."
 
-#. Choice of a permission request in the editor: reject this tool call
+#. Choice of an approval request in the editor: reject this tool call
 #: src/acp/tool-approvals.ts
 msgid "거부"
 msgstr "거부"
 
-#. Heading of a card's boundaries
+#. Heading of a Goal task's boundaries
 #: src/acp/board-command.ts
 msgid "건드리지 않을 것"
 msgstr "건드리지 않을 것"
 
-#. Kanban card status: its result is checked
+#. Goal task status: its result is checked
 #: src/acp/board-command.ts
 msgid "검증"
 msgstr "검증"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다."
 msgstr "검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다."
 
-#. An agent at work checking whether the Goal meets one of its outcomes
-#: src/acp/agent-bridge.ts
-msgid "결과 검증"
-msgstr "결과 검증"
+#: src/acp/board-command.ts
+msgid "결과 없이 끝난 Goal 태스크 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
+msgstr "결과 없이 끝난 Goal 태스크 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/board-command.ts
+msgid "결과 없이 끝난 검증을 다시 합니다."
+msgstr "결과 없이 끝난 검증을 다시 합니다."
+
+#: src/acp/board-command.ts
+msgid "결과 없이 끝난 기대 결과 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
+msgstr "결과 없이 끝난 기대 결과 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
+
+#: src/acp/bridge.ts
 msgid "고른 메시지를 대화에서 찾지 못해 거기서 갈라 낼 수 없습니다."
 msgstr "고른 메시지를 대화에서 찾지 못해 거기서 갈라 낼 수 없습니다."
 
-#: src/runtime/shown-failure.ts
-msgid "공급자 계정의 사용 한도가 남지 않았습니다. 한도가 다시 차거나 다른 계정으로 바꾼 뒤 다시 보내 주십시오."
-msgstr "공급자 계정의 사용 한도가 남지 않았습니다. 한도가 다시 차거나 다른 계정으로 바꾼 뒤 다시 보내 주십시오."
+#: src/acp/board-command.ts
+msgid "그 Goal 태스크는 이제 보드에 없습니다."
+msgstr "그 Goal 태스크는 이제 보드에 없습니다."
 
-#: src/providers/active-provider.ts
-msgid "공급자 로그인 상태를 확인하지 못했습니다."
-msgstr "공급자 로그인 상태를 확인하지 못했습니다."
+#: src/acp/board-command.ts
+msgid "그 Goal 태스크는 지금 열에서 그렇게 옮길 수 없습니다."
+msgstr "그 Goal 태스크는 지금 열에서 그렇게 옮길 수 없습니다."
 
-#: src/providers/subscription-provider.ts
-msgid "공급자가 로그인 요청을 거절했습니다."
-msgstr "공급자가 로그인 요청을 거절했습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "공급자가 로그인 정보를 받지 않았습니다. 다시 로그인한 뒤 보내 주십시오."
-msgstr "공급자가 로그인 정보를 받지 않았습니다. 다시 로그인한 뒤 보내 주십시오."
-
-#: src/runtime/shown-failure.ts
-msgid "공급자가 오류로 답했습니다. 잠시 뒤 다시 보내 주십시오."
-msgstr "공급자가 오류로 답했습니다. 잠시 뒤 다시 보내 주십시오."
-
-#: src/runtime/shown-failure.ts
-msgid "공급자가 요청을 잠시 제한하고 있습니다. 잠시 뒤 다시 보내 주십시오."
-msgstr "공급자가 요청을 잠시 제한하고 있습니다. 잠시 뒤 다시 보내 주십시오."
-
-#: src/providers/subscription-provider.ts
-msgid "공급자가 잘못된 로그인 응답을 보냈습니다."
-msgstr "공급자가 잘못된 로그인 응답을 보냈습니다."
-
-#: src/providers/subscription-provider.ts
-msgid "공급자에 연결되어 있지 않습니다."
-msgstr "공급자에 연결되어 있지 않습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "공급자에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 보내 주십시오."
-msgstr "공급자에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 보내 주십시오."
-
-#: src/runtime/shown-failure.ts
-msgid "공급자의 안전 정책이 이 답변을 막았습니다. 그대로 다시 보내면 또 막힐 수 있으니 요청을 바꾸거나 다른 모델을 골라 주십시오."
-msgstr "공급자의 안전 정책이 이 답변을 막았습니다. 그대로 다시 보내면 또 막힐 수 있으니 요청을 바꾸거나 다른 모델을 골라 주십시오."
-
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "그 제공자의 다른 로그인이 아직 끝나지 않았습니다. 그 로그인을 마치거나 2분 뒤 다시 시도해 주십시오."
 msgstr "그 제공자의 다른 로그인이 아직 끝나지 않았습니다. 그 로그인을 마치거나 2분 뒤 다시 시도해 주십시오."
 
-#: src/acp/board-command.ts
-msgid "그 카드는 이제 보드에 없습니다."
-msgstr "그 카드는 이제 보드에 없습니다."
-
-#: src/acp/board-command.ts
-msgid "그 카드는 지금 열에서 그렇게 옮길 수 없습니다."
-msgstr "그 카드는 지금 열에서 그렇게 옮길 수 없습니다."
-
-#. Decision answer: keep the card as it is after the Goal changed
+#. Decision answer: keep the Goal task as it is after the Goal changed
 #: src/acp/board-command.ts
 msgid "그대로 진행"
 msgstr "그대로 진행"
@@ -556,15 +623,15 @@ msgstr "그대로 진행"
 msgid "그래프 정리를 완료하지 못했습니다. 다음 시작 시 다시 시도합니다."
 msgstr "그래프 정리를 완료하지 못했습니다. 다음 시작 시 다시 시도합니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "그런 대화가 없습니다."
 msgstr "그런 대화가 없습니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "그런 로그인 방법이 없습니다: {methodId}"
 msgstr "그런 로그인 방법이 없습니다: {methodId}"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "그런 세션이 없습니다. 새로 시작하거나 다시 불러와 주십시오."
 msgstr "그런 세션이 없습니다. 새로 시작하거나 다시 불러와 주십시오."
 
@@ -573,53 +640,57 @@ msgid "그릴 것을 /image 뒤에 적어 주십시오. 예: /image 노을 지�
 msgstr "그릴 것을 /image 뒤에 적어 주십시오. 예: /image 노을 지는 바닷가"
 
 #: src/acp/board-command.ts
+msgid "그사이 Goal 태스크가 대기열에서 처리됐습니다. `/board show`로 다시 보십시오."
+msgstr "그사이 Goal 태스크가 대기열에서 처리됐습니다. `/board show`로 다시 보십시오."
+
+#: src/acp/board-command.ts
+msgid "그사이 Goal 태스크의 열이 바뀌었습니다. `/board show`로 다시 보십시오."
+msgstr "그사이 Goal 태스크의 열이 바뀌었습니다. `/board show`로 다시 보십시오."
+
+#: src/acp/board-command.ts
 msgid "그사이 Plan이 바뀌었습니다. `/board show`로 보드를 다시 보고 시도해 주십시오."
 msgstr "그사이 Plan이 바뀌었습니다. `/board show`로 보드를 다시 보고 시도해 주십시오."
-
-#: src/acp/board-command.ts
-msgid "그사이 카드가 대기열에서 처리됐습니다. `/board show`로 다시 보십시오."
-msgstr "그사이 카드가 대기열에서 처리됐습니다. `/board show`로 다시 보십시오."
-
-#: src/acp/board-command.ts
-msgid "그사이 카드의 열이 바뀌었습니다. `/board show`로 다시 보십시오."
-msgstr "그사이 카드의 열이 바뀌었습니다. `/board show`로 다시 보십시오."
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
 msgid "근거 추적"
 msgstr "근거 추적"
 
-#. Tool call title in the editor
-#: src/acp/tool-view.ts
-msgid "기억 검색"
-msgstr "기억 검색"
+#. An agent at work verifying one of the Goal's expected results
+#: src/acp/bridge.ts
+msgid "기대 결과 검증"
+msgstr "기대 결과 검증"
 
 #: src/acp/board-command.ts
 msgid "끝난 Plan은 바꿀 수 없습니다."
 msgstr "끝난 Plan은 바꿀 수 없습니다."
 
-#. Kanban card risk level
+#. Goal task risk level
 #: src/acp/board-command.ts
 msgid "낮음"
 msgstr "낮음"
 
-#. Kanban card risk level
+#. Goal task risk level
 #: src/acp/board-command.ts
 msgid "높음"
 msgstr "높음"
 
-#. Decision answer: run this card after the other Goal merges
+#. Decision answer: run this Goal task after the other Goal merges
 #: src/acp/board-command.ts
 msgid "다른 Goal merge 뒤에"
 msgstr "다른 Goal merge 뒤에"
+
+#: src/acp/board-command.ts
+msgid "다른 Goal 태스크가 이 Goal 태스크를 기다리고 있어 옮길 수 없습니다. 그 Goal 태스크의 `/board depends`를 먼저 고쳐 주십시오."
+msgstr "다른 Goal 태스크가 이 Goal 태스크를 기다리고 있어 옮길 수 없습니다. 그 Goal 태스크의 `/board depends`를 먼저 고쳐 주십시오."
 
 #: src/acp/board-command.ts
 msgid "다른 Goal과 파일 겹침"
 msgstr "다른 Goal과 파일 겹침"
 
 #: src/acp/board-command.ts
-msgid "다른 Goal의 카드 {otherCardId}가 같은 파일({files})을 이미 바꿨지만 아직 merge되지 않았습니다. 어느 쪽을 먼저 할지 정해 주십시오."
-msgstr "다른 Goal의 카드 {otherCardId}가 같은 파일({files})을 이미 바꿨지만 아직 merge되지 않았습니다. 어느 쪽을 먼저 할지 정해 주십시오."
+msgid "다른 Goal의 Goal 태스크 {otherGoalTaskId}가 같은 파일({files})을 이미 바꿨지만 아직 merge되지 않았습니다. 어느 쪽을 먼저 할지 정해 주십시오."
+msgstr "다른 Goal의 Goal 태스크 {otherGoalTaskId}가 같은 파일({files})을 이미 바꿨지만 아직 merge되지 않았습니다. 어느 쪽을 먼저 할지 정해 주십시오."
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
@@ -627,19 +698,15 @@ msgid "다른 대화에 메시지 남기기"
 msgstr "다른 대화에 메시지 남기기"
 
 #: src/acp/board-command.ts
-msgid "다른 카드가 이 카드를 기다리고 있어 옮길 수 없습니다. 그 카드의 `/board depends`를 먼저 고쳐 주십시오."
-msgstr "다른 카드가 이 카드를 기다리고 있어 옮길 수 없습니다. 그 카드의 `/board depends`를 먼저 고쳐 주십시오."
-
-#: src/acp/board-command.ts
 msgid "다른 프로젝트의 Goal은 기다릴 수 없습니다."
 msgstr "다른 프로젝트의 Goal은 기다릴 수 없습니다."
 
-#. Decision answer: put the card back in the queue
+#. Decision answer: put the Goal task back in the queue
 #: src/acp/board-command.ts
 msgid "다시 대기열에 넣기"
 msgstr "다시 대기열에 넣기"
 
-#. Decision answer: redesign the Goal's code so the spec check passes
+#. Decision answer: redesign the Goal's code so the spec verification passes
 #: src/acp/board-command.ts
 msgid "다시 설계"
 msgstr "다시 설계"
@@ -654,16 +721,12 @@ msgid "답: {choices}"
 msgstr "답: {choices}"
 
 #: src/runtime/shown-failure.ts
-msgid "답변을 받는 중에 공급자와의 연결이 끊겼습니다. 잠시 뒤 다시 보내 주십시오."
-msgstr "답변을 받는 중에 공급자와의 연결이 끊겼습니다. 잠시 뒤 다시 보내 주십시오."
+msgid "답변을 받는 중에 제공자와의 연결이 끊겼습니다. 잠시 뒤 다시 보내 주십시오."
+msgstr "답변을 받는 중에 제공자와의 연결이 끊겼습니다. 잠시 뒤 다시 보내 주십시오."
 
 #: src/acp/board-command.ts
 msgid "답을 고르는 사이 상황이 바뀌었습니다. `/board show`로 바뀐 내용을 보고 다시 답해 주십시오."
 msgstr "답을 고르는 사이 상황이 바뀌었습니다. `/board show`로 바뀐 내용을 보고 다시 답해 주십시오."
-
-#: src/acp/board-command.ts
-msgid "대상 브랜치: `{branch}`"
-msgstr "대상 브랜치: `{branch}`"
 
 #: src/runtime/shown-failure.ts
 msgid "대화를 줄여도 모델의 컨텍스트 창에 들어가지 않아 요청을 보내지 않았습니다. /compact로 줄이거나 설정에서 창 크기를 확인해 주십시오."
@@ -689,13 +752,13 @@ msgstr "도메인 질문 읽기"
 msgid "도메인 질문 편집"
 msgstr "도메인 질문 편집"
 
-#: src/acp/agent-bridge.ts
-msgid "등록된 프로젝트가 아닙니다. 앱에서 {root}를 먼저 추가해 주십시오."
-msgstr "등록된 프로젝트가 아닙니다. 앱에서 {root}를 먼저 추가해 주십시오."
+#: src/acp/bridge.ts
+msgid "등록된 프로젝트가 아닙니다. Context Agent에서 {root}를 먼저 추가해 주십시오."
+msgstr "등록된 프로젝트가 아닙니다. Context Agent에서 {root}를 먼저 추가해 주십시오."
 
 #: src/providers/subscription-provider.ts
-msgid "로그인 서버나 공급자에 연결하지 못했습니다."
-msgstr "로그인 서버나 공급자에 연결하지 못했습니다."
+msgid "로그인 서버나 제공자에 연결하지 못했습니다."
+msgstr "로그인 서버나 제공자에 연결하지 못했습니다."
 
 #: src/providers/subscription-provider.ts
 msgid "로그인 확인에 실패했습니다. 다시 로그인해 주십시오."
@@ -711,24 +774,24 @@ msgid "로그인을 취소했습니다."
 msgstr "로그인을 취소했습니다."
 
 #: src/mcp/oauth.ts
-msgid "로그인하지 못했습니다. 앱에서 이유를 확인해 주십시오."
-msgstr "로그인하지 못했습니다. 앱에서 이유를 확인해 주십시오."
+msgid "로그인하지 못했습니다. Context Agent에서 이유를 확인해 주십시오."
+msgstr "로그인하지 못했습니다. Context Agent에서 이유를 확인해 주십시오."
 
 #: src/mcp/oauth.ts
-msgid "로그인했습니다. 이 창을 닫고 앱으로 돌아가 주십시오."
-msgstr "로그인했습니다. 이 창을 닫고 앱으로 돌아가 주십시오."
+msgid "로그인했습니다. 이 창을 닫고 Context Agent로 돌아가 주십시오."
+msgstr "로그인했습니다. 이 창을 닫고 Context Agent로 돌아가 주십시오."
 
 #: src/acp/board-command.ts
-msgid "막힌 카드만 다시 대기열에 넣을 수 있습니다."
-msgstr "막힌 카드만 다시 대기열에 넣을 수 있습니다."
+msgid "막힌 Goal 태스크만 다시 대기열에 넣을 수 있습니다."
+msgstr "막힌 Goal 태스크만 다시 대기열에 넣을 수 있습니다."
 
-#. Kanban card status: cannot go on
+#. Goal task status: cannot go on
 #. Plan status: cannot go on
 #: src/acp/board-command.ts
 msgid "막힘"
 msgstr "막힘"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "만들 이미지 설명"
 msgstr "만들 이미지 설명"
 
@@ -738,7 +801,7 @@ msgid "만들기"
 msgstr "만들기"
 
 #. Permission mode `ask`, in an editor
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "매번 묻기"
 msgstr "매번 묻기"
 
@@ -751,15 +814,20 @@ msgstr "먼저 merge되기를 기다림"
 msgid "먼저 merge될 Goal을 기다립니다: {goals}"
 msgstr "먼저 merge될 Goal을 기다립니다: {goals}"
 
-#. Heading of the cards a card waits for
+#. Heading of the Goal tasks a Goal task waits for
 #: src/acp/board-command.ts
-msgid "먼저 끝낼 카드"
-msgstr "먼저 끝낼 카드"
+msgid "먼저 끝낼 Goal 태스크"
+msgstr "먼저 끝낼 Goal 태스크"
 
-#. Decision answer: stop the card, or stop merging automatically
+#. Decision answer: stop the Goal task, or stop merging automatically
 #: src/acp/board-command.ts
 msgid "멈춤"
 msgstr "멈춤"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "메모리 검색"
+msgstr "메모리 검색"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
@@ -779,25 +847,25 @@ msgstr "모델"
 msgid "모델이 결과가 바뀌지 않는 같은 도구 호출을 계속 되풀이해서 실행을 멈췄습니다. 요청을 바꿔서 다시 보내 주십시오."
 msgstr "모델이 결과가 바뀌지 않는 같은 도구 호출을 계속 되풀이해서 실행을 멈췄습니다. 요청을 바꿔서 다시 보내 주십시오."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "모델이 읽는 대화를 줄였습니다: {tokensBefore} → {tokensAfter} 토큰."
 msgstr "모델이 읽는 대화를 줄였습니다: {tokensBefore} → {tokensAfter} 토큰."
 
-#: src/acp/agent-bridge.ts
-msgid "모델이 읽는 대화를 줄입니다. 기억은 지우지 않습니다."
-msgstr "모델이 읽는 대화를 줄입니다. 기억은 지우지 않습니다."
+#: src/acp/bridge.ts
+msgid "모델이 읽는 대화를 줄입니다. 메모리는 지우지 않습니다."
+msgstr "모델이 읽는 대화를 줄입니다. 메모리는 지우지 않습니다."
 
 #. Permission mode `supervised`, in an editor
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "모든 변경 묻기"
 msgstr "모든 변경 묻기"
 
-#. Line of a permission request in the editor; {reason} is why the permission review asks the user
-#: src/acp/agent-bridge.ts
+#. Line of an approval request in the editor; {reason} is why the auto review asks the user
+#: src/acp/bridge.ts
 msgid "묻는 이유: {reason}"
 msgstr "묻는 이유: {reason}"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "묻지 않고 실행합니다. 경로와 자격 증명 보호는 그대로입니다."
 msgstr "묻지 않고 실행합니다. 경로와 자격 증명 보호는 그대로입니다."
 
@@ -806,18 +874,14 @@ msgid "바꿀 내용이 없습니다."
 msgstr "바꿀 내용이 없습니다."
 
 #. Kind of improvement item: the same tool call kept failing
-#: src/improve/contracts.ts
+#: src/improvements/contracts.ts
 msgid "반복된 도구 실패"
 msgstr "반복된 도구 실패"
 
 #. Kind of improvement item: the user corrected the agent the same way more than once
-#: src/improve/contracts.ts
+#: src/improvements/contracts.ts
 msgid "반복된 정정"
 msgstr "반복된 정정"
-
-#: src/acp/board-command.ts
-msgid "배포 전 검토"
-msgstr "배포 전 검토"
 
 #: src/acp/tool-result.ts
 msgid "백그라운드 실행이 끝나지 못했습니다. ({taskId})"
@@ -837,89 +901,83 @@ msgstr "백그라운드 작업 중지"
 msgid "백그라운드에서 계속 실행 중입니다. ({taskId})"
 msgstr "백그라운드에서 계속 실행 중입니다. ({taskId})"
 
-#. Kanban card status: not ready to run yet
+#. Goal task status: not ready to run yet
 #: src/acp/board-command.ts
 msgid "백로그"
 msgstr "백로그"
 
-#. Line of a defect message: the app's release and the platform it runs on
-#: src/report/defect-reports.ts
+#. Line of a defect message: the engine's release and the platform it runs on
+#: src/problem-reports/defect-reports.ts
 msgid "버전 {release} · {platform}"
 msgstr "버전 {release} · {platform}"
 
 #: src/acp/board-command.ts
-msgid "번호는 Goal 순서입니다. 빈 칸반 자리는 이 순서대로 Goal에게 갑니다. 대화는 괄호 안의 id로 가리킵니다."
-msgstr "번호는 Goal 순서입니다. 빈 칸반 자리는 이 순서대로 Goal에게 갑니다. 대화는 괄호 안의 id로 가리킵니다."
+msgid "번호는 Goal 실행 순서입니다. 빈자리가 생기면 실행 가능한 Goal에 이 순서대로 배정합니다. 대화는 괄호 안의 id로 가리킵니다."
+msgstr "번호는 Goal 실행 순서입니다. 빈자리가 생기면 실행 가능한 Goal에 이 순서대로 배정합니다. 대화는 괄호 안의 id로 가리킵니다."
 
 #. Help heading: /board words that only read
 #: src/acp/board-command.ts
 msgid "보기"
 msgstr "보기"
 
+#. Goal orchestration runs the Goal tasks
+#. Goal orchestration runs the Goal tasks
 #: src/acp/board-command.ts
-msgid "보드 루프가 멈췄습니다. `/board restart`로 다시 돌립니다."
-msgstr "보드 루프가 멈췄습니다. `/board restart`로 다시 돌립니다."
+msgid "보드 실행 중"
+msgstr "보드 실행 중"
 
 #: src/acp/board-command.ts
-msgid "보드 루프를 다시 돌렸습니다."
-msgstr "보드 루프를 다시 돌렸습니다."
+msgid "보드가 실행 중이 아닙니다. `/board start`로 시작합니다."
+msgstr "보드가 실행 중이 아닙니다. `/board start`로 시작합니다."
 
 #: src/acp/board-command.ts
-msgid "보드가 칸반으로 돌지 않습니다. `/board start`로 칸반 보드를 시작합니다."
-msgstr "보드가 칸반으로 돌지 않습니다. `/board start`로 칸반 보드를 시작합니다."
+msgid "보드가 실행 중일 때만 할 수 있습니다. Plan을 승인하면(`/execute`) 보드가 시작합니다."
+msgstr "보드가 실행 중일 때만 할 수 있습니다. Plan을 승인하면(`/execute`) 보드가 시작합니다."
 
-#: src/acp/board-command.ts
-msgid "보드가 칸반으로 실행 중일 때만 할 수 있습니다. Plan을 승인하면(`/execute`) 보드가 시작합니다."
-msgstr "보드가 칸반으로 실행 중일 때만 할 수 있습니다. Plan을 승인하면(`/execute`) 보드가 시작합니다."
-
-#. Mark of a kanban card put on hold
+#. Mark of a Goal task that is suspended
 #: src/acp/board-command.ts
 msgid "보류"
 msgstr "보류"
 
 #: src/acp/board-command.ts
-msgid "보류하지 않은 카드입니다."
-msgstr "보류하지 않은 카드입니다."
+msgid "보류하지 않은 Goal 태스크입니다."
+msgstr "보류하지 않은 Goal 태스크입니다."
 
-#. Kanban card risk level
+#. Goal task risk level
 #: src/acp/board-command.ts
 msgid "보통"
 msgstr "보통"
 
 #: src/acp/board-command.ts
-msgid "보호 브랜치 merge"
-msgstr "보호 브랜치 merge"
+msgid "보호 브랜치로 Goal 병합"
+msgstr "보호 브랜치로 Goal 병합"
 
 #: src/providers/subscription-provider.ts
 msgid "브라우저가 잘못된 로그인 응답을 돌려줬습니다. 다시 로그인해 주십시오."
 msgstr "브라우저가 잘못된 로그인 응답을 돌려줬습니다. 다시 로그인해 주십시오."
 
 #: src/providers/subscription-provider.ts
-msgid "브라우저가 제시간에 이 앱으로 돌아오지 않았습니다. 다시 로그인해 주십시오."
-msgstr "브라우저가 제시간에 이 앱으로 돌아오지 않았습니다. 다시 로그인해 주십시오."
+msgid "브라우저가 제시간에 이 엔진으로 돌아오지 않았습니다. 다시 로그인해 주십시오."
+msgstr "브라우저가 제시간에 이 엔진으로 돌아오지 않았습니다. 다시 로그인해 주십시오."
 
-#: src/acp/agent-bridge.ts
-msgid "브라우저에서 {name}에 로그인해 앱에 계정을 더합니다."
-msgstr "브라우저에서 {name}에 로그인해 앱에 계정을 더합니다."
+#: src/acp/bridge.ts
+msgid "브라우저에서 {name}에 로그인해 엔진에 계정을 더합니다."
+msgstr "브라우저에서 {name}에 로그인해 엔진에 계정을 더합니다."
 
 #: src/acp/board-command.ts
 msgid "사람이 정할 것: {decision}"
 msgstr "사람이 정할 것: {decision}"
 
-#. Note of a permission request in the editor: what a host script can reach once approved
-#: src/acp/agent-bridge.ts
+#. Note of an approval request in the editor: what a host script can reach once approved
+#: src/acp/bridge.ts
 msgid "사용자 권한으로 실행되며, 프로젝트 밖의 파일과 네트워크에도 닿을 수 있습니다."
 msgstr "사용자 권한으로 실행되며, 프로젝트 밖의 파일과 네트워크에도 닿을 수 있습니다."
 
-#: src/acp/board-command.ts
-msgid "사용자 브랜치 merge 충돌"
-msgstr "사용자 브랜치 merge 충돌"
-
-#: src/permissions/reviews.ts
+#: src/approvals/reviews.ts
 msgid "사용자가 거부했습니다."
 msgstr "사용자가 거부했습니다."
 
-#: src/permissions/reviews.ts
+#: src/approvals/reviews.ts
 msgid "사용자가 승인했습니다."
 msgstr "사용자가 승인했습니다."
 
@@ -928,10 +986,10 @@ msgstr "사용자가 승인했습니다."
 msgid "새 Goal 시작"
 msgstr "새 Goal 시작"
 
-#. Decision answer: replace the card with a new one
+#. Decision answer: replace the Goal task with a new one
 #: src/acp/board-command.ts
-msgid "새 카드로 대체"
-msgstr "새 카드로 대체"
+msgid "새 Goal 태스크로 대체"
+msgstr "새 Goal 태스크로 대체"
 
 #. Reasoning effort option: whatever the endpoint server uses by default
 #: src/acp/model-options.ts
@@ -939,7 +997,7 @@ msgid "서버 기본값"
 msgstr "서버 기본값"
 
 #. Who asks for an approval: a named helper agent the session started
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "서브에이전트 {name}"
 msgstr "서브에이전트 {name}"
 
@@ -974,42 +1032,38 @@ msgid "셸 실행"
 msgstr "셸 실행"
 
 #: src/acp/board-command.ts
-msgid "스펙 검사 연속 거절"
-msgstr "스펙 검사 연속 거절"
+msgid "스펙 검증 연속 거절"
+msgstr "스펙 검증 연속 거절"
 
-#. Mark of a kanban card waiting for approval
+#. Mark of a Goal task waiting for approval
 #: src/acp/board-command.ts
 msgid "승인 대기"
 msgstr "승인 대기"
 
 #: src/acp/board-command.ts
-msgid "승인을 기다리는 카드가 아닙니다."
-msgstr "승인을 기다리는 카드가 아닙니다."
+msgid "승인을 기다리는 Goal 태스크가 아닙니다."
+msgstr "승인을 기다리는 Goal 태스크가 아닙니다."
 
 #: src/agent/chat.ts
-msgid "승인한 Plan을 칸반 보드에서 시작하지 못했습니다. 보드 패널에서 칸반으로 전환을 다시 눌러 주십시오."
-msgstr "승인한 Plan을 칸반 보드에서 시작하지 못했습니다. 보드 패널에서 칸반으로 전환을 다시 눌러 주십시오."
+msgid "승인한 Plan의 보드를 시작하지 못했습니다. 보드 패널에서 보드 시작을 다시 눌러 주십시오."
+msgstr "승인한 Plan의 보드를 시작하지 못했습니다. 보드 패널에서 보드 시작을 다시 눌러 주십시오."
 
 #: src/acp/board-command.ts
-msgid "승인한 Plan이 실행 중일 때만 칸반 보드로 돌릴 수 있습니다. Plan은 `/execute`로 승인합니다."
-msgstr "승인한 Plan이 실행 중일 때만 칸반 보드로 돌릴 수 있습니다. Plan은 `/execute`로 승인합니다."
+msgid "승인한 Plan이 실행 중일 때만 보드를 시작할 수 있습니다. Plan은 `/execute`로 승인합니다."
+msgstr "승인한 Plan이 실행 중일 때만 보드를 시작할 수 있습니다. Plan은 `/execute`로 승인합니다."
 
 #: src/acp/board-command.ts
 msgid "시도를 모두 실패"
 msgstr "시도를 모두 실패"
 
-#: src/runtime/shown-failure.ts
-msgid "신뢰한 외부 에이전트가 아닙니다. 설정에서 신뢰해 주십시오."
-msgstr "신뢰한 외부 에이전트가 아닙니다. 설정에서 신뢰해 주십시오."
-
 #. Section of a defect message: the failed trace spans, one per line
-#: src/report/defect-reports.ts
+#: src/problem-reports/defect-reports.ts
 msgid "실패 span:\n"
 "{spans}"
 msgstr "실패 span:\n"
 "{spans}"
 
-#. Plan status: its cards are running
+#. Plan status: its Goal tasks are running
 #: src/acp/board-command.ts
 msgid "실행 중"
 msgstr "실행 중"
@@ -1019,116 +1073,76 @@ msgid "실행이 시간 제한을 넘어 중지되었습니다."
 msgstr "실행이 시간 제한을 넘어 중지되었습니다."
 
 #: src/acp/board-command.ts
-msgid "아직 시작하지 않은 카드(백로그나 준비)만 보류할 수 있습니다."
-msgstr "아직 시작하지 않은 카드(백로그나 준비)만 보류할 수 있습니다."
+msgid "아직 시작하지 않은 Goal 태스크(백로그나 준비)만 보류할 수 있습니다."
+msgstr "아직 시작하지 않은 Goal 태스크(백로그나 준비)만 보류할 수 있습니다."
 
-#: src/acp/agent-bridge.ts
-msgid "앱 요청이 실패했습니다: {code}"
-msgstr "앱 요청이 실패했습니다: {code}"
-
-#: src/acp/agent-bridge.ts
-msgid "앱에 연결하지 못했습니다. context-generactive-agent 앱을 먼저 실행해 주십시오."
-msgstr "앱에 연결하지 못했습니다. context-generactive-agent 앱을 먼저 실행해 주십시오."
-
-#: src/acp/agent-bridge.ts
-msgid "앱에서 모델을 선택해 주십시오."
-msgstr "앱에서 모델을 선택해 주십시오."
-
-#: src/acp/agent-bridge.ts
-msgid "앱을 자동으로 시작하지 못했습니다. context-generactive-agent 앱을 직접 실행해 주십시오."
-msgstr "앱을 자동으로 시작하지 못했습니다. context-generactive-agent 앱을 직접 실행해 주십시오."
-
-#: src/acp/agent-bridge.ts
-msgid "앱의 주소에서 context-generactive-agent 앱이 아닌 다른 서버가 답합니다. 그 서버를 끄거나 앱 주소를 다른 포트로 바꿔 주십시오."
-msgstr "앱의 주소에서 context-generactive-agent 앱이 아닌 다른 서버가 답합니다. 그 서버를 끄거나 앱 주소를 다른 포트로 바꿔 주십시오."
-
-#: src/acp/agent-bridge.ts
-msgid "앱이 지금 쓰는 모델 제공자에 로그인해야 합니다. 에디터의 로그인 방법으로 그 제공자에 로그인하거나 앱에서 로그인해 주십시오."
-msgstr "앱이 지금 쓰는 모델 제공자에 로그인해야 합니다. 에디터의 로그인 방법으로 그 제공자에 로그인하거나 앱에서 로그인해 주십시오."
+#: src/acp/bridge.ts
+msgid "앞선 대화를 모두 요약하지는 못했습니다. 모델이 읽는 대화: {tokensBefore} → {tokensAfter} 토큰."
+msgstr "앞선 대화를 모두 요약하지는 못했습니다. 모델이 읽는 대화: {tokensBefore} → {tokensAfter} 토큰."
 
 #: src/runtime/shown-failure.ts
 msgid "에이전트 실행이 실패했습니다. 이 실행은 자동으로 다시 하지 않습니다."
 msgstr "에이전트 실행이 실패했습니다. 이 실행은 자동으로 다시 하지 않습니다."
 
-#: src/acp/board-command.ts
-msgid "에이전트가 일하는 카드가 아닙니다."
-msgstr "에이전트가 일하는 카드가 아닙니다."
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "에이전트 진행 메모 편집"
+msgstr "에이전트 진행 메모 편집"
 
 #: src/acp/board-command.ts
-msgid "에이전트가 일하는 카드에는 할 수 없습니다."
-msgstr "에이전트가 일하는 카드에는 할 수 없습니다."
+msgid "에이전트가 일하는 Goal 태스크가 아닙니다."
+msgstr "에이전트가 일하는 Goal 태스크가 아닙니다."
 
-#. Kanban card status: finished
+#: src/acp/board-command.ts
+msgid "에이전트가 일하는 Goal 태스크에는 할 수 없습니다."
+msgstr "에이전트가 일하는 Goal 태스크에는 할 수 없습니다."
+
+#: src/acp/bridge.ts
+msgid "엔진 요청이 실패했습니다: {code}"
+msgstr "엔진 요청이 실패했습니다: {code}"
+
+#: src/acp/bridge.ts
+msgid "엔진에 연결하지 못했습니다. context-agent 엔진을 먼저 실행해 주십시오."
+msgstr "엔진에 연결하지 못했습니다. context-agent 엔진을 먼저 실행해 주십시오."
+
+#: src/acp/bridge.ts
+msgid "엔진을 자동으로 시작하지 못했습니다. context-agent 엔진을 직접 실행해 주십시오."
+msgstr "엔진을 자동으로 시작하지 못했습니다. context-agent 엔진을 직접 실행해 주십시오."
+
+#: src/acp/bridge.ts
+msgid "엔진의 주소에서 context-agent 엔진이 아닌 다른 서버가 답합니다. 그 서버를 끄거나 엔진 주소를 다른 포트로 바꿔 주십시오."
+msgstr "엔진의 주소에서 context-agent 엔진이 아닌 다른 서버가 답합니다. 그 서버를 끄거나 엔진 주소를 다른 포트로 바꿔 주십시오."
+
+#: src/acp/bridge.ts
+msgid "엔진이 지금 쓰는 모델 제공자에 로그인해야 합니다. 에디터의 로그인 방법으로 그 제공자에 로그인하거나 Context Agent에서 로그인해 주십시오."
+msgstr "엔진이 지금 쓰는 모델 제공자에 로그인해야 합니다. 에디터의 로그인 방법으로 그 제공자에 로그인하거나 Context Agent에서 로그인해 주십시오."
+
+#. Goal task status: finished
 #. Plan status: finished
 #: src/acp/board-command.ts
 msgid "완료"
 msgstr "완료"
 
-#. Heading of a card's acceptance criteria
+#. Heading of a Goal task's acceptance criteria
 #: src/acp/board-command.ts
 msgid "완료 조건"
 msgstr "완료 조건"
 
 #: src/acp/board-command.ts
-msgid "완료된 카드는 바꿀 수 없습니다."
-msgstr "완료된 카드는 바꿀 수 없습니다."
-
-#. Who asks for an approval: an outside coding agent, by its name
-#: src/acp/agent-bridge.ts
-msgid "외부 에이전트 {agent}"
-msgstr "외부 에이전트 {agent}"
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트 설정이 쓰는 환경 변수가 없습니다."
-msgstr "외부 에이전트 설정이 쓰는 환경 변수가 없습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트 연결이 끊겼습니다. 보낸 요청은 다시 보내지 않았습니다."
-msgstr "외부 에이전트 연결이 끊겼습니다. 보낸 요청은 다시 보내지 않았습니다."
-
-#: src/agent/chat.ts
-msgid "외부 에이전트가 권한을 요청했습니다."
-msgstr "외부 에이전트가 권한을 요청했습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트가 두 번 연달아 실패해서 멈췄습니다. 설정에서 다시 연결해 주십시오."
-msgstr "외부 에이전트가 두 번 연달아 실패해서 멈췄습니다. 설정에서 다시 연결해 주십시오."
-
-#: src/model/external.ts
-msgid "외부 에이전트가 알린 도구 호출:"
-msgstr "외부 에이전트가 알린 도구 호출:"
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트가 오류로 답했습니다."
-msgstr "외부 에이전트가 오류로 답했습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트가 제시간에 연결에 답하지 않았습니다."
-msgstr "외부 에이전트가 제시간에 연결에 답하지 않았습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트를 시작하지 못했습니다."
-msgstr "외부 에이전트를 시작하지 못했습니다."
-
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트에 연결하지 못했습니다."
-msgstr "외부 에이전트에 연결하지 못했습니다."
+msgid "완료된 Goal 태스크는 바꿀 수 없습니다."
+msgstr "완료된 Goal 태스크는 바꿀 수 없습니다."
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
 msgid "외부 에이전트에게 맡기기"
 msgstr "외부 에이전트에게 맡기기"
 
-#: src/runtime/shown-failure.ts
-msgid "외부 에이전트의 대화를 시작하지 못했습니다."
-msgstr "외부 에이전트의 대화를 시작하지 못했습니다."
-
-#: src/report/defect-reports.ts
+#: src/problem-reports/defect-reports.ts
 msgid "요약: {summary}"
 msgstr "요약: {summary}"
 
-#: src/acp/agent-bridge.ts
 #: src/acp/board-command.ts
+#: src/acp/bridge.ts
 msgid "요청이 거절됐습니다: {code}"
 msgstr "요청이 거절됐습니다: {code}"
 
@@ -1149,7 +1163,7 @@ msgstr "웹 검색"
 msgid "웹 페이지 읽기"
 msgstr "웹 페이지 읽기"
 
-#. Decision answer: change the wiki spec the check used, then check again
+#. Decision answer: change the wiki spec the verification used, then verify again
 #: src/acp/board-command.ts
 msgid "위키 스펙 고치기"
 msgstr "위키 스펙 고치기"
@@ -1164,7 +1178,7 @@ msgstr "위키 읽기"
 msgid "위키 편집"
 msgstr "위키 편집"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "위험"
 msgstr "위험"
 
@@ -1185,10 +1199,10 @@ msgid "이 Goal은 더는 {goal} 대화의 Goal을 기다리지 않습니다."
 msgstr "이 Goal은 더는 {goal} 대화의 Goal을 기다리지 않습니다."
 
 #: src/acp/board-command.ts
-msgid "이 Goal은 이제 {goal} 대화의 Goal이 merge된 뒤에 카드를 시작합니다."
-msgstr "이 Goal은 이제 {goal} 대화의 Goal이 merge된 뒤에 카드를 시작합니다."
+msgid "이 Goal은 이제 {goal} 대화의 Goal이 merge된 뒤에 Goal 태스크를 시작합니다."
+msgstr "이 Goal은 이제 {goal} 대화의 Goal이 merge된 뒤에 Goal 태스크를 시작합니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "이 Plan으로 진행하려면 `/execute`를 보내십시오. 고칠 것이 있으면 말씀해 주십시오."
 msgstr "이 Plan으로 진행하려면 `/execute`를 보내십시오. 고칠 것이 있으면 말씀해 주십시오."
 
@@ -1206,8 +1220,8 @@ msgid "이 대화가 아직 답하는 중입니다. 답변이 끝난 뒤 다시 
 msgstr "이 대화가 아직 답하는 중입니다. 답변이 끝난 뒤 다시 보내 주십시오."
 
 #: src/acp/board-command.ts
-msgid "이 대화를 앱에서 찾지 못했습니다."
-msgstr "이 대화를 앱에서 찾지 못했습니다."
+msgid "이 대화를 엔진에서 찾지 못했습니다."
+msgstr "이 대화를 엔진에서 찾지 못했습니다."
 
 #: src/acp/board-command.ts
 msgid "이 대화에는 Goal이 없습니다."
@@ -1221,7 +1235,7 @@ msgstr "이 대화에는 아직 Plan이 없습니다."
 msgid "이 대화에는 아직 Plan이 없습니다. Goal을 정하면 이 대화의 모델이 Plan을 씁니다."
 msgstr "이 대화에는 아직 Plan이 없습니다. Goal을 정하면 이 대화의 모델이 Plan을 씁니다."
 
-#. Choice of a permission request in the editor: allow this tool for the rest of the conversation
+#. Choice of an approval request in the editor: allow this tool for the rest of the conversation
 #: src/acp/tool-approvals.ts
 msgid "이 대화에서 항상 허용"
 msgstr "이 대화에서 항상 허용"
@@ -1231,16 +1245,16 @@ msgid "이 대화의 Plan이 프로젝트의 열린 Plan에 없습니다. 끝났
 msgstr "이 대화의 Plan이 프로젝트의 열린 Plan에 없습니다. 끝났거나 닫힌 Plan, 보관한 대화에서는 할 수 없습니다."
 
 #: src/acp/board-command.ts
-msgid "이 대화의 프로젝트를 앱에서 찾지 못했습니다."
-msgstr "이 대화의 프로젝트를 앱에서 찾지 못했습니다."
+msgid "이 대화의 프로젝트를 엔진에서 찾지 못했습니다."
+msgstr "이 대화의 프로젝트를 엔진에서 찾지 못했습니다."
 
 #: src/mcp/oauth.ts
 msgid "이 로그인은 이미 끝났습니다."
 msgstr "이 로그인은 이미 끝났습니다."
 
 #: src/acp/board-command.ts
-msgid "이 판단 요청은 닫혔습니다. 카드가 멈췄거나 실행이 취소됐습니다."
-msgstr "이 판단 요청은 닫혔습니다. 카드가 멈췄거나 실행이 취소됐습니다."
+msgid "이 판단 요청은 닫혔습니다. Goal 태스크가 멈췄거나 실행이 취소됐습니다."
+msgstr "이 판단 요청은 닫혔습니다. Goal 태스크가 멈췄거나 실행이 취소됐습니다."
 
 #: src/acp/board-command.ts
 msgid "이 판단에 고를 수 있는 답이 아닙니다. 고를 수 있는 답: {choices}"
@@ -1250,15 +1264,15 @@ msgstr "이 판단에 고를 수 있는 답이 아닙니다. 고를 수 있는 �
 msgid "이 판단에는 그 답을 할 수 없습니다."
 msgstr "이 판단에는 그 답을 할 수 없습니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "이 폴더는 그 프로젝트 저장소의 worktree가 아니라서 대화를 열 수 없습니다."
 msgstr "이 폴더는 그 프로젝트 저장소의 worktree가 아니라서 대화를 열 수 없습니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "이 폴더는 프로젝트로 열 수 없습니다({reason}): {root}"
 msgstr "이 폴더는 프로젝트로 열 수 없습니다({reason}): {root}"
 
-#. Heading of the project's open Plans in Goal order
+#. Heading of the project's open Plans in Goal Execution Order
 #: src/acp/board-command.ts
 msgid "이 프로젝트의 열린 Plan"
 msgstr "이 프로젝트의 열린 Plan"
@@ -1267,11 +1281,11 @@ msgstr "이 프로젝트의 열린 Plan"
 msgid "이렇게 씁니다: {usage}"
 msgstr "이렇게 씁니다: {usage}"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "이루려는 것, 또는 pause, resume, clear"
 msgstr "이루려는 것, 또는 pause, resume, clear"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "이루려는 것을 적으면 Goal 모드로 일합니다. pause, resume, clear로 Goal을 멈추거나 잇습니다."
 msgstr "이루려는 것을 적으면 Goal 모드로 일합니다. pause, resume, clear로 Goal을 멈추거나 잇습니다."
 
@@ -1280,8 +1294,8 @@ msgid "이미 다른 답이 기록됐습니다. `/board show`로 다시 보십�
 msgstr "이미 다른 답이 기록됐습니다. `/board show`로 다시 보십시오."
 
 #: src/acp/board-command.ts
-msgid "이미 보류한 카드입니다."
-msgstr "이미 보류한 카드입니다."
+msgid "이미 보류한 Goal 태스크입니다."
+msgstr "이미 보류한 Goal 태스크입니다."
 
 #: src/providers/subscription-provider.ts
 msgid "이미 진행 중인 로그인이 있습니다."
@@ -1310,16 +1324,12 @@ msgid "이미지 프롬프트를 OpenAI로 보낼까요? Claude는 이미지를 
 msgstr "이미지 프롬프트를 OpenAI로 보낼까요? Claude는 이미지를 직접 만들지 않으며 사용량은 OpenAI 계정에 귀속됩니다."
 
 #: src/acp/image-command.ts
-msgid "이미지를 만들 OpenAI 경로가 없습니다. 앱에 OpenAI API 키(OPENAI_API_KEY)가 있어야 합니다."
-msgstr "이미지를 만들 OpenAI 경로가 없습니다. 앱에 OpenAI API 키(OPENAI_API_KEY)가 있어야 합니다."
+msgid "이미지를 만들 OpenAI 경로가 없습니다. 엔진에 OpenAI API 키(OPENAI_API_KEY)가 있어야 합니다."
+msgstr "이미지를 만들 OpenAI 경로가 없습니다. 엔진에 OpenAI API 키(OPENAI_API_KEY)가 있어야 합니다."
 
 #: src/acp/image-command.ts
 msgid "이미지를 만들 수 없습니다: {reason}"
 msgstr "이미지를 만들 수 없습니다: {reason}"
-
-#: src/acp/image-command.ts
-msgid "이미지를 만들었습니다. 모델: {model}, 예상 비용: 약 {cost}."
-msgstr "이미지를 만들었습니다. 모델: {model}, 예상 비용: 약 {cost}."
 
 #: src/acp/image-command.ts
 msgid "이미지를 만들었습니다. 모델: {model}."
@@ -1337,11 +1347,11 @@ msgstr "이미지를 만들지 못했습니다: {code}"
 msgid "이미지를 만들지 않았습니다."
 msgstr "이미지를 만들지 않았습니다."
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "이미지를 읽지 못했습니다."
 msgstr "이미지를 읽지 못했습니다."
 
-#. Choice of a permission request in the editor: allow this one tool call
+#. Choice of an approval request in the editor: allow this one tool call
 #: src/acp/tool-approvals.ts
 msgid "이번 한 번 허용"
 msgstr "이번 한 번 허용"
@@ -1355,21 +1365,21 @@ msgstr "이번만 허용"
 msgid "이어갈 수 없던 승인 요청을 폐기했습니다. 승인을 기다리던 작업은 실행하지 않았습니다."
 msgstr "이어갈 수 없던 승인 요청을 폐기했습니다. 승인을 기다리던 작업은 실행하지 않았습니다."
 
-#: src/permissions/classifier.ts
+#: src/approvals/auto-review.ts
 msgid "일반적인 프로젝트 개발 명령이라 자동 허용했습니다."
 msgstr "일반적인 프로젝트 개발 명령이라 자동 허용했습니다."
 
 #. Who asks for an approval: a helper agent started for one task, without a name
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "일회성 서브에이전트"
 msgstr "일회성 서브에이전트"
 
 #. Permission mode `auto`, in an editor
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "자동 판단"
 msgstr "자동 판단"
 
-#: src/permissions/classifier.ts
+#: src/approvals/auto-review.ts
 msgid "자동 판단을 받지 못해서 직접 확인이 필요합니다."
 msgstr "자동 판단을 받지 못해서 직접 확인이 필요합니다."
 
@@ -1378,25 +1388,65 @@ msgstr "자동 판단을 받지 못해서 직접 확인이 필요합니다."
 msgid "작성 중"
 msgstr "작성 중"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "적은 대로 이미지를 만듭니다. 유료이며 만들기 전에 묻습니다."
 msgstr "적은 대로 이미지를 만듭니다. 유료이며 만들기 전에 묻습니다."
 
 #. Permission mode `full`, in an editor
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "전체 권한"
 msgstr "전체 권한"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "정해야 할 것"
 msgstr "정해야 할 것"
+
+#: src/runtime/shown-failure.ts
+msgid "제공자 계정의 사용 한도가 남지 않았습니다. 한도가 다시 차거나 다른 계정으로 바꾼 뒤 다시 보내 주십시오."
+msgstr "제공자 계정의 사용 한도가 남지 않았습니다. 한도가 다시 차거나 다른 계정으로 바꾼 뒤 다시 보내 주십시오."
+
+#: src/providers/active-provider.ts
+msgid "제공자 로그인 상태를 확인하지 못했습니다."
+msgstr "제공자 로그인 상태를 확인하지 못했습니다."
+
+#: src/providers/subscription-provider.ts
+msgid "제공자가 로그인 요청을 거절했습니다."
+msgstr "제공자가 로그인 요청을 거절했습니다."
+
+#: src/runtime/shown-failure.ts
+msgid "제공자가 로그인 정보를 받지 않았습니다. 다시 로그인한 뒤 보내 주십시오."
+msgstr "제공자가 로그인 정보를 받지 않았습니다. 다시 로그인한 뒤 보내 주십시오."
+
+#: src/runtime/shown-failure.ts
+msgid "제공자가 오류로 답했습니다. 잠시 뒤 다시 보내 주십시오."
+msgstr "제공자가 오류로 답했습니다. 잠시 뒤 다시 보내 주십시오."
+
+#: src/runtime/shown-failure.ts
+msgid "제공자가 요청을 잠시 제한하고 있습니다. 잠시 뒤 다시 보내 주십시오."
+msgstr "제공자가 요청을 잠시 제한하고 있습니다. 잠시 뒤 다시 보내 주십시오."
+
+#: src/providers/subscription-provider.ts
+msgid "제공자가 잘못된 로그인 응답을 보냈습니다."
+msgstr "제공자가 잘못된 로그인 응답을 보냈습니다."
+
+#: src/providers/subscription-provider.ts
+msgid "제공자에 연결되어 있지 않습니다."
+msgstr "제공자에 연결되어 있지 않습니다."
+
+#: src/runtime/shown-failure.ts
+msgid "제공자에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 보내 주십시오."
+msgstr "제공자에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 보내 주십시오."
+
+#: src/runtime/shown-failure.ts
+msgid "제공자의 안전 정책이 이 답변을 막았습니다. 그대로 다시 보내면 또 막힐 수 있으니 요청을 바꾸거나 다른 모델을 골라 주십시오."
+msgstr "제공자의 안전 정책이 이 답변을 막았습니다. 그대로 다시 보내면 또 막힐 수 있으니 요청을 바꾸거나 다른 모델을 골라 주십시오."
 
 #. A conversation without a title
 #: src/acp/board-command.ts
 msgid "제목 없음"
 msgstr "제목 없음"
 
-#. Kanban card status: waiting for an agent
+#. Goal task status: waiting for an agent
 #: src/acp/board-command.ts
 msgid "준비"
 msgstr "준비"
@@ -1406,9 +1456,9 @@ msgstr "준비"
 msgid "준비 완료"
 msgstr "준비 완료"
 
-#: src/acp/agent-bridge.ts
-msgid "지금 쓰는 OpenAI 호환 엔드포인트에 연결할 수 없습니다. 앱에서 엔드포인트를 확인해 주십시오."
-msgstr "지금 쓰는 OpenAI 호환 엔드포인트에 연결할 수 없습니다. 앱에서 엔드포인트를 확인해 주십시오."
+#: src/acp/bridge.ts
+msgid "지금 쓰는 OpenAI 호환 엔드포인트에 연결할 수 없습니다. Context Agent에서 엔드포인트를 확인해 주십시오."
+msgstr "지금 쓰는 OpenAI 호환 엔드포인트에 연결할 수 없습니다. Context Agent에서 엔드포인트를 확인해 주십시오."
 
 #. Decision answer: go ahead now despite the overlap
 #: src/acp/board-command.ts
@@ -1425,12 +1475,7 @@ msgstr "직접 merge"
 msgid "직접 해결함, 다시 진행"
 msgstr "직접 해결함, 다시 진행"
 
-#. Tool call title in the editor
-#: src/acp/tool-view.ts
-msgid "진행 메모 갱신"
-msgstr "진행 메모 갱신"
-
-#. Kanban card status: an agent works on it
+#. Goal task status: an agent works on it
 #: src/acp/board-command.ts
 msgid "진행 중"
 msgstr "진행 중"
@@ -1455,83 +1500,6 @@ msgstr "추론 강도"
 msgid "취소"
 msgstr "취소"
 
-#. Help heading: /board words that change one card
-#: src/acp/board-command.ts
-msgid "카드"
-msgstr "카드"
-
-#. An agent at work checking a card's work
-#: src/acp/agent-bridge.ts
-msgid "카드 검증"
-msgstr "카드 검증"
-
-#. Decision answer: redo the card's work
-#: src/acp/board-command.ts
-msgid "카드 다시 작업"
-msgstr "카드 다시 작업"
-
-#: src/acp/board-command.ts
-msgid "카드 브랜치가 이미 생겨 대상 브랜치를 바꿀 수 없습니다."
-msgstr "카드 브랜치가 이미 생겨 대상 브랜치를 바꿀 수 없습니다."
-
-#: src/acp/board-command.ts
-msgid "카드 사이의 순서(의존 관계)가 맞지 않게 됩니다."
-msgstr "카드 사이의 순서(의존 관계)가 맞지 않게 됩니다."
-
-#. An agent at work on a card of the Goal's board
-#: src/acp/agent-bridge.ts
-msgid "카드 작업"
-msgstr "카드 작업"
-
-#: src/acp/board-command.ts
-msgid "카드가 없습니다."
-msgstr "카드가 없습니다."
-
-#: src/acp/board-command.ts
-msgid "카드가 충돌을 여러 번 풀었지만 Goal 브랜치와 다시 충돌했습니다. 카드 작업 폴더에 merge가 진행 중인 채로 남아 있습니다. 충돌한 파일: {files}"
-msgstr "카드가 충돌을 여러 번 풀었지만 Goal 브랜치와 다시 충돌했습니다. 카드 작업 폴더에 merge가 진행 중인 채로 남아 있습니다. 충돌한 파일: {files}"
-
-#: src/acp/board-command.ts
-msgid "카드는 `#번호`나 카드 id로 가리킵니다. 명령 목록은 `/board`로 봅니다."
-msgstr "카드는 `#번호`나 카드 id로 가리킵니다. 명령 목록은 `/board`로 봅니다."
-
-#: src/kanban/card-approval.ts
-msgid "카드를 자동으로 검토하지 못해서 직접 확인이 필요합니다."
-msgstr "카드를 자동으로 검토하지 못해서 직접 확인이 필요합니다."
-
-#: src/acp/board-command.ts
-msgid "카드를 프로젝트 폴더에서 하나씩 실행하는 보드라서 바꿀 대상 브랜치가 없습니다."
-msgstr "카드를 프로젝트 폴더에서 하나씩 실행하는 보드라서 바꿀 대상 브랜치가 없습니다."
-
-#: src/acp/board-command.ts
-msgid "카드의 작업 폴더를 다른 작업이 쓰고 있습니다. 잠시 뒤에 다시 시도해 주십시오."
-msgstr "카드의 작업 폴더를 다른 작업이 쓰고 있습니다. 잠시 뒤에 다시 시도해 주십시오."
-
-#: src/acp/board-command.ts
-msgid "카드의 작업 폴더를 만들 수 없어 칸반 보드를 시작하지 못했습니다."
-msgstr "카드의 작업 폴더를 만들 수 없어 칸반 보드를 시작하지 못했습니다."
-
-#. Tool call title in the editor
-#: src/acp/tool-view.ts
-msgid "칸반 보드 읽기"
-msgstr "칸반 보드 읽기"
-
-#. Tool call title in the editor
-#: src/acp/tool-view.ts
-msgid "칸반 보드 편집"
-msgstr "칸반 보드 편집"
-
-#. The board's loop runs the cards
-#. The board's loop runs the cards
-#: src/acp/board-command.ts
-msgid "칸반 실행 중"
-msgstr "칸반 실행 중"
-
-#. Kind of improvement item: a kanban card failed or was replanned
-#: src/improve/contracts.ts
-msgid "칸반 카드 실패"
-msgstr "칸반 카드 실패"
-
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
 msgid "코드 스킬 실행"
@@ -1549,6 +1517,11 @@ msgstr "코드 실행"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
+msgid "코드 의존 관계 분석"
+msgstr "코드 의존 관계 분석"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
 msgid "파일 내용 검색"
 msgstr "파일 내용 검색"
 
@@ -1562,7 +1535,7 @@ msgstr "파일 목록"
 msgid "파일 삭제"
 msgstr "파일 삭제"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "파일 수정과 명령을 실행하기 전에 매번 묻습니다."
 msgstr "파일 수정과 명령을 실행하기 전에 매번 묻습니다."
 
@@ -1590,7 +1563,7 @@ msgstr "판단"
 msgid "판단 요청을 찾지 못했습니다."
 msgstr "판단 요청을 찾지 못했습니다."
 
-#. Kanban card status: waits for a person's decision
+#. Goal task status: waits for a person's decision
 #: src/acp/board-command.ts
 msgid "판단 필요"
 msgstr "판단 필요"
@@ -1600,26 +1573,14 @@ msgstr "판단 필요"
 msgid "판단을 기다리는 것"
 msgstr "판단을 기다리는 것"
 
-#: src/acp/board-command.ts
-msgid "판정 없이 끝난 결과가 {count}개 있습니다. `/board recheck`로 다시 검증합니다."
-msgstr "판정 없이 끝난 결과가 {count}개 있습니다. `/board recheck`로 다시 검증합니다."
-
-#: src/acp/board-command.ts
-msgid "판정 없이 끝난 결과를 다시 검증합니다."
-msgstr "판정 없이 끝난 결과를 다시 검증합니다."
-
-#: src/acp/board-command.ts
-msgid "판정 없이 끝난 카드 검증이 {count}개 있습니다. `/board recheck`로 다시 검증합니다."
-msgstr "판정 없이 끝난 카드 검증이 {count}개 있습니다. `/board recheck`로 다시 검증합니다."
-
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "폴더를 찾을 수 없습니다: {cwd}"
 msgstr "폴더를 찾을 수 없습니다: {cwd}"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
-msgid "프로젝트 명령 저장"
-msgstr "프로젝트 명령 저장"
+msgid "프로젝트 명령 편집"
+msgstr "프로젝트 명령 편집"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
@@ -1646,28 +1607,28 @@ msgstr "프로젝트 밖 파일 쓰기"
 msgid "프로젝트 밖 파일 읽기"
 msgstr "프로젝트 밖 파일 읽기"
 
-#: src/acp/agent-bridge.ts
+#: src/acp/bridge.ts
 msgid "프로젝트 안 파일 수정은 바로 하고, 명령과 프로젝트 밖 변경은 매번 묻습니다."
 msgstr "프로젝트 안 파일 수정은 바로 하고, 명령과 프로젝트 밖 변경은 매번 묻습니다."
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
-msgid "프로젝트 어휘 저장"
-msgstr "프로젝트 어휘 저장"
+msgid "프로젝트 어휘 편집"
+msgstr "프로젝트 어휘 편집"
 
 #: src/acp/board-command.ts
 msgid "프로젝트에 checkout한 브랜치가 없어 대상으로 삼을 수 없습니다."
 msgstr "프로젝트에 checkout한 브랜치가 없어 대상으로 삼을 수 없습니다."
 
 #: src/acp/board-command.ts
-msgid "프로젝트의 Goal 순서에서 이 Goal을 {goal} 대화의 Goal 앞으로 옮겼습니다."
-msgstr "프로젝트의 Goal 순서에서 이 Goal을 {goal} 대화의 Goal 앞으로 옮겼습니다."
+msgid "프로젝트의 Goal 실행 순서에서 이 Goal을 {goal} 대화의 Goal 앞으로 옮겼습니다."
+msgstr "프로젝트의 Goal 실행 순서에서 이 Goal을 {goal} 대화의 Goal 앞으로 옮겼습니다."
 
 #: src/acp/board-command.ts
-msgid "프로젝트의 Goal 순서에서 이 Goal을 맨 뒤로 옮겼습니다."
-msgstr "프로젝트의 Goal 순서에서 이 Goal을 맨 뒤로 옮겼습니다."
+msgid "프로젝트의 Goal 실행 순서에서 이 Goal을 맨 뒤로 옮겼습니다."
+msgstr "프로젝트의 Goal 실행 순서에서 이 Goal을 맨 뒤로 옮겼습니다."
 
-#. Heading of the evidence a card's check asks for
+#. Heading of the evidence a Goal task's check asks for
 #: src/acp/board-command.ts
 msgid "필요한 근거"
 msgstr "필요한 근거"
@@ -1677,6 +1638,10 @@ msgstr "필요한 근거"
 msgid "항상 허용"
 msgstr "항상 허용"
 
-#: src/permissions/reviews.ts
+#: src/approvals/reviews.ts
 msgid "호출할 때마다 확인하는 도구입니다."
 msgstr "호출할 때마다 확인하는 도구입니다."
+
+#: src/acp/image-command.ts
+msgid "호환 엔드포인트 모델을 쓰는 대화에서는 이미지를 만들 수 없습니다. ChatGPT나 Claude 모델을 쓰는 대화에서 다시 시도해 주십시오."
+msgstr "호환 엔드포인트 모델을 쓰는 대화에서는 이미지를 만들 수 없습니다. ChatGPT나 Claude 모델을 쓰는 대화에서 다시 시도해 주십시오."

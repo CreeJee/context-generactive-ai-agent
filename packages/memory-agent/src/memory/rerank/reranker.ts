@@ -1,6 +1,4 @@
 import { NodePath } from "@effect/platform-node";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-import { Worker } from "node:worker_threads";
 import {
   Context,
   Data,
@@ -8,7 +6,6 @@ import {
   Effect,
   Fiber,
   Layer,
-  MutableRef,
   Option,
   Path,
   Ref,
@@ -17,10 +14,9 @@ import {
   Stream,
 } from "effect";
 import { RpcClient, type RpcClientError } from "effect/rpc";
-import { StorageRoot } from "../../config/storage-root.ts";
+import { EngineDataDirectory } from "../../settings/storage-folder.ts";
 import { logFailure } from "../../runtime/logged-failures.ts";
-import { runtimeWorker, runtimeWorkerOptions } from "../../runtime/resources.ts";
-import { onnxWorkerLayer } from "../onnx-worker.ts";
+import { onnxWorker } from "../onnx-worker.ts";
 import {
   type DownloadReport,
   ModelDownloads,
@@ -36,10 +32,9 @@ import {
 } from "./rerank-rpc.ts";
 
 /**
- * The reranker the app runs: nlpai-lab/KURE-Reranker-nano, a Korean and English cross-encoder,
+ * The reranker the engine runs: nlpai-lab/KURE-Reranker-nano, a Korean and English cross-encoder,
  * exported to ONNX because the original publishes only safetensors. Its fp16 file on WebGPU with
- * 192 tokens per pair took the search set's nDCG@10 from 0.400 to 0.581 at p50 ~1 s
- * (docs/decisions.md, 2026-11-06).
+ * 192 tokens per pair took the search set's nDCG@10 from 0.400 to 0.581 at p50 ~1 s.
  */
 export const rerankModel = {
   id: "CreeJee/KURE-Reranker-nano-ONNX",
@@ -47,8 +42,7 @@ export const rerankModel = {
   maxTokens: 192,
   // The query is read whole and the text gets what is left, from the part closest to the query.
   // Cutting a long query to make room for the text scored below not reranking at all, and reading
-  // the text's beginning scored below its closest part (docs/memory-search-measurements.md,
-  // "rerank 입력 방식" and "rerank 속도").
+  // the text's beginning scored below its closest part.
   pairCut: PairCut.cases["closest-part"].make({}),
 } as const;
 
@@ -88,35 +82,9 @@ interface RerankSession {
  */
 const rpcSession = (data: RerankWorkerData, report: DownloadReport) =>
   Effect.gen(function* () {
-    const activeWorker = MutableRef.make(Option.none<Worker>());
-    const workerRefs = MutableRef.make(0);
-    const withWorkerRef = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      Effect.acquireUseRelease(
-        Effect.sync(() => {
-          MutableRef.set(workerRefs, MutableRef.get(workerRefs) + 1);
-          const current = MutableRef.get(activeWorker);
-          if (Option.isSome(current)) current.value.ref();
-        }),
-        () => effect,
-        () =>
-          Effect.sync(() => {
-            const next = Math.max(0, MutableRef.get(workerRefs) - 1);
-            MutableRef.set(workerRefs, next);
-            const current = MutableRef.get(activeWorker);
-            if (next === 0 && Option.isSome(current)) current.value.unref();
-          }),
-      );
     const lost = <C>(cause: C) => RerankWorkerFailed.make({ stage: "lost", reason: String(cause) });
-    const file = yield* runtimeWorker("rerank-worker").pipe(Effect.mapError(lost));
-    const options = yield* runtimeWorkerOptions(data);
-    const workers = onnxWorkerLayer(() => {
-      const worker = new Worker(file, options);
-      if (MutableRef.get(workerRefs) === 0) worker.unref();
-      MutableRef.set(activeWorker, Option.some(worker));
-      return worker;
-    });
-    const protocol = yield* Layer.build(
-      RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 }).pipe(Layer.provide(workers)),
+    const { protocol, busy } = yield* onnxWorker({ name: "rerank-worker", setup: data }).pipe(
+      Effect.mapError(lost),
     );
     const client = yield* RpcClient.make(RerankRpcs).pipe(Effect.provide(protocol));
     const call = <A>(
@@ -129,18 +97,14 @@ const rpcSession = (data: RerankWorkerData, report: DownloadReport) =>
           RerankLoadEvent.match({ downloading: report.progress, loaded: () => Effect.void }),
         ),
         call,
-        withWorkerRef,
+        busy,
         Effect.onExit(report.ended),
       );
     return {
       score: (query, texts) => call(client.Score({ query, texts })),
-      busy: withWorkerRef,
+      busy,
     } satisfies RerankSession;
-  }).pipe(
-    Effect.catchTag("WorkerError", (error) =>
-      Effect.fail(RerankWorkerFailed.make({ stage: "lost", reason: String(error) })),
-    ),
-  );
+  });
 
 /** Where the reranker is: loading in the background, ready, or not available until a restart. */
 type RerankState = Data.TaggedEnum<{
@@ -153,10 +117,10 @@ const RerankState = Data.taggedEnum<RerankState>();
 /**
  * The reranker in a worker thread on WebGPU, loaded in the background when the layer is built: the
  * first start downloads the model, and a search never waits for that. A worker that fails to load
- * or is lost leaves the reranker off until the app restarts or a retry loads it again.
+ * or is lost leaves the reranker off until the engine restarts or a retry loads it again.
  */
 const makeLocal = Effect.gen(function* () {
-  const storage = yield* StorageRoot;
+  const storage = yield* EngineDataDirectory;
   const paths = yield* Path.Path;
   const scope = yield* Effect.scope;
   const state = yield* Ref.make<RerankState>(RerankState.loading());

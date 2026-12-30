@@ -1,5 +1,4 @@
 import { isTruthy } from "../truthy.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { posix, win32 } from "./synchronous-path.ts";
 import {
   Array as EffectArray,
@@ -110,7 +109,7 @@ const pick = (env: NodeJS.ProcessEnv, names: readonly string[]) =>
   Object.fromEntries(names.flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]]])));
 
 /**
- * The environment for a helper program the app runs on its own: only what the system needs to
+ * The environment for a helper program the engine runs on its own: only what the system needs to
  * start it and a fixed search path (`searchDirectories`, then the system folders), never
  * the user's other variables (R14). `user` adds the per-user folders on Windows.
  */

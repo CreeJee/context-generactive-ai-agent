@@ -144,7 +144,7 @@ const IdentityRow = Schema.Struct({
 /** Rows written per statement, far below SQLite's limit on bound values. */
 const rowsPerInsert = 500;
 
-/** Writes threads' shown messages, on the app's SqlClient. */
+/** Writes threads' shown messages, on the engine's SqlClient. */
 export const displayMessages = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 

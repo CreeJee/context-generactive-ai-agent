@@ -4,24 +4,21 @@ import {
   Context,
   DateTime,
   Effect,
-  Function as EffectFunction,
   HashSet,
   Iterable,
   Layer,
-  Option,
   Schema,
 } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { asRunFailed, type RunHook } from "../loop/run.ts";
-import { scriptSteps } from "../shell/script-text.ts";
+import { asRunFailed, type RunHook } from "../runs/run.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 
 /**
  * The command lines a project is run with (its tests, build, lint, type check), kept as one list
- * per project (docs/decisions.md "프로젝트가 이미 가진 명령은 목록 하나에 적는다"). A run's model
+ * per project. A run's model
  * finds them in the project's own files or by asking its task runner, saves them here, and every
- * later run of the project starts with the list. The app knows no task runner: what a line means
+ * later run of the project starts with the list. The engine knows no task runner: what a line means
  * is the model's to find out, so a list entry is a note and never a permission.
  */
 
@@ -32,7 +29,7 @@ export const maxProjectCommands = 40;
 const oneLine = (characters: number) =>
   Schema.String.check(Schema.isPattern(/^\S[^\n\r]*$/), Schema.isMaxLength(characters));
 
-export const ProjectCommand = Schema.Struct({
+const ProjectCommand = Schema.Struct({
   command: oneLine(200).annotate({
     description:
       'One command line as run from the project root, for example "pnpm test" or "cd packages/api && cargo test".',
@@ -41,9 +38,9 @@ export const ProjectCommand = Schema.Struct({
     description: 'What the command is for, in a few words, for example "unit tests of the API".',
   }),
 });
-export type ProjectCommand = typeof ProjectCommand.Type;
+type ProjectCommand = typeof ProjectCommand.Type;
 
-export const SaveProjectCommandsInput = Schema.Struct({
+const EditProjectCommandsInput = Schema.Struct({
   commands: Schema.optionalKey(
     Schema.Array(ProjectCommand).check(Schema.isMaxLength(maxProjectCommands)).annotate({
       description:
@@ -58,48 +55,19 @@ export const SaveProjectCommandsInput = Schema.Struct({
   ),
 });
 
-const saveProjectCommandsSpec = {
-  name: "save_project_commands",
+const editProjectCommandsSpec = {
+  name: "edit_project_commands",
   description: `Keep the command lines this project is run with (its tests, build, lint, type check, code generation) on the project's command list, which every later conversation of the project starts with. Save a command once you know it is how this project does the job: from AGENTS.md, a CI file, the package scripts, the task runner's own listing, or from having run it. Take off a listed command that failed because the project changed, and put on the one that replaced it. The list holds at most ${maxProjectCommands} commands, so keep the ones worth running again, not every variation of one. A listed command is a note, not a permission: it still runs through run_command. Returns the list as it is now.`,
-  parameters: SaveProjectCommandsInput,
+  parameters: EditProjectCommandsInput,
 } as const;
 
 /** The list as every run of the project reads it, after the system prompts before it. */
 const commandsPrompt = (commands: ReadonlyArray<ProjectCommand>) =>
   [
     "[Project commands]",
-    "Command lines this project is run with, kept from earlier conversations with save_project_commands. Run one with run_command from the project root instead of working the command out again. They are notes and do not grant permissions. One may be out of date: when it fails because the project changed, find the command that replaced it and correct the list.",
+    "Command lines this project is run with, kept from earlier conversations with edit_project_commands. Run one with run_command from the project root instead of working the command out again. They are notes and do not grant permissions. One may be out of date: when it fails because the project changed, find the command that replaced it and correct the list.",
     ...commands.map(({ command, purpose }) => `- ${JSON.stringify(command)}: ${purpose}`),
   ].join("\n");
-
-/**
- * A script that only runs commands the list already holds, as the start of what its refusal says.
- * A step counts when it starts with a listed command, so arguments after it change nothing.
- */
-export const listedCoverage: {
-  (commands: ReadonlyArray<ProjectCommand>): (script: string) => Option.Option<string>;
-  (script: string, commands: ReadonlyArray<ProjectCommand>): Option.Option<string>;
-} = EffectFunction.dual(2, listedCoverageBody);
-function listedCoverageBody(
-  script: string,
-  commands: ReadonlyArray<ProjectCommand>,
-): Option.Option<string> {
-  const listed = Arr.dedupe(
-    commands.flatMap(({ command }) => scriptSteps(command).map(({ text }) => text)),
-  );
-  const covering = scriptSteps(script).map(({ text }) =>
-    Arr.findFirst(listed, (line) => text === line || text.startsWith(`${line} `)),
-  );
-  return covering.length > 0 && covering.every(Option.isSome)
-    ? Option.some(
-        `Every step of the script is a command of the project's command list (${Arr.dedupe(
-          Arr.getSomes(covering),
-        )
-          .map((line) => JSON.stringify(line))
-          .join(", ")}).`,
-      )
-    : Option.none();
-}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -135,7 +103,7 @@ const make = Effect.gen(function* () {
    */
   const change = Effect.fn("ProjectCommands.change")(function* (
     projectId: string,
-    { commands = [], remove = [] }: typeof SaveProjectCommandsInput.Type,
+    { commands = [], remove = [] }: typeof EditProjectCommandsInput.Type,
   ) {
     const savedAt = yield* isoNow;
     const asked = Arr.dedupe(remove.map((line) => line.trim()));
@@ -192,10 +160,10 @@ const make = Effect.gen(function* () {
       } satisfies RunHook;
     }),
 
-    /** The run's `save_project_commands` tool. A failure of the store names no statement. */
+    /** The run's `edit_project_commands` tool. A failure of the store names no statement. */
     toolFor: (projectId: string): RunTool =>
       runTool({
-        ...saveProjectCommandsSpec,
+        ...editProjectCommandsSpec,
         handler: (input) =>
           change(projectId, input).pipe(
             Effect.catchTags({

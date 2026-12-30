@@ -19,9 +19,9 @@ import { HttpApiBuilder } from "effect/http-api";
 import { ChatApiHandlers, memoryAgentLayer, Projects, Sessions } from "../../src/index.ts";
 import { ChatApi, SameSite } from "../../src/api/chat-api.ts";
 import { SqlClient } from "effect/sql";
-import { SecretStore } from "../../src/config/secrets.ts";
+import { SecretStore } from "../../src/secrets/store.ts";
 import { fakeEmbedderLayer } from "../../src/testing/fake-embedder.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { responseGate, testProvider } from "../support/provider.ts";
 import { sqlAll } from "../support/sql.ts";
 
@@ -84,8 +84,8 @@ await Effect.runPromise(
               skillsHome: home,
               skillsBuiltin: path.join(base, "builtin"),
               importsHome: home,
-              importsWatching: false,
-              sweepSecrets: false,
+              watchConversationImports: false,
+              redactStoredSecrets: false,
               providerRegistry: provider.layer,
             }),
           ),
@@ -94,11 +94,11 @@ await Effect.runPromise(
       );
       yield* sdkCall(() => provider.select(runtime));
       const services = yield* runtime.contextEffect;
-      const { sql, workflows } = yield* Effect.provideContext(
-        Effect.all({ sql: SqlClient.SqlClient, workflows: Workflows }, { concurrency: 1 }),
+      const { sql, goalStates } = yield* Effect.provideContext(
+        Effect.all({ sql: SqlClient.SqlClient, goalStates: GoalStates }, { concurrency: 1 }),
         services,
       );
-      // The chat API as the app serves it; these requests come from the test itself.
+      // The chat API as the engine serves it; these requests come from the test itself.
       const chatApi = yield* Effect.acquireRelease(
         Effect.sync(() =>
           HttpRouter.toWebHandler(
@@ -126,9 +126,9 @@ await Effect.runPromise(
         );
         yield* fs.writeFileString(path.join(base, "session"), sessionId);
         yield* Effect.provideContext(
-          workflows.updateGoal(sessionId, {
+          goalStates.writeGoal(sessionId, {
             statement: "Preserve OS owner evidence",
-            outcomes: [{ id: "O1", text: "Never replay interrupted model work" }],
+            expectedResults: [{ id: "O1", text: "Never replay interrupted model work" }],
             constraints: [],
             nonGoals: [],
             assumptions: [],
@@ -146,10 +146,10 @@ await Effect.runPromise(
             return yield* Effect.all(
               {
                 runs: sqlAll("SELECT * FROM chat_runs ORDER BY started_at"),
-                bindings: sqlAll("SELECT * FROM workflow_run_bindings"),
-                revisions: sqlAll("SELECT * FROM workflow_state_revisions"),
+                bindings: sqlAll("SELECT * FROM goal_run_bindings"),
+                revisions: sqlAll("SELECT * FROM goal_state_revisions"),
                 executions: sqlAll(
-                  "SELECT json_extract(payload_json, '$.identity.runId') AS runId, status FROM owner_workflow_executions WHERE workflow_name = 'GoalExecution'",
+                  "SELECT json_extract(payload_json, '$.identity.runId') AS runId, status FROM durable_workflow_executions WHERE workflow_name = 'GoalExecution'",
                 ),
               },
               { concurrency: 1 },

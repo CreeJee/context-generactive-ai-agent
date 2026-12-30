@@ -1,5 +1,5 @@
 import { withTestPlatform } from "../../../tests/support/platform.ts";
-import { gatedTransport } from "../../../tests/support/native-owner.ts";
+import { gatedTransport, workerFile } from "../../../tests/support/native-owner.ts";
 import { Deferred, Effect, Exit, Fiber, FileSystem } from "effect";
 import { NativeOwnerFailed, OwnerCommand, OwnerReply } from "./worker-protocol.ts";
 import { expect, it } from "vite-plus/test";
@@ -19,7 +19,7 @@ it("uses the actual additive native primitive for exact results, shared cancella
         bits: 4,
         cacheDirectory: directory,
       },
-      new URL("./worker.ts", import.meta.url),
+      workerFile,
       // Holds the "cancelled" request in transport until the test has cancelled it.
       gatedTransport((command, transport) =>
         command.requestId === "cancelled"
@@ -61,7 +61,7 @@ it("uses the actual additive native primitive for exact results, shared cancella
         }),
       );
     const result = yield* request("success", 2000);
-    expect(result).toMatchObject({ outcome: "success" });
+    expect(result).toMatchObject({ status: "success" });
     if (
       !OwnerReply.guards["vector-hits"](legacy) ||
       !OwnerReply.guards["controlled-result"](result)
@@ -75,10 +75,10 @@ it("uses the actual additive native primitive for exact results, shared cancella
     yield* Deferred.succeed(release, undefined);
     const cancelled = yield* Fiber.join(pending);
     expect(OwnerReply.guards["controlled-result"](cancelled)).toBe(true);
-    expect(cancelled).toMatchObject({ outcome: "cancelled", ids: [] });
+    expect(cancelled).toMatchObject({ status: "cancelled", ids: [] });
     const exceeded = yield* request("budget", 1);
     expect(OwnerReply.guards["controlled-result"](exceeded)).toBe(true);
-    expect(exceeded).toMatchObject({ outcome: "budget-exceeded", ids: [] });
+    expect(exceeded).toMatchObject({ status: "budget-exceeded", ids: [] });
     expect(
       OwnerReply.guards.ack(
         yield* owner.execute(
@@ -95,7 +95,7 @@ it("times out the caller without pretending an active transport job has terminat
     const blocked = yield* Deferred.make<void>();
     const owner = yield* makeNativeOwner(
       { kind: "setup", epoch: "timeout", dimensions: 8, bits: 4, cacheDirectory: directory },
-      new URL("./worker.ts", import.meta.url),
+      workerFile,
       // Transport-only gate. No actual native CPU or cancellation guarantee is claimed.
       gatedTransport(() => Deferred.succeed(blocked, undefined).pipe(Effect.andThen(Effect.never))),
     );
@@ -126,7 +126,7 @@ it(
           bits: 4,
           cacheDirectory: directory,
         },
-        new URL("./worker.ts", import.meta.url),
+        workerFile,
         // Transport-only delay standing in for a slow disk.
         gatedTransport((command, transport) =>
           command._tag === "save"
@@ -148,7 +148,7 @@ it("waits past a budgeted search's budget for its own budget-exceeded reply", ()
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "native-late-" });
     const owner = yield* makeNativeOwner(
       { kind: "setup", epoch: "late", dimensions: 384, bits: 4, cacheDirectory: directory },
-      new URL("./worker.ts", import.meta.url),
+      workerFile,
       // The reply reaches the host after the budget and after the plain 2 s reply timeout.
       gatedTransport((command, transport) =>
         Effect.sleep("2500 millis").pipe(Effect.andThen(transport.send(command))),
@@ -165,7 +165,7 @@ it("waits past a budgeted search's budget for its own budget-exceeded reply", ()
       }),
     );
     expect(OwnerReply.guards["controlled-result"](late)).toBe(true);
-    expect(late).toMatchObject({ outcome: "budget-exceeded" });
+    expect(late).toMatchObject({ status: "budget-exceeded" });
   }).pipe(withTestPlatform, Effect.scoped, Effect.timeout("8 seconds"), Effect.runPromise));
 
 it(
@@ -182,7 +182,7 @@ it(
           bits: 4,
           cacheDirectory: directory,
         },
-        new URL("./worker.ts", import.meta.url),
+        workerFile,
         // The budgeted search holds the slot past the plain 2 s reply timeout.
         gatedTransport((command, transport) =>
           command.requestId === "slow"
@@ -216,7 +216,7 @@ it(
         }),
       );
       expect(OwnerReply.guards.ack(added)).toBe(true);
-      expect(yield* Fiber.join(slow)).toMatchObject({ outcome: "budget-exceeded" });
+      expect(yield* Fiber.join(slow)).toMatchObject({ status: "budget-exceeded" });
     }).pipe(withTestPlatform, Effect.scoped, Effect.timeout("8 seconds"), Effect.runPromise),
   10_000,
 );
@@ -228,7 +228,7 @@ it("bounds admission, removes interrupted queued waits, and answers every waiter
     const blocked = yield* Deferred.make<OwnerTransport>();
     const owner = yield* makeNativeOwner(
       { kind: "setup", epoch: "queue", dimensions: 8, bits: 4, cacheDirectory: directory },
-      new URL("./worker.ts", import.meta.url),
+      workerFile,
       // Never sends: the first job keeps the active slot until the worker exits.
       gatedTransport((_, transport) =>
         Deferred.succeed(blocked, transport).pipe(Effect.andThen(Effect.never)),
@@ -275,7 +275,6 @@ it("matches scoped host requests and releases its lease after owner shutdown", (
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "native-client-" });
-    const workerFile = new URL("./worker.ts", import.meta.url);
     yield* Effect.scoped(
       Effect.gen(function* () {
         const owner = yield* makeNativeOwner(

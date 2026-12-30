@@ -1,8 +1,7 @@
 {
-  "artifacts": [],
   "attempts": [],
-  "backgroundResults": [],
   "bindings": [],
+  "delegations": [],
   "events": [],
   "execution": [
     {
@@ -16,7 +15,16 @@
       "state": "stopped"
     }
   ],
+  "goalState": [],
   "interrupts": [],
+  "memoryNodes": [
+    {
+      "detail": {},
+      "kind": "user",
+      "run_id": null,
+      "text": "golden:cancel"
+    }
+  ],
   "metadata": [
     {
       "key": "<session>",
@@ -27,15 +35,7 @@
       }
     }
   ],
-  "nodes": [
-    {
-      "detail": {},
-      "kind": "user",
-      "run_id": null,
-      "text": "golden:cancel"
-    }
-  ],
-  "notifications": [],
+  "notices": [],
   "queue": [],
   "runs": [
     {
@@ -60,7 +60,6 @@
   ],
   "subagents": [],
   "summary": [],
-  "tasks": [],
   "threads": [
     {
       "messages": [
@@ -74,6 +73,5 @@
       "thread_id": "<session>"
     }
   ],
-  "usage": [],
-  "workflow": []
+  "usage": []
 }

@@ -32,17 +32,16 @@ import {
   type OAuthProvider,
 } from "../oauth/protocol.ts";
 import {
-  OAuthHarnessFailure,
+  SubscriptionOAuthFailure,
   type SubscriptionClientFailure,
-} from "../oauth/validation-harness.ts";
+} from "../oauth/subscription-oauth.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type {
   ModelSelection,
   ShownFailure,
   SubscriptionModelSelection,
 } from "../providers/contracts.ts";
-import { providerToolFunction } from "../providers/provider-tools.ts";
-import { DeferredTool, discoveredTools, isDiscoveryCall } from "../tools/discovery.ts";
+import { DeferredTool, foundDeferredTools, isReadDeferredToolsCall } from "../tools/deferred.ts";
 import { providerPrompt } from "./history.ts";
 import { optionsKey, partOptions, toolResultContent, type StoredContent } from "./prompt.ts";
 import { collectResponse } from "./response.ts";
@@ -50,10 +49,10 @@ import { saysContextLimit, shownReason } from "./shown-failure.ts";
 import { toolParameters } from "./tool-schema.ts";
 
 /**
- * The ChatGPT and Claude subscription models as an Effect `LanguageModel`. The request body is the
- * one the removed TanStack adapter sent for the same history, as the golden requests under
- * `tests/model/__golden__` keep it, and the stream fails with the same typed reasons, carried in
- * the `AiError` (`subscriptionFailure`).
+ * The ChatGPT and Claude subscription models as an Effect `LanguageModel`. The golden requests under
+ * `tests/model/__golden__` keep the request body for each history, so a conversation goes on with
+ * the requests it sent before. The stream fails with typed reasons, carried in the `AiError`
+ * (`subscriptionFailure`).
  */
 
 export interface StreamingOAuthClient {
@@ -86,9 +85,9 @@ export const SubscriptionStreamFailedReason = Schema.TaggedUnion({
     requestId: ProviderStatusRejected.fields.requestId,
   },
   ResponseInterrupted: { codes: ResponseInterrupted.fields.codes },
-  RequestOutcomeUnknown: {},
+  RequestResultUnknown: {},
   /** The login could not be read or refreshed, so no request was sent with it. */
-  LoginUnusable: { code: OAuthHarnessFailure },
+  LoginUnusable: { code: SubscriptionOAuthFailure },
   InvalidReasoning: {},
   InvalidToolCall: {},
   InvalidBlockEnd: {},
@@ -101,7 +100,7 @@ const providerNames = {
   anthropic: "Anthropic",
 } as const satisfies Record<OAuthProvider, string>;
 
-/** The provider's own words after the app's: `invalid_request_error: messages: …`. */
+/** The provider's own words after the engine's: `invalid_request_error: messages: …`. */
 const providerWords = (error: ProviderErrorDetail | null) =>
   error === null ? "" : `: ${error.type}: ${error.message}`;
 
@@ -130,7 +129,7 @@ export class SubscriptionStreamFailed extends Schema.TaggedError<
           }`,
         LoginUnusable: ({ code }) => `${provider} login could not be used: ${code}`,
         RequestNotSent: ({ stage }) => `${provider} API could not be reached: ${stage}`,
-        RequestOutcomeUnknown: () => `${provider} API connection closed before an answer came`,
+        RequestResultUnknown: () => `${provider} API connection closed before an answer came`,
         ResponseInterrupted: ({ codes }) =>
           `${provider} API connection closed before the answer finished${
             codes.length > 0 ? `: ${codes.join(" <- ")}` : ""
@@ -193,13 +192,13 @@ const anthropicThinking = (model: string) =>
       : undefined;
 
 /** How long the provider keeps the request prefix cached, and the cache key. */
-export const PromptCache = Schema.Struct({
+const PromptCache = Schema.Struct({
   retention: Schema.Literals(["none", "short", "long"]),
   key: Schema.optionalKey(Schema.String),
 });
-export type PromptCache = typeof PromptCache.Type;
+type PromptCache = typeof PromptCache.Type;
 
-/** The Anthropic marker for each prompt cache retention, as TanStack's `anthropicText` sends it. */
+/** The Anthropic marker for each prompt cache retention. */
 const anthropicCacheControl = {
   short: { type: "ephemeral" },
   long: { type: "ephemeral", ttl: "1h" },
@@ -333,9 +332,9 @@ const streamFailure = (
   Match.value(cause).pipe(
     Match.tag("ProviderFeatureRejectedError", (failure): SubscriptionFailure => failure),
     // A login that is gone, rejected on refresh or unreadable is the user's to fix, not the
-    // connection's: only a refresh the network cut stays a request whose outcome is unknown.
+    // connection's: only a refresh the network cut stays a request whose result is unknown.
     Match.when(
-      { _tag: "OAuthHarnessError", code: (code) => code !== "transport_unavailable" },
+      { _tag: "SubscriptionOAuthError", code: (code) => code !== "transport_unavailable" },
       ({ code }) =>
         SubscriptionStreamFailed.make({
           provider,
@@ -358,10 +357,10 @@ const streamFailure = (
     Match.tag("ProviderStreamFailed", (failure) =>
       SubscriptionStreamFailed.make({ provider, reason: failure.reason }),
     ),
-    Match.tag("OAuthHarnessError", () =>
+    Match.tag("SubscriptionOAuthError", () =>
       SubscriptionStreamFailed.make({
         provider,
-        reason: SubscriptionStreamFailedReason.cases.RequestOutcomeUnknown.make({}),
+        reason: SubscriptionStreamFailedReason.cases.RequestResultUnknown.make({}),
       }),
     ),
     Match.exhaustive,
@@ -528,13 +527,13 @@ const anthropicStoredContent = (content: StoredContent) =>
   );
 
 /**
- * A tool result, or the references to the `deferred` tools a discovery answer found. The names the
+ * A tool result, or the references to the `deferred` tools a read_deferred_tools answer found. The names the
  * same answer did not find are left out: Anthropic documents a result of references alone.
  */
 const anthropicToolContent = (part: Prompt.ToolResultPart, deferred: HashSet.HashSet<string>) => {
   const content = toolResultContent(part);
-  const found = isDiscoveryCall(part.name)
-    ? Arr.dedupe(discoveredTools(content)).filter((name) => HashSet.has(deferred, name))
+  const found = isReadDeferredToolsCall(part.name)
+    ? Arr.dedupe(foundDeferredTools(content)).filter((name) => HashSet.has(deferred, name))
     : [];
   return found.length > 0
     ? found.map((name): ToolReference => ({ type: "tool_reference", tool_name: name }))
@@ -787,14 +786,14 @@ const toldInWords = (
 const canonicalTools = (tools: ReadonlyArray<Tool.Any>, schemasInWords: boolean) =>
   tools
     .map((tool): ToolFunction => {
-      const offered: ToolFunction = Option.getOrElse(providerToolFunction(tool), () => ({
+      const offered: ToolFunction = {
         name: tool.name,
         ...optionalProperty("description", Tool.getDescription(tool)),
         input_schema: toolParameters(tool),
-      }));
+      };
       // Anthropic and OpenAI refuse the whole request for one tool with these at its schema's top.
       const { anyOf, oneOf, allOf, ...accepted } = offered.input_schema;
-      return !Tool.isDynamic(tool) || isDiscoveryCall(tool.name)
+      return !Tool.isDynamic(tool) || isReadDeferredToolsCall(tool.name)
         ? offered
         : schemasInWords
           ? toldInWords(offered, offered.input_schema, { type: "object", properties: {} })
@@ -923,7 +922,7 @@ const decodeArguments = Schema.decodeOption(Schema.fromJsonString(Schema.Unknown
 const paramsOf = (serialized: string) =>
   Option.getOrElse(decodeArguments(serialized === "" ? "{}" : serialized), () => serialized);
 
-/** Stream part metadata this app reads: the signature, or the arguments as the model sent them. */
+/** Stream part metadata this engine reads: the signature, or the arguments as the model sent them. */
 const metadata = (value: { readonly signature?: string; readonly arguments?: string }) => ({
   metadata: { [optionsKey]: value },
 });
@@ -950,8 +949,7 @@ interface StreamingReasoning {
 /**
  * What the stream has sent so far. OpenAI sends its encrypted reasoning right after the summary it
  * belongs to, so a summary's end waits for the next event: encrypted reasoning puts its signature
- * on that end, as TanStack put it on the current thinking step. Encrypted reasoning after anything
- * else is a block without text.
+ * on that end. Encrypted reasoning after anything else is a block without text.
  */
 interface Translation {
   readonly textId: Option.Option<string>;
@@ -1425,7 +1423,7 @@ const subscriptionFailureCode = (failure: SubscriptionFailure): RunFailureCode |
         Match.tag("ProviderRefused", () => "provider_refused" as const),
         Match.tag(
           "ResponseInterrupted",
-          "RequestOutcomeUnknown",
+          "RequestResultUnknown",
           () => "provider_interrupted" as const,
         ),
         Match.tag("ProviderRejected", ({ error }) =>
@@ -1446,7 +1444,7 @@ const subscriptionFailureCode = (failure: SubscriptionFailure): RunFailureCode |
       )
     : undefined;
 
-/** A subscription model's failure as the user sees it, as the TanStack adapter worded it. */
+/** A subscription model's failure as the user sees it. */
 export const shownSubscriptionFailure = (error: AiError.AiError): ShownFailure =>
   Option.match(subscriptionFailure(error), {
     onNone: () => shownReason(error),

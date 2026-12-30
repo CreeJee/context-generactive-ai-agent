@@ -1,14 +1,12 @@
 import { Cause, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { nodePlatform } from "memory-agent/node-platform";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { getAsset, getRawAsset, isSea } from "node:sea";
 
 /** Asset names inside the executable: the manifest, and one asset per runtime file under this prefix. */
 const runtimeManifestAsset = "runtime/manifest.json";
 const runtimeFilePrefix = "runtime/files/";
 
-export const RuntimeManifest = Schema.Struct({
+const RuntimeManifest = Schema.Struct({
   /** First 16 hex characters of the sha256 over every file name and content. */
   hash: Schema.String,
   /** Paths relative to the runtime folder. */
@@ -23,14 +21,14 @@ const completeMarker = ".complete";
  * `<storage>/runtime/<hash>`, once per build, and removes folders of other builds.
  * Returns that folder, or null when not running as the executable.
  */
-const unpack = Effect.fn("runtime.unpack")(function* (storageRoot: string) {
+const unpack = Effect.fn("runtime.unpack")(function* (storageFolder: string) {
   if (!isSea()) return null;
   const fs = yield* FileSystem.FileSystem;
   const { dirname, join } = yield* Path.Path;
   const manifest = yield* Schema.decodeEffect(Schema.fromJsonString(RuntimeManifest))(
     getAsset(runtimeManifestAsset, "utf8"),
   );
-  const runtimeFolder = join(storageRoot, "runtime");
+  const runtimeFolder = join(storageFolder, "runtime");
   const root = join(runtimeFolder, manifest.hash);
   if (!(yield* fs.exists(join(root, completeMarker)))) {
     const stagingPath = `${root}.staging-${process.pid}`;
@@ -72,5 +70,5 @@ const unpack = Effect.fn("runtime.unpack")(function* (storageRoot: string) {
   return root;
 });
 
-export const unpackRuntime = (storageRoot: string) =>
-  nodePlatform.runPromise(Effect.scoped(unpack(storageRoot)));
+export const unpackRuntime = (storageFolder: string) =>
+  nodePlatform.runPromise(Effect.scoped(unpack(storageFolder)));

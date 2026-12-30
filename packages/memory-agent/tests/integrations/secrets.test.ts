@@ -1,14 +1,14 @@
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { Importer } from "../../src/imports/importer.ts";
+import { ConversationImporter } from "../../src/conversation-imports/importer.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { Embedder } from "../../src/memory/embedding/embedder.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
-import { embeddedKindFilter } from "../../src/memory/quality.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
-import { PermissionReviews } from "../../src/permissions/reviews.ts";
-import { SecretSweep } from "../../src/secrets/sweep.ts";
+import { embeddedKindFilter } from "../../src/memory/maintenance-rules.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
+import { ApprovalDecisions } from "../../src/approvals/reviews.ts";
+import { StoredSecretRedaction } from "../../src/secrets/redact-stored.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { sendStatement, toolResults, wireOf } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -32,8 +32,10 @@ const value = Effect.fnUntraced(function* (sql: string, ...values: Array<string 
 });
 
 const sessionText = (sessionId: string) =>
-  Effect.flatMap(Nodes, (nodes) =>
-    Effect.map(nodes.session(sessionId), (session) => session.map((node) => node.text).join("\n")),
+  Effect.flatMap(MemoryNodes, (memoryNodes) =>
+    Effect.map(memoryNodes.session(sessionId), (session) =>
+      session.map((memoryNode) => memoryNode.text).join("\n"),
+    ),
   );
 
 // Every query here is scoped to the test's session, so a sweep run by one test is harmless to
@@ -85,7 +87,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
       const session = yield* freshSession;
       yield* selectTestModel();
       yield* sendStatement(session, `${session}:paste`, `이 토큰으로 배포해줘 ${githubToken}`);
-      expect((yield* (yield* Nodes).latestOfKind(session, "user"))?.text).toBe(
+      expect((yield* (yield* MemoryNodes).latestOfKind(session, "user"))?.text).toBe(
         "이 토큰으로 배포해줘 [redacted:github]",
       );
     }),
@@ -122,7 +124,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
             {
               type: "tool_use",
               id: "c-1",
-              name: "WebFetch",
+              name: "WebPageReader",
               input: { url: `https://api.example.com/?token=${githubToken}` },
             },
           ],
@@ -139,7 +141,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
         }),
       ];
       yield* fs.writeFileString(path.join(directory, "cc-9.jsonl"), lines.join("\n") + "\n");
-      yield* (yield* Importer).runOnce;
+      yield* (yield* ConversationImporter).runOnce;
       const migrated = (yield* (yield* Sessions).list(project.id)).find(
         (session) => session.importedFrom === "claude-code",
       );
@@ -150,7 +152,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
       // The URL the call named is remembered as a reference, without its token.
       const refs = yield* decodeRefs(
         yield* sqlAll(
-          "SELECT ref FROM node_refs WHERE node_id IN (SELECT id FROM nodes WHERE session_id = ?)",
+          "SELECT ref FROM memory_node_refs WHERE memory_node_id IN (SELECT id FROM memory_nodes WHERE session_id = ?)",
           migratedId,
         ),
       );
@@ -167,7 +169,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
         const { project } = yield* TestEnv;
         const session = yield* freshSession;
         const queued = `${session}:queued`;
-        const call = yield* (yield* Nodes).append({
+        const call = yield* (yield* MemoryNodes).append({
           projectId: project.id,
           sessionId: session,
           kind: "tool_call",
@@ -182,39 +184,42 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
           updatedAt: 0,
         });
         yield* sqlRun(
-          "INSERT INTO permission_reviews (session_id, tool_call_id, tool_name, input, decision, decided_by, reason, created_at) VALUES (?, 'c-2', 'run_shell', ?, 'ask', 'user', 'x', '2026')",
+          "INSERT INTO approval_decisions (session_id, tool_call_id, tool_name, input, decision, decided_by, reason, created_at) VALUES (?, 'c-2', 'run_shell', ?, 'ask', 'user', 'x', '2026')",
           session,
           yield* stringifyJson({ command: `GITHUB_TOKEN=${githubToken} gh pr list` }),
         );
         yield* sqlRun(
-          "INSERT INTO queued_messages (id, session_id, seq, text, state, created_at, updated_at) VALUES (?, ?, 1, ?, 'held', 0, 0)",
+          "INSERT INTO queued_messages (id, session_id, seq, text, state, created_at, updated_at) VALUES (?, ?, 1, ?, 'suspended', 0, 0)",
           queued,
           session,
           `이걸로 해줘 ${githubToken}`,
         );
         // A call of a step that was cut stays in its table until the thread's next run.
         yield* sqlRun(
-          "INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at, ended_at, outcome, result) VALUES (?, 'c-3', 'run-1', 'run_shell', ?, 0, 0, 'returned', ?)",
+          "INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at, ended_at, end_status, result) VALUES (?, 'c-3', 'run-1', 'run_shell', ?, 0, 0, 'returned', ?)",
           session,
           yield* stringifyJson({ command: `GITHUB_TOKEN=${githubToken} gh pr list` }),
           `token: ${githubToken}`,
         );
 
-        const sweep = yield* SecretSweep;
+        const sweep = yield* StoredSecretRedaction;
         yield* sweep.run;
         // A second pass finds nothing more to hide.
         expect(yield* sweep.run).toBe(0);
         expect((yield* sweep.progress).every((entry) => entry.done)).toBe(true);
-        expect(yield* value("SELECT ref AS value FROM node_refs WHERE node_id = ?", call.id)).toBe(
-          "https://api.example.com/?token=[redacted:github]",
-        );
+        expect(
+          yield* value(
+            "SELECT ref AS value FROM memory_node_refs WHERE memory_node_id = ?",
+            call.id,
+          ),
+        ).toBe("https://api.example.com/?token=[redacted:github]");
         expect(yield* parseJson(yield* threadText(session))).toEqual([
           { role: "tool", content: "token: [redacted:github]", toolCallId: "c-1" },
         ]);
         expect(
           yield* parseJson(
             yield* value(
-              "SELECT input AS value FROM permission_reviews WHERE session_id = ?",
+              "SELECT input AS value FROM approval_decisions WHERE session_id = ?",
               session,
             ),
           ),
@@ -239,17 +244,17 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
   it.effect("the sweep catches what arrives after a finished pass, on the next one", () =>
     Effect.gen(function* () {
       const session = yield* freshSession;
-      const sweep = yield* SecretSweep;
+      const sweep = yield* StoredSecretRedaction;
       yield* sweep.run;
 
       // A review keeps the arguments as the model wrote them, so a key it wrote arrives as is.
-      yield* (yield* PermissionReviews).record({
+      yield* (yield* ApprovalDecisions).record({
         sessionId: session,
         toolCallId: "c-1",
         toolName: "run_shell",
         input: yield* stringifyJson({ command: `GITHUB_TOKEN=${githubToken} gh pr list` }),
         decision: "ask",
-        decidedBy: "classifier",
+        decidedBy: "auto_review",
         reason: "uses a credential",
       });
 
@@ -257,7 +262,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
       expect(
         yield* parseJson(
           yield* value(
-            "SELECT input AS value FROM permission_reviews WHERE session_id = ?",
+            "SELECT input AS value FROM approval_decisions WHERE session_id = ?",
             session,
           ),
         ),
@@ -268,11 +273,11 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
   it.effect("the sweep reads a conversation again only after it was written", () =>
     Effect.gen(function* () {
       const session = yield* freshSession;
-      const sweep = yield* SecretSweep;
+      const sweep = yield* StoredSecretRedaction;
       /** Whether the conversation waits for the next sweep. */
       const marked = Effect.flatMap(
         sqlGet(
-          `SELECT count(*) AS count FROM secret_sweep_changes WHERE target = 'chat_thread_messages'
+          `SELECT count(*) AS count FROM secret_redaction_changes WHERE target = 'chat_thread_messages'
             AND row_key IN (SELECT rowid FROM chat_thread_messages WHERE thread_id = ?)`,
           session,
         ),
@@ -302,7 +307,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
   it.effect("a detector that has not swept a table reads all of it", () =>
     Effect.gen(function* () {
       const session = yield* freshSession;
-      const sweep = yield* SecretSweep;
+      const sweep = yield* StoredSecretRedaction;
       yield* writeThread({
         threadId: session,
         messages: yield* stringifyJson([
@@ -311,8 +316,8 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
         updatedAt: 0,
       });
       // As a database from before rows were marked: none is, and the table has no progress.
-      yield* sqlRun("DELETE FROM secret_sweep_changes WHERE target = 'chat_thread_messages'");
-      yield* sqlRun("DELETE FROM secret_sweeps WHERE target = 'chat_thread_messages'");
+      yield* sqlRun("DELETE FROM secret_redaction_changes WHERE target = 'chat_thread_messages'");
+      yield* sqlRun("DELETE FROM secret_redactions WHERE target = 'chat_thread_messages'");
       yield* sweep.run;
       expect(yield* parseJson(yield* threadText(session))).toEqual([
         { role: "user", content: "token: [redacted:github]", id: "u-1" },
@@ -322,23 +327,23 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
 });
 
 // The search indexes are counted across the whole database, so this sweep owns an agent.
-testAgent()("SecretSweep of stored nodes", (it) => {
+testAgent()("StoredSecretRedaction of stored memory nodes", (it) => {
   it.effect(
     "hides secrets stored before redaction, in the text and in everything made from it",
     () =>
       Effect.gen(function* () {
         const { project, session } = yield* TestEnv;
-        const nodes = yield* Nodes;
+        const memoryNodes = yield* MemoryNodes;
         const indexer = yield* Indexer;
         // Written the way it was before redaction existed: straight in. A statement, so it has a
         // vector to drop and make again.
-        const leaked = yield* nodes.append({
+        const leaked = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
           text: `GITHUB_TOKEN=${githubToken}\ndeploy ok`,
         });
-        const clean = yield* nodes.append({
+        const clean = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "assistant",
@@ -350,7 +355,7 @@ testAgent()("SecretSweep of stored nodes", (it) => {
         const count = Effect.fnUntraced(function* (sql: string, ...values: Array<string | number>) {
           return (yield* decodeCount(yield* sqlGet(sql, ...values))).count;
         });
-        // A text-only read of the lexical index: the nodes holding `phrase`, and those sharing a
+        // A text-only read of the lexical index: the memory nodes holding `phrase`, and those sharing a
         // morph term with `question`.
         const lexical = Effect.fnUntraced(function* (phrase: string, question: string) {
           const { result } = yield* (yield* VectorIndex).backend.read({
@@ -376,8 +381,9 @@ testAgent()("SecretSweep of stored nodes", (it) => {
         // The index held the token before the sweep, so the checks below mean something.
         expect(yield* tokenHits).toEqual({ text: [leaked.id], morph: [leaked.id] });
 
-        expect(yield* (yield* SecretSweep).run).toBe(1);
-        const text = (id: string) => value("SELECT text AS value FROM nodes WHERE id = ?", id);
+        expect(yield* (yield* StoredSecretRedaction).run).toBe(1);
+        const text = (id: string) =>
+          value("SELECT text AS value FROM memory_nodes WHERE id = ?", id);
         expect(yield* text(leaked.id)).toBe("GITHUB_TOKEN=[redacted:github]\ndeploy ok");
         expect(yield* text(clean.id)).toBe("배포가 끝났어요");
         // The search index lost the old text and holds the new one.
@@ -386,17 +392,17 @@ testAgent()("SecretSweep of stored nodes", (it) => {
         // Re-embedding and the lexical update ran inside the sweep; nothing is left pending.
         expect(
           yield* count(
-            `SELECT count(*) AS count FROM nodes node LEFT JOIN node_vectors v ON v.node_seq = node.seq WHERE v.node_seq IS NULL AND length(node.text) > 0 AND ${embeddedKindFilter}`,
+            `SELECT count(*) AS count FROM memory_nodes memory_node LEFT JOIN memory_node_vectors v ON v.memory_node_seq = memory_node.seq WHERE v.memory_node_seq IS NULL AND length(memory_node.text) > 0 AND ${embeddedKindFilter}`,
           ),
         ).toBe(0);
         expect(yield* count("SELECT count(*) AS count FROM lexical_changes")).toBe(0);
       }),
   );
 
-  it.effect("nodes stay immutable outside a sweep", () =>
+  it.effect("memory nodes stay immutable outside a sweep", () =>
     Effect.gen(function* () {
       const { project, session } = yield* TestEnv;
-      const node = yield* (yield* Nodes).append({
+      const memoryNode = yield* (yield* MemoryNodes).append({
         projectId: project.id,
         sessionId: session.id,
         kind: "user",
@@ -404,20 +410,24 @@ testAgent()("SecretSweep of stored nodes", (it) => {
       });
       expect(
         String(
-          (yield* Effect.flip(sqlRun("UPDATE nodes SET text = 'changed' WHERE seq = ?", node.seq)))
-            .reason.cause,
+          (yield* Effect.flip(
+            sqlRun("UPDATE memory_nodes SET text = 'changed' WHERE seq = ?", memoryNode.seq),
+          )).reason.cause,
         ),
-      ).toContain("nodes are immutable evidence");
+      ).toContain("memory nodes are immutable evidence");
       // Even with a permit, only the text may change.
-      yield* sqlRun("INSERT INTO secret_sweep_permits VALUES (?)", node.seq);
+      yield* sqlRun("INSERT INTO secret_redaction_permits VALUES (?)", memoryNode.seq);
       expect(
         String(
           (yield* Effect.flip(
-            sqlRun("UPDATE nodes SET kind = 'assistant' WHERE seq = ?", node.seq),
+            sqlRun("UPDATE memory_nodes SET kind = 'assistant' WHERE seq = ?", memoryNode.seq),
           )).reason.cause,
         ),
-      ).toContain("nodes are immutable evidence");
-      yield* sqlRun("DELETE FROM secret_sweep_permits WHERE node_seq = ?", node.seq);
+      ).toContain("memory nodes are immutable evidence");
+      yield* sqlRun(
+        "DELETE FROM secret_redaction_permits WHERE memory_node_seq = ?",
+        memoryNode.seq,
+      );
     }),
   );
 });

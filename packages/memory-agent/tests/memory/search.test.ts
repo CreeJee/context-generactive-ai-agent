@@ -14,7 +14,7 @@ import { expect } from "vite-plus/test";
 import { EmbedderRuntime, Embedder, EmbeddingError } from "../../src/memory/embedding/embedder.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { readStructuredEvidence } from "../../src/memory/evidence.ts";
 import { Reranker } from "../../src/memory/rerank/reranker.ts";
 import { Recorder } from "../../src/memory/record.ts";
@@ -22,7 +22,7 @@ import { type FindInput, MemorySearch, searchTuning } from "../../src/memory/sea
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { MemoryTools, MemoryToolScope } from "../../src/tools/memory.ts";
-import { scriptedRun } from "../support/loop-run.ts";
+import { scriptedRun } from "../support/scripted-run.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlRun } from "../support/sql.ts";
 
@@ -42,50 +42,50 @@ const freshProject = Effect.gen(function* () {
   return { project, session };
 });
 
-/** A fresh project whose only node is a user statement. */
+/** A fresh project whose only memory node is a user statement. */
 const otherProject = Effect.fnUntraced(function* (text: string) {
   const { project, session } = yield* freshProject;
-  const node = yield* (yield* Nodes).append({
+  const memoryNode = yield* (yield* MemoryNodes).append({
     projectId: project.id,
     sessionId: session.id,
     kind: "user",
     text,
   });
-  return { project, node };
+  return { project, memoryNode };
 });
 
 /** An earlier session in a fresh project: a decision, then the assistant reads a file about it. */
 const earlierSession = Effect.gen(function* () {
   const { project, session } = yield* freshProject;
-  const nodes = yield* Nodes;
+  const memoryNodes = yield* MemoryNodes;
   const at = { projectId: project.id, sessionId: session.id };
   const runId = `${session.id}:old-run`;
-  const decision = yield* nodes.append({
+  const decision = yield* memoryNodes.append({
     ...at,
     kind: "user",
     text: "저장소는 SQLite로 결정했다. Postgres는 과하다.",
   });
-  const answer = yield* nodes.append({
+  const answer = yield* memoryNodes.append({
     ...at,
     runId,
     kind: "assistant",
     text: "스키마를 확인할게요.",
-    links: [{ kind: "reply", nodeId: decision.id }],
+    links: [{ kind: "reply", memoryNodeId: decision.id }],
   });
-  const call = yield* nodes.append({
+  const call = yield* memoryNodes.append({
     ...at,
     runId,
     kind: "tool_call",
     text: 'read_file {"path":"schema.sql"}',
-    links: [{ kind: "calls", nodeId: answer.id }],
+    links: [{ kind: "calls", memoryNodeId: answer.id }],
     refs: ["schema.sql"],
   });
-  const result = yield* nodes.append({
+  const result = yield* memoryNodes.append({
     ...at,
     runId,
     kind: "tool_result",
-    text: "CREATE TABLE nodes (seq INTEGER PRIMARY KEY)",
-    links: [{ kind: "returns", nodeId: call.id }],
+    text: "CREATE TABLE memory_nodes (seq INTEGER PRIMARY KEY)",
+    links: [{ kind: "returns", memoryNodeId: call.id }],
   });
   return { project, session, decision, answer, call, result };
 });
@@ -104,7 +104,7 @@ const find = Effect.fnUntraced(function* (input: FindInput) {
 
 testAgent()("MemorySearch.find", (it) => {
   it.effect(
-    "seeds from vector and text matches, then reaches linked evidence through the graph",
+    "seeds from vector and text matches, then reaches linked evidence through the link",
     () =>
       Effect.gen(function* () {
         const earlier = yield* earlierSession;
@@ -121,7 +121,7 @@ testAgent()("MemorySearch.find", (it) => {
         expect(result.coverage?.unindexed).toBe(0);
         expect(match(earlier.decision.id)?.foundBy).toMatch(/vector|text/);
         expect(match(earlier.result.id)).toMatchObject({
-          foundBy: "graph",
+          foundBy: "link",
           fromOtherProject: false,
         });
         expect(match(earlier.result.id)?.path.map((hop) => hop.kind)).toEqual([
@@ -132,26 +132,26 @@ testAgent()("MemorySearch.find", (it) => {
       }),
   );
 
-  it.effect("includes other projects unless they opted out of cross-project recall", () =>
+  it.effect("includes other projects unless they opted out of cross-project memory search", () =>
     Effect.gen(function* () {
       const { project } = yield* freshProject;
       const shared = yield* otherProject("다른 프로젝트도 SQLite를 쓰기로 했다");
       const excluded = yield* otherProject("비공개 프로젝트의 SQLite 설정");
-      yield* (yield* Projects).setCrossRecallExcluded(excluded.project.id, true);
+      yield* (yield* Projects).setCrossProjectMemorySearchExcluded(excluded.project.id, true);
       yield* indexAll;
       const across = yield* find({ query: "SQLite", projectId: project.id, crossProject: true });
-      expect(across.matches.find((match) => match.id === shared.node.id)).toMatchObject({
+      expect(across.matches.find((match) => match.id === shared.memoryNode.id)).toMatchObject({
         fromOtherProject: true,
         projectId: shared.project.id,
       });
-      expect(across.matches.map((match) => match.id)).not.toContain(excluded.node.id);
+      expect(across.matches.map((match) => match.id)).not.toContain(excluded.memoryNode.id);
       expect(
         (yield* find({ query: "SQLite", projectId: project.id, crossProject: false })).matches,
       ).toEqual([]);
     }),
   );
 
-  it.effect("reads memory as it was before a node was stored, through the graph too", () =>
+  it.effect("reads memory as it was before a memory node was stored, through the link too", () =>
     Effect.gen(function* () {
       const earlier = yield* earlierSession;
       yield* indexAll;
@@ -174,7 +174,7 @@ testAgent()("MemorySearch.find", (it) => {
   it.effect("keeps the project's matches when reading the other projects fails, and says why", () =>
     Effect.gen(function* () {
       const { project, session } = yield* freshProject;
-      const own = yield* (yield* Nodes).append({
+      const own = yield* (yield* MemoryNodes).append({
         projectId: project.id,
         sessionId: session.id,
         kind: "user",
@@ -217,14 +217,14 @@ testAgent()("MemorySearch.find", (it) => {
         elapsedMs: expect.any(Number),
       });
       expect(result.matches.map((match) => match.id)).toContain(own.id);
-      expect(result.matches.map((match) => match.id)).not.toContain(shared.node.id);
+      expect(result.matches.map((match) => match.id)).not.toContain(shared.memoryNode.id);
     }),
   );
 
   it.effect("answers without the coverage counts when they do not come in time", () =>
     Effect.gen(function* () {
       const { project, session } = yield* freshProject;
-      const own = yield* (yield* Nodes).append({
+      const own = yield* (yield* MemoryNodes).append({
         projectId: project.id,
         sessionId: session.id,
         kind: "user",
@@ -253,17 +253,17 @@ testAgent()("MemorySearch.find", (it) => {
   it.effect("leaves out a read that a later read of the changed file superseded", () =>
     Effect.gen(function* () {
       const { project, session } = yield* freshProject;
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const at = { projectId: project.id, sessionId: session.id };
       const read = Effect.fnUntraced(function* (content: string, sha256: string) {
-        const call = yield* nodes.append({
+        const call = yield* memoryNodes.append({
           ...at,
           kind: "tool_call",
           text: 'read_file {"path":"config.toml"}',
           detail: { toolName: "read_file" },
           refs: ["config.toml"],
         });
-        return yield* nodes.append({
+        return yield* memoryNodes.append({
           ...at,
           kind: "tool_result",
           text: yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
@@ -272,7 +272,7 @@ testAgent()("MemorySearch.find", (it) => {
             content,
           }),
           detail: { toolName: "read_file", ok: true },
-          links: [{ kind: "returns", nodeId: call.id }],
+          links: [{ kind: "returns", memoryNodeId: call.id }],
         });
       });
       const found = Effect.map(
@@ -290,16 +290,16 @@ testAgent()("MemorySearch.find", (it) => {
       expect(after).toContain(changed.id);
       expect(after).not.toContain(first.id);
       expect(after).not.toContain(unchanged.id);
-      expect((yield* nodes.get(first.id))?.text).toContain("retries = 2");
+      expect((yield* memoryNodes.get(first.id))?.text).toContain("retries = 2");
     }),
   );
 
-  it.effect("finds a node whatever particles and endings the question uses", () =>
+  it.effect("finds a memory node whatever particles and endings the question uses", () =>
     Effect.gen(function* () {
       const { project, session } = yield* freshProject;
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const append = (text: string) =>
-        nodes.append({ projectId: project.id, sessionId: session.id, kind: "user", text });
+        memoryNodes.append({ projectId: project.id, sessionId: session.id, kind: "user", text });
       const target = yield* append("결제모듈은 토스페이먼츠로 연동하기로 했다");
       yield* append("회의실 예약은 금요일까지");
       yield* append("디자인 시안은 다음 주에 공유");
@@ -320,29 +320,29 @@ testAgent()("MemorySearch.find", (it) => {
     () =>
       Effect.gen(function* () {
         const { project, session } = yield* freshProject;
-        const nodes = yield* Nodes;
-        // A card's agent: a named subagent whose session sits under the Goal's conversation.
+        const memoryNodes = yield* MemoryNodes;
+        // A Goal task's agent: a named subagent whose session sits under the Goal's conversation.
         yield* sqlRun(
           `INSERT INTO subagents
-           (id, session_id, name, status, parent_run_id, last_task, created_at, updated_at)
-         VALUES ('card-agent', ?, 'card-c1-g1', 'completed', 'run', 'task', 1, 1)`,
+ (id, session_id, name, status, parent_run_id, last_request, created_at, updated_at)
+         VALUES ('goal-task-agent', ?,'goal-task-c1-g1', 'completed', 'run', 'task', 1, 1)`,
           session.id,
         );
         yield* sqlRun(
           `INSERT INTO sessions (id, project_id, created_at, parent_session_id)
-         VALUES ('subagent-card-agent', ?, 'now', ?)`,
+         VALUES ('subagent-goal-task-agent', ?, 'now', ?)`,
           project.id,
           session.id,
         );
-        const own = yield* nodes.append({
+        const own = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
           text: "배포 스크립트는 블루그린으로 바꾸자",
         });
-        const card = yield* nodes.append({
+        const goalTask = yield* memoryNodes.append({
           projectId: project.id,
-          sessionId: "subagent-card-agent",
+          sessionId: "subagent-goal-task-agent",
           kind: "assistant",
           text: "블루그린 배포 스크립트를 deploy.sh에 넣었다",
         });
@@ -353,10 +353,10 @@ testAgent()("MemorySearch.find", (it) => {
           crossProject: false,
         });
         const byId = (id: string) => result.matches.find((match) => match.id === id);
-        expect(byId(card.id)).toMatchObject({
-          sessionId: "subagent-card-agent",
+        expect(byId(goalTask.id)).toMatchObject({
+          sessionId: "subagent-goal-task-agent",
           parentSessionId: session.id,
-          agent: "card-c1-g1",
+          agent: "goal-task-c1-g1",
         });
         expect(byId(own.id)).toMatchObject({ parentSessionId: null, agent: null });
       }),
@@ -367,31 +367,31 @@ testAgent()("MemorySearch.find", (it) => {
     () =>
       Effect.gen(function* () {
         const { project, session } = yield* freshProject;
-        const nodes = yield* Nodes;
+        const memoryNodes = yield* MemoryNodes;
         const at = { projectId: project.id, sessionId: session.id };
-        const read = yield* nodes.append({
+        const read = yield* memoryNodes.append({
           ...at,
           kind: "tool_result",
           text: "retries: 3",
           detail: { toolName: "read_file", toolCallId: "call-1", ok: true },
         });
-        const first = yield* nodes.append({
+        const first = yield* memoryNodes.append({
           ...at,
           kind: "note",
           text: "재시도 횟수는 세 번이다",
           detail: { memo: "found" },
           inFlow: false,
-          links: [{ kind: "cites", nodeId: read.id }],
+          links: [{ kind: "cites", memoryNodeId: read.id }],
         });
-        const later = yield* nodes.append({
+        const later = yield* memoryNodes.append({
           ...at,
           kind: "note",
           text: "재시도 횟수는 호출마다 세 번이다",
           detail: { memo: "found" },
           inFlow: false,
           links: [
-            { kind: "cites", nodeId: read.id },
-            { kind: "supersedes", nodeId: first.id },
+            { kind: "cites", memoryNodeId: read.id },
+            { kind: "supersedes", memoryNodeId: first.id },
           ],
         });
         yield* indexAll;
@@ -420,11 +420,11 @@ testAgent()("MemorySearch.find", (it) => {
       const earlier = yield* earlierSession;
       const { project } = earlier;
       const hidden = yield* otherProject("비공개 메모");
-      yield* (yield* Projects).setCrossRecallExcluded(hidden.project.id, true);
+      yield* (yield* Projects).setCrossProjectMemorySearchExcluded(hidden.project.id, true);
       yield* indexAll;
       const newSession = yield* (yield* Sessions).create(project.id);
-      const nodes = yield* Nodes;
-      const question = yield* nodes.append({
+      const memoryNodes = yield* MemoryNodes;
+      const question = yield* memoryNodes.append({
         projectId: project.id,
         sessionId: newSession.id,
         kind: "user",
@@ -449,7 +449,7 @@ testAgent()("MemorySearch.find", (it) => {
             toolCalls: [
               call("c2", "read_evidence", { id: earlier.decision.id }),
               call("c3", "trace_evidence", { id: earlier.result.id }),
-              call("c4", "read_evidence", { id: hidden.node.id }),
+              call("c4", "read_evidence", { id: hidden.memoryNode.id }),
             ],
           },
           { text: "이전 세션에서 SQLite로 결정했습니다." },
@@ -462,10 +462,10 @@ testAgent()("MemorySearch.find", (it) => {
       const results = MutableHashMap.fromIterable(
         Iterable.map(
           Iterable.filter(
-            yield* nodes.session(newSession.id),
-            (node) => node.kind === "tool_result",
+            yield* memoryNodes.session(newSession.id),
+            (memoryNode) => memoryNode.kind === "tool_result",
           ),
-          (node) => [node.detail.toolCallId, node.text],
+          (memoryNode) => [memoryNode.detail.toolCallId, memoryNode.text],
         ),
       );
       const output = <S extends Schema.Top>(id: string, schema: S) =>
@@ -498,51 +498,51 @@ testAgent()("MemorySearch.find", (it) => {
         nextOffset: null,
         sessionId: earlier.session.id,
       });
-      expect(traced.chain.map((node) => node.id)).toEqual([
+      expect(traced.chain.map((memoryNode) => memoryNode.id)).toEqual([
         earlier.result.id,
         earlier.call.id,
         earlier.answer.id,
         earlier.decision.id,
       ]);
-      expect(refused).toEqual({ error: "not_found", id: hidden.node.id });
+      expect(refused).toEqual({ error: "not_found", id: hidden.memoryNode.id });
     }),
   );
 
   it.effect("leaves out self-referential memory tool calls and results from search", () =>
     Effect.gen(function* () {
       const { project, session } = yield* freshProject;
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const at = { projectId: project.id, sessionId: session.id };
-      const decision = yield* nodes.append({
+      const decision = yield* memoryNodes.append({
         ...at,
         kind: "user",
         text: "브리지 인증은 OAuth 토큰 캐시를 쓰기로 결정했다.",
       });
-      const findCall = yield* nodes.append({
+      const findCall = yield* memoryNodes.append({
         ...at,
         kind: "tool_call",
         text: 'find_memory {"query":"OAuth 토큰 캐시"}',
         detail: { toolName: "find_memory", toolCallId: "m-call-1" },
       });
-      const findResult = yield* nodes.append({
+      const findResult = yield* memoryNodes.append({
         ...at,
         kind: "tool_result",
         text: '{"matches":[{"snippet":"OAuth 토큰 캐시를 쓰기로 결정했다."}]}',
         detail: { toolName: "find_memory", toolCallId: "m-call-1", ok: true },
-        links: [{ kind: "returns", nodeId: findCall.id }],
+        links: [{ kind: "returns", memoryNodeId: findCall.id }],
       });
-      const mcpCall = yield* nodes.append({
+      const mcpCall = yield* memoryNodes.append({
         ...at,
         kind: "tool_call",
         text: 'mcp__context-agent__read_evidence {"id":"123"}',
         detail: { toolName: "mcp__context-agent__read_evidence", toolCallId: "m-call-2" },
       });
-      const mcpResult = yield* nodes.append({
+      const mcpResult = yield* memoryNodes.append({
         ...at,
         kind: "tool_result",
         text: "OAuth 토큰 캐시 원문 결과",
         detail: { toolName: "mcp__context-agent__read_evidence", toolCallId: "m-call-2", ok: true },
-        links: [{ kind: "returns", nodeId: mcpCall.id }],
+        links: [{ kind: "returns", memoryNodeId: mcpCall.id }],
       });
       yield* indexAll;
       const result = yield* find({
@@ -556,7 +556,7 @@ testAgent()("MemorySearch.find", (it) => {
       expect(ids).not.toContain(findResult.id);
       expect(ids).not.toContain(mcpCall.id);
       expect(ids).not.toContain(mcpResult.id);
-      expect((yield* nodes.session(session.id)).map((node) => node.id)).toEqual([
+      expect((yield* memoryNodes.session(session.id)).map((memoryNode) => memoryNode.id)).toEqual([
         decision.id,
         findCall.id,
         findResult.id,
@@ -567,66 +567,66 @@ testAgent()("MemorySearch.find", (it) => {
   );
 
   it.effect(
-    "blocks sibling tool-call fan-out and prioritizes direct seeds over graph-expanded tools",
+    "blocks sibling tool-call fan-out and prioritizes direct seeds over link-expanded tools",
     () =>
       Effect.gen(function* () {
         const { project, session } = yield* freshProject;
         const otherSession = yield* (yield* Sessions).create(project.id);
-        const nodes = yield* Nodes;
-        const userNode = yield* nodes.append({
+        const memoryNodes = yield* MemoryNodes;
+        const userEntry = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
           text: "스택 크래시 원인 확인해 줘",
         });
-        const assistant = yield* nodes.append({
+        const assistant = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "assistant",
           text: "로그를 먼저 살펴볼게요.",
-          links: [{ kind: "reply", nodeId: userNode.id }],
+          links: [{ kind: "reply", memoryNodeId: userEntry.id }],
         });
-        const matchedCall = yield* nodes.append({
+        const matchedCall = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "tool_call",
           text: 'read_file {"path":"crash.log"}',
           detail: { toolName: "read_file", toolCallId: "c-crash" },
-          links: [{ kind: "calls", nodeId: assistant.id }],
+          links: [{ kind: "calls", memoryNodeId: assistant.id }],
         });
-        const matchedResult = yield* nodes.append({
+        const matchedResult = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "tool_result",
           text: "E_UNIQUE_STACK_CRASH at worker startup",
           detail: { toolName: "read_file", toolCallId: "c-crash", ok: true },
-          links: [{ kind: "returns", nodeId: matchedCall.id }],
+          links: [{ kind: "returns", memoryNodeId: matchedCall.id }],
         });
         const siblingCalls = yield* Effect.forEach(
           [1, 2, 3, 4],
           (index) =>
             Effect.gen(function* () {
-              const call = yield* nodes.append({
+              const call = yield* memoryNodes.append({
                 projectId: project.id,
                 sessionId: session.id,
                 kind: "tool_call",
                 text: `run_shell {"command":"unrelated-${index}"}`,
                 detail: { toolName: "run_shell", toolCallId: `c-sib-${index}` },
-                links: [{ kind: "calls", nodeId: assistant.id }],
+                links: [{ kind: "calls", memoryNodeId: assistant.id }],
               });
-              const result = yield* nodes.append({
+              const result = yield* memoryNodes.append({
                 projectId: project.id,
                 sessionId: session.id,
                 kind: "tool_result",
                 text: `unrelated output ${index}`,
                 detail: { toolName: "run_shell", toolCallId: `c-sib-${index}`, ok: true },
-                links: [{ kind: "returns", nodeId: call.id }],
+                links: [{ kind: "returns", memoryNodeId: call.id }],
               });
               return { call, result };
             }),
           { concurrency: 1 },
         );
-        const directStatement = yield* nodes.append({
+        const directStatement = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: otherSession.id,
           kind: "user",
@@ -642,14 +642,14 @@ testAgent()("MemorySearch.find", (it) => {
         const exactIds = exact.matches.map((match) => match.id);
         expect(exactIds).toContain(matchedResult.id);
         expect(exactIds).toContain(directStatement.id);
-        expect(exactIds).toContain(userNode.id);
+        expect(exactIds).toContain(userEntry.id);
         siblingCalls.forEach((sibling) => {
           expect(exactIds).not.toContain(sibling.call.id);
           expect(exactIds).not.toContain(sibling.result.id);
         });
 
-        // Expanding from `assistant` must not let graph-expanded tools crowd out direct seeds.
-        const directInFocused = yield* nodes.append({
+        // Expanding from `assistant` must not let link-expanded tools crowd out direct seeds.
+        const directInFocused = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: otherSession.id,
           kind: "assistant",
@@ -672,8 +672,8 @@ testAgent()("MemorySearch.find", (it) => {
   it.effect("aligns snippet and matchedSpan to the matched region of a long lexical hit", () =>
     Effect.gen(function* () {
       const { project, session } = yield* freshProject;
-      const nodes = yield* Nodes;
-      const longOutput = yield* nodes.append({
+      const memoryNodes = yield* MemoryNodes;
+      const longOutput = yield* memoryNodes.append({
         projectId: project.id,
         sessionId: session.id,
         kind: "tool_result",
@@ -703,46 +703,46 @@ testAgent()("MemorySearch.find", (it) => {
   );
 
   it.effect(
-    "retains graph-expanded tool evidence even when noise statements fill the vector list",
+    "retains link-expanded tool evidence even when noise statements fill the vector list",
     () =>
       Effect.gen(function* () {
         const { project, session } = yield* freshProject;
-        const nodes = yield* Nodes;
+        const memoryNodes = yield* MemoryNodes;
         const at = { projectId: project.id, sessionId: session.id };
         yield* Effect.forEach(
           Array.from({ length: 15 }, (_, index) => index + 1),
           (index) =>
-            nodes.append({
+            memoryNodes.append({
               ...at,
               kind: "user",
               text: `오늘 일정과 작업 메모 #${index} sqlite decision background context`,
             }),
           { concurrency: 1 },
         );
-        const decision = yield* nodes.append({
+        const decision = yield* memoryNodes.append({
           ...at,
           kind: "user",
           text: "SQLite로 결정했던 이유",
         });
-        const answer = yield* nodes.append({
+        const answer = yield* memoryNodes.append({
           ...at,
           kind: "assistant",
           text: "테이블 구조를 확인하고 답할게요.",
-          links: [{ kind: "reply", nodeId: decision.id }],
+          links: [{ kind: "reply", memoryNodeId: decision.id }],
         });
-        const call = yield* nodes.append({
+        const call = yield* memoryNodes.append({
           ...at,
           kind: "tool_call",
           text: 'run_shell {"command":"sqlite3 .schema"}',
           detail: { toolName: "run_shell", toolCallId: "c-h1" },
-          links: [{ kind: "calls", nodeId: answer.id }],
+          links: [{ kind: "calls", memoryNodeId: answer.id }],
         });
-        const result = yield* nodes.append({
+        const result = yield* memoryNodes.append({
           ...at,
           kind: "tool_result",
-          text: "CREATE TABLE nodes (seq INTEGER PRIMARY KEY)",
+          text: "CREATE TABLE memory_nodes (seq INTEGER PRIMARY KEY)",
           detail: { toolName: "run_shell", toolCallId: "c-h1", ok: true },
-          links: [{ kind: "returns", nodeId: call.id }],
+          links: [{ kind: "returns", memoryNodeId: call.id }],
         });
         yield* indexAll;
         const found = yield* find({
@@ -755,38 +755,38 @@ testAgent()("MemorySearch.find", (it) => {
       }),
   );
 
-  it.effect("follows 1:1 returns(out) through touches edges across tool calls", () =>
+  it.effect("follows 1:1 returns(out) through touches memory edges across tool calls", () =>
     Effect.gen(function* () {
       const { project, session } = yield* freshProject;
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const at = { projectId: project.id, sessionId: session.id };
-      const firstCall = yield* nodes.append({
+      const firstCall = yield* memoryNodes.append({
         ...at,
         kind: "tool_call",
         text: 'read_file {"path":"src/config.ts"}',
         detail: { toolName: "read_file", toolCallId: "c-touch-1" },
         refs: ["src/config.ts"],
       });
-      yield* nodes.append({
+      yield* memoryNodes.append({
         ...at,
         kind: "tool_result",
         text: "UNIQUE_FIRST_REF_TOKEN=1",
         detail: { toolName: "read_file", toolCallId: "c-touch-1", ok: true },
-        links: [{ kind: "returns", nodeId: firstCall.id }],
+        links: [{ kind: "returns", memoryNodeId: firstCall.id }],
       });
-      const laterCall = yield* nodes.append({
+      const laterCall = yield* memoryNodes.append({
         ...at,
         kind: "tool_call",
         text: 'edit_file {"path":"src/config.ts"}',
         detail: { toolName: "edit_file", toolCallId: "c-touch-2" },
         refs: ["src/config.ts"],
       });
-      const laterResult = yield* nodes.append({
+      const laterResult = yield* memoryNodes.append({
         ...at,
         kind: "tool_result",
         text: "Updated timeout in src/config.ts",
         detail: { toolName: "edit_file", toolCallId: "c-touch-2", ok: true },
-        links: [{ kind: "returns", nodeId: laterCall.id }],
+        links: [{ kind: "returns", memoryNodeId: laterCall.id }],
       });
       yield* indexAll;
       const found = yield* find({
@@ -801,22 +801,22 @@ testAgent()("MemorySearch.find", (it) => {
   it.effect("excludes removed progress-memo tombstones from search results", () =>
     Effect.gen(function* () {
       const { project, session } = yield* freshProject;
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const at = { projectId: project.id, sessionId: session.id };
-      const memo = yield* nodes.append({
+      const memo = yield* memoryNodes.append({
         ...at,
         kind: "note",
         text: "배포 포트는 8080이다",
         detail: { memo: "open" },
       });
-      const tombstone = yield* nodes.append({
+      const tombstone = yield* memoryNodes.append({
         ...at,
         kind: "note",
         text: "removed",
         detail: { memo: "removed" },
-        links: [{ kind: "supersedes", nodeId: memo.id }],
+        links: [{ kind: "supersedes", memoryNodeId: memo.id }],
       });
-      yield* nodes.append({
+      yield* memoryNodes.append({
         ...at,
         kind: "user",
         text: "배포 포트 8080 확정",
@@ -845,19 +845,19 @@ testAgent({ searchTuning: { ...searchTuning, morph: false } })(
       Effect.gen(function* () {
         const { project, session } = yield* freshProject;
         const excluded = yield* otherProject("shared vector text");
-        const nodes = yield* Nodes;
+        const memoryNodes = yield* MemoryNodes;
         const distractors = yield* Effect.forEach(
           Array.from({ length: 50 }),
           () =>
-            nodes.append({
+            memoryNodes.append({
               projectId: excluded.project.id,
-              sessionId: excluded.node.sessionId,
+              sessionId: excluded.memoryNode.sessionId,
               kind: "user",
               text: "shared vector text",
             }),
           { concurrency: 1 },
         );
-        const target = yield* nodes.append({
+        const target = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
@@ -881,15 +881,15 @@ testAgent({ searchTuning: { ...searchTuning, morph: false } })(
       () =>
         Effect.gen(function* () {
           const { project, session } = yield* freshProject;
-          const nodes = yield* Nodes;
+          const memoryNodes = yield* MemoryNodes;
           const at = { projectId: project.id, sessionId: session.id };
-          yield* nodes.append({ ...at, kind: "user", text: "개발 서버를 띄워 줘" });
-          const output = yield* nodes.append({
+          yield* memoryNodes.append({ ...at, kind: "user", text: "개발 서버를 띄워 줘" });
+          const output = yield* memoryNodes.append({
             ...at,
             kind: "tool_result",
             text: "Error: listen EADDRINUSE: address already in use 127.0.0.1:5174",
           });
-          yield* nodes.append({ ...at, kind: "assistant", text: "다른 포트로 옮길게요." });
+          yield* memoryNodes.append({ ...at, kind: "assistant", text: "다른 포트로 옮길게요." });
           yield* indexAll;
           // Only the statements have vectors, so the vector ranking is all statements.
           const result = yield* find({ query: "EADDRINUSE 5174", projectId: project.id });
@@ -968,11 +968,11 @@ testAgent({ reranker: markerReranker })("MemorySearch.find with a reranker", (it
   it.effect("reorders the matches by the reranker only when asked, keeping the fused scale", () =>
     Effect.gen(function* () {
       const { project, session } = yield* freshProject;
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const at = { projectId: project.id, sessionId: session.id, kind: "user" as const };
-      yield* nodes.append({ ...at, text: "검색 설정 이야기를 했다" });
-      yield* nodes.append({ ...at, text: "검색 설정 이야기를 또 했다" });
-      const answer = yield* nodes.append({ ...at, text: "검색 설정의 정답" });
+      yield* memoryNodes.append({ ...at, text: "검색 설정 이야기를 했다" });
+      yield* memoryNodes.append({ ...at, text: "검색 설정 이야기를 또 했다" });
+      const answer = yield* memoryNodes.append({ ...at, text: "검색 설정의 정답" });
       yield* indexAll;
       const query = { query: "검색 설정 이야기", projectId: project.id, crossProject: false };
       const fused = yield* find(query);
@@ -1007,16 +1007,16 @@ testAgent({ reranker: headWindowReranker })(
       () =>
         Effect.gen(function* () {
           const { project, session } = yield* freshProject;
-          const nodes = yield* Nodes;
+          const memoryNodes = yield* MemoryNodes;
           const at = { projectId: project.id, sessionId: session.id };
-          const toolHit = yield* nodes.append({
+          const toolHit = yield* memoryNodes.append({
             ...at,
             kind: "tool_result",
             text: "검색 설정 로그 출력 정답",
             detail: { toolName: "run_shell", toolCallId: "r-tool", ok: true },
           });
-          yield* nodes.append({ ...at, kind: "user", text: "검색 설정 이야기를 했다" });
-          const lateAnswer = yield* nodes.append({
+          yield* memoryNodes.append({ ...at, kind: "user", text: "검색 설정 이야기를 했다" });
+          const lateAnswer = yield* memoryNodes.append({
             ...at,
             kind: "user",
             text: `${"앞부분은 다른 작업 메모입니다. ".repeat(120)}검색 설정의 정답`,
@@ -1037,14 +1037,14 @@ testAgent({ reranker: headWindowReranker })(
     it.effect("still lets exact identifier queries promote a matching tool output", () =>
       Effect.gen(function* () {
         const { project, session } = yield* freshProject;
-        const nodes = yield* Nodes;
+        const memoryNodes = yield* MemoryNodes;
         const at = { projectId: project.id, sessionId: session.id };
-        const statement = yield* nodes.append({
+        const statement = yield* memoryNodes.append({
           ...at,
           kind: "user",
           text: "개발 서버를 EADDRINUSE 때문에 확인해 줘",
         });
-        const output = yield* nodes.append({
+        const output = yield* memoryNodes.append({
           ...at,
           kind: "tool_result",
           text: "Error: listen EADDRINUSE: address already in use 127.0.0.1:5174",

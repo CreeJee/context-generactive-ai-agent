@@ -80,11 +80,11 @@ impl CacheLease {
     }
 }
 
-/// The vectors and which node each belongs to, changed together under one lock so a read's
+/// The vectors and which memory node each belongs to, changed together under one lock so a read's
 /// allowlist always names vectors the index holds.
 pub(crate) struct Vectors {
     pub(crate) index: IdMapIndex,
-    /// The node and holder of each vector `attach_owners` found; reads build their allowlist here.
+    /// The memory node and holder of each vector `attach_owners` found; reads build their allowlist here.
     pub(crate) owners: owners::Owners,
 }
 
@@ -92,7 +92,7 @@ static SHARED: shared::Registry<RwLock<Vectors>> = shared::Registry::new();
 
 /// The owner worker changes the index; reader workers of the same process search it through
 /// `attach` at the same time. A change waits for the reads holding the lock, and a read waits only
-/// for a change in progress (docs/vector-index-design.md, step 3).
+/// for a change in progress.
 #[napi]
 pub struct VectorIndex {
     /// `None` after `close`: later calls fail instead of reaching the released index.
@@ -236,8 +236,8 @@ impl VectorIndex {
         allowed_ids: Option<Vec<String>>,
     ) -> ControlledSearchResult {
         let Ok(vectors) = self.read() else {
-            return search_control::outcome(
-                search_control::Outcome::IndexFailed,
+            return search_control::empty_result(
+                search_control::SearchStatus::IndexFailed,
                 std::time::Instant::now(),
             );
         };
@@ -260,8 +260,8 @@ impl VectorIndex {
         vectors.owners.remove(id);
         Ok(removed)
     }
-    /// Reads from `session` the node and holder of `ids`, or of every vector when omitted, and
-    /// keeps them for reads. A vector whose node the database does not have stays unowned: no read
+    /// Reads from `session` the memory node and holder of `ids`, or of every vector when omitted, and
+    /// keeps them for reads. A vector whose memory node the database does not have stays unowned: no read
     /// finds it. Returns how many vectors the index now owns. The database is read before the
     /// lock is taken, so reads go on meanwhile.
     #[napi]

@@ -2,7 +2,7 @@ import { Effect, FileSystem, Path, Schedule, Schema } from "effect";
 import { expect, vi } from "vite-plus/test";
 import { Attachments } from "../../src/attachments/attachments.ts";
 import { attachmentIdOf } from "../../src/attachments/urls.ts";
-import { CardVerifier } from "../../src/kanban/card-agent.ts";
+import { GoalTaskVerifier } from "../../src/goal-board/goal-task-agent.ts";
 import { defaultMcpClientName, type EditorMcpServer, noMcpHints } from "../../src/mcp/contracts.ts";
 import {
   type McpRunTools,
@@ -10,11 +10,11 @@ import {
   McpServerState,
   mcpToolName,
 } from "../../src/mcp/servers.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
-import { PermissionReviews } from "../../src/permissions/reviews.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
+import { ApprovalDecisions } from "../../src/approvals/reviews.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { discoveryToolName } from "../../src/tools/discovery.ts";
+import { readDeferredToolsName } from "../../src/tools/deferred.ts";
 import { openPage, scopedCallId, sessionScopedResponder } from "../support/chat-client.ts";
 import { matchGolden, toolRequestBodies } from "../support/requests.ts";
 import { fakeServer, lines } from "../support/fake-mcp.ts";
@@ -35,7 +35,7 @@ const processAlive = (pid: number) => {
   }
 };
 
-/** An `mcp.json` / `.mcp.json` file as tests write it, including entries the app must reject. */
+/** An `mcp.json` / `.mcp.json` file as tests write it, including entries the engine must reject. */
 interface McpJson {
   readonly mcpServers: Readonly<
     Record<
@@ -160,7 +160,7 @@ testAgent()("MCP servers of a project", (it) => {
         const { project, fake } = yield* freshProject;
         yield* writeJson(fake.config, { mcpServers: { fake: fake.entry() } });
         yield* servers.setTrusted(project, "project", "fake", true);
-        expect((yield* servers.runTools(project)).tools.map((tool) => tool.lazy)).toEqual([
+        expect((yield* servers.runTools(project)).tools.map((tool) => tool.deferred)).toEqual([
           true,
           true,
         ]);
@@ -256,21 +256,6 @@ testAgent()("MCP servers of a project", (it) => {
           Effect.flatMap(runEcho, (tool) => tool.prepare({ count: 1 })),
         );
         expect(rejected.message).toContain('required property "text"');
-      }),
-    serverStartTimeout,
-  );
-
-  it.effect(
-    "read-only phases get only the tools a server marks read-only",
-    () =>
-      Effect.gen(function* () {
-        const servers = yield* McpServers;
-        const { project, fake } = yield* freshProject;
-        yield* writeJson(fake.config, { mcpServers: { fake: fake.entry() } });
-        yield* servers.setTrusted(project, "project", "fake", true);
-        const { tools, guides } = yield* servers.readOnlyRunTools(project);
-        expect(tools.map((tool) => tool.tool.name)).toEqual([mcpToolName("fake", "where")]);
-        expect(guides.map((guide) => guide.server)).toEqual(["fake"]);
       }),
     serverStartTimeout,
   );
@@ -390,7 +375,7 @@ testAgent()("MCP servers of a project", (it) => {
   );
 
   it.effect(
-    "a Goal's cards get every tool of an editor's server, and only the read-only tools of a configured one",
+    "a Goal's Goal tasks get every tool of an editor's server, and only the read-only tools of a configured one",
     () =>
       Effect.gen(function* () {
         const servers = yield* McpServers;
@@ -399,7 +384,7 @@ testAgent()("MCP servers of a project", (it) => {
         yield* servers.setTrusted(project, "project", "fake", true);
         const session = (yield* (yield* Sessions).create(project.id)).id;
         yield* servers.setEditorServers(session, [editorEntry("editor", fake)]);
-        const { tools, guides } = yield* servers.cardRunTools(project, session);
+        const { tools, guides } = yield* servers.goalTaskAgentTools(project, session);
         expect(tools.map((tool) => tool.tool.name)).toEqual([
           mcpToolName("fake", "where"),
           mcpToolName("editor", "echo"),
@@ -418,8 +403,10 @@ testAgent()("MCP servers of a project", (it) => {
         const { project, fake } = yield* freshProject;
         yield* writeJson(fake.config, { mcpServers: { fake: fake.entry() } });
         yield* servers.setTrusted(project, "project", "fake", true);
-        const readOnlyNames = Effect.map(servers.readOnlyRunTools(project), ({ tools }) =>
-          tools.map((tool) => tool.tool.name),
+        const session = (yield* (yield* Sessions).create(project.id)).id;
+        const readOnlyNames = Effect.map(
+          servers.goalTaskAgentTools(project, session),
+          ({ tools }) => tools.map((tool) => tool.tool.name),
         );
         const set = (tool: string, value: boolean | null) =>
           servers.setToolHint(project, {
@@ -649,7 +636,7 @@ testAgent()("MCP servers behind OAuth", (it) => {
             : undefined,
         );
         expect(new URL(authorizationUrl).searchParams.get("code_challenge_method")).toBe("S256");
-        // The browser: the authorization server consents at once and sends it back to the app.
+        // The browser: the authorization server consents at once and sends it back to the engine.
         const callback = yield* (yield* testHttpClient()).get(authorizationUrl);
         expect(callback.status).toBe(200);
         const connected = yield* servers.overview(project).pipe(
@@ -733,7 +720,7 @@ const mcpChat = Effect.fnUntraced(function* (mode: "ask" | "auto") {
   yield* (yield* McpServers).setTrusted(project, "project", "fake", true);
   const session = (yield* (yield* Sessions).create(project.id)).id;
   const page = yield* openPage(session);
-  yield* page.send(`call ${discoveryToolName} {"toolNames":["mcp_fake__echo"]}`);
+  yield* page.send(`call ${readDeferredToolsName} {"toolNames":["mcp_fake__echo"]}`);
   return { page, session, callId: scopedCallId("call-mcp_fake__echo", session) };
 });
 
@@ -744,10 +731,10 @@ const mcpChat = Effect.fnUntraced(function* (mode: "ask" | "auto") {
 const editorChat = Effect.fnUntraced(function* (mode: "ask" | "auto" | "supervised", own: boolean) {
   const { project, fake } = yield* freshProject;
   yield* selectTestModel();
-  const session = (yield* (yield* Sessions).create(project.id, null, null, null, mode)).id;
+  const session = (yield* (yield* Sessions).create(project.id, null, null, mode)).id;
   yield* (yield* McpServers).setEditorServers(session, [{ ...editorEntry("editor", fake), own }]);
   const page = yield* openPage(session);
-  yield* page.send(`call ${discoveryToolName} {"toolNames":["mcp_editor__echo"]}`);
+  yield* page.send(`call ${readDeferredToolsName} {"toolNames":["mcp_editor__echo"]}`);
   return { page, session, callId: scopedCallId("call-mcp_editor__echo", session) };
 });
 
@@ -756,7 +743,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
   "MCP tool calls in a chat",
   (it) => {
     it.effect(
-      "a card verifier gets the read-only MCP tools, told they show the main folder",
+      "a Goal task verifier gets the read-only MCP tools, told they show the main folder",
       () =>
         Effect.gen(function* () {
           const env = yield* TestEnv;
@@ -765,18 +752,18 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           yield* selectTestModel();
           yield* (yield* McpServers).setTrusted(project, "project", "fake", true);
           const session = (yield* (yield* Sessions).create(project.id)).id;
-          yield* (yield* CardVerifier).verify({
+          yield* (yield* GoalTaskVerifier).verify({
             sessionId: session,
             projectId: project.id,
             goalInstanceId: "goal",
-            card: {
+            goalTask: {
               id: "c1",
               title: "Find the callers",
               description: "Look the callers up",
               dependsOn: [],
               acceptanceCriteria: ["The callers are listed"],
               ruleRefs: [],
-              outcomes: [],
+              expectedResults: [],
               status: "verify",
               evidence: [],
             },
@@ -787,7 +774,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
             (invocation) => invocation.run.threadId !== session,
           );
           expect(verifier?.toolNames).toEqual(
-            expect.arrayContaining([discoveryToolName, "record_card_verdict"]),
+            expect.arrayContaining([readDeferredToolsName, "record_verification_result"]),
           );
           expect(verifier?.system.join("\n")).toContain(
             "MCP servers run for the project's main folder",
@@ -797,7 +784,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
     );
 
     it.effect(
-      "a card verifier gets the tools of the server an editor attached to its Goal's conversation",
+      "a Goal task verifier gets the tools of the server an editor attached to its Goal's conversation",
       () =>
         Effect.gen(function* () {
           const env = yield* TestEnv;
@@ -805,18 +792,18 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           yield* selectTestModel();
           const session = (yield* (yield* Sessions).create(project.id)).id;
           yield* (yield* McpServers).setEditorServers(session, [editorEntry("editor", fake)]);
-          yield* (yield* CardVerifier).verify({
+          yield* (yield* GoalTaskVerifier).verify({
             sessionId: session,
             projectId: project.id,
             goalInstanceId: "goal",
-            card: {
+            goalTask: {
               id: "c1",
               title: "Show the preview",
               description: "Open the preview",
               dependsOn: [],
               acceptanceCriteria: ["The preview shows"],
               ruleRefs: [],
-              outcomes: [],
+              expectedResults: [],
               status: "verify",
               evidence: [],
             },
@@ -828,7 +815,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           );
           // No server is configured or trusted in this project: the MCP rules come with the
           // editor's tools alone.
-          expect(verifier?.toolNames).toContain(discoveryToolName);
+          expect(verifier?.toolNames).toContain(readDeferredToolsName);
           expect(verifier?.system.join("\n")).toContain(
             "that the user's editor attached to this conversation",
           );
@@ -842,17 +829,19 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
       () =>
         Effect.gen(function* () {
           const { page, session, callId } = yield* mcpChat("ask");
-          const nodes = yield* Nodes;
+          const memoryNodes = yield* MemoryNodes;
           yield* page.send('call mcp_fake__echo {"text":"hi from mcp"}');
           expect(page.pending()).toMatchObject([
-            { reason: "permission_review", metadata: { payload: { toolName: "mcp_fake__echo" } } },
+            { reason: "approval_request", metadata: { payload: { toolName: "mcp_fake__echo" } } },
           ]);
-          expect((yield* nodes.session(session)).some((node) => node.kind === "tool_result")).toBe(
-            false,
-          );
+          expect(
+            (yield* memoryNodes.session(session)).some(
+              (memoryNode) => memoryNode.kind === "tool_result",
+            ),
+          ).toBe(false);
           yield* page.resolve(() => true);
           expect(page.answer()).toContain("echo: hi from mcp");
-          expect(yield* (yield* PermissionReviews).latest(session, callId)).toMatchObject({
+          expect(yield* (yield* ApprovalDecisions).latest(session, callId)).toMatchObject({
             decision: "approved",
             decidedBy: "user",
           });
@@ -871,9 +860,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           expect(page.answer()).toContain("mcp_fake__echo said");
           expect(page.answer()).not.toContain("echo: never");
           expect(
-            (yield* (yield* Nodes).session(session)).find((node) => node.kind === "tool_result")
-              ?.detail,
-          ).toMatchObject({ ok: false, permission: { decision: "denied" } });
+            (yield* (yield* MemoryNodes).session(session)).find(
+              (memoryNode) => memoryNode.kind === "tool_result",
+            )?.detail,
+          ).toMatchObject({ ok: false, approvalDecision: { decision: "denied" } });
         }),
       serverStartTimeout,
     );
@@ -886,7 +876,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           yield* page.send('call mcp_editor__echo {"text":"the editor\'s own"}');
           expect(page.pending()).toHaveLength(0);
           expect(page.answer()).toContain("echo: the editor's own");
-          expect(yield* (yield* PermissionReviews).latest(session, callId)).toBeNull();
+          expect(yield* (yield* ApprovalDecisions).latest(session, callId)).toBeNull();
         }),
       serverStartTimeout,
     );
@@ -903,7 +893,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
             yield* page.send('call mcp_editor__echo {"text":"asked"}');
             expect(page.pending()).toMatchObject([
               {
-                reason: "permission_review",
+                reason: "approval_request",
                 metadata: { payload: { toolName: "mcp_editor__echo" } },
               },
             ]);
@@ -915,16 +905,16 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
     );
 
     it.effect(
-      "auto mode sends MCP calls through the permission review",
+      "auto mode sends MCP calls through the auto review",
       () =>
         Effect.gen(function* () {
           const { page, session, callId } = yield* mcpChat("auto");
           yield* page.send('call mcp_fake__echo {"text":"reviewed"}');
           expect(page.pending()).toHaveLength(0);
           expect(page.answer()).toContain("echo: reviewed");
-          expect(yield* (yield* PermissionReviews).latest(session, callId)).toMatchObject({
+          expect(yield* (yield* ApprovalDecisions).latest(session, callId)).toMatchObject({
             decision: "allow",
-            decidedBy: "classifier",
+            decidedBy: "auto_review",
           });
         }),
       serverStartTimeout,

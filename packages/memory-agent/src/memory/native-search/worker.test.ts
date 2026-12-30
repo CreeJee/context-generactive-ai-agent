@@ -1,3 +1,4 @@
+import { workerFile } from "../../../tests/support/native-owner.ts";
 import { withTestPlatform } from "../../../tests/support/platform.ts";
 import { Effect, FileSystem } from "effect";
 import { expect, it } from "vite-plus/test";
@@ -15,7 +16,6 @@ it("owns the native index and lease in a real worker, persists, and releases on 
       bits: 4,
       cacheDirectory: directory,
     };
-    const workerFile = new URL("./worker.ts", import.meta.url);
     yield* Effect.scoped(
       Effect.gen(function* () {
         const first = yield* rpcTransport({ setup, workerFile });
@@ -102,7 +102,6 @@ it("keeps a lexical index beside the vectors, naming its build across restarts",
       cacheDirectory: directory,
       lexicalDirectory: `${directory}/lexical`,
     };
-    const workerFile = new URL("./worker.ts", import.meta.url);
     yield* Effect.scoped(
       Effect.gen(function* () {
         const owner = yield* rpcTransport({ setup, workerFile });

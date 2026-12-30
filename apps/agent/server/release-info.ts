@@ -1,13 +1,12 @@
 import { Result, Function as EffectFunction } from "effect";
 import { getAsset, isSea } from "node:sea";
 import { Schema } from "effect";
-import { ReleaseChannel } from "./release-contract.ts";
 
 const releaseInfoAsset = "release/info.json";
 
 export const ReleaseInfo = Schema.Struct({
   version: Schema.String,
-  channel: ReleaseChannel,
+  channel: Schema.Literals(["stable", "prerelease"]),
   target: Schema.String,
 });
 export type ReleaseInfo = typeof ReleaseInfo.Type;

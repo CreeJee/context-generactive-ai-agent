@@ -308,7 +308,7 @@ const ownerWorker = Effect.fnUntraced(function* (
       openReader(binding, databasePath),
     ),
   );
-  // The vector lease above already keeps a second owner of this storage root out; Tantivy's own
+  // The vector lease above already keeps a second owner of this storage folder out; Tantivy's own
   // writer lock guards the folder as well. The index is closed before the worker exits.
   const lexical = yield* Effect.transposeOption(
     Option.map(Option.fromUndefinedOr(setup.lexicalDirectory), (directory) =>
@@ -319,8 +319,8 @@ const ownerWorker = Effect.fnUntraced(function* (
     ),
   );
   /**
-   * Reads which node and conversation each of `ids` (every vector when omitted) belongs to: reads
-   * build their allowlist from that instead of from SQLite (docs/vector-index-design.md, step 1).
+   * Reads which memory node and conversation each of `ids` (every vector when omitted) belongs to: reads
+   * build their allowlist from that instead of from SQLite.
    */
   const attachOwners = (ids?: readonly string[]) =>
     Effect.transposeOption(
@@ -434,9 +434,7 @@ const ownerWorker = Effect.fnUntraced(function* (
             const allowed = command.allowedIds === undefined ? undefined : [...command.allowedIds];
             const k = Math.min(command.k, index.size());
             const beforeCpu = process.threadCpuUsage();
-            const startNs = process.hrtime.bigint();
             const hits = index.search(command.query, k, allowed);
-            const endNs = process.hrtime.bigint();
             const cpu = process.threadCpuUsage(beforeCpu);
             return OwnerReply.cases["vector-hits"].make({
               workerCpuUs: cpu.user + cpu.system,
@@ -444,7 +442,6 @@ const ownerWorker = Effect.fnUntraced(function* (
               epoch: setup.epoch,
               ...hits,
               size: index.size(),
-              nativeWindow: { startNs: String(startNs), endNs: String(endNs) },
             });
           }).pipe(Effect.withSpan("VectorIndex.search", { attributes: { k: command.k } }));
         }),
@@ -474,7 +471,7 @@ const ownerWorker = Effect.fnUntraced(function* (
             return OwnerReply.cases["controlled-result"].make({
               requestId: command.requestId,
               epoch: setup.epoch,
-              outcome: result.kind,
+              status: result.kind,
               ids: result.ids,
               scores: result.scores,
               nativeMs: result.nativeMs,

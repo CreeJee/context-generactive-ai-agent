@@ -1,50 +1,51 @@
 # goal-board
 
-## Overview
+승인된 Plan을 Goal 보드로 실행한다. Git 워크트리를 쓰는 경우에는 Goal 태스크마다 작업 폴더를 하나씩 만들고, 검증을 통과한 Goal 태스크를 Goal 브랜치에 하나씩 모은 뒤, Goal 브랜치를 Goal 대상 브랜치에 병합한다. Goal과 Plan의 상태는 [goals](../goals/README.md)가 정한다.
 
-`packages/memory-agent/src/goal-board`는 앱 페이지 밖에서 대화의 Goal 보드를 읽고 고치는 한 벌의 구현입니다. ACP 브리지의 `/board` 명령(`acp/board-command.ts`)과 엔진의 MCP 창구가 이것을 같이 씁니다. 둘 다 앱의 HTTP API(`acp/app-api.ts`의 `AppApi`)로만 보드에 닿으므로, 카드의 열이 무엇을 허락하는지와 보드가 바뀌었다고 누구에게 알리는지는 앱의 핸들러 한 곳에 남습니다. 엔진 웹 보드가 하는 일은 모두 여기에 있습니다(`docs/decisions.md` "보드 편집 도구가 웹 보드의 일을 모두 한다").
+```text
+사용자의 브랜치 ── ctx/goal/<goalInstanceId> ─┬─ ctx/goal-task/<goalInstanceId>/<goalTaskA>
+                                            └─ ctx/goal-task/<goalInstanceId>/<goalTaskB>
+```
 
-## Interface
+## 역할
 
-- `goalBoard(api)` — `{ read(sessionId), goals(sessionId), change(sessionId, change), answer(sessionId, reply) }`. `api`는 `GoalBoardApi`(`AppApi`의 `projects`, `projectBoards`, `board`, `kanban`, `decisions`, `editBoard`, `boardIntent`, `answerDecision`, `changeWorkflow`, `startKanban`, `restartKanbanLoop`, `recheckChecks`, `setGoalDependencies`, `retargetKanban`, `moveGoal`)입니다.
-  - `read`는 `GET /api/sessions/:id/board`, `GET /api/sessions/:id/kanban`, `GET /api/sessions/:id/decisions`를 함께 읽어 `GoalBoard`를 돌려줍니다.
-  - `goals`는 프로젝트마다 `GET /api/projects/:id/boards`를 읽어 이 대화의 열린 Plan이 있는 프로젝트를 찾고, 그 프로젝트의 열린 Plan을 Goal 순서로 `ProjectGoals`(`{ projectId, goals: ProjectGoal[] }`)에 담습니다. 어느 목록에도 없으면(끝났거나 닫힌 Plan, 보관한 대화) `plan_not_listed`입니다.
-  - `change`는 바꾸기 전의 보드를 읽어 카드와 다른 Goal의 이름을 풀고, 앱에 요청을 보낸 뒤, 보드를 다시 읽어 `BoardChanged`를 돌려줍니다.
-  - `answer`는 열린 판단 하나에 답합니다. 보드를 읽어 판단과 답을 확인하고, 앱에 답을 보낸 뒤, 다시 읽어 `DecisionAnswered`를 돌려줍니다.
-- `GoalBoard` — `{ plan, kanbanActive, running, cards, decisions }`.
-  - `running`은 칸반으로 돌 때만 있습니다(`RunningBoard`): `loopStopped`(멈춘 루프, `restart`가 다시 돌림), `paused`, `unjudgedCards`(판정 없이 끝난 카드 검증, `recheck`가 다시 검증), `unjudgedOutcomes`(판정 없이 끝난 결과, `recheck`가 다시 검증), `targetBranch`, `otherGoals`(프로젝트의 다른 칸반 Goal과 이 Goal이 기다리는지 `waitedFor`), `dependsOn`(기다리는 Goal instance).
-  - `decisions`는 사람을 기다리는 판단(`ShownDecision`)입니다: `request`(요청 id), `card`(카드 id, Goal 전체의 판단이면 null), `kind`(`DecisionKind`, 오케스트레이터가 본 사실 포함), `factsChanged`, `choices`(고를 수 있는 답. 보호 브랜치 merge의 `create_pr`는 gh가 있을 때만), 그리고 답할 때 쓰는 `goalInstanceId`, `factsSeq`.
-- `ShownCard` — `{ number, id, title, description, status, dependsOn, acceptanceCriteria, boundaries?, risk?, requiredEvidence?, developerDecision?, held, awaitingApproval }`. `number`는 Plan 안의 자리(1부터)이고 보드 글과 명령이 카드를 가리키는 번호입니다. `cardNamed(board, name)`은 이름이 가리키는 카드입니다(dual).
-- `BoardChange` — 바꿀 것 하나. 모델이 보내는 모양 그대로 `action` 키를 씁니다(`_tag`를 쓰지 않음).
-  - 카드: `hold`, `release`, `requeue`, `approve`, `cancel`(`{ card }`), `move`(`{ card, to }`, `card`가 같은 열의 `to` 카드 자리로), `add`(`{ title, description?, acceptanceCriteria?, dependsOn?, boundaries?, risk?, requiredEvidence?, developerDecision? }`, Plan 끝에), `edit`(`{ card, ...add의 필드 }`, 준 필드만 바꾸고 `boundaries`·`risk`·`requiredEvidence`·`developerDecision`은 null이면 지움), `transfer`(`{ card, to }`, 같은 프로젝트의 다른 대화 Plan 끝으로).
-  - Plan과 보드: `close`, `start`, `restart`, `recheck`, `retarget`, `pause`·`resume`(Goal 일시 중지·재개, `Control`), `wait`·`unwait`(`{ goal }`, 다른 대화의 Goal이 먼저 merge되기를 기다리거나 그만 기다림), `order`(`{ before }`, 프로젝트의 Goal 순서에서 그 대화의 Goal 앞으로, null이면 맨 뒤로).
-  - 제목은 앞뒤 공백을 지우고 빈 제목은 받지 않습니다.
-- `DecisionReply` — `{ decision, choice }`. `decision`은 요청 id, 카드 이름, 또는 Goal 전체의 판단이면 `goal`입니다.
-- `BoardChanged` — `{ card, now, requested, other, board }`. `card`는 바꾸기 전의 그 카드(카드를 가리키지 않는 변경은 없음), `now`는 바꾼 뒤의 그 카드(`add`는 새 카드, 보드를 떠났으면 없음), `requested`는 에이전트가 일하는 카드라 앱이 바로 바꾸지 않고 요청으로 남겼다는 뜻(202 `Requested`), `other`는 변경이 가리킨 다른 대화의 Goal(`transfer`, `wait`, `unwait`, `order`)입니다.
-- `DecisionAnswered` — `{ decision, card, now, board }`. 답한 판단, 그 카드의 답하기 전과 뒤(Goal 전체의 판단이면 없음), 보드입니다.
-- `BoardChangeRefused` — `{ reason, card?, conversation?, decision?, choices? }`. 앱이 거절한 코드(`not_kanban`, `card_not_blocked`, `reorder_across_columns`, `plan_not_executing`, `facts_changed` 등) 또는 이 모듈의 거절입니다: Plan이 없으면 `plan_missing`, 보드에 없는 카드 이름이면 `card_not_found`와 `card`, 가리킬 다른 Goal이 없으면 `conversation_not_found`와 `conversation`, requeue할 카드에 RetryExhausted가 아닌 판단이 열려 있으면 `decision_pending`, 열린 판단이 없으면 `decision_not_found`와 `decision`, 그 판단이 받지 않는 답이면 `choice_invalid`와 `choices`, 필드 없는 `edit`이면 `nothing_to_change`, 프로젝트의 열린 Plan에 없으면 `plan_not_listed`입니다.
+- Goal 스케줄러(`goal-scheduler.ts`)가 여러 프로젝트에서 지금 시작할 Goal 태스크를 고르면 Goal 오케스트레이션(`goal-orchestration.ts`)이 각 Goal 보드에서 실행과 검증, 병합을 진행한다. 다시 계획하기나 바뀐 Goal의 해석처럼 판단이 필요한 일만 플래너를 부르고, 사람만 풀 수 있는 일은 개발자 판단으로 올린다.
+- 화면이나 도구가 보내는 것은 의도이고, Goal 태스크의 상태는 서버가 정한다. 실행 중인 Goal 태스크를 사용자가 고치면 덮어쓰지 않고 수정 요청으로 전달한다. 이미 일하고 있는 에이전트의 지시가 말없이 바뀌는 것을 막는다.
+- 실패와 보류의 이유는 닫힌 태그 집합이다(`goal-task-failure-reasons.ts`). 모델이 쓴 문장은 `note`에만 두고, 그 문장으로 분기하지 않는다. 태그는 DB에 저장되므로 예전 것을 지우면 그 보드를 읽지 못한다.
+- 플래너 요청과 그때 본 상황은 한 트랜잭션으로 적는다. 하나만 저장되면 재시작한 뒤 같은 일로 다시 부르거나 필요한 요청을 잃는다. 새로 이룬 기대 결과 없이 세 번을 넘게 부르면 사용자가 말할 때까지 멈춘다.
 
-- Goal 7 필드: 카드는 `loopFacts`로 `failures`, `notBefore`, `stop`, `commitSha`(통합 커밋, 통합 전 null)를 더 담고, `RunningBoard`는 `goalInstanceId`, `mode`, `plannerStalled`, `waitingOn`, `allHeld`, `merge`, `goalCheck`, `dependsOn`을 담습니다. 엔진 MCP는 이 `GoalBoard`로 `read_goal_board`(`view: "summary"` 요약 뷰), `wait_goal_board`(깨움 사유), `start_goal`(`stageOnly`), 하나의 `change_goal_board`(통합 `requeue`, Plan 전 `hold`·`release`, ready Plan을 승인하는 `start`, `pause`·`resume`)를 만듭니다(`../engine-mcp/README.md`).
+## Goal 태스크의 실행
 
-## Invariants
+- Goal 태스크의 시도 하나가 큐 항목 하나다. 큐는 같은 항목을 다시 줄 수 있다. 다시 받은 Goal 태스크는 처음부터 되풀이하지 않고, 같은 Git 워크트리에서 새 Run으로 남은 일을 이어 간다.
+- 밖의 원인(제공자 오류, 재시작)으로 끊긴 run은 실패로 세지 않고 같은 대화에서 이어 간다. 다만 이어 간 run이 한 단계도 저장하지 못하고 또 끊기면 실패로 센다. 그러지 않으면 끝없이 되풀이한다.
+- 실행이나 검증에 실패한 Goal 태스크는 같은 Git 워크트리에서 새 대화로 시작한다. 이전 대화를 이어 주면 모델이 고칠 일을 하지 않고 자기 메모를 다시 확인하는 데 머물렀다.
+- Goal 태스크의 도구는 자기 Git 워크트리 밖의 다른 Git 워크트리에 쓰지 못한다. 같은 저장소를 쓰는 사용자나 다른 Goal 태스크의 작업 폴더도 보호한다. Goal 태스크의 커밋은 에이전트가 아니라 서버가 만든다.
+- 선행 Goal 태스크가 검증 중이면 뒤의 Goal 태스크가 먼저 시작할 수 있다. Git 워크트리를 쓸 때만 그렇고, 검증과 Goal 태스크 병합은 선행 Goal 태스크가 모두 끝난 뒤에 한다. 기다리는 동안 다른 Goal 태스크를 막지도 않는다. 막으면 되돌아간 선행 Goal 태스크가 자기를 기다리는 Goal 태스크 때문에 시작하지 못한다.
+- git을 쓸 수 없거나, git 저장소가 아니거나, 커밋이 없으면 Goal 태스크를 프로젝트 폴더에서 하나씩 실행한다. 이때 커밋, 동기화, 병합은 아무 일도 하지 않는다.
 
-- 카드 이름은 `#2`(두 번째 카드), 카드 id, 또는 숫자만 쓴 이름입니다. 숫자만 쓴 이름은 같은 id의 카드가 먼저이고, 없으면 그 자리의 카드입니다. `#`이 붙으면 늘 자리입니다.
-- 다른 대화의 Goal은 대화 id나, 그 id로 시작하는 네 글자 이상의 글로 가리킵니다. 시작하는 글은 맞는 대화가 하나일 때만 씁니다. 이 대화 자신은 가리킬 수 없습니다. `transfer`와 `order`는 프로젝트의 열린 Plan(`goals`) 가운데서, `wait`과 `unwait`은 칸반 보드의 `running.otherGoals` 가운데서 찾습니다. 보드가 칸반으로 돌지 않으면 `wait`과 `unwait`은 앱에 묻지 않고 `not_kanban`입니다.
-- 번호는 읽은 순간의 Plan 순서입니다. 그사이 Plan이 바뀌면 다른 카드를 가리킬 수 있으므로, 보드 글은 카드 id를 함께 보입니다.
-- 바꾸는 요청은 웹 보드와 같은 길로 갑니다. `add`, `edit`, `close`는 `BoardEdit`(`POST /api/sessions/:id/board`의 `AddCard`, `EditCard`, `ClosePlan`), 카드의 나머지는 `BoardIntent`(`POST /api/sessions/:id/kanban`의 `Hold`, `Release`, `Requeue`, `Approve`, `Cancel`, `move`는 `Reorder`, `transfer`는 `Transfer`), 보드 명령은 같은 경로의 `KanbanCommand`(`Start`, `RestartLoop`, `RecheckChecks`, `Retarget`, `wait`·`unwait`은 바뀐 목록 전체의 `SetDependencies`; `0.11.4` 호환용 `RecheckOutcomes` 별칭도 서버가 수락), `order`는 `POST /api/projects/:id/kanban`의 `MoveGoal`, 답은 `POST /api/sessions/:id/decisions/:requestId`입니다. 작성자는 앱이 사람(`User`)으로 적습니다.
-- `edit`은 늘 `EditCard`로 보냅니다. 에이전트가 일하는 카드(in_progress)의 변경은 앱이 요청으로 남깁니다(웹 보드의 변경 요청 `ChangeRequest`와 같은 결과). 카드 상태를 여기서 다시 판단하지 않습니다.
-- `requeue`: 카드에 열린 판단이 RetryExhausted면 그 판단에 `requeue`로 답하고, 다른 종류의 열린 판단이 있으면 `decision_pending`(`card`, `decision`)으로 거절하며, 없으면 `BoardIntent.Requeue`를 보냅니다. `start`: Plan이 ready면 `Move run`(Plan 승인, 칸반 시작, stageOnly 해제), 아니면 `KanbanCommand.Start`. `requeue`나 `start` 전에 읽은 보드의 `running.loopStopped`가 true였으면 뒤에 `RestartLoop`을 보냅니다. `pause`·`resume`은 `/api/sessions/:id`의 `SessionChange.Control`입니다.
-- `hold`·`release`는 칸반 보드가 없어도 draft나 ready Plan의 backlog/ready 카드에 됩니다(앱의 `KanbanBoardActions`가 `Workflows.holdCard`로). executing Plan은 칸반 보드가 있어야 합니다.
-- 답은 고르기 전에 확인합니다. 판단이 받는 답(`choices`)이 아니면 앱에 보내지 않고 `choice_invalid`입니다. 보낼 때는 방금 읽은 사실(`factsSeq`)에 답하므로, 그사이 사실이 바뀌면 앱이 `facts_changed`로 거절합니다.
-- 앱이 거절한 요청(`RequestRejected`)만 `BoardChangeRefused`가 됩니다. 앱에 닿지 못했거나 답을 읽지 못한 것은 `AppRequestFailed`로 남습니다.
-- 이 모듈은 저장소를 갖지 않고 앱의 규칙을 다시 구현하지 않습니다. 카드 열의 판단과 거절은 앱의 `KanbanBoardActions`, `Workflows.editBoard`, `DeveloperDecisions`, `KanbanOrchestrator`, `ProjectScheduler`가 합니다.
+## 검증과 Goal 태스크 병합
 
-## Side Effects
+- 검증 실패와 미검증을 구분한다. 검증이 결과 없이 끝나면 미검증으로 남겨 Goal 태스크를 다시 실행하지 않고 검증만 다시 한다. 사용 한도나 로그인처럼 사람만 풀 수 있으면 플래너가 아니라 사용자에게 알린다.
+- 검증자가 추적 파일을 고쳤으면 검증 결과와 관계없이 통과시키지 않는다. Goal 태스크의 작업은 검증 전에 커밋되므로, 검증자가 확인한 내용과 합쳐질 내용이 달라진다.
+- 합치기 직전에 Goal 브랜치를 Goal 태스크에 먼저 넣고, 바뀐 것이 있으면 다시 검증한다. 통과한 Goal 태스크는 커밋 하나로 합친다. Goal 태스크와 커밋이 일대일이어야 되돌리기 쉽다.
+- 충돌은 자동으로 풀지 않는다. Goal 태스크의 충돌은 그 Goal 태스크의 Git 워크트리에 남겨 다음 시도가 풀고, 사용자의 브랜치와의 충돌은 전용 에이전트가 Goal의 Git 워크트리에서 푼다. 어느 쪽이든 세 번 안에 풀지 못하면 사람에게 묻는다.
+- Goal 태스크가 Vocabulary의 금지된 이름을 새로 export하면 검증자를 부르지 않고 검증 실패로 처리한다. Vocabulary나 git을 읽지 못한 경우에는 평소처럼 검증한다.
 
-- 네트워크: `GoalBoardApi`를 거쳐 앱 API를 부릅니다. 읽기는 셋, 바꾸기와 답하기는 읽기 셋, 요청 하나, 다시 읽기 셋입니다. `transfer`, `order`, `goals`는 프로젝트 목록과 프로젝트마다 보드 목록을 더 읽습니다.
+## Goal 병합
 
-## Verification
+- 기본 Goal 대상 브랜치는 대화 폴더에서 체크아웃한 브랜치다. Goal 브랜치는 여기서 갈라지고, Goal 병합 때 변경이 Goal 대상 브랜치에 반영된다. Goal을 시작하는 것만으로 사용자의 Git 워크트리, index, 브랜치가 바뀌지 않는다. 커밋하지 않은 변경이 있는 Git 워크트리는 덮어쓰지 않고 기다린다.
+- 보호 브랜치(기본 `main`, `staging`)로는 자동으로 병합하지 않고 사람에게 방법을 묻는다. PR 만들기와 push는 끝났는지 나중에 확인할 수 없어서 스스로 되풀이하지 않는다.
+- 같은 브랜치로 가는 병합은 하나씩 한다. 잠금과 "같은 저장소의 다른 Goal"은 폴더 경로가 아니라 저장소(`repositoryKey`)로 가린다. 주 Git 워크트리와 다른 Git 워크트리에서 시작한 두 Goal도 같은 브랜치를 움직이기 때문이다.
+- 병합 전에 Goal의 위키 스펙은 반드시 잠겨 있어야 한다. 스펙 검증은 건너뛸 수 없고, 실행할 도구가 없거나 시간이 넘으면 검증에 실패한다. 연속으로 두 번 실패하면 사람에게 묻는다.
+- Domain Question의 답이 바뀌면, 영향을 받는 Goal 태스크를 먼저 모두 보류하고 도는 Goal 태스크를 멈춘다. 그사이 새 Goal 태스크가 옛 답으로 시작하면 안 된다. 조정이 끝나지 않은 Goal은 검증하거나 병합하지 않고, 검증 도중에 온 답은 그 검증을 무효로 만든다.
 
-- Run: `vp run memory-agent#typecheck`
-- Run: `vp test run tests/agents/acp-bridge.test.ts -t board` (`packages/memory-agent`에서)
-- Run: `vp test run tests/agents/engine-mcp.test.ts` (`packages/memory-agent`에서)
+## 디스크에 남는 것
+
+- Git 워크트리는 `~/.context-generactive-agent-worktrees/` 아래에 둔다. 저장 폴더 안은 에이전트의 접근을 막는 곳이라 거기에 두지 않는다.
+- 커밋하지 않은 작업은 버리지 않는다. Goal 태스크를 취소하거나 Goal이 끝나서 Git 워크트리를 지울 때는 먼저 Goal 태스크 브랜치에 커밋해 둔다. Goal 태스크가 정상으로 끝난 경우가 아니면 브랜치를 지우지 않는다. 막혔거나 판단을 기다리는 Goal 태스크의 Git 워크트리는 그대로 둔다.
+- 시작할 때 쓰이지 않는 Git 워크트리를 정리한다. 이 DB에 있는 Goal의 폴더만 건드린다. 모르는 폴더는 다른 설치본이나 사용자가 지운 대화의 것이다.
+- Git 워크트리는 `.removed`로 옮기고 뒤에서 지운다. 의존성까지 수만 개의 파일을 지우는 동안 보드가 멈추지 않게 하려는 것이다.
+
+## 아직 남은 틈
+
+Goal 태스크를 Goal 브랜치에 합친 직후, 완료로 옮기기 전에 그 Goal 태스크가 수정되면 Goal 브랜치에는 이전 내용이 남는다. 고친 Goal 태스크를 다시 합칠 때는 이미 합친 Goal 태스크로 보고 넘어간다.

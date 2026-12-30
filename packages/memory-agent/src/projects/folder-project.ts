@@ -51,7 +51,7 @@ const deepestContaining = <P extends RootedProject>(projects: ReadonlyArray<P>, 
 /**
  * The project a folder belongs to: the deepest project root that holds it, else, for the top of a
  * git worktree, the project registered at its repository's root, as the ACP bridge finds it. The
- * folder is compared as it is given, so callers pass a real path (the app stores project roots as
+ * folder is compared as it is given, so callers pass a real path (the engine stores project roots as
  * real paths).
  */
 export const projectOfFolder = Effect.fn("projectOfFolder")(function* <P extends RootedProject>(

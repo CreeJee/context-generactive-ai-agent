@@ -26,9 +26,9 @@ export const wordingExempt = [
   "**/*.spec.{ts,tsx}",
   "**/*.browser.{ts,tsx}",
   "packages/memory-agent/src/db/migrations.ts",
-  // Deterministic copy-paste text for whoever answers a domain question, not a Lingui message (decisions.md, Goal 5).
+  // Deterministic copy-paste text for whoever answers a domain question, not a Lingui message.
   "packages/memory-agent/src/questions/markdown.ts",
-  "packages/memory-agent/src/questions/briefing.ts",
+  "packages/memory-agent/src/goal-board/goal-merge-briefing.ts",
   "packages/memory-agent/src/memory/native-search/read-fixture.ts",
   "packages/memory-agent/src/testing/**",
 ];
@@ -113,22 +113,45 @@ export interface PreferredSpelling {
 }
 
 /**
- * Domain terms with one spelling across the app. Add an entry only once the term is decided; the
- * decisions are recorded in docs/decisions.md.
+ * Domain terms with one spelling across the app. Add an entry only once the term is decided and
+ * its meaning is in docs/vocabulary.md.
  * A Latin spelling in `avoid` matches without case, so a case variant of `use` never goes there.
  */
 export const preferredSpellings = {
-  // The board's top-level unit keeps its product name, as in the kanban and chat code.
+  // The board's top-level unit keeps its product name, as in the board and chat code.
   goal: { use: "Goal", avoid: ["목표"] },
+  // One piece of a Goal's work, run by one agent; always with "Goal" in front.
+  goalTask: {
+    use: "Goal 태스크",
+    avoid: [
+      "카드",
+      "Plan step",
+      "Goal step",
+      "Execution step",
+      "Run step",
+      "실행 단계",
+      "Plan 단계",
+    ],
+  },
+  // Where a Goal's Goal tasks show, run and change; short label "보드" stays allowed.
+  goalBoard: { use: "Goal 보드", avoid: ["칸반", "kanban"] },
+  // The fixed rules that start, verify and merge a Goal's Goal tasks; no model decides them.
+  goalOrchestration: {
+    use: "Goal 오케스트레이션",
+    avoid: ["보드 루프", "board loop", "실행 루프", "run loop"],
+  },
   // A Goal's Plan keeps its product name too.
   plan: { use: "Plan", avoid: ["계획", "플랜"] },
-  // What a run produced reads as plain Korean.
-  outcome: { use: "결과", avoid: ["outcome"] },
+  // Who writes a Plan, what a Goal and a Goal task must reach, and how both are judged (docs/vocabulary.md).
+  planner: { use: "플래너", avoid: ["오케스트레이터", "계획자", "orchestrator", "planner"] },
+  expectedResult: { use: "기대 결과", avoid: ["outcome", "outcomes", "expected result"] },
+  acceptanceCriteria: { use: "완료 조건", avoid: ["acceptance criteria"] },
+  verification: { use: "검증", avoid: ["스펙 검사", "verification"] },
   // Shared terms and phrases across wiki and project runs (docs/vocabulary.md).
   vocabulary: { use: "어휘", avoid: ["단어사전", "용어집", "glossary", "vocabulary"] },
   // Role-grouped, code-free product behavior questions (docs/vocabulary.md).
   domainQuestion: { use: "도메인 질문", avoid: ["이해관계자 질문", "stakeholder question"] },
-  // Kanban and runtime gates resolved by a developer; short label "판단" stays allowed.
+  // Goal board and runtime gates resolved by a developer; short label "판단" stays allowed.
   developerDecision: {
     use: "개발자 판단",
     avoid: ["인간 결정", "사람의 결정", "사람의 판단", "human decision"],

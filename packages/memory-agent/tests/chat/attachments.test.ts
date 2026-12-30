@@ -12,8 +12,8 @@ import {
 } from "../../src/attachments/attachments.ts";
 import { DrawingPreviews } from "../../src/attachments/previews.ts";
 import type { JsonValue } from "../../src/json.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
-import { MessageQueue } from "../../src/queue/queue.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
+import { QueuedMessages } from "../../src/queued-messages/queue.ts";
 import { requireRuntime } from "../../src/runtime/resources.ts";
 import { FileTools } from "../../src/tools/files.ts";
 import { sendStatement, toolResults } from "../support/chat-client.ts";
@@ -101,18 +101,18 @@ testAgent({ testProvider: {} })("attachments", (it) => {
       const first = yield* attachments.save(tinyPng);
       const again = yield* attachments.save(tinyPng);
       const animated = yield* attachments.save(gif);
-      const node = yield* (yield* Nodes).append({
+      const memoryNode = yield* (yield* MemoryNodes).append({
         projectId: project.id,
         sessionId: yield* freshSession,
         kind: "user",
         text: "#1 이랑 #2 비교해줘",
       });
-      yield* attachments.link(node.id, [first, animated]);
+      yield* attachments.link(memoryNode.id, [first, animated]);
       expect(first).toMatchObject({ mimeType: "image/png", bytes: tinyPng.length });
       expect(first.id).toMatch(/^[0-9a-f]{64}$/);
       expect(again.id).toBe(first.id);
       expect(
-        (yield* attachments.forNode(node.id)).map((attachment) => attachment.mimeType),
+        (yield* attachments.forEntry(memoryNode.id)).map((attachment) => attachment.mimeType),
       ).toEqual(["image/png", "image/gif"]);
       const stored = attachments.pathOf(first);
       expect(yield* attachments.dataUrl({ path: stored, mimeType: first.mimeType })).toBe(
@@ -339,13 +339,13 @@ testAgent({ testProvider: {} })("attachments", (it) => {
         `call write_file ${args}`,
       );
       expect(toolResults(events).join("\n")).toContain("attachmentId");
-      const nodes = yield* (yield* Nodes).session(sessionId);
-      const stored = nodes.find((node) => node.kind === "tool_result");
+      const memoryNodes = yield* (yield* MemoryNodes).session(sessionId);
+      const stored = memoryNodes.find((memoryNode) => memoryNode.kind === "tool_result");
       const preview = (yield* Schema.decodeEffect(Schema.fromJsonString(Written))(
         stored?.text ?? "{}",
       )).preview;
       expect(preview?.mimeType).toBe("image/png");
-      expect(yield* encodeJson(sessionMessages(nodes, () => []))).toContain(
+      expect(yield* encodeJson(sessionMessages(memoryNodes, () => []))).toContain(
         preview?.attachmentId ?? "missing",
       );
     }),
@@ -403,13 +403,13 @@ testAgent()("attachments across closing the agent", (it) => {
         Effect.gen(function* () {
           const attachments = yield* Attachments;
           const saved = yield* attachments.save(png);
-          const node = yield* (yield* Nodes).append({
+          const memoryNode = yield* (yield* MemoryNodes).append({
             projectId: env.project.id,
             sessionId,
             kind: "user",
             text: "#1",
           });
-          yield* attachments.link(node.id, [saved]);
+          yield* attachments.link(memoryNode.id, [saved]);
           return saved;
         }),
       );
@@ -430,7 +430,7 @@ testAgent()("attachments across closing the agent", (it) => {
       const attachment = yield* current(
         Effect.gen(function* () {
           const saved = yield* (yield* Attachments).save(tinyPng);
-          yield* (yield* MessageQueue).add(sessionId, "look", [saved.id], "wake");
+          yield* (yield* QueuedMessages).add(sessionId, "look", [saved.id], "wake");
           return saved;
         }),
       );
@@ -439,9 +439,9 @@ testAgent()("attachments across closing the agent", (it) => {
         yield* current(Effect.flatMap(Attachments, (stored) => stored.get(attachment.id))),
       ).toMatchObject({ id: attachment.id });
       expect(
-        (yield* current(Effect.flatMap(MessageQueue, (queue) => queue.list(sessionId, null)))).map(
-          (message) => message.attachmentIds,
-        ),
+        (yield* current(
+          Effect.flatMap(QueuedMessages, (queue) => queue.list(sessionId, null)),
+        )).map((message) => message.attachmentIds),
       ).toEqual([[attachment.id]]);
     }),
   );

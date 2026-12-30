@@ -17,7 +17,7 @@ import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { StorageRoot } from "../config/storage-root.ts";
+import { EngineDataDirectory } from "../settings/storage-folder.ts";
 import { requireRuntime } from "../runtime/resources.ts";
 import { Attachment, AttachmentMimeType } from "./contracts.ts";
 
@@ -65,7 +65,7 @@ export function sniffImageType(bytes: Uint8Array): AttachmentMimeType | null {
 }
 
 /** Attachment ids are sha256 hex digests; anything else never touches the filesystem. */
-export const isAttachmentId = (id: string) => /^[0-9a-f]{64}$/.test(id);
+const isAttachmentId = (id: string) => /^[0-9a-f]{64}$/.test(id);
 
 /**
  * Longest side of the copy of an image sent to the model. The API scales larger images down to
@@ -96,7 +96,7 @@ const extensions = {
 const make = Effect.gen(function* () {
   const conversionScope = yield* Scope.Scope;
   const sql = yield* SqlClient.SqlClient;
-  const storage = yield* StorageRoot;
+  const storage = yield* EngineDataDirectory;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
@@ -113,29 +113,29 @@ const make = Effect.gen(function* () {
       SELECT id, mime_type AS "mimeType", bytes, created_at AS "createdAt"
       FROM attachments WHERE id = ${id}`,
   });
-  const selectForNode = SqlSchema.findAll({
+  const selectForEntry = SqlSchema.findAll({
     Request: Schema.String,
     Result: Attachment,
-    execute: (nodeId) => sql`
+    execute: (memoryNodeId) => sql`
       SELECT attachment.id, attachment.mime_type AS "mimeType", attachment.bytes,
         attachment.created_at AS "createdAt"
-      FROM node_attachments link JOIN attachments attachment ON attachment.id = link.attachment_id
-      WHERE link.node_id = ${nodeId} ORDER BY link.position`,
+      FROM memory_node_attachments link JOIN attachments attachment ON attachment.id = link.attachment_id
+      WHERE link.memory_node_id = ${memoryNodeId} ORDER BY link.position`,
   });
-  const selectForNodes = SqlSchema.findAll({
+  const selectForEntries = SqlSchema.findAll({
     Request: Schema.fromJsonString(Schema.Array(Schema.String)),
     Result: Schema.Struct({
-      nodeId: Schema.String,
+      memoryNodeId: Schema.String,
       attachments: Schema.fromJsonString(Schema.Array(Attachment)),
     }),
-    execute: (nodeIds) => sql`
-      SELECT link.node_id AS "nodeId",
+    execute: (memoryNodeIds) => sql`
+      SELECT link.memory_node_id AS "memoryNodeId",
         json_group_array(json_object('id', attachment.id, 'mimeType', attachment.mime_type,
           'bytes', attachment.bytes, 'createdAt', attachment.created_at)
           ORDER BY link.position) AS attachments
-      FROM node_attachments link JOIN attachments attachment ON attachment.id = link.attachment_id
-      WHERE link.node_id IN (SELECT value FROM json_each(${nodeIds}))
-      GROUP BY link.node_id`,
+      FROM memory_node_attachments link JOIN attachments attachment ON attachment.id = link.attachment_id
+      WHERE link.memory_node_id IN (SELECT value FROM json_each(${memoryNodeIds}))
+      GROUP BY link.memory_node_id`,
   });
   // The no-op update makes RETURNING give the row already stored, which DO NOTHING would not.
   const storeAttachment = SqlSchema.findOneOption({
@@ -151,12 +151,12 @@ const make = Effect.gen(function* () {
   // keeps SQLite from reading ON CONFLICT as the join's ON.
   const linkStoredIds = SqlSchema.void({
     Request: Schema.Struct({
-      nodeId: Schema.String,
+      memoryNodeId: Schema.String,
       attachmentIds: Schema.fromJsonString(Schema.Array(Schema.String)),
     }),
-    execute: ({ nodeId, attachmentIds }) => sql`
-      INSERT INTO node_attachments (node_id, position, attachment_id)
-      SELECT ${nodeId}, carried.key, attachment.id
+    execute: ({ memoryNodeId, attachmentIds }) => sql`
+      INSERT INTO memory_node_attachments (memory_node_id, position, attachment_id)
+      SELECT ${memoryNodeId}, carried.key, attachment.id
       FROM json_each(${attachmentIds}) carried
       JOIN attachments attachment ON attachment.id = carried.value
       WHERE true
@@ -166,8 +166,8 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: Schema.Struct({ held: Schema.BooleanFromBit }),
     execute: (sessionId) => sql`SELECT EXISTS (
-      SELECT 1 FROM nodes node JOIN node_attachments link ON link.node_id = node.id
-      WHERE node.session_id = ${sessionId} AND node.kind = 'user') AS held`,
+      SELECT 1 FROM memory_nodes memory_node JOIN memory_node_attachments link ON link.memory_node_id = memory_node.id
+      WHERE memory_node.session_id = ${sessionId} AND memory_node.kind = 'user') AS held`,
   });
   // One statement decides and deletes, so a link added meanwhile keeps its blob.
   const deleteOrphans = SqlSchema.findAll({
@@ -176,7 +176,7 @@ const make = Effect.gen(function* () {
     execute: () => sql`
       DELETE FROM attachments AS attachment
       WHERE NOT EXISTS (
-          SELECT 1 FROM node_attachments link WHERE link.attachment_id = attachment.id)
+          SELECT 1 FROM memory_node_attachments link WHERE link.attachment_id = attachment.id)
         AND NOT EXISTS (
           SELECT 1 FROM queued_message_attachments queued WHERE queued.attachment_id = attachment.id)
       RETURNING id, mime_type AS "mimeType", bytes, created_at AS "createdAt"`,
@@ -228,7 +228,7 @@ const make = Effect.gen(function* () {
     const upload: ModelImage = { path: fileOf(attachment), mimeType: attachment.mimeType };
     if (attachment.mimeType === "image/gif") return upload;
     // JPEG, not WebP: llama.cpp-based local servers read images with stb_image, which has no
-    // WebP decoder (decisions.md 2026-11-02).
+    // WebP decoder.
     const copy = path.join(directory, `${attachment.id}.model.jpg`);
     const noCopy = path.join(directory, `${attachment.id}.model-original`);
     return yield* Effect.gen(function* () {
@@ -248,18 +248,18 @@ const make = Effect.gen(function* () {
           Effect.mapError((cause) => AttachmentStorageFailed.make({ operation: "convert", cause })),
         );
         const [first, ...smaller] = [
-          { edge: modelImageEdge, quality: 86 },
-          { edge: 1600, quality: 78 },
-          { edge: 1280, quality: 70 },
-          { edge: 1024, quality: 64 },
+          { memoryEdge: modelImageEdge, quality: 86 },
+          { memoryEdge: 1600, quality: 78 },
+          { memoryEdge: 1280, quality: 70 },
+          { memoryEdge: 1024, quality: 64 },
         ] as const;
-        const convert = (attempt: { readonly edge: number; readonly quality: number }) =>
+        const convert = (attempt: { readonly memoryEdge: number; readonly quality: number }) =>
           io("convert", () =>
             sharp(upload.path)
               .rotate()
               .resize({
-                width: attempt.edge,
-                height: attempt.edge,
+                width: attempt.memoryEdge,
+                height: attempt.memoryEdge,
                 fit: "inside",
                 withoutEnlargement: true,
               })
@@ -367,7 +367,7 @@ const make = Effect.gen(function* () {
    * With no base location, librsvg refuses every external reference — `file://` URLs, absolute and
    * relative paths, remote URLs — so an SVG that points at a local file cannot copy it into the
    * picture. Given a path, it would resolve references next to it. Scripts in an SVG never run
-   * while rasterising, and the SVG itself is never served from this app's origin.
+   * while rasterising, and the SVG itself is never served from this engine's origin.
    */
   const saveDrawing = (svg: Uint8Array) =>
     Effect.gen(function* () {
@@ -416,14 +416,14 @@ const make = Effect.gen(function* () {
     dataUrl,
 
     /** Records the images a message carried, in order. */
-    link: (nodeId: string, attachments: readonly Attachment[]) =>
+    link: (memoryNodeId: string, attachments: readonly Attachment[]) =>
       EffectArray.match(attachments, {
         onEmpty: () => Effect.void,
         onNonEmpty: (carried) =>
           Effect.asVoid(sql`
-            INSERT INTO node_attachments ${sql.insert(
+            INSERT INTO memory_node_attachments ${sql.insert(
               EffectArray.map(carried, (attachment, position) => ({
-                node_id: nodeId,
+                memory_node_id: memoryNodeId,
                 position,
                 attachment_id: attachment.id,
               })),
@@ -432,18 +432,20 @@ const make = Effect.gen(function* () {
       }),
 
     /**
-     * Ties stored pictures to the node that records the result naming them, so cleanup keeps them.
+     * Ties stored pictures to the memory node that records the result naming them, so cleanup keeps them.
      * An id whose picture is already gone is skipped: the insert reads from `attachments`.
      */
-    linkStored: (nodeId: string, attachmentIds: readonly string[]) =>
-      linkStoredIds({ nodeId, attachmentIds }),
+    linkStored: (memoryNodeId: string, attachmentIds: readonly string[]) =>
+      linkStoredIds({ memoryNodeId, attachmentIds }),
 
-    forNode: (nodeId: string) => selectForNode(nodeId),
+    forEntry: (memoryNodeId: string) => selectForEntry(memoryNodeId),
 
     /** The images each of these messages carried, in order; a message with none is left out. */
-    forNodes: (nodeIds: readonly string[]) =>
-      Effect.map(selectForNodes(nodeIds), (rows) =>
-        HashMap.fromIterable(Iterable.map(rows, (row) => [row.nodeId, row.attachments] as const)),
+    forEntries: (memoryNodeIds: readonly string[]) =>
+      Effect.map(selectForEntries(memoryNodeIds), (rows) =>
+        HashMap.fromIterable(
+          Iterable.map(rows, (row) => [row.memoryNodeId, row.attachments] as const),
+        ),
       ),
 
     /** Whether a user message of the session carried an image. */

@@ -17,18 +17,18 @@ import { lazyPlugins, defineConfig } from "vite-plus";
 /** Preserve an explicit browser contract; only legacy/headerless requests borrow startup ID. */
 const developmentApiProxyBody = (
   target: string,
-  backendBuildId: string,
+  engineBuildId: string,
 ): import("vite-plus").ProxyOptions => ({
   target,
   configure(proxy) {
     proxy.on("proxyReq", (request) => {
       if (!request.hasHeader("x-context-agent-build-id"))
-        request.setHeader("x-context-agent-build-id", backendBuildId);
+        request.setHeader("x-context-agent-build-id", engineBuildId);
     });
   },
 });
 export const developmentApiProxy: {
-  (backendBuildId: string): (target: string) => ReturnType<typeof developmentApiProxyBody>;
+  (engineBuildId: string): (target: string) => ReturnType<typeof developmentApiProxyBody>;
 } & typeof developmentApiProxyBody = EffectFunction.dual(2, developmentApiProxyBody);
 
 const configurationRuntime = ManagedRuntime.make(NodeFileSystem.layer);
@@ -36,8 +36,8 @@ const configurationRuntime = ManagedRuntime.make(NodeFileSystem.layer);
 export default defineConfig(({ command }) =>
   configurationRuntime.runPromise(
     Effect.gen(function* () {
-      const developmentBackend = Option.getOrUndefined(
-        yield* Config.option(Config.String("CONTEXT_AGENT_DEV_BACKEND")),
+      const developmentEngine = Option.getOrUndefined(
+        yield* Config.option(Config.String("CONTEXT_AGENT_DEV_ENGINE")),
       );
       const configuredBuildId = Option.getOrUndefined(
         yield* Config.option(Config.String("CONTEXT_AGENT_BUILD_ID")),
@@ -60,7 +60,7 @@ export default defineConfig(({ command }) =>
                 ),
               )
           : undefined;
-      const backendBuildId = configuredBuildId ?? "missing";
+      const engineBuildId = configuredBuildId ?? "missing";
 
       return {
         define: {
@@ -73,12 +73,12 @@ export default defineConfig(({ command }) =>
           // Activates the Korean catalog, as the app root does, so `t` works in unit tests too.
           setupFiles: [`${import.meta.dirname}/app/i18n.ts`],
         },
-        server: isTruthy(developmentBackend)
+        server: isTruthy(developmentEngine)
           ? {
               proxy: {
-                "/api": developmentApiProxy(developmentBackend, backendBuildId),
-                // The engine's MCP endpoint lives in the backend with the agent, as `/api` does.
-                "/mcp": developmentApiProxy(developmentBackend, backendBuildId),
+                "/api": developmentApiProxy(developmentEngine, engineBuildId),
+                // The engine's MCP endpoint lives in the engine with the agent, as `/api` does.
+                "/mcp": developmentApiProxy(developmentEngine, engineBuildId),
               },
             }
           : undefined,

@@ -2,7 +2,7 @@ import { NodeServices, NodeWorker, NodeWorkerRunner } from "@effect/platform-nod
 import { Cause, Context, Effect, FileSystem, Layer, MutableRef, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcServer } from "effect/rpc";
 import { Worker, isMainThread } from "node:worker_threads";
-import { createReadFixture } from "../../src/memory/native-search/read-fixture.ts";
+import { createReadFixture } from "../../src/testing/native-read-fixture.ts";
 import { runNativeEffect } from "../../src/runtime/native-effect.ts";
 import { initializeNodeSqlite } from "../../src/runtime/node-sqlite-bridge.ts";
 import { requireRuntime } from "../../src/runtime/resources.ts";
@@ -82,7 +82,7 @@ if (!isMainThread) {
         const writer = createReadFixture(path);
         yield* Effect.addFinalizer(() => Effect.sync(() => writer.close()));
         // Establish the owner's WAL SHM mapping before the other thread opens its first reader.
-        writer.prepare("SELECT count(*) FROM nodes").get();
+        writer.prepare("SELECT count(*) FROM memory_nodes").get();
         const protocol = yield* Layer.build(
           RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 }).pipe(
             Layer.provide(NodeWorker.layer(() => new Worker(new URL(import.meta.url)))),
@@ -92,7 +92,7 @@ if (!isMainThread) {
         const writes = MutableRef.make(0);
         const write = Effect.sync(() => {
           writer.exec(
-            `BEGIN; UPDATE nodes SET text = 'write-${MutableRef.get(writes)}' WHERE seq = 1; COMMIT;`,
+            `BEGIN; UPDATE memory_nodes SET text = 'write-${MutableRef.get(writes)}' WHERE seq = 1; COMMIT;`,
           );
           MutableRef.increment(writes);
         }).pipe(

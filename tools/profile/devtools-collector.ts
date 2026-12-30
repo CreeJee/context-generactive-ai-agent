@@ -9,7 +9,7 @@ import {
   type SpanRecord,
 } from "./span-record.ts";
 
-const outcomeOf = (exit: DevToolsSchema.SpanStatusEnded["exit"]): SpanRecord["outcome"] =>
+const statusOf = (exit: DevToolsSchema.SpanStatusEnded["exit"]): SpanRecord["status"] =>
   Exit.isSuccess(exit) ? "ok" : Cause.hasInterruptsOnly(exit.cause) ? "interrupted" : "error";
 
 /** Devtools sends each span when it starts and again when it ends; only the ended copy is kept. */
@@ -26,7 +26,7 @@ const toRecord = (request: DevToolsSchema.Request.WithoutPing): ReadonlyArray<Sp
             name: span.name,
             startUnixMs: nanosToMillis(status.startTime),
             durationMs: nanosToMillis(status.endTime - status.startTime),
-            outcome: outcomeOf(status.exit),
+            status: statusOf(status.exit),
             attributes: scalarAttributes(span.attributes),
             ...queryField(
               Option.filter(

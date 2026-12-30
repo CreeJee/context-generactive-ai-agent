@@ -7,16 +7,15 @@ import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
 import { sqlExec } from "../support/sql.ts";
 import { Database, migrateDatabase } from "../../src/db/database.ts";
-import { GoalQuestions } from "../../src/questions/questions.ts";
+import { DomainQuestions } from "../../src/questions/questions.ts";
 import { toolParameters } from "../../src/model/tool-schema.ts";
 import {
-  editGoalQuestions,
+  editDomainQuestions,
   questionToolHandlers,
-  readGoalQuestions,
-  recordAssumption,
-  recordCardAssumption,
-  type MarkReconciled,
-} from "../../src/workflow/question-tools.ts";
+  readDomainQuestions,
+  recordAgentAssumption,
+  recordGoalTaskAssumption,
+} from "../../src/goals/question-tools.ts";
 
 const migrated = Effect.acquireRelease(
   Effect.gen(function* () {
@@ -27,7 +26,7 @@ const migrated = Effect.acquireRelease(
   (sqlite) => Effect.sync(() => sqlite.close()),
 );
 const testLayer = Layer.mergeAll(
-  Layer.provideMerge(GoalQuestions.layer, Database.over(migrated)),
+  Layer.provideMerge(DomainQuestions.layer, Database.over(migrated)),
   NodeServices.layer,
   SecureRandom.layerWebCrypto,
 );
@@ -41,7 +40,7 @@ const seed = sqlExec(
 const tools = (finished = false) =>
   questionToolHandlers({
     session: Effect.succeed({ projectId: "project", goalInstanceId: "g1", finished }),
-    markReconciled: Option.none<MarkReconciled<never>>(),
+    markReconciled: Option.none(),
   });
 
 const question = (over: Record<string, string> = {}) => ({
@@ -57,13 +56,13 @@ const question = (over: Record<string, string> = {}) => ({
   defaultChoiceId: "now",
   defaultRationale: "고객 불만이 적습니다",
   affectedRuleIds: [],
-  affectedCardIds: [],
+  affectedGoalTaskIds: [],
   ...over,
 });
 
 describe("question tools", () => {
   it("sends plain object schemas without _tag to providers", () => {
-    [readGoalQuestions, editGoalQuestions, recordAssumption].forEach((spec) => {
+    [readDomainQuestions, editDomainQuestions, recordAgentAssumption].forEach((spec) => {
       const parameters = toolParameters(
         Tool.make(spec.name, { description: spec.description, parameters: spec.parameters }),
       );
@@ -78,22 +77,22 @@ describe("question tools", () => {
         yield* seed;
         const handlers = tools();
         expect(
-          yield* handlers.editGoalQuestions({ edit: { action: "add", question: question() } }),
+          yield* handlers.editDomainQuestions({ edit: { action: "add", question: question() } }),
         ).toEqual({ saved: true, questionId: "q1" });
         expect(
-          yield* handlers.editGoalQuestions({ edit: { action: "add", question: question() } }),
+          yield* handlers.editDomainQuestions({ edit: { action: "add", question: question() } }),
         ).toMatchObject({ error: "question_exists" });
         expect(
-          yield* handlers.editGoalQuestions({
+          yield* handlers.editDomainQuestions({
             edit: { action: "edit", question: question({ defaultChoiceId: "none" }) },
           }),
         ).toMatchObject({ error: "choice_invalid" });
         expect(
-          yield* handlers.editGoalQuestions({
+          yield* handlers.editDomainQuestions({
             edit: { action: "edit", question: question({ context: "src/a.ts 참고" }) },
           }),
         ).toMatchObject({ error: "QuestionNotSelfContained", field: "context" });
-        const read = yield* handlers.readGoalQuestions();
+        const read = yield* handlers.readDomainQuestions();
         expect(read).toMatchObject({
           questions: [{ questionId: "q1", number: 1, defaultChoiceId: "now", answer: null }],
           assumptions: [],
@@ -103,44 +102,48 @@ describe("question tools", () => {
           assumptions: [],
         });
         expect(
-          yield* tools(true).editGoalQuestions({ edit: { action: "delete", questionId: "q1" } }),
+          yield* tools(true).editDomainQuestions({ edit: { action: "delete", questionId: "q1" } }),
         ).toEqual({ error: "goal_finished" });
       }),
     ),
   );
 
-  it.effect("records planner and card agent assumptions", () =>
+  it.effect("records planner and Goal task agent assumptions", () =>
     withQuestions(
       Effect.gen(function* () {
         yield* seed;
         const handlers = tools();
-        yield* handlers.editGoalQuestions({
-          edit: { action: "record_assumption", summary: "이름은 영어로", rationale: "기존 관례" },
+        yield* handlers.editDomainQuestions({
+          edit: {
+            action: "record_agent_assumption",
+            summary: "이름은 영어로",
+            rationale: "기존 관례",
+          },
         });
-        const card = yield* recordCardAssumption({
+        const goalTask = yield* recordGoalTaskAssumption({
           projectId: "project",
           goalInstanceId: "g1",
-          cardId: "c1",
+          goalTaskId: "c1",
           summary: "기본 정렬은 최신순",
-          rationale: "카드가 정하지 않음",
+          rationale: "Goal 태스크가 정하지 않음",
         });
-        expect(card).toMatchObject({ recorded: true });
-        const read = yield* handlers.readGoalQuestions();
+        expect(goalTask).toMatchObject({ recorded: true });
+        const read = yield* handlers.readDomainQuestions();
         expect(read).toMatchObject({
           assumptions: expect.arrayContaining([
-            expect.objectContaining({ recordedBy: "planner", cardId: null }),
+            expect.objectContaining({ recordedBy: "planner", goalTaskId: null }),
             expect.objectContaining({
-              recordedBy: "card_agent",
-              cardId: "c1",
-              assumptionId: card.assumptionId,
+              recordedBy: "goal_task_agent",
+              goalTaskId: "c1",
+              assumptionId: goalTask.assumptionId,
             }),
           ]),
         });
         expect(
-          yield* handlers.editGoalQuestions({
-            edit: { action: "delete_assumption", assumptionId: card.assumptionId },
+          yield* handlers.editDomainQuestions({
+            edit: { action: "delete_agent_assumption", assumptionId: goalTask.assumptionId },
           }),
-        ).toEqual({ deleted: true, assumptionId: card.assumptionId });
+        ).toEqual({ deleted: true, assumptionId: goalTask.assumptionId });
       }),
     ),
   );

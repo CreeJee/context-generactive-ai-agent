@@ -12,9 +12,8 @@ import type { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 
 /**
- * The app's MCP client on the SDK, in place of `@tanstack/ai-mcp`, with what that client did for a
- * run's tools: connect, list, call, and hand the result on as TanStack did. It declares no
- * elicitation or sampling, which the app does not answer.
+ * The engine's MCP client on the SDK, with what a run's tools need: connect, list, call, and hand the
+ * result on to the model. It declares no elicitation or sampling, which the engine does not answer.
  */
 
 export class McpConnectFailed extends Schema.TaggedError<
@@ -88,7 +87,7 @@ export const inputSchemaOf = (tool: McpTool): JsonSchema.JsonSchema => ({
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-/** One content block as TanStack handed it to the model. */
+/** One content block as the model is given it. */
 type ResultPart =
   | { readonly type: "text"; readonly content: string }
   | {
@@ -168,7 +167,7 @@ const resultOf = (tool: McpTool) => (result: CallToolResult) =>
       : contentOf(result.content);
 
 const inputRequired = McpToolFailed.make({
-  message: "The MCP server asked for input, which this app does not answer.",
+  message: "The MCP server asked for input, which this engine does not answer.",
 });
 
 const InputRequest = Schema.Struct({
@@ -306,7 +305,7 @@ const plainCall = (client: Client, tool: McpTool, args: JsonObject) =>
     catch: (cause) => new Cause.UnknownError(cause),
   }).pipe(Effect.flatMap(failIfAsking));
 
-/** One call of a listed tool, with its result as TanStack handed it to the model. */
+/** One call of a listed tool, with its result as the model is given it. */
 export const callTool = ({
   client,
   tool,

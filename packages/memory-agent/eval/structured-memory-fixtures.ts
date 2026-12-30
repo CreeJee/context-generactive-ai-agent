@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
-import { Graph } from "../src/memory/graph.ts";
-import { Interpretations } from "../src/memory/interpretations.ts";
-import { Nodes, type Node } from "../src/memory/nodes.ts";
+import { MemoryEdgeSearch } from "../src/memory/edge-search.ts";
+import { StatementInterpretations } from "../src/memory/interpretations.ts";
+import { MemoryNodes, type MemoryNode } from "../src/memory/nodes.ts";
 import { MemorySearch } from "../src/memory/search.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
 
@@ -9,8 +9,8 @@ export interface EvidenceCase {
   readonly name: string;
   readonly question: string;
   readonly expected: string;
-  readonly root: Node;
-  readonly sources: readonly Node[];
+  readonly root: MemoryNode;
+  readonly sources: readonly MemoryNode[];
   readonly support: readonly { readonly id: string; readonly quote: string }[];
   readonly revoked: readonly string[];
 }
@@ -25,9 +25,9 @@ class EvidenceFixtureFailed extends Schema.TaggedError<
 /** Fixed candidates and explicit interpretations isolate reading from retrieval/model extraction. */
 export const seedEvidenceCases = Effect.fn("eval.seedEvidenceCases")(function* (projectId: string) {
   const env = {
-    nodes: yield* Nodes,
-    graph: yield* Graph,
-    interpretations: yield* Interpretations,
+    memoryNodes: yield* MemoryNodes,
+    linkSearch: yield* MemoryEdgeSearch,
+    interpretations: yield* StatementInterpretations,
     search: yield* MemorySearch,
   };
   const sessions = yield* Sessions;
@@ -35,22 +35,22 @@ export const seedEvidenceCases = Effect.fn("eval.seedEvidenceCases")(function* (
   return yield* Effect.gen(function* () {
     const cases: EvidenceCase[] = [];
     const at = { projectId, sessionId: session.id };
-    const user = (text: string) => env.nodes.append({ ...at, kind: "user", text });
+    const user = (text: string) => env.memoryNodes.append({ ...at, kind: "user", text });
     const change = (
-      source: Node,
-      target: Node,
+      source: MemoryNode,
+      target: MemoryNode,
       kind: "corrects" | "retracts",
       status: "applied" | "unconfirmed" = "applied",
     ) =>
       env.interpretations.record({
-        nodeId: source.id,
+        memoryNodeId: source.id,
         targetId: target.id,
         kind,
         status,
         reason: "Synthetic fixture relation",
         model: "fixture",
       });
-    const support = (node: Node, quote: string) => ({ id: node.id, quote });
+    const support = (memoryNode: MemoryNode, quote: string) => ({ id: memoryNode.id, quote });
 
     const region = yield* user("Atlas deployment region is NORTH.");
     const regionChange = yield* user(
@@ -134,24 +134,24 @@ export const seedEvidenceCases = Effect.fn("eval.seedEvidenceCases")(function* (
     });
 
     const request = yield* user("Foxtrot: read the staging cache port.");
-    const assistant = yield* env.nodes.append({
+    const assistant = yield* env.memoryNodes.append({
       ...at,
       kind: "assistant",
       text: "Reading Foxtrot staging.",
-      links: [{ kind: "reply", nodeId: request.id }],
+      links: [{ kind: "reply", memoryNodeId: request.id }],
     });
-    const call = yield* env.nodes.append({
+    const call = yield* env.memoryNodes.append({
       ...at,
       kind: "tool_call",
       text: "read staging settings",
-      links: [{ kind: "calls", nodeId: assistant.id }],
+      links: [{ kind: "calls", memoryNodeId: assistant.id }],
     });
-    const observation = yield* env.nodes.append({
+    const observation = yield* env.memoryNodes.append({
       ...at,
       kind: "tool_result",
       text: "Foxtrot staging cache port is 9534.",
       detail: { ok: true },
-      links: [{ kind: "returns", nodeId: call.id }],
+      links: [{ kind: "returns", memoryNodeId: call.id }],
     });
     const correction = yield* user(
       "Foxtrot correction: I meant production. The production cache port has not been read or recorded yet.",
@@ -214,28 +214,28 @@ export const seedEvidenceCases = Effect.fn("eval.seedEvidenceCases")(function* (
 
 /** Longer and branching chains where one follow-up read does not reach the last statement. */
 export const seedChainCases = Effect.fn("eval.seedChainCases")(function* (projectId: string) {
-  const nodes = yield* Nodes;
-  const interpretations = yield* Interpretations;
+  const memoryNodes = yield* MemoryNodes;
+  const interpretations = yield* StatementInterpretations;
   const session = yield* (yield* Sessions).create(projectId);
   return yield* Effect.gen(function* () {
     const cases: EvidenceCase[] = [];
     const at = { projectId, sessionId: session.id };
-    const user = (text: string) => nodes.append({ ...at, kind: "user", text });
+    const user = (text: string) => memoryNodes.append({ ...at, kind: "user", text });
     const change = (
-      source: Node,
-      target: Node,
+      source: MemoryNode,
+      target: MemoryNode,
       kind: "corrects" | "retracts",
       status: "applied" | "unconfirmed" = "applied",
     ) =>
       interpretations.record({
-        nodeId: source.id,
+        memoryNodeId: source.id,
         targetId: target.id,
         kind,
         status,
         reason: "Synthetic fixture relation",
         model: "fixture",
       });
-    const support = (node: Node, quote: string) => ({ id: node.id, quote });
+    const support = (memoryNode: MemoryNode, quote: string) => ({ id: memoryNode.id, quote });
 
     const port = yield* user("Ion's API port is 4100.");
     const port2 = yield* user("Ion correction: the API port moves from 4100 to 4200.");

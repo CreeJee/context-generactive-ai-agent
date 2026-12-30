@@ -3,14 +3,14 @@ import { it as effectTest } from "@effect/vitest";
 import { Effect } from "effect";
 import { describe, expect, test } from "vite-plus/test";
 import { shownRunErrors } from "../src/agent/run-errors.ts";
-import type { AgUiEvent } from "../src/loop/chunks.ts";
+import type { AgUiEvent } from "../src/runs/chunks.ts";
 import { SecretRedactor, mergeFindings } from "../src/secrets/redactor.ts";
 import { ToolFailed } from "../src/tools/failure.ts";
 import { runTool } from "../src/tools/run-tool.ts";
 
 /**
  * Keys are assembled at run time so this file holds nothing shaped like a real key; repository
- * scanners (and this app's own redactor, reading its own source) would otherwise flag it.
+ * scanners (and this engine's own redactor, reading its own source) would otherwise flag it.
  */
 const repeat = (length: number, character: string) => character.repeat(length);
 const fake = {
@@ -119,7 +119,7 @@ describe("SecretRedactor", () => {
         const result = yield* Effect.flatMap(
           SecretRedactor,
           (redactor) =>
-            redactor.redactResult({
+            redactor.redactJson({
               command: "env",
               exitCode: 0,
               truncated: false,

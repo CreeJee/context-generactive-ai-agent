@@ -11,15 +11,15 @@ const refusalHints = HashMap.fromIterable<string, string>([
     "Project file tools take paths relative to the project, with / separators and no . or .. segments, or absolute paths inside it; outside tools take absolute paths.",
   ],
   ["credential", "Credential files are never read or changed, even with approval."],
-  ["git_internal", "Files inside .git are not changed directly; run git through a sh skill."],
+  ["git_internal", "Files inside .git are not changed directly; run git through run_command."],
   ["inside_project", "The path is inside the project; use the project file tools instead."],
   [
     "outside_project",
-    "The path is outside the project. Project file tools and run_skill's workdir take paths inside it; run_skill's workdir may also be below a temporary folder; use the outside tools for other files.",
+    "The path is outside the project. Project file tools and run_command's workdir take paths inside it; run_command's workdir may also be below a temporary folder; use the outside tools for other files.",
   ],
   [
     "outside_tool_root",
-    "This run's tools are limited to its own card worktree; other worktrees and the user's checkout are refused.",
+    "This run's tools are limited to its own Goal task worktree; every other worktree is refused, the user's own included.",
   ],
   ["symlink", "Links are not followed; use the real path."],
   ["hard_link", "Hard-linked files are not read or changed."],
@@ -106,14 +106,14 @@ export const toolFailedOf = (error: Error): ToolFailed =>
   );
 
 /** A Node.js system error (`ENOENT`, `EACCES`, …). Only its code is kept for the model. */
-export const SystemError = Schema.Struct({ code: Schema.String });
+const SystemError = Schema.Struct({ code: Schema.String });
 const decodeSystemError = Schema.decodeUnknownOption(SystemError);
 
 /**
  * Turns a failure into what the model sees: its reason, its tag and `path. hint`. Host errors
  * keep only their code, so absolute paths and system messages do not leak into the conversation.
  */
-export const toolFailure: {
+const toolFailure: {
   (path: string): (error: Error) => ReturnType<typeof toolFailureBody>;
 } & typeof toolFailureBody = EffectFunction.dual(2, toolFailureBody);
 function toolFailureBody(error: Error, path: string): ToolFailed {
@@ -163,7 +163,7 @@ function toolFailureBody(error: Error, path: string): ToolFailed {
   );
 }
 
-/** Keep model-facing path/error redaction at the SDK edge, including native callback exceptions. */
+/** Keep model-facing path/error redaction at the SDK memory edge, including native callback exceptions. */
 export const guardedEffect: {
   <A, E, R>(
     program: Effect.Effect<A, E, R>,

@@ -4,15 +4,15 @@ import { Context, Duration, Effect, Layer, Option, Ref } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/db/database.ts";
-import { OAuthProfiles } from "../src/oauth/accounts.ts";
+import { OAuthAccounts } from "../src/oauth/accounts.ts";
 import {
   SubscriptionQuota,
   SubscriptionQuotaStatus,
   SubscriptionUsage,
   type SubscriptionQuotaWindow,
 } from "../src/oauth/subscription-quota.ts";
-import { SubscriptionUsageRateLimited } from "../src/oauth/subscription-usage-probe.ts";
-import { OAuthHarnessError, OAuthKeychain } from "../src/oauth/validation-harness.ts";
+import { SubscriptionUsageRateLimited } from "../src/oauth/subscription-usage.ts";
+import { SubscriptionOAuthError, OAuthKeychain } from "../src/oauth/subscription-oauth.ts";
 
 const fiveHour: SubscriptionQuotaWindow = {
   name: "five_hour",
@@ -22,7 +22,7 @@ const fiveHour: SubscriptionQuotaWindow = {
 };
 const expiredId = "22222222-2222-4222-8222-222222222222";
 
-type UsageFailure = OAuthHarnessError | SubscriptionUsageRateLimited;
+type UsageFailure = SubscriptionOAuthError | SubscriptionUsageRateLimited;
 
 const quotaService = Effect.fn(function* (
   failing: Ref.Ref<UsageFailure | null>,
@@ -30,7 +30,7 @@ const quotaService = Effect.fn(function* (
 ) {
   const database = yield* Layer.build(Database.layer(":memory:"));
   const sql = Context.get(database, SqlClient.SqlClient);
-  yield* sql`INSERT INTO oauth_profiles(id, provider, label, selected, created_at) VALUES
+  yield* sql`INSERT INTO accounts(id, provider, label, selected, created_at) VALUES
     ('legacy-openai', 'openai', 'A', 1, 1),
     ('legacy-anthropic', 'anthropic', 'C', 1, 3),
     (${expiredId}, 'anthropic', 'D', 0, 4)`;
@@ -39,7 +39,7 @@ const quotaService = Effect.fn(function* (
       Effect.gen(function* () {
         // The client found the account signed out, or its refresh token was just rejected.
         if (accountId === expiredId)
-          return yield* OAuthHarnessError.fromCode("not_connected", null);
+          return yield* SubscriptionOAuthError.fromCode("not_connected", null);
         yield* Ref.update(calls, Num.increment);
         const failure = yield* Ref.get(failing);
         if (failure !== null) return yield* failure;
@@ -49,7 +49,7 @@ const quotaService = Effect.fn(function* (
   const services = yield* Layer.build(
     SubscriptionQuota.layer.pipe(
       Layer.provide(
-        OAuthProfiles.layer.pipe(
+        OAuthAccounts.layer.pipe(
           Layer.provide(Layer.merge(Layer.succeedContext(database), OAuthKeychain.memory)),
         ),
       ),
@@ -95,7 +95,7 @@ describe("subscription quota status", () => {
         yield* quota.accounts("anthropic");
         expect(yield* Ref.get(calls)).toBe(1);
 
-        yield* Ref.set(failing, OAuthHarnessError.fromCode("transport_unavailable", null));
+        yield* Ref.set(failing, SubscriptionOAuthError.fromCode("transport_unavailable", null));
         yield* TestClock.adjust("301 seconds");
         const later = yield* quota.accounts("anthropic");
         expect(later.accounts[0]?.quota).toEqual(

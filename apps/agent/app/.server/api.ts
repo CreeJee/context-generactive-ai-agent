@@ -8,17 +8,16 @@ import {
 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { type AgentChat, ChatApiHandlers } from "memory-agent";
-import { AppApi, NoStore } from "memory-agent/app-api";
+import { EngineApi, NoStore } from "memory-agent/engine-api";
 import { ChatApi, SameSite } from "memory-agent/chat-api";
 import { agent } from "./agent.ts";
 import { EventsApiHandlers } from "./api/events.ts";
-import { GenerationApiHandlers } from "./api/generation.ts";
+import { GenerationApiHandlers } from "./api/text-generation.ts";
 import { ProjectsApiHandlers } from "./api/projects.ts";
-import { ReportsApiHandlers } from "./api/reports.ts";
+import { ProblemReportsApiHandlers } from "./api/problem-reports.ts";
 import { AccountsApiHandlers, AuthApiHandlers, ModelsApiHandlers } from "./api/providers.ts";
 import { SessionsApiHandlers } from "./api/sessions.ts";
 import { SettingsApiHandlers } from "./api/settings.ts";
-import { TraceApiHandlers } from "./api/trace.ts";
 import { crossSiteRefusal } from "./http.ts";
 
 /** The page's routes refuse another site's change with `rejectCrossSite`; the API with this. */
@@ -49,8 +48,8 @@ export const chatApiRoutes = <E>(services: Effect.Effect<Context.Context<AgentCh
     Layer.provide(HttpServer.layerServices),
   );
 
-/** The app API's routes (`memory-agent/app-api`), answered by the agent's services. */
-const appApiRoutes = HttpApiBuilder.layer(AppApi).pipe(
+/** The engine API's routes (`memory-agent/engine-api`), answered by the agent's services. */
+const engineApiRoutes = HttpApiBuilder.layer(EngineApi).pipe(
   Layer.provide(
     Layer.mergeAll(
       SettingsApiHandlers,
@@ -59,8 +58,7 @@ const appApiRoutes = HttpApiBuilder.layer(AppApi).pipe(
       AccountsApiHandlers,
       ModelsApiHandlers,
       SessionsApiHandlers,
-      TraceApiHandlers,
-      ReportsApiHandlers,
+      ProblemReportsApiHandlers,
       EventsApiHandlers,
       GenerationApiHandlers,
     ),
@@ -83,16 +81,16 @@ const serverTiming = HttpRouter.middleware(
   { global: true },
 );
 
-// Native CLI boundary: the stable dev backend is bundled with Vite's DEV flag off.
-const developmentTiming = import.meta.env.DEV || process.argv.includes("--dev-backend");
+// Native CLI boundary: the stable dev engine is bundled with Vite's DEV flag off.
+const developmentTiming = import.meta.env.DEV || process.argv.includes("--dev-engine");
 
 const built = MutableRef.make<{ readonly handler: (request: Request) => Promise<Response> } | null>(
   null,
 );
 
 /**
- * Answers a request to the chat API (`memory-agent/chat-api`) or the app API
- * (`memory-agent/app-api`). The handler is built on the first request, because the server
+ * Answers a request to the chat API (`memory-agent/chat-api`) or the engine API
+ * (`memory-agent/engine-api`). The handler is built on the first request, because the server
  * configures the agent runtime after this module loads.
  */
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
@@ -103,7 +101,7 @@ export const serveApi = (request: Request) => {
     HttpRouter.toWebHandler(
       Layer.mergeAll(
         chatApiRoutes(agent.contextEffect),
-        appApiRoutes,
+        engineApiRoutes,
         developmentTiming ? serverTiming : Layer.empty,
       ),
       { disableLogger: true },

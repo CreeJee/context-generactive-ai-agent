@@ -1,9 +1,9 @@
 import { Effect, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { Interpretations } from "../../src/memory/interpretations.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
-import { memoText, ProgressMemos } from "../../src/memory/progress-memo.ts";
+import { StatementInterpretations } from "../../src/memory/interpretations.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
+import { memoText, AgentProgressMemos } from "../../src/memory/progress-memo.ts";
 import { summaryCharacters } from "../../src/agent/compaction-policy.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { callTool } from "../support/run-tools.ts";
@@ -21,43 +21,43 @@ const Updated = Schema.Struct({
 });
 const Refused = Schema.Struct({ error: Schema.String, problems: Schema.Array(Schema.String) });
 
-/** A session with recorded calls, and update_memo for a run of it. */
+/** A session with recorded calls, and edit_memo for a run of it. */
 const memoSession = Effect.gen(function* () {
   const { project } = yield* TestEnv;
   const sessionId = yield* freshSession;
-  const nodes = yield* Nodes;
+  const memoryNodes = yield* MemoryNodes;
   const at = { projectId: project.id, sessionId, runId: `${sessionId}:run` };
-  /** Records an answered call, and gives its result's node. */
+  /** Records an answered call, and gives its result's memory node. */
   const answered = Effect.fnUntraced(function* (
     toolCallId: string,
     toolName: string,
     args: string,
   ) {
-    const call = yield* nodes.append({
+    const call = yield* memoryNodes.append({
       ...at,
       kind: "tool_call",
       text: `${toolName} ${args}`,
       detail: { toolName, toolCallId },
     });
-    return yield* nodes.append({
+    return yield* memoryNodes.append({
       ...at,
       kind: "tool_result",
       text: "answer",
       detail: { toolName, toolCallId, ok: true },
-      links: [{ kind: "returns", nodeId: call.id }],
+      links: [{ kind: "returns", memoryNodeId: call.id }],
     });
   });
   const read = yield* answered("call_1", "read_file", '{"path":"src/config.ts","startLine":1}');
-  const memos = yield* ProgressMemos;
+  const memos = yield* AgentProgressMemos;
   const tool = memos.toolFor(at);
-  const update = (input: JsonValue) => callTool([tool], "update_memo", input);
+  const update = (input: JsonValue) => callTool([tool], "edit_memo", input);
   return { at, answered, read, memos, update };
 });
 
 const jsonText = (value: JsonValue) => JSON.stringify(value);
 
 testAgent()("progress memo", (it) => {
-  it.effect("an entry cites the latest call its evidence quotes, or a node by its id", () =>
+  it.effect("an entry cites the latest call its evidence quotes, or a memory node by its id", () =>
     Effect.gen(function* () {
       const { at, answered, read, memos, update } = yield* memoSession;
       yield* answered(
@@ -76,7 +76,7 @@ testAgent()("progress memo", (it) => {
             { kind: "found", text: "Retries are 3", evidence: ["read_file src/config.ts:12-30"] },
             { kind: "done", text: "Tests pass", evidence: ['run_command vp test "retry"'] },
             { kind: "found", text: "Only one read", evidence: ["read_file"] },
-            { kind: "found", text: "Cited by node id", evidence: [read.id] },
+            { kind: "found", text: "Cited by memory node id", evidence: [read.id] },
             { kind: "open", text: "Is 3 enough?" },
           ],
         }),
@@ -85,12 +85,12 @@ testAgent()("progress memo", (it) => {
         { kind: "found", text: "Retries are 3", evidence: [read.id] },
         { kind: "done", text: "Tests pass", evidence: [rerun.id] },
         { kind: "found", text: "Only one read", evidence: [read.id] },
-        { kind: "found", text: "Cited by node id", evidence: [read.id] },
+        { kind: "found", text: "Cited by memory node id", evidence: [read.id] },
         { kind: "open", text: "Is 3 enough?", evidence: [] },
       ]);
       // Each entry is a note of the session, written by the run.
       const [first] = yield* memos.current(at.sessionId);
-      expect(yield* (yield* Nodes).get(first.id)).toMatchObject({
+      expect(yield* (yield* MemoryNodes).get(first.id)).toMatchObject({
         kind: "note",
         sessionId: at.sessionId,
         runId: at.runId,
@@ -137,6 +137,29 @@ testAgent()("progress memo", (it) => {
         yield* update({ add: [{ kind: "found", text: "Which tool?", evidence: ["app.ts"] }] }),
       );
       expect(refused.error).toBe("memo_not_updated");
+    }),
+  );
+
+  it.effect("a change to the memo is no evidence, under the tool's old name either", () =>
+    Effect.gen(function* () {
+      const { answered, update } = yield* memoSession;
+      const note = '{"add":[{"kind":"done","text":"Tests pass"}]}';
+      yield* answered("call_2", "update_memo", note);
+      yield* answered("call_3", "edit_memo", note);
+      const refused = yield* Schema.decodeUnknownEffect(Refused)(
+        yield* update({
+          add: ["update_memo", "edit_memo"].map((tool) => ({
+            kind: "done",
+            text: `Cites ${tool}`,
+            evidence: [`${tool} Tests pass`],
+          })),
+        }),
+      );
+      expect(refused.error).toBe("memo_not_updated");
+      expect(refused.problems.slice(0, 2)).toEqual([
+        'Evidence "update_memo Tests pass" does not say which call of this conversation it means.',
+        'Evidence "edit_memo Tests pass" does not say which call of this conversation it means.',
+      ]);
     }),
   );
 
@@ -191,10 +214,12 @@ testAgent()("progress memo", (it) => {
       });
       const now = yield* memos.current(at.sessionId);
       expect(now.map(({ text }) => text)).toEqual(["Retries are 3, per call"]);
-      const nodes = yield* Nodes;
-      expect((yield* nodes.get(retries.id))?.text).toBe("Retries are 3");
+      const memoryNodes = yield* MemoryNodes;
+      expect((yield* memoryNodes.get(retries.id))?.text).toBe("Retries are 3");
       expect(
-        (yield* nodes.edgesOf(retries.id)).filter((edge) => edge.kind === "supersedes"),
+        (yield* memoryNodes.linksOf(retries.id)).filter(
+          (memoryEdge) => memoryEdge.kind === "supersedes",
+        ),
       ).toMatchObject([{ fromId: now[0].id, toId: retries.id }]);
     }),
   );
@@ -231,13 +256,13 @@ testAgent()("progress memo", (it) => {
       const { at, memos, update } = yield* memoSession;
       const note = memos.noteFor(at.sessionId);
       const asked: StoredMessage = { role: "user", content: "find the retry count" };
-      /** A run's update_memo call and the answer it read. */
+      /** A run's edit_memo call and the answer it read. */
       const updated = Effect.fnUntraced(function* (id: string, input: JsonValue) {
         const call: StoredMessage = {
           role: "assistant",
           content: null,
           toolCalls: [
-            { id, type: "function", function: { name: "update_memo", arguments: jsonText(input) } },
+            { id, type: "function", function: { name: "edit_memo", arguments: jsonText(input) } },
           ],
         };
         const answer: StoredMessage = {
@@ -272,9 +297,13 @@ testAgent()("progress memo", (it) => {
 
       // So is what the user corrected since, which the next answer tells.
       const [entry] = yield* memos.current(at.sessionId);
-      const correction = yield* (yield* Nodes).append({ ...at, kind: "user", text: "It is 5." });
-      yield* (yield* Interpretations).record({
-        nodeId: correction.id,
+      const correction = yield* (yield* MemoryNodes).append({
+        ...at,
+        kind: "user",
+        text: "It is 5.",
+      });
+      yield* (yield* StatementInterpretations).record({
+        memoryNodeId: correction.id,
         kind: "corrects",
         targetId: entry.id,
         status: "applied",

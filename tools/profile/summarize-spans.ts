@@ -59,8 +59,8 @@ const statsByName = (spans: ReadonlyArray<SpanRecord>) => {
       name,
       durations: group.map((span) => span.durationMs),
       selfMs: sum(group.map(selfOf)),
-      errors: Arr.countBy(group, (span) => span.outcome === "error"),
-      interrupted: Arr.countBy(group, (span) => span.outcome === "interrupted"),
+      errors: Arr.countBy(group, (span) => span.status === "error"),
+      interrupted: Arr.countBy(group, (span) => span.status === "interrupted"),
     }),
   );
 };
@@ -104,7 +104,7 @@ const statementTable = (spans: ReadonlyArray<SpanRecord>, top: number) => {
     ([query, group]): QueryStats => ({
       query,
       durations: group.map(({ span }) => span.durationMs),
-      errors: Arr.countBy(group, ({ span }) => span.outcome === "error"),
+      errors: Arr.countBy(group, ({ span }) => span.status === "error"),
     }),
   );
   return [
@@ -149,7 +149,7 @@ const slowestPaths = (spans: ReadonlyArray<SpanRecord>, top: number) => {
     .slice(0, top)
     .map(
       (span) =>
-        `${ms(span.durationMs)}  ${span.outcome.padEnd(11)} ${pathOf(span)}${
+        `${ms(span.durationMs)}  ${span.status.padEnd(11)} ${pathOf(span)}${
           span.query === undefined ? "" : `  ${oneLine(span.query).slice(0, shownQuery)}`
         }`,
     );

@@ -18,11 +18,11 @@ import { fromPrompt, optionsKey } from "../model/prompt.ts";
 import { collectResponse } from "../model/response.ts";
 import { shownReason } from "../model/shown-failure.ts";
 import type { ModelRun, ShownFailure } from "../providers/contracts.ts";
-import { discoveryToolName } from "../tools/discovery.ts";
+import { readDeferredToolsName } from "../tools/deferred.ts";
 import { isTruthy } from "../truthy.ts";
 
 /**
- * Provider-free Effect AI model for tests: the agent loop, tools and persistence still run; only
+ * Provider-free Effect AI model for tests: Runs still execute tools and persist messages; only
  * the model's responses are scripted.
  */
 
@@ -75,8 +75,8 @@ const defaultRun: ScriptedRun = { threadId: "scripted-thread", runId: "scripted-
 /** What a scripted model's messages are written as. */
 export const scriptedSource = { provider: "scripted", api: "text", model };
 
-/** Ids of the discovery calls the model makes for a responder. */
-const ownDiscovery = "scripted-discovery-";
+/** Ids of the read_deferred_tools calls the model makes for a responder. */
+const ownDeferredToolsRead = "scripted-deferred-";
 
 const failed = (description: string) =>
   AiError.make({
@@ -146,31 +146,32 @@ const responseStream = (response: ScriptedResponse): Stream.Stream<Part, AiError
   );
 };
 
-/** The tools a request lists by name only, in the discovery tool's description. */
-const lazyToolNames = (request: LanguageModel.ProviderOptions): ReadonlyArray<string> =>
-  Arr.findFirst(request.tools, (tool) => tool.name === discoveryToolName).pipe(
+/** The tools a request lists by name only, in read_deferred_tools' description. */
+const deferredToolNames = (request: LanguageModel.ProviderOptions): ReadonlyArray<string> =>
+  Arr.findFirst(request.tools, (tool) => tool.name === readDeferredToolsName).pipe(
     Option.flatMapNullishOr(
-      (discovery) => /Available tools: \[([^\]]*)\]/.exec(discovery.description ?? "")?.[1],
+      (readDeferredTools) =>
+        /Available tools: \[([^\]]*)\]/.exec(readDeferredTools.description ?? "")?.[1],
     ),
     Option.filter((listed) => listed !== ""),
     Option.match({ onNone: () => [], onSome: Str.split(", ") }),
   );
 
-/** The conversation as the responder wrote it, without the discovery calls made for it. */
-const withoutOwnDiscovery = (history: ReadonlyArray<StoredMessage>) =>
+/** The conversation as the responder wrote it, without the read_deferred_tools calls made for it. */
+const withoutOwnDeferredToolsReads = (history: ReadonlyArray<StoredMessage>) =>
   history.flatMap(
     Match.type<StoredMessage>().pipe(
       Match.discriminatorsExhaustive("role")({
         user: (user): ReadonlyArray<StoredMessage> => [user],
         assistant: (assistant) => {
           const calls = assistant.toolCalls ?? [];
-          const kept = calls.filter((call) => !call.id.startsWith(ownDiscovery));
+          const kept = calls.filter((call) => !call.id.startsWith(ownDeferredToolsRead));
           const rest = Struct.omit(assistant, ["toolCalls"]);
           return Arr.isReadonlyArrayNonEmpty(kept)
             ? [{ ...rest, toolCalls: kept }]
             : Arr.filter([rest], () => calls.length === 0 || isTruthy(assistant.content));
         },
-        tool: (tool) => Arr.filter([tool], () => !tool.toolCallId.startsWith(ownDiscovery)),
+        tool: (tool) => Arr.filter([tool], () => !tool.toolCallId.startsWith(ownDeferredToolsRead)),
       }),
     ),
   );
@@ -178,14 +179,14 @@ const withoutOwnDiscovery = (history: ReadonlyArray<StoredMessage>) =>
 /**
  * A model that answers each step with the next of `responses`, or with what they respond, and
  * records every step it was asked for in `invocations`. `forRun` makes the model a run asks; the
- * runs share the responses, the record and the calls waiting for their discovery.
+ * runs share the responses, the record and the calls waiting for their deferred tools.
  */
 export const scriptedModel = Effect.fnUntraced(function* (
   responses: Arr.NonEmptyReadonlyArray<ScriptedResponse> | ScriptedResponder,
 ) {
   const invocations = yield* Ref.make<ReadonlyArray<ScriptedInvocation>>([]);
-  /** Responses that call lazy tools, by the discovery call made for them. */
-  const afterDiscovery = yield* Ref.make(HashMap.empty<string, ScriptedResponse>());
+  /** Responses that call deferred tools, by the read_deferred_tools call made for them. */
+  const afterDeferredToolsRead = yield* Ref.make(HashMap.empty<string, ScriptedResponse>());
   const respond: ScriptedResponder = Predicate.isFunction(responses)
     ? responses
     : (invocation) =>
@@ -199,24 +200,26 @@ export const scriptedModel = Effect.fnUntraced(function* (
           ),
         );
   /**
-   * Like a model, the response first asks for the lazy tools among its calls, then makes the calls
+   * Like a model, the response first asks for the deferred tools among its calls, then makes the calls
    * once their schemas are sent.
    */
-  const discoveryFor = (
+  const deferredToolsReadFor = (
     scripted: ScriptedResponse,
     request: LanguageModel.ProviderOptions,
     id: string,
   ): Effect.Effect<ScriptedResponse> => {
-    const lazy = lazyToolNames(request);
+    const deferred = deferredToolNames(request);
     const toolNames = (scripted.toolCalls ?? [])
       .filter(
         (call) =>
-          lazy.includes(call.name) && !request.tools.some((tool) => tool.name === call.name),
+          deferred.includes(call.name) && !request.tools.some((tool) => tool.name === call.name),
       )
       .map((call) => call.name);
     return Arr.isReadonlyArrayNonEmpty(toolNames)
-      ? Effect.as(Ref.update(afterDiscovery, HashMap.set(id, scripted)), {
-          toolCalls: [{ id, name: discoveryToolName, arguments: JSON.stringify({ toolNames }) }],
+      ? Effect.as(Ref.update(afterDeferredToolsRead, HashMap.set(id, scripted)), {
+          toolCalls: [
+            { id, name: readDeferredToolsName, arguments: JSON.stringify({ toolNames }) },
+          ],
         })
       : Effect.succeed(scripted);
   };
@@ -231,7 +234,7 @@ export const scriptedModel = Effect.fnUntraced(function* (
           onNone: () => Effect.succeedNone,
           onSome: (id) =>
             Ref.modify(
-              afterDiscovery,
+              afterDeferredToolsRead,
               (
                 held,
               ): [Option.Option<ScriptedResponse>, HashMap.HashMap<string, ScriptedResponse>] => [
@@ -252,7 +255,7 @@ export const scriptedModel = Effect.fnUntraced(function* (
                     index: recorded.length,
                     run,
                     system: prompt.system,
-                    history: withoutOwnDiscovery(prompt.history),
+                    history: withoutOwnDeferredToolsReads(prompt.history),
                     toolNames: request.tools.map((tool) => tool.name),
                   };
                   return [made, [...recorded, made]];
@@ -262,11 +265,11 @@ export const scriptedModel = Effect.fnUntraced(function* (
               const scripted = yield* Effect.isEffect(response)
                 ? response
                 : Effect.succeed(response);
-              const sent = yield* discoveryFor(
+              const sent = yield* deferredToolsReadFor(
                 scripted,
                 request,
                 // Unique across runs, as the run's stored conversation keeps it.
-                `${ownDiscovery}${run.runId}-${invocation.index}`,
+                `${ownDeferredToolsRead}${run.runId}-${invocation.index}`,
               );
               yield* Effect.when(
                 Effect.andThen(

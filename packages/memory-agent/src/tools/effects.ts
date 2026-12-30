@@ -31,44 +31,35 @@ export const builtinToolEffects = {
   kagi_search: "effectful",
   kagi_extract: "effectful",
   // A remote GET changes no domain state and costs nothing (unlike the billed Kagi calls).
-  web_fetch: "read",
-  get_background_result: "read",
-  cancel_background_task: "effectful",
+  read_web_page: "read",
   run_subagent: "effectful",
   resume_subagent: "effectful",
-  get_subagent_reports: "read",
+  read_subagent_reports: "read",
   // Writes the session's progress memo, a memory record.
-  update_memo: "effectful",
-  // Report-session evidence tools only perform scoped SELECTs and redaction.
-  list_report_evidence: "read",
-  read_report_item: "read",
+  edit_memo: "effectful",
   start_new_goal: "effectful",
-  update_goal: "effectful",
+  write_goal: "effectful",
   edit_goal: "effectful",
-  update_plan: "effectful",
+  write_plan: "effectful",
   edit_plan: "effectful",
   close_plan: "effectful",
-  // Kanban board reads only SELECT; every board edit saves a change with the run as its author.
-  read_kanban_board: "read",
-  edit_kanban_board: "effectful",
+  // Goal board reads only SELECT; every board edit saves a change with the run as its author.
+  read_goal_board: "read",
+  edit_goal_board: "effectful",
   // Wiki reads only SELECT and read git; an Overlay edit saves a wiki entry for the Goal.
   read_wiki: "read",
-  resolve_plan_graph: "read",
+  read_plan_code_dependency_analysis: "read",
   edit_wiki_overlay: "effectful",
-  // A card verifier's verdict decides whether the card is integrated.
-  record_card_verdict: "effectful",
-  // Content-only handover, but the dispatch row it inserts is durable, so the response ends
-  // before it runs; its refusals write nothing and are recorded through `refused`. A wake also
-  // starts a run in the other conversation.
-  notify_session: "effectful",
+  // A Goal task verifier's verdict decides whether the Goal task is merged.
+  record_verification_result: "effectful",
   // Changes the project's command list, which later runs read.
-  save_project_commands: "effectful",
-  // Changes the project's term list, which later runs and cards read.
-  save_vocabulary: "effectful",
-  yield_card: "effectful",
-  read_goal_questions: "read",
-  edit_goal_questions: "effectful",
-  record_assumption: "effectful",
+  edit_project_commands: "effectful",
+  // Changes the project's vocabulary, which later runs and Goal tasks read.
+  edit_vocabulary: "effectful",
+  request_goal_task_decision: "effectful",
+  read_domain_questions: "read",
+  edit_domain_questions: "effectful",
+  record_agent_assumption: "effectful",
 } as const satisfies Record<string, "read" | "effectful">;
 
 /**
@@ -101,34 +92,29 @@ export const builtinToolWorkFolder = {
   run_code: "changes",
   kagi_search: "keeps",
   kagi_extract: "keeps",
-  web_fetch: "keeps",
-  get_background_result: "keeps",
-  cancel_background_task: "keeps",
+  read_web_page: "keeps",
   run_subagent: "changes",
   resume_subagent: "changes",
-  get_subagent_reports: "keeps",
-  update_memo: "keeps",
-  list_report_evidence: "keeps",
-  read_report_item: "keeps",
+  read_subagent_reports: "keeps",
+  edit_memo: "keeps",
   start_new_goal: "keeps",
-  update_goal: "keeps",
+  write_goal: "keeps",
   edit_goal: "keeps",
-  update_plan: "keeps",
+  write_plan: "keeps",
   edit_plan: "keeps",
   close_plan: "keeps",
-  read_kanban_board: "keeps",
-  edit_kanban_board: "keeps",
+  read_goal_board: "keeps",
+  edit_goal_board: "keeps",
   read_wiki: "keeps",
-  resolve_plan_graph: "keeps",
+  read_plan_code_dependency_analysis: "keeps",
   edit_wiki_overlay: "keeps",
-  record_card_verdict: "keeps",
-  notify_session: "keeps",
-  save_project_commands: "keeps",
-  save_vocabulary: "keeps",
-  yield_card: "keeps",
-  read_goal_questions: "keeps",
-  edit_goal_questions: "keeps",
-  record_assumption: "keeps",
+  record_verification_result: "keeps",
+  edit_project_commands: "keeps",
+  edit_vocabulary: "keeps",
+  request_goal_task_decision: "keeps",
+  read_domain_questions: "keeps",
+  edit_domain_questions: "keeps",
+  record_agent_assumption: "keeps",
 } as const satisfies Record<
   keyof typeof builtinToolEffects,
   "changes" | "changes_when_approval_required" | "keeps"
@@ -158,15 +144,23 @@ export const changesWorkFolder = (call: {
 
 /** Built-ins since replaced, whose calls are still in recorded runs and history. */
 const retiredToolEffects = {
-  // Replaced by get_subagent_reports with one attempt.
+  // Replaced by read_subagent_reports with one attempt.
   get_subagent_report: "read",
   // Replaced by read_tool_result: a subagent's session is recorded in memory like any other.
   read_subagent_tool_result: "read",
   // Removed with 0.5.1 tool streamlining.
   save_code_skill: "effectful",
+  run_skill: "effectful",
   delegate_to_agent: "effectful",
-  // Replaced by save_code_skill, which also saves ts skills.
+  notify_session: "effectful",
+  // Removed with the background tasks those tools started.
+  get_background_result: "read",
+  cancel_background_task: "effectful",
+  // Replaced by save_code_skill, itself removed since.
   save_shell_skill: "effectful",
+  // Removed with the conversation that analyzed a problem report.
+  list_report_evidence: "read",
+  read_report_item: "read",
   // Replaced by completion notifications and their follow-up; it only read status.
   wait_subagents: "read",
   // Removed with report adoption and memory promotion; they saved claims and promotions.

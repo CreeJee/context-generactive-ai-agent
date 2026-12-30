@@ -37,16 +37,17 @@ release. Add a tool name to select part of the graph. For example, run
 ## Project Structure
 
 - apps의 agent는 엔진 실행 파일로, 로딩과 HTTP API(`/api/*`), MCP 창구(`/mcp`), 문제 제보 페이지(`/report`)를 담당한다. 대화·보드·설정 화면은 이 저장소가 아니라 Context Agent 앱에 있다.
-- packages의 memory-agent는 에이전트 로직을, turbovec은 벡터 인덱스와 lexical 색인의 네이티브 애드온을, native-io는 네이티브 파일 입출력을 담당한다.
+- packages의 memory-agent는 에이전트 로직을, turbovec은 벡터 인덱스와 lexical 색인의 네이티브 애드온을, native-io는 Node와 Effect에 없는 네이티브 파일 복사를 담당한다.
 - tools에는 개발 도구를 둔다.
-- lint에는 이 저장소의 커스텀 린트 규칙(anti-slop Oxlint 플러그인)을 둔다. 가져온 코드라 lint·fmt 대상에서 빠진다.
+- lint에는 이 저장소의 커스텀 Oxlint 규칙을 둔다. 그중 anti-slop은 가져온 코드라 lint·fmt 대상에서 빠진다.
 - 래포지토리에서는 typescript 를 무조건 사용해야한다.
 
 ## common Rules
 
 - 테스트를 추가할때 명확히 필요한 부분만 테스트를 만들것
 - 하위호환성의 기준점은 github 릴리즈 기준으로만 잡기
-- 확정한 제품과 설계 결정은 [docs/decisions.md](docs/decisions.md)에 날짜와 함께 남기시오.
+- 문서에는 코드만 읽어서는 틀리기 쉬운 것, 곧 현재 동작을 바꿀 때 함께 알아야 하는 제약과 버린 대안의 이유만 남긴다. 한 구현의 제약은 코드 주석에, 한 모듈의 제약은 그 폴더의 README에, 여러 모듈이 공유하는 결정은 [docs/decisions.md](docs/decisions.md)에 둔다.
+- 기존 결정을 바꾸면 이전 설명을 교체한다. 바뀐 경위나 작업 기록을 덧붙이지 않는다. 계획서, 조사 보고서, 측정 원자료는 커밋하지 않는다.
 - 도메인·위키·실행 표준 어휘와 모호한 `settle*` 금지 기준은 [docs/vocabulary.md](docs/vocabulary.md)와 `lint/wording/policy.ts`를 따른다.
 - 미사용 파일·의존성·내부 export는 `vp run knip:check`로 검사한다(`ready`에 포함됨).
 - 타입으로 확인되지않는 테스트만 만들어야하며, 타입으로 확인이 되는경우 과감히 지워야함
@@ -168,9 +169,9 @@ bad: import { nanoid } from "nanoid"
 
 ## CodeGraph로 코드 탐색하기
 
-코드의 위치·구조·호출 관계를 찾거나 고칠 코드를 읽을 때는 텍스트 검색(`search_files`, `rg`, `grep`, `find`)이나 파일 직접 읽기(`read_file`)보다 CodeGraph를 먼저 사용하시오. 이 앱(context-agent)에서는 `mcp_codegraph__codegraph_explore`라는 이름으로 보인다.
+코드의 위치·구조·호출 관계를 찾거나 고칠 코드를 읽을 때는 텍스트 검색(`search_files`, `rg`, `grep`, `find`)이나 파일 직접 읽기(`read_file`)보다 CodeGraph를 먼저 사용하시오. 이 엔진(context-agent)에서는 `mcp_codegraph__codegraph_explore`라는 이름으로 보인다.
 
-- 저장소 루트에 `.codegraph/`가 있으면 CodeGraph의 `codegraph_explore`를 사용하시오. `query`에는 질문, 심볼 이름 또는 파일 경로를 넣으시오. 예: `codegraph_explore({ query: "workspaceInstructions" })`, `codegraph_explore({ query: "packages/memory-agent/src/agent/project-instructions.ts" })`. 다른 저장소를 탐색할 때는 `projectPath`에 그 저장소의 절대 경로를 지정하시오.
+- 저장소 루트에 `.codegraph/`가 있으면 CodeGraph의 `codegraph_explore`를 사용하시오. `query`에는 질문, 심볼 이름 또는 파일 경로를 넣으시오. 예: `codegraph_explore({ query: "workingFolderInstructions" })`, `codegraph_explore({ query: "packages/memory-agent/src/agent/project-instructions.ts" })`. 다른 저장소를 탐색할 때는 `projectPath`에 그 저장소의 절대 경로를 지정하시오.
 - 질의 요령:
   - 질의에는 심볼 이름이나 파일 경로를 넣으시오. `server`, `runtime`, `instructions`처럼 여러 파일에 흔한 낱말은 관계없는 파일을 끌어오므로 빼시오.
   - 도구 이름(`run_command`), API 경로, SQL 컬럼처럼 코드에 문자열로만 나오는 이름에서 시작할 때는 텍스트 검색으로 그 문자열을 다루는 심볼(예: `run_command` → `runCommand`)을 먼저 찾고, 그 심볼로 그래프에 질의하시오.

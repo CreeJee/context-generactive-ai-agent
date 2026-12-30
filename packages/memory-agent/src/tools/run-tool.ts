@@ -5,11 +5,11 @@ import { optionalProperty } from "../optional-property.ts";
 import { ToolFailed, ToolFailureResult, toolFailedOf } from "./failure.ts";
 
 /**
- * A run's tools for the Effect AI loop: the Effect AI tool the model is told about, and how a call
- * of it runs. The loop decodes a call's arguments before anything else, so a call that does not match
+ * Each tool pairs an Effect AI declaration with its handler. The engine first decodes the
+ * arguments, so a call that does not match
  * its schema never reaches an admission hook, and runs the call once admission hooks and the
- * scheduler let it. It prepares calls through `prepareRepaired` (`input-repair.ts`), so arguments
- * TanStack repaired are still accepted.
+ * scheduler let it. It prepares calls through `prepareRepaired` (`input-repair.ts`), which accepts
+ * arguments that fit the schema once converted.
  */
 
 /** One call of a tool, as its handler sees it. */
@@ -32,7 +32,7 @@ export type CallPlan<P> = Data.TaggedEnum<{
   AsGiven: {};
   /**
    * With `params`, which do only what a tool without approval does (an outside write that lands in
-   * the project is a project file write), so no approval prompt or permission review asks about it.
+   * the project is a project file write), so no approval prompt or auto review asks about it.
    */
   WithoutApproval: { readonly params: P };
   /** With `params` in place of the given arguments; approval and review hooks see `params`. */
@@ -45,8 +45,8 @@ export const CallPlan = Data.taggedEnum<CallPlanDefinition>();
 
 export interface RunTool {
   readonly tool: Tool.Any;
-  /** Listed by name only until the model asks for it (TanStack's lazy tools). */
-  readonly lazy: boolean;
+  /** Listed by name only until the model asks for it (`read_deferred_tools.ts`). */
+  readonly deferred: boolean;
   /** The call with these arguments, when they match the tool's schema. */
   readonly prepare: (params: JsonValue) => Effect.Effect<PreparedCall, Schema.SchemaError>;
   /** How a call with these arguments runs; without it, every call runs as given. */
@@ -64,7 +64,7 @@ const notJson = ToolFailed.make({
 });
 
 /**
- * A result as the model reads it, which is what TanStack kept: a text that is JSON parsed, and the
+ * A result as the model reads it and the conversation keeps it: a text that is JSON parsed, and the
  * JSON of anything else, so a field left undefined is gone as it is from the stored message.
  */
 const toolOutput = <A>(result: A): Effect.Effect<JsonValue, ToolFailed> =>
@@ -112,7 +112,7 @@ export const runTool = <
   readonly jsonSchema?: JsonSchema.JsonSchema;
   /** `true`: the call never runs without the user's approval (`definitions.ts`). */
   readonly needsApproval?: boolean;
-  readonly lazy?: boolean;
+  readonly deferred?: boolean;
   /**
    * How a call with these arguments runs. A plan whose arguments are not JSON, like arguments that
    * do not match the schema, leaves the call as given.
@@ -120,7 +120,12 @@ export const runTool = <
   readonly plan?: (params: Parameters["Type"]) => Effect.Effect<CallPlan<Parameters["Type"]>>;
   readonly handler: (params: Parameters["Type"], call: ToolCall) => Effect.Effect<A, E>;
 }): RunTool => {
-  const decode = Schema.decodeUnknownEffect(options.parameters);
+  // A field the tool does not have is refused, as its JSON Schema says: left out in silence, the
+  // call would do something other than what it asks. The model reads every problem at once.
+  const decode = Schema.decodeUnknownEffect(options.parameters, {
+    onExcessProperty: "error",
+    errors: "all",
+  });
   const definition = {
     description: options.description,
     success: JsonValue,
@@ -133,7 +138,7 @@ export const runTool = <
       options.jsonSchema === undefined
         ? Tool.make(options.name, { ...definition, parameters: options.parameters })
         : Tool.dynamic(options.name, { ...definition, parameters: options.jsonSchema }),
-    lazy: options.lazy ?? false,
+    deferred: options.deferred ?? false,
     prepare: (params) =>
       Effect.map(decode(params), (decoded) => preparedCall((call) => handler(decoded, call))),
     ...optionalProperty(

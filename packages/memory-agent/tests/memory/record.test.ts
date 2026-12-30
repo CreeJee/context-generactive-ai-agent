@@ -1,22 +1,23 @@
 import * as Num from "effect/Number";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { DatabaseSync } from "node:sqlite";
-import { Effect, Layer, MutableRef, Path, Ref, Schema } from "effect";
+import { Effect, Layer, MutableRef, Ref, Schema } from "effect";
+import { Tool } from "effect/ai";
 import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import { Attachments } from "../../src/attachments/attachments.ts";
-import { boardRunNodesMigration } from "../../src/db/migrations.ts";
+import { migrateDatabase } from "../../src/db/database.ts";
+import { boardRunNodesMigration, migrations } from "../../src/db/migrations.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { Embedder, EmbedderRuntime } from "../../src/memory/embedding/embedder.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { makeRecordingHook, Recorder } from "../../src/memory/record.ts";
-import { PermissionReviews } from "../../src/permissions/reviews.ts";
+import { ApprovalDecisions } from "../../src/approvals/reviews.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { SkillSearch } from "../../src/skills/skill-search.ts";
 import { ToolFailed } from "../../src/tools/failure.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
-import { modelFailed, scriptedRun } from "../support/loop-run.ts";
+import { modelFailed, scriptedRun } from "../support/scripted-run.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 /** A one-rectangle SVG; each fill makes a picture of its own. */
@@ -35,7 +36,7 @@ const readFile = runTool({
 const runTests = runTool({
   name: "run_tests",
   description: "Run the test suite",
-  parameters: Schema.Struct({}),
+  parameters: Tool.EmptyParams,
   handler: () =>
     Effect.fail(ToolFailed.make({ code: "tests_failed", tag: "TestsFailed", detail: "2 tests" })),
 });
@@ -44,7 +45,7 @@ const runTests = runTool({
 const userStatement = Effect.fnUntraced(function* (text: string) {
   const { project } = yield* TestEnv;
   const session = yield* (yield* Sessions).create(project.id);
-  const user = yield* (yield* Nodes).append({
+  const user = yield* (yield* MemoryNodes).append({
     projectId: project.id,
     sessionId: session.id,
     kind: "user",
@@ -83,14 +84,14 @@ const recordedSkillResult = Effect.fnUntraced(function* (result: JsonValue) {
       }),
     ],
   });
-  return (yield* (yield* Nodes).toolNode(session.id, "tool_result", "call-1"))?.detail;
+  return (yield* (yield* MemoryNodes).toolEntry(session.id, "tool_result", "call-1"))?.detail;
 });
 
 testAgent()("Recorder", (it) => {
-  it.effect("stores every message of a tool-using run with structural edges", () =>
+  it.effect("stores every message of a tool-using run with structural memory edges", () =>
     Effect.gen(function* () {
       const { project, session, user } = yield* userStatement("README 읽고 테스트 돌려줘");
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const runId = `${session.id}:run`;
       yield* scriptedRun({
         responses: [
@@ -116,8 +117,10 @@ testAgent()("Recorder", (it) => {
         ],
       });
 
-      const stored = yield* nodes.session(session.id);
-      expect(stored.map((node) => [node.kind, node.text, node.detail])).toEqual([
+      const stored = yield* memoryNodes.session(session.id);
+      expect(
+        stored.map((memoryNode) => [memoryNode.kind, memoryNode.text, memoryNode.detail]),
+      ).toEqual([
         ["user", "README 읽고 테스트 돌려줘", {}],
         ["assistant", "먼저 README를 읽고 테스트를 실행할게요.", {}],
         [
@@ -138,12 +141,16 @@ testAgent()("Recorder", (it) => {
         ],
         ["assistant", "README는 Vite+ 사용법이고, 테스트 2개가 실패했습니다.", {}],
       ]);
-      expect(stored.every((node) => node.runId === runId || node.kind === "user")).toBe(true);
+      expect(
+        stored.every((memoryNode) => memoryNode.runId === runId || memoryNode.kind === "user"),
+      ).toBe(true);
 
       const [, firstAnswer, readCall, readResult, testCall, testResult, finalAnswer] = stored;
       const kindsFrom = (id: string) =>
-        Effect.map(nodes.edgesOf(id), (edges) =>
-          edges.filter((edge) => edge.fromId === id).map((edge) => [edge.kind, edge.toId]),
+        Effect.map(memoryNodes.linksOf(id), (memoryEdges) =>
+          memoryEdges
+            .filter((memoryEdge) => memoryEdge.fromId === id)
+            .map((memoryEdge) => [memoryEdge.kind, memoryEdge.toId]),
         );
       expect(yield* kindsFrom(firstAnswer.id)).toEqual(
         expect.arrayContaining([
@@ -189,17 +196,17 @@ testAgent()("Recorder", (it) => {
     }),
   );
 
-  it.effect("links nodes that refer to the same file across runs", () =>
+  it.effect("links memory nodes that refer to the same file across runs", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const session = yield* (yield* Sessions).create(project.id);
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const recorder = yield* Recorder;
       yield* Effect.forEach(
         ["a", "b"],
         Effect.fnUntraced(function* (run) {
           const runId = `${session.id}:${run}`;
-          const user = yield* nodes.append({
+          const user = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "user",
@@ -230,10 +237,16 @@ testAgent()("Recorder", (it) => {
         { discard: true, concurrency: 1 },
       );
 
-      const calls = (yield* nodes.session(session.id)).filter((node) => node.kind === "tool_call");
+      const calls = (yield* memoryNodes.session(session.id)).filter(
+        (memoryNode) => memoryNode.kind === "tool_call",
+      );
       expect(calls).toHaveLength(2);
-      const touches = (yield* nodes.edgesOf(calls[1].id)).filter((edge) => edge.kind === "touches");
-      expect(touches.map((edge) => [edge.fromId, edge.toId])).toEqual([[calls[1].id, calls[0].id]]);
+      const touches = (yield* memoryNodes.linksOf(calls[1].id)).filter(
+        (memoryEdge) => memoryEdge.kind === "touches",
+      );
+      expect(touches.map((memoryEdge) => [memoryEdge.fromId, memoryEdge.toId])).toEqual([
+        [calls[1].id, calls[0].id],
+      ]);
     }),
   );
 
@@ -255,7 +268,7 @@ testAgent()("Recorder", (it) => {
         ],
       });
 
-      expect((yield* (yield* Nodes).session(session.id)).at(-1)).toMatchObject({
+      expect((yield* (yield* MemoryNodes).session(session.id)).at(-1)).toMatchObject({
         kind: "assistant",
         text: "설명을 시작하면, 먼저",
         detail: { partial: true, reason: modelFailed },
@@ -266,8 +279,8 @@ testAgent()("Recorder", (it) => {
   it.effect("recording hooks isolate reused call IDs and defer the user binding", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
-      const nodes = yield* Nodes;
-      const reviews = yield* PermissionReviews;
+      const memoryNodes = yield* MemoryNodes;
+      const reviews = yield* ApprovalDecisions;
       const sessions = yield* Sessions;
       const first = yield* sessions.create(project.id);
       const second = yield* sessions.create(project.id);
@@ -278,7 +291,7 @@ testAgent()("Recorder", (it) => {
       yield* Effect.forEach(
         executions,
         Effect.fnUntraced(function* (entry) {
-          const user = yield* nodes.append({
+          const user = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: entry.session.id,
             kind: "user",
@@ -309,7 +322,7 @@ testAgent()("Recorder", (it) => {
           const probe = runTool({
             name: "probe",
             description: "Deterministic recording probe",
-            parameters: Schema.Struct({}),
+            parameters: Tool.EmptyParams,
             handler: () =>
               entry.fail
                 ? Effect.fail(
@@ -335,9 +348,9 @@ testAgent()("Recorder", (it) => {
             hooks: [hook],
           });
           expect(yield* Ref.get(reads)).toBeGreaterThan(0);
-          const stored = yield* nodes.session(entry.session.id);
+          const stored = yield* memoryNodes.session(entry.session.id);
           expect(
-            yield* nodes.toolNode(entry.session.id, "tool_result", "shared-call"),
+            yield* memoryNodes.toolEntry(entry.session.id, "tool_result", "shared-call"),
           ).toMatchObject({
             runId: entry.runId,
             text: entry.fail
@@ -345,17 +358,21 @@ testAgent()("Recorder", (it) => {
               : "success [redacted:github]",
             detail: {
               ok: !entry.fail,
-              permission: { decision: entry.decision, decidedBy: "user", reason: entry.runId },
+              approvalDecision: {
+                decision: entry.decision,
+                decidedBy: "user",
+                reason: entry.runId,
+              },
             },
           });
-          expect(stored.filter((node) => node.kind === "tool_result")).toHaveLength(1);
-          expect(stored.filter((node) => node.kind === "tool_call")).toHaveLength(1);
-          expect(stored.map((node) => node.text).join("\n")).not.toContain(secret);
+          expect(stored.filter((memoryNode) => memoryNode.kind === "tool_result")).toHaveLength(1);
+          expect(stored.filter((memoryNode) => memoryNode.kind === "tool_call")).toHaveLength(1);
+          expect(stored.map((memoryNode) => memoryNode.text).join("\n")).not.toContain(secret);
           yield* Effect.forEach(
-            stored.filter((node) => node.kind === "assistant"),
+            stored.filter((memoryNode) => memoryNode.kind === "assistant"),
             (assistant) =>
-              Effect.map(nodes.edgesOf(assistant.id), (edges) =>
-                expect(edges).toEqual(
+              Effect.map(memoryNodes.linksOf(assistant.id), (memoryEdges) =>
+                expect(memoryEdges).toEqual(
                   expect.arrayContaining([
                     expect.objectContaining({
                       kind: "reply",
@@ -377,13 +394,13 @@ testAgent()("Recorder", (it) => {
     Effect.gen(function* () {
       const { project, session, user } = yield* userStatement("고양이 그려줘");
       const attachments = yield* Attachments;
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const picture = yield* attachments.saveDrawing(Buffer.from(drawing("#ff0000")));
       const runId = `${session.id}:run`;
       const writeFile = runTool({
         name: "write_file",
         description: "Write a project file",
-        parameters: Schema.Struct({}),
+        parameters: Tool.EmptyParams,
         handler: () =>
           Effect.succeed({
             path: "a.svg",
@@ -410,8 +427,8 @@ testAgent()("Recorder", (it) => {
 
       expect(yield* attachments.purgeOrphans).toBe(0);
       expect(yield* attachments.get(picture.id)).not.toBeNull();
-      const result = yield* nodes.toolNode(session.id, "tool_result", "call-1");
-      expect((yield* attachments.forNode(result!.id)).map(({ id }) => id)).toEqual([picture.id]);
+      const result = yield* memoryNodes.toolEntry(session.id, "tool_result", "call-1");
+      expect((yield* attachments.forEntry(result!.id)).map(({ id }) => id)).toEqual([picture.id]);
     }),
   );
 
@@ -438,60 +455,67 @@ const countingEmbedder = Layer.succeed(Embedder, {
 });
 
 testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => {
-  it.effect("keeps boardRun assistant nodes searchable in SQL without embedding them", () =>
+  it.effect("keeps boardRun assistant memory nodes searchable in SQL without embedding them", () =>
     Effect.gen(function* () {
       MutableRef.set(embedCalls, 0);
-      const env = yield* TestEnv;
-      const path = yield* Path.Path;
       const { project, session, user } = yield* userStatement("board child test");
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const indexer = yield* Indexer;
-      const sql = yield* SqlClient.SqlClient;
       yield* scriptedRun({
-        responses: [{ text: "intermediate card reasoning" }],
-        runId: "kanban:goal-1:card-1:1",
+        responses: [{ text: "intermediate Goal task reasoning" }],
+        runId: "board:goal-1:goal-task-1:1",
         conversation: [{ role: "user", content: user.text }],
         tools: [],
         hooks: [
           yield* (yield* Recorder).hookFor({
             projectId: project.id,
             sessionId: session.id,
-            runId: "kanban:goal-1:card-1:1",
+            runId: "board:goal-1:goal-task-1:1",
             replyTo: Effect.succeedSome(user.id),
             boardRun: true,
           }),
         ],
       });
-      const recorded = yield* nodes.session(session.id);
+      const recorded = yield* memoryNodes.session(session.id);
       expect(recorded.find(({ kind }) => kind === "assistant")?.detail).toEqual({
         boardRun: true,
       });
-      // Only the user node is embeddable; the board child's assistant node is excluded.
+      // Only the user memory node is embeddable; the board child's assistant memory node is excluded.
       expect(yield* indexer.pending).toBe(1);
       expect(yield* indexer.indexAll()).toBe(1);
       expect(yield* indexer.pending).toBe(0);
-
-      // Existing unmarked board subagent assistant nodes are marked by the migration.
-      yield* sql`INSERT INTO subagents
-        (id, session_id, name, instructions, status, parent_run_id, last_task, created_at, updated_at)
-        VALUES ('sub-1', ${session.id}, 'card-1-g1', NULL, 'completed', 'kanban:goal-1:card-1:1', 'task', 1, 1)`;
-      yield* sql`INSERT INTO sessions (id, project_id, title, created_at)
-        VALUES ('subagent-sub-1', ${project.id}, NULL, '2026-12-26T00:00:00.000Z')`;
-      const legacy = yield* nodes.append({
-        projectId: project.id,
-        sessionId: "subagent-sub-1",
-        kind: "assistant",
-        text: "legacy card step",
-      });
-      expect(yield* indexer.pending).toBe(1);
-      yield* Effect.acquireUseRelease(
-        Effect.sync(() => new DatabaseSync(path.join(env.storage, "agent.db"))),
-        (sqlite) => Effect.sync(() => sqlite.exec(boardRunNodesMigration)),
-        (sqlite) => Effect.sync(() => sqlite.close()),
-      );
-      expect((yield* nodes.get(legacy.id))?.detail).toEqual({ boardRun: true });
-      expect(yield* indexer.pending).toBe(0);
     }),
+  );
+
+  it.effect("the migration marks the assistant memory nodes of earlier board subagents", () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => new DatabaseSync(":memory:")),
+      (sqlite) =>
+        Effect.gen(function* () {
+          const before = migrations.indexOf(boardRunNodesMigration);
+          migrations.slice(0, before).forEach((step) => sqlite.exec(step));
+          sqlite.exec(`PRAGMA user_version = ${before};
+            INSERT INTO projects (id, root, name, created_at) VALUES ('p', '/test', 'test', 'now');
+            INSERT INTO sessions (id, project_id, title, created_at)
+              VALUES ('s', 'p', NULL, 'now'), ('subagent-sub-1', 'p', NULL, 'now');
+            INSERT INTO subagents
+              (id, session_id, name, instructions, status, parent_run_id, last_task, created_at, updated_at)
+              VALUES ('sub-1', 's', 'card-1-g1', NULL, 'completed', 'kanban:goal-1:card-1:1', 'task', 1, 1);
+            INSERT INTO nodes (id, project_id, session_id, kind, text, created_at)
+              VALUES ('board', 'p', 'subagent-sub-1', 'assistant', 'legacy step', 'now'),
+                ('chat', 'p', 's', 'assistant', 'an answer', 'now');`);
+          yield* migrateDatabase(sqlite);
+          expect(
+            sqlite
+              .prepare("SELECT id, detail ->> '$.boardRun' AS boardRun FROM memory_nodes")
+              .all(),
+          ).toEqual([
+            { id: "board", boardRun: 1 },
+            { id: "chat", boardRun: null },
+          ]);
+        }),
+      (sqlite) => Effect.sync(() => sqlite.close()),
+    ),
   );
 
   it.effect("ranks skills by their words alone in a board run and while one is active", () =>
@@ -508,13 +532,13 @@ testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => 
       expect(MutableRef.get(embedCalls)).toBe(0);
 
       yield* sql`INSERT INTO subagents
-        (id, session_id, status, parent_run_id, last_task, created_at, updated_at)
-        VALUES ('verifier', ${session.id}, 'running', 'kanban:goal-1:card-1:verify:x', 'task', 1, 1)`;
+        (id, session_id, status, parent_run_id, last_request, created_at, updated_at)
+        VALUES ('verifier', ${session.id}, 'running', 'board:goal-1:goal-task-1:verify:x', 'task', 1, 1)`;
       yield* skillSearch.prepare(project, session.id);
       yield* skillSearch.find(project, session.id, "test", 5);
       expect(MutableRef.get(embedCalls)).toBe(0);
 
-      // The board now waits, for a person or its next card.
+      // The board now waits, for a person or its next Goal task.
       yield* sql`UPDATE subagents SET status = 'completed' WHERE id = 'verifier'`;
       yield* skillSearch.find(project, session.id, "test", 5);
       expect(MutableRef.get(embedCalls)).toBeGreaterThan(0);

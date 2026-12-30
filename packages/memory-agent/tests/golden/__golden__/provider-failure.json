@@ -1,11 +1,19 @@
 {
-  "artifacts": [],
   "attempts": [],
-  "backgroundResults": [],
   "bindings": [],
+  "delegations": [],
   "events": [],
   "execution": [],
+  "goalState": [],
   "interrupts": [],
+  "memoryNodes": [
+    {
+      "detail": {},
+      "kind": "user",
+      "run_id": null,
+      "text": "golden:fail"
+    }
+  ],
   "metadata": [
     {
       "key": "<session>",
@@ -16,15 +24,7 @@
       }
     }
   ],
-  "nodes": [
-    {
-      "detail": {},
-      "kind": "user",
-      "run_id": null,
-      "text": "golden:fail"
-    }
-  ],
-  "notifications": [],
+  "notices": [],
   "queue": [],
   "runs": [
     {
@@ -49,7 +49,6 @@
   ],
   "subagents": [],
   "summary": [],
-  "tasks": [],
   "threads": [
     {
       "messages": [
@@ -63,6 +62,5 @@
       "thread_id": "<session>"
     }
   ],
-  "usage": [],
-  "workflow": []
+  "usage": []
 }

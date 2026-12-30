@@ -30,7 +30,7 @@ type ToolMessage = Extract<StoredMessage, { readonly role: "tool" }>;
 export type StoredContent = UserMessage["content"];
 type ContentPart = Exclude<StoredContent, string>[number];
 
-const { id, createdAt, orchestrator, toldNotifications } = StoredUserMessage.fields;
+const { id, createdAt, modelNotice, toldNotices } = StoredUserMessage.fields;
 const { model, source, finishReason, stopReason } = StoredAssistantMessage.fields;
 
 /** What a message keeps beside its parts. */
@@ -41,8 +41,8 @@ const MessageOptions = Schema.Struct({
   source,
   finishReason,
   stopReason,
-  orchestrator,
-  toldNotifications,
+  modelNotice,
+  toldNotices,
   /** The user content was a string rather than parts. */
   text: Schema.optionalKey(Schema.Literal(true)),
   /** The assistant content was `null` or `""` rather than absent; text becomes a part. */
@@ -77,7 +77,7 @@ const messageOptions = (message: Prompt.Message): typeof MessageOptions.Type =>
 export const toolResultContent = (part: Prompt.ToolResultPart): StoredContent =>
   Option.getOrElse(decodeToolContent(part.result), () => "");
 
-/** This app's options on a prompt part; empty for a part made elsewhere. */
+/** This engine's options on a prompt part; empty for a part made elsewhere. */
 export const partOptions = (part: Prompt.Part): PartOptions =>
   Option.getOrElse(decodePartOptions(part.options[optionsKey]), () => ({}));
 
@@ -253,12 +253,7 @@ const storedUser = (message: Prompt.UserMessage): StoredMessage => {
 };
 
 const storedAssistant = (message: Prompt.AssistantMessage): StoredMessage => {
-  const {
-    text: _text,
-    content: empty,
-    orchestrator: _orchestrator,
-    ...kept
-  } = messageOptions(message);
+  const { text: _text, content: empty, modelNotice: _notice, ...kept } = messageOptions(message);
   const thinking = message.content
     .filter((part): part is Prompt.ReasoningPart => part.type === "reasoning")
     .map((part) => {

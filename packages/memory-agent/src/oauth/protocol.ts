@@ -5,8 +5,6 @@ import { Match, Option, Schema } from "effect";
 import { JsonValue } from "../json.ts";
 import { SubscriptionAccountProvider } from "../providers/contracts.ts";
 
-export { JsonValue } from "../json.ts";
-
 export type OAuthProvider = SubscriptionAccountProvider;
 
 export class ProviderFeatureRejectedError extends Schema.TaggedError<
@@ -35,7 +33,7 @@ export const boundedErrorDetail = (detail: ProviderErrorDetail): ProviderErrorDe
   message: Array.from(detail.message).slice(0, providerErrorMessageLimit).join(""),
 });
 
-export const ProviderStreamFailedReason = Schema.TaggedUnion({
+const ProviderStreamFailedReason = Schema.TaggedUnion({
   /** Only this reason proves the request never reached the provider (connection, DNS or TLS setup). */
   RequestNotSent: { stage: Schema.Literals(["dns", "connect", "tls"]) },
   /**
@@ -54,12 +52,12 @@ export const ProviderStreamFailedReason = Schema.TaggedUnion({
    */
   ResponseInterrupted: { codes: Schema.Array(Schema.String) },
   /** The request may have reached the provider; treated as sent. */
-  RequestOutcomeUnknown: {},
+  RequestResultUnknown: {},
 });
 export const RequestNotSent = ProviderStreamFailedReason.cases.RequestNotSent;
 export const ProviderStatusRejected = ProviderStreamFailedReason.cases.ProviderStatusRejected;
 export const ResponseInterrupted = ProviderStreamFailedReason.cases.ResponseInterrupted;
-export const RequestOutcomeUnknown = ProviderStreamFailedReason.cases.RequestOutcomeUnknown;
+export const RequestResultUnknown = ProviderStreamFailedReason.cases.RequestResultUnknown;
 
 export class ProviderStreamFailed extends Schema.TaggedError<
   ProviderStreamFailed,
@@ -80,8 +78,8 @@ export interface ProviderProtocol {
   readonly tokenUrl: string;
   readonly scopes: string;
   readonly modelUrl: string;
-  readonly catalogUrl: string;
-  /** The internal usage endpoint the provider's own CLI reads (docs/subscription-quota-research.md). */
+  readonly modelListUrl: string;
+  /** The internal usage endpoint the provider's own CLI reads. */
   readonly usageUrl: string;
   readonly callbackPath: string;
   readonly callbackPort: number | null;
@@ -101,9 +99,9 @@ export const providerProtocols: Readonly<Record<OAuthProvider, ProviderProtocol>
     clientId: "app_EMoamEEZ73f0CkXaXp7hrann",
     authorizeUrl: "https://auth.openai.com/oauth/authorize",
     tokenUrl: "https://auth.openai.com/oauth/token",
-    scopes: "openid profile email offline_access api.connectors.read api.connectors.invoke",
+    scopes: "openid account email offline_access api.connectors.read api.connectors.invoke",
     modelUrl: "https://chatgpt.com/backend-api/codex/responses",
-    catalogUrl: "https://chatgpt.com/backend-api/codex/models?client_version=1.0.0",
+    modelListUrl: "https://chatgpt.com/backend-api/codex/models?client_version=1.0.0",
     usageUrl: "https://chatgpt.com/backend-api/wham/usage",
     callbackPath: "/auth/callback",
     callbackPort: 1455,
@@ -129,9 +127,9 @@ export const providerProtocols: Readonly<Record<OAuthProvider, ProviderProtocol>
     authorizeUrl: "https://claude.com/cai/oauth/authorize",
     tokenUrl: "https://platform.claude.com/v1/oauth/token",
     scopes:
-      "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload",
+      "org:create_api_key user:account user:inference user:sessions:claude_code user:mcp_servers user:file_upload",
     modelUrl: "https://api.anthropic.com/v1/messages?beta=true",
-    catalogUrl: "https://api.anthropic.com/v1/models",
+    modelListUrl: "https://api.anthropic.com/v1/models",
     usageUrl: "https://api.anthropic.com/api/oauth/usage",
     callbackPath: "/callback",
     callbackPort: null,
@@ -245,48 +243,6 @@ export type NormalizedStreamEvent = Data.TaggedEnum<{
 }>;
 export const NormalizedStreamEvent = Data.taggedEnum<NormalizedStreamEvent>();
 
-export type StreamTextEvent = Data.TaggedEnum.Value<NormalizedStreamEvent, "text">;
-export type StreamToolCallEvent = Data.TaggedEnum.Value<NormalizedStreamEvent, "tool-call">;
-export type StreamToolCallStartEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "tool-call-start"
->;
-export type StreamToolCallArgumentsEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "tool-call-arguments"
->;
-export type StreamContentBlockEndEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "content-block-end"
->;
-export type StreamReasoningStartEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-start"
->;
-export type StreamReasoningDeltaEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-delta"
->;
-export type StreamReasoningSignatureEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-signature"
->;
-export type StreamReasoningSummaryStartEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-summary-start"
->;
-export type StreamReasoningSummaryDeltaEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-summary-delta"
->;
-export type StreamReasoningSummaryEndEvent = Data.TaggedEnum.Value<
-  NormalizedStreamEvent,
-  "reasoning-summary-end"
->;
-export type StreamReasoningEvent = Data.TaggedEnum.Value<NormalizedStreamEvent, "reasoning">;
-export type StreamUsageEvent = Data.TaggedEnum.Value<NormalizedStreamEvent, "usage">;
-export type StreamErrorEvent = Data.TaggedEnum.Value<NormalizedStreamEvent, "error">;
-
 export const ReasoningSummaryProtocolFailedReason = Schema.TaggedUnion({
   InterleavedItems: {},
   ConflictingSummary: {},
@@ -302,11 +258,6 @@ export class ReasoningSummaryProtocolFailed extends Schema.TaggedError<
   override get message() {
     return "Public reasoning summary protocol failed.";
   }
-}
-
-export interface StreamReasoningItemEndEvent {
-  readonly type: "reasoning-item-end";
-  readonly id: string;
 }
 
 const SummaryIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));

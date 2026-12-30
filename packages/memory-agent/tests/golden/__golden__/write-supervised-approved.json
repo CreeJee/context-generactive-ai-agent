@@ -1,10 +1,10 @@
 {
-  "artifacts": [],
   "attempts": [],
-  "backgroundResults": [],
   "bindings": [],
+  "delegations": [],
   "events": [],
   "execution": [],
+  "goalState": [],
   "interrupts": [
     {
       "interrupt_id": "interrupt-<id-6>",
@@ -20,7 +20,7 @@
             "toolName": "write_file"
           }
         },
-        "reason": "permission_review",
+        "reason": "approval_request",
         "responseSchema": {
           "additionalProperties": false,
           "properties": {
@@ -42,17 +42,7 @@
       "thread_id": "<session>"
     }
   ],
-  "metadata": [
-    {
-      "key": "<session>",
-      "namespace": "memory-agent/model-handoff",
-      "value": {
-        "target": "[\"openai\",\"fast-1\",null]",
-        "type": "baseline"
-      }
-    }
-  ],
-  "nodes": [
+  "memoryNodes": [
     {
       "detail": {},
       "kind": "user",
@@ -76,12 +66,12 @@
     },
     {
       "detail": {
-        "ok": false,
-        "permission": {
+        "approvalDecision": {
           "decidedBy": "user",
           "decision": "approved",
           "reason": "사용자가 승인했습니다."
         },
+        "ok": false,
         "toolCallId": "write@<session>",
         "toolName": "write_file"
       },
@@ -96,7 +86,17 @@
       "text": "write done"
     }
   ],
-  "notifications": [],
+  "metadata": [
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/model-handoff",
+      "value": {
+        "target": "[\"openai\",\"fast-1\",null]",
+        "type": "baseline"
+      }
+    }
+  ],
+  "notices": [],
   "queue": [],
   "runs": [
     {
@@ -146,7 +146,6 @@
   ],
   "subagents": [],
   "summary": [],
-  "tasks": [],
   "threads": [
     {
       "messages": [
@@ -202,6 +201,5 @@
       "thread_id": "<session>"
     }
   ],
-  "usage": [],
-  "workflow": []
+  "usage": []
 }

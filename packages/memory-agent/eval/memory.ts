@@ -4,20 +4,17 @@ import { isTruthy } from "../src/truthy.ts";
 //   node --expose-gc --no-warnings eval/memory.ts <name>     one scenario
 // Needs the models under ~/.context-generactive-agent/models. Reports macOS physical footprint
 // (`footprint`), which is what memory pressure counts; compare scenarios run together.
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { runProcess } from "../src/runtime/run-process.ts";
 import { nodePlatform } from "../src/runtime/node-platform.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { Cause, Duration, Option, Schema } from "effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path } from "../src/runtime/synchronous-path.ts";
 import { Console, Effect, Layer } from "effect";
-import { StorageRoot, defaultStorageRoot } from "../src/config/storage-root.ts";
+import { EngineDataDirectory, defaultStorageFolder } from "../src/settings/storage-folder.ts";
 import type { EmbeddingMode } from "../src/memory/embedding/contracts.ts";
 import { Embedder } from "../src/memory/embedding/embedder.ts";
 import { JsonValue } from "../src/json.ts";
 
-const home = await Effect.runPromise(defaultStorageRoot);
+const home = await Effect.runPromise(defaultStorageFolder);
 /**
  * macOS physical footprint in MB, what the system counts against the process under memory
  * pressure. Unlike RSS it drops when freed memory is given back, even if pages stay mapped.
@@ -50,12 +47,12 @@ const sentence = "배포는 화요일과 목요일 오후에만 하기로 했고
 /** About `tokens` tokens of Korean text. */
 const textOfTokens = (tokens: number) => sentence.repeat(Math.ceil(tokens / 20));
 
-/** Embeds through the app's Embedder, then disposes it and reports what memory came back. */
+/** Embeds through the engine's Embedder, then disposes it and reports what memory came back. */
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
 const embed = Effect.fn("eval.embed")(function* (mode: EmbeddingMode, texts: readonly string[]) {
   const afterEmbedMB = yield* Effect.gen(function* () {
     const services = yield* Layer.build(
-      Embedder.localFile(mode).pipe(Layer.provide(StorageRoot.layer(home))),
+      Embedder.localFile(mode).pipe(Layer.provide(EngineDataDirectory.layer(home))),
     );
     yield* Effect.provideContext(
       Effect.flatMap(Embedder, (embedder) => embedder.embed(texts, "document")),

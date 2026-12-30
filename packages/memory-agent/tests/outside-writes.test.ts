@@ -22,7 +22,7 @@ testAgent()("outside writes into the project", (it) => {
       const { project } = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tools = (yield* ApprovedTools).toolsFor(project, "session-1", "prompt");
+      const tools = (yield* ApprovedTools).toolsFor(project, "prompt");
       const given = path.join(project.root, "notes", "a.md");
 
       // The call needs no approval and runs with the path write_file takes.
@@ -78,30 +78,31 @@ testAgent()("outside writes into the project", (it) => {
     }),
   );
 
-  it.effect("in a card, a path in the user's folder is written in the card's worktree", () =>
-    Effect.gen(function* () {
-      const { project } = yield* TestEnv;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const card = yield* fs.realPath(
-        yield* fs.makeTempDirectoryScoped({ prefix: "outside-writes-card-" }),
-      );
-      const tools = (yield* ApprovedTools).toolsFor(
-        {
-          ...project,
-          root: card,
-          toolScope: { deniedRoots: [project.root], userRoot: project.root },
-        },
-        "session-1",
-        "reviewed",
-      );
-      const given = path.join(project.root, "a.md");
-      expect(yield* planOf(tools, "write_outside_file", { path: given, content: "c\n" })).toEqual(
-        CallPlan.WithoutApproval({ params: { path: "a.md", content: "c\n" } }),
-      );
-      yield* callTool(tools, "write_outside_file", { path: given, content: "c\n" });
-      expect(yield* fs.readFileString(path.join(card, "a.md"))).toBe("c\n");
-      expect(yield* fs.exists(given)).toBe(false);
-    }),
+  it.effect(
+    "in a Goal task, a path in the user's folder is written in the Goal task's worktree",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* TestEnv;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const goalTask = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "outside-writes-goal-task-" }),
+        );
+        const tools = (yield* ApprovedTools).toolsFor(
+          {
+            ...project,
+            root: goalTask,
+            toolScope: { deniedRoots: [project.root], userRoot: project.root },
+          },
+          "reviewed",
+        );
+        const given = path.join(project.root, "a.md");
+        expect(yield* planOf(tools, "write_outside_file", { path: given, content: "c\n" })).toEqual(
+          CallPlan.WithoutApproval({ params: { path: "a.md", content: "c\n" } }),
+        );
+        yield* callTool(tools, "write_outside_file", { path: given, content: "c\n" });
+        expect(yield* fs.readFileString(path.join(goalTask, "a.md"))).toBe("c\n");
+        expect(yield* fs.exists(given)).toBe(false);
+      }),
   );
 });

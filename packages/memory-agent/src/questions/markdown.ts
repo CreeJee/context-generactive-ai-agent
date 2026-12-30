@@ -6,7 +6,7 @@ import type { DomainQuestion } from "./contracts.ts";
  * wording is fixed and deterministic, not a lingui message: the same questions give the same text.
  */
 
-export interface QuestionBundle {
+export interface DomainQuestionBundle {
   readonly recipientRole: string;
   readonly questionIds: ReadonlyArray<string>;
   readonly copyText: string;
@@ -39,9 +39,9 @@ const bundleText = (recipientRole: string, questions: ReadonlyArray<DomainQuesti
   [`[${recipientRole}님께 드리는 질문]`, ...questions.map(questionText)].join("\n\n");
 
 /** One bundle per recipient role, in the order each role first appears. */
-export const questionBundles = (
+export const domainQuestionBundles = (
   questions: ReadonlyArray<DomainQuestion>,
-): ReadonlyArray<QuestionBundle> => {
+): ReadonlyArray<DomainQuestionBundle> => {
   const roles = Arr.dedupe(questions.map(({ recipientRole }) => recipientRole));
   return roles.map((recipientRole) => {
     const mine = questions.filter((question) => question.recipientRole === recipientRole);
@@ -55,18 +55,18 @@ export const questionBundles = (
 
 /** Every bundle's text, separated by a rule. */
 export const allCopyText = (questions: ReadonlyArray<DomainQuestion>): string =>
-  questionBundles(questions)
+  domainQuestionBundles(questions)
     .map(({ copyText }) => copyText)
     .join("\n\n---\n\n");
 
-/** A question's state in a card prompt: the default it is built with, or the answer. */
+/** A question's state in a Goal task prompt: the default it is built with, or the answer. */
 export const questionStatusText = (question: DomainQuestion): string =>
   question.answer === null
     ? `미응답 — 기본값(${question.defaultChoiceId})으로 구현`
     : `확정 응답(${question.answer.choiceId})`;
 
 /**
- * The follow-up Goal proposed for an answer that came after the merge (4-A 재조정). It is only
+ * The follow-up Goal proposed for an answer that could not change the current Goal. It is only
  * suggested: no Goal is made or started from it.
  */
 export const suggestedGoalOf = ({
@@ -80,6 +80,6 @@ export const suggestedGoalOf = ({
   return {
     statement: `${question.question} — 「${choice?.label ?? choiceId}」(으)로 바꾸기`,
     rationale:
-      `병합 뒤에 ${question.recipientRole}의 답이 도착해 이번 Goal에는 반영되지 않았습니다. ${choice?.experience ?? ""}`.trimEnd(),
+      `${question.recipientRole}의 답변은 현재 Goal에 반영되지 않았습니다. ${choice?.experience ?? ""}`.trimEnd(),
   };
 };

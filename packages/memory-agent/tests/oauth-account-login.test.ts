@@ -20,20 +20,20 @@ import { describe, expect, vi } from "vite-plus/test";
 import { Database } from "../src/db/database.ts";
 import { AccountLoginState, createOAuthAccountLoginManager } from "../src/oauth/account-login.ts";
 import {
-  createProfileCredentialStore,
-  OAuthProfiles,
-  type OAuthProfileStoreFailed,
+  createAccountCredentialStore,
+  OAuthAccounts,
+  type OAuthAccountStoreFailed,
 } from "../src/oauth/accounts.ts";
 import { providerProtocols, type OAuthProvider } from "../src/oauth/protocol.ts";
 import {
   createSubscriptionOAuthClient,
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   type CallbackLoginAttempt,
   type CallbackLoginRefused,
   type CredentialStore,
   type OAuthConnectionStatus,
   type StoredCredential,
-} from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
 import { withOAuthTestPlatform } from "./support/platform.ts";
 
 const credential = (suffix: string): StoredCredential => ({
@@ -42,12 +42,12 @@ const credential = (suffix: string): StoredCredential => ({
   expiresAt: 1000,
 });
 const fixture = Effect.fn("oauthLoginTest.fixture")(function* () {
-  const profiles = Context.get(
-    yield* Layer.build(OAuthProfiles.layer.pipe(Layer.provide(Database.layer(":memory:")))),
-    OAuthProfiles,
+  const accounts = Context.get(
+    yield* Layer.build(OAuthAccounts.layer.pipe(Layer.provide(Database.layer(":memory:")))),
+    OAuthAccounts,
   );
   const slots = MutableHashMap.empty<string, StoredCredential>();
-  /** The keychain slot of one profile. */
+  /** The keychain slot of one account. */
   const slot = (id: string): CredentialStore => ({
     read: (provider) =>
       Effect.sync(() => Option.getOrNull(MutableHashMap.get(slots, `${provider}:${id}`))),
@@ -60,7 +60,7 @@ const fixture = Effect.fn("oauthLoginTest.fixture")(function* () {
         MutableHashMap.remove(slots, `${provider}:${id}`);
       }),
   });
-  const accounts = createProfileCredentialStore((id) => Effect.succeed(slot(id)));
+  const accountCredentials = createAccountCredentialStore((id) => Effect.succeed(slot(id)));
   const legacy = MutableHashMap.empty<OAuthProvider, StoredCredential>();
   const legacyStore: CredentialStore = {
     read: (provider) => Effect.sync(() => Option.getOrNull(MutableHashMap.get(legacy, provider))),
@@ -78,11 +78,11 @@ const fixture = Effect.fn("oauthLoginTest.fixture")(function* () {
     { id: string; succeed: Effect.Effect<void>; fail: Effect.Effect<void> }
   >();
   const start = Effect.fnUntraced(function* (provider: OAuthProvider, id: string) {
-    const done = yield* Deferred.make<OAuthConnectionStatus, OAuthHarnessError>();
+    const done = yield* Deferred.make<OAuthConnectionStatus, SubscriptionOAuthError>();
     const succeed = Effect.flatMap(Clock.currentTimeMillis, (now) =>
       Deferred.succeed(done, { provider, connected: true, expiresAt: now + 60000 }),
     ).pipe(Effect.asVoid);
-    const fail = Effect.asVoid(Deferred.fail(done, OAuthHarnessError.fromCode("cancelled")));
+    const fail = Effect.asVoid(Deferred.fail(done, SubscriptionOAuthError.fromCode("cancelled")));
     MutableHashMap.set(attempts, provider, { id, succeed, fail });
     const attempt: CallbackLoginAttempt = {
       provider,
@@ -94,18 +94,22 @@ const fixture = Effect.fn("oauthLoginTest.fixture")(function* () {
     return attempt;
   });
   return {
-    profiles,
     accounts,
+    accountCredentials,
     slot,
     slots,
     legacy,
     legacyStore,
     attempts,
-    manager: yield* createOAuthAccountLoginManager({ profiles, accounts, startLogin: start }),
+    manager: yield* createOAuthAccountLoginManager({
+      accounts,
+      accountCredentials,
+      startLogin: start,
+    }),
   };
 });
 
-/** Labels the app gives accounts imported from the earlier single-account login. */
+/** Labels the engine gives accounts imported from the earlier single-account login. */
 const legacyLabels = {
   openai: "ChatGPT (이전 계정)",
   anthropic: "Claude (이전 계정)",
@@ -117,10 +121,10 @@ const authorizationUrl = (login: AccountLoginState) =>
 
 describe("multi-account OAuth login manager", () => {
   it.live.each(["openai", "anthropic"] as const)(
-    "%s production callback admits one exchange and publishes one selected profile",
+    "%s production callback admits one exchange and publishes one selected account",
     (provider) =>
       Effect.gen(function* () {
-        const { profiles, accounts, slot, slots } = yield* fixture();
+        const { accounts, accountCredentials, slot, slots } = yield* fixture();
         const platform = yield* Effect.context<
           SecureRandom.SecureRandom | Digest.Digest | ChildProcessSpawner.ChildProcessSpawner
         >();
@@ -142,8 +146,8 @@ describe("multi-account OAuth login manager", () => {
           ),
         );
         const manager = yield* createOAuthAccountLoginManager({
-          profiles,
-          accounts: accounts,
+          accounts,
+          accountCredentials: accountCredentials,
           startLogin: (p, id) =>
             createSubscriptionOAuthClient({
               protocol: {
@@ -167,7 +171,7 @@ describe("multi-account OAuth login manager", () => {
         });
         yield* Effect.addFinalizer(() => Effect.ignore(manager.cancel(provider)));
         yield* Effect.addFinalizer(() => Deferred.succeed(gate, undefined));
-        const pending = yield* manager.start(provider, "concurrent profile");
+        const pending = yield* manager.start(provider, "concurrent account");
         const authorize = new URL(authorizationUrl(pending.login)!);
         const callback = new URL(authorize.searchParams.get("redirect_uri")!);
         callback.searchParams.set("code", "first-code");
@@ -195,14 +199,14 @@ describe("multi-account OAuth login manager", () => {
         );
         expect(tokenFetch).toHaveBeenCalledTimes(1);
         expect(MutableRef.get(writes)).toBe(0);
-        expect((yield* manager.profiles(provider)).profiles).toEqual([]);
+        expect((yield* manager.accounts(provider)).accounts).toEqual([]);
         yield* Deferred.succeed(gate, undefined);
         const response = yield* Fiber.join(initiated);
         expect(response.status).toBe(200);
         yield* response.text;
         yield* manager.finished(provider);
         yield* waitUntil(
-          Effect.map(manager.profiles(provider), (state) =>
+          Effect.map(manager.accounts(provider), (state) =>
             AccountLoginState.$is("completed")(state.login),
           ),
           "login completion",
@@ -210,8 +214,8 @@ describe("multi-account OAuth login manager", () => {
         );
         expect(MutableRef.get(writes)).toBe(1);
         expect(MutableHashMap.size(slots)).toBe(1);
-        expect((yield* manager.profiles(provider)).profiles).toEqual([
-          expect.objectContaining({ label: "concurrent profile", selected: true }),
+        expect((yield* manager.accounts(provider)).accounts).toEqual([
+          expect.objectContaining({ label: "concurrent account", selected: true }),
         ]);
         expect(tokenFetch).toHaveBeenCalledTimes(1);
       }).pipe(withOAuthTestPlatform),
@@ -220,20 +224,24 @@ describe("multi-account OAuth login manager", () => {
     "%s adds two accounts without changing the legacy active slot",
     (provider) =>
       Effect.gen(function* () {
-        const { profiles, accounts, slots, legacy, legacyStore, attempts, manager } =
+        const { accounts, accountCredentials, slots, legacy, legacyStore, attempts, manager } =
           yield* fixture();
         yield* legacyStore.write(provider, credential("original"));
-        yield* profiles.importLegacy(provider, accounts, legacyStore);
+        yield* accounts.importLegacy(provider, accountCredentials, legacyStore);
         yield* Effect.forEach(
           [1, 2],
           Effect.fnUntraced(function* (suffix) {
             const pending = yield* manager.start(provider, `계정 ${suffix}`);
             expect(AccountLoginState.$is("pending")(pending.login)).toBe(true);
             const attempt = Option.getOrUndefined(MutableHashMap.get(attempts, provider))!;
-            yield* accounts.write(provider, attempt.id, credential(`${provider}-${suffix}`));
+            yield* accountCredentials.write(
+              provider,
+              attempt.id,
+              credential(`${provider}-${suffix}`),
+            );
             yield* attempt.succeed;
             yield* waitUntil(
-              Effect.map(manager.profiles(provider), (state) =>
+              Effect.map(manager.accounts(provider), (state) =>
                 AccountLoginState.$is("completed")(state.login),
               ),
               "login completion",
@@ -243,10 +251,10 @@ describe("multi-account OAuth login manager", () => {
           { discard: true, concurrency: 1 },
         );
         expect(
-          (yield* manager.profiles(provider)).profiles.map((profile) => profile.label).toSorted(),
+          (yield* manager.accounts(provider)).accounts.map((account) => account.label).toSorted(),
         ).toEqual([legacyLabels[provider], "계정 1", "계정 2"].toSorted());
         expect(
-          (yield* manager.profiles(provider)).profiles.filter((p) => p.selected).map((p) => p.id),
+          (yield* manager.accounts(provider)).accounts.filter((p) => p.selected).map((p) => p.id),
         ).toEqual([`legacy-${provider}`]);
         expect(Option.getOrUndefined(MutableHashMap.get(legacy, provider))).toEqual(
           credential("original"),
@@ -257,19 +265,19 @@ describe("multi-account OAuth login manager", () => {
 
   it.live("cancel discards only the pending slot, retains other accounts and leaves no error", () =>
     Effect.gen(function* () {
-      const { profiles, accounts, legacyStore, attempts, manager } = yield* fixture();
+      const { accounts, accountCredentials, legacyStore, attempts, manager } = yield* fixture();
       yield* legacyStore.write("openai", credential("original"));
-      yield* profiles.importLegacy("openai", accounts, legacyStore);
+      yield* accounts.importLegacy("openai", accountCredentials, legacyStore);
       yield* manager.start("openai", "new account");
       const attempt = Option.getOrUndefined(MutableHashMap.get(attempts, "openai"))!;
-      yield* accounts.write("openai", attempt.id, credential("new"));
+      yield* accountCredentials.write("openai", attempt.id, credential("new"));
       expect((yield* Effect.flip(manager.start("openai", "overlap"))).message).toContain(
         "oauth_login_in_progress",
       );
       yield* manager.cancel("openai");
-      expect(yield* accounts.read("openai", attempt.id)).toBeNull();
-      const after = yield* manager.profiles("openai");
-      expect(after.profiles.map((p) => p.id)).toEqual(["legacy-openai"]);
+      expect(yield* accountCredentials.read("openai", attempt.id)).toBeNull();
+      const after = yield* manager.accounts("openai");
+      expect(after.accounts.map((p) => p.id)).toEqual(["legacy-openai"]);
       expect(after.login).toEqual(AccountLoginState.idle());
       expect(yield* legacyStore.read("openai")).toEqual(credential("original"));
     }).pipe(withOAuthTestPlatform),
@@ -281,13 +289,13 @@ type LoginManager = Effect.Success<ReturnType<typeof createOAuthAccountLoginMana
 const listenerLogins = Effect.fn("oauthLoginTest.listenerLogins")(function* (
   tokenFetch: typeof fetch,
 ) {
-  const { profiles, accounts, slot, slots } = yield* fixture();
+  const { accounts, accountCredentials, slot, slots } = yield* fixture();
   const platform = yield* Effect.context<
     SecureRandom.SecureRandom | Digest.Digest | ChildProcessSpawner.ChildProcessSpawner
   >();
   const manager: LoginManager = yield* createOAuthAccountLoginManager({
-    profiles,
     accounts,
+    accountCredentials,
     startLogin: (provider, id) =>
       createSubscriptionOAuthClient({
         protocol: {
@@ -340,18 +348,18 @@ const loggedBy = <A, E, R>(program: Effect.Effect<A, E, R>) =>
   });
 /** Why a pasted URL was refused; a URL that was taken fails the test. */
 const refusalOf = <A, R>(
-  pasted: Effect.Effect<A, CallbackLoginRefused | OAuthProfileStoreFailed, R>,
+  pasted: Effect.Effect<A, CallbackLoginRefused | OAuthAccountStoreFailed, R>,
 ) =>
   pasted.pipe(
     Effect.flatMap(() => Effect.die("the pasted URL was taken")),
     Effect.catchTag("CallbackLoginRefused", (refused) => Effect.succeed(refused.reason)),
   );
 const loginOf = (manager: LoginManager, provider: OAuthProvider) =>
-  Effect.map(manager.profiles(provider), (accounts) => accounts.login._tag);
+  Effect.map(manager.accounts(provider), (accounts) => accounts.login._tag);
 
 describe("finishing a login with a pasted callback URL", () => {
   it.live.each(["openai", "anthropic"] as const)(
-    "%s exchanges the pasted code once, publishes the selected profile and stops the listener",
+    "%s exchanges the pasted code once, publishes the selected account and stops the listener",
     (provider) =>
       Effect.gen(function* () {
         const tokenFetch = issuedTokens();
@@ -362,7 +370,7 @@ describe("finishing a login with a pasted callback URL", () => {
             const pending = yield* manager.start(provider, "phone login");
             const { state, pasted } = redirectOf(pending.login);
             const callbackUrl = pasted({ code: "pasted-code-secret", state });
-            // The app publishes `auth` once this is done; it starts waiting when `add` answers.
+            // The engine publishes `auth` once this is done; it starts waiting when `add` answers.
             const announced = yield* Effect.forkChild(manager.finished(provider), {
               startImmediately: true,
             });
@@ -377,7 +385,7 @@ describe("finishing a login with a pasted callback URL", () => {
           }),
         );
         expect(checked.accounts.login._tag).toBe("completed");
-        expect(checked.accounts.profiles).toEqual([
+        expect(checked.accounts.accounts).toEqual([
           expect.objectContaining({ label: "phone login", selected: true }),
         ]);
         expect(MutableHashMap.size(slots)).toBe(1);
@@ -442,8 +450,8 @@ describe("finishing a login with a pasted callback URL", () => {
         .pipe(refusalOf, loggedBy);
       expect(refused).toEqual({ _tag: "ProviderDenied", providerCode: "access_denied" });
       yield* manager.finished("openai");
-      expect(yield* manager.profiles("openai")).toEqual({
-        profiles: [],
+      expect(yield* manager.accounts("openai")).toEqual({
+        accounts: [],
         login: AccountLoginState.error({ error: "login_failed" }),
       });
       expect(MutableHashMap.size(slots)).toBe(0);
@@ -486,7 +494,7 @@ describe("finishing a login with a pasted callback URL", () => {
         "AlreadyCompleted",
       );
       expect(tokenFetch).toHaveBeenCalledTimes(1);
-      expect((yield* manager.profiles("openai")).profiles).toHaveLength(1);
+      expect((yield* manager.accounts("openai")).accounts).toHaveLength(1);
     }).pipe(withOAuthTestPlatform),
   );
 

@@ -1,4 +1,4 @@
-import { Array as Arr, Data, Effect, FileSystem, Function as EffectFunction, Option } from "effect";
+import { Array as Arr, Data, Effect, FileSystem, Option } from "effect";
 import { homeDirectory, temporaryDirectory } from "../runtime/host-system.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import {
@@ -16,18 +16,18 @@ import {
 const { isAbsolute, join, relative, resolve } = path;
 
 /**
- * The one path policy every tool asks: the file tools, the outside tools, `run_skill`'s working
- * directory, a card's sh scripts and saving a code skill. `paths.ts` holds the checks; this module
- * decides which of them a path meets.
+ * The one path policy every tool asks: the file tools, the outside tools, `run_command`'s working
+ * directory and a Goal task's sh scripts. `paths.ts` holds the checks; this module decides which of
+ * them a path meets.
  *
  * - A relative path is read below the run's root.
  * - An absolute path below the run's root is read as the root-relative path it spells.
- * - In a kanban card, the run's root is a worktree copy of the user's project folder. An absolute
- *   path below that folder is read at the same place below the card's worktree, and the tool result
+ * - In a Goal task, the run's root is a worktree copy of the user's project folder. An absolute
+ *   path below that folder is read at the same place below the Goal task's worktree, and the tool result
  *   says so (`pathMapped`). A file the copy does not have but the user's folder does (one git does
  *   not track, like `.env` or `node_modules`) is read in the user's folder; writes always go to the
  *   copy.
- * - Any other absolute path is outside: only the outside tools, and `run_skill` below a temporary
+ * - Any other absolute path is outside: only the outside tools, and `run_command` below a temporary
  *   folder, take it.
  *
  * Paths are compared as real paths by device and inode, so a linked root (`/tmp` →
@@ -35,13 +35,13 @@ const { isAbsolute, join, relative, resolve } = path;
  * every project rule (no `..`, links, `.git` or credentials).
  */
 
-/** The run a path is read for: its root, and a kanban card's scope. */
+/** The run a path is read for: its root, and a Goal task's scope. */
 export type ToolRoots = WithToolScope<{ readonly root: string }>;
 
 export type PathPlace = Data.TaggedEnum<{
   /** Below the run's root; `relative` is what the file tools take (unchecked if given relative). */
   Root: { readonly relative: string };
-  /** Below the user's project folder while the run works in a card worktree: the same place there. */
+  /** Below the user's project folder while the run works in a Goal task worktree: the same place there. */
   Mapped: { readonly relative: string };
   /** Absolute, and below neither. */
   Outside: { readonly absolute: string };
@@ -82,12 +82,12 @@ const placePath = Effect.fn("PathPolicy.placePath")(function* (roots: ToolRoots,
     : PathPlace.Root({ relative: given });
 });
 
-/** What a tool result tells the model when a path was read in the card's worktree instead. */
+/** What a tool result tells the model when a path was read in the Goal task's worktree instead. */
 const mappedNote = (given: string, relativePath: string) =>
   `${given} is in the user's project folder. This run works in its own copy of the project, so the path was used as ${relativePath} there. Give paths relative to the project.`;
 
 /**
- * A path for the project file tools: relative, or absolute below the run's root (or, in a card,
+ * A path for the project file tools: relative, or absolute below the run's root (or, in a Goal task,
  * below the user's project folder). An absolute path elsewhere is `outside_project`.
  */
 export const resolveRootPath = Effect.fn("PathPolicy.resolveRootPath")(function* (
@@ -121,9 +121,9 @@ const hasEntry = (absolute: string, unreadable: boolean) =>
   );
 
 /**
- * In a card, the user's project folder when `below`, a path relative to it, is there but not in
- * the card's worktree: a file git does not track, like `.env` or `node_modules`, which the copy
- * never got. None outside a card, for a path the copy has, and for a new one. A copy that cannot
+ * In a Goal task, the user's project folder when `below`, a path relative to it, is there but not in
+ * the Goal task's worktree: a file git does not track, like `.env` or `node_modules`, which the copy
+ * never got. None outside a Goal task, for a path the copy has, and for a new one. A copy that cannot
  * be read counts as having the path, so a read stays in the copy as before.
  */
 const onlyInUserFolder = Effect.fn("PathPolicy.onlyInUserFolder")(function* (
@@ -146,8 +146,8 @@ const userFolderNote = (given: string) =>
   `${given} is not in this run's own copy of the project (git does not track it, like .env or node_modules), so it was read in the user's project folder. A write to this path goes to this run's copy, not to the user's folder.`;
 
 /**
- * A path a file tool reads, as {@link resolveRootPath} takes it, except in a card: a path below the
- * user's project folder that the card's worktree does not have ({@link onlyInUserFolder}) is read
+ * A path a file tool reads, as {@link resolveRootPath} takes it, except in a Goal task: a path below the
+ * user's project folder that the Goal task's worktree does not have ({@link onlyInUserFolder}) is read
  * in the user's folder, with the same project rules (no links, `.git` or credentials). Writes
  * resolve with {@link resolveRootPath} and never reach the user's folder.
  */
@@ -178,7 +178,7 @@ export const resolveReadPath = Effect.fn("PathPolicy.resolveReadPath")(function*
 
 /**
  * Where an outside tool's path lands in the project: the path the file tools take, root-relative,
- * or none when it is outside. In a card a path below the user's project folder lands in the card's
+ * or none when it is outside. In a Goal task a path below the user's project folder lands in the Goal task's
  * worktree. An outside tool runs such a path as the file tool would, with the project rules.
  */
 export const projectPathOf = Effect.fn("PathPolicy.projectPathOf")(function* (
@@ -193,13 +193,13 @@ export const projectPathOf = Effect.fn("PathPolicy.projectPathOf")(function* (
 });
 
 /**
- * A file an outside tool reads: in the project (or, in a card, the user's project folder) as the
+ * A file an outside tool reads: in the project (or, in a Goal task, the user's project folder) as the
  * file tools read it ({@link resolveReadPath}), with the project rules; elsewhere as
- * {@link resolveOutsideToolPath} does.
+ * {@link resolveProjectExternalFilePath} does.
  */
 export const resolveReadablePath = Effect.fn("PathPolicy.resolveReadablePath")(function* (
   roots: ToolRoots,
-  storageRoot: string,
+  storageFolder: string,
   given: string,
   kind: "file" | "directory",
 ) {
@@ -209,7 +209,7 @@ export const resolveReadablePath = Effect.fn("PathPolicy.resolveReadablePath")(f
         absolute,
         stats,
       })),
-    onNone: () => resolveOutsideToolPath(roots, storageRoot, given, kind),
+    onNone: () => resolveProjectExternalFilePath(roots, storageFolder, given, kind),
   });
 });
 
@@ -230,17 +230,15 @@ const insideProject = (given: string, below: string) =>
  * such as a path that moved into the project after its call was approved as an outside write, is
  * refused with the relative path the file tools take.
  */
-export const resolveOutsideToolPath = Effect.fn("PathPolicy.resolveOutsideToolPath")(function* (
-  roots: ToolRoots,
-  storageRoot: string,
-  given: string,
-  kind: Kind,
-) {
+export const resolveProjectExternalFilePath = Effect.fn(
+  "PathPolicy.resolveProjectExternalFilePath",
+)(function* (roots: ToolRoots, storageFolder: string, given: string, kind: Kind) {
   yield* Effect.when(reject(given, "invalid_path"), Effect.succeed(!isAbsolute(given)));
   return yield* PathPlace.$match(yield* placePath(roots, given), {
     Root: ({ relative: below }) => insideProject(given, below),
     Mapped: ({ relative: below }) => insideProject(given, below),
-    Outside: () => resolveScopedOutsidePath(roots.toolScope, roots.root, storageRoot, given, kind),
+    Outside: () =>
+      resolveScopedOutsidePath(roots.toolScope, roots.root, storageFolder, given, kind),
   });
 });
 
@@ -250,13 +248,13 @@ export const temporaryRoots = Effect.flatMap(temporaryDirectory, (temporary) =>
 ).pipe(Effect.map(Arr.dedupe));
 
 /**
- * `run_skill`'s working directory: a project path as the file tools read it, or a folder below a
+ * `run_command`'s working directory: a project path as the file tools read it, or a folder below a
  * temporary folder. `relative` is what the result shows: root-relative, or the absolute temporary
  * folder.
  */
 export const resolveWorkingDirectory = Effect.fn("PathPolicy.resolveWorkingDirectory")(function* (
   roots: ToolRoots,
-  storageRoot: string,
+  storageFolder: string,
   workdir: string,
 ) {
   const inRoot = (below: string, note: Option.Option<string>) =>
@@ -266,7 +264,7 @@ export const resolveWorkingDirectory = Effect.fn("PathPolicy.resolveWorkingDirec
       mappedNote: note,
     }));
   const temporary = Effect.gen(function* () {
-    const directory = yield* resolveOutsidePath(roots.root, storageRoot, workdir, "directory");
+    const directory = yield* resolveOutsidePath(roots.root, storageFolder, workdir, "directory");
     const below = yield* Effect.findFirst(yield* temporaryRoots, (root) =>
       Effect.map(relativeBelow(root, directory.absolute), Option.isSome),
     );
@@ -286,7 +284,7 @@ export const resolveWorkingDirectory = Effect.fn("PathPolicy.resolveWorkingDirec
 
 /** An absolute spelling of one of the run's folders found in a program's text. */
 export interface FolderMention {
-  /** `root`: the run's root. `user`: the user's project folder, when the run is a card's. */
+  /** `root`: the run's root. `user`: the user's project folder, when the run is a Goal task's. */
   readonly folder: "root" | "user";
   readonly spelling: string;
 }
@@ -299,8 +297,6 @@ const escapeForPattern = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g
  */
 const mentionSource = (spellings: ReadonlyArray<string>) =>
   `(?<![\\w.~/$])(?<!(?<!:)-)(?:${spellings.map(escapeForPattern).join("|")})(?![\\w.-])`;
-const mentionPattern = (spellings: ReadonlyArray<string>, flags: string) =>
-  new RegExp(mentionSource(spellings), flags);
 
 /** Longest first, so `/work/app` never cuts into `/work/app/src`'s real path. */
 const longestFirst = (mentions: ReadonlyArray<FolderMention>) =>
@@ -312,7 +308,7 @@ const longestFirst = (mentions: ReadonlyArray<FolderMention>) =>
  * Where a saved program names the run's folders by absolute path: as given, as the real path, and
  * below the home folder as `~/…`, `$HOME/…` or `${HOME}/…`. A spelling counts only as a whole path
  * or followed by `/`, so `/work/app` is not found in `/work/app-old`. A skill runs in the project
- * (in a card, the card's own worktree), so such a path can leave the folder the run works in.
+ * (in a Goal task, the Goal task's own worktree), so such a path can leave the folder the run works in.
  */
 export const folderMentions = Effect.fn("PathPolicy.folderMentions")(function* (
   roots: ToolRoots,
@@ -353,28 +349,13 @@ export const folderMentions = Effect.fn("PathPolicy.folderMentions")(function* (
     ([folder, spelled]) =>
       Effect.map(spellings(spelled), (candidates) =>
         candidates
-          .filter((spelling) => mentionPattern([spelling], "").test(text))
+          .filter((spelling) => new RegExp(mentionSource([spelling])).test(text))
           .map((spelling): FolderMention => ({ folder, spelling })),
       ),
     { concurrency: 1 },
   );
   return found.flat();
 });
-
-/**
- * `text` with each of `mentions` written as `folder`. A longer spelling is replaced before one it
- * starts with, so `/work/app` never cuts into `/work/app/src`'s real path.
- */
-export const replaceFolderMentions: {
-  (mentions: ReadonlyArray<FolderMention>, folder: string): (text: string) => string;
-  (text: string, mentions: ReadonlyArray<FolderMention>, folder: string): string;
-} = EffectFunction.dual(
-  3,
-  (text: string, mentions: ReadonlyArray<FolderMention>, folder: string): string =>
-    Arr.isReadonlyArrayNonEmpty(mentions)
-      ? text.replace(mentionPattern(longestFirst(mentions), "g"), () => folder)
-      : text,
-);
 
 /**
  * The rest of a path after a folder's spelling: `/` and what follows up to a space, a quote or a
@@ -386,8 +367,8 @@ const pathRest = `((?:/[^\\s'"\`;&|<>(){}:,\\\\]*)?)`;
 const isPatternSegment = (segment: string) => /[*?[\]$~]/.test(segment);
 
 /**
- * What a card's sh script does with each place it names the user's project folder (`mentions`, of
- * folder `user`): the path is written below `folder`, the card's worktree, as the file tools read
+ * What a Goal task's sh script does with each place it names the user's project folder (`mentions`, of
+ * folder `user`): the path is written below `folder`, the Goal task's worktree, as the file tools read
  * it, except where it names a file only the user's folder has ({@link onlyInUserFolder}), like
  * `.env` or `node_modules`, which the script reads there. A path is checked up to its first
  * segment that is a pattern or a variable (`node_modules/.pnpm/pkg@*` is checked as

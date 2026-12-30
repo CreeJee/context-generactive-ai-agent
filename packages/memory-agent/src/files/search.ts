@@ -306,13 +306,14 @@ export const searchTextFilesEffect = Effect.fn("searchTextFiles")(function* <R>(
   // Reads still running when the page is done are interrupted, and their finalizers run with the page.
 }, Effect.scoped);
 
+const Index = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)));
 const Cursor = Schema.fromJsonString(
   Schema.Struct({
     snapshot: Schema.String,
     query: Schema.String,
     caseSensitive: Schema.Boolean,
-    file: Schema.Int,
-    line: Schema.Int,
+    file: Index,
+    line: Index,
   }),
 );
 export type SearchCursor = typeof Cursor.Type;

@@ -1,10 +1,14 @@
-import { Effect, HashSet, Iterable, Option, Predicate, Schema } from "effect";
-import { SqlClient, SqlSchema } from "effect/sql";
-import { JsonValue } from "../json.ts";
+import { Effect, HashSet, Iterable, Predicate } from "effect";
+import {
+  rewriteFieldsInText,
+  rewriteStoredJson,
+  type StoredColumn,
+  withRevisionsOpen,
+} from "./stored-json.ts";
 
 /**
- * The step that moves the JSON the app stored from `_tag` to `type` (docs/decisions.md, "저장하고
- * 주고받는 JSON은 케이스를 `type`으로 부른다 (2026-12-10)"). Earlier releases stored the cases of
+ * The step that moves the JSON the app stored from `_tag` to `type`.
+ * Earlier releases stored the cases of
  * these unions under `_tag`; the app reads and writes them under `type` now, and leaves the tag of
  * a struct that is no union's case out. Effect's own encodings in the same JSON keep `_tag`: an
  * Exit, its Cause, a tagged error's name and the stored workflow result. The case names are listed
@@ -103,51 +107,22 @@ const tagMoves = (unions: ReadonlyArray<Union>, labels: ReadonlyArray<Label> = [
   drop: HashSet.fromIterable(Iterable.map(labels, (label) => storedLabels[label])),
 });
 
-type JsonObject = { readonly [key: string]: JsonValue };
-const isArray = (value: JsonValue): value is ReadonlyArray<JsonValue> => Array.isArray(value);
-const isObject = (value: JsonValue): value is JsonObject =>
-  Predicate.isObject(value) && !isArray(value);
-
-/** The JSON with its tags moved. A renamed tag keeps its place among the fields. */
-const moveTags = (moves: TagMoves) => {
-  const field = ([key, value]: readonly [string, JsonValue]): ReadonlyArray<
-    readonly [string, JsonValue]
-  > =>
-    key !== "_tag" || !Predicate.isString(value)
-      ? [[key, walk(value)]]
-      : HashSet.has(moves.rename, value)
-        ? [["type", value]]
-        : HashSet.has(moves.drop, value)
-          ? []
-          : [[key, value]];
-  const walk = (value: JsonValue): JsonValue =>
-    isArray(value)
-      ? value.map(walk)
-      : isObject(value)
-        ? Object.fromEntries(Object.entries(value).flatMap(field))
-        : value;
-  return walk;
-};
-
-const decodeJson = Schema.decodeOption(Schema.fromJsonString(JsonValue));
-
 /**
  * The JSON text with its tags moved, or the text as it is when it is not JSON. Steps before this
  * one that read stored JSON with the app's schemas read it through this too.
  */
-export const moveTagsInText =
-  (moves: TagMoves) =>
-  (text: string): string =>
-    Option.match(decodeJson(text), {
-      onNone: () => text,
-      onSome: (json) => JSON.stringify(moveTags(moves)(json)),
-    });
+export const moveTagsInText = (moves: TagMoves) =>
+  rewriteFieldsInText(([key, value]) =>
+    key !== "_tag" || !Predicate.isString(value)
+      ? [[key, value]]
+      : HashSet.has(moves.rename, value)
+        ? [["type", value]]
+        : HashSet.has(moves.drop, value)
+          ? []
+          : [[key, value]],
+  );
 
-/** One stored JSON column, or only its rows whose `where.column` is `where.value`. */
-interface StoredColumn {
-  readonly table: string;
-  readonly column: string;
-  readonly where?: { readonly column: string; readonly value: string };
+interface TaggedColumn extends StoredColumn {
   readonly moves: TagMoves;
 }
 
@@ -178,7 +153,7 @@ export const legacyMoves = {
   itemInterpretation: tagMoves(["ItemInterpretation"]),
 };
 
-const storedColumns: ReadonlyArray<StoredColumn> = [
+const taggedColumns: ReadonlyArray<TaggedColumn> = [
   { table: "kanban_card_attempts", column: "outcome_json", moves: cardAttempt },
   {
     table: "kanban_cards",
@@ -195,7 +170,7 @@ const storedColumns: ReadonlyArray<StoredColumn> = [
   { table: "board_change_requests", column: "change_json", moves: tagMoves(["UserChange"]) },
   { table: "workflow_state_revisions", column: "author_json", moves: boardAuthor },
   { table: "workflow_state_revisions", column: "plan_json", moves: boardAuthor },
-  ...Object.entries(workflowMoves).flatMap(([workflow, moves]): ReadonlyArray<StoredColumn> => [
+  ...Object.entries(workflowMoves).flatMap(([workflow, moves]): ReadonlyArray<TaggedColumn> => [
     {
       table: "owner_workflow_executions",
       column: "payload_json",
@@ -238,43 +213,12 @@ const storedColumns: ReadonlyArray<StoredColumn> = [
   },
 ];
 
-const StoredRow = Schema.Struct({ id: Schema.Int, json: Schema.String });
-
-/**
- * Rewrites every stored row whose JSON holds one of these tags. Workflow revisions never change
- * otherwise; their trigger is lifted for this step only, as an earlier format change did.
- */
-export const migrateTypeKeys = Effect.fn("Database.migrateTypeKeys")(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const tagged = ({ table, column, where }: StoredColumn) =>
-    SqlSchema.findAll({
-      Request: Schema.Void,
-      Result: StoredRow,
-      execute: () =>
-        where === undefined
-          ? sql`SELECT rowid AS id, ${sql(column)} AS json FROM ${sql(table)}
-              WHERE instr(${sql(column)}, '"_tag"') > 0`
-          : sql`SELECT rowid AS id, ${sql(column)} AS json FROM ${sql(table)}
-              WHERE ${sql(where.column)} = ${where.value} AND instr(${sql(column)}, '"_tag"') > 0`,
-    })();
-  const rewrite = (stored: StoredColumn) =>
-    Effect.flatMap(tagged(stored), (found) =>
-      Effect.forEach(
-        found,
-        ({ id, json }) => {
-          const moved = moveTagsInText(stored.moves)(json);
-          return moved === json
-            ? Effect.void
-            : Effect.asVoid(
-                sql`UPDATE ${sql(stored.table)} SET ${sql(stored.column)} = ${moved}
-                  WHERE rowid = ${id}`,
-              );
-        },
-        { discard: true, concurrency: 1 },
-      ),
-    );
-  yield* sql`DROP TRIGGER workflow_state_revisions_no_update`;
-  yield* Effect.forEach(storedColumns, rewrite, { discard: true, concurrency: 1 });
-  yield* sql`CREATE TRIGGER workflow_state_revisions_no_update BEFORE UPDATE ON workflow_state_revisions
-    BEGIN SELECT RAISE(ABORT, 'workflow revisions are immutable'); END`;
-});
+/** Rewrites every stored row whose JSON holds one of these tags. */
+export const migrateTypeKeys = Effect.fn("Database.migrateTypeKeys")(() =>
+  Effect.forEach(
+    taggedColumns,
+    ({ moves, ...stored }) =>
+      rewriteStoredJson({ stored, holding: ['"_tag"'], rewrite: moveTagsInText(moves) }),
+    { discard: true, concurrency: 1 },
+  ).pipe(withRevisionsOpen("workflow_state_revisions")),
+);

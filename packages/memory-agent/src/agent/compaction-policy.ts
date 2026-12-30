@@ -1,7 +1,6 @@
 /**
  * How far the conversation gets, in percent of the size it is compacted at, before its earlier
- * part is summarized after a run. Below it the conversation is sent as it was said
- * (docs/decisions.md, 2026-12-23).
+ * part is summarized after a run. Below it the conversation is sent as it was said.
  */
 export const defaultSummaryStartPercent = 50;
 /** Latest user statements always sent in their original form. */
@@ -12,9 +11,9 @@ export const summaryCharacters = 6_000;
 export const summaryInputCharacters = 60_000;
 /** How much of one user message is carried where the message itself is not sent, in characters. */
 export const userMessageCharacters = 3_000;
-/** Maximum memory leads added after compaction omitted original content. */
-export const retrievalLeadLimit = 5;
-/** Estimated-token ceiling for the variable retrieval appendix. */
+/** Maximum related memories added after compaction omitted original content. */
+export const relatedMemoryLimit = 5;
+/** Estimated-token ceiling for the variable related memories. */
 export const retrievalTokenLimit = 600;
 /**
  * The most the first request of a run holds in all once the provider let the conversation's latest
@@ -24,7 +23,7 @@ export const retrievalTokenLimit = 600;
 export const idleInputTokens = 200_000;
 /**
  * An MCP result longer than this, in characters, is sent as its start, its end and an outline,
- * with where to read or search the rest (docs/decisions.md, 2026-12-08).
+ * with where to read or search the rest.
  */
 export const mcpPreviewCharacters = 20_000;
 /** Latest steps of the run in progress always sent, never left out; their outputs may be cleared. */

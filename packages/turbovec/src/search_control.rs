@@ -1,7 +1,7 @@
 //! Admission is a measured-time policy, NOT a preemptive deadline guarantee.
 //! The pinned engine includes synchronous mask construction and cold cache warming.
 //! Index and allowlist size are not admission bounds: the engine call costs a few ms
-//! up to 800k vectors (docs/decisions.md, 2026-10-20), at 768 dimensions too (2026-11-06).
+//! up to 800k vectors, at 768 dimensions too.
 //! A later call in the same request is admitted only while the remaining budget covers the
 //! previous call.
 use napi::bindgen_prelude::*;
@@ -25,7 +25,7 @@ pub struct ControlledSearchResult {
     pub native_ms: f64,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Outcome {
+pub(crate) enum SearchStatus {
     Success,
     Cancelled,
     BudgetExceeded,
@@ -33,7 +33,7 @@ pub(crate) enum Outcome {
     IndexFailed,
     ReadFailed,
 }
-impl Outcome {
+impl SearchStatus {
     pub(crate) fn tag(self) -> &'static str {
         match self {
             Self::Success => "success",
@@ -45,7 +45,7 @@ impl Outcome {
         }
     }
 }
-pub(crate) fn outcome(kind: Outcome, start: Instant) -> ControlledSearchResult {
+pub(crate) fn empty_result(kind: SearchStatus, start: Instant) -> ControlledSearchResult {
     ControlledSearchResult {
         kind: kind.tag().into(),
         ids: vec![],
@@ -83,11 +83,11 @@ impl RequestState {
     pub(crate) fn remaining(&self) -> Duration {
         self.deadline.saturating_duration_since(Instant::now())
     }
-    pub(crate) fn check(&self) -> std::result::Result<(), Outcome> {
+    pub(crate) fn check(&self) -> std::result::Result<(), SearchStatus> {
         if self.cancelled() {
-            Err(Outcome::Cancelled)
+            Err(SearchStatus::Cancelled)
         } else if self.remaining().is_zero() {
-            Err(Outcome::BudgetExceeded)
+            Err(SearchStatus::BudgetExceeded)
         } else {
             Ok(())
         }
@@ -239,16 +239,16 @@ pub fn search(
     let start = Instant::now();
     let cell = match claim(&token, &owner_key, &epoch, &request_id) {
         Some(cell) => cell,
-        None => return outcome(Outcome::InvalidInput, start),
+        None => return empty_result(SearchStatus::InvalidInput, start),
     };
     if cell.cancelled() {
-        return outcome(Outcome::Cancelled, start);
+        return empty_result(SearchStatus::Cancelled, start);
     }
     if Some(query.len()) != index.dim_opt()
         || query.iter().any(|x| !x.is_finite() || x.abs() >= 1e16)
         || k == 0
     {
-        return outcome(Outcome::InvalidInput, start);
+        return empty_result(SearchStatus::InvalidInput, start);
     }
     if !admitted(
         query.len(),
@@ -257,7 +257,7 @@ pub fn search(
         cell.remaining(),
         Duration::ZERO,
     ) {
-        return outcome(Outcome::BudgetExceeded, start);
+        return empty_result(SearchStatus::BudgetExceeded, start);
     }
     let ids = match allowed {
         Some(ids) => match ids
@@ -266,12 +266,12 @@ pub fn search(
             .collect::<Result<Vec<_>>>()
         {
             Ok(ids) => Some(ids),
-            Err(_) => return outcome(Outcome::InvalidInput, start),
+            Err(_) => return empty_result(SearchStatus::InvalidInput, start),
         },
         None => None,
     };
     if cell.cancelled() {
-        return outcome(Outcome::Cancelled, start);
+        return empty_result(SearchStatus::Cancelled, start);
     }
     if !admitted(
         query.len(),
@@ -280,7 +280,7 @@ pub fn search(
         cell.remaining(),
         Duration::ZERO,
     ) {
-        return outcome(Outcome::BudgetExceeded, start);
+        return empty_result(SearchStatus::BudgetExceeded, start);
     }
     // Preserve the existing early-empty semantics and the exact single engine
     // call. Never clip candidates or replace the engine/index/writer.
@@ -290,26 +290,26 @@ pub fn search(
         Some(index.try_search_with_allowlist(&query, k as usize, ids.as_deref()))
     };
     if cell.cancelled() {
-        return outcome(Outcome::Cancelled, start);
+        return empty_result(SearchStatus::Cancelled, start);
     }
     if cell.remaining().is_zero() {
-        return outcome(Outcome::BudgetExceeded, start);
+        return empty_result(SearchStatus::BudgetExceeded, start);
     }
-    let mut out = outcome(Outcome::Success, start);
+    let mut out = empty_result(SearchStatus::Success, start);
     if let Some(result) = result {
         match result {
             Ok(result) => {
                 out.ids = result.ids.iter().map(u64::to_string).collect();
                 out.scores = result.scores.iter().map(|x| *x as f64).collect();
             }
-            Err(_) => return outcome(Outcome::IndexFailed, start),
+            Err(_) => return empty_result(SearchStatus::IndexFailed, start),
         }
     }
     if cell.cancelled() {
-        return outcome(Outcome::Cancelled, start);
+        return empty_result(SearchStatus::Cancelled, start);
     }
     if cell.remaining().is_zero() {
-        return outcome(Outcome::BudgetExceeded, start);
+        return empty_result(SearchStatus::BudgetExceeded, start);
     }
     out.native_ms = start.elapsed().as_secs_f64() * 1000.0;
     out
@@ -360,7 +360,7 @@ mod tests {
         assert!(claim(&control.token, "owner", "epoch", "request").is_none());
         assert_eq!(worker.check(), Ok(()));
         control.cancel();
-        assert_eq!(worker.check(), Err(Outcome::Cancelled));
+        assert_eq!(worker.check(), Err(SearchStatus::Cancelled));
         control.close();
         control.close();
         assert!(claim(&control.token, "owner", "epoch", "request").is_none());
@@ -379,7 +379,7 @@ mod tests {
         let new_worker = claim(&newer.token, "owner", "epoch", "request").unwrap();
         assert_eq!(new_worker.check(), Ok(()));
         drop(newer);
-        assert_eq!(new_worker.check(), Err(Outcome::Cancelled));
+        assert_eq!(new_worker.check(), Err(SearchStatus::Cancelled));
     }
     #[test]
     fn zero_deadline_is_exceeded() {
@@ -395,7 +395,7 @@ mod tests {
             claim(&control.token, "owner", "epoch", "request")
                 .unwrap()
                 .check(),
-            Err(Outcome::BudgetExceeded)
+            Err(SearchStatus::BudgetExceeded)
         );
     }
     #[test]

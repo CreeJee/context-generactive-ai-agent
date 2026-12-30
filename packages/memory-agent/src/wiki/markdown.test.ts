@@ -9,12 +9,12 @@ const view: WikiView = {
     {
       fromOverlay: false,
       value: {
-        slug: "kanban",
-        title: "Kanban",
-        summary: "칸반",
+        slug: "goal-board",
+        title: "Goal board",
+        summary: "Goal의 Goal 태스크",
         rules: [
-          { slug: "kanban", ruleId: "r2", body: "two", provenance },
-          { slug: "kanban", ruleId: "r1", body: "one", provenance },
+          { slug: "goal-board", ruleId: "r2", body: "two", provenance },
+          { slug: "goal-board", ruleId: "r1", body: "one", provenance },
         ],
       },
     },
@@ -29,7 +29,7 @@ const view: WikiView = {
         summary: "배경 지식",
         body: "설명 본문",
         provenance,
-        relatedDomainSlugs: ["kanban"],
+        relatedDomainSlugs: ["goal-board"],
       },
     },
   ],
@@ -44,7 +44,7 @@ const view: WikiView = {
         decision: "d",
         rejectedAlternatives: [],
         invariants: ["i"],
-        relatedDomainSlugs: ["kanban", "goal"],
+        relatedDomainSlugs: ["goal-board", "goal"],
         modulePaths: [],
       },
     },
@@ -63,12 +63,12 @@ const view: WikiView = {
       },
     },
   ],
-  vocabularyTerms: [
+  vocabularyEntries: [
     {
       fromOverlay: false,
       value: {
-        domainTerm: "카드",
-        codeTerm: "card",
+        koreanName: "Goal 태스크",
+        englishName: "goalTask",
         meaning: "m",
         forbiddenSynonyms: [],
         provenance,
@@ -77,8 +77,8 @@ const view: WikiView = {
     {
       fromOverlay: false,
       value: {
-        domainTerm: "계획자",
-        codeTerm: "planner",
+        koreanName: "계획자",
+        englishName: "planner",
         meaning: "m",
         forbiddenSynonyms: [],
         provenance,
@@ -97,19 +97,19 @@ const reversed: WikiView = {
     .toReversed(),
   adrs: [...view.adrs].toReversed(),
   knowledgeArticles: [...view.knowledgeArticles].toReversed(),
-  vocabularyTerms: [...view.vocabularyTerms].toReversed(),
+  vocabularyEntries: [...view.vocabularyEntries].toReversed(),
 };
 
 describe("renderWikiMarkdown", () => {
   it("gives the same files whatever order the entries come in", () => {
     const files = renderWikiMarkdown(view);
     expect(Object.keys(files)).toEqual([
+      "vocabulary.md",
       "adr/0001.md",
       "adr/0002.md",
+      "domain/goal-board.md",
       "domain/goal.md",
-      "domain/kanban.md",
       "knowledge/overview.md",
-      "vocabulary.md",
     ]);
     expect(renderWikiMarkdown(reversed)).toEqual(files);
     expect(JSON.stringify(renderWikiMarkdown(reversed))).toBe(JSON.stringify(files));

@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Match, Stream } from "effect";
-import { gitNames } from "../src/files/git-grep.ts";
+import { gitNames } from "../src/files/git-names.ts";
 import { searchTextFilesEffect } from "../src/files/search.ts";
 import { PathRejected } from "../src/files/paths.ts";
 

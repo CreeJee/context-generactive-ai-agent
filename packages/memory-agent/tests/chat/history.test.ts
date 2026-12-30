@@ -2,8 +2,8 @@ import { DateTime, Effect, Match } from "effect";
 import { expect } from "vite-plus/test";
 import { sessionMessages } from "../../src/agent/history.ts";
 import { ChatState } from "../../src/chat-state/chat-state.ts";
-import { RunStore } from "../../src/loop/store.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { RunStore } from "../../src/runs/store.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlRun } from "../support/sql.ts";
@@ -31,7 +31,7 @@ const sessionWithMessage = Effect.fnUntraced(function* (
     ),
     Match.exhaustive,
   );
-  yield* (yield* Nodes).append({
+  yield* (yield* MemoryNodes).append({
     projectId: project.id,
     sessionId: session.id,
     kind: "user",
@@ -47,31 +47,31 @@ testAgent()("session history", (it) => {
       Effect.gen(function* () {
         const { project } = yield* TestEnv;
         const sessionId = (yield* (yield* Sessions).create(project.id)).id;
-        const nodes = yield* Nodes;
+        const memoryNodes = yield* MemoryNodes;
         const at = { projectId: project.id, sessionId };
         const runId = `${sessionId}-r1`;
-        const user = yield* nodes.append({ ...at, kind: "user", text: "DB 뭐로 했지?" });
-        const empty = yield* nodes.append({ ...at, runId, kind: "assistant", text: "" });
-        yield* nodes.append({
+        const user = yield* memoryNodes.append({ ...at, kind: "user", text: "DB 뭐로 했지?" });
+        const empty = yield* memoryNodes.append({ ...at, runId, kind: "assistant", text: "" });
+        yield* memoryNodes.append({
           ...at,
           runId,
           kind: "tool_call",
           text: 'find_memory {"query":"DB"}',
           detail: { toolName: "find_memory", toolCallId: "c1" },
         });
-        yield* nodes.append({
+        yield* memoryNodes.append({
           ...at,
           runId,
           kind: "tool_result",
           text: '{"matches":[]}',
           detail: { toolName: "find_memory", toolCallId: "c1", ok: true },
         });
-        yield* nodes.append({ ...at, runId, kind: "assistant", text: "SQLite로 했어요." });
-        yield* nodes.append({ ...at, kind: "user", text: "고마워" });
+        yield* memoryNodes.append({ ...at, runId, kind: "assistant", text: "SQLite로 했어요." });
+        yield* memoryNodes.append({ ...at, kind: "user", text: "고마워" });
 
-        // Every part of the answer has the id of the run's first node.
+        // Every part of the answer has the id of the run's first memory node.
         const answer = { id: empty.id, createdAt: expect.any(String), role: "assistant" };
-        expect(sessionMessages(yield* nodes.session(sessionId), () => [])).toEqual([
+        expect(sessionMessages(yield* memoryNodes.session(sessionId), () => [])).toEqual([
           { id: user.id, role: "user", content: "DB 뭐로 했지?", createdAt: expect.any(String) },
           {
             ...answer,
@@ -100,7 +100,7 @@ testAgent()("session history", (it) => {
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const sessionId = (yield* (yield* Sessions).create(project.id)).id;
-      const question = yield* (yield* Nodes).append({
+      const question = yield* (yield* MemoryNodes).append({
         projectId: project.id,
         sessionId,
         kind: "user",
@@ -135,7 +135,7 @@ testAgent()("session history", (it) => {
         const sessionId = yield* sessionWithMessage(origin, text);
         expect((yield* sessions.get(sessionId)).title).toBe(title);
         // Later messages never rename it.
-        yield* (yield* Nodes).append({
+        yield* (yield* MemoryNodes).append({
           projectId: (yield* TestEnv).project.id,
           sessionId,
           kind: "user",
@@ -152,7 +152,7 @@ testAgent()("session history", (it) => {
         const { project } = yield* TestEnv;
         const sessions = yield* Sessions;
         const sessionId = yield* sessionWithMessage("new", "첫 번째 질문");
-        yield* (yield* Nodes).append({
+        yield* (yield* MemoryNodes).append({
           projectId: project.id,
           sessionId,
           kind: "user",
@@ -181,7 +181,7 @@ testAgent()("chat state at startup", (it) => {
         Effect.gen(function* () {
           const sessions = yield* Sessions;
           const legacy = (yield* sessions.create(env.project.id)).id;
-          const question = yield* (yield* Nodes).append({
+          const question = yield* (yield* MemoryNodes).append({
             projectId: env.project.id,
             sessionId: legacy,
             kind: "user",

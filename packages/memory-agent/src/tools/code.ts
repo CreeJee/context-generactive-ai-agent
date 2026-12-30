@@ -15,11 +15,11 @@ import { isTruthy } from "../truthy.ts";
 import {
   CodeSandbox,
   ProgramCallFailed,
-  ProgramOutcome,
+  ProgramResult,
   type CodeSandboxFailed,
   type ProgramFunction,
-} from "../code/sandbox.ts";
-import { nothingWritten, writtenIn, type Written } from "../code/written-strings.ts";
+} from "../code-execution/sandbox.ts";
+import { nothingWritten, writtenIn, type Written } from "../code-execution/written-strings.ts";
 import { JsonValue } from "../json.ts";
 import type { builtinToolEffects } from "./effects.ts";
 import { ToolFailed } from "./failure.ts";
@@ -44,7 +44,7 @@ const RunCodeInput = Schema.Struct({
 /**
  * Whether a program may call each built-in tool, beside what the run's permission mode asks about.
  * The tools that steer the run itself (its Goal and Plan, subagents, background tasks, delegation,
- * board edits, a card's verdict) stay with the model, which decides each call.
+ * board edits, a Goal task's verdict) stay with the model, which decides each call.
  */
 const programCallable = {
   find_memory: true,
@@ -67,42 +67,34 @@ const programCallable = {
   read_skill: true,
   kagi_search: true,
   kagi_extract: true,
-  get_background_result: false,
-  cancel_background_task: false,
   run_subagent: false,
   resume_subagent: false,
-  get_subagent_reports: false,
-  update_memo: false,
-  list_report_evidence: true,
-  read_report_item: true,
+  read_subagent_reports: false,
+  edit_memo: false,
   start_new_goal: false,
-  update_goal: false,
+  write_goal: false,
   edit_goal: false,
-  update_plan: false,
+  write_plan: false,
   edit_plan: false,
   close_plan: false,
-  read_kanban_board: true,
-  edit_kanban_board: false,
+  read_goal_board: true,
+  edit_goal_board: false,
   read_wiki: false,
-  resolve_plan_graph: false,
+  read_plan_code_dependency_analysis: false,
   edit_wiki_overlay: false,
-  record_card_verdict: false,
+  record_verification_result: false,
   run_code: false,
-  // Leaves a message in the other conversation's `orchestrator_notifications`; it does not steer
-  // the run. A wake starts a run there, so in a program it runs only with the strings and keys the
-  // reviewed code writes.
-  notify_session: true,
   // A note for later runs: what is worth keeping is the model's own call, not a program's.
-  save_project_commands: false,
+  edit_project_commands: false,
   // What a word means is agreed with the user, never decided by a program.
-  save_vocabulary: false,
+  edit_vocabulary: false,
   // Fetching a public page changes no domain state and costs nothing, so a program may loop over pages.
-  web_fetch: true,
-  yield_card: false,
-  // Domain questions and assumptions are the planner's and card agent's own judgement.
-  read_goal_questions: false,
-  edit_goal_questions: false,
-  record_assumption: false,
+  read_web_page: true,
+  request_goal_task_decision: false,
+  // Domain questions and assumptions are the planner's and Goal task agent's own judgement.
+  read_domain_questions: false,
+  edit_domain_questions: false,
+  record_agent_assumption: false,
 } as const satisfies Record<keyof typeof builtinToolEffects, boolean>;
 
 const notCallable = HashSet.fromIterable(
@@ -120,7 +112,7 @@ const describe = (names: readonly string[], reviewed: readonly string[]) =>
     "console.log lines come back with the result. The program reaches nothing else: no files, network, processes, imports or timers.",
     reviewed.length === 0
       ? ""
-      : `A program that names any of ${reviewed.map((name) => `external_${name}`).join(", ")} is reviewed before it runs, as a call of those tools is. In the program such a call runs only when the code writes every string of its input as a string literal without escapes, and every key as a property name (a value built or read while the program runs is refused; write a multi-line value as a template literal with real line breaks); the call then throws, and you call that tool yourself. A call that needs no review on its own (run_command with a script that only looks, notify_session without delivery "wake") runs with any input.`,
+      : `A program that names any of ${reviewed.map((name) => `external_${name}`).join(", ")} is reviewed before it runs, as a call of those tools is. In the program such a call runs only when the code writes every string of its input as a string literal without escapes, and every key as a property name (a value built or read while the program runs is refused; write a multi-line value as a template literal with real line breaks); the call then throws, and you call that tool yourself. A call that needs no review on its own (run_command with a script that only looks) runs with any input.`,
     names.length + reviewed.length === 0
       ? "No tool can be called from a program in this run."
       : `Available: ${[...names, ...reviewed].map((name) => `external_${name}`).join(", ")}.`,
@@ -140,12 +132,12 @@ type RunCodeResult = { readonly logs: readonly string[] } & (
 
 const decodeValue = Schema.decodeEffect(Schema.fromJsonString(JsonValue));
 
-const resultOf = (outcome: ProgramOutcome) => {
+const resultOf = (result: ProgramResult) => {
   const logs =
-    outcome.dropped === 0
-      ? outcome.logs
-      : [...outcome.logs, `(${outcome.dropped} more lines were not kept)`];
-  return ProgramOutcome.match(outcome, {
+    result.dropped === 0
+      ? result.logs
+      : [...result.logs, `(${result.dropped} more lines were not kept)`];
+  return ProgramResult.match(result, {
     Returned: ({ value }): Effect.Effect<RunCodeResult> =>
       decodeValue(value ?? "null").pipe(
         // QuickJS's own JSON.stringify wrote it.
@@ -378,7 +370,7 @@ const make = Effect.gen(function* () {
       },
     ) => {
       const callable = tools.filter(({ tool }) => programMayCall(tool.name));
-      /** The tool asks before it runs here: by its own approval, or by the permission review. */
+      /** The tool asks before it runs here: by its own approval, or by the auto review. */
       const reviewed = ({ tool }: RunTool) =>
         isTruthy(tool.needsApproval) || HashSet.has(asking, tool.name);
       const free = callable.filter(Predicate.not(reviewed));

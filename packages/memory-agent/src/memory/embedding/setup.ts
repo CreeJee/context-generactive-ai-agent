@@ -1,9 +1,9 @@
 import { Array as Arr, Context, Data, Effect, Layer, Option, type Path, Ref, Stream } from "effect";
 import { logFailure } from "../../runtime/logged-failures.ts";
-import type { EmbeddingChoice } from "../../config/contracts.ts";
-import { GlobalConfig } from "../../config/global-config.ts";
-import { StorageRoot } from "../../config/storage-root.ts";
-import { AppEvents } from "../../events/app-events.ts";
+import type { EmbeddingChoice } from "../../settings/contracts.ts";
+import { GlobalSettings } from "../../settings/global.ts";
+import { EngineDataDirectory } from "../../settings/storage-folder.ts";
+import { ChangeEvents } from "../../events/changes.ts";
 import { type DownloadPurpose, type EmbeddingOverview, ModelDownload } from "./contracts.ts";
 import {
   checkGpu,
@@ -12,7 +12,7 @@ import {
   embeddingModeFor,
   EmbedderRuntime,
 } from "./embedder.ts";
-import { MemoryGraphMaintenance } from "../maintenance.ts";
+import { MemoryMaintenance } from "../maintenance.ts";
 import { ModelDownloads } from "./downloads.ts";
 import { Indexer } from "./indexer.ts";
 import { Reranker } from "../rerank/reranker.ts";
@@ -23,12 +23,12 @@ export type GpuState = EmbeddingOverview["gpu"];
 export const GpuState = Data.taggedEnum<GpuState>();
 
 const make = Effect.gen(function* () {
-  const config = yield* GlobalConfig;
-  const storage = yield* StorageRoot;
-  const events = yield* AppEvents;
+  const config = yield* GlobalSettings;
+  const storage = yield* EngineDataDirectory;
+  const events = yield* ChangeEvents;
   const embedder = yield* Embedder;
   const indexer = yield* Indexer;
-  const maintenance = yield* MemoryGraphMaintenance;
+  const maintenance = yield* MemoryMaintenance;
   const downloads = yield* ModelDownloads;
   const reranker = yield* Reranker;
   const layerScope = yield* Effect.scope;
@@ -64,7 +64,7 @@ const make = Effect.gen(function* () {
     layerScope,
   );
 
-  // Journaled node changes, a whole rebuild after a new lexical index among them, are applied
+  // Journaled memory node changes, a whole rebuild after a new lexical index among them, are applied
   // whatever the embedder; failed batches stay journaled for the next run.
   yield* Effect.forkIn(
     indexer.lexicalAll().pipe(
@@ -79,7 +79,7 @@ const make = Effect.gen(function* () {
   // The model loads here, not in the first message's search: loading it (and on a first start,
   // downloading it) took seconds there. A changed chunk identity
   // must rebuild existing conversations even when no new import or chat arrives. The service Scope
-  // owns the drain; failed nodes remain pending for the next run.
+  // owns the drain; failed memory nodes remain pending for the next run.
   const loadAndBackfill = Effect.forkIn(
     embedder.embed([memoryPrompts.warmUp], "query").pipe(
       Effect.catch(logFailure("memory_embedder_warm_up_failed")),
@@ -122,7 +122,7 @@ const make = Effect.gen(function* () {
 
   return {
     overview,
-    /** Saves how the model should run; it takes effect when the app next starts. */
+    /** Saves how the model should run; it takes effect when the engine next starts. */
     choose: (choice: EmbeddingChoice) =>
       Effect.gen(function* () {
         yield* config.update({ embeddingDevice: choice });
@@ -155,6 +155,6 @@ export class EmbeddingSetup extends Context.Service<EmbeddingSetup, Effect.Succe
   "memory-agent/memory/embedding/setup/EmbeddingSetup",
 ) {
   static readonly layer = Layer.effect(EmbeddingSetup, make).pipe(
-    Layer.provideMerge(MemoryGraphMaintenance.layer),
+    Layer.provideMerge(MemoryMaintenance.layer),
   );
 }

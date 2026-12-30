@@ -24,7 +24,7 @@ import { failureNameOfUnknown, tagOfUnknown, withErrorCodes } from "./failure-ta
  */
 export const runSpanAttribute = "context_agent.run_id";
 
-/** A span that ended with a failure, as a report may carry it: no text the app did not write. */
+/** A span that ended with a failure, as a report may carry it: no text the engine did not write. */
 export interface FailedSpan {
   readonly traceId: string;
   readonly spanId: string;

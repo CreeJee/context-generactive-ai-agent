@@ -24,40 +24,65 @@ describe("toolTitle", () => {
 
 describe("the title of a tool that keeps its name", () => {
   it.each([
-    ["find_memory", { query: "릴리스 절차" }, "기억 검색 · 릴리스 절차"],
+    ["find_memory", { query: "릴리스 절차" }, "메모리 검색 · 릴리스 절차"],
     // t3code adds the query itself.
     ["kagi_search", { query: "effect 4" }, "웹 검색"],
     ["list_files", { directory: "src", glob: "**/*.ts" }, "파일 목록 · src/**/*.ts"],
-    ["web_fetch", { url: "https://example.com" }, "웹 페이지 읽기 · https://example.com"],
+    ["read_web_page", { url: "https://example.com" }, "웹 페이지 읽기 · https://example.com"],
     ["run_code", { code: "\n  const a = 1;\nreturn a;" }, "코드 실행 · const a = 1;"],
     [
-      "update_memo",
+      "edit_memo",
       { add: [{ kind: "open", text: "첫 줄\n둘째 줄" }], remove: ["m1"] },
-      "진행 메모 갱신 · 첫 줄 둘째 줄, -m1",
+      "에이전트 진행 메모 편집 · 첫 줄 둘째 줄, -m1",
     ],
     [
       "edit_plan",
-      { planVersion: 3, edits: [{ action: "remove", stepId: "S7" }] },
+      { planVersion: 3, edits: [{ action: "edit", goalTaskId: "S7", patch: { title: "Store" } }] },
+      "Goal 태스크 편집 · edit S7",
+    ],
+    [
+      "edit_plan",
+      {
+        planVersion: 3,
+        edits: [
+          { action: "patch_items", goalTaskId: "S7", list: "acceptanceCriteria", add: ["Saved"] },
+        ],
+      },
+      "Goal 태스크 편집 · patch_items S7",
+    ],
+    [
+      "edit_plan",
+      {
+        planVersion: 3,
+        risks: [],
+        edits: [{ action: "edit", goalTaskId: "S7", patch: { title: "Store" } }],
+      },
+      "Plan 편집 · edit S7",
+    ],
+    ["edit_goal_board", { edit: { action: "split", goalTaskId: "s6" } }, "Plan 편집 · split s6"],
+    [
+      "edit_plan",
+      { planVersion: 3, edits: [{ action: "remove", goalTaskId: "S7" }] },
       "Plan 편집 · remove S7",
     ],
     [
-      "edit_kanban_board",
-      { edit: { action: "move", cardId: "s6", from: "blocked", to: "ready" } },
-      "칸반 보드 편집 · move s6",
+      "edit_goal_board",
+      { edit: { action: "move", goalTaskId: "s6", from: "blocked", to: "ready" } },
+      "Goal 태스크 상태 변경 · move s6",
     ],
     [
-      "edit_goal_questions",
+      "edit_domain_questions",
       { edit: { action: "add", question: { questionId: "q1", question: "언제 보내나요?" } } },
       "도메인 질문 편집 · add 언제 보내나요?",
     ],
     [
       "edit_wiki_overlay",
-      { edit: { action: "put", kind: "adr", adr: { adrId: "adr-1" } } },
-      "위키 편집 · put adr adr-1",
+      { edit: { action: "save", kind: "adr", adr: { adrId: "adr-1" } } },
+      "위키 편집 · save adr adr-1",
     ],
-    ["__lazy__tool__discovery__", { toolNames: ["delete_file"] }, "도구 찾기 · delete_file"],
+    ["read_deferred_tools", { toolNames: ["delete_file"] }, "도구 찾기 · delete_file"],
     ["mcp_codegraph__explore", { maxFiles: 5, query: "loop" }, "MCP codegraph · explore · loop"],
-    ["read_kanban_board", {}, "칸반 보드 읽기"],
+    ["read_goal_board", {}, "Goal 보드 읽기"],
   ])("%s says what the call is about", (name, args, title) => {
     expect(toolTitle(name, JSON.stringify(args))).toBe(title);
   });
@@ -76,6 +101,6 @@ describe("toolRawInput", () => {
   });
 
   it("gives any other call's arguments as an object", () => {
-    expect(toolRawInput("update_memo", '{"remove":["m1"]}')).toEqual({ remove: ["m1"] });
+    expect(toolRawInput("edit_memo", '{"remove":["m1"]}')).toEqual({ remove: ["m1"] });
   });
 });

@@ -14,7 +14,7 @@ import { EditorMcpServer } from "./contracts.ts";
 /**
  * The MCP servers an editor attached to one conversation (decided 2026-12-06). An editor passes
  * them when it opens the conversation over ACP, and the conversation's runs, subagents and Goal
- * cards get their tools without the per-project trust step: the person chose them in the editor.
+ * Goal tasks get their tools without the per-project trust step: the person chose them in the editor.
  *
  * They live in memory only. An editor's entry carries a short-lived credential it replaces every
  * time it opens the conversation again, so a stored copy would be both useless and a secret on
@@ -88,7 +88,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** The editor's MCP servers of each conversation, kept in memory while the app runs. */
+/** The editor's MCP servers of each conversation, kept in memory while the engine runs. */
 export class EditorMcpServers extends Context.Service<
   EditorMcpServers,
   Effect.Success<typeof make>

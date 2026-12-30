@@ -4,7 +4,7 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { Refusal, refusalStatus, type RunEvent } from "../../src/api/chat-api.ts";
 import { Projects } from "../../src/projects/projects.ts";
-import type { UserMessageDelivery } from "../../src/queue/queue-state.ts";
+import type { UserMessageDelivery } from "../../src/queued-messages/queue-state.ts";
 import type { PermissionMode } from "../../src/projects/contracts.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { chatApi } from "../support/chat-api.ts";
@@ -13,7 +13,7 @@ import { selectTestModel } from "../support/provider.ts";
 import { sqlAll, sqlGet } from "../support/sql.ts";
 import { TestEnv } from "../support/test-env.ts";
 import { waitUntil } from "../support/wait-until.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { JsonValue } from "../../src/json.ts";
 import { optionalProperty } from "../../src/optional-property.ts";
 import { migratedRows, normalized, withoutChunkMetadata } from "./rows.ts";
@@ -81,7 +81,6 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
     project.id,
     null,
     null,
-    null,
     mode === "supervised" ? mode : null,
   )).id;
   // Like the page: the server owns the transcript and a request sends only its new message. A
@@ -109,13 +108,13 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
         `SELECT
            (SELECT count(*) FROM chat_runs WHERE status = 'running' AND (thread_id = ?
               OR thread_id IN (SELECT 'subagent-' || id FROM subagents WHERE session_id = ?)))
-           + (SELECT count(*) FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
+           + (SELECT count(*) FROM agent_run_attempts a JOIN agent_delegations t ON t.id = a.delegation_id
               WHERE t.origin_session_id = ? AND a.status IN ('queued', 'running', 'waiting', 'blocked'))
-           + (SELECT count(*) FROM orchestrator_notifications n
-              WHERE n.session_id = ? AND n.sender = 'task'
-                AND json_extract(n.payload, '$.type') = 'TaskStatus' AND n.state = 'waiting')
+           + (SELECT count(*) FROM model_notices n
+              WHERE n.session_id = ? AND n.sender = 'delegation'
+                AND json_extract(n.payload, '$.type') = 'DelegationStatus' AND n.state = 'waiting')
            + (SELECT count(*) FROM queued_messages
-              WHERE session_id = ? AND state = 'waiting' AND delivery = 'interrupt') AS busy`,
+              WHERE session_id = ? AND state = 'waiting' AND delivery = 'steer') AS busy`,
         sessionId,
         sessionId,
         sessionId,
@@ -144,9 +143,9 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
       yield* waitForIdle;
     });
   /** Queue or steer a message as the page's composer does while a run is going. */
-  const enqueue = (text: string, delivery: UserMessageDelivery) =>
+  const addQueuedMessage = (text: string, delivery: UserMessageDelivery) =>
     Effect.flatMap(AgentChat, (chat) =>
-      Effect.asVoid(chat.enqueue(sessionId, { text, attachmentIds: [], delivery })),
+      Effect.asVoid(chat.addQueuedMessage(sessionId, { text, attachmentIds: [], delivery })),
     );
   /** Starts a run the page never sends; the run id is fresh unless `request` names one. */
   const handWritten = Effect.fnUntraced(function* (request: HandWrittenRequest) {
@@ -231,10 +230,10 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
     }),
     /** Give the conversation an active Goal, so its runs are Goal runs. */
     goal: Effect.asVoid(
-      Effect.flatMap(Workflows, (workflows) =>
-        workflows.updateGoal(sessionId, {
+      Effect.flatMap(GoalStates, (goalStates) =>
+        goalStates.writeGoal(sessionId, {
           statement: "Keep the golden notes",
-          outcomes: [{ id: "O1", text: "The notes are read and written" }],
+          expectedResults: [{ id: "O1", text: "The notes are read and written" }],
           constraints: [],
           nonGoals: [],
           assumptions: [],
@@ -260,7 +259,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
       sendAnd(
         text,
         Effect.andThen(
-          Effect.forEach(messages, ([queued, delivery]) => enqueue(queued, delivery), {
+          Effect.forEach(messages, ([queued, delivery]) => addQueuedMessage(queued, delivery), {
             discard: true,
             concurrency: 1,
           }),
@@ -283,7 +282,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
       yield* Fiber.interrupt(sending);
       page.tab = yield* openPage(sessionId);
     }),
-    /** Answer every pending approval and permission review, then wait for the resumed run. */
+    /** Answer every pending approval and auto review, then wait for the resumed run. */
     approve: Effect.fnUntraced(function* (approved: boolean) {
       yield* answerByHand(approved);
       yield* waitForIdle;

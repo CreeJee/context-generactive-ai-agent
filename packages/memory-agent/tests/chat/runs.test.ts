@@ -1,27 +1,25 @@
 import { Duration, Effect, MutableRef, Option, Schedule } from "effect";
 import { expect } from "vite-plus/test";
-import { AgentChat, attachmentInstructions } from "../../src/agent/chat.ts";
+import { attachmentInstructions } from "../../src/agent/chat.ts";
 import { sessionMessages } from "../../src/agent/history.ts";
 import { Attachments } from "../../src/attachments/attachments.ts";
 import { attachmentUrl } from "../../src/attachments/urls.ts";
-import { GlobalConfig } from "../../src/config/global-config.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { ProviderRegistry } from "../../src/providers/registry.ts";
 import {
   scriptedModel,
   scriptedSource,
   shownScriptedFailure,
 } from "../../src/testing/scripted-model.ts";
-import { WorkTraceStore } from "../../src/work-trace/store.ts";
-import type { UserContent } from "../../src/api/chat-session.ts";
+import type { UserContent } from "../support/chat-client.ts";
 import { chatApi } from "../support/chat-api.ts";
 import { eventsOf, openPage, streamedText } from "../support/chat-client.ts";
 import { tinyPng } from "../support/images.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { freshSession, invocationsOf } from "./tab.ts";
-import { sqlGet, sqlRun } from "../support/sql.ts";
+import { sqlGet } from "../support/sql.ts";
 
 /** Starts one run on the chat API: its stream of events, or the server's refusal. */
 const post = Effect.fnUntraced(function* (sessionId: string, content: UserContent) {
@@ -61,7 +59,7 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
           sessionId,
         ))?.count,
         users: (yield* sqlGet(
-          "SELECT count(*) AS count FROM nodes WHERE session_id = ? AND kind = 'user'",
+          "SELECT count(*) AS count FROM memory_nodes WHERE session_id = ? AND kind = 'user'",
           sessionId,
         ))?.count,
       }).toEqual({ runs: 0, users: 0 });
@@ -72,9 +70,9 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
     Effect.gen(function* () {
       yield* selectTestModel();
       const { project } = yield* TestEnv;
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const indexer = yield* Indexer;
-      const earlier = yield* nodes.append({
+      const earlier = yield* memoryNodes.append({
         projectId: project.id,
         sessionId: yield* freshSession,
         kind: "user",
@@ -86,8 +84,8 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
       const events = yield* eventsOf(yield* post(sessionId, "what did we decide? remember"));
       expect(streamedText(events)).toBe("Found: 저장소는 SQLite로 결정했다.");
 
-      const recorded = yield* nodes.session(sessionId);
-      expect(recorded.map((node) => node.kind)).toEqual([
+      const recorded = yield* memoryNodes.session(sessionId);
+      expect(recorded.map((memoryNode) => memoryNode.kind)).toEqual([
         "user",
         "assistant",
         "tool_call",
@@ -102,47 +100,6 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
         Effect.timeoutOption(1_000),
       );
       expect(Option.isSome(indexed)).toBe(true);
-    }),
-  );
-
-  it.effect("hides Work Trace behind a reversible exposure flag without deleting shadow data", () =>
-    Effect.gen(function* () {
-      const sessionId = yield* freshSession;
-      const agent = yield* AgentChat;
-      const config = yield* GlobalConfig;
-      const agentId = `${sessionId}-flag-agent`;
-      yield* sqlRun(
-        `INSERT INTO subagents
-          (id, session_id, name, instructions, status, parent_run_id, last_task, created_at, updated_at)
-          VALUES (?, ?, ?, 'test', 'running', 'parent-flag', 'test', 1, 1)`,
-        agentId,
-        sessionId,
-        agentId,
-      );
-      const handle = yield* (yield* WorkTraceStore).startAttempt({
-        sessionId,
-        parentRunId: "parent-flag",
-        parentToolCallId: "call-flag",
-        agentId,
-        title: "Shadow trace",
-        request: "Keep collecting while hidden",
-        kind: "start",
-        threadId: `subagent-${agentId}`,
-      });
-      const traces = () =>
-        sqlGet("SELECT count(*) AS count FROM work_tasks WHERE origin_session_id = ?", sessionId);
-
-      yield* Effect.acquireRelease(config.update({ workTraceEnabled: false }), () =>
-        Effect.orDie(config.update({ workTraceEnabled: true })),
-      );
-      expect(yield* Effect.flip(agent.traceTree(sessionId))).toEqual({
-        error: "work_trace_disabled",
-      });
-      expect(yield* traces()).toEqual({ count: 1 });
-
-      yield* config.update({ workTraceEnabled: true });
-      const visible = yield* agent.traceTree(sessionId);
-      expect(visible.tasks.map((task) => task.id)).toContain(handle.taskId);
     }),
   );
 
@@ -166,11 +123,13 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
       yield* page.send([{ type: "text", content: "look at #1 please" }, part]);
       expect(page.answer()).toBe("Saw 1 image(s)");
 
-      const nodes = yield* Nodes;
+      const memoryNodes = yield* MemoryNodes;
       const attachments = yield* Attachments;
-      const user = (yield* nodes.session(sessionId)).find((node) => node.kind === "user");
+      const user = (yield* memoryNodes.session(sessionId)).find(
+        (memoryNode) => memoryNode.kind === "user",
+      );
       expect(user?.text).toBe("look at #1 please");
-      expect((yield* attachments.forNode(user?.id ?? "")).map((stored) => stored.id)).toEqual([
+      expect((yield* attachments.forEntry(user?.id ?? "")).map((stored) => stored.id)).toEqual([
         attachment.id,
       ]);
       expect(invocations()[0]?.history.find((message) => message.role === "user")?.content).toEqual(
@@ -191,15 +150,19 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
       expect(invocations()[1]?.system.join("\n")).toContain(attachmentInstructions);
 
       // The stored transcript shows the image again after a reload.
-      const session = yield* nodes.session(sessionId);
+      const session = yield* memoryNodes.session(sessionId);
       const images = yield* Effect.forEach(
         session,
-        (node) => Effect.map(attachments.forNode(node.id), (found) => ({ nodeId: node.id, found })),
+        (memoryNode) =>
+          Effect.map(attachments.forEntry(memoryNode.id), (found) => ({
+            memoryNodeId: memoryNode.id,
+            found,
+          })),
         { concurrency: 1 },
       );
       const [firstUser] = sessionMessages(
         session,
-        (nodeId) => images.find((entry) => entry.nodeId === nodeId)?.found ?? [],
+        (memoryNodeId) => images.find((entry) => entry.memoryNodeId === memoryNodeId)?.found ?? [],
       );
       expect(firstUser?.content).toEqual([{ type: "text", content: "look at #1 please" }, part]);
     }),

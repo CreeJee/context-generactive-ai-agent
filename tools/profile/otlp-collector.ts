@@ -54,7 +54,7 @@ const toRecord = (span: typeof OtlpSpan.Type): SpanRecord => {
     startUnixMs: nanosToMillis(span.startTimeUnixNano),
     durationMs: nanosToMillis(span.endTimeUnixNano - span.startTimeUnixNano),
     // Effect marks interrupted spans with Unset status plus this attribute.
-    outcome:
+    status:
       span.status.code === otlpStatusError
         ? "error"
         : attributes["effect.fiber.interrupted"] === true

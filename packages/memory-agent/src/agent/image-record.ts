@@ -1,7 +1,5 @@
 import type { StoredMessage } from "../chat-store/schema.ts";
-import { optionalProperty } from "../optional-property.ts";
-import { ImageExecutorModel } from "../providers/image-contracts.ts";
-import type { ImageMediaAsset } from "../providers/image-media-contracts.ts";
+import type { GeneratedImageAsset } from "../providers/image-generation.ts";
 
 /**
  * The messages a generated image is written as: the user's prompt, a `generate_image` call and its
@@ -14,19 +12,15 @@ export const imageToolName = "generate_image";
 export const imageCallArguments = (prompt: string) => ({ prompt });
 
 /** The result the recorded call returns. `preview` is read the way a tool result's pictures are. */
-export const imageResult = (asset: ImageMediaAsset) => ({
+export const imageResult = (asset: GeneratedImageAsset) => ({
   preview: { attachmentId: asset.attachment.id, mimeType: asset.attachment.mimeType },
-  route: asset.executorMediaRouteId,
-  model: ImageExecutorModel.$match(asset.executorMediaModel, {
-    provider_managed: () => "provider_managed",
-    explicit: ({ model }) => model,
-  }),
-  ...optionalProperty("estimatedCostUsd", asset.estimatedCostUsd),
+  route: asset.routeId,
+  model: asset.model,
 });
 
 export interface ImageMessageInput {
   readonly prompt: string;
-  readonly asset: ImageMediaAsset;
+  readonly asset: GeneratedImageAsset;
   readonly ids: {
     readonly user: string;
     readonly assistant: string;
@@ -56,7 +50,7 @@ export const imageMessages = (input: ImageMessageInput): StoredMessage[] => [
         function: { name: imageToolName, arguments: input.argumentsText },
       },
     ],
-    source: { provider: input.asset.provider, model: input.asset.executorMediaRouteId },
+    source: { provider: input.asset.provider, model: input.asset.routeId },
     finishReason: "tool_calls",
   },
   {

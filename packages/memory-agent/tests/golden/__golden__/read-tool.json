@@ -1,33 +1,12 @@
 {
-  "artifacts": [],
   "attempts": [],
-  "backgroundResults": [],
   "bindings": [],
+  "delegations": [],
   "events": [],
   "execution": [],
+  "goalState": [],
   "interrupts": [],
-  "metadata": [
-    {
-      "key": "<session>",
-      "namespace": "memory-agent/context-usage",
-      "value": {
-        "cachedTokens": 60,
-        "compactionStage": "none",
-        "estimatedTokens": 94,
-        "inputTokens": 140,
-        "respondedAt": "<time>"
-      }
-    },
-    {
-      "key": "<session>",
-      "namespace": "memory-agent/model-handoff",
-      "value": {
-        "target": "[\"openai\",\"fast-1\",null]",
-        "type": "baseline"
-      }
-    }
-  ],
-  "nodes": [
+  "memoryNodes": [
     {
       "detail": {},
       "kind": "user",
@@ -75,7 +54,28 @@
       "text": "read done"
     }
   ],
-  "notifications": [],
+  "metadata": [
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/context-usage",
+      "value": {
+        "cachedTokens": 60,
+        "compactionStage": "none",
+        "estimatedTokens": 94,
+        "inputTokens": 140,
+        "respondedAt": "<time>"
+      }
+    },
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/model-handoff",
+      "value": {
+        "target": "[\"openai\",\"fast-1\",null]",
+        "type": "baseline"
+      }
+    }
+  ],
+  "notices": [],
   "queue": [],
   "runs": [
     {
@@ -123,7 +123,6 @@
   ],
   "subagents": [],
   "summary": [],
-  "tasks": [],
   "threads": [
     {
       "messages": [
@@ -193,6 +192,5 @@
       "run_id": "<id-4>",
       "thread_id": "<session>"
     }
-  ],
-  "workflow": []
+  ]
 }

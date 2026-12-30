@@ -7,7 +7,7 @@ import { Array as EffectArray, Function as EffectFunction, Option, Schema } from
  */
 
 /** The tag of a typed failure. */
-export const tagOf = <E extends { readonly _tag: string }>(error: E): string => error._tag;
+export const tagOf = <E extends { readonly _tag: string }>(error: E): E["_tag"] => error._tag;
 
 const Tagged = Schema.Struct({ _tag: Schema.String });
 

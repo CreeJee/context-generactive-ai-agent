@@ -1,14 +1,13 @@
 /**
- * The single backend owner of one storage root: `<storage>/backend.lock`.
+ * The single engine owner of one storage folder: `<storage>/backend.lock`.
  *
- * The app's server and the writing CLI commands take the same lock over the same file, so two
- * writers never open one storage folder at once. The record, the file mode and the stale-lock
- * rules are the ones the app has always used (decided 2026-10-?? and kept here when the lock moved
- * out of `apps/agent/server/dev-safety.ts` on 2026-11-08): a lock whose owner is alive is never
- * taken over, a record with this process's pid but another start time belongs to an earlier run
- * whose pid was reused, and the release removes the file only while this instance still owns it.
+ * The engine's server and the writing CLI commands take the same lock over the same file, so two
+ * writers never open one storage folder at once. The file keeps the name of earlier releases, so an
+ * old engine and a new one exclude each other too. A lock whose owner is alive is never taken over,
+ * a record with this process's pid but another start time belongs to an earlier run whose pid was
+ * reused, and the release removes the file only while this instance still owns it.
  *
- * Read-only commands never take this lock: they open the storage read-only and leave the app's
+ * Read-only commands never take this lock: they open the storage read-only and leave the engine's
  * owner alone.
  */
 import { Effect, FileSystem, Match, Option, Schema } from "effect";
@@ -16,7 +15,7 @@ import { path as hostPath } from "./synchronous-path.ts";
 
 const { join } = hostPath;
 
-/** What the lock file holds. Both the app and the CLI write this shape. */
+/** What the lock file holds. Both the engine and the CLI write this shape. */
 export const StorageLockRecord = Schema.Struct({
   pid: Schema.Finite,
   /** The owner's start time; tells this process apart from an earlier one given the same pid. */
@@ -29,15 +28,15 @@ export type StorageLockRecord = typeof StorageLockRecord.Type;
 const lockJson = Schema.fromJsonString(StorageLockRecord);
 const decodeLock = Schema.decodeUnknownOption(lockJson);
 
-/** The lock file of a storage root. */
-export const storageLockFile = (storageRoot: string) => join(storageRoot, "backend.lock");
+/** The lock file of a storage folder. */
+export const storageLockFile = (storageFolder: string) => join(storageFolder, "backend.lock");
 
-/** Another live backend owns this storage root; the caller must not preempt it. */
+/** Another live engine owns this storage folder; the caller must not preempt it. */
 export class StorageLockHeld extends Schema.TaggedError<
   StorageLockHeld,
   { readonly brand: unique symbol }
 >()("StorageLockHeld", {
-  storageRoot: Schema.String,
+  storageFolder: Schema.String,
   /** The owner's port, as it wrote it. A CLI owner writes 0: it serves nothing. */
   port: Schema.Finite,
   instanceId: Schema.String,
@@ -49,11 +48,10 @@ export class StorageLockFailed extends Schema.TaggedError<
   StorageLockFailed,
   { readonly brand: unique symbol }
 >()("StorageLockFailed", {
-  storageRoot: Schema.String,
+  storageFolder: Schema.String,
   cause: Schema.Defect(),
 }) {}
 
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 function processIsAlive(pid: number) {
   try {
     process.kill(pid, 0);
@@ -77,13 +75,13 @@ const isLiveOwner = (held: StorageLockRecord) =>
   );
 
 /**
- * The port of the live app that owns this storage root, or none: no lock, a stale one, or a CLI
- * owner, which serves nothing (port 0). `--port auto` finds the running app with it.
+ * The port of the live app that owns this storage folder, or none: no lock, a stale one, or a CLI
+ * owner, which serves nothing (port 0). `--port auto` finds the running engine with it.
  */
-export const servingAppPort = Effect.fnUntraced(function* (storageRoot: string) {
+export const servingEnginePort = Effect.fnUntraced(function* (storageFolder: string) {
   const fs = yield* FileSystem.FileSystem;
   const held = yield* fs
-    .readFileString(storageLockFile(storageRoot))
+    .readFileString(storageLockFile(storageFolder))
     .pipe(Effect.map(decodeLock), Effect.orElseSucceed(Option.none<StorageLockRecord>));
   return held.pipe(
     Option.filter((owner) => owner.port > 0 && isLiveOwner(owner)),
@@ -92,20 +90,20 @@ export const servingAppPort = Effect.fnUntraced(function* (storageRoot: string) 
 });
 
 /**
- * Takes the storage root's lock for the calling Scope and releases it when the Scope closes.
+ * Takes the storage folder's lock for the calling Scope and releases it when the Scope closes.
  *
- * Fails with {@link StorageLockHeld} while another live backend owns the folder: the caller
- * reports it instead of taking the storage from a running app.
+ * Fails with {@link StorageLockHeld} while another live engine owns the folder: the caller
+ * reports it instead of taking the storage from a running engine.
  */
-export const lockStorageRoot = Effect.fnUntraced(function* (options: {
-  readonly storageRoot: string;
+export const lockStorageFolder = Effect.fnUntraced(function* (options: {
+  readonly storageFolder: string;
   readonly port: number;
   readonly instanceId: string;
 }) {
-  const { storageRoot, port, instanceId } = options;
+  const { storageFolder, port, instanceId } = options;
   const fs = yield* FileSystem.FileSystem;
-  const file = storageLockFile(storageRoot);
-  const failed = <C>(cause: C) => StorageLockFailed.make({ storageRoot, cause });
+  const file = storageLockFile(storageFolder);
+  const failed = <C>(cause: C) => StorageLockFailed.make({ storageFolder, cause });
   const record: StorageLockRecord = {
     pid: process.pid,
     startedAt: performance.timeOrigin,
@@ -113,7 +111,7 @@ export const lockStorageRoot = Effect.fnUntraced(function* (options: {
     port,
   };
   yield* fs
-    .makeDirectory(storageRoot, { recursive: true, mode: 0o700 })
+    .makeDirectory(storageFolder, { recursive: true, mode: 0o700 })
     .pipe(Effect.mapError(failed));
   const encoded = yield* Schema.encodeEffect(lockJson)(record).pipe(Effect.mapError(failed));
   const create = fs.writeFileString(file, encoded, { flag: "wx", mode: 0o600 });
@@ -125,7 +123,7 @@ export const lockStorageRoot = Effect.fnUntraced(function* (options: {
         onSome: (held) =>
           Effect.fail(
             StorageLockHeld.make({
-              storageRoot,
+              storageFolder,
               port: held.port,
               instanceId: held.instanceId,
               pid: held.pid,

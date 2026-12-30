@@ -2,7 +2,7 @@ import { Effect, FileSystem, Option, Result, Schedule } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { SessionNotFound, Sessions } from "../../src/sessions/sessions.ts";
@@ -39,7 +39,7 @@ testAgent({ testProvider: { delayedResponseGate: gate.waitFor } })(
         );
         const session = yield* sessions.create(project.id);
         const kept = yield* sessions.create(project.id, "kept");
-        const node = yield* (yield* Nodes).append({
+        const memoryNode = yield* (yield* MemoryNodes).append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
@@ -56,7 +56,7 @@ testAgent({ testProvider: { delayedResponseGate: gate.waitFor } })(
           query: "배포 요일",
           projectId: project.id,
         });
-        expect(found.matches.map((match) => match.id)).toContain(node.id);
+        expect(found.matches.map((match) => match.id)).toContain(memoryNode.id);
         expect((yield* sessions.setArchived(session.id, false)).archivedAt).toBeNull();
         expect((yield* sessions.list(project.id)).map((item) => item.id).toSorted()).toEqual(
           [kept.id, session.id].toSorted(),

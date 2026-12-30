@@ -14,13 +14,14 @@ import {
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
-import { CutCallChecks } from "../src/agent/cut-call-check.ts";
-import { StorageRoot } from "../src/config/storage-root.ts";
+import { DisconnectedCallChecks } from "../src/agent/disconnected-call-check.ts";
+import { EngineDataDirectory } from "../src/settings/storage-folder.ts";
 import { sha256 } from "../src/files/text.ts";
 import type { JsonValue } from "../src/json.ts";
-import { CutCallCheck } from "../src/loop/store.ts";
+import { DisconnectedCallCheck } from "../src/runs/store.ts";
 import { optionalProperty } from "../src/optional-property.ts";
-import { FileTools, listPageCharacters } from "../src/tools/files.ts";
+import { listPageCharacters } from "../src/tools/file-pages.ts";
+import { FileTools } from "../src/tools/files.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";
 
 const isText = Schema.is(Schema.String);
@@ -73,7 +74,7 @@ const fileTools = Effect.fn("fileToolsTest.tools")(function* (root: string, user
     id: "p1",
     root,
     name: "project",
-    crossRecallExcluded: false,
+    crossProjectMemorySearchExcluded: false,
     permissionMode: "ask",
     createdAt: "2026-09-14T00:00:00.000Z",
     hiddenAt: null,
@@ -99,6 +100,20 @@ const SearchPage = Schema.Struct({
   matches: Schema.Array(Schema.Struct({ path: Schema.String, line: Schema.Finite })),
   nextCursor: Schema.NullOr(Schema.String),
 });
+/** A cursor as the model could write one. */
+const SearchCursor = Schema.StringFromBase64Url.pipe(
+  Schema.decodeTo(
+    Schema.fromJsonString(
+      Schema.Struct({
+        snapshot: Schema.String,
+        query: Schema.String,
+        caseSensitive: Schema.Boolean,
+        file: Schema.Int,
+        line: Schema.Int,
+      }),
+    ),
+  ),
+);
 const WithSha = Schema.Struct({ sha256: Schema.String });
 
 describe("list_files", () => {
@@ -224,6 +239,18 @@ describe("search_files", () => {
       expect(second.matches).toHaveLength(52);
       expect(second.nextCursor).toBeNull();
       expect(yield* failureCode(searchFiles({ query: "other", cursor }))).toBe("invalid_cursor");
+      // A place outside the listing finds nothing, which must not read as a complete search.
+      const place = yield* Schema.decodeEffect(SearchCursor)(cursor);
+      yield* Effect.forEach(
+        [-1, 4],
+        (file) =>
+          Effect.gen(function* () {
+            const outside = yield* Schema.encodeEffect(SearchCursor)({ ...place, file });
+            const search = searchFiles({ query: "todo", caseSensitive: false, cursor: outside });
+            expect(yield* failureCode(search)).toBe("invalid_cursor");
+          }),
+        { discard: true, concurrency: 1 },
+      );
       // A file in place of a directory is searched alone.
       expect(yield* searchFiles({ query: "TODO", directory: "src/a.ts" })).toMatchObject({
         filesInView: 1,
@@ -321,69 +348,81 @@ describe("read, write, edit and delete", () => {
     }).pipe(withTestPlatform),
   );
 
-  it.live("takes an absolute path inside the project, and in a card one in the user's folder", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { root, base } = yield* project(MutableHashMap.fromIterable([["notes.txt", "one\n"]]));
-      yield* fs.writeFileString(path.join(base, "outside.txt"), "outside\n");
-      const { readFile } = yield* fileTools(root);
-      expect(yield* readFile({ path: path.join(root, "notes.txt") })).toMatchObject({
-        path: "notes.txt",
-        content: "one\n",
-      });
-      expect(yield* failureCode(readFile({ path: path.join(base, "outside.txt") }))).toBe(
-        "outside_project",
-      );
+  it.live(
+    "takes an absolute path inside the project, and in a Goal task one in the user's folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, base } = yield* project(
+          MutableHashMap.fromIterable([["notes.txt", "one\n"]]),
+        );
+        yield* fs.writeFileString(path.join(base, "outside.txt"), "outside\n");
+        const { readFile } = yield* fileTools(root);
+        expect(yield* readFile({ path: path.join(root, "notes.txt") })).toMatchObject({
+          path: "notes.txt",
+          content: "one\n",
+        });
+        expect(yield* failureCode(readFile({ path: path.join(base, "outside.txt") }))).toBe(
+          "outside_project",
+        );
 
-      // The card's worktree holds its own copy of the file.
-      const card = path.join(base, "card");
-      yield* fs.makeDirectory(card);
-      yield* fs.writeFileString(path.join(card, "notes.txt"), "card\n");
-      const inCard = yield* fileTools(card, root);
-      expect(yield* inCard.readFile({ path: path.join(root, "notes.txt") })).toMatchObject({
-        path: "notes.txt",
-        content: "card\n",
-        pathMapped: expect.stringContaining("used as notes.txt"),
-      });
-      yield* inCard.writeFile({ path: path.join(root, "new.txt"), content: "new\n" });
-      expect(yield* fs.readFileString(path.join(card, "new.txt"))).toBe("new\n");
-      expect(yield* fs.exists(path.join(root, "new.txt"))).toBe(false);
-    }).pipe(withTestPlatform),
+        // The Goal task's worktree holds its own copy of the file.
+        const goalTask = path.join(base, "goalTask");
+        yield* fs.makeDirectory(goalTask);
+        yield* fs.writeFileString(path.join(goalTask, "notes.txt"), "goalTask\n");
+        const inGoalTask = yield* fileTools(goalTask, root);
+        expect(yield* inGoalTask.readFile({ path: path.join(root, "notes.txt") })).toMatchObject({
+          path: "notes.txt",
+          content: "goalTask\n",
+          pathMapped: expect.stringContaining("used as notes.txt"),
+        });
+        yield* inGoalTask.writeFile({ path: path.join(root, "new.txt"), content: "new\n" });
+        expect(yield* fs.readFileString(path.join(goalTask, "new.txt"))).toBe("new\n");
+        expect(yield* fs.exists(path.join(root, "new.txt"))).toBe(false);
+      }).pipe(withTestPlatform),
   );
 
-  it.live("in a card, reads a file only the user's folder has there, and never changes it", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      // Files git does not track, which the card's worktree never got.
-      const { root, base } = yield* project(
-        MutableHashMap.fromIterable([
-          ["local/notes.txt", "user only\n"],
-          [".env", "TOKEN=1\n"],
-        ]),
-      );
-      const card = path.join(base, "card");
-      yield* fs.makeDirectory(card);
-      const inCard = yield* fileTools(card, root);
-      const notes = path.join(root, "local", "notes.txt");
-      expect(yield* inCard.readFile({ path: notes })).toMatchObject({
-        path: "local/notes.txt",
-        content: "user only\n",
-        pathMapped: expect.stringContaining("read in the user's project folder"),
-      });
-      expect(yield* failureCode(inCard.readFile({ path: path.join(root, ".env") }))).toBe(
-        "credential",
-      );
-      expect(
-        yield* failureCode(inCard.deleteFile({ path: notes, expectedSha256: "0".repeat(64) })),
-      ).toBe("not_found");
-      yield* inCard.writeFile({ path: notes, content: "card\n" });
-      expect(yield* fs.readFileString(path.join(card, "local", "notes.txt"))).toBe("card\n");
-      expect(yield* fs.readFileString(notes)).toBe("user only\n");
-      // Once the card's copy has the file, reads use it.
-      expect(yield* inCard.readFile({ path: notes })).toMatchObject({ content: "card\n" });
-    }).pipe(withTestPlatform),
+  it.live(
+    "in a Goal task, reads a file only the user's folder has there, and never changes it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        // Files git does not track, which the Goal task's worktree never got.
+        const { root, base } = yield* project(
+          MutableHashMap.fromIterable([
+            ["local/notes.txt", "user only\n"],
+            [".env", "TOKEN=1\n"],
+          ]),
+        );
+        const goalTask = path.join(base, "goalTask");
+        yield* fs.makeDirectory(goalTask);
+        const inGoalTask = yield* fileTools(goalTask, root);
+        const notes = path.join(root, "local", "notes.txt");
+        expect(yield* inGoalTask.readFile({ path: notes })).toMatchObject({
+          path: "local/notes.txt",
+          content: "user only\n",
+          pathMapped: expect.stringContaining("read in the user's project folder"),
+        });
+        expect(yield* failureCode(inGoalTask.readFile({ path: path.join(root, ".env") }))).toBe(
+          "credential",
+        );
+        expect(
+          yield* failureCode(
+            inGoalTask.deleteFile({ path: notes, expectedSha256: "0".repeat(64) }),
+          ),
+        ).toBe("not_found");
+        yield* inGoalTask.writeFile({ path: notes, content: "goalTask\n" });
+        expect(yield* fs.readFileString(path.join(goalTask, "local", "notes.txt"))).toBe(
+          "goalTask\n",
+        );
+        expect(yield* fs.readFileString(notes)).toBe("user only\n");
+        // Once the Goal task's copy has the file, reads use it.
+        expect(yield* inGoalTask.readFile({ path: notes })).toMatchObject({
+          content: "goalTask\n",
+        });
+      }).pipe(withTestPlatform),
   );
 
   it.live("creates, replaces only the version that was read, and deletes with a sha256", () =>
@@ -555,10 +594,11 @@ describe("a cut file call, as the server checks it", () => {
       );
       yield* fs.writeFileString(path.join(base, "outside.txt"), "new\n");
       const checks = yield* Layer.build(
-        CutCallChecks.layer.pipe(Layer.provide(StorageRoot.layer(path.join(base, "storage")))),
+        DisconnectedCallChecks.layer.pipe(
+          Layer.provide(EngineDataDirectory.layer(path.join(base, "storage"))),
+        ),
       );
-      const check = Context.get(checks, CutCallChecks).checkerFor({
-        background: Option.none(),
+      const check = Context.get(checks, DisconnectedCallChecks).checkerFor({
         roots: { root },
       });
       const cut = (name: string, input: JsonValue) =>
@@ -573,26 +613,26 @@ describe("a cut file call, as the server checks it", () => {
 
       // Writes: the file the call meant, the one it found, or neither.
       expect(yield* cut("write_file", { path: "written.txt", content: "new\n" })).toEqual(
-        CutCallCheck.FileHasIntended(),
+        DisconnectedCallCheck.FileHasIntended(),
       );
       expect(yield* cut("write_file", { path: "missing.txt", content: "new\n" })).toEqual(
-        CutCallCheck.FileUnchanged(),
+        DisconnectedCallCheck.FileUnchanged(),
       );
       expect(
         yield* cut("write_file", { path: "kept.txt", content: "new\n", expectedSha256: old }),
-      ).toEqual(CutCallCheck.FileUnchanged());
+      ).toEqual(DisconnectedCallCheck.FileUnchanged());
       expect(
         yield* cut("write_file", { path: "other.txt", content: "new\n", expectedSha256: old }),
-      ).toEqual(CutCallCheck.FileOther());
+      ).toEqual(DisconnectedCallCheck.FileOther());
       // Deletes.
       expect(yield* cut("delete_file", { path: "missing.txt", expectedSha256: old })).toEqual(
-        CutCallCheck.FileHasIntended(),
+        DisconnectedCallCheck.FileHasIntended(),
       );
       expect(yield* cut("delete_file", { path: "kept.txt", expectedSha256: old })).toEqual(
-        CutCallCheck.FileUnchanged(),
+        DisconnectedCallCheck.FileUnchanged(),
       );
       expect(yield* cut("delete_file", { path: "other.txt", expectedSha256: old })).toEqual(
-        CutCallCheck.FileOther(),
+        DisconnectedCallCheck.FileOther(),
       );
       // An edit's result is not made again: only a file still as it was is told.
       expect(
@@ -602,7 +642,7 @@ describe("a cut file call, as the server checks it", () => {
           newText: "new",
           expectedSha256: old,
         }),
-      ).toEqual(CutCallCheck.FileUnchanged());
+      ).toEqual(DisconnectedCallCheck.FileUnchanged());
       expect(
         yield* cut("edit_file", {
           path: "other.txt",
@@ -610,20 +650,20 @@ describe("a cut file call, as the server checks it", () => {
           newText: "new",
           expectedSha256: old,
         }),
-      ).toEqual(CutCallCheck.NotChecked());
+      ).toEqual(DisconnectedCallCheck.NotChecked());
       expect(yield* cut("edit_file", { path: "kept.txt", oldText: "old", newText: "new" })).toEqual(
-        CutCallCheck.NotChecked(),
+        DisconnectedCallCheck.NotChecked(),
       );
       // A hidden value is written put back, so the bytes are not the arguments'.
       expect(
         yield* cut("write_file", { path: "written.txt", content: "[redacted:token]\n" }),
-      ).toEqual(CutCallCheck.NotChecked());
+      ).toEqual(DisconnectedCallCheck.NotChecked());
       // A path the file tool refuses is not read.
       expect(
         yield* cut("write_file", { path: path.join(base, "outside.txt"), content: "new\n" }),
-      ).toEqual(CutCallCheck.NotChecked());
+      ).toEqual(DisconnectedCallCheck.NotChecked());
       expect(yield* cut("write_file", { path: "../outside.txt", content: "new\n" })).toEqual(
-        CutCallCheck.NotChecked(),
+        DisconnectedCallCheck.NotChecked(),
       );
       // The outside tools read outside the project, and in it as the file tools do.
       expect(
@@ -631,13 +671,21 @@ describe("a cut file call, as the server checks it", () => {
           path: path.join(base, "outside.txt"),
           content: "new\n",
         }),
-      ).toEqual(CutCallCheck.FileHasIntended());
+      ).toEqual(DisconnectedCallCheck.FileHasIntended());
       expect(yield* cut("delete_outside_file", { path: "kept.txt", expectedSha256: old })).toEqual(
-        CutCallCheck.FileUnchanged(),
+        DisconnectedCallCheck.FileUnchanged(),
       );
       // Arguments that do not decode, and tools that are not checked.
-      expect(yield* cut("write_file", { path: "written.txt" })).toEqual(CutCallCheck.NotChecked());
-      expect(yield* cut("read_file", { path: "written.txt" })).toEqual(CutCallCheck.NotChecked());
+      expect(yield* cut("write_file", { path: "written.txt" })).toEqual(
+        DisconnectedCallCheck.NotChecked(),
+      );
+      expect(yield* cut("read_file", { path: "written.txt" })).toEqual(
+        DisconnectedCallCheck.NotChecked(),
+      );
+      // A command may have run in part, and nothing records how far it got.
+      expect(yield* cut("run_command", { script: "pnpm install" })).toEqual(
+        DisconnectedCallCheck.NotChecked(),
+      );
       // Nothing was written.
       expect(yield* fs.readFileString(path.join(root, "kept.txt"))).toBe("old\n");
     }).pipe(withTestPlatform),

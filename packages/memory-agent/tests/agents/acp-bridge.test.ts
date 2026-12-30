@@ -10,15 +10,16 @@ import type {
 import { Deferred, Effect, Fiber, FileSystem, Match, Option, Predicate, Schema } from "effect";
 import { identity } from "effect/Function";
 import { expect } from "vite-plus/test";
-import { createAppApi } from "../../src/acp/app-api.ts";
-import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
+import { createEngineApi } from "../../src/acp/engine-api.ts";
+import { startAcpAgent } from "../../src/acp/bridge.ts";
 import { runNativeEffect } from "../../src/runtime/native-effect.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
-import { AppEvents } from "../../src/events/app-events.ts";
+import { ChangeEvents } from "../../src/events/changes.ts";
+import type { GeneratedImage } from "../../src/api/engine-api/image-generation.ts";
 import { maxPageSize } from "../../src/api/chat-api.ts";
-import { RunStore } from "../../src/loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { type AccountLoginState, SubscriptionAccountsView } from "../../src/oauth/contracts.ts";
 import type { PermissionMode } from "../../src/projects/contracts.ts";
 import { Projects } from "../../src/projects/projects.ts";
@@ -34,13 +35,14 @@ import {
   DecisionKind,
   DecisionOccasion,
   DeveloperDecisions,
-} from "../../src/kanban/developer-decision.ts";
-import { BoardAuthor } from "../../src/workflow/card.ts";
-import { CardAgent } from "../../src/kanban/card-agent.ts";
-import { card, git, goalInput } from "../../src/testing/kanban.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
-import { appFetch } from "./app-fetch.ts";
-import { current, freshProject, goalWithCards, idleKanbanBoard, sdk, until } from "./agent-env.ts";
+} from "../../src/goal-board/developer-decision.ts";
+import { BoardAuthor } from "../../src/goals/goal-task.ts";
+import { GoalTaskAgent } from "../../src/goal-board/goal-task-agent.ts";
+import { goalTask, git, goalInput } from "../../src/testing/goal-board.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
+import { Boards } from "../../src/goals/board.ts";
+import { engineFetch } from "./engine-fetch.ts";
+import { current, freshProject, goalWithGoalTasks, idleBoard, sdk, until } from "./agent-env.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { isTruthy } from "../../src/truthy.ts";
 
@@ -54,7 +56,7 @@ const linkedStreams = () => {
   };
 };
 
-/** The bridge's report that a run it relays outside a prompt began or ended, or how it failed. */
+/** The bridge's report that a run it forwards outside a prompt began or ended, or how it failed. */
 const WorkReport = Schema.Struct({
   sessionId: Schema.String,
   state: Schema.Literals(["running", "idle"]),
@@ -82,63 +84,65 @@ const decodeMessageId = Schema.decodeUnknownOption(
 
 /** What an editor tells the bridge about itself at initialize, as t3code tells it. */
 interface EditorSelfReport {
-  answersPermissionOutsidePrompt?: true;
+  answersApprovalOutsidePrompt?: true;
   ownMcpServers?: ReadonlyArray<string>;
 }
 
-type PermissionChoice = "allow" | "always" | "reject";
+type ApprovalChoice = "allow" | "always" | "reject";
 
-const resolvePermissionAnswer = (
-  answer: PermissionChoice | Deferred.Deferred<PermissionChoice>,
-): Effect.Effect<PermissionChoice> =>
+const resolveApprovalAnswer = (
+  answer: ApprovalChoice | Deferred.Deferred<ApprovalChoice>,
+): Effect.Effect<ApprovalChoice> =>
   Match.value(answer).pipe(
     Match.when(
-      (value): value is PermissionChoice => Predicate.isString(value),
+      (value): value is ApprovalChoice => Predicate.isString(value),
       (choice) => Effect.succeed(choice),
     ),
-    Match.when(Deferred.isDeferred<PermissionChoice, never>, (deferred) =>
-      Deferred.await(deferred),
-    ),
+    Match.when(Deferred.isDeferred<ApprovalChoice, never>, (deferred) => Deferred.await(deferred)),
     Match.exhaustive,
   );
 
 /**
  * An editor connected over ACP to the bridge, which serves it from the open agent. The editor
- * answers every permission request with `answerPermission`, once the test gives it when it is a
+ * answers every approval request with `approvalAnswer`, once the test gives it when it is a
  * `Deferred`.
  * With `outsidePrompt` it says that it answers them while no prompt is open, as t3code does and Zed
  * does not, and it names its own MCP servers in `ownMcpServers`, as t3code names `t3-code`.
- * The bridge reaches the app through `through`, which a test may use to hold a request.
- * The bridge knows the app at `appUrl`, and opens sign-in pages with `openUrl`, which opens none
+ * The bridge reaches the engine through `through`, which a test may use to hold a request.
+ * The bridge knows the engine at `engineUrl`, and opens sign-in pages with `openUrl`, which opens none
  * unless a test gives it.
  */
 const editor = Effect.fnUntraced(function* (
-  answerPermission: PermissionChoice | Deferred.Deferred<PermissionChoice> = "allow",
+  approvalAnswer: ApprovalChoice | Deferred.Deferred<ApprovalChoice> = "allow",
   outsidePrompt: boolean = false,
   through: (fetcher: typeof fetch) => typeof fetch = identity,
   bridgeOptions: {
-    readonly appUrl?: string;
+    readonly engineUrl?: string;
     readonly openUrl?: (url: string) => Effect.Effect<void>;
     readonly ownMcpServers?: ReadonlyArray<string>;
     readonly showsCompaction?: boolean;
   } = {},
 ) {
-  const { appUrl = "http://app.test", openUrl = () => Effect.void, ownMcpServers } = bridgeOptions;
+  const {
+    engineUrl = "http://app.test",
+    openUrl = () => Effect.void,
+    ownMcpServers,
+  } = bridgeOptions;
   const session: ClientCapabilities =
     bridgeOptions.showsCompaction === true ? { session: { compaction: {} } } : {};
   yield* current(selectTestModel());
-  const fetcher = through(yield* appFetch);
+  const fetcher = through(yield* engineFetch);
   const streams = linkedStreams();
   const updates: SessionNotification[] = [];
   const work: Array<typeof WorkReport.Type> = [];
   const agentsAtWork: Array<typeof AgentsReport.Type> = [];
   const permissions: string[] = [];
-  const permissionOptions: Array<ReadonlyArray<PermissionOption>> = [];
+  const approvalOptions: Array<ReadonlyArray<PermissionOption>> = [];
   /** The text an approval request showed beside its title, one list a request. */
   const asked: string[][] = [];
   const { agent, close } = yield* Effect.acquireRelease(
     Effect.map(
-      startAcpAgent({ stream: streams.agent, api: createAppApi(appUrl, fetcher), openUrl }),
+      startAcpAgent({ stream: streams.agent, api: createEngineApi(engineUrl, fetcher), openUrl }),
       (bridge) => {
         const client = acp
           .client({ name: "test-editor" })
@@ -153,7 +157,7 @@ const editor = Effect.fnUntraced(function* (
           })
           .onRequest(acp.methods.client.session.requestPermission, (ctx) => {
             permissions.push(ctx.params.toolCall.title ?? "");
-            permissionOptions.push(ctx.params.options);
+            approvalOptions.push(ctx.params.options);
             asked.push(
               (ctx.params.toolCall.content ?? []).flatMap((block) =>
                 block.type === "content" && block.content.type === "text"
@@ -161,7 +165,7 @@ const editor = Effect.fnUntraced(function* (
                   : [],
               ),
             );
-            return runNativeEffect(resolvePermissionAnswer(answerPermission)).then((optionId) => ({
+            return runNativeEffect(resolveApprovalAnswer(approvalAnswer)).then((optionId) => ({
               outcome: { outcome: "selected" as const, optionId },
             }));
           })
@@ -171,9 +175,9 @@ const editor = Effect.fnUntraced(function* (
     ),
     ({ close }) => Effect.sync(close),
   );
-  const api = createAppApi(appUrl, fetcher);
+  const api = createEngineApi(engineUrl, fetcher);
   const told: EditorSelfReport = {};
-  if (outsidePrompt) told.answersPermissionOutsidePrompt = true;
+  if (outsidePrompt) told.answersApprovalOutsidePrompt = true;
   if (ownMcpServers !== undefined) told.ownMcpServers = ownMcpServers;
   const initialized = yield* sdk(() =>
     agent.request(acp.methods.agent.initialize, {
@@ -196,17 +200,17 @@ const editor = Effect.fnUntraced(function* (
     agent,
     /** The bridge's answer to the editor's `initialize`. */
     initialized,
-    /** The app's API as the bridge calls it. */
+    /** The engine's API as the bridge calls it. */
     api,
     /** Closes the editor's connection, as an editor that quits does. */
     close: Effect.sync(close),
     updates,
-    /** The bridge's reports of runs it relays outside a prompt, in order. */
+    /** The bridge's reports of runs it forwards outside a prompt, in order. */
     work,
     /** The bridge's reports of the agents at work, in order. */
     agentsAtWork,
     permissions,
-    permissionOptions,
+    approvalOptions,
     asked,
     text,
     newSession: Effect.map(
@@ -285,41 +289,41 @@ const mcpToolNames = Effect.fnUntraced(function* (sessionId: string) {
 const runningGoal = (sessionId: string) =>
   current(
     Effect.gen(function* () {
-      const workflows = yield* Workflows;
-      yield* workflows.move(sessionId, "goal");
-      yield* workflows.updateGoal(sessionId, goalInput);
-      yield* workflows.updatePlan(sessionId, {
-        summary: "Cards",
-        steps: [card("a")],
+      const goalStates = yield* GoalStates;
+      yield* goalStates.move(sessionId, "goal");
+      yield* goalStates.writeGoal(sessionId, goalInput);
+      yield* goalStates.writePlan(sessionId, {
+        summary: "Goal tasks",
+        goalTasks: [goalTask("a")],
         risks: [],
         openQuestions: [],
         status: "ready",
       });
-      yield* workflows.move(sessionId, "run");
+      yield* goalStates.move(sessionId, "run");
     }),
   );
 
-const saveGoal = `call update_goal ${JSON.stringify({
+const saveGoal = `call write_goal ${JSON.stringify({
   statement: "Ship the login page",
-  outcomes: [{ id: "o1", text: "The login page is live" }],
+  expectedResults: [{ id: "o1", text: "The login page is live" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
   openQuestions: [],
   status: "active",
 })}`;
-const planCard = (id: string, title: string) => ({
+const planGoalTask = (id: string, title: string) => ({
   id,
   title,
   description: title,
   dependsOn: [],
   acceptanceCriteria: [`${title} works`],
   ruleRefs: [],
-  outcomes: ["o1"],
+  expectedResults: ["o1"],
 });
-const savePlan = `call update_plan ${JSON.stringify({
-  summary: "Two cards",
-  steps: [planCard("c1", "Build the form"), planCard("c2", "Wire the session")],
+const savePlan = `call write_plan ${JSON.stringify({
+  summary: "Two Goal tasks",
+  goalTasks: [planGoalTask("c1", "Build the form"), planGoalTask("c2", "Wire the session")],
   risks: [],
   openQuestions: [],
   status: "draft",
@@ -333,14 +337,17 @@ const editDeclined = `call edit_file ${JSON.stringify({ path: "declined.txt", ol
 
 // Approval IDs come from tool-call IDs, which are global, so the model scopes them per session.
 testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent bridge", (it) => {
-  it.effect("an editor session is an app session: prompts stream back and are remembered", () =>
+  it.effect("an editor session is an engine session: prompts stream back and are remembered", () =>
     Effect.gen(function* () {
       const { newSession, prompt, text } = yield* editor();
       const sessionId = yield* newSession;
       expect((yield* prompt(sessionId, "hello from zed")).stopReason).toBe("end_turn");
       expect(text()).toBe("Hello from fast-1");
       expect(
-        (yield* (yield* Nodes).session(sessionId)).map((node) => [node.kind, node.text]),
+        (yield* (yield* MemoryNodes).session(sessionId)).map((memoryNode) => [
+          memoryNode.kind,
+          memoryNode.text,
+        ]),
       ).toEqual([
         ["user", "hello from zed"],
         ["assistant", "Hello from fast-1"],
@@ -348,7 +355,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
-  it.effect("the bridge names the app's release as its version", () =>
+  it.effect("the bridge names the engine's release as its version", () =>
     Effect.gen(function* () {
       const { initialized } = yield* editor();
       expect(initialized.agentInfo?.version).toBe("9.9.9-test");
@@ -366,7 +373,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         "<t3_code_instructions>\n안내문 텍스트\n</t3_code_instructions>\n\n<user_request>\nhello from t3code\n</user_request>",
       );
       expect(
-        (yield* (yield* Nodes).session(sessionId)).map((node) => [node.kind, node.text]),
+        (yield* (yield* MemoryNodes).session(sessionId)).map((memoryNode) => [
+          memoryNode.kind,
+          memoryNode.text,
+        ]),
       ).toEqual([
         ["user", "hello from t3code"],
         ["assistant", "Hello from fast-1"],
@@ -406,8 +416,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         { type: "text", text: "<runtime_info>In case you're asked: …</runtime_info>" },
       ]);
       expect(
-        (yield* (yield* Nodes).session(sessionId)).flatMap((node) =>
-          node.kind === "user" ? [node.text] : [],
+        (yield* (yield* MemoryNodes).session(sessionId)).flatMap((memoryNode) =>
+          memoryNode.kind === "user" ? [memoryNode.text] : [],
         ),
       ).toEqual(["first", "second"]);
       const systems = provider!.invocations
@@ -455,8 +465,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         expect(yield* catalog).toEqual(["review"]);
         yield* prompt(sessionId, "$review 하고 $deploy 도 해 주세요");
         expect(
-          (yield* (yield* Nodes).session(sessionId)).flatMap((node) =>
-            node.kind === "user" ? [node.text] : [],
+          (yield* (yield* MemoryNodes).session(sessionId)).flatMap((memoryNode) =>
+            memoryNode.kind === "user" ? [memoryNode.text] : [],
           ),
         ).toEqual([
           [
@@ -590,7 +600,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       );
       expect(approvingEditor.permissions).toHaveLength(1);
       expect(
-        approvingEditor.permissionOptions[0]?.map((option) => [option.optionId, option.kind]),
+        approvingEditor.approvalOptions[0]?.map((option) => [option.optionId, option.kind]),
       ).toEqual([
         ["allow", "allow_once"],
         ["always", "allow_always"],
@@ -686,14 +696,14 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
-  it.effect("a session offers the app's models and the editor picks one", () =>
+  it.effect("a session offers the engine's models and the editor picks one", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const { agent } = yield* editor();
       const opened = yield* sdk(() =>
         agent.request(acp.methods.agent.session.new, { cwd: project.root, mcpServers: [] }),
       );
-      // It follows the app's selected model, whose one effort leaves nothing to pick.
+      // It follows the engine's selected model, whose one effort leaves nothing to pick.
       expect(opened.configOptions).toEqual([
         {
           id: "model",
@@ -775,7 +785,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect(opened.modes?.currentModeId).toBe("full");
       expect((yield* (yield* Sessions).get(opened.sessionId)).permissionMode).toBe("full");
 
-      // A model the app cannot run is refused before a conversation exists.
+      // A model the engine cannot run is refused before a conversation exists.
       const sessions = yield* Sessions;
       const before = (yield* sessions.list(project.id)).length;
       const refused = yield* Effect.exit(
@@ -907,7 +917,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         yield* prompt(sessionId, "hello from the editor");
         expect(text()).toBe("Hello from fast-1");
         expect(yield* encodeJson(updates)).not.toContain(marker);
-        // The app answers names and transports only.
+        // The engine answers names and transports only.
         const answered = yield* api.setSessionMcpServers(sessionId, [
           { _tag: "stdio", ...good.entry },
           {
@@ -966,7 +976,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const { project } = yield* TestEnv;
       const { agent, newSession, updates } = yield* editor();
       const sessionId = yield* newSession;
-      // Two and a half pages: the app gives the newest page first.
+      // Two and a half pages: the engine gives the newest page first.
       const said = Array.from({ length: maxPageSize * 2 + 100 }, (_, index) => ({
         role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
         content: `line ${index}`,
@@ -1031,10 +1041,13 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         );
       expect(yield* userContents(forked.sessionId)).toEqual(["first question"]);
       // The copied turn is read where the source recorded it, not recorded again.
-      expect(yield* (yield* Nodes).session(forked.sessionId)).toEqual([]);
+      expect(yield* (yield* MemoryNodes).session(forked.sessionId)).toEqual([]);
       expect((yield* prompt(forked.sessionId, "third question")).stopReason).toBe("end_turn");
       expect(
-        (yield* (yield* Nodes).session(forked.sessionId)).map((node) => [node.kind, node.text]),
+        (yield* (yield* MemoryNodes).session(forked.sessionId)).map((memoryNode) => [
+          memoryNode.kind,
+          memoryNode.text,
+        ]),
       ).toEqual([
         ["user", "third question"],
         ["assistant", "Hello from fast-1"],
@@ -1077,19 +1090,19 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const sessionId = yield* newSession;
       yield* prompt(sessionId, "first line");
       yield* prompt(sessionId, "follow-up without instructions");
-      const nodes = yield* (yield* Nodes).session(sessionId);
-      expect(nodes.map((node) => [node.kind, node.text])).toContainEqual([
+      const memoryNodes = yield* (yield* MemoryNodes).session(sessionId);
+      expect(memoryNodes.map((memoryNode) => [memoryNode.kind, memoryNode.text])).toContainEqual([
         "user",
         "follow-up without instructions",
       ]);
     }),
   );
 
-  it.effect("a run the app started by itself reaches the editor", () =>
+  it.effect("a run the engine started by itself reaches the editor", () =>
     Effect.gen(function* () {
       const { newSession, text } = yield* editor();
       const sessionId = yield* newSession;
-      // Another client of the app starts a run; no prompt of this editor is open.
+      // Another client of the engine starts a run; no prompt of this editor is open.
       const page = yield* openPage(sessionId);
       yield* page.send("hello from the page");
       yield* until(() => text().includes("Hello from fast-1"), "the run's answer in the editor");
@@ -1128,53 +1141,55 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
-  it.effect("a prompt whose run stream is cut off fails when the app no longer answers", () =>
+  it.effect("a prompt whose run stream is cut off fails when the engine no longer answers", () =>
     Effect.gen(function* () {
-      const app = { gone: false };
+      const engine = { gone: false };
       const { newSession, prompt } = yield* editor("allow", false, (fetcher) => (input, init) => {
-        if (app.gone) return Promise.reject(new TypeError("fetch failed"));
+        if (engine.gone) return Promise.reject(new TypeError("fetch failed"));
         const { method, url } = new Request(input, init);
         const starts = method === "POST" && new URL(url).pathname.endsWith("/runs");
-        app.gone = starts;
+        engine.gone = starts;
         return fetcher(input, init).then((response) => (starts ? cutOff(response) : response));
       });
       const failure = yield* Effect.flip(prompt(yield* newSession, "hello"));
-      expect(String(failure.cause)).toContain("앱에 연결하지 못했습니다.");
-    }),
-  );
-
-  it.effect("a run the app started by itself is reported running, then idle however it ends", () =>
-    Effect.gen(function* () {
-      const { newSession, prompt, work } = yield* editor();
-      const sessionId = yield* newSession;
-      const page = yield* openPage(sessionId);
-      yield* page.send("hello from the page");
-      yield* until(() => work.length === 2, "the end of the page's run");
-      // A run that fails ends the editor's turn too, and says why.
-      yield* page.send("fail on the page");
-      yield* until(() => work.length === 4, "the end of the page's failed run");
-      expect(work).toEqual([
-        { sessionId, state: "running" },
-        { sessionId, state: "idle" },
-        { sessionId, state: "running" },
-        {
-          sessionId,
-          state: "idle",
-          error: {
-            code: -32603,
-            message: "Internal error: 응답하는 중에 오류가 났습니다.",
-            data: { code: "run_failed", detail: "boom" },
-          },
-        },
-      ]);
-      // A prompt's runs end with the prompt's answer; nothing is reported for them.
-      yield* prompt(sessionId, "hello from the editor");
-      expect(work).toHaveLength(4);
+      expect(String(failure.cause)).toContain("엔진에 연결하지 못했습니다.");
     }),
   );
 
   it.effect(
-    "a run the app started asks its approvals of an editor that answers them outside a prompt",
+    "a run the engine started by itself is reported running, then idle however it ends",
+    () =>
+      Effect.gen(function* () {
+        const { newSession, prompt, work } = yield* editor();
+        const sessionId = yield* newSession;
+        const page = yield* openPage(sessionId);
+        yield* page.send("hello from the page");
+        yield* until(() => work.length === 2, "the end of the page's run");
+        // A run that fails ends the editor's turn too, and says why.
+        yield* page.send("fail on the page");
+        yield* until(() => work.length === 4, "the end of the page's failed run");
+        expect(work).toEqual([
+          { sessionId, state: "running" },
+          { sessionId, state: "idle" },
+          { sessionId, state: "running" },
+          {
+            sessionId,
+            state: "idle",
+            error: {
+              code: -32603,
+              message: "Internal error: 응답하는 중에 오류가 났습니다.",
+              data: { code: "run_failed", detail: "boom" },
+            },
+          },
+        ]);
+        // A prompt's runs end with the prompt's answer; nothing is reported for them.
+        yield* prompt(sessionId, "hello from the editor");
+        expect(work).toHaveLength(4);
+      }),
+  );
+
+  it.effect(
+    "a run the engine started asks its approvals of an editor that answers them outside a prompt",
     () =>
       Effect.gen(function* () {
         const allowed = yield* editor("allow", true);
@@ -1204,7 +1219,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       }),
   );
 
-  it.effect("a prompt sent while a run the app started waits for approval asks it first", () =>
+  it.effect("a prompt sent while a run the engine started waits for approval asks it first", () =>
     Effect.gen(function* () {
       // An editor that takes approvals only inside a prompt, as Zed.
       const { newSession, prompt, permissions, text, work } = yield* editor("allow");
@@ -1221,22 +1236,22 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect(permissions).toEqual(["명령 실행"]);
       expect(text()).toContain("Shell said");
       expect(
-        (yield* (yield* Nodes).session(sessionId))
-          .filter((node) => node.kind === "user")
-          .map((node) => node.text)
+        (yield* (yield* MemoryNodes).session(sessionId))
+          .filter((memoryNode) => memoryNode.kind === "user")
+          .map((memoryNode) => memoryNode.text)
           .slice(-2),
       ).toEqual(["shell: printf from-page $1", "hello after the approval"]);
     }),
   );
 
-  it.effect("a prompt sent while a relayed run's approval is asked waits for its answer", () =>
+  it.effect("a prompt sent while a forwarded run's approval is asked waits for its answer", () =>
     Effect.gen(function* () {
       const answer = yield* Deferred.make<"allow" | "always" | "reject">();
       const { newSession, prompt, permissions } = yield* editor(answer, true);
       const sessionId = yield* newSession;
       yield* runningGoal(sessionId);
       yield* (yield* openPage(sessionId)).send("shell: printf from-page $1");
-      yield* until(() => permissions.length === 1, "the question of the relayed run");
+      yield* until(() => permissions.length === 1, "the question of the forwarded run");
       // t3code declines the approvals it shows when the user sends a message instead.
       const sent = yield* Effect.forkChild(prompt(sessionId, "hello instead"));
       yield* Effect.sleep("300 millis");
@@ -1252,15 +1267,15 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         ),
       ).toContainEqual(expect.stringContaining("User declined tool execution"));
       expect(
-        (yield* (yield* Nodes).session(sessionId))
-          .filter((node) => node.kind === "user")
-          .map((node) => node.text)
+        (yield* (yield* MemoryNodes).session(sessionId))
+          .filter((memoryNode) => memoryNode.kind === "user")
+          .map((memoryNode) => memoryNode.text)
           .slice(-2),
       ).toEqual(["shell: printf from-page $1", "hello instead"]);
     }),
   );
 
-  it.effect("a prompt sent while the app answers is left for that run and waits for it", () =>
+  it.effect("a prompt sent while the engine answers is left for that run and waits for it", () =>
     Effect.gen(function* () {
       const { newSession, prompt, text } = yield* editor();
       const sessionId = yield* newSession;
@@ -1277,26 +1292,26 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect((yield* prompt(sessionId, "hello from the editor")).stopReason).toBe("end_turn");
       yield* Fiber.join(answering);
       expect(
-        (yield* (yield* Nodes).session(sessionId))
-          .filter((node) => node.kind === "user")
-          .map((node) => node.text),
+        (yield* (yield* MemoryNodes).session(sessionId))
+          .filter((memoryNode) => memoryNode.kind === "user")
+          .map((memoryNode) => memoryNode.text),
       ).toEqual(["slow", "hello from the editor"]);
       expect(text()).toContain("Hello from fast-1");
     }),
   );
 
   it.effect(
-    "a run that ends while a prompt takes over from its relay reaches the editor in full, once",
+    "a run that ends while a prompt takes over from its forwarding reaches the editor in full, once",
     () =>
       Effect.gen(function* () {
         const { project } = yield* TestEnv;
         const fs = yield* FileSystem.FileSystem;
         const release = path.join(
-          yield* fs.makeTempDirectoryScoped({ prefix: "relay-handover-" }),
+          yield* fs.makeTempDirectoryScoped({ prefix: "forwarding-handover-" }),
           "release",
         );
-        // The editor's runs wait at the app's door, so the page's run can end after the prompt took
-        // the conversation over from the relay and before the prompt's own run starts.
+        // The editor's runs wait at the engine's door, so the page's run can end after the prompt took
+        // the conversation over from the forwarding and before the prompt's own run starts.
         const knocked = yield* Deferred.make<void>();
         const opened = yield* Deferred.make<void>();
         const holdRuns =
@@ -1321,7 +1336,6 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         // The page's run stays in its command until the test lets it end.
         const waiting = `call run_command ${yield* encodeJson({
           script: `until [ -f '${release}' ]; do sleep 0.1; done`,
-          yieldMs: 30_000,
         })}`;
         const answering = yield* Effect.forkChild((yield* openPage(sessionId)).send(waiting));
         const updated = (status: string) =>
@@ -1329,7 +1343,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
             (sent) =>
               sent.update.sessionUpdate === "tool_call_update" && sent.update.status === status,
           );
-        yield* until(() => updated("in_progress").length === 1, "the relayed command's call");
+        yield* until(() => updated("in_progress").length === 1, "the forwarded command's call");
         const sent = yield* Effect.forkChild(prompt(sessionId, "hello from the editor"));
         // The prompt holds the conversation now and its run waits at the door: the page's run ends.
         yield* Deferred.await(knocked);
@@ -1345,7 +1359,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         );
         yield* Deferred.succeed(opened, undefined);
         expect((yield* Fiber.join(sent)).stopReason).toBe("end_turn");
-        // The relay handed over: the prompt's answer ends that turn, not an `idle`.
+        // The forwarding handed over: the prompt's answer ends that turn, not an `idle`.
         expect(work).toEqual([{ sessionId, state: "running" }]);
         // The rest of the page's run came before the prompt's answer, and nothing came twice.
         expect(updates.filter((sent) => sent.update.sessionUpdate === "tool_call")).toHaveLength(1);
@@ -1373,9 +1387,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect((yield* prompt(sessionId, "hello from the steer")).stopReason).toBe("end_turn");
       expect((yield* Fiber.join(first)).stopReason).toBe("end_turn");
       expect(
-        (yield* (yield* Nodes).session(sessionId))
-          .filter((node) => node.kind === "user")
-          .map((node) => node.text),
+        (yield* (yield* MemoryNodes).session(sessionId))
+          .filter((memoryNode) => memoryNode.kind === "user")
+          .map((memoryNode) => memoryNode.text),
       ).toEqual(["slow", "hello from the steer"]);
       // The message cut into the slow answer, which never got to say it was done.
       expect(text()).not.toContain("done");
@@ -1384,7 +1398,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
   );
 
   it.effect(
-    "a steering message whose run was stopped before reading it leaves the app's queue",
+    "a steering message whose run was stopped before reading it leaves the engine's queue",
     () =>
       Effect.gen(function* () {
         const { project } = yield* TestEnv;
@@ -1417,17 +1431,17 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         );
         const steer = yield* Effect.forkChild(send("hello from the steer"));
         yield* until(
-          Effect.map(api.queue(sessionId), ({ items }) => items.length === 1),
+          Effect.map(api.queuedMessages(sessionId), ({ items }) => items.length === 1),
           "the steering message in the queue",
         );
         yield* sdk(() => agent.notify(acp.methods.agent.session.cancel, { sessionId }));
         expect((yield* Fiber.join(first)).stopReason).toBe("cancelled");
         expect((yield* Fiber.join(steer)).stopReason).toBe("cancelled");
         // Nothing waits for a confirmation the editor cannot give, or goes out on its own later.
-        expect((yield* api.queue(sessionId)).items).toEqual([]);
+        expect((yield* api.queuedMessages(sessionId)).items).toEqual([]);
         expect(
-          (yield* (yield* Nodes).session(sessionId)).flatMap((node) =>
-            node.kind === "user" ? [node.text] : [],
+          (yield* (yield* MemoryNodes).session(sessionId)).flatMap((memoryNode) =>
+            memoryNode.kind === "user" ? [memoryNode.text] : [],
           ),
         ).toEqual([sleepCommand]);
       }),
@@ -1459,7 +1473,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
-  it.effect("the editor hears the conversation's name and its Plan's cards", () =>
+  it.effect("the editor hears the conversation's name and its Plan's Goal tasks", () =>
     Effect.gen(function* () {
       const { newSession, prompt, updates } = yield* editor();
       const sessionId = yield* newSession;
@@ -1469,17 +1483,17 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           ? [sent.update.title]
           : [],
       );
-      // The app names a conversation after its first message.
+      // The engine names a conversation after its first message.
       expect(titles).toEqual(["hello from zed"]);
 
-      // The cards as the editor's task list, and the Plan as a document while it waits.
+      // The Goal tasks as the editor's task list, and the Plan as a document while it waits.
       const taskLists = () =>
         updates.flatMap((sent) =>
           sent.update.sessionUpdate === "plan_update" && sent.update.plan.type === "items"
             ? [sent.update.plan.entries.map((entry) => [entry.content, entry.status])]
             : [],
         );
-      const planCards = () =>
+      const planGoalTasks = () =>
         updates.flatMap((sent) =>
           sent.update.sessionUpdate === "plan_update" && sent.update.plan.type === "markdown"
             ? [sent.update.plan.content]
@@ -1496,13 +1510,13 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         ["Build the form", "pending"],
         ["Wire the session", "pending"],
       ]);
-      const card = planCards().at(-1) ?? "";
-      expect(card.startsWith("# Ship the login page\n")).toBe(true);
-      expect(card).toContain("1. **Build the form**");
-      expect(card).toContain("/execute");
+      const goalTask = planGoalTasks().at(-1) ?? "";
+      expect(goalTask.startsWith("# Ship the login page\n")).toBe(true);
+      expect(goalTask).toContain("1. **Build the form**");
+      expect(goalTask).toContain("/execute");
       // Back in Chat both are taken away.
       yield* prompt(sessionId, "/chat");
-      expect(removed().toSorted()).toEqual(["context-agent/cards", "context-agent/plan"]);
+      expect(removed().toSorted()).toEqual(["context-agent/goal-tasks", "context-agent/plan"]);
     }),
   );
 
@@ -1537,20 +1551,20 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
               : [],
           );
 
-      yield* prompt(sessionId, 'call run_subagent {"agent":"helper","task":"say hi"}');
+      yield* prompt(sessionId, 'call run_subagent {"agent":"helper","request":"say hi"}');
       expect(subagentsNamed()).toEqual([
         { status: "pending", meta: { subagent: null } },
         { status: "in_progress", meta: { subagent: null } },
         {
           status: "completed",
-          meta: { subagent: { id: expect.any(String), agent: "helper", task: "say hi" } },
+          meta: { subagent: { id: expect.any(String), agent: "helper", request: "say hi" } },
         },
       ]);
 
       // A refused call started none, and any other tool says nothing of subagents.
       yield* prompt(
         sessionId,
-        'call resume_subagent {"taskId":"unknown","expectedAttemptId":"unknown"}',
+        'call resume_subagent {"delegationId":"unknown","expectedAttemptId":"unknown"}',
       );
       expect(subagentsNamed().at(-1)?.meta).toEqual({ subagent: null });
       yield* prompt(sessionId, "call list_files {}");
@@ -1682,7 +1696,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
-  it.effect("composer commands act on the app instead of reaching the model", () =>
+  it.effect("composer commands act on the engine instead of reaching the model", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const { agent, prompt, text, updates } = yield* editor();
@@ -1703,12 +1717,12 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const phase = AgentChat.pipe(
         Effect.flatMap((chat) => chat.status(opened.sessionId)),
         current,
-        Effect.map((state) => state.workflow.phase),
+        Effect.map((state) => state.goalState.phase),
       );
       // `/goal` alone only changes the mode: nothing is said to the model.
       yield* prompt(opened.sessionId, "/goal");
       expect(yield* phase).toBe("planning");
-      expect(yield* (yield* Nodes).session(opened.sessionId)).toEqual([]);
+      expect(yield* (yield* MemoryNodes).session(opened.sessionId)).toEqual([]);
       expect(text()).toContain("Goal 모드");
 
       yield* prompt(opened.sessionId, "/chat");
@@ -1718,14 +1732,17 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       yield* prompt(opened.sessionId, "/goal hello from the goal");
       expect(yield* phase).toBe("planning");
       expect(
-        (yield* (yield* Nodes).session(opened.sessionId)).map((node) => [node.kind, node.text]),
+        (yield* (yield* MemoryNodes).session(opened.sessionId)).map((memoryNode) => [
+          memoryNode.kind,
+          memoryNode.text,
+        ]),
       ).toContainEqual(["user", "hello from the goal"]);
 
       // `/goal --stage` stops the Goal at a ready Plan; a leading space still names a command.
       const stageOnly = AgentChat.pipe(
         Effect.flatMap((chat) => chat.status(opened.sessionId)),
         current,
-        Effect.map((state) => state.workflow.stageOnly),
+        Effect.map((state) => state.goalState.stageOnly),
       );
       yield* prompt(opened.sessionId, "  /chat");
       expect(yield* phase).toBe("chat");
@@ -1736,7 +1753,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       yield* prompt(opened.sessionId, "/goal --stage staged goal text");
       expect([yield* phase, yield* stageOnly]).toEqual(["planning", true]);
       expect(
-        (yield* (yield* Nodes).session(opened.sessionId)).map((node) => [node.kind, node.text]),
+        (yield* (yield* MemoryNodes).session(opened.sessionId)).map((memoryNode) => [
+          memoryNode.kind,
+          memoryNode.text,
+        ]),
       ).toContainEqual(["user", "staged goal text"]);
 
       // A refused command says why and reaches no model.
@@ -1769,10 +1789,33 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("/compact says when the earlier conversation could not be summarized", () =>
+    Effect.gen(function* () {
+      const unsummarized =
+        (fetcher: typeof fetch): typeof fetch =>
+        (input, init) =>
+          new Request(input, init).url.endsWith("/compact")
+            ? Promise.resolve(
+                Response.json({
+                  cleared: 1,
+                  summarizedStatements: 0,
+                  summaryFailed: true,
+                  tokensBefore: 900,
+                  tokensAfter: 700,
+                }),
+              )
+            : fetcher(input, init);
+      const { newSession, prompt, text } = yield* editor("allow", false, unsummarized);
+      yield* prompt(yield* newSession, "/compact");
+      expect(text()).toContain("앞선 대화를 모두 요약하지는 못했습니다.");
+      expect(text()).toContain("900 → 700 토큰");
+    }),
+  );
+
   it.effect("/image asks the editor before the paid run and replies with the stored image", () =>
     Effect.gen(function* () {
       const posted: string[] = [];
-      // The app's image route: it makes the image and keeps it in the conversation.
+      // The engine's image route: it makes the image and keeps it in the conversation.
       const images =
         (fetcher: typeof fetch): typeof fetch =>
         (input, init) => {
@@ -1783,9 +1826,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
             posted.push(body);
             return Response.json({
               file: "/data/attachments/a1.png",
-              executorMediaModel: "gpt-image-1",
-              url: "/api/attachments/a1",
-            });
+              imageModel: "gpt-image-1",
+            } satisfies GeneratedImage);
           });
         };
       const { newSession, prompt, text, permissions, updates } = yield* editor(
@@ -1813,7 +1855,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         "이미지를 만들었습니다. 모델: gpt-image-1.\n\n![](</data/attachments/a1.png>)",
       );
       // Nothing reached the model.
-      expect(yield* (yield* Nodes).session(sessionId)).toEqual([]);
+      expect(yield* (yield* MemoryNodes).session(sessionId)).toEqual([]);
     }),
   );
 
@@ -1830,185 +1872,195 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           yield* prompt(sessionId, line);
           return text().slice(before);
         });
-      const cardIds = Workflows.pipe(
-        Effect.flatMap((workflows) => workflows.get(sessionId)),
+      const goalTaskIds = GoalStates.pipe(
+        Effect.flatMap((goalStates) => goalStates.get(sessionId)),
         current,
-        Effect.map((state) => (state.plan?.steps ?? []).map((step) => [step.id, step.title])),
+        Effect.map((state) =>
+          (state.plan?.goalTasks ?? []).map((goalTask) => [goalTask.id, goalTask.title]),
+        ),
       );
 
-      expect(yield* reply("/board")).toContain("`/board hold <카드>`");
+      expect(yield* reply("/board")).toContain("`/board suspend <Goal 태스크>`");
       const shown = yield* reply("/board show");
       expect(shown).toContain("Build the form (`c1`)");
       expect(shown).toContain("- #2 [");
 
-      // A new card goes last; its description is the lines below the title.
+      // A new Goal task goes last; its description is the lines below the title.
       expect(yield* reply("/board add Write the docs\nWhat the login page asks for")).toContain(
-        "#3 「Write the docs」 카드를 더했습니다.",
+        "#3 「Write the docs」 Goal 태스크를 더했습니다.",
       );
-      const added = (yield* cardIds)[2]?.[0] ?? "";
-      expect((yield* cardIds)[2]).toEqual([added, "Write the docs"]);
+      const added = (yield* goalTaskIds)[2]?.[0] ?? "";
+      expect((yield* goalTaskIds)[2]).toEqual([added, "Write the docs"]);
 
-      // A card named by its number takes the place of another card of its column.
-      expect(yield* reply("/board move #3 c1")).toContain("「Write the docs」 카드를 #1 자리로");
-      expect((yield* cardIds).map(([id]) => id)).toEqual([added, "c1", "c2"]);
+      // A Goal task named by its number takes the place of another Goal task of its column.
+      expect(yield* reply("/board move #3 c1")).toContain(
+        "「Write the docs」 Goal 태스크를 #1 자리로",
+      );
+      expect((yield* goalTaskIds).map(([id]) => id)).toEqual([added, "c1", "c2"]);
 
       // Refusals say why in plain words; nothing changes.
-      expect(yield* reply("/board requeue c2")).toContain("칸반으로 실행 중일 때만");
-      expect(yield* reply("/board cancel #9")).toContain("`#9` 카드가 보드에 없습니다");
+      expect(yield* reply("/board requeue c2")).toContain("보드가 실행 중일 때만");
+      expect(yield* reply("/board cancel #9")).toContain("`#9` Goal 태스크가 보드에 없습니다");
       expect(yield* reply("/board frobnicate")).toContain(
         "`/board frobnicate`라는 명령은 없습니다",
       );
       expect(yield* reply("/board move c1")).toContain("이렇게 씁니다");
 
       expect(yield* reply("/board cancel c2")).toContain(
-        "「Wire the session」 카드를 취소했습니다.",
+        "「Wire the session」 Goal 태스크를 취소했습니다.",
       );
-      expect((yield* cardIds).map(([id]) => id)).toEqual([added, "c1"]);
+      expect((yield* goalTaskIds).map(([id]) => id)).toEqual([added, "c1"]);
 
       // None of it was a message to the model.
       expect(
-        (yield* (yield* Nodes).session(sessionId)).flatMap((node) =>
-          node.kind === "user" && node.text.startsWith("/board") ? [node.text] : [],
+        (yield* (yield* MemoryNodes).session(sessionId)).flatMap((memoryNode) =>
+          memoryNode.kind === "user" && memoryNode.text.startsWith("/board")
+            ? [memoryNode.text]
+            : [],
         ),
       ).toEqual([]);
     }),
   );
 
-  it.effect("/board edits cards, sends one to another conversation's Plan, orders and closes", () =>
-    Effect.gen(function* () {
-      const { project, sessionId: otherId } = yield* freshProject();
-      const { agent, prompt, text } = yield* editor();
-      const { sessionId } = yield* sdk(() =>
-        agent.request(acp.methods.agent.session.new, { cwd: project.root, mcpServers: [] }),
-      );
-      yield* goalWithCards(sessionId);
-      yield* goalWithCards(otherId);
-      const other = otherId.slice(0, 8);
-      const reply = (line: string) =>
-        Effect.gen(function* () {
-          const before = text().length;
-          yield* prompt(sessionId, line);
-          return text().slice(before);
-        });
-      const cardsOf = (id: string) =>
-        Workflows.pipe(
-          Effect.flatMap((workflows) => workflows.get(id)),
-          current,
-          Effect.map((state) => state.plan?.steps ?? []),
+  it.effect(
+    "/board edits Goal tasks, sends one to another conversation's Plan, orders and closes",
+    () =>
+      Effect.gen(function* () {
+        const { project, sessionId: otherId } = yield* freshProject();
+        const { agent, prompt, text } = yield* editor();
+        const { sessionId } = yield* sdk(() =>
+          agent.request(acp.methods.agent.session.new, { cwd: project.root, mcpServers: [] }),
+        );
+        yield* goalWithGoalTasks(sessionId);
+        yield* goalWithGoalTasks(otherId);
+        const other = otherId.slice(0, 8);
+        const reply = (line: string) =>
+          Effect.gen(function* () {
+            const before = text().length;
+            yield* prompt(sessionId, line);
+            return text().slice(before);
+          });
+        const goalTasksOf = (id: string) =>
+          GoalStates.pipe(
+            Effect.flatMap((goalStates) => goalStates.get(id)),
+            current,
+            Effect.map((state) => state.plan?.goalTasks ?? []),
+          );
+
+        // The title on the first line, the description below; criteria one a line; what it waits for.
+        expect(yield* reply("/board edit a Build the form\nWith a password field")).toContain(
+          "#1 「Goal task a」 Goal 태스크를 고쳤습니다.",
+        );
+        expect(yield* reply("/board criteria #1\n- The form renders\n- Errors show")).toContain(
+          "#1 「Build the form」 Goal 태스크를 고쳤습니다.",
+        );
+        expect(yield* reply("/board depends c #1")).toContain(
+          "#3 「Goal task c」 Goal 태스크를 고쳤습니다.",
+        );
+        expect(
+          (yield* goalTasksOf(sessionId)).map(
+            ({ id, title, description, acceptanceCriteria, dependsOn }) => ({
+              id,
+              title,
+              description,
+              acceptanceCriteria,
+              dependsOn,
+            }),
+          ),
+        ).toEqual([
+          {
+            id: "a",
+            title: "Build the form",
+            description: "With a password field",
+            acceptanceCriteria: ["The form renders", "Errors show"],
+            dependsOn: [],
+          },
+          {
+            id: "b",
+            title: "Goal task b",
+            description: "Do b",
+            acceptanceCriteria: ["b works"],
+            dependsOn: [],
+          },
+          {
+            id: "c",
+            title: "Goal task c",
+            description: "Do c",
+            acceptanceCriteria: ["c works"],
+            dependsOn: ["a"],
+          },
+        ]);
+        const shown = yield* reply("/board show #1");
+        expect(shown).toContain("With a password field");
+        expect(shown).toContain("- Errors show");
+        expect(yield* reply("/board show #3")).toContain("- #1 「Build the form」");
+        expect(yield* reply("/board edit a")).toContain("이렇게 씁니다");
+
+        // The project's open Plans, with the start of each conversation's id to name it by.
+        const goals = yield* reply("/board goals");
+        expect(goals).toContain(`(\`${sessionId.slice(0, 8)}\`)`);
+        expect(goals).toContain(`(\`${other}\`)`);
+        expect(goals).toContain("이 대화");
+
+        // A Goal task another Goal task waits for stays; one nobody waits for goes to the other Plan's end.
+        expect(yield* reply(`/board transfer a ${other}`)).toContain(
+          "다른 Goal 태스크가 이 Goal 태스크를 기다리고 있어",
+        );
+        expect(yield* reply(`/board transfer b ${other}`)).toContain(
+          `#2 「Goal task b」 Goal 태스크를 \`${other}\` 대화의 Plan 끝으로 옮겼습니다.`,
+        );
+        expect((yield* goalTasksOf(sessionId)).map(({ id }) => id)).toEqual(["a", "c"]);
+        expect((yield* goalTasksOf(otherId)).map(({ title }) => title)).toEqual([
+          "Goal task a",
+          "Goal task b",
+          "Goal task c",
+          "Goal task b",
+        ]);
+        expect(yield* reply("/board transfer c nowhere")).toContain(
+          "`nowhere`에 맞는 다른 대화의 Goal이 없습니다",
         );
 
-      // The title on the first line, the description below; criteria one a line; what it waits for.
-      expect(yield* reply("/board edit a Build the form\nWith a password field")).toContain(
-        "#1 「Card a」 카드를 고쳤습니다.",
-      );
-      expect(yield* reply("/board criteria #1\n- The form renders\n- Errors show")).toContain(
-        "#1 「Build the form」 카드를 고쳤습니다.",
-      );
-      expect(yield* reply("/board depends c #1")).toContain("#3 「Card c」 카드를 고쳤습니다.");
-      expect(
-        (yield* cardsOf(sessionId)).map(
-          ({ id, title, description, acceptanceCriteria, dependsOn }) => ({
-            id,
-            title,
-            description,
-            acceptanceCriteria,
-            dependsOn,
-          }),
-        ),
-      ).toEqual([
-        {
-          id: "a",
-          title: "Build the form",
-          description: "With a password field",
-          acceptanceCriteria: ["The form renders", "Errors show"],
-          dependsOn: [],
-        },
-        {
-          id: "b",
-          title: "Card b",
-          description: "Do b",
-          acceptanceCriteria: ["b works"],
-          dependsOn: [],
-        },
-        {
-          id: "c",
-          title: "Card c",
-          description: "Do c",
-          acceptanceCriteria: ["c works"],
-          dependsOn: ["a"],
-        },
-      ]);
-      const shown = yield* reply("/board show #1");
-      expect(shown).toContain("With a password field");
-      expect(shown).toContain("- Errors show");
-      expect(yield* reply("/board show #3")).toContain("- #1 「Build the form」");
-      expect(yield* reply("/board edit a")).toContain("이렇게 씁니다");
+        // This Goal goes in front of the other in the project's order, then last.
+        expect(yield* reply(`/board order ${other}`)).toContain(
+          `이 Goal을 \`${other}\` 대화의 Goal 앞으로 옮겼습니다.`,
+        );
+        expect(yield* reply("/board goals")).toContain(`1. `);
+        expect(
+          (yield* reply("/board goals")).split("\n").find((line) => line.startsWith("1. ")),
+        ).toContain(sessionId.slice(0, 8));
+        expect(yield* reply("/board order last")).toContain("이 Goal을 맨 뒤로 옮겼습니다.");
+        expect(
+          (yield* reply("/board goals")).split("\n").find((line) => line.startsWith("1. ")),
+        ).toContain(other);
 
-      // The project's open Plans, with the start of each conversation's id to name it by.
-      const goals = yield* reply("/board goals");
-      expect(goals).toContain(`(\`${sessionId.slice(0, 8)}\`)`);
-      expect(goals).toContain(`(\`${other}\`)`);
-      expect(goals).toContain("이 대화");
-
-      // A card another card waits for stays; one nobody waits for goes to the other Plan's end.
-      expect(yield* reply(`/board transfer a ${other}`)).toContain(
-        "다른 카드가 이 카드를 기다리고 있어",
-      );
-      expect(yield* reply(`/board transfer b ${other}`)).toContain(
-        `#2 「Card b」 카드를 \`${other}\` 대화의 Plan 끝으로 옮겼습니다.`,
-      );
-      expect((yield* cardsOf(sessionId)).map(({ id }) => id)).toEqual(["a", "c"]);
-      expect((yield* cardsOf(otherId)).map(({ title }) => title)).toEqual([
-        "Card a",
-        "Card b",
-        "Card c",
-        "Card b",
-      ]);
-      expect(yield* reply("/board transfer c nowhere")).toContain(
-        "`nowhere`에 맞는 다른 대화의 Goal이 없습니다",
-      );
-
-      // This Goal goes in front of the other in the project's order, then last.
-      expect(yield* reply(`/board order ${other}`)).toContain(
-        `이 Goal을 \`${other}\` 대화의 Goal 앞으로 옮겼습니다.`,
-      );
-      expect(yield* reply("/board goals")).toContain(`1. `);
-      expect(
-        (yield* reply("/board goals")).split("\n").find((line) => line.startsWith("1. ")),
-      ).toContain(sessionId.slice(0, 8));
-      expect(yield* reply("/board order last")).toContain("이 Goal을 맨 뒤로 옮겼습니다.");
-      expect(
-        (yield* reply("/board goals")).split("\n").find((line) => line.startsWith("1. ")),
-      ).toContain(other);
-
-      // A card an agent works on keeps its text; the change waits as a request for the planner.
-      yield* current(
-        Effect.flatMap(Workflows, (workflows) =>
-          workflows.transitionCard(
-            sessionId,
-            { cardId: "a", from: "ready", to: "in_progress", detail: "an agent took it" },
-            BoardAuthor.cases.Orchestrator.make({ runId: "run-board-test" }),
+        // A Goal task an agent works on keeps its text; the change waits as a request for the planner.
+        yield* current(
+          Effect.flatMap(GoalStates, (goalStates) =>
+            goalStates.transitionGoalTask(
+              sessionId,
+              { goalTaskId: "a", from: "ready", to: "in_progress", detail: "an agent took it" },
+              BoardAuthor.cases.Run.make({ runId: "run-board-test" }),
+            ),
           ),
-        ),
-      );
-      expect(yield* reply("/board edit a Build the whole form")).toContain(
-        "#1 「Build the form」 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다.",
-      );
-      expect((yield* cardsOf(sessionId))[0]?.title).toBe("Build the form");
+        );
+        expect(yield* reply("/board edit a Build the whole form")).toContain(
+          "#1 「Build the form」 Goal 태스크는 에이전트가 일하고 있어 수정 요청을 남겼습니다.",
+        );
+        expect((yield* goalTasksOf(sessionId))[0]?.title).toBe("Build the form");
 
-      expect(yield* reply("/board close")).toContain("Plan을 닫았습니다.");
-      expect(
-        (yield* current(Effect.flatMap(Workflows, (workflows) => workflows.get(sessionId)))).plan
-          ?.status,
-      ).toBe("closed");
-      expect(yield* reply("/board edit c Later")).toContain("끝난 Plan은 바꿀 수 없습니다.");
-    }),
+        expect(yield* reply("/board close")).toContain("Plan을 닫았습니다.");
+        expect(
+          (yield* current(Effect.flatMap(GoalStates, (goalStates) => goalStates.get(sessionId))))
+            .plan?.status,
+        ).toBe("closed");
+        expect(yield* reply("/board edit c Later")).toContain("끝난 Plan은 바꿀 수 없습니다.");
+      }),
   );
 
-  it.effect("/board answers a card's decision and sends the board's own commands", () =>
+  it.effect("/board answers a Goal task's decision and sends the board's own commands", () =>
     Effect.gen(function* () {
       const { project, sessionId: otherId } = yield* freshProject();
-      /** What the bridge posted to the app, by path. */
+      /** What the bridge posted to the engine, by path. */
       const posted: Array<{ readonly path: string; readonly body: string }> = [];
       const recorded =
         (fetcher: typeof fetch): typeof fetch =>
@@ -2030,8 +2082,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const { sessionId } = yield* sdk(() =>
         agent.request(acp.methods.agent.session.new, { cwd: project.root, mcpServers: [] }),
       );
-      const goalInstanceId = yield* goalWithCards(sessionId);
-      const otherGoal = yield* goalWithCards(otherId);
+      const goalInstanceId = yield* goalWithGoalTasks(sessionId);
+      const otherGoal = yield* goalWithGoalTasks(otherId);
       const other = otherId.slice(0, 8);
       const reply = (line: string) =>
         Effect.gen(function* () {
@@ -2040,38 +2092,42 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           return text().slice(before);
         });
 
-      // The orchestrator gave up on card `a` after three attempts and asks the user.
+      // Goal orchestration gave up on Goal task `a` after three attempts and asks the user.
       const asked = yield* current(
         Effect.flatMap(DeveloperDecisions, (decisions) =>
           decisions.request({
             sessionId,
             goalInstanceId,
-            cardId: "a",
+            goalTaskId: "a",
             occasion: DecisionOccasion.RetryExhausted({ attemptNo: 3 }),
             kind: DecisionKind.cases.RetryExhausted.make({ attempts: 3 }),
-            author: BoardAuthor.cases.Orchestrator.make({ runId: "run-board-test" }),
+            author: BoardAuthor.cases.Run.make({ runId: "run-board-test" }),
           }),
         ),
       );
       const shown = yield* reply("/board show");
       expect(shown).toContain("판단을 기다리는 것");
       expect(shown).toContain(
-        "- #1 「Card a」: **시도를 모두 실패** 3번 시도했지만 끝내지 못했습니다. 답: `requeue` 다시 대기열에 넣기, `stop` 멈춤",
+        "- #1 「Goal task a」: **시도를 모두 실패** 3번 시도했지만 끝내지 못했습니다. 답: `requeue` 다시 대기열에 넣기, `stop` 멈춤",
       );
       expect(yield* reply("/board answer #1 later")).toContain(
         "고를 수 있는 답: `requeue`, `stop`",
       );
       expect(yield* reply("/board answer b stop")).toContain("`b`에 열린 판단이 없습니다.");
       expect(yield* reply("/board answer a requeue")).toContain(
-        "#1 「Card a」 카드의 판단에 `requeue`라고 답했습니다. 지금 준비 열에 있습니다.",
+        "#1 「Goal task a」 Goal 태스크의 판단에 `requeue`라고 답했습니다. 지금 준비 열에 있습니다.",
       );
 
       // Without a running board, the commands that need one say so.
-      expect(yield* reply("/board restart")).toContain("칸반으로 실행 중일 때만");
-      expect(yield* reply("/board retarget")).toContain("칸반으로 실행 중일 때만");
+      expect(yield* reply("/board restart")).toContain("보드가 실행 중일 때만");
+      expect(yield* reply("/board retarget")).toContain("보드가 실행 중일 때만");
+      const { approval } = yield* current(
+        Effect.flatMap(Boards, (boards) => boards.view(sessionId)),
+      );
+      expect(approval).toBeDefined();
       expect(yield* reply("/board start")).toContain("승인한 Plan이 실행 중일 때만");
-      expect(yield* reply(`/board wait ${other}`)).toContain("칸반으로 실행 중일 때만");
-      expect(yield* reply("/board recheck")).toContain("판정 없이 끝난 결과를 다시 검증합니다.");
+      expect(yield* reply(`/board wait ${other}`)).toContain("보드가 실행 중일 때만");
+      expect(yield* reply("/board reverify")).toContain("결과 없이 끝난 검증을 다시 합니다.");
 
       // The requests are the page's: one answer, for the facts the user saw, and each command.
       const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -2081,29 +2137,31 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       ]);
       expect(yield* decodeJson(answers[0]?.body ?? "")).toEqual({
         goalInstanceId,
-        cardId: "a",
+        goalTaskId: "a",
         factsSeq: asked.factsSeq,
         answer: { type: "RetryExhausted", choice: "requeue" },
       });
       expect(
         yield* Effect.forEach(
-          posted.filter(({ path }) => path === `/api/sessions/${sessionId}/kanban`),
+          posted.filter(({ path }) => path === `/api/sessions/${sessionId}/running-board`),
           ({ body }) => decodeJson(body),
           { concurrency: 1 },
         ),
       ).toEqual([
-        { type: "RestartLoop" },
+        { type: "RestartOrchestration" },
         { type: "Retarget" },
-        { type: "Start" },
-        { type: "RecheckChecks" },
+        { type: "Start", approval },
+        { type: "RetryVerification" },
       ]);
 
-      // On a running board: a held card, another Goal to wait for, a target it cannot move.
-      yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
-      yield* idleKanbanBoard({ goalInstanceId: otherGoal, projectRoot: project.root });
-      expect(yield* reply("/board hold b")).toContain("#2 「Card b」 카드를 보류했습니다.");
+      // On a running board: a suspended Goal task, another Goal to wait for, a target it cannot move.
+      yield* idleBoard({ goalInstanceId, projectRoot: project.root });
+      yield* idleBoard({ goalInstanceId: otherGoal, projectRoot: project.root });
+      expect(yield* reply("/board suspend b")).toContain(
+        "#2 「Goal task b」 Goal 태스크를 보류했습니다.",
+      );
       expect(yield* reply(`/board wait ${other}`)).toContain(
-        `이 Goal은 이제 \`${other}\` 대화의 Goal이 merge된 뒤에 카드를 시작합니다.`,
+        `이 Goal은 이제 \`${other}\` 대화의 Goal이 merge된 뒤에 Goal 태스크를 시작합니다.`,
       );
       expect(yield* reply("/board show")).toContain(`먼저 merge될 Goal을 기다립니다: \`${other}\``);
       expect(yield* reply("/board goals")).toContain("먼저 merge되기를 기다림");
@@ -2121,8 +2179,11 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const { newSession, prompt } = yield* editor();
       const sessionId = yield* newSession;
       yield* prompt(sessionId, "/clear");
-      const nodes = yield* (yield* Nodes).session(sessionId);
-      expect(nodes.map((node) => [node.kind, node.text])).toContainEqual(["user", "/clear"]);
+      const memoryNodes = yield* (yield* MemoryNodes).session(sessionId);
+      expect(memoryNodes.map((memoryNode) => [memoryNode.kind, memoryNode.text])).toContainEqual([
+        "user",
+        "/clear",
+      ]);
     }),
   );
 });
@@ -2138,24 +2199,24 @@ const decodePostedAccount = Schema.decodeUnknownEffect(Schema.fromJsonString(Pos
 /** Where the fake ChatGPT login stands, and how many accounts its logins added. */
 interface FakeLogins {
   login: AccountLoginState;
-  profiles: number;
+  accounts: number;
 }
 
 /**
- * The app's ChatGPT accounts and their login as a test drives them: `/api/accounts` for `openai`
+ * The engine's ChatGPT accounts and their login as a test drives them: `/api/accounts` for `openai`
  * answers from here, an add starts a login waiting at `authorizationUrl`, and `finish` ends it.
- * Every other request reaches the app.
+ * Every other request reaches the engine.
  */
 const chatGptLogins = () => {
   const authorizationUrl = "https://auth.openai.test/authorize?client_id=c&state=s1";
-  const state: FakeLogins = { login: { _tag: "idle" }, profiles: 0 };
+  const state: FakeLogins = { login: { _tag: "idle" }, accounts: 0 };
   const posted: Array<typeof PostedAccount.Type> = [];
-  // As the app answers: the accounts view encoded, its cases under `type`.
+  // As the engine answers: the accounts view encoded, its cases under `type`.
   const view = () =>
     Effect.map(
       Schema.encodeEffect(SubscriptionAccountsView)(
         SubscriptionAccountsView.make({
-          profiles: Array.from({ length: state.profiles }, (_, index) => ({
+          accounts: Array.from({ length: state.accounts }, (_, index) => ({
             id: `p${index + 1}`,
             provider: "openai" as const,
             label: `ChatGPT ${index + 1}`,
@@ -2196,15 +2257,15 @@ const chatGptLogins = () => {
     finish: (login: AccountLoginState) =>
       Effect.sync(() => {
         state.login = login;
-        state.profiles += login._tag === "completed" ? 1 : 0;
+        state.accounts += login._tag === "completed" ? 1 : 0;
       }),
   };
 };
 
-/** An app on this machine: only its sign-in comes back to the browser the bridge opens. */
-const localApp = "http://127.0.0.1:5173";
+/** An engine on this machine: only its sign-in comes back to the browser the bridge opens. */
+const localEngine = "http://127.0.0.1:5173";
 
-// The bridge asks `/api/auth` without a provider: the app answers for its current provider.
+// The bridge asks `/api/auth` without a provider: the engine answers for its current provider.
 testAgent({ testProvider: { signedIn: false } })("ACP sign-in", (it) => {
   it.effect("a new session is refused as auth-required while ChatGPT is signed out", () =>
     Effect.gen(function* () {
@@ -2222,12 +2283,12 @@ testAgent({ testProvider: { signedIn: false } })("ACP sign-in", (it) => {
     }),
   );
 
-  it.effect("an editor signs the app in to ChatGPT in this machine's browser", () =>
+  it.effect("an editor signs the engine in to ChatGPT in this machine's browser", () =>
     Effect.gen(function* () {
       const logins = chatGptLogins();
       const opened: Array<string> = [];
       const { agent, initialized } = yield* editor("allow", false, logins.through, {
-        appUrl: localApp,
+        engineUrl: localEngine,
         openUrl: (url) =>
           Effect.andThen(
             Effect.sync(() => opened.push(url)),
@@ -2246,11 +2307,11 @@ testAgent({ testProvider: { signedIn: false } })("ACP sign-in", (it) => {
     }),
   );
 
-  it.effect("a failed sign-in says so and stops the app's login; others are refused", () =>
+  it.effect("a failed sign-in says so and stops the engine's login; others are refused", () =>
     Effect.gen(function* () {
       const logins = chatGptLogins();
       const { agent } = yield* editor("allow", false, logins.through, {
-        appUrl: localApp,
+        engineUrl: localEngine,
         openUrl: () => logins.finish({ _tag: "error", error: "login_failed" }),
       });
       yield* sdk(() =>
@@ -2268,7 +2329,7 @@ testAgent({ testProvider: { signedIn: false } })("ACP sign-in", (it) => {
   );
 
   it.effect(
-    "an app on another machine offers no sign-in, since its browser page cannot return",
+    "an engine on another machine offers no sign-in, since its browser page cannot return",
     () =>
       Effect.gen(function* () {
         const logins = chatGptLogins();
@@ -2291,7 +2352,7 @@ testAgent({ testProvider: { delayedResponseGate: slowResponse.waitFor } })(
   "ACP cancellation",
   (it) => {
     it.effect(
-      "cancel stops the app's run",
+      "cancel stops the engine's run",
       () =>
         Effect.gen(function* () {
           yield* Effect.addFinalizer(() => Effect.sync(slowResponse.release));
@@ -2321,7 +2382,7 @@ testAgent({ testProvider: { delayedResponseGate: heldResponse.waitFor } })(
   "ACP live changes",
   (it) => {
     it.effect(
-      "a name and a Goal changed in the app reach the editor while its prompt still runs",
+      "a name and a Goal changed in the engine reach the editor while its prompt still runs",
       () =>
         Effect.gen(function* () {
           yield* Effect.addFinalizer(() => Effect.sync(heldResponse.release));
@@ -2346,11 +2407,14 @@ testAgent({ testProvider: { delayedResponseGate: heldResponse.waitFor } })(
             ),
             "the held prompt's run",
           );
-          yield* api.renameSession(sessionId, "Named in the app");
+          yield* api.renameSession(sessionId, "Named in the engine");
           // Something besides the prompt pauses the Goal, as the board changes it, and says so.
-          yield* (yield* Workflows).controlGoal(sessionId, "pause");
-          yield* (yield* AppEvents).publishSession(sessionId, "run-state");
-          yield* until(() => titles().includes("Named in the app"), "the app's name in the editor");
+          yield* (yield* GoalStates).controlGoal(sessionId, "pause");
+          yield* (yield* ChangeEvents).publishSession(sessionId, "run-state");
+          yield* until(
+            () => titles().includes("Named in the engine"),
+            "the engine's name in the editor",
+          );
           yield* until(
             () =>
               Schema.is(
@@ -2372,38 +2436,38 @@ testAgent({ testProvider: { delayedResponseGate: workingResponse.waitFor } })(
   "ACP agents at work",
   (it) => {
     it.effect(
-      "the editor hears the agents at work, and its stop with no prompt open is the app's stop",
+      "the editor hears the agents at work, and its stop with no prompt open is the engine's stop",
       () =>
         Effect.gen(function* () {
           yield* Effect.addFinalizer(() => Effect.sync(workingResponse.release));
           const { agent, agentsAtWork, newSession } = yield* editor();
           const sessionId = yield* newSession;
           const { project } = yield* TestEnv;
-          const workflows = yield* current(Workflows);
-          yield* workflows.move(sessionId, "goal");
-          yield* workflows.updateGoal(sessionId, goalInput);
-          const step = { ...card("c1"), description: "slow work" };
-          yield* workflows.updatePlan(sessionId, {
-            summary: "Cards",
-            steps: [step],
+          const goalStates = yield* current(GoalStates);
+          yield* goalStates.move(sessionId, "goal");
+          yield* goalStates.writeGoal(sessionId, goalInput);
+          const slowGoalTask = { ...goalTask("c1"), description: "slow work" };
+          yield* goalStates.writePlan(sessionId, {
+            summary: "Goal tasks",
+            goalTasks: [slowGoalTask],
             risks: [],
             openQuestions: [],
             status: "ready",
           });
-          const goalInstanceId = (yield* workflows.goalInstanceId(sessionId))!;
-          yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
-          // The card's response waits, so its agent stays at work until the test lets it go.
-          yield* CardAgent.pipe(
+          const goalInstanceId = (yield* goalStates.goalInstanceId(sessionId))!;
+          yield* idleBoard({ goalInstanceId, projectRoot: project.root });
+          // The Goal task's response waits, so its agent stays at work until the test lets it go.
+          yield* GoalTaskAgent.pipe(
             current,
-            Effect.flatMap((cards) =>
-              cards.run({
+            Effect.flatMap((goalTasks) =>
+              goalTasks.run({
                 sessionId,
                 projectId: project.id,
                 goalInstanceId,
-                card: { ...step, status: "ready", evidence: [] },
+                goalTask: { ...slowGoalTask, status: "ready", evidence: [] },
                 attemptNo: 1,
                 worktree: { toolRoot: project.root, deniedRoots: [] },
-                continuation: false,
+
                 previousRun: Option.none(),
                 notes: [],
                 generation: 1,
@@ -2413,15 +2477,15 @@ testAgent({ testProvider: { delayedResponseGate: workingResponse.waitFor } })(
             Effect.forkChild,
           );
           const atWork = () => agentsAtWork.at(-1)?.agents ?? [];
-          yield* until(() => atWork().length > 0, "the card's agent in the editor");
+          yield* until(() => atWork().length > 0, "the Goal task's agent in the editor");
           expect(agentsAtWork.at(-1)).toEqual({
             sessionId,
-            agents: [{ id: expect.any(String), title: "카드 작업: Card c1" }],
+            agents: [{ id: expect.any(String), title: "Goal 태스크 작업: Goal task c1" }],
           });
-          // With no prompt open the stop reaches the app's own stop, which pauses the Goal's board.
+          // With no prompt open the stop reaches the engine's own stop, which pauses the Goal's board.
           yield* sdk(() => agent.notify(acp.methods.agent.session.cancel, { sessionId }));
           yield* until(
-            Effect.map(workflows.get(sessionId), ({ goal }) => goal?.status === "paused"),
+            Effect.map(goalStates.get(sessionId), ({ goal }) => goal?.status === "paused"),
             "the Goal paused by the editor's stop",
           );
           yield* Effect.sync(workingResponse.release);
@@ -2442,7 +2506,7 @@ testAgent({
     }),
   },
 })("ACP agent bridge context meter", (it) => {
-  it.effect("comes with where the app compacts the conversation", () =>
+  it.effect("comes with where the engine compacts the conversation", () =>
     Effect.gen(function* () {
       const { newSession, prompt, updates } = yield* editor();
       yield* prompt(yield* newSession, "hello");

@@ -16,12 +16,12 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { LanguageModel, Prompt, type Response, type Tool } from "effect/ai";
-import { GlobalConfig } from "../src/config/global-config.ts";
-import { SecretStore } from "../src/config/secrets.ts";
-import { defaultStorageRoot } from "../src/config/storage-root.ts";
+import { GlobalSettings } from "../src/settings/global.ts";
+import { SecretStore } from "../src/secrets/store.ts";
+import { defaultStorageFolder } from "../src/settings/storage-folder.ts";
 import { Kagi } from "../src/kagi/kagi.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
-import { globalMcpFile } from "../src/mcp/config.ts";
+import { globalMcpFile } from "../src/mcp/server-settings.ts";
 import { McpServers } from "../src/mcp/servers.ts";
 import { optionsKey } from "../src/model/prompt.ts";
 import { collectResponse } from "../src/model/response.ts";
@@ -36,7 +36,6 @@ import {
 import { ProviderRegistry } from "../src/providers/registry.ts";
 import { homeDirectory } from "../src/runtime/host-system.ts";
 import { runNativeEffect } from "../src/runtime/native-effect.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path } from "../src/runtime/synchronous-path.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
 import { fakeEmbedderLayer } from "../src/testing/fake-embedder.ts";
@@ -68,7 +67,7 @@ const answer: ReadonlyArray<Response.StreamPartEncoded> = [
 ];
 
 const delegationId = "call-subagent";
-const delegationArguments = '{"task":"Answer ok."}';
+const delegationArguments = '{"request":"Answer ok."}';
 const delegation: ReadonlyArray<Response.StreamPartEncoded> = [
   { type: "response-metadata", modelId: selection.model },
   { type: "tool-params-start", id: delegationId, name: "run_subagent" },
@@ -113,7 +112,7 @@ const signedIn = Effect.succeed(AuthConnectionState["signed-in"]({ provider: "op
 const registry = (model: LanguageModel.LanguageModel) =>
   Layer.effect(
     ProviderRegistry,
-    Effect.map(GlobalConfig, (config) => {
+    Effect.map(GlobalSettings, (config) => {
       const configuration: ProviderConfiguration = {
         provider: "openai",
         auth: {
@@ -199,8 +198,8 @@ const firstRequests = Effect.fn("eval.promptOverhead")(function* () {
     onNone: () => Effect.as(fs.makeDirectory(join(base, "project")), join(base, "project")),
     onSome: Effect.succeed,
   });
-  // The user's global MCP servers, read from their storage root; nothing is written there.
-  const userMcp = globalMcpFile(yield* defaultStorageRoot);
+  // The user's global MCP servers, read from their storage folder; nothing is written there.
+  const userMcp = globalMcpFile(yield* defaultStorageFolder);
   yield* Effect.when(
     Effect.andThen(
       fs.makeDirectory(storage, { recursive: true }),
@@ -218,15 +217,15 @@ const firstRequests = Effect.fn("eval.promptOverhead")(function* () {
       interpretAutomatically: false,
       summarizeAutomatically: false,
       importsHome: home,
-      importsWatching: false,
-      sweepSecrets: false,
+      watchConversationImports: false,
+      redactStoredSecrets: false,
       secrets: SecretStore.memory,
       skillsHome: Option.isSome(configuredRoot) ? yield* homeDirectory : home,
     }),
   );
   return yield* Effect.provideContext(
     Effect.gen(function* () {
-      yield* (yield* GlobalConfig).update(selection);
+      yield* (yield* GlobalSettings).update(selection);
       const project = yield* (yield* Projects).add(projectRoot);
       yield* Effect.when(enableEverything(project), Effect.succeed(Option.isSome(configuredRoot)));
       const session = yield* (yield* Sessions).create(project.id);

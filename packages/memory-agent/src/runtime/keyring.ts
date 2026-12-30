@@ -32,7 +32,7 @@ type FailureReason = SecretFileStoreFailed["reason"];
 /** A keychain call failed, or the encrypted secret directory could not be used. */
 export type KeyringFailure = SecretFileStoreFailed | Cause.UnknownError;
 
-/** The entry operations the app uses, over `@napi-rs/keyring`'s `AsyncEntry` or an encrypted file. */
+/** The entry operations the engine uses, over `@napi-rs/keyring`'s `AsyncEntry` or an encrypted file. */
 export interface KeyringEntry {
   /** Null when nothing is stored. */
   readonly getPassword: Effect.Effect<string | null, KeyringFailure>;

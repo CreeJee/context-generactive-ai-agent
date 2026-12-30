@@ -7,14 +7,12 @@ import { path } from "../runtime/synchronous-path.ts";
  * reads the file system, and nothing here reads sh as a shell would: each check is an allowlist
  * that answers the careful way for any text it cannot read.
  *
- * - {@link looksOnly}: the script only looks, so it runs without asking.
- * - {@link runsArguments}: the script runs its arguments as a command, so one approval of it
- *   would cover any command.
+ * - {@link isReadOnlyScript}: the script only looks, so it runs without asking.
  * - {@link pathsLeaving}: the paths a script names outside the folders it may change.
  * - {@link gitStateChange}: a `git` step that is not known to leave the repository as it is.
  *
- * What a `true` from `looksOnly` does not promise: a program the repository's git settings name
- * (`core.fsmonitor`, a diff driver) runs with read-only git commands too, and what a name on
+ * What a `true` from `isReadOnlyScript` does not promise: a program the repository's git settings
+ * name (`core.fsmonitor`, a diff driver) runs with read-only git commands too, and what a name on
  * `PATH` points to is not looked at.
  */
 
@@ -253,7 +251,7 @@ const readOnlyGitStep = (words: ReadonlyArray<string>): boolean => {
  * The programs that only look, each with the arguments it only looks with. Adding a program is
  * adding a line here.
  */
-const lookingPrograms = {
+const readOnlyPrograms = {
   // Steps that set up the shell.
   cd: (args) => args.length === 1,
   true: anyArguments,
@@ -380,7 +378,7 @@ const reachesOutside = (spelling: string) =>
   (spelling.startsWith("/") || spelling.startsWith("~") || spelling.split("/").includes(".."));
 
 /** Whether one command only looks. `piped` commands read a pipe, which a version question has none of. */
-const looksOnlyPiece = (piece: Piece, piped: boolean): boolean => {
+const isReadOnlyPiece = (piece: Piece, piped: boolean): boolean => {
   const [program = "", ...args] = texts(piece);
   return (
     ![program, ...args]
@@ -390,7 +388,7 @@ const looksOnlyPiece = (piece: Piece, piped: boolean): boolean => {
     !/^[A-Za-z_][A-Za-z0-9_]*=/u.test(program) &&
     !program.includes("/") &&
     ((!piped && asksVersion(program, args)) ||
-      Option.match(lookup<ArgumentRule>(lookingPrograms, program), {
+      Option.match(lookup<ArgumentRule>(readOnlyPrograms, program), {
         onNone: () => false,
         onSome: (rule) => rule(args),
       }))
@@ -402,33 +400,34 @@ const looksOnlyPiece = (piece: Piece, piped: boolean): boolean => {
  * input redirection, globs (the shell would expand them into names no check here sees), any
  * output redirection left after {@link withoutQuietRedirections}, and a lone `&`.
  */
-const neverLooking = /[$`\\(){}<>*?[]|(?<!&)&(?!&)/u;
+const neverReadOnly = /[$`\\(){}<>*?[]|(?<!&)&(?!&)/u;
 
 /**
  * True when every command of a POSIX sh script only looks: read-only git, a tool's version, text
  * filters over files below the working folder. It is an allowlist, so `false` means "not known to
  * only look", not "dangerous": such a script takes the approval path.
  */
-export const looksOnly = (script: string): boolean => {
-  if (neverLooking.test(withoutQuietRedirections(script))) return false;
+export const isReadOnlyScript = (script: string): boolean => {
+  if (neverReadOnly.test(withoutQuietRedirections(script))) return false;
   const { steps, unreadable } = scan(script);
   return (
     !unreadable &&
     steps.length > 0 &&
-    steps.every((step) => step.every((piece, index) => looksOnlyPiece(piece, index > 0)))
+    steps.every((step) => step.every((piece, index) => isReadOnlyPiece(piece, index > 0)))
   );
 };
 
 /**
- * {@link looksOnly} for the host a script runs on. It reads POSIX sh; on Windows a script runs in
- * `cmd.exe`, which reads it another way, so nothing there counts as only looking.
+ * {@link isReadOnlyScript} for the host a script runs on. It reads POSIX sh; on Windows a script
+ * runs in `cmd.exe`, which reads it another way, so nothing there counts as read-only.
  */
-export const looksOnlyOn: {
+export const isReadOnlyScriptOn: {
   (script: string): (platform: NodeJS.Platform) => boolean;
   (platform: NodeJS.Platform, script: string): boolean;
 } = EffectFunction.dual(
   2,
-  (platform: NodeJS.Platform, script: string): boolean => platform !== "win32" && looksOnly(script),
+  (platform: NodeJS.Platform, script: string): boolean =>
+    platform !== "win32" && isReadOnlyScript(script),
 );
 
 /** Words that run nothing of their own; the program after them is what counts. */
@@ -458,86 +457,6 @@ const fromProgram = (piece: Piece): Piece =>
   Arr.dropWhile(piece, (word) => isAssignment(word) || HashSet.has(prefixWords, word.raw));
 
 const baseName = (program: string) => program.split("/").at(-1) ?? "";
-
-const expands = (word: Word) => /[$`]/u.test(word.raw);
-
-/**
- * A word holding a command substitution this reading cannot follow: its parentheses or backticks
- * do not pair up inside the word, or the command inside it names a variable.
- */
-const opaqueSubstitution = ({ raw }: Word) => {
-  const count = (pattern: RegExp) => Array.from(raw.matchAll(pattern)).length;
-  return (
-    /\$\(|`/u.test(raw) &&
-    (raw.replaceAll("$(", "").includes("$") ||
-      count(/\(/gu) !== count(/\)/gu) ||
-      count(/`/gu) % 2 !== 0)
-  );
-};
-
-/** Shell words that run nothing, so an expanded argument of theirs is only a value. */
-const inertPrograms = HashSet.make(
-  "echo",
-  "printf",
-  "[",
-  "test",
-  "cd",
-  "shift",
-  "exit",
-  "return",
-  "local",
-  "case",
-  "for",
-);
-/** Interpreters that hand the arguments after a script's path to that script. */
-const scriptInterpreters = HashSet.make("node", "python", "python3");
-/** Interpreter options that take code or a module to run, so no script path is certain. */
-const codeOptions = ["-e", "-c", "-p", "-r", "-m"];
-const longCodeOptions = ["--eval", "--import", "--require"];
-const shells = HashSet.make("sh", "bash", "zsh", "dash", "ksh");
-
-/** Whether one command runs what the script's arguments hold. `piped` commands read a pipe. */
-const pieceRunsArguments = (piece: Piece, piped: boolean): boolean => {
-  const [program, ...args] = fromProgram(piece);
-  if (program === undefined) return false;
-  const name = baseName(program.text);
-  if (expands(program) || name === "eval" || (piped && HashSet.has(shells, name))) return true;
-  if (HashSet.has(inertPrograms, name)) return false;
-  const separator = args.findIndex((word) => word.raw === "--");
-  const interpreterTakesScript =
-    HashSet.has(scriptInterpreters, name) &&
-    !args.some(
-      (word) =>
-        codeOptions.includes(word.text) ||
-        longCodeOptions.some((option) => word.text.startsWith(option)),
-    );
-  return args.some((word, index) => {
-    const afterSeparator = separator !== -1 && index > separator;
-    const afterScriptPath =
-      interpreterTakesScript &&
-      args.slice(0, index).some((before) => !expands(before) && !before.text.startsWith("-"));
-    return expands(word) && !afterSeparator && !afterScriptPath;
-  });
-};
-
-/**
- * True when a sh skill's script runs its arguments as a command, so that approving it once would
- * approve any command. An allowlist: a word with `$` or a backtick may stand only where it cannot
- * become a program or an option, which is after a literal `--`, as an argument of a shell word that runs
- * nothing, on the right of an assignment, or after the script path of `node` or `python`.
- * Everything else is `true`, as is a script this reading cannot follow.
- */
-export const runsArguments = (script: string): boolean => {
-  const { steps, unreadable } = scan(script);
-  return (
-    unreadable ||
-    steps.some((step) =>
-      step.some(
-        (piece, index) => piece.some(opaqueSubstitution) || pieceRunsArguments(piece, index > 0),
-      ),
-    )
-  );
-};
 
 /** A `git` command without the `-C <folder>` before its subcommand. */
 const withoutGitFolder = ([git = "", ...words]: ReadonlyArray<string>): ReadonlyArray<string> =>

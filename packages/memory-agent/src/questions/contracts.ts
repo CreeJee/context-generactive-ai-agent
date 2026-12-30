@@ -2,36 +2,36 @@ import { Schema } from "effect";
 
 /**
  * A Goal's domain questions (도메인 질문) and agent assumptions (에이전트 가정), kept in
- * goal_questions and goal_assumptions apart from the Goal artifact's assumptions and openQuestions.
+ * domain_questions and agent_assumptions apart from the Goal artifact's assumptions and openQuestions.
  */
 
-export const QuestionOrigin = Schema.Literals(["new_spec", "legacy_behavior_confirmation"]);
-export type QuestionOrigin = typeof QuestionOrigin.Type;
+const QuestionOrigin = Schema.Literals(["new_spec", "legacy_behavior_confirmation"]);
+type QuestionOrigin = typeof QuestionOrigin.Type;
 
 /** One answer option: what whoever answers will see happen and what it costs to build. */
-export const QuestionChoice = Schema.Struct({
+const QuestionChoice = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   experience: Schema.String,
   buildCost: Schema.String,
 });
-export type QuestionChoice = typeof QuestionChoice.Type;
+type QuestionChoice = typeof QuestionChoice.Type;
 
-/** How an answer was taken in (4-A 재조정). */
-export const AnswerResolution = Schema.Literals([
+/** How an answer was applied, including whether it needs Goal Task Reconciliation. */
+const AnswerResolution = Schema.Literals([
   "confirmed_default",
   "applied_pre_merge",
   "reconciling",
   "unapplied_post_merge",
 ]);
-export type AnswerResolution = typeof AnswerResolution.Type;
+type AnswerResolution = typeof AnswerResolution.Type;
 
-/** A follow-up Goal proposed for an answer that arrived after the merge; never started on its own. */
-export const SuggestedGoal = Schema.Struct({
+/** A follow-up Goal proposed for an answer not applied to the current Goal; never started on its own. */
+const SuggestedGoal = Schema.Struct({
   statement: Schema.String,
   rationale: Schema.String,
 });
-export type SuggestedGoal = typeof SuggestedGoal.Type;
+type SuggestedGoal = typeof SuggestedGoal.Type;
 
 export const QuestionAnswer = Schema.Struct({
   choiceId: Schema.String,
@@ -39,7 +39,7 @@ export const QuestionAnswer = Schema.Struct({
   resolution: AnswerResolution,
   suggestedGoal: Schema.optional(SuggestedGoal),
   answeredAt: Schema.String,
-  reconciledCardIds: Schema.optional(Schema.Array(Schema.String)),
+  reconciledGoalTaskIds: Schema.optional(Schema.Array(Schema.String)),
 });
 export type QuestionAnswer = typeof QuestionAnswer.Type;
 
@@ -54,7 +54,7 @@ export const DomainQuestionInput = Schema.Struct({
   defaultChoiceId: Schema.String,
   defaultRationale: Schema.String,
   affectedRuleIds: Schema.Array(Schema.String),
-  affectedCardIds: Schema.Array(Schema.String),
+  affectedGoalTaskIds: Schema.Array(Schema.String),
 });
 export type DomainQuestionInput = typeof DomainQuestionInput.Type;
 
@@ -66,14 +66,14 @@ export const DomainQuestion = Schema.Struct({
 });
 export type DomainQuestion = typeof DomainQuestion.Type;
 
-export const AssumptionRecorder = Schema.Literals(["planner", "card_agent"]);
-export type AssumptionRecorder = typeof AssumptionRecorder.Type;
+const AssumptionRecorder = Schema.Literals(["planner", "goal_task_agent"]);
+type AssumptionRecorder = typeof AssumptionRecorder.Type;
 
 export const AgentAssumption = Schema.Struct({
   assumptionId: Schema.String,
   summary: Schema.String,
   rationale: Schema.String,
-  cardId: Schema.NullOr(Schema.String),
+  goalTaskId: Schema.NullOr(Schema.String),
   recordedBy: AssumptionRecorder,
   createdAt: Schema.String,
 });

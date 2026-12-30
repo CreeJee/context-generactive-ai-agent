@@ -1,13 +1,13 @@
 /**
  * Scores runs against the judged set and prints only numbers. Per item, against its need's grades:
- * nDCG@10 (gain 2^grade - 1), Recall@20 and MRR over nodes graded 1 or 2, Ans@10 (a node graded 2 in
- * the top 10), and judged@10, the share of the top 10 the judge has graded: an ungraded node counts
+ * nDCG@10 (gain 2^grade - 1), Recall@20 and MRR over memory nodes graded 1 or 2, Ans@10 (a memory node graded 2 in
+ * the top 10), and judged@10, the share of the top 10 the judge has graded: an ungraded memory node counts
  * as not relevant, so a low judged@10 means the run's scores are a lower bound until `judge` grades
- * that run. Items whose need has no relevant node are left out and counted. Slices come from the
+ * that run. Items whose need has no relevant memory node are left out and counted. Slices come from the
  * item and its need, and from the set's slices file. With more than one run, the first is the
  * baseline: per slice, each other run's mean nDCG@10 change against it on the same items, with a 95%
  * interval (normal, from the per-item changes), and its wins and losses. With `complete`, only items whose top 10 every scored run has graded are counted: until the
- * judge has graded every run, an ungraded node would count against one run more than another.
+ * judge has graded every run, an ungraded memory node would count against one run more than another.
  */
 import * as Num from "effect/Number";
 import { Array as Arr, Console, Effect, HashMap, Iterable, Option, Order } from "effect";
@@ -22,7 +22,7 @@ interface ItemScore {
   readonly reciprocal: number;
   readonly answer: number;
   readonly judged: number;
-  /** Every node of the top 10 is graded. */
+  /** Every memory node of the top 10 is graded. */
   readonly complete: boolean;
 }
 
@@ -93,7 +93,7 @@ export const scoreRuns = Effect.fn("searchSet.score")(function* ({
         [
           need,
           HashMap.fromIterable(
-            Iterable.map(rows, (row): readonly [string, number] => [row.node, row.grade]),
+            Iterable.map(rows, (row): readonly [string, number] => [row.memoryNode, row.grade]),
           ),
         ] as const,
     ),
@@ -117,7 +117,7 @@ export const scoreRuns = Effect.fn("searchSet.score")(function* ({
       .map((grades) => ({ item, need, grades })),
   );
   yield* Console.log(
-    `items ${items.length}; with a relevant node ${scorable.length}; judgments ${[...HashMap.values(gradesOf)].reduce((sum, grades) => sum + HashMap.size(grades), 0)}`,
+    `items ${items.length}; with a relevant memory node ${scorable.length}; judgments ${[...HashMap.values(gradesOf)].reduce((sum, grades) => sum + HashMap.size(grades), 0)}`,
   );
   const all = yield* Effect.forEach(
     runs,

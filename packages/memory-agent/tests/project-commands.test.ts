@@ -1,7 +1,7 @@
-import { Array as Arr, Effect, FileSystem, Option } from "effect";
-import { expect, test } from "vite-plus/test";
-import type { RunScope } from "../src/loop/run.ts";
-import { listedCoverage, maxProjectCommands, ProjectCommands } from "../src/projects/commands.ts";
+import { Array as Arr, Effect, FileSystem } from "effect";
+import { expect } from "vite-plus/test";
+import type { RunScope } from "../src/runs/run.ts";
+import { maxProjectCommands, ProjectCommands } from "../src/projects/commands.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
@@ -12,24 +12,6 @@ const scope: RunScope = {
   emit: () => Effect.void,
   inBackground: Effect.ignore,
 };
-
-test("a script counts as listed only when every step starts with a listed command", () => {
-  const commands = [
-    { command: "vp test", purpose: "tests" },
-    { command: "cd packages/api && cargo test", purpose: "API tests" },
-  ];
-  const covered = (script: string) => Option.isSome(listedCoverage(script, commands));
-  expect(covered('vp test run "$@"')).toBe(true);
-  expect(covered("set -e\ncd packages/api\ncargo test -- --nocapture 2>&1 | tail -40")).toBe(true);
-  expect(covered("CI=1 vp test && cargo test")).toBe(true);
-  // Another program that only starts with the same letters, and a step the list does not hold.
-  expect(covered("vp testing")).toBe(false);
-  expect(covered("vp test && node scripts/report.ts")).toBe(false);
-  expect(covered("cd packages/api")).toBe(false);
-  expect(listedCoverage("vp test run", commands)).toEqual(
-    Option.some(`Every step of the script is a command of the project's command list ("vp test").`),
-  );
-});
 
 /** A project of its own, so the command list a test reads is the one it wrote. */
 const freshProject = Effect.gen(function* () {
@@ -73,10 +55,10 @@ testAgent()("project commands", (it) => {
           command: `vp run task-${from + index}`,
           purpose: `task ${from + index}`,
         }));
-      yield* callTool(tool, "save_project_commands", { commands: numbered(maxProjectCommands) });
+      yield* callTool(tool, "edit_project_commands", { commands: numbered(maxProjectCommands) });
       expect(
         yield* failureCode(
-          callTool(tool, "save_project_commands", {
+          callTool(tool, "edit_project_commands", {
             commands: numbered(1, maxProjectCommands),
           }),
         ),
@@ -84,7 +66,7 @@ testAgent()("project commands", (it) => {
       expect(yield* commands.list(project.id)).toHaveLength(maxProjectCommands);
       // Taking one off in the same call makes room.
       expect(
-        yield* callTool(tool, "save_project_commands", {
+        yield* callTool(tool, "edit_project_commands", {
           commands: numbered(1, maxProjectCommands),
           remove: ["vp run task-0"],
         }),
@@ -98,7 +80,7 @@ testAgent()("project commands", (it) => {
       const tool = [(yield* ProjectCommands).toolFor(project.id)];
       expect(
         yield* Effect.exit(
-          callTool(tool, "save_project_commands", {
+          callTool(tool, "edit_project_commands", {
             commands: [{ command: "vp check\nrm -rf build", purpose: "checks" }],
           }),
         ),

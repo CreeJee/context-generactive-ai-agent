@@ -1,0 +1,105 @@
+import { Result, Function as EffectFunction } from "effect";
+import { sha256 } from "../runtime/synchronous-crypto.ts";
+import { Data, Effect, FileSystem, HashSet, Iterable, Path, Schema, Struct } from "effect";
+import type { Project } from "../projects/projects.ts";
+import { RuleSource, Rule, builtInRules } from "./rules.ts";
+
+export const projectRulesPath = ".agents/work-rules.json";
+/** The file's name up to release 0.11.4; read where the project has no file of the new name. */
+const oldRulesPath = ".agents/workflow-rules.json";
+const maxProjectRuleCharacters = 32_000;
+/** Size past which the rule file cannot fit: UTF-8 spends at most 3 bytes per UTF-16 unit. */
+const maxProjectRuleBytes = maxProjectRuleCharacters * 3;
+const ProjectRuleFile = Schema.Struct({
+  rules: Schema.Array(Rule.mapFields(Struct.omit(["source"]))),
+});
+// Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
+const decodeProjectRules = EffectFunction.flow(
+  Schema.decodeUnknownResult(Schema.fromJsonString(ProjectRuleFile)),
+  Result.getOrThrow,
+);
+
+export interface RuleSourceProblem {
+  readonly source: string;
+  readonly problem: "too_large" | "unreadable" | "invalid";
+}
+
+export interface LoadedRuleSources {
+  readonly rules: readonly Rule[];
+  readonly problems: readonly RuleSourceProblem[];
+}
+
+export type StructuredRuleOrigin = Data.TaggedEnum<{
+  project: { readonly path: string };
+}>;
+export const StructuredRuleOrigin = Data.taggedEnum<StructuredRuleOrigin>();
+
+const digest = (text: string) => sha256(text);
+const sourceName = StructuredRuleOrigin.$match({
+  project: ({ path }) => path,
+});
+const ruleSource = (origin: StructuredRuleOrigin, contentHash: string): RuleSource =>
+  StructuredRuleOrigin.$match(origin, {
+    project: ({ path }) => RuleSource.cases.project.make({ path, contentHash }),
+  });
+
+/** Decode the structured rule resource format of project rule files. */
+const structuredRules: {
+  (origin: StructuredRuleOrigin): (text: string) => ReturnType<typeof structuredRulesBody>;
+} & typeof structuredRulesBody = EffectFunction.dual(2, structuredRulesBody);
+function structuredRulesBody(text: string, origin: StructuredRuleOrigin): LoadedRuleSources {
+  try {
+    const decoded = decodeProjectRules(text);
+    const ids = decoded.rules.map((rule) => rule.id);
+    const builtInIds = HashSet.fromIterable(Iterable.map(builtInRules, (rule) => rule.id));
+    if (
+      HashSet.size(HashSet.fromIterable(ids)) !== ids.length ||
+      ids.some((id) => HashSet.has(builtInIds, id))
+    )
+      return { rules: [], problems: [{ source: sourceName(origin), problem: "invalid" }] };
+    const contentHash = digest(text);
+    return {
+      rules: decoded.rules.map((rule) => ({ ...rule, source: ruleSource(origin, contentHash) })),
+      problems: [],
+    };
+  } catch {
+    return { rules: [], problems: [{ source: sourceName(origin), problem: "invalid" }] };
+  }
+}
+
+/**
+ * Explicit project rules are data, not inferred prose. AGENTS.md remains human/model guidance;
+ * structured rules live in this bounded, schema-checked resource. Skills are not
+ * rules: the model finds them with find_skill.
+ * TODO(organization-rules): let admins opt into trusted MCP resources/prompts as centrally
+ * managed recommended guidance. Keep discovery, trust review and source status out of the MVP.
+ */
+export const loadProjectRules = Effect.fn("loadProjectRules")(function* (project: Project) {
+  const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const hasNewFile = yield* fs
+    .exists(paths.join(project.root, projectRulesPath))
+    .pipe(Effect.orElseSucceed(() => true));
+  const path = hasNewFile ? projectRulesPath : oldRulesPath;
+  const absolute = paths.join(project.root, path);
+  const problem = (kind: RuleSourceProblem["problem"]): LoadedRuleSources => ({
+    rules: [],
+    problems: [{ source: absolute, problem: kind }],
+  });
+  const read = Effect.gen(function* (): Effect.fn.Return<
+    LoadedRuleSources,
+    import("effect/PlatformError").PlatformError
+  > {
+    if (!(yield* fs.exists(absolute))) return { rules: [], problems: [] };
+    const stats = yield* fs.lstat(absolute);
+    if (stats.type !== "File") return problem("unreadable");
+    if (stats.size > BigInt(maxProjectRuleBytes)) return problem("too_large");
+    const text = yield* fs.readFileString(absolute);
+    if (text.length > maxProjectRuleCharacters) return problem("too_large");
+    const loaded = structuredRules(text, StructuredRuleOrigin.project({ path }));
+    return loaded.problems.length === 0 ? loaded : problem("invalid");
+  });
+  return yield* read.pipe(
+    Effect.catchTag("PlatformError", () => Effect.succeed(problem("unreadable"))),
+  );
+});

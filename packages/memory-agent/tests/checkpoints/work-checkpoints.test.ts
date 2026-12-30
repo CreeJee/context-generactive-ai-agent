@@ -1,11 +1,11 @@
 import { layer } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Option, Path } from "effect";
 import { expect } from "vite-plus/test";
-import { WorkCheckpoints } from "../../src/checkpoints/work-checkpoints.ts";
+import { WorkspaceCheckpoints } from "../../src/checkpoints/work-checkpoints.ts";
 import type { ToolScope } from "../../src/files/paths.ts";
-import type { RunHook, RunScope } from "../../src/loop/run.ts";
+import type { RunHook, RunScope } from "../../src/runs/run.ts";
 import { nodePlatformLayer } from "../../src/runtime/node-platform.ts";
-import { git } from "../../src/testing/kanban.ts";
+import { git } from "../../src/testing/goal-board.ts";
 import { committedRepository, emptyRepository } from "./repository.ts";
 
 /** What of the user's a point must leave as it was. */
@@ -26,14 +26,14 @@ const checkpointRefs = (repository: string) =>
     text.split("\n").filter((line) => line.length > 0),
   );
 
-layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) => {
+layer(WorkspaceCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) => {
   it.effect(
     "holds changed and new files, without the ignored ones, and leaves the user's git",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const checkpoints = yield* WorkCheckpoints;
+        const checkpoints = yield* WorkspaceCheckpoints;
         const repository = yield* committedRepository;
         yield* fs.writeFileString(path.join(repository, "a.txt"), "changed\n");
         yield* fs.writeFileString(path.join(repository, "new.txt"), "new\n");
@@ -75,7 +75,7 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
       const repository = yield* emptyRepository;
       yield* fs.writeFileString(path.join(repository, "first.txt"), "first\n");
       const taken = yield* Effect.flatMap(
-        (yield* WorkCheckpoints).take({ root: repository, sessionId: "s", key: "k" }),
+        (yield* WorkspaceCheckpoints).take({ root: repository, sessionId: "s", key: "k" }),
         Effect.fromOption,
       );
       expect(taken.head).toBeNull();
@@ -88,7 +88,7 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
 
   it.effect("a run in a copy of the project takes a point unless the board started it", () =>
     Effect.gen(function* () {
-      const checkpoints = yield* WorkCheckpoints;
+      const checkpoints = yield* WorkspaceCheckpoints;
       const repository = yield* committedRepository;
       const scope = (runId: string): RunScope => ({
         threadId: "s",
@@ -109,7 +109,7 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
           );
         });
       const copy = { deniedRoots: [], userRoot: "/elsewhere" };
-      yield* admitted({ ...copy, boardRun: true }, "card");
+      yield* admitted({ ...copy, boardRun: true }, "goalTask");
       expect(yield* checkpointRefs(repository)).toEqual([]);
       yield* admitted(copy, "thread");
       expect(yield* checkpointRefs(repository)).toEqual([
@@ -121,7 +121,7 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
   it.effect("takes nothing outside a repository or for an id that cannot name a ref", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const checkpoints = yield* WorkCheckpoints;
+      const checkpoints = yield* WorkspaceCheckpoints;
       const folder = yield* fs.makeTempDirectoryScoped();
       expect(yield* checkpoints.take({ root: folder, sessionId: "s", key: "k" })).toEqual(
         Option.none(),
@@ -138,7 +138,7 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
     "keeps a conversation's newest 50 points",
     () =>
       Effect.gen(function* () {
-        const checkpoints = yield* WorkCheckpoints;
+        const checkpoints = yield* WorkspaceCheckpoints;
         const repository = yield* committedRepository;
         const keys = Array.from({ length: 51 }, (_, index) => `k${String(index).padStart(2, "0")}`);
         yield* Effect.forEach(
@@ -156,7 +156,7 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const checkpoints = yield* WorkCheckpoints;
+      const checkpoints = yield* WorkspaceCheckpoints;
       const repository = yield* committedRepository;
       const file = (name: string) => path.join(repository, name);
       const slot = { root: repository, sessionId: "s", running: Effect.succeed(false) };
@@ -195,7 +195,7 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const checkpoints = yield* WorkCheckpoints;
+      const checkpoints = yield* WorkspaceCheckpoints;
       const repository = yield* committedRepository;
       const file = (name: string) => path.join(repository, name);
       const slot = { root: repository, sessionId: "s", running: Effect.succeed(false) };
@@ -223,7 +223,7 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const checkpoints = yield* WorkCheckpoints;
+      const checkpoints = yield* WorkspaceCheckpoints;
       const repository = yield* committedRepository;
       const slot = { root: repository, sessionId: "s", key: "before" };
       yield* checkpoints.take(slot);

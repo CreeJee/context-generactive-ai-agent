@@ -27,10 +27,10 @@ import { optionalProperty } from "../optional-property.ts";
 import type { RunTool } from "./run-tool.ts";
 
 /**
- * TanStack's checks of tool input against JSON Schema (`@tanstack/ai` input-validation), which the
- * app keeps now that the loop decodes calls itself, with the same validator. Arguments that fail the tool's schema are converted toward the JSON Schema the
- * model was sent: `"5"` for 5, `"true"` for true, `null` for an optional field left out. They are
- * decoded again only when that makes them fit; otherwise the first failure is what the model reads.
+ * Checks and repairs of tool input. Arguments that fail the tool's schema are converted toward the
+ * JSON Schema the model was sent: `"5"` for 5, `"true"` for true, `null` for an optional field left
+ * out. They are decoded again only when that makes them fit; otherwise the first failure is what
+ * the model reads.
  */
 
 type JsonObject = Extract<JsonValue, { readonly [key: string]: JsonValue }>;
@@ -506,9 +506,8 @@ const unreadable = (error: Error) =>
     .trim();
 
 /**
- * What is wrong with `value` against the JSON Schema `schema`, as TanStack's `validateJsonSchema`
- * reported it: each failed check as `location: error`, or why the schema could not be read. Nothing
- * when the value fits.
+ * What is wrong with `value` against the JSON Schema `schema`: each failed check as
+ * `location: error`, or why the schema could not be read. Nothing when the value fits.
  */
 export const jsonSchemaIssues = ({
   schema,

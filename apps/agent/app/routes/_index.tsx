@@ -17,7 +17,7 @@ export default function EngineStatusPage() {
       </h1>
       <p className="text-sm leading-6 text-muted-foreground">
         <Trans>
-          대화, Goal 칸반 보드, 설정 UI는 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다.
+          대화, Goal 보드, 설정 화면은 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다.
         </Trans>
       </p>
       <div className="flex items-center gap-3 text-sm">

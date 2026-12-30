@@ -34,8 +34,8 @@ export type OwnerSetup = typeof OwnerSetup.Type;
 
 /**
  * A worker that only reads: it searches the owner's vector and lexical indexes in place, in the
- * same process, so reads run beside the owner's writes and beside each other
- * (docs/vector-index-design.md, step 3). It takes only `memory-search` and `memory-coverage`.
+ * same process, so reads run beside the owner's writes and beside each other.
+ * It takes only `memory-search` and `memory-coverage`.
  */
 export const ReaderSetup = Schema.Struct({
   kind: Schema.Literal("reader"),
@@ -54,7 +54,7 @@ export type ReaderSetup = typeof ReaderSetup.Type;
 export const WorkerSetup = Schema.Union([OwnerSetup, ReaderSetup]);
 export type WorkerSetup = typeof WorkerSetup.Type;
 
-/** A node as the lexical index holds it: its text, searched in its project. */
+/** A memory node as the lexical index holds it: its text, searched in its project. */
 export const LexicalDocument = Schema.Struct({
   seq: Schema.Int,
   project: Schema.String,
@@ -124,13 +124,12 @@ export const OwnerReply = Schema.TaggedUnion({
     ids,
     scores: Schema.Array(Schema.Finite),
     size: Schema.Int,
-    /** Monotonic worker window around the synchronous native call, no user data. */
+    /** The worker thread's CPU time in the synchronous native call. */
     workerCpuUs: Schema.optional(Schema.Finite),
-    nativeWindow: Schema.optional(Schema.Struct({ startNs: Schema.String, endNs: Schema.String })),
   },
   "controlled-result": {
     ...correlation,
-    outcome: Schema.Literals([
+    status: Schema.Literals([
       "success",
       "cancelled",
       "budget-exceeded",
@@ -177,7 +176,7 @@ export class NativeOwnerFailed extends Schema.TaggedError<
 }) {
   override get message() {
     return this.reason === "lease-unavailable"
-      ? "Vector index is held by another process using the same storage root"
+      ? "Vector index is held by another process using the same storage folder"
       : `Native search owner failed: ${this.reason}`;
   }
 }
@@ -193,8 +192,8 @@ export const OwnerReady = Schema.Struct({
 export type OwnerReady = typeof OwnerReady.Type;
 
 /** Waits for the owner's setup; its failure is the reason the owner could not start. */
-export const Open = Rpc.make("Open", { success: OwnerReady, error: NativeOwnerFailed });
-export const Execute = Rpc.make("Execute", {
+const Open = Rpc.make("Open", { success: OwnerReady, error: NativeOwnerFailed });
+const Execute = Rpc.make("Execute", {
   payload: OwnerCommand,
   success: OwnerReply,
   error: NativeOwnerFailed,

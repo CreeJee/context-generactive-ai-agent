@@ -1,14 +1,15 @@
 import { Effect, HashSet } from "effect";
 import { expect } from "vite-plus/test";
-import { KanbanTools } from "../src/kanban/tools.ts";
-import { recordCardVerdict, yieldCard } from "../src/kanban/subagent-card-agent.ts";
-import { ProgressMemos } from "../src/memory/progress-memo.ts";
+import { BoardTools } from "../src/goal-board/tools.ts";
+import {
+  recordVerificationResult,
+  requestGoalTaskDecision,
+} from "../src/goal-board/goal-task-agent-runner.ts";
+import { AgentProgressMemos } from "../src/memory/progress-memo.ts";
 import { ProjectCommands } from "../src/projects/commands.ts";
-import { ProjectVocabularyTerms } from "../src/projects/vocabulary-terms.ts";
-import { SessionDispatches } from "../src/sessions/dispatches.ts";
+import { ProjectVocabulary } from "../src/projects/project-vocabulary.ts";
 import { Subagents } from "../src/subagents/subagents.ts";
 import { ApprovedTools } from "../src/tools/approved.ts";
-import { BackgroundTasks } from "../src/tools/background.ts";
 import { CodeTools } from "../src/tools/code.ts";
 import { approvalRequiredToolNames } from "../src/tools/definitions.ts";
 import {
@@ -17,14 +18,13 @@ import {
   readOnlyToolNames,
 } from "../src/tools/effects.ts";
 import { FileTools } from "../src/tools/files.ts";
-import { kagiToolNames } from "../src/tools/kagi.ts";
+
 import { MemoryToolScope, MemoryTools } from "../src/tools/memory.ts";
-import { OutsideTools } from "../src/tools/outside.ts";
-import { listReportEvidence, readReportItem } from "../src/tools/report-evidence.ts";
+import { ProjectExternalFileTools } from "../src/tools/outside-project.ts";
 import { SkillTools } from "../src/tools/skills.ts";
-import { WebTools } from "../src/tools/web-fetch.ts";
-import { recordAssumption } from "../src/workflow/question-tools.ts";
-import { WorkflowTools } from "../src/workflow/tools.ts";
+import { WebTools } from "../src/tools/web-page.ts";
+import { recordAgentAssumption } from "../src/goals/question-tools.ts";
+import { GoalTools } from "../src/goals/tools.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
 
 const unclassified = (names: readonly string[]) =>
@@ -47,31 +47,22 @@ testAgent()("builtin tool effects", (it) => {
           Effect.succeed([]),
         );
         const files = (yield* FileTools).toolsFor(project);
-        const outside = (yield* OutsideTools).toolsFor(project);
-        const approved = (yield* ApprovedTools).toolsFor(project, session.id);
+        const outside = (yield* ProjectExternalFileTools).toolsFor(project);
+        const approved = (yield* ApprovedTools).toolsFor(project);
         const skills = yield* (yield* SkillTools).toolsFor(project, session.id);
         const web = yield* (yield* WebTools).runTools;
-        const workflowTools = yield* WorkflowTools;
+        const goalTools = yield* GoalTools;
         const workflow = (["chat", "planning", "running", "completed"] as const).flatMap((phase) =>
-          workflowTools.toolsFor(session.id, phase, binding.runId),
+          goalTools.toolsFor(session.id, phase, binding.runId),
         );
-        const kanban = (yield* KanbanTools).toolsFor(session.id, binding.runId);
-        const background = (yield* BackgroundTasks).toolsFor(session.id);
-        const memos = (yield* ProgressMemos).toolFor(binding);
+        const boardTools = (yield* BoardTools).toolsFor(session.id, binding.runId);
+        const memos = (yield* AgentProgressMemos).toolFor(binding);
         const commands = (yield* ProjectCommands).toolFor(project.id);
-        const terms = (yield* ProjectVocabularyTerms).toolFor(project.id);
-        const notify = (yield* SessionDispatches).notifyToolFor({
-          projectId: project.id,
-          fromSessionId: session.id,
-          fromRunId: binding.runId,
-          needsApproval: true,
-          wake: () => Effect.void,
-          left: () => Effect.void,
-        });
+        const editVocabulary = (yield* ProjectVocabulary).toolFor(project.id);
         const children = yield* (yield* Subagents).toolsFor({
           project,
           sessionId: session.id,
-          runId: binding.runId,
+          parentRunId: binding.runId,
           selection: { provider: "openai", model: "fast-1", reasoningEffort: "low" },
           abortSignal: yield* Effect.abortSignal,
           tools: [],
@@ -91,20 +82,17 @@ testAgent()("builtin tool effects", (it) => {
           ...skills.tools.map((entry) => entry.tool.name),
           ...web.map((entry) => entry.tool.name),
           ...workflow.map((entry) => entry.tool.name),
-          ...kanban.map((entry) => entry.tool.name),
-          ...background.map((entry) => entry.tool.name),
+          ...boardTools.map((entry) => entry.tool.name),
           memos.tool.name,
           commands.tool.name,
-          terms.tool.name,
-          notify.tool.name,
-          listReportEvidence.name,
-          readReportItem.name,
+          editVocabulary.tool.name,
           ...children.tools.map((entry) => entry.tool.name),
           programs.runCode.tool.name,
-          ...kagiToolNames,
-          recordCardVerdict.name,
-          yieldCard.name,
-          recordAssumption.name,
+          "kagi_search",
+          "kagi_extract",
+          recordVerificationResult.name,
+          requestGoalTaskDecision.name,
+          recordAgentAssumption.name,
         ]);
 
         const registeredList = Array.from(registered);
@@ -144,7 +132,7 @@ testAgent()("builtin tool effects", (it) => {
           "find_memory",
           "get_background_result",
           "get_subagent_report",
-          "get_subagent_reports",
+          "read_subagent_reports",
           "wait_subagents",
           "list_report_evidence",
           "read_report_item",

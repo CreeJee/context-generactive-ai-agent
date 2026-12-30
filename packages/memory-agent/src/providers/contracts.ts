@@ -1,54 +1,30 @@
-import type { GlobalConfigFailed } from "../config/global-config.ts";
+import type { GlobalSettingsFailed } from "../settings/global.ts";
 import { Data, type Duration, Effect, Schema, type Scope } from "effect";
 import type { AiError, LanguageModel } from "effect/ai";
 import type { MessageSource } from "../chat-store/schema.ts";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
-/** Persisted model connection ID. Compatible endpoints are not an OpenAI vendor identity. */
+/** Persisted model connection ID. CompatibleEndpoint endpoints are not an OpenAI vendor identity. */
 export const ProviderId = Schema.Literals(["openai", "anthropic", "openai-compatible"]);
 export type ProviderId = typeof ProviderId.Type;
 
-/** Vendor namespaces for account protocols and native tool schemas. */
-export const ProviderVendor = Schema.Literals(["openai", "anthropic"]);
-export type ProviderVendor = typeof ProviderVendor.Type;
-
 /** Account providers supported by the subscription OAuth implementation. */
-export const SubscriptionAccountProvider = ProviderVendor;
+export const SubscriptionAccountProvider = Schema.Literals(["openai", "anthropic"]);
 export type SubscriptionAccountProvider = typeof SubscriptionAccountProvider.Type;
 
-export const NativeToolSupport = Schema.TaggedUnion({
-  "vendor-native": { vendor: ProviderVendor },
-  unsupported: {},
-});
-export type NativeToolSupport = typeof NativeToolSupport.Type;
-
 export const ProviderConnection = JsonTaggedUnion({
-  subscription: {
-    accountProvider: SubscriptionAccountProvider,
-    nativeTools: NativeToolSupport,
-  },
-  "compatible-endpoint": {
-    protocol: Schema.Literal("openai-chat-completions"),
-    nativeTools: NativeToolSupport,
-  },
+  subscription: { accountProvider: SubscriptionAccountProvider },
+  "compatible-endpoint": {},
 });
 export type ProviderConnection = typeof ProviderConnection.Type;
 
-const subscriptionConnection = (vendor: ProviderVendor): ProviderConnection =>
-  ProviderConnection.cases.subscription.make({
-    accountProvider: vendor,
-    nativeTools: NativeToolSupport.cases["vendor-native"].make({ vendor }),
-  });
 const connections = {
-  openai: subscriptionConnection("openai"),
-  anthropic: subscriptionConnection("anthropic"),
-  "openai-compatible": ProviderConnection.cases["compatible-endpoint"].make({
-    protocol: "openai-chat-completions",
-    nativeTools: NativeToolSupport.cases.unsupported.make({}),
-  }),
+  openai: ProviderConnection.cases.subscription.make({ accountProvider: "openai" }),
+  anthropic: ProviderConnection.cases.subscription.make({ accountProvider: "anthropic" }),
+  "openai-compatible": ProviderConnection.cases["compatible-endpoint"].make({}),
 } satisfies Record<ProviderId, ProviderConnection>;
 
-/** Resolve persisted IDs once; consumers dispatch on connection kind and tool support. */
+/** Resolve persisted IDs once; consumers dispatch on the connection kind. */
 export function providerConnection(provider: ProviderId): ProviderConnection {
   return connections[provider];
 }
@@ -69,47 +45,54 @@ export type SubscriptionModelSelection = typeof SubscriptionModelSelection.Type;
  * A compatible model names the endpoint account it is registered on, so a role keeps its endpoint
  * when the selected account changes.
  */
-export const CompatibleModelSelection = Schema.Struct({
+export const CompatibleEndpointModelSelection = Schema.Struct({
   provider: Schema.Literal("openai-compatible"),
   account: Schema.NonEmptyString,
   model: Schema.String,
   reasoningEffort: Schema.String,
 });
-export type CompatibleModelSelection = typeof CompatibleModelSelection.Type;
+export type CompatibleEndpointModelSelection = typeof CompatibleEndpointModelSelection.Type;
 
 /** A model is never identified without its provider, and a compatible one without its account. */
-export const ModelSelection = Schema.Union([SubscriptionModelSelection, CompatibleModelSelection]);
+export const ModelSelection = Schema.Union([
+  SubscriptionModelSelection,
+  CompatibleEndpointModelSelection,
+]);
 export type ModelSelection = typeof ModelSelection.Type;
 
 /**
- * What a catalog is read for: a provider, and for a compatible one the endpoint account. A
- * subscription account, when named, lists its provider's catalog.
+ * What a model list is read for: a provider, and for a compatible one the endpoint account. A
+ * subscription account, when named, lists its provider's model list.
  */
-export type CatalogTarget =
+export type ModelListTarget =
   | Pick<SubscriptionModelSelection, "provider" | "account">
-  | Pick<CompatibleModelSelection, "provider" | "account">;
+  | Pick<CompatibleEndpointModelSelection, "provider" | "account">;
 
 /**
- * The parts a Goal's work is split into: the planner keeps the Goal and writes Plans, the executor
- * works one card, the verifier judges one (docs/decisions.md 2026-11-09).
+ * The parts a Goal's work is split into: the planner keeps the Goal and writes Plans, the Goal task agent
+ * works one Goal task, the verifier judges one.
  */
-export const AgentRole = Schema.Literals(["planner", "executor", "verifier"]);
-export type AgentRole = typeof AgentRole.Type;
+export const GoalModelRole = Schema.Literals(["planner", "goalTaskAgent", "verifier"]);
+export type GoalModelRole = typeof GoalModelRole.Type;
 
 /**
  * The roles the user can give a model of their own: a Goal's roles and the improvement
- * interpreter, which run on the selected model when unset, and find_skill's skill router, which
+ * interpreter, which run on the selected model when unset, and find_skill's skill selection model, which
  * is off when unset.
  */
-export const ModelRole = Schema.Literals([...AgentRole.literals, "improvement", "skillRouter"]);
+export const ModelRole = Schema.Literals([
+  ...GoalModelRole.literals,
+  "improvement",
+  "skillSelection",
+]);
 export type ModelRole = typeof ModelRole.Type;
 
-export const ModelCapabilities = Schema.Struct({
+const ModelCapabilities = Schema.Struct({
   inputModalities: Schema.Array(Schema.Literals(["text", "image"])),
   toolCalling: Schema.Boolean,
   reasoning: Schema.Boolean,
 });
-export type ModelCapabilities = typeof ModelCapabilities.Type;
+type ModelCapabilities = typeof ModelCapabilities.Type;
 
 export const ProviderModel = Schema.Struct({
   provider: ProviderId,
@@ -123,15 +106,11 @@ export const ProviderModel = Schema.Struct({
    * said the server accepts. Subscription models leave it out.
    */
   reasoningEffortsSource: Schema.optionalKey(Schema.Literals(["user", "server", "standard"])),
-  /** Model-advertised input context size, when the provider catalog supplies one. */
+  /** Model-advertised input context size, when the provider model list supplies one. */
   contextWindow: Schema.optional(Schema.Finite),
   capabilities: ModelCapabilities,
 });
 export type ProviderModel = typeof ProviderModel.Type;
-
-/** The user's image-generation preference (`image-feature.ts`). */
-export const ImageFeatureStatus = Schema.Struct({ imageGenerationEnabled: Schema.Boolean });
-export type ImageFeatureStatus = typeof ImageFeatureStatus.Type;
 
 export class ProviderUnavailable extends Schema.TaggedError<
   ProviderUnavailable,
@@ -152,7 +131,7 @@ export class ProviderOperationFailed extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ProviderOperationFailed", {
   provider: ProviderId,
-  operation: Schema.Literals(["auth", "catalog", "model"]),
+  operation: Schema.Literals(["auth", "model list", "model"]),
 }) {}
 
 const signedOut = { provider: ProviderId };
@@ -177,8 +156,6 @@ const AuthConnection = JsonTaggedUnion({
 /** A provider's account connection, in the case its login is in. */
 export type AuthConnectionState = typeof AuthConnection.Type;
 export const AuthConnectionState = Data.taggedEnum<AuthConnectionState>();
-/** The case an `AuthConnectionState` is in. */
-export type AuthStatus = AuthConnectionState["_tag"];
 
 /** An `AuthConnectionState` as the page receives it (`/api/auth`): a pending login's URL is `authUrl`. */
 export const ProviderAuthState = JsonTaggedUnion({
@@ -198,10 +175,10 @@ export interface AuthProvider {
   readonly disconnect: Effect.Effect<AuthConnectionState, ProviderOperationFailed>;
 }
 
-export interface ModelCatalog {
+export interface ModelList {
   readonly provider: ProviderId;
   readonly list: Effect.Effect<ReadonlyArray<ProviderModel>, ProviderOperationFailed>;
-  readonly selected: Effect.Effect<ModelSelection | null, GlobalConfigFailed>;
+  readonly selected: Effect.Effect<ModelSelection | null, GlobalSettingsFailed>;
   readonly acceptsImages: (model: string) => Effect.Effect<boolean, ProviderOperationFailed>;
   readonly cheapestEffort: (selection: ModelSelection) => Effect.Effect<ModelSelection>;
   readonly select: (
@@ -225,7 +202,7 @@ export interface ModelRun {
 }
 
 /**
- * A failed model call as the user sees it: the app's words, never the provider's text. The page
+ * A failed model call as the user sees it: the engine's words, never the provider's text. The page
  * words `code` when there is one.
  */
 export interface ShownFailure {
@@ -240,8 +217,8 @@ export interface RunModel {
   readonly source: typeof MessageSource.Type;
   readonly shownFailure: (error: AiError.AiError) => ShownFailure;
   /**
-   * The provider takes tools it holds back until a discovery answer names them, so a run sends it
-   * every lazy tool from the start (`tools/discovery.ts`).
+   * The provider takes tools it holds back until a read_deferred_tools answer names them, so a run sends it
+   * every deferred tool from the start (`tools/deferred.ts`).
    */
   readonly defersTools?: boolean;
   /** Pinned connection identity for detecting a server change without retaining credentials. */
@@ -271,7 +248,7 @@ export interface AgentModelRuntime {
 export interface ProviderConfiguration {
   readonly provider: ProviderId;
   readonly auth: AuthProvider;
-  readonly models: ModelCatalog;
+  readonly models: ModelList;
 }
 
 export interface ProviderServices extends ProviderConfiguration {

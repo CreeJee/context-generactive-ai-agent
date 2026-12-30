@@ -1,19 +1,19 @@
 import { Schema } from "effect";
-import { BackgroundKind } from "../agent/run-state.ts";
 import { jsonTagged } from "../json-tagged-union.ts";
 
-/** How a background task ended. A command that exited non-zero still completed, with its output. */
-export const BackgroundEndedStatus = Schema.Literals([
-  "completed",
-  "failed",
-  "cancelled",
-  "interrupted",
-]);
+/**
+ * What a background task ran. Commands no longer go on in the background; notices an older
+ * version stored still tell how their tasks ended.
+ */
+const BackgroundKind = Schema.Literals(["shell", "external_agent"]);
 
-/** A background task's end, as the orchestrator's notifications keep it until a run tells the model. */
+/** How a background task ended. A command that exited non-zero still completed, with its output. */
+const BackgroundEndedStatus = Schema.Literals(["completed", "failed", "cancelled", "interrupted"]);
+
+/** A background task's end, as the engine's notices keep it until a run tells the model. */
 export const BackgroundTaskEnd = Schema.TaggedStruct("BackgroundEnd", {
   taskId: Schema.String,
-  /** The run that started the task: a chat run, or one of the kanban board's (`isBoardRun`). */
+  /** The run that started the task: a chat run, or one of the Goal board's (`isBoardRun`). */
   parentRunId: Schema.String,
   kind: BackgroundKind,
   title: Schema.String,

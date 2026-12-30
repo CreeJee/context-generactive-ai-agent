@@ -3,7 +3,7 @@ import { msg } from "@lingui/core/runtime-macro";
 import { Cause, Function as EffectFunction } from "effect";
 import { i18n } from "../i18n.ts";
 import { isTruthy } from "../truthy.ts";
-import { ANTHROPIC_MODELS } from "./model-catalog.ts";
+import { ANTHROPIC_MODELS } from "./model-list.ts";
 import {
   Array as Arr,
   Clock,
@@ -17,12 +17,12 @@ import {
   Schema,
   Semaphore,
 } from "effect";
-import type { Settings } from "../config/global-config.ts";
+import type { Settings } from "../settings/global.ts";
 import type { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
-import type { OAuthProfileRejected, OAuthProfileStoreFailed } from "../oauth/accounts.ts";
+import type { OAuthAccountRejected, OAuthAccountStoreFailed } from "../oauth/accounts.ts";
 import {
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   type LoginAttempt,
   type OAuthConnectionStatus,
 } from "../oauth/subscription-oauth.ts";
@@ -37,30 +37,30 @@ import {
   type ProviderModel,
 } from "./contracts.ts";
 
-/** What a subscription's account operations fail with; only an `OAuthHarnessError` is told apart. */
-type ProductClientFailure = OAuthHarnessError | OAuthProfileRejected | OAuthProfileStoreFailed;
+/** What a subscription's account operations fail with; only a `SubscriptionOAuthError` is told apart. */
+type ProductClientFailure = SubscriptionOAuthError | OAuthAccountRejected | OAuthAccountStoreFailed;
 
 /** The account operations the product reaches a subscription through. */
 interface ProductOAuthClient {
   readonly status: Effect.Effect<OAuthConnectionStatus, ProductClientFailure>;
   readonly startLogin: Effect.Effect<LoginAttempt<ProductClientFailure>, ProductClientFailure>;
   readonly disconnect: Effect.Effect<OAuthConnectionStatus, ProductClientFailure>;
-  readonly modelCatalog: Effect.Effect<ReadonlyArray<JsonValue>, ProductClientFailure>;
+  readonly modelList: Effect.Effect<ReadonlyArray<JsonValue>, ProductClientFailure>;
 }
 
 interface SettingsStore {
-  readonly read: Effect.Effect<Settings, import("../config/global-config.ts").GlobalConfigFailed>;
+  readonly read: Effect.Effect<Settings, import("../settings/global.ts").GlobalSettingsFailed>;
   readonly update: (
     patch: Partial<Settings>,
-  ) => Effect.Effect<Settings, import("../config/global-config.ts").GlobalConfigFailed>;
+  ) => Effect.Effect<Settings, import("../settings/global.ts").GlobalSettingsFailed>;
 }
 
 export interface SubscriptionProviderOptions {
   readonly protocol: ProviderProtocol;
   readonly config: SettingsStore;
   readonly client: ProductOAuthClient;
-  /** Prevent one local account's catalogue from being served after provider selection changes. */
-  readonly catalogKey?: () => string;
+  /** Prevent one local account's model list from being served after provider selection changes. */
+  readonly modelListKey?: () => string;
 }
 
 const EffortObject = Schema.Struct({
@@ -69,7 +69,7 @@ const EffortObject = Schema.Struct({
   value: Schema.optional(Schema.String),
 });
 const EffortValue = Schema.Union([Schema.String, EffortObject]);
-const CatalogModel = Schema.Struct({
+const ListedModel = Schema.Struct({
   slug: Schema.optional(Schema.String),
   id: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
@@ -83,15 +83,15 @@ const CatalogModel = Schema.Struct({
   // Ignore malformed/unknown limits without discarding an otherwise usable model.
   context_window: Schema.optional(Schema.Unknown),
 });
-type CatalogModel = typeof CatalogModel.Type;
-const CatalogModels = Schema.Array(CatalogModel);
-const CatalogPage = Schema.Union([
-  CatalogModels,
-  Schema.Struct({ models: CatalogModels }),
-  Schema.Struct({ data: CatalogModels }),
-  Schema.Struct({ data: Schema.Struct({ models: CatalogModels }) }),
+type ListedModel = typeof ListedModel.Type;
+const ListedModels = Schema.Array(ListedModel);
+const ModelListPage = Schema.Union([
+  ListedModels,
+  Schema.Struct({ models: ListedModels }),
+  Schema.Struct({ data: ListedModels }),
+  Schema.Struct({ data: Schema.Struct({ models: ListedModels }) }),
 ]);
-const decodeCatalogPage = Schema.decodeUnknownOption(CatalogPage);
+const decodeModelListPage = Schema.decodeUnknownOption(ModelListPage);
 
 const canonicalEfforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -101,7 +101,7 @@ const canonicalEffort = (value: string | undefined) =>
     Option.filter((effort) => canonicalEfforts.includes(effort)),
   );
 
-const effortValues = (model: CatalogModel) =>
+const effortValues = (model: ListedModel) =>
   Arr.dedupe(
     (model.supported_reasoning_levels ?? model.supported_reasoning_efforts ?? []).flatMap((item) =>
       Option.toArray(
@@ -115,20 +115,20 @@ const effortValues = (model: CatalogModel) =>
     ),
   );
 
-const isCatalogModels = Schema.is(CatalogModels);
+const isListedModels = Schema.is(ListedModels);
 
-const pageModels = (page: typeof CatalogPage.Type): ReadonlyArray<CatalogModel> =>
+const pageModels = (page: typeof ModelListPage.Type): ReadonlyArray<ListedModel> =>
   Match.value(page).pipe(
-    Match.when(isCatalogModels, (models) => models),
-    Match.when({ models: isCatalogModels }, ({ models }) => models),
-    Match.when({ data: isCatalogModels }, ({ data }) => data),
+    Match.when(isListedModels, (models) => models),
+    Match.when({ models: isListedModels }, ({ models }) => models),
+    Match.when({ data: isListedModels }, ({ data }) => data),
     Match.orElse(({ data }) => data.models),
   );
 
-const catalogEntries = <Page>(provider: SubscriptionAccountProvider, pages: ReadonlyArray<Page>) =>
+const listedModels = <Page>(provider: SubscriptionAccountProvider, pages: ReadonlyArray<Page>) =>
   pages
     .flatMap((page) =>
-      Option.match(decodeCatalogPage(page), {
+      Option.match(decodeModelListPage(page), {
         onNone: () => [],
         onSome: pageModels,
       }),
@@ -180,16 +180,16 @@ const anthropicEfforts = (model: string) => {
   );
 };
 
-export const parseSubscriptionCatalog: {
+export const parseSubscriptionModelList: {
   <Page>(
     pages: ReadonlyArray<Page>,
   ): (provider: SubscriptionAccountProvider) => ReadonlyArray<ProviderModel>;
-} & typeof parseSubscriptionCatalogBody = EffectFunction.dual(2, parseSubscriptionCatalogBody);
-function parseSubscriptionCatalogBody<Page>(
+} & typeof parseSubscriptionModelListBody = EffectFunction.dual(2, parseSubscriptionModelListBody);
+function parseSubscriptionModelListBody<Page>(
   provider: SubscriptionAccountProvider,
   pages: ReadonlyArray<Page>,
 ): ReadonlyArray<ProviderModel> {
-  const entries = catalogEntries(provider, pages);
+  const entries = listedModels(provider, pages);
   const preferred = provider === "openai" ? "gpt-6-astra" : "claude-opus-5-6";
   // A model listed twice keeps its first entry, and the place of that entry.
   const firsts = Arr.dedupeWith(
@@ -239,20 +239,20 @@ const loginFailureMessages = {
   cancelled: msg`로그인을 취소했습니다.`,
   callback_invalid: msg`브라우저가 잘못된 로그인 응답을 돌려줬습니다. 다시 로그인해 주십시오.`,
   callback_state_mismatch: msg`로그인 확인에 실패했습니다. 다시 로그인해 주십시오.`,
-  callback_timeout: msg`브라우저가 제시간에 이 앱으로 돌아오지 않았습니다. 다시 로그인해 주십시오.`,
+  callback_timeout: msg`브라우저가 제시간에 이 엔진으로 돌아오지 않았습니다. 다시 로그인해 주십시오.`,
   credential_store_unavailable: msg`OS 키체인을 쓸 수 없습니다.`,
-  invalid_token_response: msg`공급자가 잘못된 로그인 응답을 보냈습니다.`,
+  invalid_token_response: msg`제공자가 잘못된 로그인 응답을 보냈습니다.`,
   login_in_progress: msg`이미 진행 중인 로그인이 있습니다.`,
-  not_connected: msg`공급자에 연결되어 있지 않습니다.`,
-  provider_rejected: msg`공급자가 로그인 요청을 거절했습니다.`,
-  transport_unavailable: msg`로그인 서버나 공급자에 연결하지 못했습니다.`,
-} satisfies Record<OAuthHarnessError["code"], MessageDescriptor>;
+  not_connected: msg`제공자에 연결되어 있지 않습니다.`,
+  provider_rejected: msg`제공자가 로그인 요청을 거절했습니다.`,
+  transport_unavailable: msg`로그인 서버나 제공자에 연결하지 못했습니다.`,
+} satisfies Record<SubscriptionOAuthError["code"], MessageDescriptor>;
 /** A login that ended without a known cause. */
 const loginIncomplete = msg`로그인을 끝내지 못했습니다. 다시 로그인해 주십시오.`;
 
-const isHarnessError = Schema.is(OAuthHarnessError);
+const isSubscriptionOAuthError = Schema.is(SubscriptionOAuthError);
 
-const anthropicInstalledCatalog = [
+const anthropicInstalledModels = [
   {
     data: ANTHROPIC_MODELS.map((id) => ({
       id,
@@ -267,25 +267,25 @@ const anthropicInstalledCatalog = [
 
 const operationFailure = (
   provider: SubscriptionAccountProvider,
-  operation: "auth" | "catalog" | "model",
+  operation: "auth" | "model list" | "model",
 ) => ProviderOperationFailed.make({ provider, operation });
 
-/** A catalog load in flight, or models served until `expiresAt`. */
-type CatalogState = Data.TaggedEnum<{
+/** A model list load in flight, or models served until `expiresAt`. */
+type ModelListState = Data.TaggedEnum<{
   Loading: {};
   Cached: { readonly expiresAt: number };
 }>;
-const CatalogState = Data.taggedEnum<CatalogState>();
-type CatalogEntry = {
+const ModelListState = Data.taggedEnum<ModelListState>();
+type ModelListEntry = {
   readonly key: string;
   readonly token: object;
   readonly completion: Deferred.Deferred<ReadonlyArray<ProviderModel>, ProviderOperationFailed>;
-  readonly state: CatalogState;
+  readonly state: ModelListState;
 };
 /** The first caller owns the load; later callers wait on the owner's completion. */
 type Admission = Data.TaggedEnum<{
-  Waiter: { readonly entry: CatalogEntry };
-  Owner: { readonly entry: CatalogEntry };
+  Waiter: { readonly entry: ModelListEntry };
+  Owner: { readonly entry: ModelListEntry };
 }>;
 const Admission = Data.taggedEnum<Admission>();
 
@@ -301,9 +301,9 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
     Option.none<Data.TaggedEnum.Value<AuthConnectionState, "error">>(),
   );
   const failureState = (
-    harnessError: Option.Option<OAuthHarnessError>,
+    oauthError: Option.Option<SubscriptionOAuthError>,
   ): Data.TaggedEnum.Value<AuthConnectionState, "error"> =>
-    Option.match(harnessError, {
+    Option.match(oauthError, {
       onNone: () => AuthConnectionState.error({ provider, message: i18n._(loginIncomplete) }),
       onSome: (error) =>
         AuthConnectionState.error({
@@ -322,10 +322,10 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
     connection.connected
       ? AuthConnectionState["signed-in"]({ provider })
       : AuthConnectionState["signed-out"]({ provider });
-  const catalogCache = yield* Ref.make(
+  const modelListCache = yield* Ref.make(
     Option.none<{ readonly key: string; readonly models: ReadonlyArray<ProviderModel> }>(),
   );
-  const currentCatalogKey = () => options.catalogKey?.() ?? "__default__";
+  const currentModelListKey = () => options.modelListKey?.() ?? "__default__";
 
   const authState = Effect.fn("SubscriptionProvider.authState")(function* (): Effect.fn.Return<
     AuthConnectionState,
@@ -345,8 +345,8 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
         client.status.pipe(
           Effect.map(connectionState),
           Effect.catchIf(
-            (failure): failure is OAuthHarnessError =>
-              isHarnessError(failure) && failure.code === "credential_store_unavailable",
+            (failure): failure is SubscriptionOAuthError =>
+              isSubscriptionOAuthError(failure) && failure.code === "credential_store_unavailable",
             (failure) => failure.pipe(Option.some, failureState, Effect.succeed),
           ),
         ),
@@ -372,7 +372,7 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
               failureState(
                 Option.liftPredicate(
                   Exit.isFailure(exit) ? Cause.squash(exit.cause) : null,
-                  isHarnessError,
+                  isSubscriptionOAuthError,
                 ),
               ),
             ),
@@ -385,7 +385,7 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
     return yield* client.startLogin.pipe(
       Effect.matchEffect({
         onFailure: (failure) => {
-          const failed = failureState(Option.liftPredicate(failure, isHarnessError));
+          const failed = failureState(Option.liftPredicate(failure, isSubscriptionOAuthError));
           return Effect.as(Ref.set(loginError, Option.some(failed)), failed);
         },
         onSuccess: (attempt) =>
@@ -426,15 +426,15 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
     Effect.andThen(authState()),
     Effect.mapError(() => operationFailure(provider, "auth")),
   );
-  const catalogEntry = yield* Ref.make<CatalogEntry | null>(null);
-  const catalogLock = yield* Semaphore.make(1);
-  const invalidateCatalog = catalogEntry.pipe(
-    Ref.set<CatalogEntry | null>(null),
-    Effect.andThen(Ref.set(catalogCache, Option.none())),
-    catalogLock.withPermits(1),
+  const cachedModelList = yield* Ref.make<ModelListEntry | null>(null);
+  const modelListLock = yield* Semaphore.make(1);
+  const invalidateModelList = cachedModelList.pipe(
+    Ref.set<ModelListEntry | null>(null),
+    Effect.andThen(Ref.set(modelListCache, Option.none())),
+    modelListLock.withPermits(1),
   );
   const disconnect = Effect.gen(function* () {
-    yield* invalidateCatalog;
+    yield* invalidateModelList;
     yield* dropLogin;
     return yield* client.disconnect.pipe(
       Effect.mapBoth({
@@ -442,21 +442,21 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
         onFailure: () => operationFailure(provider, "auth"),
       }),
     );
-  }).pipe(Effect.ensuring(invalidateCatalog));
+  }).pipe(Effect.ensuring(invalidateModelList));
 
   // The first caller owns the load in its existing fiber/scope. Cancelling a
   // waiting caller only stops that wait; cancelling the owner interrupts all
   // current waiters, and failed/interrupted entries permit retry. The owner's interruption reaches
-  // the native catalog fetch; a cancelled waiter cannot abort the owner's transport.
+  // the native model list fetch; a cancelled waiter cannot abort the owner's transport.
   // Publish the owner only after installing its interruption cleanup. Network and waiter
   // effects restore caller interruptibility; the short admission section stays atomic.
   const list = Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const admission = yield* catalogLock.withPermits(1)(
+      const admission = yield* modelListLock.withPermits(1)(
         Effect.gen(function* () {
-          const key = currentCatalogKey();
+          const key = currentModelListKey();
           const current = Option.filter(
-            Option.fromNullishOr(yield* Ref.get(catalogEntry)),
+            Option.fromNullishOr(yield* Ref.get(cachedModelList)),
             (entry) => entry.key === key,
           );
           // A load in flight, or models still fresh, for the same key.
@@ -464,7 +464,7 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
             onNone: () => Effect.succeedNone,
             onSome: (entry) =>
               Effect.map(
-                CatalogState.$match(entry.state, {
+                ModelListState.$match(entry.state, {
                   Loading: () => Effect.succeed(true),
                   Cached: (state) =>
                     Effect.map(Clock.currentTimeMillis, (now) => now < state.expiresAt),
@@ -473,16 +473,16 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
               ),
           });
           const owned = Effect.gen(function* () {
-            const next: CatalogEntry = {
+            const next: ModelListEntry = {
               key,
               token: {},
               completion: yield* Deferred.make<
                 ReadonlyArray<ProviderModel>,
                 ProviderOperationFailed
               >(),
-              state: CatalogState.Loading(),
+              state: ModelListState.Loading(),
             };
-            yield* Ref.set(catalogEntry, next);
+            yield* Ref.set(cachedModelList, next);
             return Admission.Owner({ entry: next });
           });
           return yield* Option.match(reusable, {
@@ -498,41 +498,44 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
             Effect.gen(function* () {
               const pages =
                 provider === "anthropic"
-                  ? anthropicInstalledCatalog
-                  : yield* client.modelCatalog.pipe(
-                      Effect.mapError(() => operationFailure(provider, "catalog")),
+                  ? anthropicInstalledModels
+                  : yield* client.modelList.pipe(
+                      Effect.mapError(() => operationFailure(provider, "model list")),
                     );
-              const models = yield* Effect.succeed(parseSubscriptionCatalog(provider, pages)).pipe(
+              const models = yield* Effect.succeed(
+                parseSubscriptionModelList(provider, pages),
+              ).pipe(
                 Effect.filterOrFail(
                   (parsed) => parsed.length > 0,
-                  () => operationFailure(provider, "catalog"),
+                  () => operationFailure(provider, "model list"),
                 ),
               );
               // Kept for contextWindow while this load is still the current one.
               yield* Effect.when(
-                Ref.set(catalogCache, Option.some({ key: entry.key, models })),
+                Ref.set(modelListCache, Option.some({ key: entry.key, models })),
                 Effect.map(
-                  Ref.get(catalogEntry),
-                  (current) => current?.token === entry.token && currentCatalogKey() === entry.key,
+                  Ref.get(cachedModelList),
+                  (current) =>
+                    current?.token === entry.token && currentModelListKey() === entry.key,
                 ),
               );
               return models;
             }).pipe(
               Effect.onExit((exit) =>
-                catalogLock.withPermits(1)(
+                modelListLock.withPermits(1)(
                   Effect.gen(function* () {
                     const nextEntry = Exit.match(exit, {
                       onSuccess: () =>
-                        Effect.map(Clock.currentTimeMillis, (now): CatalogEntry | null => ({
+                        Effect.map(Clock.currentTimeMillis, (now): ModelListEntry | null => ({
                           ...entry,
-                          state: CatalogState.Cached({ expiresAt: now + 30_000 }),
+                          state: ModelListState.Cached({ expiresAt: now + 30_000 }),
                         })),
-                      onFailure: () => Effect.succeed<CatalogEntry | null>(null),
+                      onFailure: () => Effect.succeed<ModelListEntry | null>(null),
                     });
                     yield* Effect.when(
-                      Effect.flatMap(nextEntry, (next) => Ref.set(catalogEntry, next)),
+                      Effect.flatMap(nextEntry, (next) => Ref.set(cachedModelList, next)),
                       Effect.map(
-                        Ref.get(catalogEntry),
+                        Ref.get(cachedModelList),
                         (current) => current?.token === entry.token,
                       ),
                     );
@@ -559,9 +562,9 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
     provider,
     // A synchronous read for the run's context budget.
     contextWindow: (model) =>
-      catalogCache.pipe(
+      modelListCache.pipe(
         Ref.getUnsafe,
-        Option.filter((cache) => cache.key === currentCatalogKey()),
+        Option.filter((cache) => cache.key === currentModelListKey()),
         Option.match({
           onNone: () => null,
           onSome: (cache) =>

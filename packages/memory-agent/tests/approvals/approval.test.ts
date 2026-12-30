@@ -1,0 +1,137 @@
+import { Effect, Option } from "effect";
+import { expect } from "vite-plus/test";
+import { RunStore } from "../../src/runs/store.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
+import { Sessions } from "../../src/sessions/sessions.ts";
+import { selectTestModel } from "../support/provider.ts";
+import { TestEnv, testAgent } from "../support/test-env.ts";
+import { openPage, sessionScopedResponder } from "../support/chat-client.ts";
+
+/** A fresh session in the shared `ask`-mode agent, with the test model selected. */
+const freshSession = Effect.gen(function* () {
+  const { project } = yield* TestEnv;
+  yield* selectTestModel();
+  return (yield* (yield* Sessions).create(project.id)).id;
+});
+
+/** A session whose page asked for the shell and now shows the approval request. */
+const pendingApproval = Effect.fnUntraced(function* () {
+  const sessionId = yield* freshSession;
+  const page = yield* openPage(sessionId);
+  yield* page.send("please use the shell");
+  expect(page.pending()).toHaveLength(1);
+  return { sessionId, page };
+});
+
+const kinds = (memoryNodes: MemoryNodes["Service"], sessionId: string) =>
+  Effect.map(memoryNodes.session(sessionId), (session) =>
+    session.map((memoryNode) => memoryNode.kind),
+  );
+
+testAgent({ testProvider: { responder: sessionScopedResponder } })(
+  "approval-required tools",
+  (it) => {
+    it.effect("running a command waits for approval, then resumes the durable app run", () =>
+      Effect.gen(function* () {
+        const { provider } = yield* TestEnv;
+        const invocations = provider!.invocations;
+        const before = invocations.length;
+        const memoryNodes = yield* MemoryNodes;
+        const { sessionId, page } = yield* pendingApproval();
+        expect(page.pending()[0]).toMatchObject({
+          reason: "tool_call",
+          metadata: {
+            kind: "approval",
+            toolName: "run_command",
+            input: {
+              script: "printf approved-output $1",
+              reason: "check the shell",
+            },
+          },
+        });
+        // Nothing has run yet: the call is recorded, its result is not.
+        expect(yield* kinds(memoryNodes, sessionId)).toEqual(["user", "assistant", "tool_call"]);
+
+        yield* page.resolve(() => true);
+        expect(page.answer()).toContain("Shell said");
+        expect(page.answer()).toContain("approved-output");
+        expect(yield* kinds(memoryNodes, sessionId)).toEqual([
+          "user",
+          "assistant",
+          "tool_call",
+          "tool_result",
+          "assistant",
+        ]);
+        const [, , call, result] = yield* memoryNodes.session(sessionId);
+        expect(result.runId).toBe(call.runId);
+        expect(result.detail).toMatchObject({ toolName: "run_command", ok: true });
+
+        // The model asks for run_command; the run that resumes it sends the approved tool result
+        // in a new model invocation.
+        expect(invocations.length - before).toBe(2);
+        expect(invocations.at(-1)?.history.at(-1)?.role).toBe("tool");
+      }),
+    );
+
+    it.effect("a declined approval never runs the command and tells the model", () =>
+      Effect.gen(function* () {
+        const { sessionId, page } = yield* pendingApproval();
+        yield* page.resolve(() => false);
+        expect(page.answer()).toContain("User declined tool execution");
+        expect(page.answer()).not.toContain("approved-output");
+        const result = (yield* (yield* MemoryNodes).session(sessionId)).find(
+          (memoryNode) => memoryNode.kind === "tool_result",
+        );
+        expect(result?.detail).toMatchObject({ toolName: "run_command", ok: false });
+      }),
+    );
+
+    it.effect(
+      "a reloaded page gets the pending approval back from the server and can answer it",
+      () =>
+        Effect.gen(function* () {
+          const { sessionId } = yield* pendingApproval();
+          // The page reloads; nothing of the first one survives.
+          const reloaded = yield* openPage(sessionId);
+          // The response that called run_command (eager, so no discovery response precedes it).
+          expect(reloaded.view().messages.map((message) => message.role)).toEqual([
+            "user",
+            "assistant",
+          ]);
+          expect(reloaded.pending()[0]).toMatchObject({
+            reason: "tool_call",
+            metadata: { toolName: "run_command" },
+          });
+          yield* reloaded.resolve(() => true);
+          expect(reloaded.answer()).toContain("approved-output");
+        }),
+    );
+  },
+);
+
+// Restarting replaces the agent, so this block has its own and reads services through `env.use`.
+testAgent({ testProvider: { responder: sessionScopedResponder } })(
+  "approval across a server restart",
+  (it) => {
+    it.effect("a server restart retires an approval whose continuation no longer exists", () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const { sessionId, page } = yield* pendingApproval();
+        const cut = page.view().interrupts!.runId;
+
+        yield* env.reopen;
+        const restarted = yield* openPage(sessionId);
+        expect(restarted.view().messages.length).toBeGreaterThan(0);
+        // The server may go on in a new run, which asks again; the disconnected run's approval is gone.
+        const store = yield* env.use(RunStore);
+        expect(
+          (yield* store.pendingInterrupts(sessionId)).filter((entry) => entry.runId === cut),
+        ).toEqual([]);
+        expect(Option.getOrNull(yield* store.run(cut))).toMatchObject({
+          status: "failed",
+          error: { code: "server_restarted" },
+        });
+      }),
+    );
+  },
+);

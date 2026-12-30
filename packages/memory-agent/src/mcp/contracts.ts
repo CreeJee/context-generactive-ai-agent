@@ -12,7 +12,7 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  * bundle can use it; `servers.ts` builds the overview.
  */
 
-/** Where MCP servers are configured: user-wide in the storage root, or in a project. */
+/** Where MCP servers are configured: user-wide in the storage folder, or in a project. */
 export const McpScope = Schema.Literals(["global", "project"]);
 export type McpScope = typeof McpScope.Type;
 
@@ -47,7 +47,7 @@ export const noMcpHints: McpHintValues = {
 };
 
 /** The spec's value for a hint the server leaves out: the cautious assumption. */
-export const mcpHintDefaults = {
+const mcpHintDefaults = {
   readOnly: false,
   destructive: true,
   idempotent: false,
@@ -62,15 +62,7 @@ export const McpToolView = Schema.Struct({
 });
 export type McpToolView = typeof McpToolView.Type;
 
-/** Who decides a tool's hint: the user's setting, else the server's annotation, else the spec. */
-export const mcpHintSource: {
-  (hint: McpToolHint): (tool: McpToolView) => "user" | "server" | "default";
-  (tool: McpToolView, hint: McpToolHint): "user" | "server" | "default";
-} = EffectFunction.dual(2, (tool: McpToolView, hint: McpToolHint) =>
-  tool.user[hint] !== null ? "user" : tool.server[hint] !== null ? "server" : "default",
-);
-
-/** The hint a tool's calls are treated by. */
+/** The hint a tool's calls are treated by: the user's setting, else the server's annotation, else the spec. */
 export const mcpHint: {
   (hint: McpToolHint): (tool: McpToolView) => boolean;
   (tool: McpToolView, hint: McpToolHint): boolean;
@@ -103,7 +95,7 @@ export type McpServerState = typeof ServerState.Type;
 export const McpServerView = Schema.Struct({
   scope: McpScope,
   name: Schema.String,
-  /** The `McpServerConfig` case. */
+  /** The `McpServerSettings` case. */
   transport: Schema.Literals(["stdio", "http"]),
   /**
    * `command args…` or the URL, as configured (variables not expanded), with secrets hidden;
@@ -114,12 +106,12 @@ export const McpServerView = Schema.Struct({
   headerNames: Schema.Array(Schema.String),
   /** A project server with the same name replaces this global one. */
   shadowed: Schema.Boolean,
-  /** A person's OAuth login to the server is stored (known once the app used or made it). */
+  /** A person's OAuth login to the server is stored (known once the engine used or made it). */
   signedIn: Schema.Boolean,
   /**
    * The name the client registers under at the next login, for a client that registers itself
    * (some authorization servers take only names they know); `null` for other servers, or until
-   * the app used the server's login.
+   * the engine used the server's login.
    */
   clientName: Schema.NullOr(Schema.String),
   state: ServerState,
@@ -145,7 +137,7 @@ const NamedValue = Schema.Struct({ name: Schema.String, value: Schema.String });
  * the editor's own server, whose tools the editor authorizes, as the client named it at initialize.
  */
 export const EditorMcpServer = JsonTaggedUnion({
-  /** A server the app starts itself, in the folder the conversation works in. */
+  /** A server the engine starts itself, in the folder the conversation works in. */
   stdio: {
     name: Schema.String,
     command: Schema.String,

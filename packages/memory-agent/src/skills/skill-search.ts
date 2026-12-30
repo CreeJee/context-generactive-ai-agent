@@ -253,10 +253,12 @@ const make = Effect.gen(function* () {
 
   /**
    * Board runs, and any run while one is active, rank skills by their words alone, so the embedding
-   * model does not take the processor from card builds and tests.
+   * model does not take the processor from Goal task builds and tests.
    */
   const skipEmbedding = (project: WithToolScope<Project>) =>
-    project.toolScope?.boardRun === true ? Effect.succeed(true) : boardActivity.hasActiveRun;
+    project.toolScope?.boardRun === true
+      ? Effect.succeed(true)
+      : boardActivity.hasRunningBoardAgents;
 
   return {
     /** Starts embedding the vectors a run's skills miss, so its first search finds them made. */
@@ -305,8 +307,7 @@ const make = Effect.gen(function* () {
 });
 
 /**
- * Finds the skills that fit a task among the ones a run can use (decisions.md "스킬은 목록으로
- * 보이지 않고 find_skill로 찾는다 (2026-11-13)").
+ * Finds the skills that fit a task among the ones a run can use.
  */
 export class SkillSearch extends Context.Service<SkillSearch, Effect.Success<typeof make>>()(
   "memory-agent/skills/skill-search/SkillSearch",

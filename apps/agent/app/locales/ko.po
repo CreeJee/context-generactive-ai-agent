@@ -7,109 +7,110 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: ko\n"
 
-#. seq: number of the tool call that started this work trace
-#: app/entry/report/report-bundle.tsx
+#. seq: number of the tool call that started this agent delegation
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "(call-{seq}에서 시작)"
 msgstr "(call-{seq}에서 시작)"
 
 #. Shown for an approval request with no tool name
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "(도구 미상)"
 msgstr "(도구 미상)"
 
 #. Shown in place of an empty text in the evidence preview
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "(비어 있음)"
 msgstr "(비어 있음)"
 
 #. Shown when no model provider or model was selected
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "(선택 없음)"
 msgstr "(선택 없음)"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "(오류 {code})"
 msgstr "(오류 {code})"
 
 #. Shown for a tool call whose tool name was not recorded
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "(이름 없음)"
 msgstr "(이름 없음)"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "(작성하지 않음)"
 msgstr "(작성하지 않음)"
 
 #. Shown for a run error without a code
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "(코드 없음)"
 msgstr "(코드 없음)"
 
 #. Marks a text that was cut at the size limit
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "[상한에서 잘림]"
 msgstr "[상한에서 잘림]"
 
-#. card: card ref; failureStreak: failures in a row; replans: Plan rewrites
-#: app/entry/report/report-bundle.tsx
-msgid "{card}: 실패 {failureStreak} · Plan 재작성 {replans}"
-msgstr "{card}: 실패 {failureStreak} · Plan 재작성 {replans}"
-
 #. Badge with the number of events in a run
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "{eventCount}개"
 msgstr "{eventCount}개"
 
-#: app/entry/report/report-bundle-model.ts
+#. goal-task: Goal task ref; failureStreak: failures in a row; replans: Plan rewrites
+#: app/entry/problem-reports/diagnostic-bundle.tsx
+msgid "{goalTask}: 실패 {failureStreak} · Plan 재작성 {replans}"
+msgstr "{goalTask}: 실패 {failureStreak} · Plan 재작성 {replans}"
+
+#: app/entry/problem-reports/diagnostic-bundle-model.ts
 msgid "{section}: 수집 실패"
 msgstr "{section}: 수집 실패"
 
-#: app/entry/report/report-bundle-model.ts
+#: app/entry/problem-reports/diagnostic-bundle-model.ts
 msgid "{section}: 오래된 항목은 상한 때문에 빠졌음"
 msgstr "{section}: 오래된 항목은 상한 때문에 빠졌음"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "# Context Agent 문제 제보"
 msgstr "# Context Agent 문제 제보"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "## AI 진단 요약 (사용자가 검토함)"
 msgstr "## AI 진단 요약 (사용자가 검토함)"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "## AI 진단: 가설 (검증되지 않은 추정)"
 msgstr "## AI 진단: 가설 (검증되지 않은 추정)"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "## AI 진단: 관측 (증거 묶음에서 확인)"
 msgstr "## AI 진단: 관측 (증거 묶음에서 확인)"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "## 사용자 설명 (AI 진단 아님)"
 msgstr "## 사용자 설명 (AI 진단 아님)"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "## 증거 묶음 (context-agent-evidence.json)"
 msgstr "## 증거 묶음 (context-agent-evidence.json)"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "## 증거 묶음 요약"
 msgstr "## 증거 묶음 요약"
 
-#: app/routes/report.tsx
-msgid "← 앱으로 돌아가기"
-msgstr "← 앱으로 돌아가기"
+#. Link from the report page to the engine status page
+#: app/routes/problem-report.tsx
+msgid "← 엔진 상태 보기"
+msgstr "← 엔진 상태 보기"
 
 #. Accessible name of the AI diagnosis section
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "AI 진단"
 msgstr "AI 진단"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "AI 진단: 수행하지 않음"
 msgstr "AI 진단: 수행하지 않음"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "AI 진단: 실패 ({reason}). 이 제보는 사용자 설명과 증거 묶음뿐입니다."
 msgstr "AI 진단: 실패 ({reason}). 이 제보는 사용자 설명과 증거 묶음뿐입니다."
 
@@ -122,196 +123,207 @@ msgid "Context Agent 엔진"
 msgstr "Context Agent 엔진"
 
 #. Accessible name of the section that sends the report to Discord
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "Discord 웹훅 전송"
 msgstr "Discord 웹훅 전송"
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "Discord가 메시지 형식을 거부했습니다"
 msgstr "Discord가 메시지 형식을 거부했습니다"
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "Discord가 이 웹훅을 거부했습니다(삭제되거나 재발급됐을 수 있습니다). 개발자에게 알려 주십시오"
 msgstr "Discord가 이 웹훅을 거부했습니다(삭제되거나 재발급됐을 수 있습니다). 개발자에게 알려 주십시오"
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "Discord가 잠시 요청을 막았습니다. 잠시 후 다시 시도해 주십시오"
 msgstr "Discord가 잠시 요청을 막았습니다. 잠시 후 다시 시도해 주십시오"
 
 #. Button that sends the report to the developer's Discord webhook
-#: app/entry/report/report-delivery.tsx
+#: app/entry/problem-reports/report-delivery.tsx
 msgid "Discord로 보내기"
 msgstr "Discord로 보내기"
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "Discord로 보내는 중입니다."
 msgstr "Discord로 보내는 중입니다."
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "Discord에 연결할 수 없습니다"
 msgstr "Discord에 연결할 수 없습니다"
 
-#: app/entry/report/report-bundle-model.ts
-msgid "MCP·외부 에이전트"
-msgstr "MCP·외부 에이전트"
+#: app/entry/problem-reports/diagnostic-bundle-model.ts
+msgid "Goal 보드"
+msgstr "Goal 보드"
 
-#: app/entry/report/report-bundle-model.ts
+#. Panel title with the number of Goal boards
+#: app/entry/problem-reports/diagnostic-bundle.tsx
+msgid "Goal 보드 ({count})"
+msgstr "Goal 보드 ({count})"
+
+#. Label before how many Goal tasks run at once
+#: app/entry/problem-reports/diagnostic-bundle.tsx
+msgid "Goal 태스크 동시 실행"
+msgstr "Goal 태스크 동시 실행"
+
+#: app/entry/problem-reports/diagnostic-bundle-model.ts
+msgid "MCP 서버"
+msgstr "MCP 서버"
+
+#: app/entry/problem-reports/diagnostic-bundle-model.ts
 msgid "run 없는 항목"
 msgstr "run 없는 항목"
 
 #. Panel title with the number of events not linked to any run
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "run 없는 항목 ({count})"
 msgstr "run 없는 항목 ({count})"
 
 #. code: the run's error code
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "run 오류 {code}"
 msgstr "run 오류 {code}"
 
-#: app/entry/report/report-diagnosis.tsx
+#: app/entry/problem-reports/report-diagnosis.tsx
 msgid "가설 (검증되지 않음)"
 msgstr "가설 (검증되지 않음)"
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "같은 제보문을 보내는 중입니다"
 msgstr "같은 제보문을 보내는 중입니다"
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "개발자 Discord 채널로 보냈습니다 (메시지 {messageId})."
 msgstr "개발자 Discord 채널로 보냈습니다 (메시지 {messageId})."
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "개발자 Discord로 보내기 (선택)"
 msgstr "개발자 Discord로 보내기 (선택)"
 
-#: app/entry/report/report-delivery.tsx
+#: app/entry/problem-reports/report-delivery.tsx
 msgid "개발자 웹훅 …{webhookIdSuffix}. 위 최종 문안이 메시지로, 증거 묶음 없이 전송됩니다."
 msgstr "개발자 웹훅 …{webhookIdSuffix}. 위 최종 문안이 메시지로, 증거 묶음 없이 전송됩니다."
 
-#: app/entry/report/report-delivery.tsx
+#: app/entry/problem-reports/report-delivery.tsx
 msgid "개발자 웹훅 …{webhookIdSuffix}. 위 최종 문안이 메시지로, 증거 묶음 전체가 JSON 첨부 파일로 전송됩니다."
 msgstr "개발자 웹훅 …{webhookIdSuffix}. 위 최종 문안이 메시지로, 증거 묶음 전체가 JSON 첨부 파일로 전송됩니다."
 
 #. The user rejected the tool call
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "거부"
 msgstr "거부"
 
 #. Badge on a tool call that has no result yet
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "결과 없음"
 msgstr "결과 없음"
 
 #. Badge with the number of recent defects
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "결함 {count}"
 msgstr "결함 {count}"
 
 #. tag: defect kind; location: where it happened; count: occurrences
-#: app/entry/report/report-bundle.tsx
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/diagnostic-bundle.tsx
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "결함 {tag} @ {location} ×{count}"
 msgstr "결함 {tag} @ {location} ×{count}"
 
-#: app/entry/report/report-diagnosis.tsx
+#: app/entry/problem-reports/report-diagnosis.tsx
 msgid "관측 (증거 묶음에서 확인)"
 msgstr "관측 (증거 묶음에서 확인)"
 
 #. Button that sends the report again although it may already be sent
-#: app/entry/report/report-delivery.tsx
+#: app/entry/problem-reports/report-delivery.tsx
 msgid "그래도 다시 보내기"
 msgstr "그래도 다시 보내기"
 
 #. ids: run and call ids the diagnosis item cites
-#: app/entry/report/report-diagnosis.tsx
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-diagnosis.tsx
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "근거: {ids}"
 msgstr "근거: {ids}"
 
-#: app/entry/report/report-draft.tsx
+#: app/entry/problem-reports/report-draft.tsx
 msgid "기대한 동작 (선택)"
 msgstr "기대한 동작 (선택)"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "기대한 동작: {expected}"
 msgstr "기대한 동작: {expected}"
 
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "기록된 run이 없습니다."
 msgstr "기록된 run이 없습니다."
 
 #. The setting is left at its default value
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "기본값"
 msgstr "기본값"
 
-#: app/entry/report/report-diagnosis.tsx
+#: app/entry/problem-reports/report-diagnosis.tsx
 msgid "내 모델로 오류 진단·초안 만들기"
 msgstr "내 모델로 오류 진단·초안 만들기"
 
 #. Button that requests the AI diagnosis again
-#: app/entry/report/report-diagnosis.tsx
+#: app/entry/problem-reports/report-diagnosis.tsx
 msgid "다시 진단 받기"
 msgstr "다시 진단 받기"
 
-#: app/entry/report/report-diagnosis.tsx
+#: app/entry/problem-reports/report-diagnosis.tsx
 msgid "다시 진단 받기 (편집 내용 삭제)"
 msgstr "다시 진단 받기 (편집 내용 삭제)"
 
-#. Screen reader label of the X button that closes a dialog or panel
-#. Screen reader label of the X button that closes a dialog or panel
-#: app/components/ui/dialog.tsx
-#: app/components/ui/sheet.tsx
-msgid "닫기"
-msgstr "닫기"
+#: app/entry/problem-reports/diagnostic-bundle-model.ts
+msgid "대화 가져오기"
+msgstr "대화 가져오기"
+
+#. health: how watching for new transcripts stands
+#: app/entry/problem-reports/diagnostic-bundle.tsx
+msgid "대화 가져오기: {health}"
+msgstr "대화 가져오기: {health}"
 
 #: app/routes/_index.tsx
-msgid "대화, Goal 칸반 보드, 설정 UI는 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다."
-msgstr "대화, Goal 칸반 보드, 설정 UI는 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다."
+msgid "대화, Goal 보드, 설정 화면은 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다."
+msgstr "대화, Goal 보드, 설정 화면은 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다."
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "로컬 서버 요청이 실패했습니다"
 msgstr "로컬 서버 요청이 실패했습니다"
 
-#. loop: background loop name; health: its health status
-#: app/entry/report/report-bundle.tsx
-msgid "루프 {loop}: {health}"
-msgstr "루프 {loop}: {health}"
-
 #. Author of a chat message in the evidence preview: the AI model
 #. Label before the selected provider and AI model
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "모델"
 msgstr "모델"
 
-#: app/entry/report/report-diagnosis-model.ts
+#: app/entry/problem-reports/report-diagnosis-model.ts
 msgid "모델 응답을 진단 형식으로 읽지 못했습니다"
 msgstr "모델 응답을 진단 형식으로 읽지 못했습니다"
 
-#: app/entry/report/report-diagnosis-model.ts
+#: app/entry/problem-reports/report-diagnosis-model.ts
 msgid "모델 호출이 실패했거나 시간이 초과됐습니다"
 msgstr "모델 호출이 실패했거나 시간이 초과됐습니다"
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "문안과 증거 묶음을 함께 복사하거나 텍스트 파일로 저장해 개발자의 Discord에 직접 게시할 수 있습니다. 웹훅 전송이 실패해도 이 방법은 항상 쓸 수 있습니다."
 msgstr "문안과 증거 묶음을 함께 복사하거나 텍스트 파일로 저장해 개발자의 Discord에 직접 게시할 수 있습니다. 웹훅 전송이 실패해도 이 방법은 항상 쓸 수 있습니다."
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "문안을 직접 편집 중입니다. 위 증상·진단을 바꾸거나 증거 묶음이 도착해도 현재 문안에는 자동 반영되지 않습니다."
 msgstr "문안을 직접 편집 중입니다. 위 증상·진단을 바꾸거나 증거 묶음이 도착해도 현재 문안에는 자동 반영되지 않습니다."
 
 #. Accessible name of the section where the user describes the problem
-#: app/entry/report/report-draft.tsx
+#: app/entry/problem-reports/report-draft.tsx
 msgid "문제 설명"
 msgstr "문제 설명"
 
 #. Heading of the problem report page
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "문제 제보"
 msgstr "문제 제보"
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "문제 제보 · Context Agent"
 msgstr "문제 제보 · Context Agent"
 
@@ -319,183 +331,147 @@ msgstr "문제 제보 · Context Agent"
 msgid "문제 제보 열기"
 msgstr "문제 제보 열기"
 
-#: app/entry/report/report-bundle-model.ts
-msgid "백그라운드 루프"
-msgstr "백그라운드 루프"
-
 #. Label before the app release version
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "버전"
 msgstr "버전"
 
-#: app/routes/report.tsx
-msgid "별도 분석 세션이 열렸습니다."
-msgstr "별도 분석 세션이 열렸습니다."
-
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "보내지 못했습니다: {reason}. 위의 복사·텍스트 파일 저장으로 직접 게시할 수 있습니다."
 msgstr "보내지 못했습니다: {reason}. 위의 복사·텍스트 파일 저장으로 직접 게시할 수 있습니다."
 
 #. Accessible name of the evidence preview section
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "보낼 증거 묶음"
 msgstr "보낼 증거 묶음"
 
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "보낼 증거 묶음 (읽기 전용)"
 msgstr "보낼 증거 묶음 (읽기 전용)"
 
-#. ref: board ref; status: board status; health: its loop's health
-#: app/entry/report/report-bundle.tsx
+#. ref: board ref; status: board status; health: its orchestration's health
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "보드 #{ref} · {status} · 루프 {health}"
 msgstr "보드 #{ref} · {status} · 루프 {health}"
 
 #. Accessible name of the section for copying or saving the report
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "복사·저장"
 msgstr "복사·저장"
 
-#: app/routes/report.tsx
-msgid "분석 세션 다시 열기"
-msgstr "분석 세션 다시 열기"
-
-#. Link that opens the separate analysis chat session
-#: app/routes/report.tsx
-msgid "분석 세션 보기"
-msgstr "분석 세션 보기"
-
-#: app/routes/report.tsx
-msgid "분석 세션을 열 수 없습니다. 증상 제보문은 계속 작성·저장할 수 있습니다."
-msgstr "분석 세션을 열 수 없습니다. 증상 제보문은 계속 작성·저장할 수 있습니다."
-
-#. Screen reader label of a loading spinner
-#: app/components/ui/spinner.tsx
-msgid "불러오는 중"
-msgstr "불러오는 중"
-
 #. Author of a chat message in the evidence preview
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "사용자"
 msgstr "사용자"
-
-#. Screen reader label of the button that shows or hides the sidebar
-#: app/components/ui/sidebar.tsx
-msgid "사이드바 열고 닫기"
-msgstr "사이드바 열고 닫기"
 
 #: app/root.tsx
 msgid "서버 연결이 바뀌었습니다. 페이지를 새로고침한 뒤 작업을 이어가 주십시오."
 msgstr "서버 연결이 바뀌었습니다. 페이지를 새로고침한 뒤 작업을 이어가 주십시오."
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "서버에 설정된 웹훅 주소가 Discord 웹훅 형식이 아닙니다"
 msgstr "서버에 설정된 웹훅 주소가 Discord 웹훅 형식이 아닙니다"
 
-#: app/entry/report/report-diagnosis-model.ts
+#: app/entry/problem-reports/report-diagnosis-model.ts
 msgid "선택한 모델을 쓸 수 없습니다(로그인과 모델 선택을 확인해 주십시오)"
 msgstr "선택한 모델을 쓸 수 없습니다(로그인과 모델 선택을 확인해 주십시오)"
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "설명·진단·증거 묶음으로 문안 다시 생성 (직접 편집한 내용 삭제)"
 msgstr "설명·진단·증거 묶음으로 문안 다시 생성 (직접 편집한 내용 삭제)"
 
 #. session: session ref; runs/runCount: runs in the bundle / runs in the session
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "세션 #{session} · run {runs}/{runCount}개 · 실패 포함 run {failingRuns}개 · 잘린 원문 {cutTexts}개 · 약 {kilobytes}KB"
 msgstr "세션 #{session} · run {runs}/{runCount}개 · 실패 포함 run {failingRuns}개 · 잘린 원문 {cutTexts}개 · 약 {kilobytes}KB"
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "세션 없이 열면 증상 설명만으로 제보합니다."
 msgstr "세션 없이 열면 증상 설명만으로 제보합니다."
 
-#: app/entry/report/report-bundle-model.ts
+#: app/entry/problem-reports/diagnostic-bundle-model.ts
 msgid "세션 타임라인"
 msgstr "세션 타임라인"
 
 #. Panel title with the number of runs in the session timeline
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "세션 타임라인 (run {count})"
 msgstr "세션 타임라인 (run {count})"
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "세션의 증거 묶음을 모으는 중입니다. 증상은 계속 작성할 수 있습니다."
 msgstr "세션의 증거 묶음을 모으는 중입니다. 증상은 계속 작성할 수 있습니다."
 
 #. The user approved the tool call
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "승인"
 msgstr "승인"
 
 #. status: the approval request's status code
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "승인 요청 {tool}: {status}"
 msgstr "승인 요청 {tool}: {status}"
 
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "시간을 쓴 곳 (span 합계)"
 msgstr "시간을 쓴 곳 (span 합계)"
 
-#: app/entry/report/report-draft.tsx
+#: app/entry/problem-reports/report-draft.tsx
 msgid "실제 동작 (선택)"
 msgstr "실제 동작 (선택)"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "실제 동작: {actual}"
 msgstr "실제 동작: {actual}"
 
 #. Badge on a tool call that failed
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "실패"
 msgstr "실패"
 
 #. Badge on a run that has a failure
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "실패 포함"
 msgstr "실패 포함"
 
 #. Heading above the failed tracing spans of a run
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "실패한 span"
 msgstr "실패한 span"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "실패한 도구 {calls}"
 msgstr "실패한 도구 {calls}"
 
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "아래 내용 전체가 제보에 JSON 첨부 파일로 붙습니다. 비밀정보 탐지기로 가렸지만 놓친 값이 있을 수 있으니 보내기 전에 펼쳐서 확인해 주십시오."
 msgstr "아래 내용 전체가 제보에 JSON 첨부 파일로 붙습니다. 비밀정보 탐지기로 가렸지만 놓친 값이 있을 수 있으니 보내기 전에 펼쳐서 확인해 주십시오."
 
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "앞부분 이벤트는 빠졌습니다."
 msgstr "앞부분 이벤트는 빠졌습니다."
 
-#: app/entry/report/report-delivery.tsx
-msgid "앱에서 결함이 생기면 요약을 이 웹훅으로 자동 전송 (대화·프롬프트·자격증명은 보내지 않음)"
-msgstr "앱에서 결함이 생기면 요약을 이 웹훅으로 자동 전송 (대화·프롬프트·자격증명은 보내지 않음)"
-
-#: app/entry/report/report-draft.tsx
+#: app/entry/problem-reports/report-draft.tsx
 msgid "어떤 문제가 있었나요?"
 msgstr "어떤 문제가 있었나요?"
 
 #. Report line for an empty diagnosis section
 #. Shown in place of an empty list of diagnosis items
-#: app/entry/report/report-diagnosis.tsx
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-diagnosis.tsx
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "없음"
 msgstr "없음"
 
-#. Kind of an integration: an external agent
-#: app/entry/report/report-bundle.tsx
-msgid "에이전트"
-msgstr "에이전트"
+#: app/entry/problem-reports/report-delivery.tsx
+msgid "엔진에서 결함이 생기면 요약을 이 웹훅으로 자동 전송 (대화·프롬프트·자격증명은 보내지 않음)"
+msgstr "엔진에서 결함이 생기면 요약을 이 웹훅으로 자동 전송 (대화·프롬프트·자격증명은 보내지 않음)"
 
-#. Panel title: integrations, background loops and defects
-#: app/entry/report/report-bundle.tsx
-msgid "연동·루프·결함"
-msgstr "연동·루프·결함"
+#. Panel title: integrations, conversation imports and defects
+#: app/entry/problem-reports/diagnostic-bundle.tsx
+msgid "연동·대화 가져오기·결함"
+msgstr "연동·대화 가져오기·결함"
 
-#: app/entry/report/report-draft.tsx
+#: app/entry/problem-reports/report-draft.tsx
 msgid "예: 승인 창이 계속 나타나고 채팅을 이어갈 수 없습니다."
 msgstr "예: 승인 창이 계속 나타나고 채팅을 이어갈 수 없습니다."
 
@@ -503,92 +479,92 @@ msgstr "예: 승인 창이 계속 나타나고 채팅을 이어갈 수 없습니
 msgid "예상하지 못한 오류가 났습니다"
 msgstr "예상하지 못한 오류가 났습니다"
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "오류 진단과 제보 초안"
 msgstr "오류 진단과 제보 초안"
 
 #. Badge on a tool call that finished
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "완료"
 msgstr "완료"
 
-#: app/entry/report/report-diagnosis.tsx
+#: app/entry/problem-reports/report-diagnosis.tsx
 msgid "요약 (개발자가 처음 읽는 부분)"
 msgstr "요약 (개발자가 처음 읽는 부분)"
 
-#: app/entry/report/report-delivery.tsx
+#: app/entry/problem-reports/report-delivery.tsx
 msgid "웹훅 설정을 확인하는 중입니다."
 msgstr "웹훅 설정을 확인하는 중입니다."
 
-#: app/entry/report/report-delivery.tsx
+#: app/entry/problem-reports/report-delivery.tsx
 msgid "웹훅 설정을 확인하지 못했습니다. 복사·저장으로 직접 게시해 주십시오."
 msgstr "웹훅 설정을 확인하지 못했습니다. 복사·저장으로 직접 게시해 주십시오."
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "이 문안은 {deliveredAt}에 이미 보냈습니다."
 msgstr "이 문안은 {deliveredAt}에 이미 보냈습니다."
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "이 문안의 이전 전송({attemptedAt})은 확인되지 않았습니다. 채널을 확인한 뒤 필요하면 다시 보내 주십시오."
 msgstr "이 문안의 이전 전송({attemptedAt})은 확인되지 않았습니다. 채널을 확인한 뒤 필요하면 다시 보내 주십시오."
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "이 서버에 개발자 웹훅이 설정되지 않았습니다"
 msgstr "이 서버에 개발자 웹훅이 설정되지 않았습니다"
 
-#: app/entry/report/report-delivery.tsx
+#: app/entry/problem-reports/report-delivery.tsx
 msgid "이 서버에는 개발자 Discord 웹훅이 설정되지 않았습니다. 복사·저장으로 직접 게시해 주십시오."
 msgstr "이 서버에는 개발자 Discord 웹훅이 설정되지 않았습니다. 복사·저장으로 직접 게시해 주십시오."
 
 #. Button that removes one item from the diagnosis list
-#: app/entry/report/report-diagnosis.tsx
+#: app/entry/problem-reports/report-diagnosis.tsx
 msgid "이 항목 빼기"
 msgstr "이 항목 빼기"
 
-#: app/entry/report/report-delivery.tsx
+#: app/entry/problem-reports/report-delivery.tsx
 msgid "자동 전송 설정을 바꾸지 못했습니다. 잠시 뒤 다시 시도해 주십시오."
 msgstr "자동 전송 설정을 바꾸지 못했습니다. 잠시 뒤 다시 시도해 주십시오."
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "작성 시각: {createdAt}"
 msgstr "작성 시각: {createdAt}"
 
 #. Shown as the report's creation time until the clock is read
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "작성 중"
 msgstr "작성 중"
 
-#: app/entry/report/report-diagnosis.tsx
+#: app/entry/problem-reports/report-diagnosis.tsx
 msgid "작성한 설명과 아래 증거 묶음의 요약(타임라인과 실패 주변 원문)을 선택한 모델에 보냅니다. 진단 없이도 제보할 수 있습니다."
 msgstr "작성한 설명과 아래 증거 묶음의 요약(타임라인과 실패 주변 원문)을 선택한 모델에 보냅니다. 진단 없이도 제보할 수 있습니다."
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "전송 확인을 받지 못했습니다. 채널에 이미 올라갔을 수 있습니다"
 msgstr "전송 확인을 받지 못했습니다. 채널에 이미 올라갔을 수 있습니다"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "전체 내용: 첨부 context-agent-evidence.json (세션 #{session}, run {runs}/{runCount}개)"
 msgstr "전체 내용: 첨부 context-agent-evidence.json (세션 #{session}, run {runs}/{runCount}개)"
 
 #. Accessible name of the section with the final report text
-#: app/entry/report/report-draft.tsx
+#: app/entry/problem-reports/report-draft.tsx
 msgid "제보 문안"
 msgstr "제보 문안"
 
 #. Button that copies the report and evidence to the clipboard
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "제보문 복사"
 msgstr "제보문 복사"
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "제보문과 증거 묶음을 복사했습니다. 개발자의 Discord 채널에 직접 붙여넣어 주십시오."
 msgstr "제보문과 증거 묶음을 복사했습니다. 개발자의 Discord 채널에 직접 붙여넣어 주십시오."
 
-#: app/entry/report/report-diagnosis.tsx
+#: app/entry/problem-reports/report-diagnosis.tsx
 msgid "제보문에 AI 진단 포함"
 msgstr "제보문에 AI 진단 포함"
 
-#: app/entry/report/report-delivery-model.ts
+#: app/entry/problem-reports/report-delivery-model.ts
 msgid "제보문이나 증거 묶음이 너무 큽니다. 문안을 줄이거나 복사·저장으로 게시해 주십시오"
 msgstr "제보문이나 증거 묶음이 너무 큽니다. 문안을 줄이거나 복사·저장으로 게시해 주십시오"
 
@@ -596,88 +572,74 @@ msgstr "제보문이나 증거 묶음이 너무 큽니다. 문안을 줄이거�
 msgid "주소를 확인해 주십시오."
 msgstr "주소를 확인해 주십시오."
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "증거 묶음 다시 모으기"
 msgstr "증거 묶음 다시 모으기"
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "증거 묶음을 모았습니다. 아래에서 보낼 내용을 확인해 주십시오."
 msgstr "증거 묶음을 모았습니다. 아래에서 보낼 내용을 확인해 주십시오."
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "증거 묶음을 모으지 못했습니다. 증상만으로도 제보할 수 있습니다."
 msgstr "증거 묶음을 모으지 못했습니다. 증상만으로도 제보할 수 있습니다."
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "증거 묶음을 수집하지 못했습니다. 위 설명만으로 제보합니다."
 msgstr "증거 묶음을 수집하지 못했습니다. 위 설명만으로 제보합니다."
 
 #. Accessible name of the evidence collection section
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "증거 수집"
 msgstr "증거 수집"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "증상: {symptom}"
 msgstr "증상: {symptom}"
 
-#: app/entry/report/report-diagnosis.tsx
+#: app/entry/problem-reports/report-diagnosis.tsx
 msgid "진단 실패: {reason}. 제보문에는 사용자 설명과 증거 묶음만 들어갑니다."
 msgstr "진단 실패: {reason}. 제보문에는 사용자 설명과 증거 묶음만 들어갑니다."
 
-#: app/entry/report/report-diagnosis-model.ts
+#: app/entry/problem-reports/report-diagnosis-model.ts
 msgid "진단 요청이 실패했습니다"
 msgstr "진단 요청이 실패했습니다"
 
-#: app/entry/report/report-diagnosis.tsx
+#: app/entry/problem-reports/report-diagnosis.tsx
 msgid "진단 중입니다. 기다리는 동안에도 제보문을 복사·저장·전송할 수 있습니다."
 msgstr "진단 중입니다. 기다리는 동안에도 제보문을 복사·저장·전송할 수 있습니다."
 
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "짧게 걸린 span 경로는 빠졌습니다."
 msgstr "짧게 걸린 span 경로는 빠졌습니다."
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "채팅이나 실행이 멈춰도 여기서 증상을 기록할 수 있습니다. 이 화면은 제보를 자동으로 전송하지 않습니다. 직접 누를 때만 개발자 Discord 웹훅으로 보냅니다."
 msgstr "채팅이나 실행이 멈춰도 여기서 증상을 기록할 수 있습니다. 이 화면은 제보를 자동으로 전송하지 않습니다. 직접 누를 때만 개발자 Discord 웹훅으로 보냅니다."
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "첨부된 증거 없음. 위 설명만으로 제보합니다."
 msgstr "첨부된 증거 없음. 위 설명만으로 제보합니다."
 
-#: app/entry/report/report-bundle-model.ts
+#: app/entry/problem-reports/diagnostic-bundle-model.ts
 msgid "최근 결함"
 msgstr "최근 결함"
 
-#: app/entry/report/report-draft.tsx
+#: app/entry/problem-reports/report-draft.tsx
 msgid "최종 제보 문안: 전송·복사·저장 전에 민감정보를 확인하고 편집해 주십시오."
 msgstr "최종 제보 문안: 전송·복사·저장 전에 민감정보를 확인하고 편집해 주십시오."
 
-#. Label before how many kanban cards run at once
-#: app/entry/report/report-bundle.tsx
-msgid "칸반 동시 실행"
-msgstr "칸반 동시 실행"
-
-#: app/entry/report/report-bundle-model.ts
-msgid "칸반 보드"
-msgstr "칸반 보드"
-
-#. Panel title with the number of kanban boards
-#: app/entry/report/report-bundle.tsx
-msgid "칸반 보드 ({count})"
-msgstr "칸반 보드 ({count})"
-
 #. A run error without a code
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "코드 없음"
 msgstr "코드 없음"
 
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "클립보드를 사용할 수 없습니다. 위 제보 문안에서 텍스트를 직접 선택해 복사해 주십시오."
 msgstr "클립보드를 사용할 수 없습니다. 위 제보 문안에서 텍스트를 직접 선택해 복사해 주십시오."
 
 #. Button that saves the report and evidence as a text file
-#: app/routes/report.tsx
+#: app/routes/problem-report.tsx
 msgid "텍스트 파일 저장"
 msgstr "텍스트 파일 저장"
 
@@ -690,10 +652,10 @@ msgid "페이지를 찾을 수 없습니다"
 msgstr "페이지를 찾을 수 없습니다"
 
 #. Panel title for the app's runtime environment
-#: app/entry/report/report-bundle.tsx
+#: app/entry/problem-reports/diagnostic-bundle.tsx
 msgid "환경"
 msgstr "환경"
 
-#: app/entry/report/report-draft-model.ts
+#: app/entry/problem-reports/report-draft-model.ts
 msgid "환경: {release} · {platform} · {runtime} · 모델 {provider}/{model}"
 msgstr "환경: {release} · {platform} · {runtime} · 모델 {provider}/{model}"

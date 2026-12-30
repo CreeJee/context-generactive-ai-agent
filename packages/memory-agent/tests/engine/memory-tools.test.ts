@@ -1,13 +1,13 @@
 import { layer } from "@effect/vitest";
 import { Context, Effect, Layer } from "effect";
 import { expect } from "vite-plus/test";
-import { Graph } from "../../src/memory/graph.ts";
-import { Interpretations } from "../../src/memory/interpretations.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { MemoryEdgeSearch } from "../../src/memory/edge-search.ts";
+import { StatementInterpretations } from "../../src/memory/interpretations.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import {
   MemoryTools,
-  memoryReadRunTools,
+  memoryRunTools,
   type MemoryToolEnvironment,
   MemoryToolScope,
 } from "../../src/tools/memory.ts";
@@ -19,9 +19,9 @@ import { TestEnv } from "../support/test-env.ts";
 const environment = Effect.gen(function* () {
   return {
     search: yield* MemorySearch,
-    nodes: yield* Nodes,
-    graph: yield* Graph,
-    interpretations: yield* Interpretations,
+    memoryNodes: yield* MemoryNodes,
+    linkSearch: yield* MemoryEdgeSearch,
+    interpretations: yield* StatementInterpretations,
   };
 });
 
@@ -35,12 +35,18 @@ const callers = (tools: ReadonlyArray<RunTool>) => {
   };
 };
 
-/** Every project cross recall allows, with no other project for find_memory to name. */
+/** Every project cross-project memory search allows, with no other project for find_memory to name. */
 const everyAllowedProject = MemoryToolScope.AllowedProjects({ others: [] });
 
-/** The read-only tools over `env`'s memory of every project cross recall allows. */
+/** A run's memory tools over `env`'s memory of every project cross-project memory search allows. */
 const reads = (env: MemoryToolEnvironment, projectId: string) =>
-  callers(memoryReadRunTools({ env, projectId, scope: everyAllowedProject }));
+  callers(
+    memoryRunTools({
+      env,
+      binding: { projectId, sessionId: "reader" },
+      scope: everyAllowedProject,
+    }),
+  );
 
 /** A second agent over its own storage, beside the block's own. */
 class OtherStore extends Context.Service<OtherStore, TestEnv["Service"]>()(
@@ -63,7 +69,7 @@ layer(
         const envA = yield* environment;
         const envB = yield* second.use(environment);
         const append = (env: typeof envA, fixture: typeof first, text: string) =>
-          env.nodes.append({
+          env.memoryNodes.append({
             projectId: fixture.project.id,
             sessionId: fixture.session.id,
             kind: "user",

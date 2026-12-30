@@ -10,14 +10,14 @@ import {
 } from "effect";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
-import { CardAttempts } from "../../src/kanban/card-attempts.ts";
-import { GoalSchedules } from "../../src/kanban/goal-schedules.ts";
-import { RunStore } from "../../src/loop/store.ts";
+import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
+import { GoalMergeSettingsStore } from "../../src/goal-board/goal-merge-settings.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { type PermissionMode, Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { card, goalInput } from "../../src/testing/kanban.ts";
+import { goalTask, goalInput } from "../../src/testing/goal-board.ts";
 import type { ScriptedInvocation } from "../../src/testing/scripted-model.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { sendStatement, streamedText } from "../support/chat-client.ts";
 import { defaultTestResponder, joinedNotice } from "../support/provider.ts";
 import { sqlGet } from "../support/sql.ts";
@@ -69,48 +69,48 @@ export const freshProject = Effect.fnUntraced(function* (mode: PermissionMode = 
   yield* projects.setPermissionMode(project.id, mode === "supervised" ? "ask" : mode);
   const session = yield* current(
     Effect.flatMap(Sessions, (sessions) =>
-      sessions.create(project.id, null, null, null, mode === "supervised" ? mode : null),
+      sessions.create(project.id, null, null, mode === "supervised" ? mode : null),
     ),
   );
   return { project, sessionId: session.id };
 });
 
-/** A Goal in the conversation with a draft Plan of cards `a`, `b` and `c`, as its model writes them. */
-export const goalWithCards = (sessionId: string) =>
+/** A Goal in the conversation with a draft Plan of Goal tasks `a`, `b` and `c`, as its model writes them. */
+export const goalWithGoalTasks = (sessionId: string) =>
   current(
     Effect.gen(function* () {
-      const workflows = yield* Workflows;
-      yield* workflows.move(sessionId, "goal");
-      yield* workflows.updateGoal(sessionId, goalInput);
-      yield* workflows.updatePlan(sessionId, {
-        summary: "Cards",
-        steps: [card("a"), card("b"), card("c")],
+      const goalStates = yield* GoalStates;
+      yield* goalStates.move(sessionId, "goal");
+      yield* goalStates.writeGoal(sessionId, goalInput);
+      yield* goalStates.writePlan(sessionId, {
+        summary: "Goal tasks",
+        goalTasks: [goalTask("a"), goalTask("b"), goalTask("c")],
         risks: [],
         openQuestions: [],
         status: "draft",
       });
-      const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+      const goalInstanceId = yield* goalStates.goalInstanceId(sessionId);
       return goalInstanceId ?? (yield* Effect.die("the Goal has no instance"));
     }),
   );
 
 /**
- * Runs the conversation's Goal as a kanban board whose loop does not run, so its cards stay where a
+ * Runs the conversation's Goal as a Goal board whose orchestration does not run, so its Goal tasks stay where a
  * test leaves them. Its schedule lets the project's other such Goals wait for it.
  */
-export const idleKanbanBoard = (board: {
+export const idleBoard = (board: {
   readonly goalInstanceId: string;
   readonly projectRoot: string;
 }) =>
   current(
     Effect.gen(function* () {
-      yield* (yield* CardAttempts).registerGoal({
+      yield* (yield* GoalTaskAttempts).registerGoal({
         goalInstanceId: board.goalInstanceId,
         projectRoot: board.projectRoot,
         mode: "sequential",
         goalVersion: 1,
       });
-      yield* (yield* GoalSchedules).register({
+      yield* (yield* GoalMergeSettingsStore).register({
         goalInstanceId: board.goalInstanceId,
         targetBranch: null,
       });
@@ -140,12 +140,12 @@ export const delegatedWorkEnded = (sessionId: string) =>
       Effect.flatMap(
         sqlGet(
           `SELECT
-             (SELECT count(*) FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
+             (SELECT count(*) FROM agent_run_attempts a JOIN agent_delegations t ON t.id = a.delegation_id
               WHERE t.origin_session_id = ?
                 AND a.status IN ('queued', 'running', 'waiting', 'blocked'))
-             + (SELECT count(*) FROM orchestrator_notifications n
-                WHERE n.session_id = ? AND n.sender = 'task'
-                  AND json_extract(n.payload, '$.type') = 'TaskStatus' AND n.state = 'waiting') AS busy`,
+             + (SELECT count(*) FROM model_notices n
+                WHERE n.session_id = ? AND n.sender = 'delegation'
+                  AND json_extract(n.payload, '$.type') = 'DelegationStatus' AND n.state = 'waiting') AS busy`,
           sessionId,
           sessionId,
         ),

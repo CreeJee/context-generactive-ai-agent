@@ -95,10 +95,10 @@ export function createChunkedPasswordEntry<E>(options: {
           Effect.exit(Effect.flatMap(chunk(value, index), (entry) => entry.deleteCredential)),
         { concurrency: 1 },
       );
-      // Every fragment is tried; the first failed delete is the outcome.
+      // Every fragment is tried; the first failed delete is the result.
       yield* Effect.all(results, { discard: true, concurrency: 1 });
     });
-    /** Cleanup only: the write's own outcome stands, so a failed delete is only logged. */
+    /** Cleanup only: the write's own result stands, so a failed delete is only logged. */
     const removeChunksBestEffort = (value: Manifest) =>
       removeChunks(value).pipe(
         Effect.catch(() => Effect.logWarning("Credential fragment cleanup failed")),

@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { ManagedRuntime, Schema } from "effect";
+import { ManagedRuntime } from "effect";
 import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 
@@ -9,12 +9,8 @@ import { Hex } from "effect/encoding";
 const runtime = ManagedRuntime.make(NodeCrypto.layer);
 const crypto = runtime.runSync(Digest.Digest);
 
-export const sha256 = (input: string | Uint8Array): string =>
-  Hex.encode(
-    runtime.runSync(
-      crypto.digest(
-        Digest.sha256,
-        Schema.is(Schema.String)(input) ? new TextEncoder().encode(input) : input,
-      ),
-    ),
-  );
+export const sha256OfBytes = (bytes: Uint8Array): string =>
+  Hex.encode(runtime.runSync(crypto.digest(Digest.sha256, bytes)));
+
+/** The digest of `text` as UTF-8. */
+export const sha256 = (text: string): string => sha256OfBytes(new TextEncoder().encode(text));

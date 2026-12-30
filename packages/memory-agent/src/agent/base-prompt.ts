@@ -4,8 +4,8 @@ import { readTextFileEffect } from "../files/text.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 
 /**
- * How the agent works, in the user's words when they wrote some (docs/decisions.md "기본 지침은 짧게
- * 두고 파일로 바꾼다"). Only this part can be replaced: what the tools do, what the permission mode
+ * How the agent works, in the user's words when they wrote some.
+ * Only this part can be replaced: what the tools do, what the permission mode
  * asks and what counts as evidence or approval are the engine's own prompts and always stay.
  */
 
@@ -24,7 +24,7 @@ const overlayPromptFile = "prompt-overlay.md";
 /** Where the user keeps prompt files for one project, and for all of them. */
 export interface PromptFilePlaces {
   readonly projectRoot: string;
-  readonly storageRoot: string;
+  readonly storageFolder: string;
 }
 
 /** The text of a prompt file; none when it is missing or blank. One it cannot read is logged. */
@@ -48,14 +48,14 @@ const readPromptFile = (root: string, relative: string) =>
  */
 export const basePrompts = Effect.fn("AgentChat.basePrompts")(function* ({
   projectRoot,
-  storageRoot,
+  storageFolder,
 }: PromptFilePlaces) {
   const { projectSystemPrompt, globalSystemPrompt, globalOverlay, projectOverlay } =
     yield* Effect.all(
       {
         projectSystemPrompt: readPromptFile(projectRoot, `.agents/${basePromptFile}`),
-        globalSystemPrompt: readPromptFile(storageRoot, basePromptFile),
-        globalOverlay: readPromptFile(storageRoot, overlayPromptFile),
+        globalSystemPrompt: readPromptFile(storageFolder, basePromptFile),
+        globalOverlay: readPromptFile(storageFolder, overlayPromptFile),
         projectOverlay: readPromptFile(projectRoot, `.agents/${overlayPromptFile}`),
       },
       { concurrency: "unbounded" },

@@ -2,18 +2,18 @@ import { it as effectTest } from "@effect/vitest";
 import { Stream, DateTime, Deferred, Effect, Exit, Fiber, MutableRef } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, test } from "vite-plus/test";
-import type { Settings } from "../src/config/global-config.ts";
+import type { Settings } from "../src/settings/global.ts";
 import type { JsonValue } from "../src/json.ts";
 import {
-  OAuthHarnessError,
+  SubscriptionOAuthError,
   type LoginAttempt,
   type OAuthConnectionStatus,
-} from "../src/oauth/validation-harness.ts";
+} from "../src/oauth/subscription-oauth.ts";
 import { providerProtocols } from "../src/oauth/protocol.ts";
 import { AuthConnectionState, ModelUnavailable } from "../src/providers/contracts.ts";
 import {
   createSubscriptionProvider,
-  parseSubscriptionCatalog,
+  parseSubscriptionModelList,
 } from "../src/providers/subscription-provider.ts";
 import { createSubscriptionRuntime } from "../src/providers/subscription-runtime.ts";
 
@@ -35,7 +35,7 @@ const fakeClient = Effect.fn("subscriptionProviderTest.fakeClient")(function* (
 ) {
   const connected = MutableRef.make(false);
   const cancelled = MutableRef.make(false);
-  const catalogRequests = MutableRef.make(0);
+  const modelListRequests = MutableRef.make(0);
   const completion = yield* Deferred.make<OAuthConnectionStatus>();
   const attempt: LoginAttempt = {
     provider,
@@ -58,8 +58,8 @@ const fakeClient = Effect.fn("subscriptionProviderTest.fakeClient")(function* (
         connected: MutableRef.setAndGet(connected, false),
         expiresAt: null,
       })),
-      modelCatalog: Effect.sync(() => {
-        MutableRef.increment(catalogRequests);
+      modelList: Effect.sync(() => {
+        MutableRef.increment(modelListRequests);
         return pages;
       }),
       stream: () => Stream.empty,
@@ -75,36 +75,36 @@ const fakeClient = Effect.fn("subscriptionProviderTest.fakeClient")(function* (
     get cancelled() {
       return MutableRef.get(cancelled);
     },
-    get catalogRequests() {
-      return MutableRef.get(catalogRequests);
+    get modelListRequests() {
+      return MutableRef.get(modelListRequests);
     },
   };
 });
 
-const catalogPages = (id: string, window = 400_000) => [
+const modelListPages = (id: string, window = 400_000) => [
   { models: [{ slug: id, context_window: window }] },
 ];
-const gatedCatalog = Effect.fn("subscriptionProviderTest.gatedCatalog")(function* () {
+const gatedModelList = Effect.fn("subscriptionProviderTest.gatedCatalog")(function* () {
   const gates: {
     release: (pages: ReadonlyArray<JsonValue>) => Effect.Effect<boolean>;
     reject: Effect.Effect<boolean>;
     interrupted: boolean;
   }[] = [];
-  const key = MutableRef.make("profile-a");
+  const key = MutableRef.make("account-a");
   const fake = yield* fakeClient("openai", []);
   const provider = yield* createSubscriptionProvider({
     protocol: providerProtocols.openai,
     config: settingsStore(),
-    catalogKey: () => MutableRef.get(key),
+    modelListKey: () => MutableRef.get(key),
     client: {
       ...fake.client,
-      modelCatalog: Effect.gen(function* () {
-        const completion = yield* Deferred.make<ReadonlyArray<JsonValue>, OAuthHarnessError>();
+      modelList: Effect.gen(function* () {
+        const completion = yield* Deferred.make<ReadonlyArray<JsonValue>, SubscriptionOAuthError>();
         const gate = {
           release: (pages: ReadonlyArray<JsonValue>) => Deferred.succeed(completion, pages),
           reject: Deferred.fail(
             completion,
-            OAuthHarnessError.fromCode("transport_unavailable", null),
+            SubscriptionOAuthError.fromCode("transport_unavailable", null),
           ),
           interrupted: false,
         };
@@ -122,18 +122,18 @@ const gatedCatalog = Effect.fn("subscriptionProviderTest.gatedCatalog")(function
   return {
     provider,
     gates,
-    changeProfile: (next: string) => {
+    changeAccount: (next: string) => {
       MutableRef.set(key, next);
     },
   };
 });
 
-describe("subscription catalog concurrency", () => {
+describe("subscription model list concurrency", () => {
   effectTest.effect("retains success until the 30-second TTL expires", () =>
     Effect.gen(function* () {
-      const { provider, gates } = yield* gatedCatalog();
+      const { provider, gates } = yield* gatedModelList();
       const first = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
-      yield* gates[0].release(catalogPages("first"));
+      yield* gates[0].release(modelListPages("first"));
       yield* Fiber.join(first);
       yield* TestClock.adjust("29 seconds");
       expect((yield* provider.models.list)[0]?.id).toBe("first");
@@ -141,7 +141,7 @@ describe("subscription catalog concurrency", () => {
       yield* TestClock.adjust("1 second");
       const fresh = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       expect(gates).toHaveLength(2);
-      yield* gates[1].release(catalogPages("fresh"));
+      yield* gates[1].release(modelListPages("fresh"));
       expect((yield* Fiber.join(fresh))[0]?.id).toBe("fresh");
     }),
   );
@@ -150,14 +150,14 @@ describe("subscription catalog concurrency", () => {
     "coalesces eight concurrent cold calls into one invocation and retains success",
     () =>
       Effect.gen(function* () {
-        const { provider, gates } = yield* gatedCatalog();
+        const { provider, gates } = yield* gatedModelList();
         const callers = yield* Effect.forEach(
           Array.from({ length: 8 }),
           () => Effect.forkChild(provider.models.list, { startImmediately: true }),
           { concurrency: 1 },
         );
         expect(gates).toHaveLength(1);
-        yield* gates[0].release(catalogPages("shared"));
+        yield* gates[0].release(modelListPages("shared"));
         const results = yield* Effect.forEach(callers, (fiber) => Fiber.join(fiber), {
           concurrency: 1,
         });
@@ -169,7 +169,7 @@ describe("subscription catalog concurrency", () => {
 
   effectTest.live("shares a failure without retaining it for the next call", () =>
     Effect.gen(function* () {
-      const { provider, gates } = yield* gatedCatalog();
+      const { provider, gates } = yield* gatedModelList();
       const owner = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       const waiter = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       expect(gates).toHaveLength(1);
@@ -182,21 +182,21 @@ describe("subscription catalog concurrency", () => {
       );
       const retry = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       expect(gates).toHaveLength(2);
-      yield* gates[1].release(catalogPages("retry"));
+      yield* gates[1].release(modelListPages("retry"));
       expect((yield* Fiber.join(retry))[0]?.id).toBe("retry");
     }),
   );
 
-  effectTest.live("isolates changed profiles from a prior load and its late publication", () =>
+  effectTest.live("isolates changed accounts from a prior load and its late publication", () =>
     Effect.gen(function* () {
-      const { provider, gates, changeProfile } = yield* gatedCatalog();
+      const { provider, gates, changeAccount } = yield* gatedModelList();
       const old = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
-      changeProfile("profile-b");
+      changeAccount("account-b");
       const current = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       expect(gates).toHaveLength(2);
-      yield* gates[1].release(catalogPages("current", 300_000));
+      yield* gates[1].release(modelListPages("current", 300_000));
       yield* Fiber.join(current);
-      yield* gates[0].release(catalogPages("old"));
+      yield* gates[0].release(modelListPages("old"));
       yield* Fiber.join(old);
       expect(provider.contextWindow("current")).toBe(300_000);
       expect(provider.contextWindow("old")).toBeNull();
@@ -205,17 +205,17 @@ describe("subscription catalog concurrency", () => {
     }),
   );
 
-  effectTest.live("disconnect prevents an already-running load from refilling the catalog", () =>
+  effectTest.live("disconnect prevents an already-running load from refilling the model list", () =>
     Effect.gen(function* () {
-      const { provider, gates } = yield* gatedCatalog();
+      const { provider, gates } = yield* gatedModelList();
       const old = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       yield* provider.auth.disconnect;
-      yield* gates[0].release(catalogPages("old"));
+      yield* gates[0].release(modelListPages("old"));
       yield* Fiber.join(old);
       expect(provider.contextWindow("old")).toBeNull();
       const fresh = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       expect(gates).toHaveLength(2);
-      yield* gates[1].release(catalogPages("fresh"));
+      yield* gates[1].release(modelListPages("fresh"));
       expect((yield* Fiber.join(fresh))[0]?.id).toBe("fresh");
     }),
   );
@@ -224,14 +224,14 @@ describe("subscription catalog concurrency", () => {
     "cancelling a shared waiter leaves its owner alive; owner interruption permits retry",
     () =>
       Effect.gen(function* () {
-        const { provider, gates } = yield* gatedCatalog();
+        const { provider, gates } = yield* gatedModelList();
         const owner = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
         const waiter = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
         const remaining = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
         yield* Fiber.interrupt(waiter);
         expect(gates[0]?.interrupted).toBe(false);
         expect(gates).toHaveLength(1);
-        yield* gates[0].release(catalogPages("shared"));
+        yield* gates[0].release(modelListPages("shared"));
         yield* Effect.forEach(
           [owner, remaining],
           (fiber) =>
@@ -248,10 +248,10 @@ describe("subscription catalog concurrency", () => {
         yield* Fiber.interrupt(interruptedOwner);
         expect(gates[1]?.interrupted).toBe(true);
         expect(Exit.isFailure(yield* Fiber.await(interruptedWaiter))).toBe(true);
-        yield* gates[1].release(catalogPages("interrupted"));
+        yield* gates[1].release(modelListPages("interrupted"));
         const retry = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
         expect(gates).toHaveLength(3);
-        yield* gates[2].release(catalogPages("retry"));
+        yield* gates[2].release(modelListPages("retry"));
         yield* Fiber.join(retry);
         expect(provider.contextWindow("interrupted")).toBeNull();
         expect(provider.contextWindow("retry")).toBe(400_000);
@@ -260,8 +260,8 @@ describe("subscription catalog concurrency", () => {
 });
 
 describe("subscription provider product services", () => {
-  test("parses OpenAI catalog metadata without exposing transport fields", () => {
-    const models = parseSubscriptionCatalog("openai", [
+  test("parses OpenAI model list metadata without exposing transport fields", () => {
+    const models = parseSubscriptionModelList("openai", [
       {
         models: [
           {
@@ -297,7 +297,7 @@ describe("subscription provider product services", () => {
   });
 
   effectTest.effect(
-    "uses each model's catalog window and labels an unknown window as a fallback",
+    "uses each model's model list window and labels an unknown window as a fallback",
     () =>
       Effect.gen(function* () {
         const fake = yield* fakeClient("openai", [
@@ -314,7 +314,11 @@ describe("subscription provider product services", () => {
           config: settingsStore(),
           client: fake.client,
         });
-        const runtime = createSubscriptionRuntime("openai", fake.client, provider.contextWindow);
+        const runtime = createSubscriptionRuntime({
+          provider: "openai",
+          client: Effect.succeed(fake.client),
+          modelListWindow: provider.contextWindow,
+        });
         expect(runtime.contextWindowKnown?.("gpt-6-sol")).toBe(false);
         expect(runtime.contextWindow("gpt-6-sol")).toBe(258_400);
         yield* provider.models.list;
@@ -327,7 +331,7 @@ describe("subscription provider product services", () => {
   );
 
   test("merges Anthropic pages, removes duplicates, and derives reasoning capabilities", () => {
-    const models = parseSubscriptionCatalog("anthropic", [
+    const models = parseSubscriptionModelList("anthropic", [
       {
         data: [
           { id: "claude-opus-5", display_name: "Claude Opus 5" },
@@ -367,7 +371,7 @@ describe("subscription provider product services", () => {
 
         expect(models.map((model) => model.id)).toContain("claude-sonnet-4-6");
         expect(models.map((model) => model.id)).toContain("claude-opus-5");
-        expect(fake.catalogRequests).toBe(0);
+        expect(fake.modelListRequests).toBe(0);
       }),
   );
 
@@ -399,7 +403,7 @@ describe("subscription provider product services", () => {
 
   effectTest.live("reports safe login diagnostics and does not surface raw provider text", () =>
     Effect.gen(function* () {
-      const completion = yield* Deferred.make<OAuthConnectionStatus, OAuthHarnessError>();
+      const completion = yield* Deferred.make<OAuthConnectionStatus, SubscriptionOAuthError>();
       const signedOut = Effect.succeed({
         provider: "openai" as const,
         connected: false,
@@ -414,7 +418,7 @@ describe("subscription provider product services", () => {
           cancel: Effect.void,
         }),
         disconnect: signedOut,
-        modelCatalog: Effect.succeed([]),
+        modelList: Effect.succeed([]),
       };
       const provider = yield* createSubscriptionProvider({
         protocol: providerProtocols.openai,
@@ -424,7 +428,7 @@ describe("subscription provider product services", () => {
       expect(AuthConnectionState.$is("pending")(yield* provider.auth.connect)).toBe(true);
       yield* Deferred.fail(
         completion,
-        OAuthHarnessError.fromCode("provider_rejected", 403, {
+        SubscriptionOAuthError.fromCode("provider_rejected", 403, {
           provider: "openai",
           operation: "token_exchange",
           providerCode: "access_denied",
@@ -447,13 +451,13 @@ describe("subscription provider product services", () => {
 
   effectTest.live("shows a safe credential-store stage even when status reads also fail", () =>
     Effect.gen(function* () {
-      const login = yield* Deferred.make<OAuthConnectionStatus, OAuthHarnessError>();
+      const login = yield* Deferred.make<OAuthConnectionStatus, SubscriptionOAuthError>();
       const provider = yield* createSubscriptionProvider({
         protocol: providerProtocols.openai,
         config: settingsStore(),
         client: {
           status: Effect.fail(
-            OAuthHarnessError.fromCode("credential_store_unavailable", null, {
+            SubscriptionOAuthError.fromCode("credential_store_unavailable", null, {
               provider: "openai",
               operation: "credential_store",
               credentialStage: "read",
@@ -466,7 +470,7 @@ describe("subscription provider product services", () => {
             cancel: Effect.void,
           }),
           disconnect: Effect.succeed({ provider: "openai", connected: false, expiresAt: null }),
-          modelCatalog: Effect.succeed([]),
+          modelList: Effect.succeed([]),
         },
       });
       const unreadable = yield* provider.auth.status;
@@ -475,7 +479,7 @@ describe("subscription provider product services", () => {
       expect(AuthConnectionState.$is("pending")(yield* provider.auth.connect)).toBe(true);
       yield* Deferred.fail(
         login,
-        OAuthHarnessError.fromCode("credential_store_unavailable", null, {
+        SubscriptionOAuthError.fromCode("credential_store_unavailable", null, {
           provider: "openai",
           operation: "credential_store",
           credentialStage: "write",

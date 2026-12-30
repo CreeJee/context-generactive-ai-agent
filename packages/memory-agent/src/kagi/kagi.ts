@@ -2,8 +2,8 @@ import { Result, Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { Context, Effect, Layer, Match, Option, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
-import { GlobalConfig } from "../config/global-config.ts";
-import { SecretStore, type SecretStoreFailed } from "../config/secrets.ts";
+import { GlobalSettings } from "../settings/global.ts";
+import { SecretStore, type SecretStoreFailed } from "../secrets/store.ts";
 import type { KagiStatus } from "./contracts.ts";
 
 // Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
@@ -13,7 +13,7 @@ const stringifyJson = EffectFunction.flow(
 );
 
 /** The server the Kagi TypeScript SDK targets (`servers.ts`). */
-export const kagiBaseUrl = "https://kagi.com/api/v1";
+const kagiBaseUrl = "https://kagi.com/api/v1";
 
 /** Extract takes at most this many URLs per request (Kagi API docs). */
 export const maxExtractUrls = 10;
@@ -27,7 +27,7 @@ export class KagiKeyMissing extends Schema.TaggedError<
  * Why a Kagi request did not produce a result. No request is retried: the model gets the reason
  * and decides whether to call again (R19).
  */
-export const KagiFailureReason = Schema.Literals([
+const KagiFailureReason = Schema.Literals([
   "not_enabled",
   "invalid_request",
   "unauthorized",
@@ -37,7 +37,7 @@ export const KagiFailureReason = Schema.Literals([
   "unavailable",
   "invalid_response",
 ]);
-export type KagiFailureReason = typeof KagiFailureReason.Type;
+type KagiFailureReason = typeof KagiFailureReason.Type;
 
 const failureMessages: Record<KagiFailureReason, string> = {
   not_enabled: "Kagi is turned off or has no API key. The user has to enable it in settings.",
@@ -82,7 +82,6 @@ const SearchResult = Schema.Struct({
   snippet: Schema.optional(Schema.NullOr(Schema.String)),
   time: Schema.optional(Schema.NullOr(Schema.String)),
 });
-export type KagiSearchResult = typeof SearchResult.Type;
 
 const SearchResponse = Schema.Struct({
   data: Schema.optional(
@@ -110,7 +109,6 @@ const ExtractResponse = Schema.Struct({
   ),
   errors: Schema.optional(Schema.Array(ErrorDetail)),
 });
-export type KagiExtractResponse = typeof ExtractResponse.Type;
 
 export interface KagiSearchInput {
   readonly query: string;
@@ -130,13 +128,13 @@ export interface KagiOptions {
 const make = (options: KagiOptions) =>
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
-    const config = yield* GlobalConfig;
+    const config = yield* GlobalSettings;
     const secrets = yield* SecretStore;
     const baseUrl = options.baseUrl ?? kagiBaseUrl;
 
     const status: Effect.Effect<
       KagiStatus,
-      SecretStoreFailed | import("../config/global-config.ts").GlobalConfigFailed
+      SecretStoreFailed | import("../settings/global.ts").GlobalSettingsFailed
     > = Effect.gen(function* () {
       const key = yield* secrets.get("kagi-api-key");
       const settings = yield* config.read;

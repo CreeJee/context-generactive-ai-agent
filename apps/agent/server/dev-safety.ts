@@ -1,22 +1,19 @@
 import { Effect, FileSystem, Path } from "effect";
 import { Digest } from "effect/crypto";
 import { Function as EffectFunction } from "effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { Hex } from "effect/encoding";
-
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 
 import { nativeFailure } from "memory-agent/native-effect";
 import { nodePlatform } from "memory-agent/node-platform";
 import { path as hostPath } from "memory-agent/synchronous-path";
-import { lockStorageRoot } from "memory-agent/storage-lock";
+import { lockStorageFolder } from "memory-agent/storage-lock";
 import { Array as Arr, DateTime, Match, MutableRef, Option, Scope, Exit, Cause } from "effect";
 
 const { resolve } = hostPath;
 
 const developmentBuildHeader = "x-context-agent-build-id";
 
-const developmentBackendWatchPaths = (appRoot: string) => [
+const developmentEngineWatchPaths = (appRoot: string) => [
   resolve(appRoot, "../../packages/memory-agent/src"),
   resolve(appRoot, "app/routes/api"),
   resolve(appRoot, "app/.server"),
@@ -60,7 +57,7 @@ const fingerprint = Effect.fn("dev.fingerprint")(function* (appRoot: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const crypto = yield* Digest.Digest;
-  const files = (yield* Effect.forEach(developmentBackendWatchPaths(appRoot), fingerprintFiles, {
+  const files = (yield* Effect.forEach(developmentEngineWatchPaths(appRoot), fingerprintFiles, {
     concurrency: 1,
   })).flat();
   files.sort();
@@ -84,7 +81,7 @@ const fingerprint = Effect.fn("dev.fingerprint")(function* (appRoot: string) {
   return Hex.encode(yield* crypto.digest(Digest.sha256, input)).slice(0, 24);
 });
 
-/** Stable fingerprint of every source file owned by the no-HMR backend boundary. */
+/** Stable fingerprint of every source file owned by the no-HMR engine boundary. */
 export const developmentBuildId = (appRoot: string) =>
   nodePlatform.runPromise(fingerprint(appRoot));
 
@@ -124,10 +121,10 @@ const firstHeader = (headers: RequestHeaders, name: string) => {
 };
 
 /**
- * The backend build a request presents. Only a page can be stale: a browser sends `Origin` or
+ * The engine build a request presents. Only a page can be stale: a browser sends `Origin` or
  * `Sec-Fetch-Site` with every request a page's script makes. A program (T3, the ACP bridge, a
- * second launch handing over its folder) sends neither and works with whichever backend answers,
- * so without the header it presents this backend's build.
+ * second launch handing over its folder) sends neither and works with whichever engine answers,
+ * so without the header it presents this engine's build.
  */
 export const presentedBuildId: {
   (headers: RequestHeaders): (boundary: DevelopmentBoundary) => string | undefined;
@@ -145,8 +142,8 @@ export type DevelopmentRequestDecision =
   | {
       readonly kind: "reject";
       readonly status: 409 | 503;
-      readonly error: "backend_restart_required" | "backend_restarting";
-      readonly backendBuildId: string;
+      readonly error: "engine_restart_required" | "engine_restarting";
+      readonly engineBuildId: string;
       readonly presentedBuildId: string | null;
       readonly body: string;
     };
@@ -176,27 +173,27 @@ function developmentRequestDecisionBody(
       }),
     };
   }
-  // OAuth callbacks use a separate loopback listener, not an app /api route.
+  // OAuth callbacks use a separate loopback listener, not an engine /api route.
   const mutates = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
   if (!pathname.startsWith("/api/") || !mutates) return { kind: "allow" };
   if (boundary.draining()) {
-    const error = "backend_restarting" as const;
+    const error = "engine_restarting" as const;
     return {
       kind: "reject",
       status: 503,
       error,
-      backendBuildId: boundary.buildId,
+      engineBuildId: boundary.buildId,
       presentedBuildId: presentedBuildId ?? null,
       body: JSON.stringify({ error }),
     };
   }
   if (presentedBuildId !== boundary.buildId) {
-    const error = "backend_restart_required" as const;
+    const error = "engine_restart_required" as const;
     return {
       kind: "reject",
       status: 409,
       error,
-      backendBuildId: boundary.buildId,
+      engineBuildId: boundary.buildId,
       presentedBuildId: presentedBuildId ?? null,
       body: JSON.stringify({ error }),
     };
@@ -204,20 +201,20 @@ function developmentRequestDecisionBody(
   return { kind: "allow" };
 }
 
-/** Acquires one backend owner for a storage root. The returned release is idempotent. */
+/** Acquires one engine owner for a storage folder. The returned release is idempotent. */
 export const acquireStorageLock: {
   (
     port: number,
     instanceId: string,
-  ): (storageRoot: string) => ReturnType<typeof acquireStorageLockBody>;
+  ): (storageFolder: string) => ReturnType<typeof acquireStorageLockBody>;
 } & typeof acquireStorageLockBody = EffectFunction.dual(3, acquireStorageLockBody);
-function acquireStorageLockBody(storageRoot: string, port: number, instanceId: string) {
+function acquireStorageLockBody(storageFolder: string, port: number, instanceId: string) {
   return nodePlatform
     .runPromiseExit(
       Effect.gen(function* () {
         // The lock itself lives in memory-agent: the writing CLI commands take the same one.
         const scope = yield* Scope.make();
-        yield* Scope.provide(lockStorageRoot({ storageRoot, port, instanceId }), scope).pipe(
+        yield* Scope.provide(lockStorageFolder({ storageFolder, port, instanceId }), scope).pipe(
           // The caller gets the failure it has always seen; the half-open scope is closed first.
           Effect.catch((error) =>
             Effect.andThen(
@@ -225,7 +222,7 @@ function acquireStorageLockBody(storageRoot: string, port: number, instanceId: s
               Effect.fail(
                 new Cause.UnknownError(
                   error._tag === "StorageLockHeld"
-                    ? new Error(`backend already owns this storage root on port ${error.port}`)
+                    ? new Error(`engine already owns this storage folder on port ${error.port}`)
                     : error.cause,
                 ),
               ),

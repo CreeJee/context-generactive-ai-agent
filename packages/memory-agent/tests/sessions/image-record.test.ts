@@ -2,9 +2,8 @@ import { Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { Attachments } from "../../src/attachments/attachments.ts";
-import { RunStore } from "../../src/loop/store.ts";
-import { ImageExecutorModel } from "../../src/providers/image-contracts.ts";
-import type { ImageMediaAsset } from "../../src/providers/image-media-contracts.ts";
+import { RunStore } from "../../src/runs/store.ts";
+import type { GeneratedImageAsset } from "../../src/providers/image-generation.ts";
 import { tinyPng } from "../support/images.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
@@ -14,14 +13,11 @@ const resultOf = Schema.fromJsonString(
 
 const generatedAsset = Effect.gen(function* () {
   const attachment = yield* (yield* Attachments).save(tinyPng);
-  const asset: ImageMediaAsset = {
+  const asset: GeneratedImageAsset = {
     attachment,
-    initiatorChatModel: "gpt-6-astra",
-    executorMediaRouteId: "media:test",
-    executorMediaModel: ImageExecutorModel.provider_managed(),
     provider: "openai",
-    accountId: "test",
-    executionMode: "direct_adapter",
+    model: "gpt-image-2",
+    routeId: "media:test",
   };
   return asset;
 });
