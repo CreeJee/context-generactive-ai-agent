@@ -1445,7 +1445,7 @@ const make = Effect.gen(function* () {
     const child: Omit<SubagentBinding, "abortSignal"> = {
       project,
       sessionId,
-      runId,
+      parentRunId: runId,
       selection,
       tools: [
         // A new word needs the user's word for it, and a child cannot ask.

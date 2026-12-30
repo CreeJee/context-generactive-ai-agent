@@ -822,7 +822,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) =>
             Effect.gen(function* () {
               yield* agent
-                .register({ runId: `run-${agent.goalTask.id}`, traceAttemptId: null })
+                .register({ subagentRunId: `run-${agent.goalTask.id}`, traceAttemptId: null })
                 .pipe(Effect.orDie);
               yield* writeOnce(agent);
               yield* Queue.offer(wrote, agent.goalTask.id);
@@ -987,7 +987,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* (yield* GoalTaskAttempts).registerRun(
               { goalInstanceId: goalU.goalInstanceId, goalTaskId: "u", attemptNo: 1 },
               1,
-              { runId: "run-0", traceAttemptId: null },
+              { subagentRunId: "run-0", traceAttemptId: null },
               [],
             );
             yield* goalOrchestration.start(goalU.sessionId);

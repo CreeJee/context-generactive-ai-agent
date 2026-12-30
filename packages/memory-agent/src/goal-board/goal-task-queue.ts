@@ -262,8 +262,8 @@ const deliverGoalTask = Effect.fnUntraced(function* (
   const { generation } = yield* attempts.progress(payload.goalInstanceId, payload.goalTaskId);
   const previousRun = Option.map(
     yield* attempts.lastRun(payload.goalInstanceId, payload.goalTaskId, generation),
-    ({ runId, attemptNo, generation: ran }) => ({
-      runId,
+    ({ subagentRunId, attemptNo, generation: ran }) => ({
+      subagentRunId,
       redelivered: attemptNo === payload.attemptNo,
       sameGeneration: ran === generation,
     }),

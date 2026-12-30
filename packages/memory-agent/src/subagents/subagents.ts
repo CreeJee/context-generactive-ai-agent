@@ -263,7 +263,7 @@ const toView = (row: SubagentRow): SubagentView => ({
   error: row.error,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
-  board: Option.getOrNull(boardAgentOf({ runId: row.parent_run_id, name: row.name })),
+  board: Option.getOrNull(boardAgentOf({ parentRunId: row.parent_run_id, name: row.name })),
 });
 
 /** A row's columns that say where the agent stands, without its request and answer. */
@@ -279,7 +279,7 @@ const toStatus = (row: SubagentStatusRow) => ({
   error: row.error,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
-  board: Option.getOrNull(boardAgentOf({ runId: row.parent_run_id, name: row.name })),
+  board: Option.getOrNull(boardAgentOf({ parentRunId: row.parent_run_id, name: row.name })),
 });
 
 export const subagentThreadId = (subagentId: string) => `subagent-${subagentId}`;
@@ -305,7 +305,8 @@ const childReviewId = (subagentId: string, toolCallId: string) =>
 export interface SubagentBinding {
   readonly project: Project;
   readonly sessionId: string;
-  readonly runId: string;
+  /** Identifies the caller or the board action. The child writes events under handle.chatRunId. */
+  readonly parentRunId: string;
   readonly selection: ModelSelection;
   /** Aborts with the parent run: cancelling it stops its children and their approval waits. */
   readonly abortSignal: AbortSignal;
@@ -462,7 +463,7 @@ const applyChildEvent = (run: ChildRun, event: AgUiEvent): ChildRun =>
  * cancelled: the board runs its work again.
  */
 const leftForRestart = (binding: SubagentBinding, controller: AbortController) =>
-  !isBoardRun(binding.runId) && abortedByShutdown(controller.signal);
+  !isBoardRun(binding.parentRunId) && abortedByShutdown(controller.signal);
 
 /** Why a restart's continuation found nothing to start that its parent need not hear. */
 const continuedElsewhere = HashSet.fromIterable<ResumeBlocker>([
@@ -735,7 +736,7 @@ const make = Effect.gen(function* () {
         );
         const decision = yield* approvalRequests.ask(
           binding.sessionId,
-          binding.runId,
+          binding.parentRunId,
           {
             requester: ApprovalRequester.make({
               subagentId: row.id,
@@ -957,7 +958,7 @@ const make = Effect.gen(function* () {
           sessionId: threadId,
           runId: handle.chatRunId,
           replyTo,
-          ...optionalProperty("boardRun", isBoardRun(binding.runId) ? true : undefined),
+          ...optionalProperty("boardRun", isBoardRun(binding.parentRunId) ? true : undefined),
           reviewOf: (toolCallId) => ({
             sessionId: binding.sessionId,
             toolCallId: childReviewId(row.id, toolCallId),
@@ -1036,7 +1037,7 @@ const make = Effect.gen(function* () {
       yield* events.publishSession(binding.sessionId, "subagents");
       const threadId = subagentThreadId(row.id);
       // Named messages may have waited behind another attempt. Publish the request now executing.
-      yield* startAgain(row.instructions, binding.runId, request, row.id);
+      yield* startAgain(row.instructions, binding.parentRunId, request, row.id);
       yield* trace.transitionAttempt(
         handle,
         binding.sessionId,
@@ -1096,7 +1097,7 @@ const make = Effect.gen(function* () {
       // decides on its own children.
       const runsAgain =
         status === "failed" &&
-        !isBoardRun(binding.runId) &&
+        !isBoardRun(binding.parentRunId) &&
         Option.exists(yield* runStore.run(handle.chatRunId), retriedAfter);
       const record = (ended: keyof typeof attemptEnds, deliveredImmediately: boolean) =>
         trace.transitionAttempt(
@@ -1191,7 +1192,7 @@ const make = Effect.gen(function* () {
         handle,
         controller,
         ended: Deferred.await(done),
-        boardOwned: isBoardRun(binding.runId),
+        boardOwned: isBoardRun(binding.parentRunId),
       };
       // The child's run once it started. Interrupting `work` aborts `controller` instead of the
       // run, which records its result before it ends. Only the service's scope interrupts it
@@ -1326,12 +1327,12 @@ const make = Effect.gen(function* () {
       sessionId: binding.sessionId,
       name: null,
       instructions,
-      parentRunId: binding.runId,
+      parentRunId: binding.parentRunId,
       request,
     });
     const handle = yield* trace.startAttempt({
       sessionId: binding.sessionId,
-      parentRunId: binding.runId,
+      parentRunId: binding.parentRunId,
       parentToolCallId,
       agentId: row.id,
       title: request.replace(/\s+/gu, " ").trim().slice(0, 80),
@@ -1363,7 +1364,7 @@ const make = Effect.gen(function* () {
               sessionId: binding.sessionId,
               name: agent,
               instructions: instructions ?? null,
-              parentRunId: binding.runId,
+              parentRunId: binding.parentRunId,
               request: message,
             }).pipe(
               // A reused agent keeps its own thread, which holds its disconnected calls already.
@@ -1378,7 +1379,7 @@ const make = Effect.gen(function* () {
             Effect.map(
               startAgain(
                 instructions === undefined ? known.instructions : instructions,
-                binding.runId,
+                binding.parentRunId,
                 message,
                 known.id,
               ),
@@ -1389,7 +1390,7 @@ const make = Effect.gen(function* () {
     );
     const handle = yield* trace.startAttempt({
       sessionId: binding.sessionId,
-      parentRunId: binding.runId,
+      parentRunId: binding.parentRunId,
       parentToolCallId,
       agentId: row.id,
       title: message.replace(/\s+/gu, " ").trim().slice(0, 80),
@@ -1432,7 +1433,12 @@ const make = Effect.gen(function* () {
           reason: "agent_not_found",
         }),
       onSome: (known) =>
-        startAgain(known.instructions, binding.runId, claim.context.originalRequest, known.id).pipe(
+        startAgain(
+          known.instructions,
+          binding.parentRunId,
+          claim.context.originalRequest,
+          known.id,
+        ).pipe(
           Effect.flatMap((row) => launch(binding, row, retryMessage(claim.context), claim.handle)),
         ),
     });
@@ -1447,7 +1453,7 @@ const make = Effect.gen(function* () {
       sessionId: binding.sessionId,
       delegationId: input.delegationId,
       expectedAttemptId: input.expectedAttemptId,
-      parentRunId: binding.runId,
+      parentRunId: binding.parentRunId,
       parentToolCallId,
     });
     return yield* ResumeClaim.$match(claim, {
@@ -1481,7 +1487,12 @@ const make = Effect.gen(function* () {
           true,
         ),
       onSome: (known) =>
-        startAgain(known.instructions, binding.runId, claim.context.originalRequest, known.id).pipe(
+        startAgain(
+          known.instructions,
+          binding.parentRunId,
+          claim.context.originalRequest,
+          known.id,
+        ).pipe(
           Effect.flatMap((row) =>
             launch(binding, row, retryMessage(claim.context), claim.handle, start),
           ),
@@ -1522,7 +1533,7 @@ const make = Effect.gen(function* () {
           sessionId: binding.sessionId,
           delegationId,
           expectedAttemptId: attemptId,
-          parentRunId: binding.runId,
+          parentRunId: binding.parentRunId,
           parentToolCallId: `${by}:${attemptId}`,
         });
         // Someone else continued it first, or the conversation was archived: nothing to tell.
@@ -1795,7 +1806,7 @@ const make = Effect.gen(function* () {
           // names its own call: the invocation's idempotency key would refuse a second one.
           const { row, handle } = yield* namedAttempt(
             owned,
-            `${binding.runId}:${yield* mapStoreFailure(crypto.uuidV4())}`,
+            `${binding.parentRunId}:${yield* mapStoreFailure(crypto.uuidV4())}`,
             attempt.agent,
             attempt.message,
             attempt.instructions,

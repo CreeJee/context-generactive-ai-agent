@@ -6,8 +6,8 @@ const run = "01a24773-7d2d-7268-bea1-93e36e3b903b";
 
 describe("board agents", () => {
   test("the board's agents read as their role and Goal task; a chat's agent never does", () => {
-    const read = (runId: string, name: string | null) =>
-      Option.getOrNull(boardAgentOf({ runId, name }));
+    const read = (parentRunId: string, name: string | null) =>
+      Option.getOrNull(boardAgentOf({ parentRunId, name }));
     expect(read(`board:goal-1:goal:merge:${run}`, `goal-merge-${run}`)).toEqual({
       goalInstanceId: "goal-1",
       goalTaskId: null,

@@ -190,7 +190,9 @@ const disconnectedDeliveredAgain = (registers: boolean) =>
     const disconnectedDelivery =
       (runId: string, started: Deferred.Deferred<number>) => (agent: GoalTaskAgentRun) =>
         Effect.andThen(
-          registers ? Effect.orDie(agent.register({ runId, traceAttemptId: null })) : Effect.void,
+          registers
+            ? Effect.orDie(agent.register({ subagentRunId: runId, traceAttemptId: null }))
+            : Effect.void,
           Effect.andThen(Deferred.succeed(started, agent.attemptNo), Effect.never),
         );
 
@@ -383,7 +385,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               }
               if (agent.attemptNo === 1) {
                 yield* agent
-                  .register({ runId: "b-attempt-1", traceAttemptId: null })
+                  .register({ subagentRunId: "b-attempt-1", traceAttemptId: null })
                   .pipe(Effect.orDie);
                 yield* Deferred.succeed(bStarted, undefined);
                 yield* Deferred.await(aMerged);

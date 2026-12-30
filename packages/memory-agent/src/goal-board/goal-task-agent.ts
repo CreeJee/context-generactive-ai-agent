@@ -36,7 +36,7 @@ export interface GoalTaskAgentRun {
    * conversation; a new generation starts a new conversation, which does not go on with it.
    */
   readonly previousRun: Option.Option<{
-    readonly runId: string;
+    readonly subagentRunId: string;
     readonly redelivered: boolean;
     readonly sameGeneration: boolean;
   }>;
@@ -50,7 +50,7 @@ export interface GoalTaskAgentRun {
   readonly generation: number;
   /** Called once the agent run has an id and before it can call any tool. */
   readonly register: (run: {
-    readonly runId: string;
+    readonly subagentRunId: string;
     readonly traceAttemptId: string | null;
   }) => Effect.Effect<void, BoardStorageFailed>;
 }

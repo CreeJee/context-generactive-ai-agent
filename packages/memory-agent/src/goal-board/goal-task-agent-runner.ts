@@ -452,11 +452,11 @@ const make = Effect.gen(function* () {
   /** How a Goal task's working agent ended, read with the record of its run. */
   const goalTaskEndedAs = (
     result: Effect.Success<ReturnType<Subagents["Service"]["runAttempt"]>>,
-    runId: Option.Option<string>,
+    subagentRunId: Option.Option<string>,
   ) =>
     result?.status === "failed"
       ? Effect.map(
-          Option.match(runId, {
+          Option.match(subagentRunId, {
             onNone: () => Effect.succeed(Option.none<StoredRun>()),
             onSome: runStore.run,
           }),
@@ -572,9 +572,9 @@ const make = Effect.gen(function* () {
                     sameGeneration: boolean;
                   }>(),
                 ),
-              onSome: ({ runId, redelivered, sameGeneration }) =>
+              onSome: ({ subagentRunId, redelivered, sameGeneration }) =>
                 Effect.map(
-                  runStore.run(runId),
+                  runStore.run(subagentRunId),
                   Option.map((stored) => ({ stored, redelivered, sameGeneration })),
                 ),
             });
@@ -588,7 +588,7 @@ const make = Effect.gen(function* () {
               )
             )
               return failed("failed");
-            const ranId = yield* Ref.make(Option.none<string>());
+            const currentSubagentRunId = yield* Ref.make(Option.none<string>());
             const message = [
               ...Option.match(run.previousRun, {
                 onNone: () => [],
@@ -614,7 +614,7 @@ const make = Effect.gen(function* () {
                 project,
                 sessionId: run.sessionId,
                 origin: Effect.succeed(origin),
-                runId: boardRunId(run.goalInstanceId, run.goalTask.id, run.attemptNo),
+                parentRunId: boardRunId(run.goalInstanceId, run.goalTask.id, run.attemptNo),
                 selection: chosen,
                 tools: [
                   ...workTools(project, run.projectId, run.sessionId, mcp, skills),
@@ -657,14 +657,15 @@ const make = Effect.gen(function* () {
               },
               (handle) =>
                 Effect.andThen(
-                  Ref.set(ranId, Option.some(handle.chatRunId)),
-                  run.register({ runId: handle.chatRunId, traceAttemptId: handle.id }),
+                  Ref.set(currentSubagentRunId, Option.some(handle.chatRunId)),
+                  run.register({ subagentRunId: handle.chatRunId, traceAttemptId: handle.id }),
                 ),
             );
             // A decision request stands before any other ending: the Goal task stops without failing.
             return yield* Option.match(yield* decisionRequest.reason, {
               onSome: (reason) => Effect.succeed(GoalTaskAgentResult.DecisionRequested({ reason })),
-              onNone: () => Effect.flatMap(Ref.get(ranId), (id) => goalTaskEndedAs(result, id)),
+              onNone: () =>
+                Effect.flatMap(Ref.get(currentSubagentRunId), (id) => goalTaskEndedAs(result, id)),
             });
           });
         return yield* Option.match(selection, {
@@ -729,7 +730,7 @@ const make = Effect.gen(function* () {
       readonly goalInstanceId: string;
       readonly worktree: GoalTaskWorktree;
       /** Each verification is its own run: agent delegation refuses a second invocation under one run. */
-      readonly runPrefix: string;
+      readonly parentRunIdPrefix: string;
       /**
        * Each verification also gets its own agent, named this plus the run's id. A named agent keeps
        * its conversation, so a reused verifier saw its earlier result and judged again without
@@ -765,7 +766,7 @@ const make = Effect.gen(function* () {
                   project,
                   sessionId: input.sessionId,
                   origin: Effect.succeed(origin),
-                  runId: `${input.runPrefix}:${id}`,
+                  parentRunId: `${input.parentRunIdPrefix}:${id}`,
                   selection: chosen,
                   tools,
                   systemPrompts: [
@@ -880,7 +881,7 @@ const make = Effect.gen(function* () {
       projectId: input.projectId,
       goalInstanceId: input.goalInstanceId,
       worktree: input.worktree,
-      runPrefix: boardRunId(input.goalInstanceId, input.goalTask.id, "verify"),
+      parentRunIdPrefix: boardRunId(input.goalInstanceId, input.goalTask.id, "verify"),
       agent: `goal-task-${input.goalTask.id}-verify`,
       message: [
         context.goal,
@@ -988,7 +989,7 @@ const make = Effect.gen(function* () {
       projectId: input.projectId,
       goalInstanceId: input.goalInstanceId,
       worktree: input.worktree,
-      runPrefix: boardRunId(input.goalInstanceId, "goal", "verify"),
+      parentRunIdPrefix: boardRunId(input.goalInstanceId, "goal", "verify"),
       agent: "goal-verify",
       message: [
         `Goal: ${input.goal.statement}`,
@@ -1013,7 +1014,7 @@ const make = Effect.gen(function* () {
         projectId: input.projectId,
         goalInstanceId: input.goalInstanceId,
         worktree: input.worktree,
-        runPrefix: boardRunId(
+        parentRunIdPrefix: boardRunId(
           input.goalInstanceId,
           "expected-result",
           input.expectedResult.id,
@@ -1059,7 +1060,7 @@ const make = Effect.gen(function* () {
                   project,
                   sessionId: input.sessionId,
                   origin: Effect.succeed(origin),
-                  runId: `${boardRunId(input.goalInstanceId, "goal", "merge")}:${id}`,
+                  parentRunId: `${boardRunId(input.goalInstanceId, "goal", "merge")}:${id}`,
                   selection: chosen,
                   tools: workTools(project, input.projectId, input.sessionId, mcp, skills),
                   systemPrompts: [

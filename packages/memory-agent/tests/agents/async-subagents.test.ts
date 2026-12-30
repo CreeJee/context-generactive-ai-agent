@@ -530,7 +530,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
           {
             project,
             sessionId,
-            runId: boardRunId("g-1", "a", 1),
+            parentRunId: boardRunId("g-1", "a", 1),
             selection: { provider: "openai", model: "fast-1", reasoningEffort: "low" },
             tools: [],
             systemPrompts: [],

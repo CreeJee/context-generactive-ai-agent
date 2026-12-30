@@ -62,7 +62,7 @@ testAgent()("builtin tool effects", (it) => {
         const children = yield* (yield* Subagents).toolsFor({
           project,
           sessionId: session.id,
-          runId: binding.runId,
+          parentRunId: binding.runId,
           selection: { provider: "openai", model: "fast-1", reasoningEffort: "low" },
           abortSignal: yield* Effect.abortSignal,
           tools: [],

@@ -125,7 +125,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) =>
             Effect.gen(function* () {
               yield* Effect.orDie(
-                agent.register({ runId: `run-${agent.attemptNo}`, traceAttemptId: null }),
+                agent.register({ subagentRunId: `run-${agent.attemptNo}`, traceAttemptId: null }),
               );
               const { attemptNo, generation, notes, previousRun } = agent;
               const earlier = yield* Ref.getAndUpdate(
@@ -176,7 +176,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 generation: 2,
                 notes: ["The verifier did not pass your last work: add.js is missing"],
                 previousRun: Option.some({
-                  runId: "run-1",
+                  subagentRunId: "run-1",
                   redelivered: false,
                   sameGeneration: false,
                 }),
@@ -187,7 +187,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 generation: 1,
                 notes: ["The user wrote to you: keep add.js"],
                 previousRun: Option.some({
-                  runId: "run-1",
+                  subagentRunId: "run-1",
                   redelivered: false,
                   sameGeneration: true,
                 }),
