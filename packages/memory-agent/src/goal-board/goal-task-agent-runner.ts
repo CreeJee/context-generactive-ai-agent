@@ -46,7 +46,7 @@ import { goalTaskToolNames } from "../goals/goal-task-capabilities.ts";
 import {
   GoalTaskAgent,
   GoalTaskAgentResult,
-  GoalTaskVerdict,
+  VerificationResult,
   GoalTaskVerifier,
   GoalConflictResolver,
   GoalVerifier,
@@ -118,24 +118,24 @@ const verifierInstructions = [
   "You verify one finished Goal task of a Goal board. Your tools are rooted at the folder holding the Goal task's work; read its files and run its checks.",
   "- When the message includes the Goal task's changed files and diff against the Goal branch, review that diff directly instead of re-running git status or git diff, reading full files only where surrounding context or truncated parts are needed.",
   "- Check every acceptance criterion, every piece of required evidence and the evidence each listed work rule asks for. When a criterion depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
-  "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
-  "- Call record_goal_task_verdict exactly once with your verdict before your final message.",
+  "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. Changing them invalidates the verification result.",
+  "- Call record_verification_result exactly once before your final message. Set passed to true for a pass, or false for a failure and explain why.",
   `- ${koreanNames}`,
 ].join("\n");
 
 const goalVerifierInstructions = [
   "Verify the Goal branch after all Goal task merges and before the Goal merge into the Goal target branch. Your tools are rooted at a worktree of that branch; read its files and run its checks.",
   "- Check that the Goal tasks together meet the Goal's expected results and constraints. Run the project's tests or builds with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
-  "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
-  "- Call record_goal_task_verdict exactly once with your verdict before your final message.",
+  "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. Changing them invalidates the verification result.",
+  "- Call record_verification_result exactly once before your final message. Set passed to true for a pass, or false for a failure and explain why.",
   `- ${koreanNames}`,
 ].join("\n");
 
 const expectedResultVerifierInstructions = [
   "You check whether one expected result of a Goal is met, now that every Goal task serving it is done. Your tools are rooted at the Goal's work; read its files and run its checks.",
   "- Judge the expected result itself, not only the Goal tasks' acceptance criteria: the Goal tasks are how the expected result was meant to be reached. When the expected result depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
-  "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
-  "- Call record_goal_task_verdict exactly once before your final message: passed when the expected result is met, otherwise not passed with what is missing as the reason.",
+  "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. Changing them invalidates the verification result.",
+  "- Call record_verification_result exactly once before your final message: passed when the expected result is met, otherwise not passed with what is missing as the reason.",
   `- ${koreanNames}`,
 ].join("\n");
 
@@ -193,37 +193,39 @@ const rulesText = (rules: readonly WorkRule[]) =>
     ),
   ).join("\n");
 
-const GoalTaskVerdictInput = Schema.Struct({
+const VerificationResultInput = Schema.Struct({
   passed: Schema.Boolean,
   evidence: Schema.Array(Schema.String).annotate({
     description: "What you checked and what showed it, one item per criterion.",
   }),
   reason: Schema.optionalKey(
     Schema.String.annotate({
-      description: "Why the Goal task does not pass yet, when it does not.",
+      description: "What failed verification and why.",
     }),
   ),
 });
 
-export const recordGoalTaskVerdict = {
-  name: "record_goal_task_verdict",
-  description: "Record whether the Goal task meets its acceptance criteria and required evidence.",
-  parameters: GoalTaskVerdictInput,
+export const recordVerificationResult = {
+  name: "record_verification_result",
+  description:
+    "Record the verification result for the assigned Goal task, expected result or whole Goal. Include evidence for a pass or a reason for a failure.",
+  parameters: VerificationResultInput,
 } as const;
 
-const rejected = (failure: VerdictFailure): GoalTaskVerdict => GoalTaskVerdict.Failed({ failure });
+const failedVerification = (failure: VerdictFailure): VerificationResult =>
+  VerificationResult.Failed({ failure });
 
-/** record_goal_task_verdict for one verifier run, and the verdict it recorded. */
-export const verdictRecorder = Effect.gen(function* () {
-  const verdict = yield* Ref.make(Option.none<GoalTaskVerdict>());
-  const record = (input: typeof GoalTaskVerdictInput.Type) =>
+/** Records the result of one verifier run. */
+export const verificationRecorder = Effect.gen(function* () {
+  const result = yield* Ref.make(Option.none<VerificationResult>());
+  const record = (input: typeof VerificationResultInput.Type) =>
     Effect.as(
       Ref.set(
-        verdict,
-        Option.some<GoalTaskVerdict>(
+        result,
+        Option.some<VerificationResult>(
           input.passed
-            ? GoalTaskVerdict.Passed({ evidence: input.evidence })
-            : rejected(
+            ? VerificationResult.Passed({ evidence: input.evidence })
+            : failedVerification(
                 VerdictFailure.cases.Rejected.make({
                   note: input.reason ?? input.evidence.join("; "),
                 }),
@@ -233,8 +235,8 @@ export const verdictRecorder = Effect.gen(function* () {
       { recorded: true },
     );
   return {
-    verdict: Ref.get(verdict),
-    runTool: runTool({ ...recordGoalTaskVerdict, handler: record }),
+    result: Ref.get(result),
+    runTool: runTool({ ...recordVerificationResult, handler: record }),
   };
 });
 
@@ -715,9 +717,9 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * One verifier run that must record a verdict, and does not pass work it changed. A try cut off
+   * One verifier run that must record a result, and does not pass work it changed. A try cut off
    * from outside before it recorded one runs again after a short wait while it gets somewhere; the
-   * caller sees only the last try's verdict.
+   * caller sees only the last try's result.
    */
   const runVerifier = Effect.fnUntraced(
     function* (input: {
@@ -730,7 +732,7 @@ const make = Effect.gen(function* () {
       readonly runPrefix: string;
       /**
        * Each verification also gets its own agent, named this plus the run's id. A named agent keeps
-       * its conversation, so a reused verifier saw its earlier verdict and judged again without
+       * its conversation, so a reused verifier saw its earlier result and judged again without
        * recording one, while each run's recorder starts empty.
        */
       readonly agent: string;
@@ -752,7 +754,7 @@ const make = Effect.gen(function* () {
           const attempt = (resumesDisconnected: boolean) =>
             Effect.gen(function* () {
               const id = yield* crypto.uuidV7();
-              const recorder = yield* verdictRecorder;
+              const recorder = yield* verificationRecorder;
               const ran = yield* Ref.make(Option.none<AttemptHandle>());
               const tools: RunTool[] = [
                 ...workTools(project, input.projectId, input.sessionId, mcp, skills),
@@ -781,32 +783,32 @@ const make = Effect.gen(function* () {
                 },
                 (handle) => Ref.set(ran, Option.some(handle)),
               );
-              const verdict = yield* recorder.verdict;
+              const verification = yield* recorder.result;
               const handle = yield* Ref.get(ran);
               return {
-                ended: { result, verdict, handle },
+                ended: { result, verification, handle },
                 ran: handle,
-                recorded: Option.isSome(verdict),
+                recorded: Option.isSome(verification),
               };
             });
-          const { result, verdict, handle } = yield* retryWhileDisconnected(
+          const { result, verification, handle } = yield* retryWhileDisconnected(
             attempt,
             stillWanted(input.sessionId, input.goalInstanceId),
           );
           const after = yield* trackedStateAt(project.root);
           // The Goal task's work was committed before this run, so what the verifier changed would not
-          // be merged: a verdict that passes it would pass something else than what merges.
+          // be merged: a passing result would pass something else than what merges.
           const changed = Option.match(Option.all([before, after]), {
             onNone: () => [],
             onSome: ([was, now]) => changedBetween(was, now),
           });
           return Arr.isReadonlyArrayNonEmpty(changed)
-            ? rejected(VerdictFailure.cases.ChangedWork.make({ files: changed }))
-            : Option.isSome(verdict)
-              ? verdict.value
+            ? failedVerification(VerdictFailure.cases.ChangedWork.make({ files: changed }))
+            : Option.isSome(verification)
+              ? verification.value
               : result?.status === "completed"
-                ? rejected(VerdictFailure.cases.NoVerdict.make({}))
-                : rejected(
+                ? failedVerification(VerdictFailure.cases.NoVerdict.make({}))
+                : failedVerification(
                     VerdictFailure.cases.NotFinished.make(
                       optionalProperty("code", Option.getOrUndefined(yield* endedWith(handle))),
                     ),
@@ -814,14 +816,14 @@ const make = Effect.gen(function* () {
         });
       return yield* Option.match(selection, {
         onNone: () =>
-          Effect.succeed(rejected(VerdictFailure.cases.ModelSelectionRequired.make({}))),
+          Effect.succeed(failedVerification(VerdictFailure.cases.ModelSelectionRequired.make({}))),
         onSome: verified,
       });
     },
     Effect.catch((error) =>
       Effect.as(
         logFailure("Goal task verifier unavailable")(error),
-        rejected(VerdictFailure.cases.Unavailable.make({})),
+        failedVerification(VerdictFailure.cases.Unavailable.make({})),
       ),
     ),
     // The verifier run's tool calls join this span's trace.
@@ -910,7 +912,7 @@ const make = Effect.gen(function* () {
         Effect.flatMap(forbiddenExports(input, view), (forbidden) =>
           Arr.isReadonlyArrayNonEmpty(forbidden)
             ? Effect.succeed(
-                rejected(
+                failedVerification(
                   VerdictFailure.cases.Rejected.make({ note: forbiddenExportsNote(forbidden) }),
                 ),
               )
@@ -919,18 +921,18 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * The Goal verification in order: the blind wiki rule verification, then the behavioral tests, then the
+   * Goal Verification runs in this order: the blind wiki rule verification, then the behavioral tests, then the
    * verifier subagent. A stage that does not pass ends the check; the later ones do not run.
    */
   const verifyGoal = (input: GoalVerification) =>
     Effect.flatMap(goalTaskWiki(input.projectId, input.goalInstanceId), (view) =>
       Effect.flatMap(reviewInterface(input, view), (reviewed) =>
         Option.match(reviewed, {
-          onSome: (verdict) => Effect.succeed(verdict),
+          onSome: (result) => Effect.succeed(result),
           onNone: () =>
             Effect.flatMap(runBehavioralTests(input, view), (specs) =>
               Option.match(specs, {
-                onSome: (verdict) => Effect.succeed(verdict),
+                onSome: (result) => Effect.succeed(result),
                 onNone: () => runGoalVerifier(input, view),
               }),
             ),
@@ -938,10 +940,10 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** The wiki rule verification's failing verdict; none when it passed or has no target to compare. */
+  /** The wiki rule verification's failure; none when it passed or has no target to compare. */
   const reviewInterface = (input: GoalVerification, view: Option.Option<WikiView>) =>
     Option.match(Option.all({ view, target: Option.fromNullishOr(input.targetBranch) }), {
-      onNone: () => Effect.succeed(Option.none<GoalTaskVerdict>()),
+      onNone: () => Effect.succeed(Option.none<VerificationResult>()),
       onSome: ({ view: found, target }) =>
         Effect.map(
           wikiRuleVerifier.review({
@@ -951,25 +953,25 @@ const make = Effect.gen(function* () {
           }),
           (review) =>
             WikiRuleVerification.$match(review, {
-              Passed: () => Option.none<GoalTaskVerdict>(),
-              NotPassed: ({ failure }) => Option.some(rejected(failure)),
+              Passed: () => Option.none<VerificationResult>(),
+              NotPassed: ({ failure }) => Option.some(failedVerification(failure)),
             }),
         ),
     });
 
-  /** The behavioral tests' failing verdict; none when every spec of the view passed. */
+  /** The behavioral tests' failure; none when every spec of the view passed. */
   const runBehavioralTests = (input: GoalVerification, view: Option.Option<WikiView>) =>
     Option.match(view, {
-      onNone: () => Effect.succeed(Option.none<GoalTaskVerdict>()),
+      onNone: () => Effect.succeed(Option.none<VerificationResult>()),
       onSome: (found) =>
         Effect.map(
           behavioralTestRunner.run({ worktree: input.worktree.toolRoot, view: found }),
           (result) =>
             BehavioralTestResult.$match(result, {
-              Passed: () => Option.none<GoalTaskVerdict>(),
+              Passed: () => Option.none<VerificationResult>(),
               Rejected: ({ specVerification }) =>
                 Option.some(
-                  rejected(
+                  failedVerification(
                     VerdictFailure.cases.Rejected.make({
                       note: specVerification.rejectionReason,
                       specVerification,

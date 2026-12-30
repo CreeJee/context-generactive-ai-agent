@@ -41,7 +41,7 @@ import { GoalStates, type GoalTask } from "../../src/goals/goal-state.ts";
 import { GoalChangeVerdict, BoardEdits } from "../../src/goal-board/board-edits.ts";
 import {
   GoalTaskAgentResult,
-  GoalTaskVerdict,
+  VerificationResult,
   type GoalTaskAgentRun,
   type ExpectedResultVerification,
 } from "../../src/goal-board/goal-task-agent.ts";
@@ -73,7 +73,7 @@ import { GoalScheduler } from "../../src/goal-board/goal-scheduler.ts";
  */
 
 const finished: GoalTaskAgentResult = GoalTaskAgentResult.Finished({ report: "done" });
-const passed: GoalTaskVerdict = GoalTaskVerdict.Passed({ evidence: ["checked"] });
+const passed: VerificationResult = VerificationResult.Passed({ evidence: ["checked"] });
 const plannerRun = BoardAuthor.cases.Run.make({ runId: "test-model" });
 
 // These tests run real git repositories and worktrees; beside other test files they pass 5s.
@@ -391,7 +391,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           verifyExpectedResult: () =>
             Effect.as(
               Ref.update(checks, Num.increment),
-              GoalTaskVerdict.Failed({ failure: VerdictFailure.cases.Unavailable.make({}) }),
+              VerificationResult.Failed({ failure: VerdictFailure.cases.Unavailable.make({}) }),
             ),
         });
         yield* run(
@@ -425,7 +425,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           verify: () =>
             Effect.map(Ref.getAndUpdate(verdicts, Num.increment), (count) =>
               count === 0
-                ? GoalTaskVerdict.Failed({
+                ? VerificationResult.Failed({
                     failure: VerdictFailure.cases.Rejected.make({ note: "add.js is missing" }),
                   })
                 : passed,
@@ -500,7 +500,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: () => Effect.succeed(finished),
           verifyExpectedResult: () =>
             Effect.succeed(
-              GoalTaskVerdict.Failed({
+              VerificationResult.Failed({
                 failure: VerdictFailure.cases.Rejected.make({ note: "search is missing" }),
               }),
             ),
@@ -553,7 +553,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: () => Effect.succeed(finished),
           verifyExpectedResult: () =>
             Effect.succeed(
-              GoalTaskVerdict.Failed({
+              VerificationResult.Failed({
                 failure: VerdictFailure.cases.Rejected.make({ note: "search is missing" }),
               }),
             ),
@@ -1579,7 +1579,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: () => Effect.succeed(finished),
           verifyExpectedResult: () =>
             Effect.succeed(
-              GoalTaskVerdict.Failed({
+              VerificationResult.Failed({
                 failure: VerdictFailure.cases.Rejected.make({ note: "search is missing" }),
               }),
             ),
@@ -1633,10 +1633,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           verifyExpectedResult: (input) =>
             Effect.map(Ref.get(chosen), (model) =>
               model
-                ? GoalTaskVerdict.Passed({
+                ? VerificationResult.Passed({
                     evidence: [`expected result ${input.expectedResult.id} met`],
                   })
-                : GoalTaskVerdict.Failed({
+                : VerificationResult.Failed({
                     failure: VerdictFailure.cases.ModelSelectionRequired.make({}),
                   }),
             ),
@@ -1686,7 +1686,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: () => Effect.as(Ref.update(agentRuns, Num.increment), finished),
           verify: () =>
             Effect.map(Ref.get(goalTaskFailure), (failure) =>
-              failure === null ? passed : GoalTaskVerdict.Failed({ failure }),
+              failure === null ? passed : VerificationResult.Failed({ failure }),
             ),
         });
         yield* run(
@@ -1769,10 +1769,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           verifyExpectedResult: (input) =>
             Effect.map(Ref.get(verificationFailure), (failure) =>
               failure === null
-                ? GoalTaskVerdict.Passed({
+                ? VerificationResult.Passed({
                     evidence: [`expected result ${input.expectedResult.id} met`],
                   })
-                : GoalTaskVerdict.Failed({ failure }),
+                : VerificationResult.Failed({ failure }),
             ),
         });
         yield* run(
@@ -1858,7 +1858,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: () => Effect.succeed(finished),
           verifyGoal: () =>
             Effect.map(Ref.get(goalFailure), (failure) =>
-              failure === null ? passed : GoalTaskVerdict.Failed({ failure }),
+              failure === null ? passed : VerificationResult.Failed({ failure }),
             ),
         });
         yield* run(

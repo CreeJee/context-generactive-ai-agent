@@ -77,7 +77,7 @@ export interface BoardGoal {
 
 /**
  * Where a board's planner stands. `rounds` is how many times in a row the board woke it for work
- * (an open expected result, a replan, a failed Goal verification, a regression) while no new
+ * (an open expected result, a replan, a failed Goal Verification, a regression) while no new
  * expected result was met, and `met` how many were met then. `situation` is what Goal orchestration last
  * looked at, or null before its first look and after the user spoke: Goal orchestration asks the planner
  * once per situation.

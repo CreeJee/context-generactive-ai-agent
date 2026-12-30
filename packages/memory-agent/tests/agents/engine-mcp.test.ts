@@ -158,8 +158,8 @@ const goalTaskTitles = Schema.decodeUnknownEffect(
   Schema.Struct({ goalTasks: Schema.Array(Schema.Struct({ title: Schema.String })) }),
 );
 
-/** Each listed Goal's place in its project's Goal order, by conversation. */
-const goalOrders = Schema.decodeUnknownEffect(
+/** Each listed Goal's place in its project's Goal Execution Order, by conversation. */
+const goalExecutionOrders = Schema.decodeUnknownEffect(
   Schema.Struct({
     projects: Schema.Array(
       Schema.Struct({
@@ -629,7 +629,7 @@ testAgent()("engine MCP endpoint", (it) => {
         const orderOf = Effect.gen(function* () {
           const { value } = yield* called(client, "list_goals", { folder: project.root });
           return Object.fromEntries(
-            (yield* goalOrders(value)).projects.flatMap(({ goals }) =>
+            (yield* goalExecutionOrders(value)).projects.flatMap(({ goals }) =>
               goals.map(({ conversation, order }) => [conversation, order]),
             ),
           );
@@ -2106,10 +2106,10 @@ testAgent()("engine MCP endpoint", (it) => {
             expect.objectContaining({ root: secondDir, hidden: true }),
           ]),
         });
-        // The list names projects; their settings and Goal order are read one at a time.
+        // The list names projects; their settings and Goal Execution Order are read one at a time.
         expect(withHidden.value).not.toHaveProperty("projects.0.permissionMode");
         expect(withHidden.value).not.toHaveProperty("projects.0.protectedBranches");
-        expect(withHidden.value).not.toHaveProperty("projects.0.goalOrder");
+        expect(withHidden.value).not.toHaveProperty("projects.0.goalExecutionOrder");
 
         const byFolder = yield* called(client, "read_project", { folder: secondDir });
         expect(byFolder.refused).toBe(false);
@@ -2121,7 +2121,7 @@ testAgent()("engine MCP endpoint", (it) => {
             hiddenAt: expect.any(String),
             folderMissing: false,
             protectedBranches: ["main", "release"],
-            goalOrder: [],
+            goalExecutionOrder: [],
           },
         });
         const byId = yield* called(client, "read_project", { project: first.id });

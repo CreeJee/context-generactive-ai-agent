@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
 import { BoardEdits } from "../../src/goal-board/board-edits.ts";
-import { GoalOrder } from "../../src/goal-board/goal-order.ts";
+import { GoalExecutionOrder } from "../../src/goal-board/goal-execution-order.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { Boards } from "../../src/goals/board.ts";
 import { BoardIntent } from "../../src/goals/board-edit-rules.ts";
@@ -45,7 +45,7 @@ testAgent()("priority tree of a project's Goals", (it) => {
     Effect.gen(function* () {
       const goalStates = yield* GoalStates;
       const boards = yield* Boards;
-      const order = yield* GoalOrder;
+      const order = yield* GoalExecutionOrder;
       const sessions = yield* Sessions;
       const boardEdits = yield* BoardEdits;
       const first = yield* freshSession;

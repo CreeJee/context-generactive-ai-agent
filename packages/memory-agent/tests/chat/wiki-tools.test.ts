@@ -303,7 +303,7 @@ testAgent()("GoalTools wiki approval", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("starts a failed Goal verification over through the agent's own tools on approve", () =>
+  it.effect("starts a failed Goal Verification over through the agent's own tools on approve", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const goalStates = yield* GoalStates;

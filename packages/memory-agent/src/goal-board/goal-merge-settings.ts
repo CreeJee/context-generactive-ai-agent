@@ -23,7 +23,7 @@ export { GoalMergeState };
  * What the Goal Scheduler stores about Goals:
  * each Goal's target branch, the Goals it waits for, where its merge into the target
  * stands, and the branches a project never merges into on its own. Where a Goal stands among the
- * project's Goals is the priority tree's (`GoalOrder`); the row's old priority column is unused.
+ * project's Goals is the priority tree's (`GoalExecutionOrder`); the row's old priority column is unused.
  */
 
 /** Branches a project protects when the user has not chosen any. */

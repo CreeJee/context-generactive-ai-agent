@@ -29,7 +29,7 @@ import {
 } from "../../src/testing/goal-board.ts";
 import {
   GoalTaskAgentResult,
-  GoalTaskVerdict,
+  VerificationResult,
   type GoalTaskAgentRun,
   type GoalConflictResolution,
 } from "../../src/goal-board/goal-task-agent.ts";
@@ -55,7 +55,7 @@ import { BoardAuthor } from "../../src/goals/goal-task.ts";
 import { SqlClient } from "effect/sql";
 
 const finished: GoalTaskAgentResult = GoalTaskAgentResult.Finished({ report: "done" });
-const passed: GoalTaskVerdict = GoalTaskVerdict.Passed({ evidence: ["checked"] });
+const passed: VerificationResult = VerificationResult.Passed({ evidence: ["checked"] });
 
 // These tests run real git repositories and worktrees; beside other test files they pass 5s.
 const gitTimeout = { timeout: 30_000 };
@@ -204,7 +204,7 @@ const mergeIs =
 
 layer(boardTestLayer, { excludeTestServices: true })((it) => {
   it.effect(
-    "takes in a user branch that moved during the Goal verification and verifies again",
+    "takes in a user branch that moved during the Goal Verification and verifies again",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -510,7 +510,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "records a rework answer as a failed Goal verification and forgets the verified head",
+    "records a rework answer as a failed Goal Verification and forgets the verified head",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -553,7 +553,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             expect(GoalMergeState.guards.VerifyFailed(state) && state.head).toBe(goalHead);
             const schedule = yield* mergeSettingsStore.get(board.goalInstanceId);
             expect(Option.map(schedule, (found) => found.verifiedHead)).toEqual(Option.some(null));
-            // The failed Goal verification wakes the planner.
+            // The failed Goal Verification wakes the planner.
             const calls = yield* eventually(waitingCalls(board.sessionId), (rows) =>
               rows.some((row) => row.reasons.includes("goal_unverified")),
             );
@@ -1020,7 +1020,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
         const write = yield* writer;
-        const specRejected = GoalTaskVerdict.Failed({
+        const specRejected = VerificationResult.Failed({
           failure: VerdictFailure.cases.Rejected.make({
             note: "signature differs",
             specVerification: {
@@ -1031,7 +1031,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             },
           }),
         });
-        const verdicts = yield* Ref.make<ReadonlyArray<GoalTaskVerdict>>([specRejected]);
+        const verdicts = yield* Ref.make<ReadonlyArray<VerificationResult>>([specRejected]);
         const calls = yield* Ref.make(0);
         const run = yield* openBoardOwner(fixture, yield* Effect.scope, {
           agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
@@ -1058,7 +1058,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 ([seen, state]) => seen >= count && state !== null && !mergeIs("Verifying")(state),
               );
             /** Verifies the Goal branch again with `verdict`, as a new Goal branch commit would. */
-            const checkAgain = (verdict: GoalTaskVerdict) =>
+            const checkAgain = (verdict: VerificationResult) =>
               Effect.gen(function* () {
                 const count = (yield* Ref.get(calls)) + 1;
                 yield* Ref.set(verdicts, [verdict]);
@@ -1077,10 +1077,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             expect(yield* rejections).toBe(1);
             // No verdict and a rejection without a spec verification leave the count.
             yield* checkAgain(
-              GoalTaskVerdict.Failed({ failure: VerdictFailure.cases.NoVerdict.make({}) }),
+              VerificationResult.Failed({ failure: VerdictFailure.cases.NoVerdict.make({}) }),
             );
             yield* checkAgain(
-              GoalTaskVerdict.Failed({
+              VerificationResult.Failed({
                 failure: VerdictFailure.cases.Rejected.make({ note: "no" }),
               }),
             );
@@ -1132,7 +1132,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const fixture = yield* boardFixture;
         const write = yield* writer;
         const headOf = yield* headReader;
-        const specRejected = GoalTaskVerdict.Failed({
+        const specRejected = VerificationResult.Failed({
           failure: VerdictFailure.cases.Rejected.make({
             note: "orders placed twice",
             specVerification: {
@@ -1143,11 +1143,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             },
           }),
         });
-        const verdicts = yield* Ref.make<ReadonlyArray<GoalTaskVerdict>>([
+        const verdicts = yield* Ref.make<ReadonlyArray<VerificationResult>>([
           specRejected,
           specRejected,
           specRejected,
-          GoalTaskVerdict.Failed({ failure: VerdictFailure.cases.Rejected.make({ note: "no" }) }),
+          VerificationResult.Failed({
+            failure: VerdictFailure.cases.Rejected.make({ note: "no" }),
+          }),
         ]);
         const heads = yield* Ref.make<ReadonlyArray<string>>([]);
         const run = yield* openBoardOwner(fixture, yield* Effect.scope, {
@@ -1269,7 +1271,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "drops a Goal verification an answer to be reconciled came in during, and verifies again after it",
+    "drops a Goal Verification an answer to be reconciled came in during, and verifies again after it",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;

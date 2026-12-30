@@ -1,7 +1,7 @@
 import { Array as Arr, Context, Effect, HashMap, Iterable, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { currentStatesSql } from "./state-rows.ts";
-import { goalOrderSql } from "../goal-board/goal-order.ts";
+import { goalExecutionOrderSql } from "../goal-board/goal-execution-order.ts";
 import { planEnded, UserChange, UserChangeRequestStatus } from "./board-edit-rules.ts";
 import { BoardAuthor, type GoalTaskCounts, noGoalTasks } from "./goal-task.ts";
 import {
@@ -121,7 +121,7 @@ export class Boards extends Context.Service<
           EXISTS(SELECT 1 FROM goal_boards k JOIN goal_identities g
             ON g.goal_instance_id = k.goal_instance_id
             WHERE g.session_id = w.session_id AND k.status = 'active') AS board_running,
-          row_number() OVER (ORDER BY ${sql.literal(goalOrderSql)}) - 1 AS position
+          row_number() OVER (ORDER BY ${sql.literal(goalExecutionOrderSql)}) - 1 AS position
           FROM ${currentStates} JOIN sessions session ON session.id = w.session_id
           LEFT JOIN goal_order goal_position
             ON goal_position.project_id = session.project_id AND goal_position.session_id = session.id

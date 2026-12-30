@@ -24,17 +24,19 @@
 
 뜻 하나에 한국어 이름과 영어 이름을 하나씩만 둡니다. 화면 문구, 문서, 모델에게 주는 지시문이 이 짝을 쓰고, 코드 이름은 영어 이름을 따릅니다.
 
-| 한국어              | 영어                | 코드                     | 피할 표현                                 | 뜻                                                                                                                                  |
-| ------------------- | ------------------- | ------------------------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Goal                | Goal                | `Goal`                   | `목표`                                    | 한 대화가 맡은 전체 작업입니다.                                                                                                     |
-| Goal 태스크         | Goal task           | `GoalTask`               | `카드`, `card`, `step`, `태스크`          | Plan을 이루는 작업 하나입니다. 에이전트 하나가 맡고, 완료 조건으로 검증받습니다. 앞의 Goal을 떼지 않습니다.                         |
-| Goal 보드           | Goal board          | `goalBoard`, `Board…`    | `칸반`, `kanban`                          | 한 Goal의 Goal 태스크를 상태별로 보여 주고 실행하고 조작하는 곳입니다. Goal마다 하나입니다. 앞뒤로 분명하면 `보드`라고 줄여 씁니다. |
-| Goal 오케스트레이션 | Goal orchestration  | `GoalOrchestration`      | `보드 루프`, `board loop`                 | 승인된 Plan의 Goal 태스크를 정해진 규칙대로 시작하고 검증하고 합치는 일입니다. 모델이 아니라 코드가 합니다.                         |
-| 플래너              | Planner             | `planner`                | `계획자`, `Plan 작성자`, `오케스트레이터` | Plan을 쓰고 고치는 에이전트입니다.                                                                                                  |
-| 기대 결과           | Expected result     | `expectedResult`         | `outcome`                                 | Goal이 끝났을 때 이루어져 있어야 할 것입니다.                                                                                       |
-| 완료 조건           | Acceptance criteria | `acceptanceCriteria`     | —                                         | Goal 태스크 하나가 통과하려면 맞아야 할 것입니다.                                                                                   |
-| 검증                | Verification        | `verify`, `verification` | `스펙 검사`, `check`                      | Goal 태스크나 Goal이 맞게 됐는지 보는 일입니다.                                                                                     |
-| 결과                | Result              | `result`                 | `outcome`                                 | 실행이나 요청이 어떻게 끝났는지입니다.                                                                                              |
+| 한국어              | 영어                 | 코드                     | 피할 표현                                 | 뜻                                                                                                                                  |
+| ------------------- | -------------------- | ------------------------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Goal                | Goal                 | `Goal`                   | `목표`                                    | 한 대화가 맡은 전체 작업입니다.                                                                                                     |
+| Goal 태스크         | Goal task            | `GoalTask`               | `카드`, `card`, `step`, `태스크`          | Plan을 이루는 작업 하나입니다. 에이전트 하나가 맡고, 완료 조건으로 검증받습니다. 앞의 Goal을 떼지 않습니다.                         |
+| Goal 보드           | Goal board           | `goalBoard`, `Board…`    | `칸반`, `kanban`                          | 한 Goal의 Goal 태스크를 상태별로 보여 주고 실행하고 조작하는 곳입니다. Goal마다 하나입니다. 앞뒤로 분명하면 `보드`라고 줄여 씁니다. |
+| Goal 오케스트레이션 | Goal orchestration   | `GoalOrchestration`      | `보드 루프`, `board loop`                 | 승인된 Plan의 Goal 태스크를 정해진 규칙대로 시작하고 검증하고 합치는 일입니다. 모델이 아니라 코드가 합니다.                         |
+| 플래너              | Planner              | `planner`                | `계획자`, `Plan 작성자`, `오케스트레이터` | Plan을 쓰고 고치는 에이전트입니다.                                                                                                  |
+| 기대 결과           | Expected result      | `expectedResult`         | `outcome`                                 | Goal이 끝났을 때 이루어져 있어야 할 것입니다.                                                                                       |
+| 완료 조건           | Acceptance criteria  | `acceptanceCriteria`     | —                                         | Goal 태스크 하나가 통과하려면 맞아야 할 것입니다.                                                                                   |
+| Goal 실행 순서      | Goal Execution Order | `GoalExecutionOrder`     | `Goal order`, `Goal 순서`                 | 프로젝트 안에서 실행 가능한 Goal에 빈자리를 배정하는 순서입니다. 대기 중인 Goal은 건너뜁니다.                                       |
+| 검증                | Verification         | `verify`, `verification` | `스펙 검사`, `check`                      | Goal 태스크나 기대 결과, Goal이 맞게 됐는지 보는 일입니다.                                                                          |
+| Goal 검증           | Goal Verification    | `GoalVerification`       | `Verdict`, `판정`                         | 병합 전에 Goal 브랜치 전체를 검증합니다. 검증은 통과·실패(Pass / Fail), 승인 요청은 승인·반려(Approval / Rejection)로 구분합니다.   |
+| 결과                | Result               | `result`                 | `outcome`                                 | 실행이나 요청이 어떻게 끝났는지입니다.                                                                                              |
 
 `orchestrator`는 세 가지 의미로 쓰여 혼동을 주므로 쓰지 않습니다. Goal 태스크를 정해진 규칙대로 실행하는 일은 Goal 오케스트레이션(`GoalOrchestration`), 판단하는 에이전트는 플래너, 모델에게 상황을 전하는 쪽은 엔진(`engine`)입니다.
 

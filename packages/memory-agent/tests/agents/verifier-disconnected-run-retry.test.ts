@@ -5,7 +5,7 @@ import { expect } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
 import {
   GoalTaskAgentResult,
-  GoalTaskVerdict,
+  VerificationResult,
   GoalTaskVerifier,
   GoalConflictResolver,
 } from "../../src/goal-board/goal-task-agent.ts";
@@ -33,7 +33,7 @@ const verdictCall: ScriptedResponse = {
   toolCalls: [
     {
       id: "call-verdict",
-      name: "record_goal_task_verdict",
+      name: "record_verification_result",
       arguments: '{"passed":true,"evidence":["checked"]}',
     },
   ],
@@ -165,10 +165,10 @@ const resolution = Effect.fnUntraced(function* (key: string) {
   };
 });
 
-const passed = GoalTaskVerdict.Passed({ evidence: ["checked"] });
+const passed = VerificationResult.Passed({ evidence: ["checked"] });
 /** A verdict the verifier did not finish, with the code its last try's run ended with. */
 const notFinished = (code: RunFailureCode) =>
-  GoalTaskVerdict.Failed({ failure: VerdictFailure.cases.NotFinished.make({ code }) });
+  VerificationResult.Failed({ failure: VerdictFailure.cases.NotFinished.make({ code }) });
 
 testAgent({ testProvider: { responder } })("verifier and resolver cut from outside", (it) => {
   it.effect(

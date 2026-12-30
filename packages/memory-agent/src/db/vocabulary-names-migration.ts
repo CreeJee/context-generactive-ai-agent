@@ -309,7 +309,7 @@ const renamedTools: ReadonlyArray<RenamedTool> = [
     },
   },
   { before: "yield_card", after: "request_goal_task_decision" },
-  { before: "record_card_verdict", after: "record_goal_task_verdict" },
+  { before: "record_card_verdict", after: "record_verification_result" },
   { before: "read_goal_questions", after: "read_domain_questions" },
   {
     before: "edit_goal_questions",

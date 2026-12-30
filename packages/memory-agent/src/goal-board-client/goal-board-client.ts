@@ -178,7 +178,7 @@ export interface GoalBoard {
   readonly decisions: ReadonlyArray<ShownDecision>;
 }
 
-/** A conversation's open Plan among its project's, in the project's Goal order. */
+/** A conversation's open Plan among its project's, in the project's Goal Execution Order. */
 export interface ProjectGoal extends NamedGoal {
   readonly plan: {
     readonly version: number;
@@ -186,11 +186,11 @@ export interface ProjectGoal extends NamedGoal {
     readonly summary: string;
   };
   readonly boardRunning: boolean;
-  /** Its place in the project's Goal order, from 1: boards take free slots in this order. */
+  /** Its place in the project's Goal Execution Order, from 1: the Goal Scheduler considers ready Goals in this order. */
   readonly order: number;
 }
 
-/** The project a conversation's Plan belongs to, and that project's open Plans in Goal order. */
+/** The project a conversation's Plan belongs to, and that project's open Plans in Goal Execution Order. */
 export interface ProjectGoals {
   readonly projectId: string;
   readonly goals: ReadonlyArray<ProjectGoal>;
@@ -442,7 +442,7 @@ const shownBoard = (
   decisions: decisions.map(shownDecision),
 });
 
-const byGoalOrder = Order.mapInput(Order.Number, (goal: ProjectGoal) => goal.order);
+const byGoalExecutionOrder = Order.mapInput(Order.Number, (goal: ProjectGoal) => goal.order);
 
 const projectGoal = (listed: ProjectBoardSummary): ProjectGoal => ({
   conversation: listed.sessionId,
@@ -559,7 +559,7 @@ export const goalBoard = (api: GoalBoardApi) => {
       );
       return {
         projectId,
-        goals: Arr.sort(boards.map(projectGoal), byGoalOrder),
+        goals: Arr.sort(boards.map(projectGoal), byGoalExecutionOrder),
       } satisfies ProjectGoals;
     },
     Effect.catchTag("EngineRequestFailed", refusedByEngine),

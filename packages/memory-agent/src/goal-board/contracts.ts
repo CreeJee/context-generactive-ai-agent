@@ -168,7 +168,7 @@ export type OtherGoalView = typeof OtherGoalView.Type;
 
 /**
  * How the Goal Scheduler treats the board's Goal. Its place in the priority tree is the
- * project board's business (`GoalOrder`), not the Goal's own.
+ * project board's business (`GoalExecutionOrder`), not the Goal's own.
  */
 export const GoalMergeSettingsView = Schema.Struct({
   /** The branch the Goal merges into; none when the board started on a detached HEAD. */
@@ -286,7 +286,7 @@ export const BoardIntentRefusalReason = Schema.Literals([
   "split_too_deep",
 ]);
 
-/** Why a Goal's dependencies or its place in the project's Goal order are refused. */
+/** Why a Goal's dependencies or its place in the project's Goal Execution Order are refused. */
 export const GoalMergeSettingsRefusalReason = Schema.Literals([
   "goal_missing",
   "self_dependency",

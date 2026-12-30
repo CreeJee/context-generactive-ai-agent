@@ -164,7 +164,7 @@ export const RunningBoardCommand = Schema.Union([
   ),
   /** Targets the branch checked out in the project now, before the Goal has work of its own. */
   Schema.TaggedStruct("Retarget", {}).pipe(jsonTagged),
-  /** Runs again the Goal task, expected result and Goal verifications that ended without a verdict. */
+  /** Runs again the Goal task, expected result and Goal Verifications that ended without a verdict. */
   Schema.TaggedStruct("RerunUnjudgedVerifications", {}).pipe(jsonTagged),
 ]).pipe(Schema.toTaggedUnion("_tag"));
 export type RunningBoardCommand = typeof RunningBoardCommand.Type;

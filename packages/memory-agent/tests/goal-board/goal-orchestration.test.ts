@@ -43,7 +43,7 @@ import { GoalStates } from "../../src/goals/goal-state.ts";
 import { ChangeDecision, GoalChangeVerdict, BoardEdits } from "../../src/goal-board/board-edits.ts";
 import {
   GoalTaskAgentResult,
-  GoalTaskVerdict,
+  VerificationResult,
   GoalTaskVerifier,
   type GoalTaskAgentRun,
   type GoalTaskVerification,
@@ -60,7 +60,7 @@ import {
 } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { GoalMergeSettingsStore } from "../../src/goal-board/goal-merge-settings.ts";
 import { BoardTools } from "../../src/goal-board/tools.ts";
-import { GoalOrder } from "../../src/goal-board/goal-order.ts";
+import { GoalExecutionOrder } from "../../src/goal-board/goal-execution-order.ts";
 import { Boards } from "../../src/goals/board.ts";
 import { ExpectedResultVerdicts } from "../../src/goals/expected-result-verdicts.ts";
 import {
@@ -102,7 +102,7 @@ const openOwner = (
             verify: (input) =>
               Effect.as(
                 options.verify?.(input) ?? Effect.void,
-                GoalTaskVerdict.Passed({ evidence: [`verified ${input.goalTask.id}`] }),
+                VerificationResult.Passed({ evidence: [`verified ${input.goalTask.id}`] }),
               ),
           }),
         ),
@@ -1003,7 +1003,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 yield* Layer.build(
                   BoardTools.layer.pipe(
                     Layer.provide(Boards.layer),
-                    Layer.provide([GoalOrder.layer, ExpectedResultVerdicts.layer]),
+                    Layer.provide([GoalExecutionOrder.layer, ExpectedResultVerdicts.layer]),
                   ),
                 ),
                 BoardTools,
@@ -1046,7 +1046,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 yield* Layer.build(
                   BoardTools.layer.pipe(
                     Layer.provide(Boards.layer),
-                    Layer.provide([GoalOrder.layer, ExpectedResultVerdicts.layer]),
+                    Layer.provide([GoalExecutionOrder.layer, ExpectedResultVerdicts.layer]),
                   ),
                 ),
                 BoardTools,
@@ -1770,10 +1770,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                   yield* fs.writeFileString(litter, "temp\n").pipe(Effect.orDie);
                   yield* Deferred.succeed(verifying, undefined);
                   yield* Deferred.await(releaseVerify);
-                  return GoalTaskVerdict.Passed({ evidence: ["round 1"] });
+                  return VerificationResult.Passed({ evidence: ["round 1"] });
                 }
                 yield* Ref.set(sawLitter, yield* fs.exists(litter).pipe(Effect.orDie));
-                return GoalTaskVerdict.Passed({ evidence: ["round 2"] });
+                return VerificationResult.Passed({ evidence: ["round 2"] });
               }),
           },
         );
@@ -1913,13 +1913,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                       if (count === 1) {
                         yield* Deferred.succeed(aVerifying, undefined);
                         yield* Deferred.await(releaseA);
-                        return GoalTaskVerdict.Failed({
+                        return VerificationResult.Failed({
                           failure: VerdictFailure.cases.Rejected.make({
                             note: "remove discarded.txt",
                           }),
                         });
                       }
-                      return GoalTaskVerdict.Passed({ evidence: ["a ok"] });
+                      return VerificationResult.Passed({ evidence: ["a ok"] });
                     }
                     const aText = yield* fs
                       .readFileString(path.join(input.worktree.toolRoot, "a.txt"))
@@ -1931,7 +1931,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                       .exists(path.join(input.worktree.toolRoot, "discarded.txt"))
                       .pipe(Effect.orDie);
                     yield* Ref.set(bVerifySaw, { aText, discardedExists });
-                    return GoalTaskVerdict.Passed({ evidence: ["b ok"] });
+                    return VerificationResult.Passed({ evidence: ["b ok"] });
                   }),
               }),
             ),

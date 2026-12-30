@@ -2,7 +2,7 @@ import { Effect, FileSystem, Path, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { GoalTaskVerdict, GoalTaskVerifier } from "../../src/goal-board/goal-task-agent.ts";
+import { VerificationResult, GoalTaskVerifier } from "../../src/goal-board/goal-task-agent.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
@@ -94,8 +94,8 @@ testAgent({ testProvider: {} })("Goal task verifier wiki", (it) => {
           report: "Done.",
         });
         expect(env.provider!.invocations.length).toBe(before);
-        expect(GoalTaskVerdict.$is("Failed")(verdict)).toBe(true);
-        const failure = GoalTaskVerdict.$is("Failed")(verdict) ? verdict.failure : undefined;
+        expect(VerificationResult.$is("Failed")(verdict)).toBe(true);
+        const failure = VerificationResult.$is("Failed")(verdict) ? verdict.failure : undefined;
         expect(failure?._tag).toBe("Rejected");
         const note = failure?._tag === "Rejected" ? failure.note : "";
         expect(note).toContain("src/cart.ts");

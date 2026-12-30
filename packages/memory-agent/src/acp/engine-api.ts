@@ -467,7 +467,7 @@ function createEngineApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     updateProject: (projectId: string, settings: ProjectSettings) =>
       send(ProjectSettings, settings, Project, `/api/projects/${encodeURIComponent(projectId)}`),
 
-    /** A project's protected branches and Goal order. */
+    /** A project's protected branches and Goal Execution Order. */
     projectBoardSettings: (projectId: string) =>
       request(
         ProjectBoardSettings,
@@ -1031,7 +1031,7 @@ function createEngineApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 
-    /** Runs again the Goal task, expected result and Goal verifications that ended without a verdict. */
+    /** Runs again the Goal task, expected result and Goal Verifications that ended without a verdict. */
     rerunUnjudgedVerifications: (sessionId: string) =>
       send(
         RunningBoardCommand,
@@ -1119,7 +1119,7 @@ function createEngineApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       send(
         ProjectBoardCommand,
         ProjectBoardCommand.cases.MoveGoal.make({ sessionId, before }),
-        Schema.Struct({ goalOrder: Schema.Array(Schema.String) }),
+        Schema.Struct({ goalExecutionOrder: Schema.Array(Schema.String) }),
         `/api/projects/${encodeURIComponent(projectId)}/board-settings`,
       ),
 

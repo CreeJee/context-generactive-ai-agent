@@ -15,7 +15,7 @@ import {
 } from "./goal-merge-settings.ts";
 
 /**
- * The priority tree of the Goal Scheduler:
+ * Goal Execution Order determines which ready Goals the Goal Scheduler considers first:
  * projects in one order, and inside a project its Goals (conversations with a Plan) in one order.
  * Goal tasks keep their Plan's order below that. A person moves a project or a Goal while boards run; a
  * project or Goal nobody placed comes after the placed ones, oldest first.
@@ -43,7 +43,7 @@ function movedBody(
  * The order of a project's Goals, for a query joining the session as `session` and its
  * `goal_order` row as `goal_position`: placed ones first, then the oldest.
  */
-export const goalOrderSql =
+export const goalExecutionOrderSql =
   "goal_position.position IS NULL, goal_position.position, session.created_at, session.id";
 
 const SessionRow = Schema.Struct({ session_id: Schema.String });
@@ -71,7 +71,7 @@ const make = Effect.gen(function* () {
         LEFT JOIN goal_order goal_position
           ON goal_position.project_id = session.project_id AND goal_position.session_id = session.id
         WHERE session.project_id = ${projectId} AND session.archived_at IS NULL
-        ORDER BY ${sql.literal(goalOrderSql)}`.pipe(
+        ORDER BY ${sql.literal(goalExecutionOrderSql)}`.pipe(
       rows(SessionRow),
       Effect.mapBoth({
         onSuccess: (found): readonly string[] => found.map((row) => row.session_id),
@@ -122,7 +122,7 @@ const make = Effect.gen(function* () {
      * Puts the conversation's Goal in front of `before` (or last) among the project's Goals and
      * stores every Goal's place, so the order holds while Goals come and go.
      */
-    moveGoal: Effect.fn("GoalOrder.moveGoal")(function* (
+    moveGoal: Effect.fn("GoalExecutionOrder.moveGoal")(function* (
       projectId: string,
       sessionId: string,
       before: string | null,
@@ -153,7 +153,7 @@ const make = Effect.gen(function* () {
     }),
 
     /** Puts the project in front of `before` (or last) among the projects. */
-    moveProject: Effect.fn("GoalOrder.moveProject")(function* (
+    moveProject: Effect.fn("GoalExecutionOrder.moveProject")(function* (
       projectId: string,
       before: string | null,
     ) {
@@ -184,8 +184,9 @@ const make = Effect.gen(function* () {
 });
 
 /** The order of projects and of each project's Goals. Owner process only. */
-export class GoalOrder extends Context.Service<GoalOrder, Effect.Success<typeof make>>()(
-  "memory-agent/goal-board/goal-order/GoalOrder",
-) {
-  static readonly layer = Layer.effect(GoalOrder, make);
+export class GoalExecutionOrder extends Context.Service<
+  GoalExecutionOrder,
+  Effect.Success<typeof make>
+>()("memory-agent/goal-board/goal-execution-order/GoalExecutionOrder") {
+  static readonly layer = Layer.effect(GoalExecutionOrder, make);
 }

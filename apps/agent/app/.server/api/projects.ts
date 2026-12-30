@@ -5,7 +5,7 @@ import {
   allCopyText,
   ChangeEvents,
   Boards,
-  GoalOrder,
+  GoalExecutionOrder,
   DomainQuestions,
   GoalMergeSettingsStore,
   MemoryLinkSearch,
@@ -51,7 +51,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const servers = yield* McpServers;
     const skills = yield* ProjectSkills;
     const mergeSettingsStore = yield* GoalMergeSettingsStore;
-    const goalOrder = yield* GoalOrder;
+    const goalExecutionOrder = yield* GoalExecutionOrder;
     const scheduler = yield* GoalScheduler;
     const sessions = yield* Sessions;
     const boards = yield* Boards;
@@ -92,7 +92,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
       Effect.all(
         {
           protectedBranches: mergeSettingsStore.protectedBranches(projectId),
-          goalOrder: goalOrder.goals(projectId),
+          goalExecutionOrder: goalExecutionOrder.goals(projectId),
         },
         { concurrency: 1 },
       );

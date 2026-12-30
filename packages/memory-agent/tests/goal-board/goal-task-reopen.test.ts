@@ -24,7 +24,7 @@ import { BoardAuthor } from "../../src/goals/goal-task.ts";
 import { BoardEdits } from "../../src/goal-board/board-edits.ts";
 import {
   GoalTaskAgentResult,
-  GoalTaskVerdict,
+  VerificationResult,
   type GoalTaskAgentRun,
 } from "../../src/goal-board/goal-task-agent.ts";
 import { GoalTaskRuns } from "../../src/goal-board/goal-task-queue.ts";
@@ -32,8 +32,8 @@ import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.t
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 
 const finished: GoalTaskAgentResult = GoalTaskAgentResult.Finished({ report: "done" });
-const passed: GoalTaskVerdict = GoalTaskVerdict.Passed({ evidence: ["checked"] });
-const rejected: GoalTaskVerdict = GoalTaskVerdict.Failed({
+const passed: VerificationResult = VerificationResult.Passed({ evidence: ["checked"] });
+const rejected: VerificationResult = VerificationResult.Failed({
   failure: VerdictFailure.cases.Rejected.make({ note: "add.js is missing" }),
 });
 const user = BoardAuthor.cases.User.make({});

@@ -15,7 +15,7 @@ import {
 } from "../../src/testing/goal-board.ts";
 import {
   GoalTaskAgentResult,
-  GoalTaskVerdict,
+  VerificationResult,
   type GoalTaskAgentRun,
 } from "../../src/goal-board/goal-task-agent.ts";
 import {
@@ -33,7 +33,7 @@ import { GoalStates } from "../../src/goals/goal-state.ts";
  */
 
 const finished = GoalTaskAgentResult.Finished({ report: "done" });
-const passed = GoalTaskVerdict.Passed({ evidence: ["ok"] });
+const passed = VerificationResult.Passed({ evidence: ["ok"] });
 
 // These tests run real git repositories and worktrees; beside other test files they pass 5s.
 const gitTimeout = { timeout: 30_000 };
@@ -125,7 +125,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               if (input.goalTask.id !== "a") return passed;
               if ((yield* Ref.updateAndGet(checks, Num.increment)) > 1) return passed;
               yield* Deferred.await(builtOn);
-              return GoalTaskVerdict.Failed({
+              return VerificationResult.Failed({
                 failure: VerdictFailure.cases.Rejected.make({ note: "fix it" }),
               });
             }),

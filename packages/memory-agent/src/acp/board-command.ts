@@ -43,7 +43,7 @@ const BoardCommand = Data.taggedEnum<BoardCommand>();
 /** Each word of `/board` and how it is written. */
 const usageTexts = {
   show: msg`\`/board show [Goal 태스크]\`: 보드를 Goal 태스크 번호와 함께 보입니다. Goal 태스크를 적으면 그 Goal 태스크의 설명과 완료 조건을 보입니다.`,
-  goals: msg`\`/board goals\`: 이 프로젝트의 열린 Plan을 Goal 순서대로 대화 id와 함께 보입니다.`,
+  goals: msg`\`/board goals\`: 이 프로젝트의 열린 Plan을 Goal 실행 순서대로 대화 id와 함께 보입니다.`,
   add: msg`\`/board add <제목>\`: Goal 태스크를 끝에 더합니다. 다음 줄부터는 Goal 태스크 설명입니다.`,
   edit: msg`\`/board edit <Goal 태스크> [새 제목]\`: Goal 태스크의 제목을 바꿉니다. 다음 줄부터 적은 글은 새 설명이 되고, 제목 없이 설명만 바꿔도 됩니다.`,
   criteria: msg`\`/board criteria <Goal 태스크>\`: Goal 태스크의 완료 조건을 다음 줄부터 한 줄에 하나씩 적은 것으로 바꿉니다. 줄이 없으면 모두 지웁니다.`,
@@ -59,11 +59,11 @@ const usageTexts = {
   close: msg`\`/board close\`: Plan을 닫습니다. 끝나지 않은 Goal 태스크는 막힘으로 남습니다.`,
   start: msg`\`/board start\`: 실행 중인 Plan의 보드를 시작합니다. Goal 태스크마다 에이전트가 따로 일합니다.`,
   restart: msg`\`/board restart\`: 멈춘 Goal 오케스트레이션을 다시 시작합니다.`,
-  reverify: msg`\`/board reverify\`: 판정 없이 끝난 검증을 다시 합니다.`,
+  reverify: msg`\`/board reverify\`: 결과 없이 끝난 검증을 다시 합니다.`,
   retarget: msg`\`/board retarget\`: 프로젝트에 지금 checkout한 브랜치를 Goal 대상 브랜치로 삼습니다. Goal 태스크 브랜치가 생기기 전에만 됩니다.`,
   wait: msg`\`/board wait <대화>\`: 그 대화의 Goal이 먼저 merge될 때까지 이 Goal의 Goal 태스크를 시작하지 않습니다.`,
   unwait: msg`\`/board unwait <대화>\`: 그 대화의 Goal을 더는 기다리지 않습니다.`,
-  order: msg`\`/board order <대화|last>\`: 프로젝트의 Goal 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. \`last\`면 맨 뒤로 보냅니다.`,
+  order: msg`\`/board order <대화|last>\`: 프로젝트의 Goal 실행 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. \`last\`면 맨 뒤로 보냅니다.`,
 } as const satisfies Record<string, MessageDescriptor>;
 type BoardWord = keyof typeof usageTexts;
 const isBoardWord = (word: string): word is BoardWord => Object.hasOwn(usageTexts, word);
@@ -448,14 +448,14 @@ const runningLines = (board: GoalBoard) =>
       ...(running.unjudgedGoalTasks.length > 0
         ? [
             i18n._(
-              msg`판정 없이 끝난 Goal 태스크 검증이 ${{ count: running.unjudgedGoalTasks.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
+              msg`결과 없이 끝난 Goal 태스크 검증이 ${{ count: running.unjudgedGoalTasks.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
             ),
           ]
         : []),
       ...(running.unjudgedExpectedResults.length > 0
         ? [
             i18n._(
-              msg`판정 없이 끝난 기대 결과 검증이 ${{ count: running.unjudgedExpectedResults.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
+              msg`결과 없이 끝난 기대 결과 검증이 ${{ count: running.unjudgedExpectedResults.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
             ),
           ]
         : []),
@@ -570,7 +570,7 @@ const goalTaskText = (board: GoalBoard, goalTask: ShownGoalTask) => {
   ].join("\n\n");
 };
 
-/** The project's open Plans in Goal order, this conversation's and the ones it waits for marked. */
+/** The project's open Plans in Goal Execution Order, this conversation's and the ones it waits for marked. */
 const goalsText = (project: ProjectGoals, board: GoalBoard, sessionId: string) => {
   const waited = (conversation: string) =>
     (board.running?.otherGoals ?? []).some(
@@ -613,10 +613,10 @@ const goalsText = (project: ProjectGoals, board: GoalBoard, sessionId: string) =
     return `${goal.order}. ${title} (\`${goal.conversation.slice(0, 8)}\`) · ${marks.join(" · ")}`;
   };
   return [
-    `**${i18n._(msg({ message: "이 프로젝트의 열린 Plan", comment: "Heading of the project's open Plans in Goal order" }))}**`,
+    `**${i18n._(msg({ message: "이 프로젝트의 열린 Plan", comment: "Heading of the project's open Plans in Goal Execution Order" }))}**`,
     project.goals.map(line).join("\n"),
     i18n._(
-      msg`번호는 Goal 순서입니다. 빈 실행 자리는 이 순서대로 Goal에게 갑니다. 대화는 괄호 안의 id로 가리킵니다.`,
+      msg`번호는 Goal 실행 순서입니다. 빈자리가 생기면 실행 가능한 Goal에 이 순서대로 배정합니다. 대화는 괄호 안의 id로 가리킵니다.`,
     ),
   ].join("\n\n");
 };
@@ -677,7 +677,7 @@ const changedText = (change: BoardChange, done: BoardChanged) => {
       restart: () => i18n._(msg`Goal 오케스트레이션을 다시 시작했습니다.`),
       pause: () =>
         i18n._(msg`Goal을 일시 중지했습니다. 실행 중이던 Goal 태스크는 끝까지 실행합니다.`),
-      reverify: () => i18n._(msg`판정 없이 끝난 검증을 다시 합니다.`),
+      reverify: () => i18n._(msg`결과 없이 끝난 검증을 다시 합니다.`),
       retarget: () =>
         Option.match(Option.fromNullishOr(done.board.running?.targetBranch), {
           onNone: () => i18n._(msg`Goal 대상 브랜치를 바꿨습니다.`),
@@ -693,9 +693,9 @@ const changedText = (change: BoardChange, done: BoardChanged) => {
       unwait: () => i18n._(msg`이 Goal은 더는 ${{ goal }} 대화의 Goal을 기다리지 않습니다.`),
       order: () =>
         Option.isNone(done.other)
-          ? i18n._(msg`프로젝트의 Goal 순서에서 이 Goal을 맨 뒤로 옮겼습니다.`)
+          ? i18n._(msg`프로젝트의 Goal 실행 순서에서 이 Goal을 맨 뒤로 옮겼습니다.`)
           : i18n._(
-              msg`프로젝트의 Goal 순서에서 이 Goal을 ${{ goal }} 대화의 Goal 앞으로 옮겼습니다.`,
+              msg`프로젝트의 Goal 실행 순서에서 이 Goal을 ${{ goal }} 대화의 Goal 앞으로 옮겼습니다.`,
             ),
     }),
   );

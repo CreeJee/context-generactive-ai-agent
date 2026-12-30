@@ -773,7 +773,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
             (invocation) => invocation.run.threadId !== session,
           );
           expect(verifier?.toolNames).toEqual(
-            expect.arrayContaining([readDeferredToolsName, "record_goal_task_verdict"]),
+            expect.arrayContaining([readDeferredToolsName, "record_verification_result"]),
           );
           expect(verifier?.system.join("\n")).toContain(
             "MCP servers run for the project's main folder",

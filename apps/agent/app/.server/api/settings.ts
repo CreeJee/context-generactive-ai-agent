@@ -6,7 +6,7 @@ import {
   ChangeEvents,
   EmbeddingSetup,
   GlobalSettings,
-  GoalOrder,
+  GoalExecutionOrder,
   ImageGenerationSettings,
   ConversationImporter,
   Interpreter,
@@ -42,7 +42,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
     const config = yield* GlobalSettings;
     const goalTaskConcurrency = yield* BoardSettings;
     const active = yield* ActiveProvider;
-    const goalOrder = yield* GoalOrder;
+    const goalExecutionOrder = yield* GoalExecutionOrder;
     const projects = yield* Projects;
     const scheduler = yield* GoalScheduler;
     const events = yield* ChangeEvents;
@@ -62,7 +62,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
 
     const boardSettings = Effect.gen(function* () {
       const concurrency = yield* goalTaskConcurrency.concurrency;
-      const projectOrder = yield* goalOrder.projects;
+      const projectOrder = yield* goalExecutionOrder.projects;
       const roleModels = yield* Effect.all(
         {
           planner: active.chosenFor("planner"),

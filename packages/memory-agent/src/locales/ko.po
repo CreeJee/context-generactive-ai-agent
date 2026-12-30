@@ -175,16 +175,16 @@ msgid "`/board edit <Goal 태스크> [새 제목]`: Goal 태스크의 제목을 
 msgstr "`/board edit <Goal 태스크> [새 제목]`: Goal 태스크의 제목을 바꿉니다. 다음 줄부터 적은 글은 새 설명이 되고, 제목 없이 설명만 바꿔도 됩니다."
 
 #: src/acp/board-command.ts
-msgid "`/board goals`: 이 프로젝트의 열린 Plan을 Goal 순서대로 대화 id와 함께 보입니다."
-msgstr "`/board goals`: 이 프로젝트의 열린 Plan을 Goal 순서대로 대화 id와 함께 보입니다."
+msgid "`/board goals`: 이 프로젝트의 열린 Plan을 Goal 실행 순서대로 대화 id와 함께 보입니다."
+msgstr "`/board goals`: 이 프로젝트의 열린 Plan을 Goal 실행 순서대로 대화 id와 함께 보입니다."
 
 #: src/acp/board-command.ts
 msgid "`/board move <Goal 태스크> <자리 Goal 태스크>`: Goal 태스크를 같은 열에 있는 다른 Goal 태스크의 자리로 옮깁니다."
 msgstr "`/board move <Goal 태스크> <자리 Goal 태스크>`: Goal 태스크를 같은 열에 있는 다른 Goal 태스크의 자리로 옮깁니다."
 
 #: src/acp/board-command.ts
-msgid "`/board order <대화|last>`: 프로젝트의 Goal 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. `last`면 맨 뒤로 보냅니다."
-msgstr "`/board order <대화|last>`: 프로젝트의 Goal 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. `last`면 맨 뒤로 보냅니다."
+msgid "`/board order <대화|last>`: 프로젝트의 Goal 실행 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. `last`면 맨 뒤로 보냅니다."
+msgstr "`/board order <대화|last>`: 프로젝트의 Goal 실행 순서에서 이 Goal을 그 대화의 Goal 앞에 둡니다. `last`면 맨 뒤로 보냅니다."
 
 #: src/acp/board-command.ts
 msgid "`/board requeue <Goal 태스크>`: 막힌 Goal 태스크를 다시 대기열에 넣습니다."
@@ -203,8 +203,8 @@ msgid "`/board retarget`: 프로젝트에 지금 checkout한 브랜치를 Goal �
 msgstr "`/board retarget`: 프로젝트에 지금 checkout한 브랜치를 Goal 대상 브랜치로 삼습니다. Goal 태스크 브랜치가 생기기 전에만 됩니다."
 
 #: src/acp/board-command.ts
-msgid "`/board reverify`: 판정 없이 끝난 검증을 다시 합니다."
-msgstr "`/board reverify`: 판정 없이 끝난 검증을 다시 합니다."
+msgid "`/board reverify`: 결과 없이 끝난 검증을 다시 합니다."
+msgstr "`/board reverify`: 결과 없이 끝난 검증을 다시 합니다."
 
 #: src/acp/board-command.ts
 msgid "`/board show [Goal 태스크]`: 보드를 Goal 태스크 번호와 함께 보입니다. Goal 태스크를 적으면 그 Goal 태스크의 설명과 완료 조건을 보입니다."
@@ -587,6 +587,18 @@ msgstr "검증"
 msgid "검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다."
 msgstr "검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다."
 
+#: src/acp/board-command.ts
+msgid "결과 없이 끝난 Goal 태스크 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
+msgstr "결과 없이 끝난 Goal 태스크 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
+
+#: src/acp/board-command.ts
+msgid "결과 없이 끝난 검증을 다시 합니다."
+msgstr "결과 없이 끝난 검증을 다시 합니다."
+
+#: src/acp/board-command.ts
+msgid "결과 없이 끝난 기대 결과 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
+msgstr "결과 없이 끝난 기대 결과 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
+
 #: src/acp/bridge.ts
 msgid "고른 메시지를 대화에서 찾지 못해 거기서 갈라 낼 수 없습니다."
 msgstr "고른 메시지를 대화에서 찾지 못해 거기서 갈라 낼 수 없습니다."
@@ -905,8 +917,8 @@ msgid "버전 {release} · {platform}"
 msgstr "버전 {release} · {platform}"
 
 #: src/acp/board-command.ts
-msgid "번호는 Goal 순서입니다. 빈 실행 자리는 이 순서대로 Goal에게 갑니다. 대화는 괄호 안의 id로 가리킵니다."
-msgstr "번호는 Goal 순서입니다. 빈 실행 자리는 이 순서대로 Goal에게 갑니다. 대화는 괄호 안의 id로 가리킵니다."
+msgid "번호는 Goal 실행 순서입니다. 빈자리가 생기면 실행 가능한 Goal에 이 순서대로 배정합니다. 대화는 괄호 안의 id로 가리킵니다."
+msgstr "번호는 Goal 실행 순서입니다. 빈자리가 생기면 실행 가능한 Goal에 이 순서대로 배정합니다. 대화는 괄호 안의 id로 가리킵니다."
 
 #. Help heading: /board words that only read
 #: src/acp/board-command.ts
@@ -1260,7 +1272,7 @@ msgstr "이 폴더는 그 프로젝트 저장소의 worktree가 아니라서 대
 msgid "이 폴더는 프로젝트로 열 수 없습니다({reason}): {root}"
 msgstr "이 폴더는 프로젝트로 열 수 없습니다({reason}): {root}"
 
-#. Heading of the project's open Plans in Goal order
+#. Heading of the project's open Plans in Goal Execution Order
 #: src/acp/board-command.ts
 msgid "이 프로젝트의 열린 Plan"
 msgstr "이 프로젝트의 열린 Plan"
@@ -1561,18 +1573,6 @@ msgstr "판단 필요"
 msgid "판단을 기다리는 것"
 msgstr "판단을 기다리는 것"
 
-#: src/acp/board-command.ts
-msgid "판정 없이 끝난 Goal 태스크 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
-msgstr "판정 없이 끝난 Goal 태스크 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
-
-#: src/acp/board-command.ts
-msgid "판정 없이 끝난 검증을 다시 합니다."
-msgstr "판정 없이 끝난 검증을 다시 합니다."
-
-#: src/acp/board-command.ts
-msgid "판정 없이 끝난 기대 결과 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
-msgstr "판정 없이 끝난 기대 결과 검증이 {count}개 있습니다. `/board reverify`로 다시 검증합니다."
-
 #: src/acp/bridge.ts
 msgid "폴더를 찾을 수 없습니다: {cwd}"
 msgstr "폴더를 찾을 수 없습니다: {cwd}"
@@ -1621,12 +1621,12 @@ msgid "프로젝트에 checkout한 브랜치가 없어 대상으로 삼을 수 �
 msgstr "프로젝트에 checkout한 브랜치가 없어 대상으로 삼을 수 없습니다."
 
 #: src/acp/board-command.ts
-msgid "프로젝트의 Goal 순서에서 이 Goal을 {goal} 대화의 Goal 앞으로 옮겼습니다."
-msgstr "프로젝트의 Goal 순서에서 이 Goal을 {goal} 대화의 Goal 앞으로 옮겼습니다."
+msgid "프로젝트의 Goal 실행 순서에서 이 Goal을 {goal} 대화의 Goal 앞으로 옮겼습니다."
+msgstr "프로젝트의 Goal 실행 순서에서 이 Goal을 {goal} 대화의 Goal 앞으로 옮겼습니다."
 
 #: src/acp/board-command.ts
-msgid "프로젝트의 Goal 순서에서 이 Goal을 맨 뒤로 옮겼습니다."
-msgstr "프로젝트의 Goal 순서에서 이 Goal을 맨 뒤로 옮겼습니다."
+msgid "프로젝트의 Goal 실행 순서에서 이 Goal을 맨 뒤로 옮겼습니다."
+msgstr "프로젝트의 Goal 실행 순서에서 이 Goal을 맨 뒤로 옮겼습니다."
 
 #. Heading of the evidence a Goal task's check asks for
 #: src/acp/board-command.ts

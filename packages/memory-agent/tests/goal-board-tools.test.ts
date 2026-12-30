@@ -1,9 +1,9 @@
 import { Effect, Option } from "effect";
 import { expect } from "vite-plus/test";
 import type { JsonValue } from "../src/json.ts";
-import { verdictRecorder } from "../src/goal-board/goal-task-agent-runner.ts";
+import { verificationRecorder } from "../src/goal-board/goal-task-agent-runner.ts";
 import { BoardTools } from "../src/goal-board/tools.ts";
-import { GoalTaskVerdict } from "../src/goal-board/goal-task-agent.ts";
+import { VerificationResult } from "../src/goal-board/goal-task-agent.ts";
 import { VerdictFailure } from "../src/goal-board/goal-task-failure-reasons.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
 
@@ -24,25 +24,27 @@ testAgent()("board tools", (it) => {
     }),
   );
 
-  it.effect("record_goal_task_verdict records the verifier's verdict", () =>
+  it.effect("record_verification_result records pass or fail with evidence or a reason", () =>
     Effect.gen(function* () {
       const recorded = Effect.fnUntraced(function* (params: JsonValue) {
-        const recorder = yield* verdictRecorder;
+        const recorder = yield* verificationRecorder;
         const run = yield* Effect.orDie(recorder.runTool.prepare(params));
         expect(yield* Effect.orDie(run({ toolCallId: "call-1" }))).toEqual({ recorded: true });
-        return yield* recorder.verdict;
+        return yield* recorder.result;
       });
       expect(yield* recorded({ passed: true, evidence: ["tests pass"] })).toEqual(
-        Option.some(GoalTaskVerdict.Passed({ evidence: ["tests pass"] })),
+        Option.some(VerificationResult.Passed({ evidence: ["tests pass"] })),
       );
       expect(yield* recorded({ passed: false, evidence: ["a", "b"] })).toEqual(
         Option.some(
-          GoalTaskVerdict.Failed({ failure: VerdictFailure.cases.Rejected.make({ note: "a; b" }) }),
+          VerificationResult.Failed({
+            failure: VerdictFailure.cases.Rejected.make({ note: "a; b" }),
+          }),
         ),
       );
       expect(yield* recorded({ passed: false, evidence: ["a"], reason: "missing docs" })).toEqual(
         Option.some(
-          GoalTaskVerdict.Failed({
+          VerificationResult.Failed({
             failure: VerdictFailure.cases.Rejected.make({ note: "missing docs" }),
           }),
         ),

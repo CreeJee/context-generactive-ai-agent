@@ -2121,7 +2121,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect(yield* reply("/board retarget")).toContain("보드가 실행 중일 때만");
       expect(yield* reply("/board start")).toContain("승인한 Plan이 실행 중일 때만");
       expect(yield* reply(`/board wait ${other}`)).toContain("보드가 실행 중일 때만");
-      expect(yield* reply("/board reverify")).toContain("판정 없이 끝난 검증을 다시 합니다.");
+      expect(yield* reply("/board reverify")).toContain("결과 없이 끝난 검증을 다시 합니다.");
 
       // The requests are the page's: one answer, for the facts the user saw, and each command.
       const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));

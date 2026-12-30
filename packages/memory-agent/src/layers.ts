@@ -45,7 +45,7 @@ import { GoalOrchestration } from "./goal-board/goal-orchestration.ts";
 import { GoalTaskApprovalReviewer } from "./goal-board/goal-task-approval.ts";
 import { GoalTaskWorktreeCleanup } from "./goal-board/worktree-cleanup.ts";
 import { subagentGoalTaskAgentsLayer } from "./goal-board/goal-task-agent-runner.ts";
-import { GoalOrder } from "./goal-board/goal-order.ts";
+import { GoalExecutionOrder } from "./goal-board/goal-execution-order.ts";
 import { GoalMergeSettingsStore } from "./goal-board/goal-merge-settings.ts";
 import { GoalOrchestrationHealth } from "./goal-board/goal-orchestration-health.ts";
 import { GoalMergeQueue } from "./goal-board/goal-merge-queue.ts";
@@ -295,7 +295,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
     BulkMemoryEntries.layer,
     SecretRedactor.layer,
     GoalStates.layer,
-    Boards.layer.pipe(Layer.provide([GoalOrder.layer, ExpectedResultVerdicts.layer])),
+    Boards.layer.pipe(Layer.provide([GoalExecutionOrder.layer, ExpectedResultVerdicts.layer])),
     ExpectedResultVerdicts.layer,
     GoalExecutionStates.layer,
     goalExecutionLayer,
@@ -376,7 +376,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
         GoalTaskQueueGate.layer,
         GoalTaskAttempts.layer,
         GoalTaskRuns.layer,
-        GoalOrder.layer,
+        GoalExecutionOrder.layer,
         GoalMergeSettingsStore.layer,
         durableWorkflowEngineLayer,
       ),

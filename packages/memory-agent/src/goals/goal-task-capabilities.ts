@@ -4,7 +4,7 @@ import { HashSet } from "effect";
  * What a Goal task's agent and its verifiers can do. The Goal task agent and the verifiers get the
  * same tools, filtered by these names, and the planner reads the same abilities as text, so a Plan
  * only holds Goal tasks their agents can carry out and checks their verifiers can run. Both also get the
- * read-only tools of the project's MCP servers, and a verifier gets record_goal_task_verdict on top.
+ * read-only tools of the project's MCP servers, and a verifier gets record_verification_result on top.
  */
 export const goalTaskToolNames = HashSet.fromIterable([
   "list_files",

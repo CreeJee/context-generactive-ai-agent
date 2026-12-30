@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
-import { moved } from "./goal-order.ts";
+import { moved } from "./goal-execution-order.ts";
 
-describe("priority tree order", () => {
+describe("Goal Execution Order", () => {
   test("puts the item in front of `before`, or last, and ignores unknown names", () => {
     const order = ["a", "b", "c"];
     expect(moved(order, "c", "a")).toEqual(["c", "a", "b"]);

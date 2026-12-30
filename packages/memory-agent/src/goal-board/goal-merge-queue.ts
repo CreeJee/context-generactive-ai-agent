@@ -30,7 +30,7 @@ import {
 } from "../goals/expected-result-verdicts.ts";
 import { GoalStates } from "../goals/goal-state.ts";
 import {
-  type GoalTaskVerdict,
+  type VerificationResult,
   GoalTaskVerifier,
   GoalConflictResolver,
   GoalVerifier,
@@ -90,13 +90,13 @@ const mergeRounds = 3;
 const expectedResultVerificationConcurrency = 4;
 
 /** Whether the verifier judged the expected result: met, or not met and why. */
-const expectedResultJudged = Match.typeTags<GoalTaskVerdict>()({
+const expectedResultJudged = Match.typeTags<VerificationResult>()({
   Passed: () => true,
   Failed: ({ failure }) => VerdictFailure.guards.Rejected(failure),
 });
 
 /** Whether the verdict did not count because the worktree changed while the verifier ran. */
-const worktreeEdited = Match.typeTags<GoalTaskVerdict>()({
+const worktreeEdited = Match.typeTags<VerificationResult>()({
   Passed: () => false,
   Failed: ({ failure }) => VerdictFailure.guards.ChangedWork(failure),
 });
@@ -881,7 +881,7 @@ const make = Effect.gen(function* () {
     goalTasks: readonly GoalTask[],
     prepared: PreparedExpectedResult,
     head: string | null,
-    verdict: GoalTaskVerdict,
+    verdict: VerificationResult,
   ) {
     const { expectedResult, attempt, key } = prepared;
     const recorded = (met: boolean, summary: string, evidence: readonly string[]) =>
@@ -1147,7 +1147,7 @@ const make = Effect.gen(function* () {
         shouldRerun,
       });
       const mergeSettings = yield* mergeSettingsStore.get(goal.goalInstanceId);
-      // A rejected Goal verification waits for Goal tasks that fix it; one without a verdict can run
+      // A failed Goal Verification waits for Goal tasks that fix it; one without a verdict can run
       // again.
       const unjudgedGoal = Option.filter(
         yield* goalVerificationFailure(

@@ -52,7 +52,7 @@ import { SessionForks } from "../../src/sessions/fork.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { ProjectSkills } from "../../src/skills/project-skills.ts";
 import { BoardIntentRefused, BoardEdits } from "../../src/goal-board/board-edits.ts";
-import { GoalOrder } from "../../src/goal-board/goal-order.ts";
+import { GoalExecutionOrder } from "../../src/goal-board/goal-execution-order.ts";
 import {
   GoalMergeSettingsStore,
   type GoalMergeSettingsRefused,
@@ -320,13 +320,13 @@ const route = Effect.fnUntraced(function* (
   if (projectBoardSettings !== null && request.method === "GET") {
     const projectId = projectBoardSettings[1] ?? "";
     const mergeSettingsStore = yield* GoalMergeSettingsStore;
-    const goalOrder = yield* GoalOrder;
+    const goalExecutionOrder = yield* GoalExecutionOrder;
     return yield* answeredAt(
       "GET /api/projects/:project/board-settings",
       Effect.all(
         {
           protectedBranches: mergeSettingsStore.protectedBranches(projectId),
-          goalOrder: goalOrder.goals(projectId),
+          goalExecutionOrder: goalExecutionOrder.goals(projectId),
         },
         { concurrency: 1 },
       ).pipe(
@@ -340,7 +340,7 @@ const route = Effect.fnUntraced(function* (
     const projectId = projectBoardSettings[1] ?? "";
     const command = yield* Schema.decodeUnknownEffect(ProjectBoardCommand)(yield* body);
     const mergeSettingsStore = yield* GoalMergeSettingsStore;
-    const goalOrder = yield* GoalOrder;
+    const goalExecutionOrder = yield* GoalExecutionOrder;
     return yield* answeredAt(
       "POST /api/projects/:project/board-settings",
       Match.value(command).pipe(
@@ -361,7 +361,7 @@ const route = Effect.fnUntraced(function* (
           Effect.all(
             {
               protectedBranches: mergeSettingsStore.protectedBranches(projectId),
-              goalOrder: goalOrder.goals(projectId),
+              goalExecutionOrder: goalExecutionOrder.goals(projectId),
             },
             { concurrency: 1 },
           ),
@@ -853,7 +853,7 @@ export const engineFetch = Effect.gen(function* () {
     | BoardEdits
     | GoalOrchestration
     | FileSystem.FileSystem
-    | GoalOrder
+    | GoalExecutionOrder
     | GoalMergeSettingsStore
     | McpServers
     | Projects

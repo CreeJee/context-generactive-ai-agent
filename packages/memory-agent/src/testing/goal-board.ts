@@ -13,7 +13,7 @@ import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import {
   GoalTaskAgent,
   GoalTaskAgentResult,
-  GoalTaskVerdict,
+  VerificationResult,
   GoalTaskVerifier,
   GoalConflictResolver,
   GoalVerifier,
@@ -26,7 +26,7 @@ import {
 } from "../goal-board/goal-task-agent.ts";
 import { GoalTaskFailure } from "../goal-board/goal-task-failure-reasons.ts";
 import { GoalTaskApprovalReviewer } from "../goal-board/goal-task-approval.ts";
-import { GoalOrder } from "../goal-board/goal-order.ts";
+import { GoalExecutionOrder } from "../goal-board/goal-execution-order.ts";
 import { GoalMergeSettingsStore } from "../goal-board/goal-merge-settings.ts";
 import { GoalOrchestrationHealth } from "../goal-board/goal-orchestration-health.ts";
 import { GoalMergeQueue } from "../goal-board/goal-merge-queue.ts";
@@ -150,7 +150,7 @@ const goalTaskQueueOwnerBase = (fixture: BoardFixture, cores: number) =>
         DeveloperDecisions.layer,
         GoalTaskAttempts.layer,
         GoalTaskRuns.layer,
-        GoalOrder.layer,
+        GoalExecutionOrder.layer,
         GoalMergeSettingsStore.layer,
         gitGoalTaskWorktreesLayer(fixture.worktrees),
         Sessions.layer.pipe(Layer.provideMerge(Projects.layer)),
@@ -168,7 +168,7 @@ const goalTaskQueueOwnerBase = (fixture: BoardFixture, cores: number) =>
 const passingGoalVerifier = Layer.succeed(
   GoalVerifier,
   GoalVerifier.of({
-    verify: () => Effect.succeed(GoalTaskVerdict.Passed({ evidence: ["goal verified"] })),
+    verify: () => Effect.succeed(VerificationResult.Passed({ evidence: ["goal verified"] })),
   }),
 );
 
@@ -178,7 +178,7 @@ const passingExpectedResultVerifier = Layer.succeed(
   ExpectedResultVerifier.of({
     verify: (input) =>
       Effect.succeed(
-        GoalTaskVerdict.Passed({ evidence: [`expected result ${input.expectedResult.id} met`] }),
+        VerificationResult.Passed({ evidence: [`expected result ${input.expectedResult.id} met`] }),
       ),
   }),
 );
@@ -244,11 +244,11 @@ export const openBoardOwner = Effect.fnUntraced(function* (
   scope: Scope.Scope,
   options: {
     readonly agent: (run: GoalTaskAgentRun) => Effect.Effect<GoalTaskAgentResult>;
-    readonly verify?: (input: GoalTaskVerification) => Effect.Effect<GoalTaskVerdict>;
-    readonly verifyGoal?: (input: GoalVerification) => Effect.Effect<GoalTaskVerdict>;
+    readonly verify?: (input: GoalTaskVerification) => Effect.Effect<VerificationResult>;
+    readonly verifyGoal?: (input: GoalVerification) => Effect.Effect<VerificationResult>;
     readonly verifyExpectedResult?: (
       input: ExpectedResultVerification,
-    ) => Effect.Effect<GoalTaskVerdict>;
+    ) => Effect.Effect<VerificationResult>;
     /** Resolves a conflict with the user's branch; without it every conflict goes to a person. */
     readonly resolveConflict?: (
       input: GoalConflictResolution,
@@ -270,7 +270,7 @@ export const openBoardOwner = Effect.fnUntraced(function* (
               options.verify ??
               ((input) =>
                 Effect.succeed(
-                  GoalTaskVerdict.Passed({ evidence: [`verified ${input.goalTask.id}`] }),
+                  VerificationResult.Passed({ evidence: [`verified ${input.goalTask.id}`] }),
                 )),
           }),
         ),
@@ -279,7 +279,7 @@ export const openBoardOwner = Effect.fnUntraced(function* (
           GoalVerifier.of({
             verify:
               options.verifyGoal ??
-              (() => Effect.succeed(GoalTaskVerdict.Passed({ evidence: ["goal verified"] }))),
+              (() => Effect.succeed(VerificationResult.Passed({ evidence: ["goal verified"] }))),
           }),
         ),
         expectedResultVerifier: Layer.succeed(
@@ -289,7 +289,7 @@ export const openBoardOwner = Effect.fnUntraced(function* (
               options.verifyExpectedResult ??
               ((input) =>
                 Effect.succeed(
-                  GoalTaskVerdict.Passed({
+                  VerificationResult.Passed({
                     evidence: [`expected result ${input.expectedResult.id} met`],
                   }),
                 )),

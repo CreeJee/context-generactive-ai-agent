@@ -1859,7 +1859,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     };
   };
 
-  /** One project's settings and Goal order, which a project list leaves out. */
+  /** One project's settings and Goal Execution Order, which a project list leaves out. */
   const projectDetail = Effect.fnUntraced(function* (
     project: ListedProject,
     projectOrder: ReadonlyArray<string>,
@@ -1876,7 +1876,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       hiddenAt: project.hiddenAt,
       folderMissing: project.folderMissing,
       protectedBranches: boardSettings.protectedBranches,
-      goalOrder: boardSettings.goalOrder,
+      goalExecutionOrder: boardSettings.goalExecutionOrder,
     };
   });
 
@@ -2634,7 +2634,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         input: ListGoalsInput,
         annotations: readOnlyTool,
         description:
-          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, its place in the project's Goal order (`order`, from 1: boards take free slots in this order), how many Goal tasks stand in each column (backlog, ready, in_progress, verify, developer_decision, done, blocked), whether the board runs, and the Goal tasks waiting for approval. A conversation with a draft Goal (not completed or failed) and no Plan yet is listed too, with `plan` and `order` null, `boardRunning` false, every count 0 and `awaitingApproval` empty. Every item names its `goalInstanceId` (null before one), `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board, edit_goal_board and answer_developer_decision.",
+          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, its place in the project's Goal Execution Order (`order`, from 1: the Goal Scheduler considers ready Goals in this order), how many Goal tasks stand in each column (backlog, ready, in_progress, verify, developer_decision, done, blocked), whether the board runs, and the Goal tasks waiting for approval. A conversation with a draft Goal (not completed or failed) and no Plan yet is listed too, with `plan` and `order` null, `boardRunning` false, every count 0 and `awaitingApproval` empty. Every item names its `goalInstanceId` (null before one), `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board, edit_goal_board and answer_developer_decision.",
       },
       listGoals,
     ),
@@ -2692,7 +2692,7 @@ The Plan and its board:
 - reverify: run again the verifications of Goal tasks, expected results and the Goal that ended without a verdict (\`running.unjudgedGoalTasks\`, \`running.unjudgedExpectedResults\`, \`running.unjudgedGoal\`).
 - retarget: make the branch checked out in the project now the Goal's target branch; only before any Goal task branch exists.
 - wait / unwait: this Goal starts no Goal task until \`goal\`'s Goal (one of \`running.otherGoals\`) merges / stops waiting for it.
-- order: put this Goal in front of \`before\`'s Goal in the project's Goal order, or last with \`before\`: null.
+- order: put this Goal in front of \`before\`'s Goal in the project's Goal Execution Order, or last with \`before\`: null.
 requeue (of a blocked Goal task), approve, restart, retarget, wait and unwait need a board that runs; suspend and resume of a Goal task need it once the Plan executes. Answers the Goal task before and after the change, the other Goal it named and the board after it, or \`{ error }\` with the refusal code (for example board_not_running, goal_task_not_found, conversation_not_found, goal_task_not_blocked, decision_pending, reorder_across_columns, plan_version_conflict, plan_not_executing, transfer_target_invalid, goal_tasks_started).`,
       },
       editGoalBoard,
@@ -2888,7 +2888,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
         input: ReadProjectInput,
         annotations: readOnlyTool,
         description:
-          "Read one registered project, named by `project` (its id, or a name no other project shares) or by `folder` (a path in it): `id`, `name`, `root`, `order`, `permissionMode`, `crossProjectMemorySearchExcluded`, `hiddenAt`, `folderMissing`, `protectedBranches` and `goalOrder`. Archived projects are found too. Read-only.",
+          "Read one registered project, named by `project` (its id, or a name no other project shares) or by `folder` (a path in it): `id`, `name`, `root`, `order`, `permissionMode`, `crossProjectMemorySearchExcluded`, `hiddenAt`, `folderMissing`, `protectedBranches` and `goalExecutionOrder`. Archived projects are found too. Read-only.",
       },
       readProject,
     ),

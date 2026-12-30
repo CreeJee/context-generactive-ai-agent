@@ -64,7 +64,7 @@ type McpCommand = typeof McpCommand.Type;
  */
 export const ProjectBoardSettings = Schema.Struct({
   protectedBranches: ProtectedBranches,
-  goalOrder: Schema.Array(Schema.String),
+  goalExecutionOrder: Schema.Array(Schema.String),
 });
 export type ProjectBoardSettings = typeof ProjectBoardSettings.Type;
 
@@ -394,7 +394,7 @@ const UnknownSession = engineRefusal(404, ["session_not_found"]);
 /** A branch name the scheduler refuses. */
 const InvalidBoardSettings = engineRefusal(400, ["invalid_board_settings"]);
 
-/** The Goal order refused the move; the code is the reason. */
+/** The Goal Execution Order refused the move; the code is the reason. */
 const GoalMergeSettingsRefused = engineRefusal(409, GoalMergeSettingsRefusalReason.literals);
 
 /** Storage failed; the cause stays on the server. */

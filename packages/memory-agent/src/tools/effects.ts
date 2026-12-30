@@ -51,7 +51,7 @@ export const builtinToolEffects = {
   read_plan_code_analysis: "read",
   edit_wiki_overlay: "effectful",
   // A Goal task verifier's verdict decides whether the Goal task is merged.
-  record_goal_task_verdict: "effectful",
+  record_verification_result: "effectful",
   // Changes the project's command list, which later runs read.
   edit_project_commands: "effectful",
   // Changes the project's vocabulary, which later runs and Goal tasks read.
@@ -108,7 +108,7 @@ export const builtinToolWorkFolder = {
   read_wiki: "keeps",
   read_plan_code_analysis: "keeps",
   edit_wiki_overlay: "keeps",
-  record_goal_task_verdict: "keeps",
+  record_verification_result: "keeps",
   edit_project_commands: "keeps",
   edit_vocabulary: "keeps",
   request_goal_task_decision: "keeps",

@@ -82,7 +82,7 @@ const programCallable = {
   read_wiki: false,
   read_plan_code_analysis: false,
   edit_wiki_overlay: false,
-  record_goal_task_verdict: false,
+  record_verification_result: false,
   run_code: false,
   // A note for later runs: what is worth keeping is the model's own call, not a program's.
   edit_project_commands: false,

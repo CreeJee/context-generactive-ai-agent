@@ -87,16 +87,16 @@ export interface GoalTaskVerification {
   readonly onGoalBranch?: true;
 }
 
-export type GoalTaskVerdict = Data.TaggedEnum<{
+export type VerificationResult = Data.TaggedEnum<{
   Passed: { readonly evidence: readonly string[] };
   Failed: { readonly failure: VerdictFailure };
 }>;
-export const GoalTaskVerdict = Data.taggedEnum<GoalTaskVerdict>();
+export const VerificationResult = Data.taggedEnum<VerificationResult>();
 
 /** Checks a finished Goal task against its acceptance criteria and required evidence. */
 export class GoalTaskVerifier extends Context.Service<
   GoalTaskVerifier,
-  { readonly verify: (input: GoalTaskVerification) => Effect.Effect<GoalTaskVerdict> }
+  { readonly verify: (input: GoalTaskVerification) => Effect.Effect<VerificationResult> }
 >()("memory-agent/goal-board/goal-task-agent/GoalTaskVerifier") {}
 
 /** The Goal branch as a whole, after every Goal task is in it. */
@@ -118,7 +118,7 @@ export interface GoalVerification {
  */
 export class GoalVerifier extends Context.Service<
   GoalVerifier,
-  { readonly verify: (input: GoalVerification) => Effect.Effect<GoalTaskVerdict> }
+  { readonly verify: (input: GoalVerification) => Effect.Effect<VerificationResult> }
 >()("memory-agent/goal-board/goal-task-agent/GoalVerifier") {}
 
 /** A conflicted take-in of the user's branch, left in a worktree of the Goal branch. */
@@ -171,5 +171,5 @@ export interface ExpectedResultVerification {
  */
 export class ExpectedResultVerifier extends Context.Service<
   ExpectedResultVerifier,
-  { readonly verify: (input: ExpectedResultVerification) => Effect.Effect<GoalTaskVerdict> }
+  { readonly verify: (input: ExpectedResultVerification) => Effect.Effect<VerificationResult> }
 >()("memory-agent/goal-board/goal-task-agent/ExpectedResultVerifier") {}

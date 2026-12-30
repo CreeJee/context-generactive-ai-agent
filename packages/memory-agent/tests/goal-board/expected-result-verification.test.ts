@@ -8,7 +8,7 @@ import {
   boardTestLayer,
   openBoardOwner,
 } from "../../src/testing/goal-board.ts";
-import { GoalTaskAgentResult, GoalTaskVerdict } from "../../src/goal-board/goal-task-agent.ts";
+import { GoalTaskAgentResult, VerificationResult } from "../../src/goal-board/goal-task-agent.ts";
 import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 import { Projects } from "../../src/projects/projects.ts";
@@ -52,10 +52,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               }
               if (first && expectedResult.id === "O2") yield* Deferred.await(edited);
               return first && expectedResult.id !== "O3"
-                ? GoalTaskVerdict.Failed({
+                ? VerificationResult.Failed({
                     failure: VerdictFailure.cases.ChangedWork.make({ files: ["a.txt"] }),
                   })
-                : GoalTaskVerdict.Passed({ evidence: [`${expectedResult.id} met`] });
+                : VerificationResult.Passed({ evidence: [`${expectedResult.id} met`] });
             }).pipe(Effect.orDie),
         });
         const latest = yield* run(

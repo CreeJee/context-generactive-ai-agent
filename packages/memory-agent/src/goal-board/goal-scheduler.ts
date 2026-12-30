@@ -22,7 +22,7 @@ import { GoalStates, type GoalTask, type GoalStateStorageError } from "../goals/
 import { goalTaskWaitsForNobody } from "../goals/goal-task.ts";
 import { startsEarly, waitsInVerify } from "../goals/goal-task-dependencies.ts";
 import { GoalTaskAttempts, type BoardGoal, type BoardStorageFailed } from "./goal-task-attempts.ts";
-import { GoalOrder } from "./goal-order.ts";
+import { GoalExecutionOrder } from "./goal-execution-order.ts";
 import {
   GoalMergeSettingsStore,
   type GoalMergeSettingsStorageFailed,
@@ -33,7 +33,7 @@ import { GoalTaskWorktrees, goalsInRepositoryOf } from "./worktree.ts";
 
 /**
  * The Goal Scheduler allocates free Goal task slots across projects. It considers project order,
- * then Goal order within a project, then Goal task order within a Plan. A Goal waiting for another
+ * then Goal Execution Order within a project, then Goal task order within a Plan. A Goal waiting for another
  * Goal to merge takes no slots. Goal orchestration starts the selected Goal tasks and checks for
  * overlapping files through this service.
  *
@@ -146,7 +146,7 @@ const make = Effect.gen(function* () {
   const settings = yield* BoardSettings;
   const goalStates = yield* GoalStates;
   const decisions = yield* DeveloperDecisions;
-  const goalOrder = yield* GoalOrder;
+  const goalExecutionOrder = yield* GoalExecutionOrder;
   // The Goal tasks each Goal's last look could start.
   const demand = yield* Ref.make(HashMap.empty<string, readonly GoalTask[]>());
   const notices = yield* Ref.make(HashMap.empty<string, Notice>());
@@ -218,9 +218,12 @@ const make = Effect.gen(function* () {
       const held = yield* attempts.outstanding;
       const known = yield* Ref.get(demand);
       const projectPlace = HashMap.fromIterable(
-        Iterable.map(yield* goalOrder.projects, (projectId, index) => [projectId, index] as const),
+        Iterable.map(
+          yield* goalExecutionOrder.projects,
+          (projectId, index) => [projectId, index] as const,
+        ),
       );
-      const goalPlace = yield* goalOrder.goalPlaces(
+      const goalPlace = yield* goalExecutionOrder.goalPlaces(
         HashSet.fromIterable(Iterable.map(active, (other) => other.projectId)),
       );
       // A Goal waiting for another Goal's merge takes no slots.
@@ -422,7 +425,7 @@ const make = Effect.gen(function* () {
       sessionId: string,
       before: string | null,
     ) {
-      const order = yield* goalOrder.moveGoal(projectId, sessionId, before);
+      const order = yield* goalExecutionOrder.moveGoal(projectId, sessionId, before);
       yield* pokeProject(projectId);
       return order;
     }),
@@ -432,7 +435,7 @@ const make = Effect.gen(function* () {
       projectId: string,
       before: string | null,
     ) {
-      const order = yield* goalOrder.moveProject(projectId, before);
+      const order = yield* goalExecutionOrder.moveProject(projectId, before);
       yield* pokeAll;
       return order;
     }),
