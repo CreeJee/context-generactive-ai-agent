@@ -33,9 +33,9 @@ export interface WaitSnapshot {
     readonly plannerStalled: boolean;
     readonly allGoalTasksSuspended: boolean;
     readonly merge: { readonly state: string } | null;
-    readonly unjudgedGoalTasks?: ReadonlyArray<string>;
-    readonly unjudgedExpectedResults?: ReadonlyArray<string>;
-    readonly unjudgedGoal?: object | null;
+    readonly unverifiedGoalTasks?: ReadonlyArray<string>;
+    readonly unverifiedExpectedResults?: ReadonlyArray<string>;
+    readonly unverifiedGoal?: object | null;
   } | null;
   readonly goalTasks: ReadonlyArray<{
     readonly id: string;
@@ -141,9 +141,9 @@ const boardFingerprint = (snapshot: WaitSnapshot): string =>
             snapshot.running.plannerStalled,
             snapshot.running.allGoalTasksSuspended,
             snapshot.running.merge,
-            snapshot.running.unjudgedGoalTasks ?? [],
-            snapshot.running.unjudgedExpectedResults ?? [],
-            snapshot.running.unjudgedGoal ?? null,
+            snapshot.running.unverifiedGoalTasks ?? [],
+            snapshot.running.unverifiedExpectedResults ?? [],
+            snapshot.running.unverifiedGoal ?? null,
           ],
   });
 

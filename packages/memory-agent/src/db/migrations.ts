@@ -2027,14 +2027,18 @@ export const vocabularyNamesMigration = `
   SET payload = json_set(payload, '$.parentRunId', ${boardRunIdSql("(payload ->> '$.parentRunId')")})
   WHERE payload ->> '$.parentRunId' GLOB 'kanban:*';
   -- What a board already told its planner, so an unchanged board stays quiet.
-  UPDATE goal_boards SET planner_situation = replace(replace(replace(replace(replace(
+  UPDATE goal_boards SET planner_situation = replace(replace(replace(replace(replace(replace(replace(
     planner_situation, 'outcomes_open', 'expected_results_open'),
-    'checks_unjudged', 'verifications_unjudged'),
+    'checks_unjudged', 'unverified'),
+    'goal_unverified', 'goal_verification_failed'),
+    'question_answered', 'goal_task_reconciliation'),
     'card_yielded', 'goal_task_decision_requested'),
     '|outcome:', '|expected_result:'), ',outcome:', ',expected_result:')
   WHERE planner_situation IS NOT NULL;
-  UPDATE model_notices SET payload = replace(replace(replace(payload,
-    '"outcomes_open"', '"expected_results_open"'), '"checks_unjudged"', '"verifications_unjudged"'),
+  UPDATE model_notices SET payload = replace(replace(replace(replace(replace(payload,
+    '"outcomes_open"', '"expected_results_open"'), '"checks_unjudged"', '"unverified"'),
+    '"goal_unverified"', '"goal_verification_failed"'),
+    '"question_answered"', '"goal_task_reconciliation"'),
     '"card_yielded"', '"goal_task_decision_requested"')
   WHERE sender = 'board';
   UPDATE chat_metadata

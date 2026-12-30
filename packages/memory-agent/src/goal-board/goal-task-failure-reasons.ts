@@ -173,7 +173,7 @@ export const GoalTaskPendingReason = JsonTaggedUnion({
   /** The Goal task agent stopped the Goal task with request_goal_task_decision; no failure penalty. */
   DecisionRequested: { reason: GoalTaskDecisionRequestReason },
   /**
-   * An answer to a domain question changed a choice the Goal task was built on (4-A 재조정); the Goal task waits
+   * An answer to a domain question changed a choice the Goal task was built on (Goal 태스크 재조정); the Goal task waits
    * without a failure penalty until the planner marks it reconciled.
    */
   QuestionReconciling: { questionIds: Schema.Array(Schema.String) },

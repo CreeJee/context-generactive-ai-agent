@@ -62,8 +62,8 @@ import {
   StoredGoalPhase,
 } from "./contracts.ts";
 import type { DelegationStatus } from "../agent-delegations/contracts.ts";
-import { notStartedStatus, validatePlanDependencies } from "./goal-task-dependencies.ts";
-import { validateGoalTaskExpectedResults } from "./goal-task-expected-results.ts";
+import { notStartedStatus, verifyPlanDependencies } from "./goal-task-dependencies.ts";
+import { verifyPlanExpectedResultRefs } from "./goal-task-expected-results.ts";
 import { applyGoalEdits, type EditGoal } from "./goal-edit.ts";
 import {
   BoardEditPlan,
@@ -1224,12 +1224,12 @@ generation = generation + 1
         ),
 
       writePlan: (sessionId: string, input: WritePlan, author?: BoardAuthor) =>
-        validatePlanDependencies(input.goalTasks).pipe(
+        verifyPlanDependencies(input.goalTasks).pipe(
           Effect.andThen(() =>
             change(
               sessionId,
               (current) =>
-                validateGoalTaskExpectedResults(
+                verifyPlanExpectedResultRefs(
                   current.goal?.expectedResults ?? [],
                   input.goalTasks,
                 ).pipe(

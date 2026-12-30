@@ -182,8 +182,8 @@ export const GoalMergeSettingsView = Schema.Struct({
 });
 export type GoalMergeSettingsView = typeof GoalMergeSettingsView.Type;
 
-/** An expected result whose verification ended without a verdict, and why. */
-const UnjudgedExpectedResult = Schema.Struct({
+/** An expected result whose verification ended without a result, and why. */
+const UnverifiedExpectedResult = Schema.Struct({
   expectedResultId: Schema.String,
   failure: VerdictFailure,
   needsUser: Schema.Boolean,
@@ -208,11 +208,11 @@ export const RunningBoardView = Schema.Struct({
   /** A person suspended every Goal task left (areAllGoalTasksSuspended); no Goal task moves for it. */
   allGoalTasksSuspended: Schema.Boolean,
   /**
-   * Goal tasks whose last verification ended without a verdict, and why; they stay in verify waiting
+   * Goal tasks whose last verification ended without a result, and why; they stay in verify waiting
    * for a new one. `needsUser` when only a person can unblock it (`verdictNeedsUser`), so the
    * planner does not verify it again.
    */
-  unjudgedGoalTasks: Schema.Array(
+  unverifiedGoalTasks: Schema.Array(
     Schema.Struct({
       goalTaskId: Schema.String,
       failure: VerdictFailure,
@@ -220,15 +220,15 @@ export const RunningBoardView = Schema.Struct({
     }),
   ),
   /**
-   * Expected results whose last verification ended without a verdict, and why; they wait for a new
+   * Expected results whose last verification ended without a result, and why; they wait for a new
    * one, with `needsUser` as above.
    */
-  unjudgedExpectedResults: Schema.Array(UnjudgedExpectedResult),
+  unverifiedExpectedResults: Schema.Array(UnverifiedExpectedResult),
   /**
-   * Why the Goal-level verification of the Goal branch's head ended without a verdict; it waits for
+   * Why the Goal-level verification of the Goal branch's head ended without a result; it waits for
    * a new one like the expected results above. A rejection is `schedule.merge`'s alone.
    */
-  unjudgedGoal: Schema.NullOr(
+  unverifiedGoal: Schema.NullOr(
     Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean }),
   ),
 });
@@ -278,7 +278,7 @@ export const BoardIntentRefusalReason = Schema.Literals([
   "goal_has_work",
   /** Goal task branches of the Goal exist, cancelled Goal tasks' included; they started from the old head. */
   "goal_tasks_started",
-  /** No verification of the board ended without a verdict. */
+  /** No verification of the board ended without a result. */
   "nothing_to_reverify",
   /** Every verification without a verdict needs a person first: a model, account limit or login. */
   "needs_user",

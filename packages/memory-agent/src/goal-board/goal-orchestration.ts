@@ -99,7 +99,7 @@ import {
   verdictNeedsUser,
   worktreeFailure,
 } from "./goal-task-failure-reasons.ts";
-import { forgetUnjudgedVerifications } from "./unjudged-verifications.ts";
+import { clearUnverifiedForRetry } from "./unverified.ts";
 import { SupervisedStep, retryStopped } from "../runtime/supervised-retry.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 import { GoalOrchestrationHealth, type BoardRef } from "./goal-orchestration-health.ts";
@@ -120,8 +120,8 @@ import { BoardStartRefusalReason } from "./contracts.ts";
  * records; nothing it did is replayed.
  */
 
-/** Whether the Goal task waits for the planner to reconcile a domain question's answer (재조정). */
-const reconciling = (progress: GoalTaskProgress) =>
+/** Whether the Goal task waits for the planner to reconcile a domain question's answer (Goal 태스크 재조정). */
+const awaitingGoalTaskReconciliation = (progress: GoalTaskProgress) =>
   progress.reason !== null && Predicate.isTagged(progress.reason, "QuestionReconciling");
 
 /**
@@ -131,11 +131,11 @@ const reconciling = (progress: GoalTaskProgress) =>
 const plannerRoundReasons: readonly PlannerRequestReason[] = [
   "replan_requested",
   "expected_results_open",
-  "goal_unverified",
-  "verifications_unjudged",
+  "goal_verification_failed",
+  "unverified",
   "upstream_regressed",
   "goal_task_decision_requested",
-  "question_answered",
+  "goal_task_reconciliation",
 ];
 
 /**
@@ -257,7 +257,7 @@ type GoalTaskMergeResult = Data.TaggedEnum<{
 }>;
 const GoalTaskMergeResult = Data.taggedEnum<GoalTaskMergeResult>();
 
-interface UnjudgedGoalTask {
+interface UnverifiedGoalTask {
   readonly goalInstanceId: string;
   readonly goalTaskId: string;
   readonly attempt: string;
@@ -267,11 +267,11 @@ interface UnjudgedGoalTask {
 type VerifyRound = Data.TaggedEnum<{
   Done: {};
   RetrySync: {};
-  Unjudged: { readonly entry: UnjudgedGoalTask };
+  Unverified: { readonly entry: UnverifiedGoalTask };
 }>;
 const VerifyRound = Data.taggedEnum<VerifyRound>();
 
-const unjudgedGoalTaskKey = (goalInstanceId: string, goalTaskId: string) =>
+const unverifiedGoalTaskKey = (goalInstanceId: string, goalTaskId: string) =>
   `${goalInstanceId}\n${goalTaskId}`;
 
 const goalTaskVerificationAttempt = (goalTask: GoalTask, generation: number) =>
@@ -318,7 +318,7 @@ const make = (options: GoalOrchestrationOptions) =>
     const goalOrchestrationScope = yield* Effect.scope;
     const orchestrations = yield* FiberMap.make<string>();
     const goalTaskMerges = yield* FiberMap.make<string>();
-    const unjudgedGoalTasks = yield* Ref.make(HashMap.empty<string, UnjudgedGoalTask>());
+    const unverifiedGoalTasks = yield* Ref.make(HashMap.empty<string, UnverifiedGoalTask>());
     // One auto mode review of a board's waiting Goal tasks at a time; it runs beside Goal orchestration.
     const approvals = yield* FiberMap.make<string>();
     const pokes = yield* PubSub.unbounded<string>();
@@ -704,24 +704,24 @@ const make = (options: GoalOrchestrationOptions) =>
         : askAboutConflict(goal, goalTask, files);
     });
 
-    const clearUnjudgedGoalTask = (goalInstanceId: string, goalTaskId: string) =>
+    const clearUnverifiedGoalTask = (goalInstanceId: string, goalTaskId: string) =>
       Ref.update(
-        unjudgedGoalTasks,
-        HashMap.remove(unjudgedGoalTaskKey(goalInstanceId, goalTaskId)),
+        unverifiedGoalTasks,
+        HashMap.remove(unverifiedGoalTaskKey(goalInstanceId, goalTaskId)),
       );
 
-    const clearAllUnjudgedGoalTasks = (goalInstanceId: string) =>
+    const clearAllUnverifiedGoalTasks = (goalInstanceId: string) =>
       Ref.update(
-        unjudgedGoalTasks,
+        unverifiedGoalTasks,
         HashMap.filter((entry) => entry.goalInstanceId !== goalInstanceId),
       );
 
-    const pruneUnjudgedGoalTasks = (
+    const pruneUnverifiedGoalTasks = (
       goalInstanceId: string,
       goalTasks: readonly GoalTask[],
       progressOf: (goalTaskId: string) => GoalTaskProgress,
     ) =>
-      Ref.modify(unjudgedGoalTasks, (found) => {
+      Ref.modify(unverifiedGoalTasks, (found) => {
         const byId = HashMap.fromIterable(
           Iterable.map(goalTasks, (goalTask) => [goalTask.id, goalTask] as const),
         );
@@ -742,9 +742,9 @@ const make = (options: GoalOrchestrationOptions) =>
         return [active, next] as const;
       });
 
-    const recordUnjudgedGoalTask = Effect.fnUntraced(function* (
+    const recordUnverifiedGoalTask = Effect.fnUntraced(function* (
       goal: BoardGoal,
-      entry: UnjudgedGoalTask,
+      entry: UnverifiedGoalTask,
     ) {
       const goalTasks = (yield* goalStates.get(goal.sessionId)).plan?.goalTasks ?? [];
       const goalTask = goalTasks.find((candidate) => candidate.id === entry.goalTaskId);
@@ -752,8 +752,8 @@ const make = (options: GoalOrchestrationOptions) =>
       const progress = yield* attempts.progress(goal.goalInstanceId, entry.goalTaskId);
       if (goalTaskVerificationAttempt(goalTask, progress.generation) !== entry.attempt) return;
       yield* Ref.update(
-        unjudgedGoalTasks,
-        HashMap.set(unjudgedGoalTaskKey(entry.goalInstanceId, entry.goalTaskId), entry),
+        unverifiedGoalTasks,
+        HashMap.set(unverifiedGoalTaskKey(entry.goalInstanceId, entry.goalTaskId), entry),
       );
     });
 
@@ -809,7 +809,7 @@ const make = (options: GoalOrchestrationOptions) =>
           reason: null,
           commitSha: commit ?? current.commitSha,
         }));
-        yield* clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId);
+        yield* clearUnverifiedGoalTask(goal.goalInstanceId, goalTaskId);
         return true;
       });
       /** Puts a verified Goal task on the Goal branch. True once the Goal task ends; false asks for another round. */
@@ -824,18 +824,18 @@ const make = (options: GoalOrchestrationOptions) =>
           GoalAdvanced: () => Effect.succeed(false),
           Conflict: ({ files }) =>
             Effect.andThen(
-              clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId),
+              clearUnverifiedGoalTask(goal.goalInstanceId, goalTaskId),
               Effect.as(resolveConflict(goal, goalTask, files), true),
             ),
           Failed: ({ failure }) =>
             Effect.andThen(
-              clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId),
+              clearUnverifiedGoalTask(goal.goalInstanceId, goalTaskId),
               Effect.as(failGoalTask(goal, goalTaskId, "verify", failure), true),
             ),
         });
       });
       const finishFailure = Effect.fnUntraced(function* (failure: VerdictFailure) {
-        yield* clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId);
+        yield* clearUnverifiedGoalTask(goal.goalInstanceId, goalTaskId);
         yield* failGoalTask(
           goal,
           goalTaskId,
@@ -844,26 +844,26 @@ const make = (options: GoalOrchestrationOptions) =>
         );
         return VerifyRound.Done();
       });
-      const keepUnjudgedGoalTask = Effect.fnUntraced(function* (
+      const keepUnverifiedGoalTask = Effect.fnUntraced(function* (
         goalTask: GoalTask,
         failure: VerdictFailure,
       ) {
         const progress = yield* attempts.progress(goal.goalInstanceId, goalTaskId);
-        yield* Effect.logWarning("Goal task verification ended without a verdict").pipe(
+        yield* Effect.logWarning("Goal task verification ended without a result").pipe(
           Effect.annotateLogs({
             goalInstanceId: goal.goalInstanceId,
             goalTaskId,
             failure: failure._tag,
           }),
         );
-        const entry: UnjudgedGoalTask = {
+        const entry: UnverifiedGoalTask = {
           goalInstanceId: goal.goalInstanceId,
           goalTaskId,
           attempt: goalTaskVerificationAttempt(goalTask, progress.generation),
           failure,
         };
-        yield* recordUnjudgedGoalTask(goal, entry);
-        return VerifyRound.Unjudged({ entry });
+        yield* recordUnverifiedGoalTask(goal, entry);
+        return VerifyRound.Unverified({ entry });
       });
       /** Syncs with the Goal branch and verifies the Goal task once. */
       const verifyIn = Effect.fnUntraced(function* (
@@ -875,12 +875,12 @@ const make = (options: GoalOrchestrationOptions) =>
           return yield* Match.valueTags(synced, {
             Conflict: ({ files }) =>
               Effect.andThen(
-                clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId),
+                clearUnverifiedGoalTask(goal.goalInstanceId, goalTaskId),
                 Effect.as(resolveConflict(goal, goalTask, files), VerifyRound.Done()),
               ),
             Failed: ({ failure }) =>
               Effect.andThen(
-                clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId),
+                clearUnverifiedGoalTask(goal.goalInstanceId, goalTaskId),
                 Effect.as(failGoalTask(goal, goalTaskId, "verify", failure), VerifyRound.Done()),
               ),
             Synced: () => Effect.succeed(VerifyRound.Done()),
@@ -907,7 +907,7 @@ const make = (options: GoalOrchestrationOptions) =>
         return yield* Match.valueTags(verdict, {
           Failed: ({ failure }) =>
             endedWithoutVerdict(failure)
-              ? keepUnjudgedGoalTask(stillVerifying, failure)
+              ? keepUnverifiedGoalTask(stillVerifying, failure)
               : finishFailure(failure),
           Passed: ({ evidence }) =>
             Effect.map(mergeGoalTask(stillVerifying, evidence), (done) =>
@@ -915,7 +915,7 @@ const make = (options: GoalOrchestrationOptions) =>
             ),
         });
       });
-      /** One round; finishes once the Goal task moves on, stays unjudged, or leaves verify. */
+      /** One round; finishes once the Goal task moves on, stays unverified, or leaves verify. */
       const round = Effect.flatMap(verifying, (goalTask) =>
         goalTask === undefined
           ? Effect.succeed(VerifyRound.Done())
@@ -927,7 +927,7 @@ const make = (options: GoalOrchestrationOptions) =>
                 Effect.matchEffect({
                   onFailure: (failure) =>
                     Effect.andThen(
-                      clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId),
+                      clearUnverifiedGoalTask(goal.goalInstanceId, goalTaskId),
                       Effect.as(
                         failGoalTask(goal, goalTaskId, "verify", worktreeFailure(failure)),
                         VerifyRound.Done(),
@@ -942,7 +942,7 @@ const make = (options: GoalOrchestrationOptions) =>
         Effect.repeat({ until: (result) => !VerifyRound.$is("RetrySync")(result), times: 2 }),
       );
       if (VerifyRound.$is("RetrySync")(result)) {
-        yield* clearUnjudgedGoalTask(goal.goalInstanceId, goalTaskId);
+        yield* clearUnverifiedGoalTask(goal.goalInstanceId, goalTaskId);
         yield* failGoalTask(
           goal,
           goalTaskId,
@@ -950,7 +950,7 @@ const make = (options: GoalOrchestrationOptions) =>
           GoalTaskFailure.cases.GoalBranchKeptMoving.make({}),
         );
       }
-      return VerifyRound.$is("Unjudged")(result) ? Option.some(result.entry) : Option.none();
+      return VerifyRound.$is("Unverified")(result) ? Option.some(result.entry) : Option.none();
     });
 
     /** Runs a Goal task's verification and merge once, beside Goal orchestration. */
@@ -1213,7 +1213,7 @@ const make = (options: GoalOrchestrationOptions) =>
           ),
         { discard: true, concurrency: 1 },
       );
-      yield* clearAllUnjudgedGoalTasks(goalInstanceId);
+      yield* clearAllUnverifiedGoalTasks(goalInstanceId);
       yield* attempts.stopGoal(goalInstanceId);
       yield* decisions.close(
         DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId }),
@@ -1284,14 +1284,14 @@ const make = (options: GoalOrchestrationOptions) =>
           goalTask.status === "in_progress" &&
           !HashSet.has(busy, goalTask.id) &&
           !goalChangeConcerns(goal.goalChange, goalTask.id) &&
-          !reconciling(progressOf(goalTask.id)),
+          !awaitingGoalTaskReconciliation(progressOf(goalTask.id)),
       );
       const dependenciesInVerify = verifyDependencies(goalTasks);
       const ready = goalTasks.filter(
         (goalTask) =>
           (goalTask.status === "ready" || early(goalTask)) &&
           !goalChangeConcerns(goal.goalChange, goalTask.id) &&
-          !reconciling(progressOf(goalTask.id)) &&
+          !awaitingGoalTaskReconciliation(progressOf(goalTask.id)) &&
           !HashSet.has(busy, goalTask.id) &&
           (progressOf(goalTask.id).notBefore ?? 0) <= now,
       );
@@ -1416,7 +1416,7 @@ const make = (options: GoalOrchestrationOptions) =>
       if ((yield* goalStates.goalInstanceId(stored.sessionId)) !== goalInstanceId) {
         // A new Goal took over the session; this board's items complete as Superseded and its
         // people's waits close.
-        yield* clearAllUnjudgedGoalTasks(goalInstanceId);
+        yield* clearAllUnverifiedGoalTasks(goalInstanceId);
         yield* attempts.stopGoal(goalInstanceId);
         yield* decisions.closeSuperseded(stored.sessionId);
         yield* scheduler.forget(goalInstanceId);
@@ -1500,21 +1500,21 @@ const make = (options: GoalOrchestrationOptions) =>
       );
 
       // Goal tasks in verify with no merge in progress (after a restart, or a person moved
-      // them there) are verified again, unless their last verification ended without a verdict and
+      // them there) are verified again, unless their last verification ended without a result and
       // waits to be asked for again. A changed Goal verifies none until its Goal tasks are classified:
       // the Goal task merge would end at once and wake the board for another look, over and over.
-      const activeUnjudgedGoalTasks = yield* pruneUnjudgedGoalTasks(
+      const activeUnverifiedGoalTasks = yield* pruneUnverifiedGoalTasks(
         goalInstanceId,
         goalTasks,
         progressOf,
       );
-      const unjudgedGoalTaskIds = HashSet.fromIterable(
-        Iterable.map(activeUnjudgedGoalTasks, (entry) => entry.goalTaskId),
+      const unverifiedGoalTaskIds = HashSet.fromIterable(
+        Iterable.map(activeUnverifiedGoalTasks, (entry) => entry.goalTaskId),
       );
       const readyToVerify = goalTasks.filter(
         (goalTask) =>
           !goalChangeConcerns(goal.goalChange, goalTask.id) &&
-          !HashSet.has(unjudgedGoalTaskIds, goalTask.id) &&
+          !HashSet.has(unverifiedGoalTaskIds, goalTask.id) &&
           goalTask.status === "verify" &&
           dependenciesDone(goalTasks)(goalTask),
       );
@@ -1608,7 +1608,7 @@ const make = (options: GoalOrchestrationOptions) =>
         goal,
         Option.getOrNull(Option.map(mergeSettings, (found) => found.merge)),
       );
-      const unjudged = yield* goalMergeQueue.unjudged(goalInstanceId);
+      const unverified = yield* goalMergeQueue.unverified(goalInstanceId);
       const reconcilingAnswers = (yield* questions.reconcilingAnswers(goalInstanceId)).map(
         (answer) => `${answer.questionId}=${answer.choiceId}`,
       );
@@ -1618,10 +1618,10 @@ const make = (options: GoalOrchestrationOptions) =>
         change_requested: requests > 0,
         expected_results_open: executing && expectedResultsOpen,
         file_overlap: notices.length > 0,
-        goal_unverified: Option.exists(goalFailure, VerdictFailure.guards.Rejected),
-        verifications_unjudged:
-          activeUnjudgedGoalTasks.length > 0 ||
-          unjudged.length > 0 ||
+        goal_verification_failed: Option.exists(goalFailure, VerdictFailure.guards.Rejected),
+        unverified:
+          activeUnverifiedGoalTasks.length > 0 ||
+          unverified.length > 0 ||
           Option.exists(goalFailure, (failure) => !VerdictFailure.guards.Rejected(failure)),
         upstream_regressed: goalTasks.some(
           (goalTask) =>
@@ -1633,7 +1633,7 @@ const make = (options: GoalOrchestrationOptions) =>
             goalTask.status === "blocked" &&
             Predicate.isTagged(progressOf(goalTask.id).reason, "DecisionRequested"),
         ),
-        question_answered: reconcilingAnswers.length > 0,
+        goal_task_reconciliation: reconcilingAnswers.length > 0,
       } as const satisfies Record<PlannerRequestReason, boolean>;
       // A paused Goal wakes no planner; the model hears about the board once it resumes.
       const reasons = paused
@@ -1650,12 +1650,12 @@ const make = (options: GoalOrchestrationOptions) =>
 
       // The model hears about a situation once; a later look finding the same one stays quiet.
       // The Goal's row keeps the situation, so a restarted owner stays quiet about it too.
-      const unjudgedSummary = [
-        ...activeUnjudgedGoalTasks.map(
+      const unverifiedSummary = [
+        ...activeUnverifiedGoalTasks.map(
           (entry) =>
             `goal-task:${entry.goalTaskId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
         ),
-        ...unjudged.map(
+        ...unverified.map(
           (entry) =>
             `expected_result:${entry.expectedResultId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
         ),
@@ -1674,7 +1674,7 @@ const make = (options: GoalOrchestrationOptions) =>
         reconcilingAnswers.join(","),
       ].join("|");
       const situation =
-        unjudgedSummary === "" ? baseSituation : `${baseSituation}|${unjudgedSummary}`;
+        unverifiedSummary === "" ? baseSituation : `${baseSituation}|${unverifiedSummary}`;
       const changed = goal.planner.situation !== situation;
       const announcing = reasons.length > 0 && changed;
       const round = announcing && reasons.some((reason) => plannerRoundReasons.includes(reason));
@@ -1945,9 +1945,9 @@ const make = (options: GoalOrchestrationOptions) =>
         );
       }),
 
-      /** The board's Goal tasks whose last verification ended without a verdict, and why. */
-      unjudgedGoalTasks: (goalInstanceId: string) =>
-        Effect.map(Ref.get(unjudgedGoalTasks), (found) =>
+      /** The board's Goal tasks whose last verification ended without a result, and why. */
+      unverifiedGoalTasks: (goalInstanceId: string) =>
+        Effect.map(Ref.get(unverifiedGoalTasks), (found) =>
           Arr.fromIterable(HashMap.values(found)).flatMap((entry) =>
             entry.goalInstanceId === goalInstanceId
               ? [{ goalTaskId: entry.goalTaskId, failure: entry.failure }]
@@ -1955,8 +1955,9 @@ const make = (options: GoalOrchestrationOptions) =>
           ),
         ),
 
-      /** The board's expected results whose last verification ended without a verdict, and why. */
-      unjudgedExpectedResults: (goalInstanceId: string) => goalMergeQueue.unjudged(goalInstanceId),
+      /** The board's expected results whose last verification ended without a result, and why. */
+      unverifiedExpectedResults: (goalInstanceId: string) =>
+        goalMergeQueue.unverified(goalInstanceId),
 
       /**
        * Why the board's Goal-level verification failed at the Goal branch's head now; none when it
@@ -1966,36 +1967,31 @@ const make = (options: GoalOrchestrationOptions) =>
 
       /**
        * Runs again the verifications of the session's board (of Goal tasks, expected results and the
-       * Goal) that ended without a verdict and that `shouldRerun` picks; the board looks now and
+       * Goal) that ended without a result and that `shouldRerun` picks; the board looks now and
        * starts them. How many it runs again, and how many it left. A user leaves `shouldRerun` out:
        * they may have changed what kept a verification from a verdict, such as the verifier's model
        * or account.
        */
-      rerunUnjudgedVerifications: Effect.fn("GoalOrchestration.rerunUnjudgedVerifications")(
-        function* (
-          sessionId: string,
-          shouldRerun: (failure: VerdictFailure) => boolean = () => true,
-        ) {
-          const none = { rerun: 0, left: 0 };
-          const goalInstanceId = yield* goalStates.goalInstanceId(sessionId);
-          if (goalInstanceId === null) return none;
-          const goal = yield* attempts.goal(goalInstanceId);
-          if (Option.isNone(goal)) return none;
-          const goalTasks = yield* forgetUnjudgedVerifications({
-            unjudged: unjudgedGoalTasks,
-            goalInstanceId,
-            shouldRerun,
-          });
-          const goalVerifications = yield* goalMergeQueue.rerunUnjudgedVerifications(
-            goal.value,
-            shouldRerun,
-          );
-          const rerun = goalTasks.rerun + goalVerifications.rerun;
-          if (goalTasks.rerun > 0) yield* events.publishSession(sessionId, "run-state");
-          if (rerun > 0) yield* PubSub.publish(pokes, goalInstanceId);
-          return { rerun, left: goalTasks.left + goalVerifications.left };
-        },
-      ),
+      retryVerification: Effect.fn("GoalOrchestration.retryVerification")(function* (
+        sessionId: string,
+        shouldRerun: (failure: VerdictFailure) => boolean = () => true,
+      ) {
+        const none = { rerun: 0, left: 0 };
+        const goalInstanceId = yield* goalStates.goalInstanceId(sessionId);
+        if (goalInstanceId === null) return none;
+        const goal = yield* attempts.goal(goalInstanceId);
+        if (Option.isNone(goal)) return none;
+        const goalTasks = yield* clearUnverifiedForRetry({
+          unverified: unverifiedGoalTasks,
+          goalInstanceId,
+          shouldRerun,
+        });
+        const goalVerifications = yield* goalMergeQueue.retryVerification(goal.value, shouldRerun);
+        const rerun = goalTasks.rerun + goalVerifications.rerun;
+        if (goalTasks.rerun > 0) yield* events.publishSession(sessionId, "run-state");
+        if (rerun > 0) yield* PubSub.publish(pokes, goalInstanceId);
+        return { rerun, left: goalTasks.left + goalVerifications.left };
+      }),
 
       /** Why Goals need the planner, as their orchestration finds out. */
       plannerRequests: Stream.fromPubSub(plannerRequests),

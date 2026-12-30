@@ -120,7 +120,7 @@ interface CycleSearch {
 }
 
 /** Plan saves reject dependency defects; persisted Plans are only read through goalTaskDependencyState. */
-export const validatePlanDependencies = Effect.fnUntraced(function* (
+export const verifyPlanDependencies = Effect.fnUntraced(function* (
   goalTasks: readonly DependencyGoalTask[],
 ): Effect.fn.Return<void, PlanDependenciesRejected> {
   const issues = planDependencyIssues(goalTasks);

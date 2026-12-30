@@ -381,7 +381,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "does not run an expected result verification again at once when it ended without a verdict",
+    "does not run an expected result verification again at once when it ended without a result",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -1623,7 +1623,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "shows why an expected result verification ended without a verdict and verifies it again when asked",
+    "shows why an expected result verification ended without a result and verifies it again when asked",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -1646,11 +1646,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const board = yield* executingPlan(fixture, [goalTask("a")]);
             const goalOrchestration = yield* GoalOrchestration;
             yield* goalOrchestration.start(board.sessionId);
-            const unjudged = Effect.map(
+            const unverified = Effect.map(
               (yield* BoardEdits).view(board.sessionId),
-              (view) => Option.getOrUndefined(view)?.unjudgedExpectedResults ?? [],
+              (view) => Option.getOrUndefined(view)?.unverifiedExpectedResults ?? [],
             );
-            expect(yield* eventually(unjudged, (found) => found.length > 0)).toEqual([
+            expect(yield* eventually(unverified, (found) => found.length > 0)).toEqual([
               {
                 expectedResultId: "O1",
                 failure: VerdictFailure.cases.ModelSelectionRequired.make({}),
@@ -1660,13 +1660,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
 
             // The user picked a verifier model and asks again.
             yield* Ref.set(chosen, true);
-            yield* goalOrchestration.rerunUnjudgedVerifications(board.sessionId);
+            yield* goalOrchestration.retryVerification(board.sessionId);
             const [verdict] = yield* eventually(
               (yield* ExpectedResultVerdicts).latest(board.goalInstanceId),
               (latest) => latest.length > 0,
             );
             expect(verdict).toMatchObject({ expectedResultId: "O1", met: true });
-            expect(yield* unjudged).toEqual([]);
+            expect(yield* unverified).toEqual([]);
           }),
         );
       }),
@@ -1674,7 +1674,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "keeps a Goal task whose verification ended without a verdict in verify instead of re-running its agent",
+    "keeps a Goal task whose verification ended without a result in verify instead of re-running its agent",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -1697,7 +1697,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               const boardEdits = yield* BoardEdits;
               const heard = yield* Queue.unbounded<string>();
               yield* goalOrchestration.plannerRequests.pipe(
-                Stream.filter((request) => request.reasons.includes("verifications_unjudged")),
+                Stream.filter((request) => request.reasons.includes("unverified")),
                 Stream.runForEach((request) => Queue.offer(heard, request.sessionId)),
                 Effect.forkScoped,
               );
@@ -1709,7 +1709,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 status: "verify",
                 failures: 0,
               });
-              expect(firstView?.unjudgedGoalTasks).toEqual([
+              expect(firstView?.unverifiedGoalTasks).toEqual([
                 {
                   goalTaskId: "a",
                   failure: VerdictFailure.cases.NotFinished.make({
@@ -1720,7 +1720,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               ]);
               expect(yield* Ref.get(agentRuns)).toBe(1);
               expect(
-                yield* Effect.flip(boardEdits.rerunUnjudgedVerifications(board.sessionId)),
+                yield* Effect.flip(boardEdits.retryVerification(board.sessionId)),
               ).toMatchObject({
                 _tag: "BoardIntentRefused",
                 reason: "needs_user",
@@ -1731,23 +1731,23 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 goalTaskFailure,
                 VerdictFailure.cases.NotFinished.make({ code: "provider_rate_limited" }),
               );
-              yield* goalOrchestration.rerunUnjudgedVerifications(board.sessionId);
+              yield* goalOrchestration.retryVerification(board.sessionId);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
-              expect((yield* viewOf)?.unjudgedGoalTasks).toMatchObject([
+              expect((yield* viewOf)?.unverifiedGoalTasks).toMatchObject([
                 { goalTaskId: "a", needsUser: false },
               ]);
               expect(yield* Ref.get(agentRuns)).toBe(1);
 
               // A failure that passes: the planner checks the Goal task again without re-coding it.
               yield* Ref.set(goalTaskFailure, null);
-              expect(yield* boardEdits.rerunUnjudgedVerifications(board.sessionId)).toEqual({
+              expect(yield* boardEdits.retryVerification(board.sessionId)).toEqual({
                 rerun: 1,
               });
               yield* waitForGoalTasks(
                 board.sessionId,
                 (goalTasks) => status(goalTasks, "a") === "done",
               );
-              expect((yield* viewOf)?.unjudgedGoalTasks).toEqual([]);
+              expect((yield* viewOf)?.unverifiedGoalTasks).toEqual([]);
               expect(yield* Ref.get(agentRuns)).toBe(1);
             }),
           ),
@@ -1783,19 +1783,19 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               const boardEdits = yield* BoardEdits;
               const heard = yield* Queue.unbounded<string>();
               yield* goalOrchestration.plannerRequests.pipe(
-                Stream.filter((request) => request.reasons.includes("verifications_unjudged")),
+                Stream.filter((request) => request.reasons.includes("unverified")),
                 Stream.runForEach((request) => Queue.offer(heard, request.sessionId)),
                 Effect.forkScoped,
               );
               yield* goalOrchestration.start(board.sessionId);
-              const unjudged = Effect.map(
+              const unverified = Effect.map(
                 boardEdits.view(board.sessionId),
-                (view) => Option.getOrUndefined(view)?.unjudgedExpectedResults ?? [],
+                (view) => Option.getOrUndefined(view)?.unverifiedExpectedResults ?? [],
               );
               // The verifier's account limit is spent: the planner hears of it, but only the user
               // can unblock it, so the planner's reverify is refused.
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
-              expect(yield* unjudged).toEqual([
+              expect(yield* unverified).toEqual([
                 {
                   expectedResultId: "O1",
                   failure: VerdictFailure.cases.NotFinished.make({
@@ -1805,10 +1805,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 },
               ]);
               expect(yield* waitingCalls(board.sessionId)).toMatchObject([
-                { reasons: '["verifications_unjudged"]' },
+                { reasons: '["unverified"]' },
               ]);
               expect(
-                yield* Effect.flip(boardEdits.rerunUnjudgedVerifications(board.sessionId)),
+                yield* Effect.flip(boardEdits.retryVerification(board.sessionId)),
               ).toMatchObject({
                 _tag: "BoardIntentRefused",
                 reason: "needs_user",
@@ -1819,13 +1819,15 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 verificationFailure,
                 VerdictFailure.cases.NotFinished.make({ code: "provider_rate_limited" }),
               );
-              yield* goalOrchestration.rerunUnjudgedVerifications(board.sessionId);
+              yield* goalOrchestration.retryVerification(board.sessionId);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
-              expect(yield* unjudged).toMatchObject([{ expectedResultId: "O1", needsUser: false }]);
+              expect(yield* unverified).toMatchObject([
+                { expectedResultId: "O1", needsUser: false },
+              ]);
 
               // A failure that passes: the planner verifies it again itself.
               yield* Ref.set(verificationFailure, null);
-              expect(yield* boardEdits.rerunUnjudgedVerifications(board.sessionId)).toEqual({
+              expect(yield* boardEdits.retryVerification(board.sessionId)).toEqual({
                 rerun: 1,
               });
               const [verdict] = yield* eventually(
@@ -1834,7 +1836,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               );
               expect(verdict).toMatchObject({ expectedResultId: "O1", met: true });
               expect(
-                yield* Effect.flip(boardEdits.rerunUnjudgedVerifications(board.sessionId)),
+                yield* Effect.flip(boardEdits.retryVerification(board.sessionId)),
               ).toMatchObject({
                 _tag: "BoardIntentRefused",
                 reason: "nothing_to_reverify",
@@ -1868,20 +1870,20 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const goalOrchestration = yield* GoalOrchestration;
             const boardEdits = yield* BoardEdits;
             yield* goalOrchestration.start(board.sessionId);
-            const unjudgedGoal = Effect.map(
+            const unverifiedGoal = Effect.map(
               boardEdits.view(board.sessionId),
-              (view) => Option.getOrUndefined(view)?.unjudgedGoal ?? null,
+              (view) => Option.getOrUndefined(view)?.unverifiedGoal ?? null,
             );
-            expect(yield* eventually(unjudgedGoal, (found) => found !== null)).toEqual({
+            expect(yield* eventually(unverifiedGoal, (found) => found !== null)).toEqual({
               failure: VerdictFailure.cases.NotFinished.make({ code: "provider_failed" }),
               needsUser: false,
             });
             // Not work that failed: the planner is told to verify it again, not to add Goal tasks.
             expect(
               yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length > 0),
-            ).toMatchObject([{ reasons: '["verifications_unjudged"]' }]);
+            ).toMatchObject([{ reasons: '["unverified"]' }]);
             yield* Ref.set(goalFailure, null);
-            expect(yield* boardEdits.rerunUnjudgedVerifications(board.sessionId)).toEqual({
+            expect(yield* boardEdits.retryVerification(board.sessionId)).toEqual({
               rerun: 1,
             });
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
@@ -1938,7 +1940,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* goalOrchestration.poke(board.goalInstanceId);
             expect(
               yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length > 0),
-            ).toMatchObject([{ reasons: '["goal_unverified"]' }]);
+            ).toMatchObject([{ reasons: '["goal_verification_failed"]' }]);
             expect(yield* merge).toMatchObject({ _tag: "VerifyFailed", head });
           }),
         );

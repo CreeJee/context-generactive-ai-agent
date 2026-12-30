@@ -1005,16 +1005,19 @@ const make = Effect.gen(function* () {
         plannerStalled: plannerStalled(goal.value.planner),
         goalPaused,
         allGoalTasksSuspended,
-        unjudgedGoalTasks: (yield* goalOrchestration.unjudgedGoalTasks(goalInstanceId)).map(
-          (unjudged) => ({
-            ...unjudged,
-            needsUser: verdictNeedsUser(unjudged.failure),
+        unverifiedGoalTasks: (yield* goalOrchestration.unverifiedGoalTasks(goalInstanceId)).map(
+          (unverified) => ({
+            ...unverified,
+            needsUser: verdictNeedsUser(unverified.failure),
           }),
         ),
-        unjudgedExpectedResults: (yield* goalOrchestration.unjudgedExpectedResults(
+        unverifiedExpectedResults: (yield* goalOrchestration.unverifiedExpectedResults(
           goalInstanceId,
-        )).map((unjudged) => ({ ...unjudged, needsUser: verdictNeedsUser(unjudged.failure) })),
-        unjudgedGoal:
+        )).map((unverified) => ({
+          ...unverified,
+          needsUser: verdictNeedsUser(unverified.failure),
+        })),
+        unverifiedGoal:
           Predicate.isTagged(merge, "VerifyFailed") &&
           !VerdictFailure.guards.Rejected(merge.verdict)
             ? { failure: merge.verdict, needsUser: verdictNeedsUser(merge.verdict) }
@@ -1101,15 +1104,13 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * The planner asks again for the board's verifications that ended without a verdict, of Goal tasks,
+     * The planner asks again for the board's verifications that ended without a result, of Goal tasks,
      * expected results and the Goal, except those only a person can unblock (`verdictNeedsUser`):
      * running them again as they are would fail the same way.
      */
-    rerunUnjudgedVerifications: Effect.fn("BoardEdits.rerunUnjudgedVerifications")(function* (
-      sessionId: string,
-    ) {
+    retryVerification: Effect.fn("BoardEdits.retryVerification")(function* (sessionId: string) {
       yield* board(sessionId);
-      const { rerun, left } = yield* goalOrchestration.rerunUnjudgedVerifications(
+      const { rerun, left } = yield* goalOrchestration.retryVerification(
         sessionId,
         (failure) => !verdictNeedsUser(failure),
       );
@@ -1126,11 +1127,11 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Takes the answer to a domain question (4-A 재조정). The same choice as the one the work follows only
+     * Takes the answer to a domain question (Goal 태스크 재조정). The same choice as the one the work follows only
      * updates the note. A different one after the merge is kept as unapplied with a suggested
      * Goal; before the merge it applies at once while no affected Goal task started, and otherwise
      * stops the affected Goal tasks (QuestionReconciling, no failure counted), closes the Goal's open
-     * merge reviews and wakes the planner with question_answered.
+     * merge reviews and wakes the planner with goal_task_reconciliation.
      */
     answerQuestion: Effect.fn("BoardEdits.answerQuestion")(function* (input: QuestionAnswerInput) {
       const goalInstanceId = yield* goalStates.goalInstanceId(input.sessionId);

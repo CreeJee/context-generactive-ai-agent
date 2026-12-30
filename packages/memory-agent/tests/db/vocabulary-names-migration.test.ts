@@ -313,7 +313,7 @@ const seed = `
   VALUES ('g', '${json({ type: "AwaitingDecision", requestId: "waiting" })}', 0, 0);
   INSERT INTO kanban_goals (goal_instance_id, project_root, mode, goal_version, status, created_at,
     updated_at, planner_situation, hold_json)
-  VALUES ('g', '/tmp/p', 'worktree', 1, 'active', 0, 0, 'outcomes_open|card_yielded|outcome:O1',
+  VALUES ('g', '/tmp/p', 'worktree', 1, 'active', 0, 0, 'outcomes_open|card_yielded|goal_unverified|checks_unjudged|question_answered|outcome:O1',
     '${json({ _tag: "GoalChanged", fromVersion: 1, toVersion: 2, cards: ["S1"] })}');
   INSERT INTO kanban_card_attempts (goal_instance_id, card_id, attempt_no, goal_version,
     plan_version, outcome_json, created_at, updated_at)
@@ -547,7 +547,7 @@ describe("what 0.11.4 stored", () => {
             "SELECT planner_situation, goal_change_json FROM goal_boards",
           );
           expect(board?.planner_situation).toBe(
-            "expected_results_open|goal_task_decision_requested|expected_result:O1",
+            "expected_results_open|goal_task_decision_requested|goal_verification_failed|unverified|goal_task_reconciliation|expected_result:O1",
           );
           expect(
             yield* Schema.decodeUnknownEffect(Schema.fromJsonString(GoalChange))(

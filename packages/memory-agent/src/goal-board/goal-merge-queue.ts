@@ -38,7 +38,7 @@ import {
 } from "./goal-task-agent.ts";
 import { GoalTaskAttempts, type BoardGoal } from "./goal-task-attempts.ts";
 import { GoalTaskPendingReason, VerdictFailure } from "./goal-task-failure-reasons.ts";
-import { forgetUnjudgedVerifications } from "./unjudged-verifications.ts";
+import { clearUnverifiedForRetry } from "./unverified.ts";
 import { GoalMergeState, GoalMergeSettingsStore, mergeCompleted } from "./goal-merge-settings.ts";
 import {
   DecisionAnswer,
@@ -201,12 +201,12 @@ const make = Effect.gen(function* () {
   const serially = yield* keyedSerialLimit();
   const running = yield* FiberMap.make<string>();
   /**
-   * Expected result verifications that ended without a verdict (the verifier could not run or
+   * Expected result verifications that ended without a result (the verifier could not run or
    * recorded none), by Goal and expected result: the check it was and why. A look does not start
    * the same check again at once; the board shows why until the user asks for it again. In memory:
    * a restarted owner tries again.
    */
-  const unjudged = yield* Ref.make(
+  const unverified = yield* Ref.make(
     HashMap.empty<
       string,
       {
@@ -217,7 +217,7 @@ const make = Effect.gen(function* () {
       }
     >(),
   );
-  const unjudgedKey = (goalInstanceId: string, expectedResultId: string) =>
+  const unverifiedKey = (goalInstanceId: string, expectedResultId: string) =>
     `${goalInstanceId}\n${expectedResultId}`;
 
   const goalRef = (goal: BoardGoal): GoalRef => ({
@@ -897,7 +897,7 @@ const make = Effect.gen(function* () {
           runId: null,
           at: DateTime.formatIso(yield* DateTime.now),
         });
-        yield* Ref.update(unjudged, HashMap.remove(key));
+        yield* Ref.update(unverified, HashMap.remove(key));
         return true;
       });
     return yield* Match.valueTags(verdict, {
@@ -907,14 +907,14 @@ const make = Effect.gen(function* () {
           ? recorded(false, failure.note, [failure.note])
           : Effect.as(
               Effect.andThen(
-                Effect.logWarning("Expected result verification ended without a verdict").pipe(
+                Effect.logWarning("Expected result verification ended without a result").pipe(
                   Effect.annotateLogs({
                     goalInstanceId: goal.goalInstanceId,
                     expectedResultId: expectedResult.id,
                     failure: failure._tag,
                   }),
                 ),
-                Ref.update(unjudged, (found) =>
+                Ref.update(unverified, (found) =>
                   HashMap.set(found, key, {
                     goalInstanceId: goal.goalInstanceId,
                     expectedResultId: expectedResult.id,
@@ -947,7 +947,7 @@ const make = Effect.gen(function* () {
     }).filter((standing) => ExpectedResultStatus.guards.AwaitingVerification(standing.status));
     if (awaiting.length === 0) return { ran: false, recorded: false };
     const head = goal.mode === "worktree" ? yield* worktrees.goalHead(goalRef(goal)) : null;
-    const knownUnjudged = yield* Ref.get(unjudged);
+    const knownUnverified = yield* Ref.get(unverified);
     const pending: readonly PreparedExpectedResult[] = awaiting.flatMap((standing) => {
       const expectedResult = { id: standing.expectedResultId, text: standing.expectedResultText };
       const { served, goalTasks: serving } = servingGoalTasks({
@@ -957,8 +957,8 @@ const make = Effect.gen(function* () {
       const attempt = [goal.goalInstanceId, expectedResult.id, expectedResult.text, head ?? ""]
         .concat(serving.map((goalTask) => goalTask.id))
         .join("\n");
-      const key = unjudgedKey(goal.goalInstanceId, expectedResult.id);
-      return Option.exists(HashMap.get(knownUnjudged, key), (found) => found.attempt === attempt)
+      const key = unverifiedKey(goal.goalInstanceId, expectedResult.id);
+      return Option.exists(HashMap.get(knownUnverified, key), (found) => found.attempt === attempt)
         ? []
         : [{ expectedResult, served, goalTasks: serving, attempt, key }];
     });
@@ -1002,14 +1002,14 @@ const make = Effect.gen(function* () {
       { concurrency: 1 },
     );
     // Recorded once the worktree is free, so asking for them again at once finds it so.
-    const unjudgedExpectedResults = again.flat();
+    const unverifiedExpectedResults = again.flat();
     yield* Effect.forEach(
-      unjudgedExpectedResults,
+      unverifiedExpectedResults,
       ({ prepared, verdict }) =>
         recordExpectedResultVerdict(goal, goalTasks, prepared, head, verdict),
       { discard: true, concurrency: 1 },
     );
-    return { ran: true, recorded: unjudgedExpectedResults.length < pending.length };
+    return { ran: true, recorded: unverifiedExpectedResults.length < pending.length };
   });
 
   /**
@@ -1119,9 +1119,9 @@ const make = Effect.gen(function* () {
         { onlyIfMissing: true },
       ),
 
-    /** The Goal's expected results whose last verification ended without a verdict, and why. */
-    unjudged: (goalInstanceId: string) =>
-      Effect.map(Ref.get(unjudged), (found) =>
+    /** The Goal's expected results whose last verification ended without a result, and why. */
+    unverified: (goalInstanceId: string) =>
+      Effect.map(Ref.get(unverified), (found) =>
         Arr.fromIterable(HashMap.values(found)).flatMap((entry) =>
           entry.goalInstanceId === goalInstanceId
             ? [{ expectedResultId: entry.expectedResultId, failure: entry.failure }]
@@ -1132,24 +1132,24 @@ const make = Effect.gen(function* () {
     goalVerificationFailure,
 
     /**
-     * Asks again for the Goal's verifications that ended without a verdict and that `shouldRerun`
+     * Asks again for the Goal's verifications that ended without a result and that `shouldRerun`
      * picks: those of its expected results, which the next look starts, and the Goal-level one at
      * the Goal branch's head now, which its merge runs again. How many it asked again for, and how
      * many it left.
      */
-    rerunUnjudgedVerifications: Effect.fn("GoalMergeQueue.rerunUnjudgedVerifications")(function* (
+    retryVerification: Effect.fn("GoalMergeQueue.retryVerification")(function* (
       goal: BoardGoal,
       shouldRerun: (failure: VerdictFailure) => boolean,
     ) {
-      const expectedResults = yield* forgetUnjudgedVerifications({
-        unjudged,
+      const expectedResults = yield* clearUnverifiedForRetry({
+        unverified,
         goalInstanceId: goal.goalInstanceId,
         shouldRerun,
       });
       const mergeSettings = yield* mergeSettingsStore.get(goal.goalInstanceId);
       // A failed Goal Verification waits for Goal tasks that fix it; one without a verdict can run
       // again.
-      const unjudgedGoal = Option.filter(
+      const unverifiedGoal = Option.filter(
         yield* goalVerificationFailure(
           goal,
           Option.getOrNull(Option.map(mergeSettings, (found) => found.merge)),
@@ -1163,14 +1163,14 @@ const make = Effect.gen(function* () {
         ? yield* Effect.orDie(relockOverlay(goal))
         : { draft: false, refusal: Option.some("") };
       const specAgain = Option.isNone(relocked.refusal) && (relocked.draft || specRejected(state));
-      const goalAsked = Option.exists(unjudgedGoal, shouldRerun) || specAgain;
+      const goalAsked = Option.exists(unverifiedGoal, shouldRerun) || specAgain;
       if (goalAsked || expectedResults.rerun > 0) {
         if (goalAsked) yield* setMerge(goal, null);
         yield* scheduler.poke(goal.goalInstanceId);
       }
       return {
         rerun: expectedResults.rerun + (goalAsked ? 1 : 0),
-        left: expectedResults.left + (Option.isSome(unjudgedGoal) && !goalAsked ? 1 : 0),
+        left: expectedResults.left + (Option.isSome(unverifiedGoal) && !goalAsked ? 1 : 0),
       };
     }),
 

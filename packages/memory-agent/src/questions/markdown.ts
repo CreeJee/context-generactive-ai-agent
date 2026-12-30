@@ -66,7 +66,7 @@ export const questionStatusText = (question: DomainQuestion): string =>
     : `확정 응답(${question.answer.choiceId})`;
 
 /**
- * The follow-up Goal proposed for an answer that came after the merge (4-A 재조정). It is only
+ * The follow-up Goal proposed for an answer that came after the merge. It is only
  * suggested: no Goal is made or started from it.
  */
 export const suggestedGoalOf = ({

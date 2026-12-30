@@ -765,8 +765,8 @@ testAgent()("engine MCP endpoint", (it) => {
           running: {
             orchestrationStopped: false,
             paused: expect.any(Boolean),
-            unjudgedGoalTasks: expect.any(Array),
-            unjudgedExpectedResults: expect.any(Array),
+            unverifiedGoalTasks: expect.any(Array),
+            unverifiedExpectedResults: expect.any(Array),
             targetBranch: null,
             otherGoals: [{ conversation: otherId, waitedFor: true }],
             goalInstanceId,
@@ -776,7 +776,7 @@ testAgent()("engine MCP endpoint", (it) => {
             waitingOn: [otherGoal],
             allGoalTasksSuspended: expect.any(Boolean),
             merge: null,
-            unjudgedGoal: null,
+            unverifiedGoal: null,
           },
           goalTasks: expect.arrayContaining([
             expect.objectContaining({ id: "b", suspended: true, failures: 0, commitSha: null }),

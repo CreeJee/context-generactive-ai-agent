@@ -8,14 +8,14 @@ export const PlannerRequestReason = Schema.Literals([
   "change_requested",
   "expected_results_open",
   "file_overlap",
-  "goal_unverified",
-  /** The verification of a Goal task, an expected result or the Goal ended without a verdict. */
-  "verifications_unjudged",
+  "goal_verification_failed",
+  /** The verification of a Goal task, an expected result or the Goal ended without a result. */
+  "unverified",
   "upstream_regressed",
   /** A Goal task agent stopped a Goal task with request_goal_task_decision. */
   "goal_task_decision_requested",
   /** An answer to a domain question changed a choice before the merge; its Goal tasks wait to be reconciled. */
-  "question_answered",
+  "goal_task_reconciliation",
 ]);
 export type PlannerRequestReason = typeof PlannerRequestReason.Type;
 

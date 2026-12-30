@@ -41,7 +41,7 @@ const unknownGoalTaskExpectedResults = (
 };
 
 /** Plan saves refuse Goal tasks that name expected results the current Goal does not have. */
-export const validateGoalTaskExpectedResults = Effect.fnUntraced(function* (
+export const verifyPlanExpectedResultRefs = Effect.fnUntraced(function* (
   expectedResults: readonly ExpectedResult[],
   goalTasks: readonly GoalTaskNamingExpectedResults[],
 ): Effect.fn.Return<void, PlanExpectedResultsRejected> {

@@ -775,8 +775,8 @@ const runningView = Effect.fnUntraced(function* (
   return {
     orchestrationStopped: running.orchestrationStopped,
     paused: running.paused,
-    unjudgedGoalTasks: running.unjudgedGoalTasks,
-    unjudgedExpectedResults: running.unjudgedExpectedResults,
+    unverifiedGoalTasks: running.unverifiedGoalTasks,
+    unverifiedExpectedResults: running.unverifiedExpectedResults,
     targetBranch: running.targetBranch,
     otherGoals: running.otherGoals.map((other) =>
       Struct.pick(other, ["conversation", "title", "statement", "waitedFor"]),
@@ -788,12 +788,12 @@ const runningView = Effect.fnUntraced(function* (
     waitingOn: running.waitingOn,
     allGoalTasksSuspended: running.allGoalTasksSuspended,
     merge: running.merge === null ? null : yield* mergeCase("state", running.merge),
-    unjudgedGoal:
-      running.unjudgedGoal === null
+    unverifiedGoal:
+      running.unverifiedGoal === null
         ? null
         : {
-            failure: yield* verdictCase("reason", running.unjudgedGoal.failure),
-            needsUser: running.unjudgedGoal.needsUser,
+            failure: yield* verdictCase("reason", running.unverifiedGoal.failure),
+            needsUser: running.unverifiedGoal.needsUser,
           },
   };
 });
@@ -2654,7 +2654,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         input: ReadBoardInput,
         annotations: readOnlyTool,
         description:
-          "Read one conversation's Goal and its board: the Plan's version and status, whether the board runs, its Goal tasks in order, and the decisions it waits on a person for. Each Goal task has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (Goal task ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `developerDecision`, `suspended` (kept in backlog until resumed), `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval), `failures` (failures in a row), `notBefore` (clock milliseconds before which it is not run again, or null), `pendingReason` (why Goal orchestration stopped or delayed it, `{ reason, ...fields }`, or null; DecisionRequested keeps its own reason as `decisionRequestReason: { type: MissingPrerequisite|TooLarge|RuleUnclear, note }`) and `commitSha` (the Goal branch commit its work landed as, or null). `view` summary keeps on each Goal task only number, id, title, status, dependsOn, risk, suspended, awaitingApproval, failures, notBefore, pendingReason and commitSha. The answer names the Goal's `goalInstanceId` (null before a Goal), its `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). `running` (null unless the board runs) says whether its orchestration stopped (`orchestrationStopped`), whether the Goal is paused, which Goal tasks ended verification without a verdict (`unjudgedGoalTasks`), which expected results ended verification without a verdict (`unjudgedExpectedResults`), its `targetBranch`, the project's other Goals (`otherGoals`, each with `waitedFor`), its `goalInstanceId`, `mode` (worktree or sequential), `goalBranch`, `plannerStalled`, `waitingOn` (Goal instances not merged yet), `allGoalTasksSuspended` (a person suspended every Goal task left), `merge` (`{ state, ...fields }` or null) and `unjudgedGoal` (`{ failure: { reason, ...fields }, needsUser }` when the Goal-level verification ended without a verdict, or null). Each decision has `request`, `goalTask` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null).",
+          "Read one conversation's Goal and its board: the Plan's version and status, whether the board runs, its Goal tasks in order, and the decisions it waits on a person for. Each Goal task has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (Goal task ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `developerDecision`, `suspended` (kept in backlog until resumed), `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval), `failures` (failures in a row), `notBefore` (clock milliseconds before which it is not run again, or null), `pendingReason` (why Goal orchestration stopped or delayed it, `{ reason, ...fields }`, or null; DecisionRequested keeps its own reason as `decisionRequestReason: { type: MissingPrerequisite|TooLarge|RuleUnclear, note }`) and `commitSha` (the Goal branch commit its work landed as, or null). `view` summary keeps on each Goal task only number, id, title, status, dependsOn, risk, suspended, awaitingApproval, failures, notBefore, pendingReason and commitSha. The answer names the Goal's `goalInstanceId` (null before a Goal), its `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). `running` (null unless the board runs) says whether its orchestration stopped (`orchestrationStopped`), whether the Goal is paused, which Goal tasks ended verification without a verdict (`unverifiedGoalTasks`), which expected results ended verification without a verdict (`unverifiedExpectedResults`), its `targetBranch`, the project's other Goals (`otherGoals`, each with `waitedFor`), its `goalInstanceId`, `mode` (worktree or sequential), `goalBranch`, `plannerStalled`, `waitingOn` (Goal instances not merged yet), `allGoalTasksSuspended` (a person suspended every Goal task left), `merge` (`{ state, ...fields }` or null) and `unverifiedGoal` (`{ failure: { reason, ...fields }, needsUser }` when the Goal-level verification ended without a result, or null). Each decision has `request`, `goalTask` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null).",
       },
       readBoard,
     ),
@@ -2689,7 +2689,7 @@ The Plan and its board:
 - start: approve a ready Plan and run its board (as Move run; clears stageOnly), or run the board of an executing Plan that does not run yet. When Goal orchestration had stopped it runs again.
 - pause / resume: pause the Goal (no new Goal task starts; running ones finish) / resume it (resume without \`goalTask\`).
 - restart: run Goal orchestration again after it stopped (\`running.orchestrationStopped\`).
-- reverify: run again the verifications of Goal tasks, expected results and the Goal that ended without a verdict (\`running.unjudgedGoalTasks\`, \`running.unjudgedExpectedResults\`, \`running.unjudgedGoal\`).
+- reverify: run again the verifications of Goal tasks, expected results and the Goal that ended without a result (\`running.unverifiedGoalTasks\`, \`running.unverifiedExpectedResults\`, \`running.unverifiedGoal\`).
 - retarget: make the branch checked out in the project now the Goal's target branch; only before any Goal task branch exists.
 - wait / unwait: this Goal starts no Goal task until \`goal\`'s Goal (one of \`running.otherGoals\`) merges / stops waiting for it.
 - order: put this Goal in front of \`before\`'s Goal in the project's Goal Execution Order, or last with \`before\`: null.

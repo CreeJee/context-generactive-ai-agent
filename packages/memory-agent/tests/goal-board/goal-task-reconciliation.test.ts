@@ -239,7 +239,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             ).toEqual([null, null]);
 
             yield* Effect.repeat(situation(board.goalInstanceId), {
-              until: (text) => text.includes("question_answered"),
+              until: (text) => text.includes("goal_task_reconciliation"),
               schedule: Schedule.spaced("20 millis"),
             }).pipe(Effect.timeout("5 seconds"));
             // r keeps waiting: Goal orchestration assigns it to nobody.
@@ -368,7 +368,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               GoalTaskPendingReason.cases.QuestionReconciling.make({ questionIds: ["q1", "q2"] }),
             );
             yield* Effect.repeat(situation(board.goalInstanceId), {
-              until: (text) => text.includes("question_answered"),
+              until: (text) => text.includes("goal_task_reconciliation"),
               schedule: Schedule.spaced("20 millis"),
             }).pipe(Effect.timeout("5 seconds"));
 

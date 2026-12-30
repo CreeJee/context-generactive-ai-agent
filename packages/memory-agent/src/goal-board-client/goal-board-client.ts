@@ -60,7 +60,7 @@ export type GoalBoardApi = Pick<
   | "changeGoalState"
   | "startBoard"
   | "restartGoalOrchestration"
-  | "rerunUnjudgedVerifications"
+  | "retryVerification"
   | "setGoalDependencies"
   | "retargetGoal"
   | "moveGoal"
@@ -143,19 +143,19 @@ export interface RunningBoard {
   readonly allGoalTasksSuspended: boolean;
   /** Where the Goal's merge stands, or null. */
   readonly merge: GoalMergeState | null;
-  /** The Goal-level verification that ended without a verdict, or null. */
-  readonly unjudgedGoal: { readonly failure: VerdictFailure; readonly needsUser: boolean } | null;
+  /** The Goal-level verification that ended without a result, or null. */
+  readonly unverifiedGoal: { readonly failure: VerdictFailure; readonly needsUser: boolean } | null;
   /** Goal orchestration stopped on exhausted retries or a defect; `restart` runs it again. */
   readonly orchestrationStopped: boolean;
   /** The Goal is paused: no new Goal task starts. */
   readonly paused: boolean;
-  /** Goal tasks whose last verification ended without a verdict; `reverify` verifies them again. */
-  readonly unjudgedGoalTasks: ReadonlyArray<string>;
+  /** Goal tasks whose last verification ended without a result; `reverify` verifies them again. */
+  readonly unverifiedGoalTasks: ReadonlyArray<string>;
   /**
-   * Expected results whose last verification ended without a verdict; `reverify` verifies them
+   * Expected results whose last verification ended without a result; `reverify` verifies them
    * again.
    */
-  readonly unjudgedExpectedResults: ReadonlyArray<string>;
+  readonly unverifiedExpectedResults: ReadonlyArray<string>;
   /** The branch the Goal merges into; null on a detached HEAD or before it is scheduled. */
   readonly targetBranch: string | null;
   /** The project's other Goals, each marked when this one waits for it. */
@@ -372,9 +372,9 @@ const runningBoardOf = ({
   plannerStalled,
   goalPaused,
   allGoalTasksSuspended,
-  unjudgedGoalTasks,
-  unjudgedExpectedResults,
-  unjudgedGoal,
+  unverifiedGoalTasks,
+  unverifiedExpectedResults,
+  unverifiedGoal,
   mergeSettings,
 }: Extract<RunningBoardSummary, { readonly active: true }>): RunningBoard => {
   const dependsOn = mergeSettings?.dependsOn ?? [];
@@ -385,11 +385,11 @@ const runningBoardOf = ({
     waitingOn: mergeSettings?.waitingOn ?? [],
     allGoalTasksSuspended,
     merge: mergeSettings?.merge ?? null,
-    unjudgedGoal,
+    unverifiedGoal,
     orchestrationStopped: retryStopped(orchestration),
     paused: goalPaused,
-    unjudgedGoalTasks: unjudgedGoalTasks.map(({ goalTaskId }) => goalTaskId),
-    unjudgedExpectedResults: unjudgedExpectedResults.map(
+    unverifiedGoalTasks: unverifiedGoalTasks.map(({ goalTaskId }) => goalTaskId),
+    unverifiedExpectedResults: unverifiedExpectedResults.map(
       ({ expectedResultId }) => expectedResultId,
     ),
     targetBranch: mergeSettings?.targetBranch ?? null,
@@ -743,7 +743,7 @@ export const goalBoard = (api: GoalBoardApi) => {
                 : api.startBoard(sessionId),
             ),
           restart: () => command(api.restartGoalOrchestration(sessionId)),
-          reverify: () => command(api.rerunUnjudgedVerifications(sessionId)),
+          reverify: () => command(api.retryVerification(sessionId)),
           retarget: () => command(api.retargetGoal(sessionId)),
           pause: () =>
             command(

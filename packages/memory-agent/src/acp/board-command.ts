@@ -445,17 +445,17 @@ const runningLines = (board: GoalBoard) =>
       ...(running.paused
         ? [i18n._(msg`Goal이 일시 중지돼 새 Goal 태스크를 시작하지 않습니다.`)]
         : []),
-      ...(running.unjudgedGoalTasks.length > 0
+      ...(running.unverifiedGoalTasks.length > 0
         ? [
             i18n._(
-              msg`결과 없이 끝난 Goal 태스크 검증이 ${{ count: running.unjudgedGoalTasks.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
+              msg`결과 없이 끝난 Goal 태스크 검증이 ${{ count: running.unverifiedGoalTasks.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
             ),
           ]
         : []),
-      ...(running.unjudgedExpectedResults.length > 0
+      ...(running.unverifiedExpectedResults.length > 0
         ? [
             i18n._(
-              msg`결과 없이 끝난 기대 결과 검증이 ${{ count: running.unjudgedExpectedResults.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
+              msg`결과 없이 끝난 기대 결과 검증이 ${{ count: running.unverifiedExpectedResults.length }}개 있습니다. \`/board reverify\`로 다시 검증합니다.`,
             ),
           ]
         : []),

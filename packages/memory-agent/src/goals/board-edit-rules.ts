@@ -30,12 +30,12 @@ import {
 import {
   notStartedStatus,
   startsEarly,
-  validatePlanDependencies,
+  verifyPlanDependencies,
   type PlanDependenciesRejected,
 } from "./goal-task-dependencies.ts";
 import {
   type PlanExpectedResultsRejected,
-  validateGoalTaskExpectedResults,
+  verifyPlanExpectedResultRefs,
 } from "./goal-task-expected-results.ts";
 
 export {
@@ -195,14 +195,14 @@ export const planBoardEdit = Effect.fnUntraced(function* (
     goalTasks: readonly GoalTask[],
     detail: string,
   ): Effect.fn.Return<BoardEditPlan, PlanDependenciesRejected> {
-    yield* validatePlanDependencies(goalTasks);
+    yield* verifyPlanDependencies(goalTasks);
     return BoardEditPlan.Apply({ plan: { ...plan, goalTasks, version: plan.version + 1 }, detail });
   });
   /**
    * Expected results a patch names; a Goal task keeps the ones it named before the Goal dropped them.
    */
   const patchedExpectedResults = (goalTask: GoalTask, patch: GoalTaskPatch) =>
-    validateGoalTaskExpectedResults(expectedResults, [
+    verifyPlanExpectedResultRefs(expectedResults, [
       { id: goalTask.id, expectedResults: patch.expectedResults ?? [] },
     ]);
   const changeGoalTask = Effect.fnUntraced(function* (goalTaskId: string, change: UserChange) {
@@ -217,7 +217,7 @@ export const planBoardEdit = Effect.fnUntraced(function* (
         Edit: ({ patch }) =>
           patchedExpectedResults(goalTask, patch).pipe(
             Effect.andThen(
-              validatePlanDependencies(replace(plan.goalTasks, patched(goalTask, patch))),
+              verifyPlanDependencies(replace(plan.goalTasks, patched(goalTask, patch))),
             ),
           ),
         Cancel: () => Effect.void,
@@ -252,7 +252,7 @@ export const planBoardEdit = Effect.fnUntraced(function* (
         status: "backlog",
         evidence: [],
       };
-      yield* validateGoalTaskExpectedResults(expectedResults, [goalTask]);
+      yield* verifyPlanExpectedResultRefs(expectedResults, [goalTask]);
       const goalTasks = [...plan.goalTasks];
       goalTasks.splice(Math.min(index ?? goalTasks.length, goalTasks.length), 0, goalTask);
       return yield* applied(replace(goalTasks, goalTask), `Goal task ${newGoalTaskId} added`);

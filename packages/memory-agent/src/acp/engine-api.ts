@@ -25,7 +25,7 @@ import {
   SessionQuestionsView,
   SessionWikiView,
   SubagentTranscript,
-  UnjudgedVerificationsRerun,
+  VerificationRetryRequested,
   WikiCommand,
   WikiCommandResult,
 } from "../api/engine-api/sessions.ts";
@@ -269,7 +269,7 @@ const ProjectBoardSummary = Schema.Struct({
 export type ProjectBoardSummary = typeof ProjectBoardSummary.Type;
 /**
  * Whether the conversation's Goal runs as a Goal board, whose orchestration assigns the Goal tasks, and while
- * it does, how its orchestration stands, which verifications ended without a verdict and how the project
+ * it does, how its orchestration stands, which verifications ended without a result and how the project
  * schedules the Goal.
  */
 const RunningBoardSummary = Schema.Union([
@@ -282,11 +282,11 @@ const RunningBoardSummary = Schema.Union([
     plannerStalled: Schema.Boolean,
     goalPaused: Schema.Boolean,
     allGoalTasksSuspended: Schema.Boolean,
-    unjudgedGoalTasks: Schema.Array(Schema.Struct({ goalTaskId: Schema.String })).pipe(
+    unverifiedGoalTasks: Schema.Array(Schema.Struct({ goalTaskId: Schema.String })).pipe(
       Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
     ),
-    unjudgedExpectedResults: Schema.Array(Schema.Struct({ expectedResultId: Schema.String })),
-    unjudgedGoal: Schema.NullOr(
+    unverifiedExpectedResults: Schema.Array(Schema.Struct({ expectedResultId: Schema.String })),
+    unverifiedGoal: Schema.NullOr(
       Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean }),
     ),
     mergeSettings: Schema.NullOr(GoalMergeSettingsView),
@@ -1031,12 +1031,12 @@ function createEngineApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 
-    /** Runs again the Goal task, expected result and Goal Verifications that ended without a verdict. */
-    rerunUnjudgedVerifications: (sessionId: string) =>
+    /** Runs again the Goal task, expected result and Goal Verifications that ended without a result. */
+    retryVerification: (sessionId: string) =>
       send(
         RunningBoardCommand,
-        RunningBoardCommand.cases.RerunUnjudgedVerifications.make({}),
-        UnjudgedVerificationsRerun,
+        RunningBoardCommand.cases.RetryVerification.make({}),
+        VerificationRetryRequested,
         `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),
 

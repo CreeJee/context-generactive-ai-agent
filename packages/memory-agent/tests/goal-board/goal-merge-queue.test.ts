@@ -555,9 +555,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             expect(Option.map(schedule, (found) => found.verifiedHead)).toEqual(Option.some(null));
             // The failed Goal Verification wakes the planner.
             const calls = yield* eventually(waitingCalls(board.sessionId), (rows) =>
-              rows.some((row) => row.reasons.includes("goal_unverified")),
+              rows.some((row) => row.reasons.includes("goal_verification_failed")),
             );
-            expect(calls.some((row) => row.reasons.includes("goal_unverified"))).toBe(true);
+            expect(calls.some((row) => row.reasons.includes("goal_verification_failed"))).toBe(
+              true,
+            );
           }).pipe(withQuestions),
         );
         expect(yield* git(fixture.project, "rev-parse", "main")).toBe(before);
@@ -1072,7 +1074,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
 
             yield* goalOrchestration.start(board.sessionId);
             yield* checked(1);
-            // 1st: the planner's goal_unverified, no person.
+            // 1st: the planner's goal_verification_failed, no person.
             expect(mergeIs("VerifyFailed")(yield* mergeOf(goal))).toBe(true);
             expect(yield* rejections).toBe(1);
             // No verdict and a rejection without a spec verification leave the count.
@@ -1195,12 +1197,12 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
             // Asking for it again locks the draft spec again and verifies the same head.
             expect(
-              yield* goalOrchestration.rerunUnjudgedVerifications(board.sessionId, () => false),
+              yield* goalOrchestration.retryVerification(board.sessionId, () => false),
             ).toMatchObject({ rerun: 1 });
             yield* checked(3);
             // A spec verification rejection under a locked spec is verified again at the same head
             // too.
-            yield* goalOrchestration.rerunUnjudgedVerifications(board.sessionId, () => false);
+            yield* goalOrchestration.retryVerification(board.sessionId, () => false);
             yield* checked(4);
             // approve (edit_wiki_overlay) asks the Goal Merge queue to check again.
             yield* goalMergeQueue.reverify(goal);

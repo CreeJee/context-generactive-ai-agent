@@ -1,22 +1,19 @@
 import { HashMap, Ref } from "effect";
 import type { VerdictFailure } from "./goal-task-failure-reasons.ts";
 
-/** A verification that ended without a verdict: the Goal it belongs to and why it has none. */
-interface UnjudgedVerification {
+/** A verification that ended without a result: the Goal it belongs to and why it has none. */
+interface Unverified {
   readonly goalInstanceId: string;
   readonly failure: VerdictFailure;
 }
 
-/**
- * Forgets the Goal's unjudged verifications that `shouldRerun` picks, so the board's next look runs
- * them again. How many it forgot, and how many of the Goal's it left.
- */
-export const forgetUnjudgedVerifications = <Verification extends UnjudgedVerification>(request: {
-  readonly unjudged: Ref.Ref<HashMap.HashMap<string, Verification>>;
+/** Remove only the selected items so the next board pass retries their verification. */
+export const clearUnverifiedForRetry = <Verification extends Unverified>(request: {
+  readonly unverified: Ref.Ref<HashMap.HashMap<string, Verification>>;
   readonly goalInstanceId: string;
   readonly shouldRerun: (failure: VerdictFailure) => boolean;
 }) =>
-  Ref.modify(request.unjudged, (found) => {
+  Ref.modify(request.unverified, (found) => {
     const ofGoal = HashMap.filter(
       found,
       (verification) => verification.goalInstanceId === request.goalInstanceId,

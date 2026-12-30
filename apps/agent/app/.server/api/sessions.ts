@@ -320,8 +320,8 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
                   .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
               RestartOrchestration: () =>
                 Effect.as(actions.restartOrchestration(session), { restarted: true } as const),
-              RerunUnjudgedVerifications: () =>
-                Effect.as(goalOrchestration.rerunUnjudgedVerifications(session), {
+              RetryVerification: () =>
+                Effect.as(goalOrchestration.retryVerification(session), {
                   rerun: true,
                 } as const),
               SetDependencies: ({ dependsOn }) =>

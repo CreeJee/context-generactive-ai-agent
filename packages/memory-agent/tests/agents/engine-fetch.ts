@@ -646,8 +646,8 @@ const route = Effect.fnUntraced(function* (
             Start: () => goalOrchestration.start(sessionId).pipe(changed),
             RestartOrchestration: () =>
               Effect.as(boardEdits.restartOrchestration(sessionId), { restarted: true } as const),
-            RerunUnjudgedVerifications: () =>
-              Effect.as(goalOrchestration.rerunUnjudgedVerifications(sessionId), {
+            RetryVerification: () =>
+              Effect.as(goalOrchestration.retryVerification(sessionId), {
                 rerun: true,
               } as const),
             SetDependencies: ({ dependsOn }) =>

@@ -164,8 +164,8 @@ export const RunningBoardCommand = Schema.Union([
   ),
   /** Targets the branch checked out in the project now, before the Goal has work of its own. */
   Schema.TaggedStruct("Retarget", {}).pipe(jsonTagged),
-  /** Runs again the Goal task, expected result and Goal Verifications that ended without a verdict. */
-  Schema.TaggedStruct("RerunUnjudgedVerifications", {}).pipe(jsonTagged),
+  /** Runs again the Goal task, expected result and Goal Verifications that ended without a result. */
+  Schema.TaggedStruct("RetryVerification", {}).pipe(jsonTagged),
 ]).pipe(Schema.toTaggedUnion("_tag"));
 export type RunningBoardCommand = typeof RunningBoardCommand.Type;
 
@@ -179,8 +179,8 @@ type RunningBoardState = typeof RunningBoardState.Type;
 /** Goal orchestration runs again. */
 export const GoalOrchestrationRestarted = Schema.Struct({ restarted: Schema.Literal(true) });
 
-/** The board runs its unjudged verifications again. */
-export const UnjudgedVerificationsRerun = Schema.Struct({ rerun: Schema.Literal(true) });
+/** The board will retry verification for items still unverified. */
+export const VerificationRetryRequested = Schema.Struct({ rerun: Schema.Literal(true) });
 
 /** The Goals the board's Goal now waits for. */
 export const GoalDependencies = Schema.Struct({ dependsOn: Schema.Array(Schema.String) });
@@ -437,7 +437,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: WikiCommandResult,
       error: [UnknownSession, GoalMissing, WikiChangeRefused, SessionStorageFailed],
     }),
-    /** The Goal's domain questions, their answers and reconciliation, and copy text. */
+    /** The Goal's domain questions, answers, Goal Task Reconciliation status and copy text. */
     HttpApiEndpoint.get("questions", "/api/sessions/:session/questions", {
       params: session,
       success: SessionQuestionsView,
@@ -506,7 +506,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: [
         BoardStarted,
         GoalOrchestrationRestarted,
-        UnjudgedVerificationsRerun,
+        VerificationRetryRequested,
         GoalDependencies,
         GoalRetargeted,
         BoardEditApplied,

@@ -2145,7 +2145,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         { type: "RestartOrchestration" },
         { type: "Retarget" },
         { type: "Start" },
-        { type: "RerunUnjudgedVerifications" },
+        { type: "RetryVerification" },
       ]);
 
       // On a running board: a suspended Goal task, another Goal to wait for, a target it cannot move.

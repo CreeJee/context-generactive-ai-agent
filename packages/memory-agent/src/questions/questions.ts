@@ -246,7 +246,7 @@ const make = Effect.gen(function* () {
       ORDER BY question_id`,
   });
 
-  /** The Goal's answers that wait for the planner to reconcile them (4-A 재조정), oldest first. */
+  /** The Goal's answers that wait for the planner to reconcile them (Goal 태스크 재조정), oldest first. */
   const reconcilingAnswers = Effect.fn("DomainQuestions.reconcilingAnswers")(function* (
     goalInstanceId: string,
   ) {

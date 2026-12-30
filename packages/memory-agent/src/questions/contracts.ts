@@ -17,7 +17,7 @@ const QuestionChoice = Schema.Struct({
 });
 type QuestionChoice = typeof QuestionChoice.Type;
 
-/** How an answer was taken in (4-A 재조정). */
+/** How an answer was applied, including whether it needs Goal Task Reconciliation. */
 const AnswerResolution = Schema.Literals([
   "confirmed_default",
   "applied_pre_merge",
