@@ -36,7 +36,7 @@
 | 검증                | Verification        | `verify`, `verification` | `스펙 검사`, `check`                      | Goal 태스크나 Goal이 맞게 됐는지 보는 일입니다.                                                                                     |
 | 결과                | Result              | `result`                 | `outcome`                                 | 실행이나 요청이 어떻게 끝났는지입니다.                                                                                              |
 
-`step`은 모델이 한 번 답하고 도구를 부르는 실행 루프의 한 차례만 가리킵니다. `orchestrator`도 한 이름으로 셋을 가리켰으므로 쓰지 않습니다. Goal 태스크를 정해진 규칙대로 실행하는 일은 Goal 오케스트레이션(`GoalOrchestration`), 판단하는 에이전트는 플래너, 모델에게 상황을 전하는 쪽은 엔진(`engine`)입니다.
+`orchestrator`는 세 가지 의미로 쓰여 혼동을 주므로 쓰지 않습니다. Goal 태스크를 정해진 규칙대로 실행하는 일은 Goal 오케스트레이션(`GoalOrchestration`), 판단하는 에이전트는 플래너, 모델에게 상황을 전하는 쪽은 엔진(`engine`)입니다.
 
 ## 도구 이름의 동사
 
