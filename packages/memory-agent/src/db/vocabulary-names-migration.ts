@@ -72,7 +72,7 @@ const goalTaskIdNames: StoredNames = {
   },
   values: {},
 };
-/** The engine's own work rules, which a Goal task names by id, or by id and version. */
+/** The engine's built-in rules, which a Goal task names by id, or by id and version. */
 const builtInRuleNames = Object.fromEntries(
   [
     "goal.definition",

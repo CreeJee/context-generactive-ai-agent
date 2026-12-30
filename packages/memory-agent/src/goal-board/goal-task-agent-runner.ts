@@ -39,9 +39,9 @@ import { OutsideTools } from "../tools/outside-project.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { SkillTools, type SkillToolset } from "../tools/skills.ts";
 import type { GoalArtifact, GoalTask } from "../goals/goal-state.ts";
-import { referencedRules, type RulePhase, type WorkRule } from "../goals/work-rules.ts";
+import { goalTaskRulesFor, type GoalTaskRulePhase, type GoalTaskRule } from "../goals/rules.ts";
 import { koreanNames } from "../goals/prompts.ts";
-import { projectWorkRules } from "../goals/work-rule-files.ts";
+import { loadProjectRules } from "../goals/rule-files.ts";
 import { goalTaskToolNames } from "../goals/goal-task-capabilities.ts";
 import {
   GoalTaskAgent,
@@ -106,7 +106,7 @@ const goalTaskInstructions = [
   "- Do the Goal task's work in that folder and nowhere else. Other Goal tasks may run at the same time in folders of their own.",
   "- Leave your changes in the files and do not commit, branch, merge or otherwise change git state; the owner handles that after you finish. Commands that change git state are refused here. Read-only git commands (git status, git diff, git log, git show) run at once with run_command.",
   "- Run the checks the Goal task needs (tests, a build, a lint) with the lines of the project's command list: run them with run_command. When the list lacks a check, find its command and add it with edit_project_commands, then run it. The Goal task's verifier reads the same list and runs checks the same way.",
-  "- Follow the work rules listed with the Goal task, and gather the evidence each one asks for.",
+  "- Follow the listed Goal Task Rules and gather the evidence each one requires.",
   "- When the Goal task is done, reply with a short report of what you changed and how you checked it against the acceptance criteria.",
   "- If you cannot finish, say exactly what is missing; do not claim the Goal task is done.",
   "- Call request_goal_task_decision instead of finishing when you should not do the Goal task yourself: MissingPrerequisite when out-of-scope prerequisite work must be done first, TooLarge when the Goal task should be split, RuleUnclear when a rule or decision it depends on is unclear. Put what is needed in its note; your run ends after that step.",
@@ -117,7 +117,7 @@ const goalTaskInstructions = [
 const verifierInstructions = [
   "You verify one finished Goal task of a Goal board. Your tools are rooted at the folder holding the Goal task's work; read its files and run its checks.",
   "- When the message includes the Goal task's changed files and diff against the Goal branch, review that diff directly instead of re-running git status or git diff, reading full files only where surrounding context or truncated parts are needed.",
-  "- Check every acceptance criterion, every piece of required evidence and the evidence each listed work rule asks for. When a criterion depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
+  "- Check every acceptance criterion, every piece of required evidence and the evidence each listed Goal Task Rule requires. When a criterion depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. Changing them invalidates the verification result.",
   "- Call record_verification_result exactly once before your final message. Set passed to true for a pass, or false for a failure and explain why.",
   `- ${koreanNames}`,
@@ -183,10 +183,9 @@ const goalOfGoalTaskText = (goal: GoalArtifact) =>
     ...listed("Assumptions", goal.assumptions),
   ].join("\n");
 
-/** The work rules a Goal task refers to, with the evidence each asks for; none, nothing. */
-const rulesText = (rules: readonly WorkRule[]) =>
+const goalTaskRulesText = (rules: readonly GoalTaskRule[]) =>
   listed(
-    "Work rules for this Goal task",
+    "Goal Task Rules",
     rules.map(
       (rule) =>
         `${rule.title}: ${rule.instruction}${rule.requiredEvidence.length === 0 ? "" : ` Evidence: ${rule.requiredEvidence.join("; ")}`}`,
@@ -327,14 +326,16 @@ const make = Effect.gen(function* () {
    * folder, not the Goal task's worktree, which lacks a file git does not track. Without them the Goal task
    * still runs.
    */
-  const goalTaskRules = (projectId: string, goalTask: GoalTask, phase: RulePhase) =>
+  const goalTaskRules = (projectId: string, goalTask: GoalTask, phase: GoalTaskRulePhase) =>
     projects.get(projectId).pipe(
-      Effect.flatMap(projectWorkRules),
+      Effect.flatMap(loadProjectRules),
       Effect.provideContext(ruleContext),
       Effect.map(({ rules }) =>
-        rulesText(referencedRules({ refs: goalTask.ruleRefs, projectRules: rules, phase })),
+        goalTaskRulesText(
+          goalTaskRulesFor({ refs: goalTask.ruleRefs, projectRules: rules, phase }),
+        ),
       ),
-      fallbackLogged("Goal task work rules unread", () => ""),
+      fallbackLogged("Goal Task Rules unread", () => ""),
     );
 
   /**

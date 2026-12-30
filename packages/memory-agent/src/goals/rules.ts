@@ -18,7 +18,7 @@ export type RulePhase = typeof RulePhase.Type;
 /**
  * The rules a conversation in each phase reads: planning defines the Goal and plans; while the
  * Plan runs the conversation only revises it. A Goal task's agent and verifier read only the rules its
- * `ruleRefs` name (`referencedRules`).
+ * `ruleRefs` name (`goalTaskRulesFor`).
  */
 export const rulePhases = {
   chat: [],
@@ -33,7 +33,7 @@ export const RuleSource = Schema.TaggedUnion({
 });
 export type RuleSource = typeof RuleSource.Type;
 
-export const WorkRule = Schema.Struct({
+export const Rule = Schema.Struct({
   id: Schema.String.pipe(Schema.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/))),
   version: Schema.Int,
   title: Schema.NonEmptyString,
@@ -43,15 +43,18 @@ export const WorkRule = Schema.Struct({
   requiredEvidence: Schema.Array(Schema.String),
   source: RuleSource,
 });
-export type WorkRule = typeof WorkRule.Type;
+export type Rule = typeof Rule.Type;
+
+export type GoalTaskRule = Pick<Rule, "id" | "title" | "instruction" | "requiredEvidence">;
+export type GoalTaskRulePhase = Extract<RulePhase, "execute" | "verify">;
 
 export interface ResolvedRules {
-  readonly rules: readonly WorkRule[];
+  readonly rules: readonly Rule[];
   /** `source`: the project's rule file was invalid or unreadable and was skipped. */
   readonly degraded: readonly "source"[];
 }
 
-const builtInRuleInputs: readonly Omit<WorkRule, "source">[] = [
+const builtInRuleInputs: readonly Omit<Rule, "source">[] = [
   {
     id: "built-in.goal.definition",
     version: 3,
@@ -82,7 +85,7 @@ const builtInRuleInputs: readonly Omit<WorkRule, "source">[] = [
     phases: ["plan"],
     priority: "required",
     instruction:
-      "Give Goal tasks stable ids, explicit dependencies and observable acceptance criteria. Attach the ids of applicable rules rather than copying their full text.",
+      "Give Goal tasks stable ids, explicit dependencies and observable acceptance criteria. Put applicable Goal Task Rule ids in ruleRefs without copying the rule text.",
     requiredEvidence: ["A saved Plan artifact tied to the current Goal version"],
   },
   {
@@ -149,7 +152,7 @@ const builtInRuleInputs: readonly Omit<WorkRule, "source">[] = [
   },
 ];
 
-export const builtInWorkRules: readonly WorkRule[] = builtInRuleInputs.map((rule) => ({
+export const builtInRules: readonly Rule[] = builtInRuleInputs.map((rule) => ({
   ...rule,
   source: RuleSource.cases.builtin.make({ name: rule.id }),
 }));
@@ -159,16 +162,16 @@ export const builtInWorkRules: readonly WorkRule[] = builtInRuleInputs.map((rule
  * required ones first. A project rule with a built-in id is ignored. The recommended rules are few
  * and short, so all of them go to the model, which judges which apply.
  */
-export const workRulesFor: {
-  (phases: ReadonlyArray<RulePhase>): (projectRules: readonly WorkRule[]) => readonly WorkRule[];
-  (projectRules: readonly WorkRule[], phases: ReadonlyArray<RulePhase>): readonly WorkRule[];
-} = EffectFunction.dual(2, workRulesForBody);
-function workRulesForBody(
-  projectRules: readonly WorkRule[],
+export const rulesFor: {
+  (phases: ReadonlyArray<RulePhase>): (projectRules: readonly Rule[]) => readonly Rule[];
+  (projectRules: readonly Rule[], phases: ReadonlyArray<RulePhase>): readonly Rule[];
+} = EffectFunction.dual(2, rulesForBody);
+function rulesForBody(
+  projectRules: readonly Rule[],
   phases: ReadonlyArray<RulePhase>,
-): readonly WorkRule[] {
+): readonly Rule[] {
   const applicable = EffectArray.dedupeWith(
-    [...builtInWorkRules, ...projectRules],
+    [...builtInRules, ...projectRules],
     (left, right) => left.id === right.id,
   ).filter((rule) => rule.phases.some((phase) => phases.includes(phase)));
   return [
@@ -182,17 +185,17 @@ function workRulesForBody(
  * now. A ref to a rule that no longer exists, such as a skill rule of an older Plan, is left out, and
  * so is one for another phase: a planning rule says nothing to the Goal task's agent.
  */
-export const referencedRules = ({
+export const goalTaskRulesFor = ({
   refs,
   projectRules,
   phase,
 }: {
   readonly refs: readonly string[];
-  readonly projectRules: readonly WorkRule[];
-  readonly phase: RulePhase;
-}): readonly WorkRule[] => {
+  readonly projectRules: readonly Rule[];
+  readonly phase: GoalTaskRulePhase;
+}): readonly GoalTaskRule[] => {
   const ids = HashSet.fromIterable(
     Iterable.map(refs, (ref) => EffectArray.headNonEmpty(Str.split(ref, "@"))),
   );
-  return workRulesFor(projectRules, [phase]).filter((rule) => HashSet.has(ids, rule.id));
+  return rulesFor(projectRules, [phase]).filter((rule) => HashSet.has(ids, rule.id));
 };

@@ -2,7 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { goalActions } from "./actions.ts";
 import { goalTaskCapabilities } from "./goal-task-capabilities.ts";
 import { ExpectedResultStatus } from "./expected-result-verdicts.ts";
-import { builtInWorkRules, rulePhases } from "./work-rules.ts";
+import { builtInRules, rulePhases, rulesFor } from "./rules.ts";
 import { wikiGuidance, goalInstructions } from "./tools.ts";
 import type { GoalPhase, GoalState } from "./goal-state.ts";
 
@@ -15,7 +15,7 @@ const state = (phase: GoalPhase): GoalState => ({
 });
 
 const resolved = (phase: GoalPhase) => ({
-  rules: builtInWorkRules.filter(
+  rules: builtInRules.filter(
     (rule) =>
       rule.phases.some((rulePhase) => rulePhases[phase].some((read) => read === rulePhase)) &&
       rule.priority === "required",
@@ -32,6 +32,14 @@ describe("goalInstructions", () => {
     expect(planning).toContain("read_plan_code_analysis");
     expect(goalInstructions(state("running"), resolved("running"))).toContain(wikiGuidance);
     expect(goalInstructions(state("completed"), resolved("completed"))).not.toContain(wikiGuidance);
+  });
+  test("shows the planner which rules also apply to Goal tasks", () => {
+    const prompt = goalInstructions(state("planning"), {
+      rules: rulesFor([], rulePhases.planning),
+      degraded: [],
+    });
+    expect(prompt).toContain("built-in.plan.readonly@1 (required; plan;");
+    expect(prompt).toContain("built-in.plan.testing@1 (recommended; plan, execute, verify;");
   });
   test("tells every planner what Goal task agents and verifiers can do, and no other phase", () => {
     const planner = (phase: GoalPhase) => goalInstructions(state(phase), resolved(phase));

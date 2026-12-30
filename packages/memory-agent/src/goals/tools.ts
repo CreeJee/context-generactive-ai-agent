@@ -13,7 +13,7 @@ import {
   GoalState,
 } from "./goal-state.ts";
 import { runTool, type RunTool, type ToolCall } from "../tools/run-tool.ts";
-import { RuleSource, type ResolvedRules } from "./work-rules.ts";
+import { RuleSource, type ResolvedRules } from "./rules.ts";
 import type { PlanDependenciesRejected } from "./goal-task-dependencies.ts";
 import {
   type PlanExpectedResultsRejected,
@@ -93,7 +93,7 @@ Never call this in parallel with write_goal or edit_goal.`,
 const writePlan = {
   name: "write_plan",
   description:
-    "Write the whole canonical Plan artifact. Use to make a Plan or rewrite most of it; to change, add, move or remove a few Goal tasks use edit_plan, which does not resend the Plan. Each Goal task needs stable unique ids, dependencies, acceptance criteria, applicable work rule ids and the ids of the current Goal's expected results it serves. dependsOn may name only other Goal task ids in the same Plan and must not form a cycle, and expectedResults may name only ids of the current Goal; otherwise nothing is saved and the refusal lists each issue to fix. A Goal task that keeps its id and its work (every field except expectedResults) keeps its progress and evidence; a changed or new Goal task starts over. This creates the next version. Revising a Plan while it runs returns the Goal to planning.",
+    "Write the whole canonical Plan artifact. Use to make a Plan or rewrite most of it; to change, add, move or remove a few Goal tasks use edit_plan, which does not resend the Plan. Each Goal task needs stable unique ids, dependencies, acceptance criteria, applicable Goal Task Rule ids (ruleRefs) and the ids of the current Goal's expected results it serves. dependsOn may name only other Goal task ids in the same Plan and must not form a cycle, and expectedResults may name only ids of the current Goal; otherwise nothing is saved and the refusal lists each issue to fix. A Goal task that keeps its id and its work (every field except expectedResults) keeps its progress and evidence; a changed or new Goal task starts over. This creates the next version. Revising a Plan while it runs returns the Goal to planning.",
   parameters: WritePlan,
 } as const;
 
@@ -513,7 +513,7 @@ export const goalInstructions: {
     const applicableRules = resolved.rules
       .map(
         (rule) =>
-          `- ${rule.id}@${rule.version} (${rule.priority}; ${ruleSource(rule)}): ${rule.instruction}\n  Evidence: ${rule.requiredEvidence.join("; ") || "(none)"}`,
+          `- ${rule.id}@${rule.version} (${rule.priority}; ${rule.phases.join(", ")}; ${ruleSource(rule)}): ${rule.instruction}\n  Evidence: ${rule.requiredEvidence.join("; ") || "(none)"}`,
       )
       .join("\n");
     const common = `Goal phase: ${state.phase}.
@@ -523,7 +523,7 @@ ${koreanNames}
 Use only the Goal tools available in this phase, and update an artifact when the user's decisions materially change it.
 Never claim an artifact was stored unless its update tool completed.
 When an explicit user decision changes saved Goal constraints or non-goals, persist that decision with edit_goal (or write_goal) before proceeding; do not treat an artifact you can update as an external dependency or ask the user to use an unverified Goal editor. Do not ask again for an approval already explicitly given, and never infer permission from a generic resume request. While the Plan runs, a Goal revision returns the Goal to planning unless a Goal board runs it. Synchronize the Plan with the revised Goal and wait until running it is confirmed.
-Applicable work rules (reference these ids from Plan Goal tasks; do not copy their text into the artifact):
+Rules for this phase. In ruleRefs, list only applicable Goal Task Rule ids marked execute or verify. Omit rules limited to goal or plan.
 ${applicableRules || "(none)"}${resolved.degraded.includes("source") ? "\nOne or more optional structured rule sources were invalid or unreadable and were skipped." : ""}`;
 
     const goal = isTruthy(state.goal)
@@ -554,7 +554,7 @@ The user delegated a result, not merely a request to describe a goal. You are it
 ${goalAlignment}
 In the run that first saves the Goal, save it as a draft whose expected results each have a stable id, save no Plan, and end that run by telling the user ${goalAlignmentMessage}. The board never starts in that run: it starts only after the user could answer the Goal.
 When the user has answered, record the answer in the Goal with edit_goal: a confirmed assumption becomes a constraint or is removed, an answered question is removed, a confirmed word is saved with edit_vocabulary, a correction changes the expected result it is about. If the answer changed what is wanted in a way the user has not seen written, show the changed parts and ask once more. When the user agrees and no blocking question is left, make the Goal active and save a ready Plan whose Goal tasks together serve every expected result.
-Give the Plan ordered Goal tasks with stable unique ids, dependencies (dependsOn names only other Goal task ids in this Plan, without cycles), acceptance criteria, risks, applicable rule ids and the ids of the Goal's expected results each Goal task serves. A non-blocking open question does not by itself require a draft Plan: save a ready Plan when its Goal tasks can proceed, and leave the unresolved decision for the Goal task it actually affects. Never assume an answer to a blocking question or mark a Plan ready if the unresolved decision prevents safe execution of its next Goal task. Never present investigation as implementation.
+Give the Plan ordered Goal tasks with stable unique ids, dependencies (dependsOn names only other Goal task ids in this Plan, without cycles), acceptance criteria, risks, applicable Goal Task Rule ids (ruleRefs) and the ids of the Goal's expected results each Goal task serves. A non-blocking open question does not by itself require a draft Plan: save a ready Plan when its Goal tasks can proceed, and leave the unresolved decision for the Goal task it actually affects. Never assume an answer to a blocking question or mark a Plan ready if the unresolved decision prevents safe execution of its next Goal task. Never present investigation as implementation.
 When that run ends, the project's permission mode decides who approves the Plan: in ask the user reads the Plan and approves it, in auto and full the owner approves it. The approved Plan runs on its Goal board, where Goal task agents execute the Goal tasks and a verifier judges each expected result. Do not ask for the approval in your message and do not say the board started; say that the Plan is ready. Each Goal task agent reads the Goal's statement, constraints, non-goals and assumptions with its Goal task, so keep them true for every Goal task. Do not implement the Goal tasks, verify expected results or record progress yourself.
 ${plannerPlanningWork}
 ${wikiGuidance}
@@ -578,7 +578,7 @@ ${
   isTruthy(state.plan)
     ? `Approved Plan v${state.plan.version}: ${state.plan.summary}
 Current Goal tasks:
-${state.plan.goalTasks.map((goalTask) => `- ${goalTask.id} [${goalTaskProgressStatus(goalTask.status)}]: ${goalTask.title}${goalTask.status === "done" ? "" : `\n  Description: ${goalTask.description}\n  Depends on: ${goalTask.dependsOn.map((id) => `${id} [${progressStatusOf(state.plan?.goalTasks.find((candidate) => candidate.id === id))}]`).join(", ") || "(none)"}\n  Acceptance criteria:\n${compactList(goalTask.acceptanceCriteria, goalTask.acceptanceCriteria.length)}\n  Rule refs: ${goalTask.ruleRefs.join(", ") || "(none)"}\n  Serves expected results: ${goalTask.expectedResults.join(", ") || "(none)"}\n  Recent evidence (historical evidence is not fresh verification):\n${compactList(goalTask.evidence.slice(-6))}`}`).join("\n")}${dependencyStateText(state.plan.goalTasks)}`
+${state.plan.goalTasks.map((goalTask) => `- ${goalTask.id} [${goalTaskProgressStatus(goalTask.status)}]: ${goalTask.title}${goalTask.status === "done" ? "" : `\n  Description: ${goalTask.description}\n  Depends on: ${goalTask.dependsOn.map((id) => `${id} [${progressStatusOf(state.plan?.goalTasks.find((candidate) => candidate.id === id))}]`).join(", ") || "(none)"}\n  Acceptance criteria:\n${compactList(goalTask.acceptanceCriteria, goalTask.acceptanceCriteria.length)}\n  Goal Task Rule ids: ${goalTask.ruleRefs.join(", ") || "(none)"}\n  Serves expected results: ${goalTask.expectedResults.join(", ") || "(none)"}\n  Recent evidence (historical evidence is not fresh verification):\n${compactList(goalTask.evidence.slice(-6))}`}`).join("\n")}${dependencyStateText(state.plan.goalTasks)}`
     : "Approved Plan: missing."
 }`,
       ),

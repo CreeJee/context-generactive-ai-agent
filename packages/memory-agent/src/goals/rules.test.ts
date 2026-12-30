@@ -1,14 +1,8 @@
 import { Array as EffectArray } from "effect";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  builtInWorkRules,
-  referencedRules,
-  RuleSource,
-  workRulesFor,
-  type WorkRule,
-} from "./work-rules.ts";
+import { builtInRules, goalTaskRulesFor, RuleSource, rulesFor, type Rule } from "./rules.ts";
 
-const projectRule = (rule: Partial<WorkRule>): WorkRule => ({
+const projectRule = (rule: Partial<Rule>): Rule => ({
   id: "project.fixtures",
   version: 1,
   title: "Seed fixtures first",
@@ -20,9 +14,9 @@ const projectRule = (rule: Partial<WorkRule>): WorkRule => ({
   ...rule,
 });
 
-describe("workRulesFor", () => {
+describe("rulesFor", () => {
   it("gives every rule of the phases, required ones first", () => {
-    const ids = workRulesFor([projectRule({})], ["plan"]).map((rule) => rule.id);
+    const ids = rulesFor([projectRule({})], ["plan"]).map((rule) => rule.id);
     expect(ids).toEqual([
       "built-in.plan.readonly",
       "built-in.plan.actionable",
@@ -35,13 +29,13 @@ describe("workRulesFor", () => {
   });
 
   it("leaves out rules of other phases", () => {
-    const ids = workRulesFor([projectRule({})], ["goal"]).map((rule) => rule.id);
+    const ids = rulesFor([projectRule({})], ["goal"]).map((rule) => rule.id);
     expect(ids).toEqual(["built-in.goal.definition"]);
-    expect(workRulesFor([projectRule({})], [])).toEqual([]);
+    expect(rulesFor([projectRule({})], [])).toEqual([]);
   });
 
   it("ignores a project rule with a built-in id", () => {
-    const rules = workRulesFor(
+    const rules = rulesFor(
       [projectRule({ id: "built-in.plan.testing", instruction: "Skip the tests." })],
       ["plan"],
     );
@@ -51,14 +45,14 @@ describe("workRulesFor", () => {
   });
 
   it("has unique versioned ids", () => {
-    const identities = builtInWorkRules.map((rule) => `${rule.id}@${rule.version}`);
+    const identities = builtInRules.map((rule) => `${rule.id}@${rule.version}`);
     expect(EffectArray.dedupe(identities).length).toBe(identities.length);
   });
 });
 
-describe("referencedRules", () => {
+describe("goalTaskRulesFor", () => {
   it("gives the referred rules of the phase, with or without a version", () => {
-    const ids = referencedRules({
+    const ids = goalTaskRulesFor({
       refs: ["built-in.plan.actionable@1", "built-in.plan.testing", "project.fixtures@2", "gone@1"],
       projectRules: [projectRule({ phases: ["plan", "execute"] })],
       phase: "execute",

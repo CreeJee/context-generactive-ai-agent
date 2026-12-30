@@ -2,21 +2,16 @@ import { Result, Function as EffectFunction } from "effect";
 import { sha256 } from "../runtime/synchronous-crypto.ts";
 import { Data, Effect, FileSystem, HashSet, Iterable, Path, Schema, Struct } from "effect";
 import type { Project } from "../projects/projects.ts";
-import {
-  RuleSource,
-  WorkRule,
-  builtInWorkRules,
-  type WorkRule as WorkRuleValue,
-} from "./work-rules.ts";
+import { RuleSource, Rule, builtInRules } from "./rules.ts";
 
-export const projectWorkRulesPath = ".agents/work-rules.json";
+export const projectRulesPath = ".agents/work-rules.json";
 /** The file's name up to release 0.11.4; read where the project has no file of the new name. */
-const oldWorkRulesPath = ".agents/workflow-rules.json";
+const oldRulesPath = ".agents/workflow-rules.json";
 const maxProjectRuleCharacters = 32_000;
 /** Size past which the rule file cannot fit: UTF-8 spends at most 3 bytes per UTF-16 unit. */
 const maxProjectRuleBytes = maxProjectRuleCharacters * 3;
 const ProjectRuleFile = Schema.Struct({
-  rules: Schema.Array(WorkRule.mapFields(Struct.omit(["source"]))),
+  rules: Schema.Array(Rule.mapFields(Struct.omit(["source"]))),
 });
 // Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
 const decodeProjectRules = EffectFunction.flow(
@@ -30,7 +25,7 @@ export interface RuleSourceProblem {
 }
 
 export interface LoadedRuleSources {
-  readonly rules: readonly WorkRuleValue[];
+  readonly rules: readonly Rule[];
   readonly problems: readonly RuleSourceProblem[];
 }
 
@@ -49,14 +44,14 @@ const ruleSource = (origin: StructuredRuleOrigin, contentHash: string): RuleSour
   });
 
 /** Decode the structured rule resource format of project rule files. */
-const structuredWorkRules: {
-  (origin: StructuredRuleOrigin): (text: string) => ReturnType<typeof structuredWorkRulesBody>;
-} & typeof structuredWorkRulesBody = EffectFunction.dual(2, structuredWorkRulesBody);
-function structuredWorkRulesBody(text: string, origin: StructuredRuleOrigin): LoadedRuleSources {
+const structuredRules: {
+  (origin: StructuredRuleOrigin): (text: string) => ReturnType<typeof structuredRulesBody>;
+} & typeof structuredRulesBody = EffectFunction.dual(2, structuredRulesBody);
+function structuredRulesBody(text: string, origin: StructuredRuleOrigin): LoadedRuleSources {
   try {
     const decoded = decodeProjectRules(text);
     const ids = decoded.rules.map((rule) => rule.id);
-    const builtInIds = HashSet.fromIterable(Iterable.map(builtInWorkRules, (rule) => rule.id));
+    const builtInIds = HashSet.fromIterable(Iterable.map(builtInRules, (rule) => rule.id));
     if (
       HashSet.size(HashSet.fromIterable(ids)) !== ids.length ||
       ids.some((id) => HashSet.has(builtInIds, id))
@@ -74,18 +69,18 @@ function structuredWorkRulesBody(text: string, origin: StructuredRuleOrigin): Lo
 
 /**
  * Explicit project rules are data, not inferred prose. AGENTS.md remains human/model guidance;
- * machine-enforced work rules live in this bounded, schema-checked resource. Skills are not
+ * structured rules live in this bounded, schema-checked resource. Skills are not
  * rules: the model finds them with find_skill.
- * TODO(organization-work-rules): let admins opt into trusted MCP resources/prompts as centrally
+ * TODO(organization-rules): let admins opt into trusted MCP resources/prompts as centrally
  * managed recommended guidance. Keep discovery, trust review and source status out of the MVP.
  */
-export const projectWorkRules = Effect.fn("projectWorkRules")(function* (project: Project) {
+export const loadProjectRules = Effect.fn("loadProjectRules")(function* (project: Project) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
   const hasNewFile = yield* fs
-    .exists(paths.join(project.root, projectWorkRulesPath))
+    .exists(paths.join(project.root, projectRulesPath))
     .pipe(Effect.orElseSucceed(() => true));
-  const path = hasNewFile ? projectWorkRulesPath : oldWorkRulesPath;
+  const path = hasNewFile ? projectRulesPath : oldRulesPath;
   const absolute = paths.join(project.root, path);
   const problem = (kind: RuleSourceProblem["problem"]): LoadedRuleSources => ({
     rules: [],
@@ -101,7 +96,7 @@ export const projectWorkRules = Effect.fn("projectWorkRules")(function* (project
     if (stats.size > BigInt(maxProjectRuleBytes)) return problem("too_large");
     const text = yield* fs.readFileString(absolute);
     if (text.length > maxProjectRuleCharacters) return problem("too_large");
-    const loaded = structuredWorkRules(text, StructuredRuleOrigin.project({ path }));
+    const loaded = structuredRules(text, StructuredRuleOrigin.project({ path }));
     return loaded.problems.length === 0 ? loaded : problem("invalid");
   });
   return yield* read.pipe(

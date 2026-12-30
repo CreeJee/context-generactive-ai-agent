@@ -3,7 +3,7 @@ import { expect } from "vite-plus/test";
 import { GoalTaskVerifier } from "../../src/goal-board/goal-task-agent.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { projectWorkRulesPath } from "../../src/goals/work-rule-files.ts";
+import { projectRulesPath } from "../../src/goals/rule-files.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
@@ -60,7 +60,7 @@ testAgent({ testProvider: {} })("Goal task verifier conversation", (it) => {
       );
       yield* fs.makeDirectory(path.join(project.root, ".agents"));
       yield* fs.writeFileString(
-        path.join(project.root, projectWorkRulesPath),
+        path.join(project.root, projectRulesPath),
         `{"rules": [{
           "id": "project.release-check",
           "version": 1,
@@ -102,11 +102,11 @@ testAgent({ testProvider: {} })("Goal task verifier conversation", (it) => {
       )
         .map(({ content }) => (Schema.is(Schema.String)(content) ? content : ""))
         .join("\n");
-      expect(sent).toContain("Work rules for this Goal task");
+      expect(sent).toContain("Goal Task Rules");
       expect(sent).toContain("Plan verification with the change");
       expect(sent).toContain("Check the release notes");
       expect(sent).toContain("The release notes entry");
-      expect(sent).not.toContain("Plans have executable steps");
+      expect(sent).not.toContain("Plans have executable Goal tasks");
       expect(sent).not.toContain("skill.project.gone");
     }),
   );

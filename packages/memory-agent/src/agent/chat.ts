@@ -194,8 +194,8 @@ import {
   GoalExecutionErrorReason,
   GoalExecutionPayload,
 } from "../goals/goal-execution-contracts.ts";
-import { rulePhases, workRulesFor } from "../goals/work-rules.ts";
-import { projectWorkRules } from "../goals/work-rule-files.ts";
+import { rulePhases, rulesFor } from "../goals/rules.ts";
+import { loadProjectRules } from "../goals/rule-files.ts";
 import {
   LifecycleRequest,
   type RecoveredAttempt,
@@ -438,7 +438,7 @@ const cancelledByUser = (controller: AbortController) =>
 /** The chat endpoint behind `POST /api/chat`: memory, tools and the model together. */
 const make = Effect.gen(function* () {
   const active = yield* ActiveProvider;
-  const workRuleContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const fileContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const usageRecords = yield* ApiUsage;
   const events = yield* ChangeEvents;
   const config = yield* GlobalSettings;
@@ -1239,17 +1239,17 @@ const make = Effect.gen(function* () {
     // another; the notices are taken below, after all of them.
     const { resolvedRules, goalInstanceId, boardRunning, workingFolder } = yield* Effect.all(
       {
-        resolvedRules: projectWorkRules(project).pipe(
-          Effect.provideContext(workRuleContext),
+        resolvedRules: loadProjectRules(project).pipe(
+          Effect.provideContext(fileContext),
           Effect.map((projectRules) => ({
-            rules: workRulesFor(projectRules.rules, rulePhases[goalState.phase]),
+            rules: rulesFor(projectRules.rules, rulePhases[goalState.phase]),
             degraded: projectRules.problems.length === 0 ? [] : ["source" as const],
           })),
         ),
         goalInstanceId: goalStates.goalInstanceId(sessionId),
         boardRunning: isBoardRunning(sessionId),
         workingFolder: workingFolderInstructions(project, places).pipe(
-          Effect.provideContext(workRuleContext),
+          Effect.provideContext(fileContext),
         ),
       },
       { concurrency: "unbounded" },
@@ -1348,7 +1348,7 @@ const make = Effect.gen(function* () {
         basePromptTexts: basePrompts({
           projectRoot: project.root,
           storageFolder: places.storageFolder,
-        }).pipe(Effect.provideContext(workRuleContext)),
+        }).pipe(Effect.provideContext(fileContext)),
         // Present only while the user has Kagi turned on with a key (R19).
         webTools: kagiTools.runTools,
         readWebPageTools: webPageReader.runTools,
@@ -1996,7 +1996,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.provideService(Scope.Scope, modelScope));
         const hooks: ReadonlyArray<RunHook<RunStore | SecureRandom.SecureRandom>> = [
           delivery.hookFor({ projectId, sessionId, runId }),
-          yield* projectInstructionsHook(project.root).pipe(Effect.provideContext(workRuleContext)),
+          yield* projectInstructionsHook(project.root).pipe(Effect.provideContext(fileContext)),
           yield* projectCommands.hookFor(projectId),
           yield* projectVocabulary.hookFor({ projectId, sessionId }, true),
           linkedSessions.hookFor(linked),
