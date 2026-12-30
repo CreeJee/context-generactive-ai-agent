@@ -22,7 +22,7 @@ import { ApprovalDecisions } from "../approvals/reviews.ts";
 import type { ToolFailed } from "../tools/failure.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import { isReadDeferredToolsCall } from "../tools/deferred.ts";
-import { MemoryEntries, type MemoryEntryDetail } from "./entries.ts";
+import { MemoryNodes, type MemoryNodeDetail } from "./nodes.ts";
 import { refsInArguments } from "./refs.ts";
 
 export interface RunBinding {
@@ -30,9 +30,9 @@ export interface RunBinding {
   readonly sessionId: string;
   readonly runId: string;
   /**
-   * The memory entry this run answers: the user statement, or in a subagent's session the parent's memory entry its
-   * task came from. Assistant memory entries get a `reply` memory link to it; none gives them no memory link. A Goal run
-   * admits its statement after the run is prepared, so it is read when a memory entry needs it.
+   * The memory node this run answers: the user statement, or in a subagent's session the parent's memory node its
+   * task came from. Assistant memory nodes get a `reply` memory edge to it; none gives them no memory edge. A Goal run
+   * admits its statement after the run is prepared, so it is read when a memory node needs it.
    */
   readonly replyTo: Effect.Effect<Option.Option<string>>;
   /** Set when a Goal board child (Goal task agent, verifier, or conflict resolver) writes the run. */
@@ -117,7 +117,7 @@ const partialReason = RunEnd.$match({
 const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
   const sql = yield* SqlClient.SqlClient;
   const attachments = yield* Attachments;
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const reviews = yield* ApprovalDecisions;
   const redactor = yield* SecretRedactor;
 
@@ -148,28 +148,28 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
     runId: binding.runId,
   };
 
-  const source: MemoryEntryDetail = {
+  const source: MemoryNodeDetail = {
     ...optionalProperty("boardRun", binding.boardRun === true ? true : undefined),
   };
 
   /** The text has been through `hide` already. */
   const appendAssistant = (text: string, partial?: { reason: string }) =>
     Effect.flatMap(binding.replyTo, (replyTo) =>
-      memoryEntries.append({
+      memoryNodes.append({
         ...base,
         kind: "assistant",
         text,
         detail:
           partial !== undefined ? { ...source, partial: true, reason: partial.reason } : source,
         links: Option.toArray(
-          Option.map(replyTo, (memoryEntryId) => ({ kind: "reply", memoryEntryId })),
+          Option.map(replyTo, (memoryNodeId) => ({ kind: "reply", memoryNodeId })),
         ),
       }),
     );
 
   /**
    * A step's tool calls with what the model said alongside them. Every write first hides what it
-   * will write, then checks and appends in one transaction, so two writers never both decide a memory entry
+   * will write, then checks and appends in one transaction, so two writers never both decide a memory node
    * is still missing.
    */
   const recordStep = (text: string, calls: ReadonlyArray<RecordedCall>) =>
@@ -204,10 +204,10 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
         const recorded = HashMap.fromIterable(
           (yield* Effect.forEach(
             calls,
-            ({ id }) => memoryEntries.toolEntry(binding.sessionId, "tool_call", id),
+            ({ id }) => memoryNodes.toolEntry(binding.sessionId, "tool_call", id),
             { concurrency: 1 },
-          )).flatMap((memoryEntry, index) =>
-            isTruthy(memoryEntry) ? [[calls[index].id, memoryEntry] as const] : [],
+          )).flatMap((memoryNode, index) =>
+            isTruthy(memoryNode) ? [[calls[index].id, memoryNode] as const] : [],
           ),
         );
         const needsAssistant = text.length > 0 || HashMap.size(recorded) < calls.length;
@@ -220,13 +220,13 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
               const callEntry = yield* Option.match(HashMap.get(recorded, id), {
                 onSome: Effect.succeed,
                 onNone: () =>
-                  memoryEntries.append({
+                  memoryNodes.append({
                     ...base,
                     kind: "tool_call",
                     text: callTexts[index] ?? "",
                     detail: { toolName: name, toolCallId: id },
                     links: isTruthy(assistant)
-                      ? [{ kind: "calls", memoryEntryId: assistant.id }]
+                      ? [{ kind: "calls", memoryNodeId: assistant.id }]
                       : [],
                     refs: callRefs[index] ?? [],
                   }),
@@ -234,10 +234,10 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
               // Awaiting approval, or recorded already.
               if (
                 Option.isNone(result) ||
-                isTruthy(yield* memoryEntries.toolEntry(binding.sessionId, "tool_result", id))
+                isTruthy(yield* memoryNodes.toolEntry(binding.sessionId, "tool_result", id))
               )
                 return;
-              const resultEntry = yield* memoryEntries.append({
+              const resultEntry = yield* memoryNodes.append({
                 ...base,
                 // Keep the result in the run that made the call, so history shows them together.
                 runId: callEntry.runId ?? binding.runId,
@@ -249,9 +249,9 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
                   ok: result.value.ok,
                   approvalDecision: approvalDecisions[index],
                 },
-                links: [{ kind: "returns", memoryEntryId: callEntry.id }],
+                links: [{ kind: "returns", memoryNodeId: callEntry.id }],
               });
-              // A drawing's picture is saved before this memory entry exists; tying it here keeps cleanup
+              // A drawing's picture is saved before this memory node exists; tying it here keeps cleanup
               // from deleting what the recorded result still points at.
               yield* attachments.linkStored(resultEntry.id, result.value.pictures);
             }),
@@ -295,7 +295,7 @@ export const makeRecordingHook = Effect.fnUntraced(function* (
 ): Effect.fn.Return<
   RunHook,
   never,
-  Attachments | MemoryEntries | ApprovalDecisions | SecretRedactor | SqlClient.SqlClient
+  Attachments | MemoryNodes | ApprovalDecisions | SecretRedactor | SqlClient.SqlClient
 > {
   const recorder = yield* recorderFor(binding);
 
@@ -312,8 +312,8 @@ export const makeRecordingHook = Effect.fnUntraced(function* (
       }));
 
   return {
-    // Nothing the run does next reads these memory entries until it ends: a pointer to a tool result is only
-    // given once its memory entry is found, and search indexes them after the run.
+    // Nothing the run does next reads these memory nodes until it ends: a pointer to a tool result is only
+    // given once its memory node is found, and search indexes them after the run.
     stepEnded: (scope, step) =>
       scope.inBackground(
         StepEnded.$match(step, {
@@ -347,7 +347,7 @@ export const makeRecordingHook = Effect.fnUntraced(function* (
 
 const make = Effect.gen(function* () {
   const context = yield* Effect.context<
-    Attachments | MemoryEntries | ApprovalDecisions | SecretRedactor | SqlClient.SqlClient
+    Attachments | MemoryNodes | ApprovalDecisions | SecretRedactor | SqlClient.SqlClient
   >();
   return {
     /** The recording of one Effect AI run. */
@@ -355,7 +355,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** Records a chat run as memory entries. The caller appends the user statement before starting it. */
+/** Records a chat run as memory nodes. The caller appends the user statement before starting it. */
 export class Recorder extends Context.Service<Recorder, Effect.Success<typeof make>>()(
   "memory-agent/memory/record/Recorder",
 ) {

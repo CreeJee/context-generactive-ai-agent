@@ -6,7 +6,7 @@ import { contextUsageNamespace } from "../../src/agent/context-usage.ts";
 import { SummaryEnd, type SessionSummary } from "../../src/chat-store/metadata.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { RunStore } from "../../src/runs/store.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { forkCut, SessionForks } from "../../src/sessions/fork.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { sqlGet } from "../support/sql.ts";
@@ -22,24 +22,24 @@ interface Conversation {
  * have ids `u<name>`, `c<name>`, `t<name>` and `a<name>`; its tool call is `call-<name>`.
  */
 const recordExchange = Effect.fnUntraced(function* (at: Conversation, name: string) {
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const callId = `call-${name}`;
   const question = `질문 ${name}`;
   const answer = `답 ${name}`;
-  yield* memoryEntries.append({ ...at, kind: "user", text: question });
-  yield* memoryEntries.append({
+  yield* memoryNodes.append({ ...at, kind: "user", text: question });
+  yield* memoryNodes.append({
     ...at,
     kind: "tool_call",
     text: 'run_shell {"command":"ls"}',
     detail: { toolName: "run_shell", toolCallId: callId },
   });
-  yield* memoryEntries.append({
+  yield* memoryNodes.append({
     ...at,
     kind: "tool_result",
     text: `결과 ${name}`,
     detail: { toolName: "run_shell", toolCallId: callId, ok: true },
   });
-  yield* memoryEntries.append({ ...at, kind: "assistant", text: answer });
+  yield* memoryNodes.append({ ...at, kind: "assistant", text: answer });
   const messages: StoredMessage[] = [
     { role: "user", id: `u${name}`, content: question },
     {
@@ -74,14 +74,14 @@ const threeExchanges = Effect.gen(function* () {
 
 const userTexts = (sessionId: string) =>
   Effect.map(
-    Effect.flatMap(MemoryEntries, (memoryEntries) => memoryEntries.userMessages(sessionId)),
+    Effect.flatMap(MemoryNodes, (memoryNodes) => memoryNodes.userMessages(sessionId)),
     (messages) => messages.map((message) => message.text),
   );
 
 const resultCalls = (sessionId: string) =>
   Effect.map(
-    Effect.flatMap(MemoryEntries, (memoryEntries) =>
-      memoryEntries.toolResultIds(sessionId, ["call-1", "call-2", "call-3", "call-f"]),
+    Effect.flatMap(MemoryNodes, (memoryNodes) =>
+      memoryNodes.toolResultIds(sessionId, ["call-1", "call-2", "call-3", "call-f"]),
     ),
     (found) => [...HashMap.keys(found)].toSorted(),
   );
@@ -142,14 +142,14 @@ testAgent()("forking a conversation", (it) => {
         });
         expect(forked.id).not.toBe(at.sessionId);
         expect(yield* (yield* RunStore).thread(forked.id)).toEqual(messages.slice(0, 4));
-        const memoryEntries = yield* MemoryEntries;
-        expect(yield* memoryEntries.session(forked.id)).toEqual([]);
+        const memoryNodes = yield* MemoryNodes;
+        expect(yield* memoryNodes.session(forked.id)).toEqual([]);
         expect(yield* userTexts(forked.id)).toEqual(["질문 1"]);
         expect(yield* resultCalls(forked.id)).toEqual(["call-1"]);
-        expect((yield* memoryEntries.latestOfKind(forked.id, "assistant"))?.text).toBe("답 1");
+        expect((yield* memoryNodes.latestOfKind(forked.id, "assistant"))?.text).toBe("답 1");
         expect(
-          (yield* memoryEntries.recentOfKind(forked.id, "tool_result", 5)).map(
-            (memoryEntry) => memoryEntry.text,
+          (yield* memoryNodes.recentOfKind(forked.id, "tool_result", 5)).map(
+            (memoryNode) => memoryNode.text,
           ),
         ).toEqual(["결과 1"]);
         // The source still reads all of its own.
@@ -178,7 +178,7 @@ testAgent()("forking a conversation", (it) => {
         const forks = yield* SessionForks;
         const throughStatement: SessionSummary = {
           text: "첫 발언의 요약",
-          end: SummaryEnd.cases.Statement.make({ statement: 1, memoryEntryId: "second-statement" }),
+          end: SummaryEnd.cases.Statement.make({ statement: 1, memoryNodeId: "second-statement" }),
         };
         yield* metadata.replaceSummary(at.sessionId, Option.none(), throughStatement);
         yield* metadata.set(manualCompactionNamespace, at.sessionId, { compacted: true });

@@ -31,11 +31,11 @@ import { listOutsideFilesEffect } from "../src/files/listing.ts";
 const resultStore = Effect.acquireRelease(
   Effect.sync(() => {
     const sqlite = new DatabaseSync(":memory:");
-    // The reader scopes a memory entry to its session tree, so the fixture carries the sessions rows its
+    // The reader scopes a memory node to its session tree, so the fixture carries the sessions rows its
     // queries join, with the read session at the tree's root; an unknown session stays empty.
     sqlite.exec(
       "CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT); " +
-        "CREATE TABLE memory_entries (id TEXT PRIMARY KEY, kind TEXT, project_id TEXT, session_id TEXT, text TEXT); " +
+        "CREATE TABLE memory_nodes (id TEXT PRIMARY KEY, kind TEXT, project_id TEXT, session_id TEXT, text TEXT); " +
         "INSERT INTO sessions VALUES ('s', NULL)",
     );
     return sqlite;
@@ -80,7 +80,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
         const sqlite = yield* resultStore;
         const text = "a".repeat(3999) + "😀\0한글" + "😀abc\r\n".repeat(20000);
         sqlite
-          .prepare("INSERT INTO memory_entries VALUES ('r', 'tool_result', 'p', 's', ?)")
+          .prepare("INSERT INTO memory_nodes VALUES ('r', 'tool_result', 'p', 's', ?)")
           .run(text);
         const context = yield* connectionContext(sqlite);
         const reader = yield* Effect.provideContext(createResultPageReader, context);
@@ -120,11 +120,11 @@ layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
           yield* reader.read("r", "p", "s", 100003),
         );
         sqlite
-          .prepare("UPDATE memory_entries SET text = ? WHERE id = 'r'")
+          .prepare("UPDATE memory_nodes SET text = ? WHERE id = 'r'")
           .run("z".repeat(text.length));
         yield* seeded.invalidate;
         expect((yield* seeded.read("r", "p", "s", 100003))?.text).toBe("z".repeat(4000));
-        sqlite.exec("DELETE FROM memory_entries");
+        sqlite.exec("DELETE FROM memory_nodes");
         expect(yield* seeded.read("r", "p", "s", 0)).toBeNull();
       }),
   );

@@ -319,7 +319,7 @@ const ownerWorker = Effect.fnUntraced(function* (
     ),
   );
   /**
-   * Reads which memory entry and conversation each of `ids` (every vector when omitted) belongs to: reads
+   * Reads which memory node and conversation each of `ids` (every vector when omitted) belongs to: reads
    * build their allowlist from that instead of from SQLite.
    */
   const attachOwners = (ids?: readonly string[]) =>

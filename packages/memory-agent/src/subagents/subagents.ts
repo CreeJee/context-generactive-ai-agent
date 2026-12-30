@@ -89,7 +89,7 @@ import type { SubagentStatus, SubagentView } from "./subagent-state.ts";
 import { ChangeEvents } from "../events/changes.ts";
 import { childRunTools } from "./role.ts";
 import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
-import { MemoryEntries } from "../memory/entries.ts";
+import { MemoryNodes } from "../memory/nodes.ts";
 import { Recorder } from "../memory/record.ts";
 import { memoView, ProgressMemos } from "../memory/progress-memo.ts";
 import {
@@ -315,7 +315,7 @@ export interface SubagentBinding {
   /** Tools whose calls need an approval. For children every one goes through a subagent approval request. */
   readonly approvalTools: HashSet.HashSet<string>;
   /**
-   * The memory entry a child's request comes from, when that is not the parent's subagent call: a Goal task's
+   * The memory node a child's request comes from, when that is not the parent's subagent call: a Goal task's
    * Plan version. The child's answers reply to it.
    */
   readonly origin?: Effect.Effect<Option.Option<string>>;
@@ -485,7 +485,7 @@ const make = Effect.gen(function* () {
   const skillReviews = yield* SkillReviews;
   const runStore = yield* RunStore;
   const crypto = yield* SecureRandom.SecureRandom;
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const recorder = yield* Recorder;
   const memos = yield* ProgressMemos;
   const attachments = yield* Attachments;
@@ -809,7 +809,7 @@ const make = Effect.gen(function* () {
   });
   /**
    * The parent's subagent call that started this attempt, as memory recorded it. The parent records
-   * a step as it ends, beside the child that step started, so the memory entry is looked for a few times.
+   * a step as it ends, beside the child that step started, so the memory node is looked for a few times.
    * None for an attempt no recorded call started, such as a retry asked for from agent delegation.
    */
   const callOrigin = (parentSessionId: string, handle: AttemptHandle) =>
@@ -818,10 +818,10 @@ const make = Effect.gen(function* () {
         Option.match({
           onNone: () => Effect.succeedNone,
           onSome: ({ parent_tool_call_id }) =>
-            memoryEntries.toolEntry(parentSessionId, "tool_call", parent_tool_call_id).pipe(
+            memoryNodes.toolEntry(parentSessionId, "tool_call", parent_tool_call_id).pipe(
               Effect.flatMap(Effect.fromNullishOr),
               Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 10 }),
-              Effect.map((memoryEntry) => Option.some(memoryEntry.id)),
+              Effect.map((memoryNode) => Option.some(memoryNode.id)),
             ),
         }),
       ),
@@ -902,8 +902,8 @@ const make = Effect.gen(function* () {
         rootSessionId: binding.sessionId,
         selection: binding.selection,
         sources: {
-          toolResultIds: (toolCallIds) => memoryEntries.toolResultIds(threadId, toolCallIds),
-          memoryEntryTexts: memoryEntries.texts,
+          toolResultIds: (toolCallIds) => memoryNodes.toolResultIds(threadId, toolCallIds),
+          memoryNodeTexts: memoryNodes.texts,
           memoNote: memos.noteFor(threadId),
         },
         contextWindow: runtime.contextWindow(binding.selection.model),
@@ -911,7 +911,7 @@ const make = Effect.gen(function* () {
         promptCacheExpired: false,
         restore: () => Effect.succeed(null),
       });
-      // Its answers reply to the memory entry its request came from; it has no user statement of its own.
+      // Its answers reply to the memory node its request came from; it has no user statement of its own.
       const replyTo = yield* Effect.cached(binding.origin ?? callOrigin(binding.sessionId, handle));
       const parentRefusalHook: RunHook = Option.match(
         Option.fromNullishOr(binding.refuseToolCall),

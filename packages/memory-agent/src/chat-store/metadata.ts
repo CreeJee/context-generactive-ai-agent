@@ -13,8 +13,8 @@ export class ChatMetadataFailed extends Schema.TaggedError<
  * for it.
  */
 export const SummaryEnd = Schema.TaggedUnion({
-  /** User statement `statement`, counted from 0, which memory recorded as memory entry `memoryEntryId`. */
-  Statement: { statement: Schema.Int, memoryEntryId: Schema.String },
+  /** User statement `statement`, counted from 0, which memory recorded as memory node `memoryNodeId`. */
+  Statement: { statement: Schema.Int, memoryNodeId: Schema.String },
   /** The step whose first tool call is `callId`. */
   Step: { callId: Schema.String },
 });

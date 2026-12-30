@@ -111,7 +111,7 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: Schema.Struct({ text: Schema.String }),
     execute: (sessionId) => sql`
-      SELECT text FROM memory_entries WHERE session_id = ${sessionId} AND kind = 'user'
+      SELECT text FROM memory_nodes WHERE session_id = ${sessionId} AND kind = 'user'
       ORDER BY seq LIMIT 1`,
   });
   // Older local conversations predate automatic title persistence.
@@ -163,7 +163,7 @@ const make = Effect.gen(function* () {
       SELECT ${columns},
         CASE WHEN sessions.title IS NULL AND NOT EXISTS
             (SELECT 1 FROM imported_sessions imported WHERE imported.session_id = sessions.id)
-          THEN (SELECT message.text FROM memory_entries message
+          THEN (SELECT message.text FROM memory_nodes message
             WHERE message.session_id = sessions.id AND message.kind = 'user'
             ORDER BY message.seq LIMIT 1)
         END AS first_message

@@ -35,7 +35,7 @@ const readCall = (id: string): ScriptedResponse => ({
 });
 
 /** Every output can be read again by its call id, so compaction may clear any of them. */
-const sources = lookupSources({ toolResultId: (id) => id, memoryEntryText: () => null });
+const sources = lookupSources({ toolResultId: (id) => id, memoryNodeText: () => null });
 
 /** A progress memo of one entry, for a request that does not show it yet. */
 const memo: CompactionMessage = { role: "user", content: "Progress memo" };

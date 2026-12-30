@@ -34,7 +34,7 @@ import { rerankModel } from "../../src/memory/rerank/reranker.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { engineReranker } from "./engine-reranker.ts";
 import { appendRows, type Item, type Need, readRows, setFiles } from "./files.ts";
-import { memoryEntryRecords, statementsBefore } from "./memory-entries.ts";
+import { memoryNodeRecords, statementsBefore } from "./memory-nodes.ts";
 import { alternate, keptIds } from "./pool.ts";
 import { latestFirstQuery } from "./user-statements.ts";
 
@@ -212,7 +212,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
           ),
         ),
       );
-      const memoryEntries = yield* memoryEntryRecords(candidates);
+      const memoryNodes = yield* memoryNodeRecords(candidates);
       const statements =
         need.kind === "recall" && need.beforeSeq !== null
           ? (yield* statementsBefore(need.beforeSeq)).filter((text) => text.length > 0)
@@ -232,7 +232,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
             latest: [item.query],
             each: [item.query],
           };
-      const texts = memoryEntries.map((memoryEntry) => memoryEntry.text);
+      const texts = memoryNodes.map((memoryNode) => memoryNode.text);
 
       // Each (cut, query) is built once and each (batching, pairs) scored once for the item, all
       // back to back; a variant adds up the time of the parts it uses.
@@ -313,8 +313,8 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
             {
               item: item.item,
               ids: Arr.sort(
-                memoryEntries.map((memoryEntry, index) => ({
-                  id: memoryEntry.id,
+                memoryNodes.map((memoryNode, index) => ({
+                  id: memoryNode.id,
                   score: scoresOf(variant)[index],
                 })),
                 Order.mapInput(Order.flip(Order.Number), (each: { score: number }) => each.score),
@@ -341,7 +341,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
       ]);
       const row = {
         item: item.item,
-        candidates: memoryEntries.length,
+        candidates: memoryNodes.length,
         queryTokens,
         ms: Object.fromEntries(
           variantNames.map((variant) => [
@@ -350,10 +350,8 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
           ]),
         ),
         paddingGap: {
-          head: Arr.isReadonlyArrayNonEmpty(memoryEntries) ? gap("head", "head-single") : 0,
-          longest: Arr.isReadonlyArrayNonEmpty(memoryEntries)
-            ? gap("longest", "longest-single")
-            : 0,
+          head: Arr.isReadonlyArrayNonEmpty(memoryNodes) ? gap("head", "head-single") : 0,
+          longest: Arr.isReadonlyArrayNonEmpty(memoryNodes) ? gap("longest", "longest-single") : 0,
         },
       };
       yield* appendRows(costFile)([row]);

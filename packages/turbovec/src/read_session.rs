@@ -18,16 +18,16 @@ const MAX_BYTES: usize = 1_048_576;
 /// text matches are dropped (`text_unavailable`) and the read goes on, instead of the whole read
 /// failing on a slow text query.
 const TEXT_RESERVE: Duration = Duration::from_millis(600);
-// The lexical index holds a memory entry as it was when its last journaled change was applied; a change
-// still pending means the index may hold text, a project or a memory entry this snapshot no longer has.
-// Blank and suppressed memory entries need no check here: the indexer leaves them out, and suppressing or
-// restoring a memory entry is journaled like any change.
+// The lexical index holds a memory node as it was when its last journaled change was applied; a change
+// still pending means the index may hold text, a project or a memory node this snapshot no longer has.
+// Blank and suppressed memory nodes need no check here: the indexer leaves them out, and suppressing or
+// restoring a memory node is journaled like any change.
 const LEXICAL_CURRENT: &str =
-    "NOT EXISTS (SELECT 1 FROM lexical_changes c WHERE c.memory_entry_seq = memory_entry.seq)";
+    "NOT EXISTS (SELECT 1 FROM lexical_changes c WHERE c.memory_node_seq = memory_node.seq)";
 /// How many lexical hits a channel asks for, per hit it keeps: hits the snapshot drops (a change
-/// not yet applied, a suppressed memory entry) leave room for the next ones.
+/// not yet applied, a suppressed memory node) leave room for the next ones.
 const LEXICAL_DEPTH: usize = 2;
-/// The first chunk vector id (`memory_entry_vector_chunks`' CHECK); a vector id below it is its memory entry's seq.
+/// The first chunk vector id (`memory_node_vector_chunks`' CHECK); a vector id below it is its memory node's seq.
 const CHUNK_VECTOR_ID_FLOOR: u64 = 1 << 52;
 /// Ids per statement when reading owners: well below SQLite's bound on variables.
 const OWNER_IDS_PER_STATEMENT: usize = 1000;
@@ -42,7 +42,7 @@ pub struct NativeReadInput {
     pub short_terms: Vec<String>,
     /// The question, split into morph terms by the lexical index's own analysis.
     pub morph_query: String,
-    /// Only memory entries stored before this seq are read: what memory held when that memory entry was stored.
+    /// Only memory nodes stored before this seq are read: what memory held when that memory node was stored.
     pub before_seq: Option<i64>,
     pub vector_k: u32,
     pub text_k: u32,
@@ -201,7 +201,7 @@ fn scope(projects: &[String]) -> String {
         vec!["?"; projects.len()].join(",")
     }
 }
-/// The ids of the `seqs` this snapshot searches as the lexical index holds them: memory entries of the
+/// The ids of the `seqs` this snapshot searches as the lexical index holds them: memory nodes of the
 /// allowed projects with no journaled change pending.
 fn lexical_ids(
     connection: &Connection,
@@ -215,7 +215,7 @@ fn lexical_ids(
         return Ok(ids);
     }
     let sql = format!(
-        "SELECT memory_entry.seq, memory_entry.id FROM memory_entries memory_entry WHERE memory_entry.seq IN ({}) AND memory_entry.project_id IN ({}) AND {LEXICAL_CURRENT}",
+        "SELECT memory_node.seq, memory_node.id FROM memory_nodes memory_node WHERE memory_node.seq IN ({}) AND memory_node.project_id IN ({}) AND {LEXICAL_CURRENT}",
         vec!["?"; seqs.len()].join(","),
         scope(projects)
     );
@@ -252,9 +252,9 @@ struct Checked<'a> {
     projects: &'a [String],
     before_seq: Option<i64>,
 }
-/// The memory entry ids of the `hits` (vector id, parent seq, score) this snapshot still searches: the
+/// The memory node ids of the `hits` (vector id, parent seq, score) this snapshot still searches: the
 /// vector is the embedder's current one for its parent (a chunk still mapped to it, or a one-vector
-/// memory entry's own seq), the parent is in an allowed project and before `before_seq`, and it is not
+/// memory node's own seq), the parent is in an allowed project and before `before_seq`, and it is not
 /// waiting to leave the index. A hit the index holds but the snapshot does not is left out.
 fn checked(
     connection: &Connection,
@@ -264,12 +264,12 @@ fn checked(
 ) -> std::result::Result<HashMap<u64, String>, SearchStatus> {
     let marks = |count: usize| vec!["?"; count].join(",");
     let bounded = if snapshot.before_seq.is_some() {
-        " AND memory_entry.seq<?"
+        " AND memory_node.seq<?"
     } else {
         ""
     };
     let sql = format!(
-        "SELECT COALESCE(c.vector_id,memory_entry.seq),memory_entry.id FROM memory_entries memory_entry JOIN memory_entry_vectors v ON v.memory_entry_seq=memory_entry.seq AND v.embedder=? LEFT JOIN memory_entry_vector_chunks c ON c.memory_entry_seq=memory_entry.seq AND c.embedder=v.embedder AND c.vector_id IN ({}) WHERE memory_entry.seq IN ({}) AND memory_entry.project_id IN ({}){bounded} AND NOT EXISTS (SELECT 1 FROM memory_vector_removals r WHERE r.memory_entry_seq=v.memory_entry_seq AND r.embedder=v.embedder)",
+        "SELECT COALESCE(c.vector_id,memory_node.seq),memory_node.id FROM memory_nodes memory_node JOIN memory_node_vectors v ON v.memory_node_seq=memory_node.seq AND v.embedder=? LEFT JOIN memory_node_vector_chunks c ON c.memory_node_seq=memory_node.seq AND c.embedder=v.embedder AND c.vector_id IN ({}) WHERE memory_node.seq IN ({}) AND memory_node.project_id IN ({}){bounded} AND NOT EXISTS (SELECT 1 FROM memory_vector_removals r WHERE r.memory_node_seq=v.memory_node_seq AND r.embedder=v.embedder)",
         marks(hits.len()),
         marks(hits.len()),
         scope(snapshot.projects)
@@ -292,8 +292,8 @@ fn checked(
     while let Some(row) = rows.next().map_err(|_| SearchStatus::ReadFailed)? {
         check()?;
         let id: i64 = row.get(0).map_err(|_| SearchStatus::ReadFailed)?;
-        let memory_entry: String = row.get(1).map_err(|_| SearchStatus::ReadFailed)?;
-        current.insert(id as u64, memory_entry);
+        let memory_node: String = row.get(1).map_err(|_| SearchStatus::ReadFailed)?;
+        current.insert(id as u64, memory_node);
     }
     Ok(current)
 }
@@ -365,10 +365,10 @@ impl MemoryReadSession {
             unusable: std::cell::Cell::new(false),
         })
     }
-    /// The parent memory entry seq and holder of each of `ids` the database has: a chunk through its
-    /// mapping row, a one-vector memory entry through its seq. Many ids are read by scanning the mapping
-    /// table and the conversation index in order: looking each memory entry up by seq reads one table page
-    /// per memory entry, seconds on a cold multi-GB database.
+    /// The parent memory node seq and holder of each of `ids` the database has: a chunk through its
+    /// mapping row, a one-vector memory node through its seq. Many ids are read by scanning the mapping
+    /// table and the conversation index in order: looking each memory node up by seq reads one table page
+    /// per memory node, seconds on a cold multi-GB database.
     pub(crate) fn owners_of(
         &self,
         ids: &[u64],
@@ -538,10 +538,10 @@ impl MemoryReadSession {
             let vectors = index.read().map_err(|_| SearchStatus::IndexFailed)?;
             let inner = &vectors.index;
             // The allowlist comes from the index's own owners: the vectors of the allowed
-            // projects' conversations and of their memory entries outside a conversation, before
+            // projects' conversations and of their memory nodes outside a conversation, before
             // `before_seq`. What is stale there (a vector not committed yet, waiting to be
-            // removed, or left by a re-embedded memory entry) is dropped when its hit is checked against
-            // this snapshot below, so the cost here follows the allowed vectors, not every memory entry.
+            // removed, or left by a re-embedded memory node) is dropped when its hit is checked against
+            // this snapshot below, so the cost here follows the allowed vectors, not every memory node.
             let mut allowed = Vec::new();
             let mut parents: HashMap<u64, u64> = HashMap::new();
             if input.query.is_some()
@@ -591,7 +591,7 @@ impl MemoryReadSession {
                 check()?;
                 let k = input.vector_k as usize;
                 let mut remaining = allowed;
-                // Parents with a checked hit, and those hits: score, vector id, memory entry id.
+                // Parents with a checked hit, and those hits: score, vector id, memory node id.
                 let mut accepted = HashSet::new();
                 let mut found: Vec<(f32, u64, String)> = Vec::new();
                 let mut found_bytes = 0usize;
@@ -653,13 +653,13 @@ impl MemoryReadSession {
                             break;
                         }
                         match current.get(&id) {
-                            Some(memory_entry) => {
-                                found_bytes = found_bytes.saturating_add(memory_entry.len());
+                            Some(memory_node) => {
+                                found_bytes = found_bytes.saturating_add(memory_node.len());
                                 if found_bytes > input.output_budget_bytes as usize {
                                     return Err(SearchStatus::BudgetExceeded);
                                 }
                                 accepted.insert(parent);
-                                found.push((score, id, memory_entry.clone()));
+                                found.push((score, id, memory_node.clone()));
                             }
                             None => {
                                 rejected.insert(id);
@@ -676,10 +676,10 @@ impl MemoryReadSession {
                 if !out.vector_unavailable {
                     // A later round can hold a parent's second chunk above an earlier round's hit.
                     found.sort_by(|left, right| right.0.total_cmp(&left.0));
-                    for (score, id, memory_entry) in found {
+                    for (score, id, memory_node) in found {
                         out.vector_seqs.push(id.to_string());
                         out.vector_scores.push(score as f64);
-                        out.vector_ids.push(memory_entry);
+                        out.vector_ids.push(memory_node);
                     }
                 }
             }
@@ -850,11 +850,11 @@ fn owners_listed(
         Ok(())
     };
     for batch in chunks.chunks(OWNER_IDS_PER_STATEMENT) {
-        read("SELECT c.vector_id, c.memory_entry_seq, memory_entry.session_id, memory_entry.project_id FROM memory_entry_vector_chunks c JOIN memory_entries memory_entry ON memory_entry.seq=c.memory_entry_seq WHERE c.vector_id IN ({ids})", batch)?;
+        read("SELECT c.vector_id, c.memory_node_seq, memory_node.session_id, memory_node.project_id FROM memory_node_vector_chunks c JOIN memory_nodes memory_node ON memory_node.seq=c.memory_node_seq WHERE c.vector_id IN ({ids})", batch)?;
     }
     for batch in seqs.chunks(OWNER_IDS_PER_STATEMENT) {
         read(
-            "SELECT memory_entry.seq, memory_entry.seq, memory_entry.session_id, memory_entry.project_id FROM memory_entries memory_entry WHERE memory_entry.seq IN ({ids})",
+            "SELECT memory_node.seq, memory_node.seq, memory_node.session_id, memory_node.project_id FROM memory_nodes memory_node WHERE memory_node.seq IN ({ids})",
             batch,
         )?;
     }
@@ -862,7 +862,7 @@ fn owners_listed(
 }
 
 /// [`MemoryReadSession::owners_of`] by scanning: the chunk mappings (a covering index), the
-/// conversation of every memory entry (`memory_entries_session`, covering), and the project of the few memory entries outside
+/// conversation of every memory node (`memory_nodes_session`, covering), and the project of the few memory nodes outside
 /// a conversation.
 fn owners_scanned(
     connection: &Connection,
@@ -875,7 +875,7 @@ fn owners_scanned(
         .map(|id| (*id, *id))
         .collect();
     let mut statement =
-        connection.prepare("SELECT vector_id, memory_entry_seq FROM memory_entry_vector_chunks")?;
+        connection.prepare("SELECT vector_id, memory_node_seq FROM memory_node_vector_chunks")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let id = row.get::<_, i64>(0)? as u64;
@@ -887,11 +887,11 @@ fn owners_scanned(
     let mut holder_of: HashMap<u64, Holder> = HashMap::with_capacity(parents.len());
     for (sql, holder) in [
         (
-            "SELECT seq, session_id FROM memory_entries WHERE session_id IS NOT NULL",
+            "SELECT seq, session_id FROM memory_nodes WHERE session_id IS NOT NULL",
             Holder::Session as fn(String) -> Holder,
         ),
         (
-            "SELECT seq, project_id FROM memory_entries WHERE session_id IS NULL",
+            "SELECT seq, project_id FROM memory_nodes WHERE session_id IS NULL",
             Holder::Project,
         ),
     ] {
@@ -972,14 +972,14 @@ mod tests {
         let connection = Connection::open_in_memory().unwrap();
         connection
             .execute_batch(
-                "CREATE TABLE memory_entries(seq INTEGER PRIMARY KEY, id TEXT, project_id TEXT, session_id TEXT);
-                CREATE TABLE memory_entry_vectors(memory_entry_seq INTEGER, embedder TEXT);
-                CREATE TABLE memory_entry_vector_chunks(vector_id INTEGER PRIMARY KEY, memory_entry_seq INTEGER, embedder TEXT);
-                CREATE TABLE memory_vector_removals(memory_entry_seq INTEGER, embedder TEXT);
-                INSERT INTO memory_entries VALUES (1,'whole','p','s'),(2,'chunked','p','s'),(3,'removing','p','s'),
+                "CREATE TABLE memory_nodes(seq INTEGER PRIMARY KEY, id TEXT, project_id TEXT, session_id TEXT);
+                CREATE TABLE memory_node_vectors(memory_node_seq INTEGER, embedder TEXT);
+                CREATE TABLE memory_node_vector_chunks(vector_id INTEGER PRIMARY KEY, memory_node_seq INTEGER, embedder TEXT);
+                CREATE TABLE memory_vector_removals(memory_node_seq INTEGER, embedder TEXT);
+                INSERT INTO memory_nodes VALUES (1,'whole','p','s'),(2,'chunked','p','s'),(3,'removing','p','s'),
                   (4,'elsewhere','q','t'),(5,'later','p','s'),(6,'unpublished','p','s'),(7,'topic','p',NULL);
-                INSERT INTO memory_entry_vectors VALUES (1,'e'),(2,'e'),(3,'e'),(4,'e'),(5,'e');
-                INSERT INTO memory_entry_vector_chunks VALUES (4503599627370496,2,'e'),(4503599627370498,3,'e'),
+                INSERT INTO memory_node_vectors VALUES (1,'e'),(2,'e'),(3,'e'),(4,'e'),(5,'e');
+                INSERT INTO memory_node_vector_chunks VALUES (4503599627370496,2,'e'),(4503599627370498,3,'e'),
                   (4503599627370499,4,'e'),(4503599627370500,5,'e');
                 INSERT INTO memory_vector_removals VALUES (3,'e');",
             )
@@ -991,7 +991,7 @@ mod tests {
     }
     #[test]
     #[cfg(feature = "test-sqlite")]
-    fn owners_are_read_by_chunk_mapping_or_memory_entry_seq() {
+    fn owners_are_read_by_chunk_mapping_or_memory_node_seq() {
         let reader = hit_fixture();
         let owners = reader
             .owners_of(&[1, 7, 4503599627370496, 4503599627370497])
@@ -1022,9 +1022,9 @@ mod tests {
             projects: &projects,
             before_seq: Some(5),
         };
-        // Current: the one-vector memory entry 1 and memory entry 2's mapped chunk. Dropped: memory entry 2's unmapped
-        // chunk, memory entry 3 waiting to leave, memory entry 4 of another project, memory entry 5 after `before_seq`,
-        // memory entry 6 with no vector row.
+        // Current: the one-vector memory node 1 and memory node 2's mapped chunk. Dropped: memory node 2's unmapped
+        // chunk, memory node 3 waiting to leave, memory node 4 of another project, memory node 5 after `before_seq`,
+        // memory node 6 with no vector row.
         let hits = [
             (1, 1, 0.9),
             (4503599627370496, 2, 0.8),
@@ -1085,7 +1085,7 @@ mod tests {
                 .as_nanos()
         ));
         let writer = Connection::open(&path).unwrap();
-        writer.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE memory_entries(seq INTEGER PRIMARY KEY); INSERT INTO memory_entries VALUES(1)").unwrap();
+        writer.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE memory_nodes(seq INTEGER PRIMARY KEY); INSERT INTO memory_nodes VALUES(1)").unwrap();
         let connection = Connection::open_with_flags(
             &path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -1100,20 +1100,20 @@ mod tests {
         connection.execute_batch("BEGIN DEFERRED").unwrap();
         let count = || {
             connection
-                .query_row("SELECT count(*) FROM memory_entries", [], |r| {
+                .query_row("SELECT count(*) FROM memory_nodes", [], |r| {
                     r.get::<_, i64>(0)
                 })
                 .unwrap()
         };
         assert_eq!(count(), 1);
         writer
-            .execute_batch("INSERT INTO memory_entries VALUES(2)")
+            .execute_batch("INSERT INTO memory_nodes VALUES(2)")
             .unwrap();
         assert_eq!(count(), 1);
         connection.execute_batch("ROLLBACK").unwrap();
         assert_eq!(count(), 2);
         assert!(connection
-            .execute_batch("INSERT INTO memory_entries VALUES(3)")
+            .execute_batch("INSERT INTO memory_nodes VALUES(3)")
             .is_err());
         drop(reader);
         drop(writer);
@@ -1131,7 +1131,7 @@ mod tests {
                 .as_nanos()
         ));
         let writer = Connection::open(&path).unwrap();
-        writer.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE memory_entries(seq INTEGER PRIMARY KEY); INSERT INTO memory_entries VALUES(1)").unwrap();
+        writer.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE memory_nodes(seq INTEGER PRIMARY KEY); INSERT INTO memory_nodes VALUES(1)").unwrap();
         // Standalone Rust test has no Node/N-API runtime; exercise the real guard
         // with the constructor's read-only connection flags, not its SDK errors.
         let connection = Connection::open_with_flags(
@@ -1148,7 +1148,7 @@ mod tests {
         connection.execute_batch("BEGIN DEFERRED").unwrap();
         assert_eq!(
             connection
-                .query_row("SELECT count(*) FROM memory_entries", [], |r| r
+                .query_row("SELECT count(*) FROM memory_nodes", [], |r| r
                     .get::<_, i64>(0))
                 .unwrap(),
             1
@@ -1161,7 +1161,7 @@ mod tests {
             };
             connection.progress_handler(1, Some(|| true));
             let error = connection
-                .query_row("SELECT count(*) FROM memory_entries", [], |r| {
+                .query_row("SELECT count(*) FROM memory_nodes", [], |r| {
                     r.get::<_, i64>(0)
                 })
                 .unwrap_err();
@@ -1171,11 +1171,11 @@ mod tests {
             assert!(guard.finish());
         }
         writer
-            .execute_batch("INSERT INTO memory_entries VALUES(2)")
+            .execute_batch("INSERT INTO memory_nodes VALUES(2)")
             .unwrap();
         assert_eq!(
             connection
-                .query_row("SELECT count(*) FROM memory_entries", [], |r| r
+                .query_row("SELECT count(*) FROM memory_nodes", [], |r| r
                     .get::<_, i64>(0))
                 .unwrap(),
             2
@@ -1190,9 +1190,9 @@ mod tests {
     }
     #[test]
     #[cfg(feature = "test-sqlite")]
-    fn lexical_hits_keep_only_current_memory_entries_of_allowed_projects() {
+    fn lexical_hits_keep_only_current_memory_nodes_of_allowed_projects() {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch("CREATE TABLE memory_entries(seq INTEGER PRIMARY KEY,id TEXT,project_id TEXT); CREATE TABLE lexical_changes(id INTEGER PRIMARY KEY,memory_entry_seq INTEGER); INSERT INTO memory_entries VALUES(1,'a','p'),(2,'b','p'),(3,'c','q'),(4,'d','p'),(5,'e','p'); INSERT INTO lexical_changes(memory_entry_seq) VALUES(4);").unwrap();
+        c.execute_batch("CREATE TABLE memory_nodes(seq INTEGER PRIMARY KEY,id TEXT,project_id TEXT); CREATE TABLE lexical_changes(id INTEGER PRIMARY KEY,memory_node_seq INTEGER); INSERT INTO memory_nodes VALUES(1,'a','p'),(2,'b','p'),(3,'c','q'),(4,'d','p'),(5,'e','p'); INSERT INTO lexical_changes(memory_node_seq) VALUES(4);").unwrap();
         let projects = vec!["p".to_string()];
         // Another project's (3), changed since the index took it (4), gone (6).
         let seqs = [5, 4, 3, 2, 1, 6];
@@ -1210,12 +1210,12 @@ mod tests {
         // The text deadline interrupts a SELECT through the progress handler; the read goes on in
         // the same snapshot for the morph stage, so the interrupt must not end the transaction.
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch("CREATE TABLE memory_entries(seq INTEGER PRIMARY KEY, text TEXT); WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM r WHERE i<20000) INSERT INTO memory_entries SELECT i, 'x' || i FROM r; BEGIN DEFERRED;").unwrap();
+        c.execute_batch("CREATE TABLE memory_nodes(seq INTEGER PRIMARY KEY, text TEXT); WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM r WHERE i<20000) INSERT INTO memory_nodes SELECT i, 'x' || i FROM r; BEGIN DEFERRED;").unwrap();
         let interrupt = Arc::new(Mutex::new(Some(Instant::now())));
         let flag = interrupt.clone();
         c.progress_handler(100, Some(move || flag.lock().unwrap().is_some()));
         let error = c
-            .query_row("SELECT count(*) FROM memory_entries a JOIN memory_entries b ON instr(a.text, b.text) > 0", [], |r| r.get::<_, i64>(0))
+            .query_row("SELECT count(*) FROM memory_nodes a JOIN memory_nodes b ON instr(a.text, b.text) > 0", [], |r| r.get::<_, i64>(0))
             .unwrap_err();
         assert!(
             matches!(error, rusqlite::Error::SqliteFailure(ref code, _) if code.code == rusqlite::ErrorCode::OperationInterrupted)
@@ -1223,7 +1223,7 @@ mod tests {
         *interrupt.lock().unwrap() = None;
         assert!(!c.is_autocommit());
         assert_eq!(
-            c.query_row("SELECT count(*) FROM memory_entries", [], |r| r
+            c.query_row("SELECT count(*) FROM memory_nodes", [], |r| r
                 .get::<_, i64>(0))
                 .unwrap(),
             20000

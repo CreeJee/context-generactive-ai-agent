@@ -1,35 +1,35 @@
 import { HashMap, HashSet, Iterable } from "effect";
 import { Array as Arr, Option, Context, Effect, Layer, Schema, Stream } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { MemoryLinkKind } from "./links.ts";
+import { MemoryEdgeKind } from "./edges.ts";
 import { hasStatementText } from "./maintenance-rules.ts";
-import { MemoryEntry, memoryEntryJsonSql } from "./entries.ts";
+import { MemoryNode, memoryNodeJsonSql } from "./nodes.ts";
 
 export interface Hop {
-  readonly memoryEntryId: string;
-  readonly kind: MemoryLinkKind;
+  readonly memoryNodeId: string;
+  readonly kind: MemoryEdgeKind;
   /** `out`: followed from→to. `in`: followed to→from. */
   readonly direction: "out" | "in";
 }
 
 export interface Visit {
-  readonly memoryEntry: MemoryEntry;
+  readonly memoryNode: MemoryNode;
   readonly utility: number;
   readonly seedId: string;
-  /** Hops from the seed to this memory entry; empty for the seed itself. */
+  /** Hops from the seed to this memory node; empty for the seed itself. */
   readonly path: readonly Hop[];
 }
 
 export interface TraverseOptions {
-  /** Stop after this many memory entries are expanded, including empty structural bridge memory entries. */
+  /** Stop after this many memory nodes are expanded, including empty structural bridge memory nodes. */
   readonly budget: number;
-  /** Do not expand memory entries below this utility. */
+  /** Do not expand memory nodes below this utility. */
   readonly minUtility: number;
-  /** Only visit memory entries owned by these projects. */
+  /** Only visit memory nodes owned by these projects. */
   readonly projectIds: readonly string[];
-  /** Only visit memory entries stored before this seq. */
+  /** Only visit memory nodes stored before this seq. */
   readonly beforeSeq?: number;
-  /** Keep empty memory entries as traversal bridges without returning them as search matches. */
+  /** Keep empty memory nodes as traversal bridges without returning them as search matches. */
   readonly includeEmpty?: boolean;
 }
 
@@ -40,18 +40,18 @@ export interface TraverseResult {
 }
 
 export interface Provenance {
-  /** From the memory entry itself back to the user statement that caused it. */
-  readonly chain: readonly MemoryEntry[];
-  /** Later statements that correct or retract any memory entry in the chain. */
+  /** From the memory node itself back to the user statement that caused it. */
+  readonly chain: readonly MemoryNode[];
+  /** Later statements that correct or retract any memory node in the chain. */
   readonly challengedBy: readonly {
-    readonly memoryEntry: MemoryEntry;
+    readonly memoryNode: MemoryNode;
     readonly kind: "corrects" | "retracts";
     readonly target: string;
   }[];
 }
 
 interface Candidate {
-  readonly memoryEntryId: string;
+  readonly memoryNodeId: string;
   readonly utility: number;
   readonly seedId: string;
   readonly path: readonly Hop[];
@@ -60,23 +60,23 @@ interface Candidate {
 /** A traversal so far. `complete` is set once it ends. */
 interface Walk {
   readonly frontier: ReadonlyArray<Candidate>;
-  /** The best utility queued for each `memoryEntryId`. */
+  /** The best utility queued for each `memoryNodeId`. */
   readonly best: HashMap.HashMap<string, number>;
   readonly visited: HashSet.HashSet<string>;
   readonly visits: ReadonlyArray<Visit>;
   readonly complete: Option.Option<boolean>;
 }
 
-const isToolStructureLink = (kind: MemoryLinkKind) => kind === "calls" || kind === "returns";
+const isToolStructureLink = (kind: MemoryEdgeKind) => kind === "calls" || kind === "returns";
 const hasClimbedTool = (path: ReadonlyArray<Hop>) =>
   path.some((hop) => isToolStructureLink(hop.kind) && hop.direction === "in");
 
-/** Whether a candidate at `utility` beats every one queued for that memory entry so far. */
-const improves = (best: HashMap.HashMap<string, number>, memoryEntryId: string, utility: number) =>
-  utility > Option.getOrElse(HashMap.get(best, memoryEntryId), () => 0);
+/** Whether a candidate at `utility` beats every one queued for that memory node so far. */
+const improves = (best: HashMap.HashMap<string, number>, memoryNodeId: string, utility: number) =>
+  utility > Option.getOrElse(HashMap.get(best, memoryNodeId), () => 0);
 
 /**
- * The candidates, in order, that improve on the best utility known for their memory entry (an earlier one
+ * The candidates, in order, that improve on the best utility known for their memory node (an earlier one
  * of them included), and the best utilities after them.
  */
 const improving = (best: HashMap.HashMap<string, number>, candidates: ReadonlyArray<Candidate>) => {
@@ -84,8 +84,8 @@ const improving = (best: HashMap.HashMap<string, number>, candidates: ReadonlyAr
     candidates,
     best,
     (best, candidate): readonly [HashMap.HashMap<string, number>, Option.Option<Candidate>] =>
-      improves(best, candidate.memoryEntryId, candidate.utility)
-        ? [HashMap.set(best, candidate.memoryEntryId, candidate.utility), Option.some(candidate)]
+      improves(best, candidate.memoryNodeId, candidate.utility)
+        ? [HashMap.set(best, candidate.memoryNodeId, candidate.utility), Option.some(candidate)]
         : [best, Option.none()],
   );
   return { best: after, added: Arr.getSomes(kept) };
@@ -102,7 +102,7 @@ const allowsTraversalHop = ({
   next,
 }: {
   readonly path: ReadonlyArray<Hop>;
-  readonly next: { readonly kind: MemoryLinkKind; readonly direction: Hop["direction"] };
+  readonly next: { readonly kind: MemoryEdgeKind; readonly direction: Hop["direction"] };
 }): boolean => {
   if (next.direction !== "out") return true;
   if (next.kind === "calls") return !hasClimbedTool(path);
@@ -114,33 +114,33 @@ const allowsTraversalHop = ({
 };
 
 const Neighbor = Schema.Struct({
-  memoryEntryId: Schema.String,
-  kind: MemoryLinkKind,
+  memoryNodeId: Schema.String,
+  kind: MemoryEdgeKind,
   direction: Schema.Literals(["out", "in"]),
   weight: Schema.Finite,
 });
 
 const VisitRow = Schema.Struct({
-  memoryEntry: Schema.fromJsonString(MemoryEntry),
+  memoryNode: Schema.fromJsonString(MemoryNode),
   neighbors: Schema.fromJsonString(Schema.Array(Neighbor)),
 });
 
 const ChangeKind = Schema.Literals(["corrects", "retracts"]);
 
 const ProvenanceRow = Schema.Struct({
-  chain: Schema.fromJsonString(Schema.Array(MemoryEntry)),
+  chain: Schema.fromJsonString(Schema.Array(MemoryNode)),
   challengedBy: Schema.fromJsonString(
     Schema.Array(
-      Schema.Struct({ memoryEntry: MemoryEntry, kind: ChangeKind, target: Schema.String }),
+      Schema.Struct({ memoryNode: MemoryNode, kind: ChangeKind, target: Schema.String }),
     ),
   ),
 });
 
-/** The memory links could not be read; the cause stays with the error. */
-export class MemoryLinkReadFailed extends Schema.TaggedError<
-  MemoryLinkReadFailed,
+/** The memory edges could not be read; the cause stays with the error. */
+export class MemoryEdgeReadFailed extends Schema.TaggedError<
+  MemoryEdgeReadFailed,
   { readonly brand: unique symbol }
->()("MemoryLinkReadFailed", {
+>()("MemoryEdgeReadFailed", {
   cause: Schema.Defect(),
 }) {}
 
@@ -150,26 +150,26 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: VisitRow,
     execute: (id) => sql`
-      SELECT ${sql.literal(memoryEntryJsonSql("memory_entry"))} AS "memoryEntry",
-        (SELECT json_group_array(json_object('memoryEntryId', neighbor.memory_entry_id, 'kind', neighbor.kind,
+      SELECT ${sql.literal(memoryNodeJsonSql("memory_node"))} AS "memoryNode",
+        (SELECT json_group_array(json_object('memoryNodeId', neighbor.memory_node_id, 'kind', neighbor.kind,
             'direction', neighbor.direction, 'weight', neighbor.weight))
           FROM (
-            SELECT memory_link.to_id AS memory_entry_id, memory_link.kind, 'out' AS direction, memory_link.weight
-            FROM memory_links memory_link JOIN memory_entries target ON target.id = memory_link.to_id
-            WHERE memory_link.from_id = memory_entry.id
-              AND NOT (memory_link.kind = 'next' AND target.kind IN ('tool_call', 'tool_result'))
+            SELECT memory_edge.to_id AS memory_node_id, memory_edge.kind, 'out' AS direction, memory_edge.weight
+            FROM memory_edges memory_edge JOIN memory_nodes target ON target.id = memory_edge.to_id
+            WHERE memory_edge.from_id = memory_node.id
+              AND NOT (memory_edge.kind = 'next' AND target.kind IN ('tool_call', 'tool_result'))
             UNION ALL
-            SELECT memory_link.from_id AS memory_entry_id, memory_link.kind, 'in' AS direction, memory_link.weight
-            FROM memory_links memory_link JOIN memory_entries target ON target.id = memory_link.from_id
-            WHERE memory_link.to_id = memory_entry.id
-              AND NOT (memory_link.kind = 'next' AND target.kind IN ('tool_call', 'tool_result'))
+            SELECT memory_edge.from_id AS memory_node_id, memory_edge.kind, 'in' AS direction, memory_edge.weight
+            FROM memory_edges memory_edge JOIN memory_nodes target ON target.id = memory_edge.from_id
+            WHERE memory_edge.to_id = memory_node.id
+              AND NOT (memory_edge.kind = 'next' AND target.kind IN ('tool_call', 'tool_result'))
           ) neighbor) AS neighbors
-      FROM memory_entries memory_entry
-      WHERE memory_entry.id = ${id}
-        AND NOT EXISTS (SELECT 1 FROM suppressed_memory_entries suppressed
-          WHERE suppressed.memory_entry_seq = memory_entry.seq)`,
+      FROM memory_nodes memory_node
+      WHERE memory_node.id = ${id}
+        AND NOT EXISTS (SELECT 1 FROM suppressed_memory_nodes suppressed
+          WHERE suppressed.memory_node_seq = memory_node.seq)`,
   });
-  // The chain stops where a memory entry has no cause, or where its cause is already in it. A read
+  // The chain stops where a memory node has no cause, or where its cause is already in it. A read
   // superseded by a later one leaves link walks, but its own provenance still exists: only the
   // start may be suppressed.
   const selectProvenance = SqlSchema.findOneOption({
@@ -177,33 +177,33 @@ const make = Effect.gen(function* () {
     Result: ProvenanceRow,
     execute: (id) => sql`
       WITH RECURSIVE chain(step, id, kind, path) AS (
-        SELECT 0, start.id, start.kind, json_array(start.id) FROM memory_entries start WHERE start.id = ${id}
+        SELECT 0, start.id, start.kind, json_array(start.id) FROM memory_nodes start WHERE start.id = ${id}
 UNION ALL
 SELECT chain.step + 1, cause.id, cause.kind, json_insert(chain.path, '$[#]', cause.id)
-FROM chain JOIN memory_entries cause ON cause.id = CASE chain.kind
-  WHEN 'tool_result' THEN (SELECT memory_link.from_id FROM memory_links memory_link
-    WHERE memory_link.to_id = chain.id AND memory_link.kind = 'returns' LIMIT 1)
-  WHEN 'tool_call' THEN (SELECT memory_link.from_id FROM memory_links memory_link
-    WHERE memory_link.to_id = chain.id AND memory_link.kind = 'calls' LIMIT 1)
-  WHEN 'assistant' THEN (SELECT memory_link.to_id FROM memory_links memory_link
-    WHERE memory_link.from_id = chain.id AND memory_link.kind = 'reply' LIMIT 1)
+FROM chain JOIN memory_nodes cause ON cause.id = CASE chain.kind
+  WHEN 'tool_result' THEN (SELECT memory_edge.from_id FROM memory_edges memory_edge
+    WHERE memory_edge.to_id = chain.id AND memory_edge.kind = 'returns' LIMIT 1)
+  WHEN 'tool_call' THEN (SELECT memory_edge.from_id FROM memory_edges memory_edge
+    WHERE memory_edge.to_id = chain.id AND memory_edge.kind = 'calls' LIMIT 1)
+  WHEN 'assistant' THEN (SELECT memory_edge.to_id FROM memory_edges memory_edge
+    WHERE memory_edge.from_id = chain.id AND memory_edge.kind = 'reply' LIMIT 1)
 END
-WHERE NOT EXISTS (SELECT 1 FROM suppressed_memory_entries suppressed
-    WHERE suppressed.memory_entry_seq = cause.seq)
+WHERE NOT EXISTS (SELECT 1 FROM suppressed_memory_nodes suppressed
+    WHERE suppressed.memory_node_seq = cause.seq)
   AND NOT EXISTS (SELECT 1 FROM json_each(chain.path) visited
     WHERE visited.value = cause.id))
       SELECT
-json_group_array(json(${sql.literal(memoryEntryJsonSql("memory_entry"))}) ORDER BY chain.step) AS chain,
+json_group_array(json(${sql.literal(memoryNodeJsonSql("memory_node"))}) ORDER BY chain.step) AS chain,
         (SELECT json_group_array(json_object(
-            'memoryEntry', json(${sql.literal(memoryEntryJsonSql("source_entry"))}),
-'kind', memory_link.kind,
-'target', memory_link.to_id) ORDER BY target.step, memory_link.kind, memory_link.rowid)
+            'memoryNode', json(${sql.literal(memoryNodeJsonSql("source_entry"))}),
+'kind', memory_edge.kind,
+'target', memory_edge.to_id) ORDER BY target.step, memory_edge.kind, memory_edge.rowid)
           FROM chain target
-          JOIN memory_links memory_link ON memory_link.to_id = target.id AND memory_link.kind IN ('corrects', 'retracts')
-          JOIN memory_entries source_entry ON source_entry.id = memory_link.from_id
-          WHERE NOT EXISTS (SELECT 1 FROM suppressed_memory_entries suppressed
-WHERE suppressed.memory_entry_seq = source_entry.seq)) AS "challengedBy"
-      FROM chain JOIN memory_entries memory_entry ON memory_entry.id = chain.id
+          JOIN memory_edges memory_edge ON memory_edge.to_id = target.id AND memory_edge.kind IN ('corrects', 'retracts')
+          JOIN memory_nodes source_entry ON source_entry.id = memory_edge.from_id
+          WHERE NOT EXISTS (SELECT 1 FROM suppressed_memory_nodes suppressed
+WHERE suppressed.memory_node_seq = source_entry.seq)) AS "challengedBy"
+      FROM chain JOIN memory_nodes memory_node ON memory_node.id = chain.id
       HAVING count(*) > 0`,
   });
   const traverse = (seeds: Iterable<readonly [string, number]>, options: TraverseOptions) =>
@@ -211,15 +211,15 @@ WHERE suppressed.memory_entry_seq = source_entry.seq)) AS "challengedBy"
       const allowed = HashSet.fromIterable(options.projectIds);
       const seeded = improving(
         HashMap.empty(),
-        Array.from(seeds, ([memoryEntryId, utility]) => ({
-          memoryEntryId,
+        Array.from(seeds, ([memoryNodeId, utility]) => ({
+          memoryNodeId,
           utility,
-          seedId: memoryEntryId,
+          seedId: memoryNodeId,
           path: [],
         })),
       );
       const seedIds = HashSet.fromIterable(
-        Iterable.map(seeded.added, (candidate) => candidate.memoryEntryId),
+        Iterable.map(seeded.added, (candidate) => candidate.memoryNodeId),
       );
       const queued = { frontier: seeded.added, best: seeded.best };
 
@@ -234,38 +234,38 @@ WHERE suppressed.memory_entry_seq = source_entry.seq)) AS "challengedBy"
           if (candidate === undefined) return { ...walk, complete: Option.some(true) };
           const rest = { ...walk, frontier: Arr.remove(walk.frontier, top) };
           if (
-            HashSet.has(walk.visited, candidate.memoryEntryId) ||
+            HashSet.has(walk.visited, candidate.memoryNodeId) ||
             candidate.utility < options.minUtility
           )
             return rest;
           if (HashSet.size(walk.visited) >= options.budget)
             return { ...rest, complete: Option.some(false) };
 
-          const found = yield* selectVisit(candidate.memoryEntryId);
+          const found = yield* selectVisit(candidate.memoryNodeId);
           if (
             Option.isNone(found) ||
-            !HashSet.has(allowed, found.value.memoryEntry.projectId) ||
-            found.value.memoryEntry.seq >= (options.beforeSeq ?? Number.POSITIVE_INFINITY)
+            !HashSet.has(allowed, found.value.memoryNode.projectId) ||
+            found.value.memoryNode.seq >= (options.beforeSeq ?? Number.POSITIVE_INFINITY)
           )
             return rest;
-          const { memoryEntry, neighbors } = found.value;
-          const visited = HashSet.add(walk.visited, memoryEntry.id);
+          const { memoryNode, neighbors } = found.value;
+          const visited = HashSet.add(walk.visited, memoryNode.id);
           const reached = improving(
             rest.best,
             neighbors.flatMap((next) => {
               const utility = candidate.utility * next.weight;
-              return !HashSet.has(visited, next.memoryEntryId) &&
+              return !HashSet.has(visited, next.memoryNodeId) &&
                 utility >= options.minUtility &&
                 allowsTraversalHop({ path: candidate.path, next })
                 ? [
                     {
-                      memoryEntryId: next.memoryEntryId,
+                      memoryNodeId: next.memoryNodeId,
                       utility,
                       seedId: candidate.seedId,
                       path: [
                         ...candidate.path,
                         {
-                          memoryEntryId: next.memoryEntryId,
+                          memoryNodeId: next.memoryNodeId,
                           kind: next.kind,
                           direction: next.direction,
                         },
@@ -277,16 +277,16 @@ WHERE suppressed.memory_entry_seq = source_entry.seq)) AS "challengedBy"
           );
           const expanded = { frontier: [...rest.frontier, ...reached.added], best: reached.best };
           const preservesSeedIdentity =
-            HashSet.has(seedIds, memoryEntry.id) && candidate.path.length > 0;
+            HashSet.has(seedIds, memoryNode.id) && candidate.path.length > 0;
           return {
             ...expanded,
             visited,
             visits:
-              options.includeEmpty !== false || hasStatementText(memoryEntry.text)
+              options.includeEmpty !== false || hasStatementText(memoryNode.text)
                 ? Arr.append(walk.visits, {
-                    memoryEntry,
+                    memoryNode,
                     utility: candidate.utility,
-                    seedId: preservesSeedIdentity ? memoryEntry.id : candidate.seedId,
+                    seedId: preservesSeedIdentity ? memoryNode.id : candidate.seedId,
                     path: preservesSeedIdentity ? [] : candidate.path,
                   })
                 : walk.visits,
@@ -317,23 +317,23 @@ WHERE suppressed.memory_entry_seq = source_entry.seq)) AS "challengedBy"
           complete: Option.getOrElse(complete, () => true),
         }),
       }) satisfies TraverseResult;
-    }).pipe(Effect.mapError((cause) => MemoryLinkReadFailed.make({ cause })));
+    }).pipe(Effect.mapError((cause) => MemoryEdgeReadFailed.make({ cause })));
 
   const trace = (id: string) =>
     selectProvenance(id).pipe(
       Effect.mapBoth({
         onSuccess: (found): Provenance | null => Option.getOrNull(found),
-        onFailure: (cause) => MemoryLinkReadFailed.make({ cause }),
+        onFailure: (cause) => MemoryEdgeReadFailed.make({ cause }),
       }),
     );
 
   return { traverse, trace };
 });
 
-/** Walks the memory links: outward to explore around a match, backward to prove where it came from. */
-export class MemoryLinkSearch extends Context.Service<
-  MemoryLinkSearch,
+/** Walks the memory edges: outward to explore around a match, backward to prove where it came from. */
+export class MemoryEdgeSearch extends Context.Service<
+  MemoryEdgeSearch,
   Effect.Success<typeof make>
->()("memory-agent/memory/link-search/MemoryLinkSearch") {
-  static readonly layer = Layer.effect(MemoryLinkSearch, make);
+>()("memory-agent/memory/edge-search/MemoryEdgeSearch") {
+  static readonly layer = Layer.effect(MemoryEdgeSearch, make);
 }

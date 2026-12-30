@@ -81,7 +81,7 @@ describe("Claude Code transcripts", () => {
       toolName: "Read",
       toolCallId: "call-1",
       text: 'Read {"file_path":"/app/notes.md"}',
-      // The file a call names becomes a `touches` memory link, so both spellings of the argument count.
+      // The file a call names becomes a `touches` memory edge, so both spellings of the argument count.
       refs: ["/app/notes.md"],
     });
   });

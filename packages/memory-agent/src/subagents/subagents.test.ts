@@ -29,7 +29,7 @@ const read = (id: string, characters: number): ConversationMessage[] => [
 ];
 
 /**
- * What the child's session recorded of `saved`: each tool result is a memory entry, named here
+ * What the child's session recorded of `saved`: each tool result is a memory node, named here
  * `node-<call id>`.
  */
 const recordedIn = (saved: ReadonlyArray<ConversationMessage>): CompactionSources => ({
@@ -44,7 +44,7 @@ const recordedIn = (saved: ReadonlyArray<ConversationMessage>): CompactionSource
         ),
       ),
     ),
-  memoryEntryTexts: () => Effect.succeed(HashMap.empty()),
+  memoryNodeTexts: () => Effect.succeed(HashMap.empty()),
 });
 
 /** A child's request as the conversation's compaction makes it, from the child's own session. */
@@ -73,12 +73,12 @@ it.effect("a child's run past the window's budget leaves its oldest steps and re
     const sent = yield* compacted(messages, messages, 10_000);
     expect(estimateConversation(sent)).toBeLessThanOrEqual(budgetFor(10_000).leaveOutAt / 2);
     // The two steps before the latest ten are left out behind a note that points at their outputs'
-    // memory entries in the child's session. The request and the latest ten calls stay.
+    // memory nodes in the child's session. The request and the latest ten calls stay.
     expect(sent).toHaveLength(messages.length - 3);
     expect(sent[0]?.content).toContain("4 earlier messages");
     expect(sent[0]?.content).toContain("read_file: read_evidence entry-call-0");
     expect(sent[1]).toEqual(messages[0]);
-    // The latest steps' oldest results point at their memory entries.
+    // The latest steps' oldest results point at their memory nodes.
     expect(sent[3]?.content).toBe("[Tool output cleared. Reread: read_evidence entry-call-2]");
     // The latest step's result is what the child asked for to go on: it stays whole.
     expect(sent.at(-1)).toEqual(messages.at(-1));

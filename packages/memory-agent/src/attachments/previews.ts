@@ -29,7 +29,7 @@ const decodeWritten = Schema.decodeUnknownOption(Schema.Struct({ path: Schema.St
 
 /**
  * The picture a tool result carries so the page can show what was drawn. It is a snapshot taken
- * when the file was written: the memory entry that records this result never changes, so neither may the
+ * when the file was written: the memory node that records this result never changes, so neither may the
  * picture it points at, even after the file is edited or deleted.
  */
 export interface DrawingPreview {
@@ -124,7 +124,7 @@ const decodePreview = Schema.decodeUnknownOption(
 const isContentParts = Schema.is(ContentParts);
 
 /**
- * The pictures a tool result names, for tying them to the memory entry that records the result: a
+ * The pictures a tool result names, for tying them to the memory node that records the result: a
  * drawing's preview, or the images it returned (`keptImages`).
  */
 export const picturesIn = (result: JsonValue): ReadonlyArray<string> =>

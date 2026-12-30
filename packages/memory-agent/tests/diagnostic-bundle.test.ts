@@ -30,25 +30,25 @@ const seededSession = Effect.fnUntraced(function* (runs: number) {
         ${failed ? "provider_failed" : null})`;
       const at = (offset: number) =>
         DateTime.formatIso(DateTime.makeUnsafe(1_000 + index * 10 + offset));
-      const memoryEntry = (
+      const memoryNode = (
         id: string,
         kind: string,
         text: string,
         detail: Readonly<Record<string, string | boolean>>,
         offset: number,
       ) =>
-        sql`INSERT INTO memory_entries (id, project_id, session_id, run_id, kind, text, detail, created_at)
+        sql`INSERT INTO memory_nodes (id, project_id, session_id, run_id, kind, text, detail, created_at)
         VALUES (${`${run}-${id}`}, ${project.id}, ${session.id}, ${run}, ${kind}, ${text},
           ${JSON.stringify(detail)}, ${at(offset)})`;
-      yield* memoryEntry("ask", "user", `read file ${index}`, {}, 0);
-      yield* memoryEntry(
+      yield* memoryNode("ask", "user", `read file ${index}`, {}, 0);
+      yield* memoryNode(
         "call",
         "tool_call",
         `{"path":"f${index}"}`,
         { toolCallId: `c${index}`, toolName: "read_file" },
         1,
       );
-      yield* memoryEntry(
+      yield* memoryNode(
         "result",
         "tool_result",
         failed ? `ENOENT f${index} ${"x".repeat(7_000)}` : `contents ${secret}`,
@@ -99,7 +99,7 @@ testAgent()("report evidence bundle", (it) => {
     }),
   );
 
-  it.effect("reads only the session's own runs and memory entries", () =>
+  it.effect("reads only the session's own runs and memory nodes", () =>
     Effect.gen(function* () {
       const { project, session } = yield* seededSession(2);
       yield* seededSession(3);
@@ -117,7 +117,7 @@ testAgent()("report evidence bundle", (it) => {
       const session = yield* (yield* Sessions).create(project.id);
       // A user's message is saved before its run starts and names no run.
       const ask = (id: string, text: string, at: number) =>
-        sql`INSERT INTO memory_entries (id, project_id, session_id, kind, text, detail, created_at)
+        sql`INSERT INTO memory_nodes (id, project_id, session_id, kind, text, detail, created_at)
         VALUES (${id}, ${project.id}, ${session.id}, 'user', ${text}, '{}',
           ${DateTime.formatIso(DateTime.makeUnsafe(at))})`;
       const run = (id: string, startedAt: number) =>

@@ -7,7 +7,7 @@ const encodeDetail = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const describeExcerpt = Effect.fnUntraced(function* (source: Excerpt) {
   const detail = yield* encodeDetail(source.detail);
-  return `Source ${source.id} is a ${source.kind} memory entry in project ${source.projectId}, session ${source.sessionId}, recorded at ${source.recordedAt}. Its detail is ${detail}. The original has ${source.length} UTF-16 units; this excerpt spans [${source.span.start}, ${source.span.end}) in ${source.span.unit} units. Its next offset is ${source.nextOffset}. Exact source text follows:\n${source.text}`;
+  return `Source ${source.id} is a ${source.kind} memory node in project ${source.projectId}, session ${source.sessionId}, recorded at ${source.recordedAt}. Its detail is ${detail}. The original has ${source.length} UTF-16 units; this excerpt spans [${source.span.start}, ${source.span.end}) in ${source.span.unit} units. Its next offset is ${source.nextOffset}. Exact source text follows:\n${source.text}`;
 });
 
 /** Preserve every field and exact source text; vary presentation, not evidence selection. */

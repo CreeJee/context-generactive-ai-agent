@@ -5,7 +5,7 @@ import { Cause, Context, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import { AuthConnectionState, type ModelSelection } from "../providers/contracts.ts";
-import { MemoryEntries } from "../memory/entries.ts";
+import { MemoryNodes } from "../memory/nodes.ts";
 import { GlobalSettings } from "../settings/global.ts";
 import { defaultSummaryStartPercent } from "./compaction-policy.ts";
 import { ApiUsage } from "./api-usage.ts";
@@ -37,7 +37,7 @@ const summaryFailed =
 
 const make = Effect.fnUntraced(function* (automatic: boolean) {
   const scope = yield* Effect.scope;
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const runStore = yield* RunStore;
   const active = yield* ActiveProvider;
   const usageRecords = yield* ApiUsage;
@@ -76,9 +76,9 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
         summaryFailed("load-state"),
       );
       const sources: CompactionSources = {
-        toolResultIds: (toolCallIds) => memoryEntries.toolResultIds(sessionId, toolCallIds),
-        memoryEntryTexts: memoryEntries.texts,
-        userMessages: memoryEntries.userMessages(sessionId),
+        toolResultIds: (toolCallIds) => memoryNodes.toolResultIds(sessionId, toolCallIds),
+        memoryNodeTexts: memoryNodes.texts,
+        userMessages: memoryNodes.userMessages(sessionId),
       };
       const runtime = yield* active.runtime(selection);
       const percent = yield* startPercent;

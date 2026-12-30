@@ -1,6 +1,6 @@
 /**
  * Needs written from past rounds. A round is one run that answered one user message. Rounds are
- * drawn evenly across age (how long before the copy's last memory entry) and language, in an order fixed by
+ * drawn evenly across age (how long before the copy's last memory node) and language, in an order fixed by
  * a hash of the run id, so a larger run keeps the rounds a smaller one drew. The model reads the
  * user's message and the answer and writes what someone might ask later to find it again: a full
  * question and a short search query, both searched for the same need.
@@ -79,27 +79,27 @@ const millisOf = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso
 /** The rounds that can be asked about, from runs with exactly one user message. */
 const candidateRounds = Effect.fn("searchSet.candidateRounds")(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const memoryEntries = yield* SqlSchema.findAll({
+  const memoryNodes = yield* SqlSchema.findAll({
     Request: Schema.Void,
     Result: RoundEntry,
     execute: () => sql`
-      SELECT id, run_id, project_id, kind, text, created_at FROM memory_entries
+      SELECT id, run_id, project_id, kind, text, created_at FROM memory_nodes
       WHERE run_id IS NOT NULL AND kind IN ('user', 'assistant') ORDER BY seq`,
   })(undefined);
   const { at } = yield* SqlSchema.findOne({
     Request: Schema.Void,
     Result: Schema.Struct({ at: Schema.String }),
-    execute: () => sql`SELECT max(created_at) AS at FROM memory_entries`,
+    execute: () => sql`SELECT max(created_at) AS at FROM memory_nodes`,
   })(undefined);
   const last = millisOf(at);
-  return Object.values(Arr.groupBy(memoryEntries, (memoryEntry) => memoryEntry.run_id)).flatMap(
+  return Object.values(Arr.groupBy(memoryNodes, (memoryNode) => memoryNode.run_id)).flatMap(
     (run): ReadonlyArray<Round> => {
-      const users = run.filter((memoryEntry) => memoryEntry.kind === "user");
+      const users = run.filter((memoryNode) => memoryNode.kind === "user");
       // The final answer, which usually sums the round up.
       const answer = Arr.findLast(
         run,
-        (memoryEntry) =>
-          memoryEntry.kind === "assistant" && memoryEntry.text.trim().length >= minAnswerCharacters,
+        (memoryNode) =>
+          memoryNode.kind === "assistant" && memoryNode.text.trim().length >= minAnswerCharacters,
       );
       const user = Option.filter(
         Arr.head(users),

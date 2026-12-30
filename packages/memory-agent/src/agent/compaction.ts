@@ -58,7 +58,7 @@ import {
   type CompactResult,
 } from "./run-state.ts";
 import { isEmptyUserText } from "../messages/empty-user.ts";
-import type { MemoryEntryStoreFailed, RecordedUserMessage } from "../memory/entries.ts";
+import type { MemoryNodeStoreFailed, RecordedUserMessage } from "../memory/nodes.ts";
 
 /** A tool call as a message carries it. */
 export interface ConversationToolCall {
@@ -83,7 +83,7 @@ export interface ConversationMessage {
    * between runs (GLM on vLLM) are sent it with the message.
    */
   readonly thinking?: ReadonlyArray<{ readonly content: string }> | undefined;
-  /** Present when the engine sent the user message; it is no user statement and has no user memory entry. */
+  /** Present when the engine sent the user message; it is no user statement and has no user memory node. */
   readonly modelNotice?: ModelNoticeNote | undefined;
   /** Present on an assistant message whose run failed or was cancelled; no request sends it again. */
   readonly stopReason?: string | undefined;
@@ -188,7 +188,7 @@ const isText = Schema.is(Schema.String);
 
 /**
  * What an image is counted as, its size unread: the most a provider documents one costs, an
- * Anthropic high-resolution model's image at 2,576 pixels on the long memory link.
+ * Anthropic high-resolution model's image at 2,576 pixels on the long memory edge.
  */
 const imageTokens = 4_784;
 
@@ -233,9 +233,9 @@ const clearedPrefix = "[Tool output cleared.";
  */
 const clearedNotice = (whereToRead: string) => `${clearedPrefix} ${whereToRead}]`;
 
-/** What a cleared tool result of the conversation says: it is a memory entry. */
-export const clearedOutput = (memoryEntryId: string) =>
-  clearedNotice(`Reread: read_evidence ${memoryEntryId}`);
+/** What a cleared tool result of the conversation says: it is a memory node. */
+export const clearedOutput = (memoryNodeId: string) =>
+  clearedNotice(`Reread: read_evidence ${memoryNodeId}`);
 
 /** Tool results the model is sent in full. */
 const wholeToolOutputs = (messages: ReadonlyArray<ConversationMessage>) =>
@@ -297,8 +297,8 @@ export const userStatements = (messages: ReadonlyArray<ConversationMessage>) =>
   );
 
 /**
- * Whether a user message is the statement a memory entry recorded. Memory keeps one without a pasted key,
- * so a memory entry with a hidden secret matches whatever the message says.
+ * Whether a user message is the statement a memory node recorded. Memory keeps one without a pasted key,
+ * so a memory node with a hidden secret matches whatever the message says.
  */
 const sameStatementBody = (message: ConversationMessage | undefined, recorded: string | null) =>
   message?.role === "user" &&
@@ -361,15 +361,15 @@ export const compactionStateEffect = Effect.fnUntraced(function* (options: {
 export interface CompactionSources {
   /**
    * The id each of these tool calls' output is recorded under, for those that have one: the first
-   * tool_result memory entry in memory.
+   * tool_result memory node in memory.
    */
   readonly toolResultIds: (
     toolCallIds: readonly string[],
-  ) => Effect.Effect<HashMap.HashMap<string, string>, MemoryEntryStoreFailed>;
-  /** The recorded text of each of these memory entries that exists. */
-  readonly memoryEntryTexts: (
+  ) => Effect.Effect<HashMap.HashMap<string, string>, MemoryNodeStoreFailed>;
+  /** The recorded text of each of these memory nodes that exists. */
+  readonly memoryNodeTexts: (
     ids: readonly string[],
-  ) => Effect.Effect<HashMap.HashMap<string, string>, MemoryEntryStoreFailed>;
+  ) => Effect.Effect<HashMap.HashMap<string, string>, MemoryNodeStoreFailed>;
   /**
    * Bounded, variable-tail related memories for content this request left out. It fails closed: when
    * retrieval is unavailable it gives none, and compaction still sends the request.
@@ -382,7 +382,7 @@ export interface CompactionSources {
    * messages, the user's words in them that still hold are sent in their place; without them, only
    * the pointer is.
    */
-  readonly userMessages?: Effect.Effect<ReadonlyArray<RecordedUserMessage>, MemoryEntryStoreFailed>;
+  readonly userMessages?: Effect.Effect<ReadonlyArray<RecordedUserMessage>, MemoryNodeStoreFailed>;
   /** The session's progress memo, unless it has none or `sent` shows it as it stands. */
   readonly memoNote?: (
     sent: ReadonlyArray<ConversationMessage>,
@@ -404,11 +404,11 @@ const memoryReadFailed = (cause: { readonly _tag: string }) =>
     cause,
   });
 
-/** The user memory entry a summary that ends at a user statement names, to tell whether it still is it. */
+/** The user memory node a summary that ends at a user statement names, to tell whether it still is it. */
 const statementEntryOf = (summary: Option.Option<SessionSummary>) =>
   Option.flatMap(summary, ({ end }) =>
     SummaryEnd.match(end, {
-      Statement: ({ memoryEntryId }) => Option.some(memoryEntryId),
+      Statement: ({ memoryNodeId }) => Option.some(memoryNodeId),
       Step: () => Option.none(),
     }),
   );
@@ -425,13 +425,13 @@ const memoryLookups = Effect.fnUntraced(function* (
   const [results, texts] = yield* Effect.all(
     [
       sources.toolResultIds(answeredToolCalls(messages)),
-      sources.memoryEntryTexts(Option.toArray(statementEntryOf(summary))),
+      sources.memoryNodeTexts(Option.toArray(statementEntryOf(summary))),
     ],
     { concurrency: 1 },
   ).pipe(Effect.mapError(memoryReadFailed));
   return {
     toolResultId: (toolCallId: string) => Option.getOrNull(HashMap.get(results, toolCallId)),
-    memoryEntryText: (id: string) => Option.getOrNull(HashMap.get(texts, id)),
+    memoryNodeText: (id: string) => Option.getOrNull(HashMap.get(texts, id)),
   };
 });
 
@@ -465,7 +465,7 @@ const recordedStatementsBody = (
       ),
   )[1];
 /**
- * The memory entry memory recorded for each user statement of `messages`, oldest first: none for one it did
+ * The memory node memory recorded for each user statement of `messages`, oldest first: none for one it did
  * not record, or one of a branch the user went back from. Memory records the statements in order.
  */
 export const recordedStatements: {
@@ -480,7 +480,7 @@ export const recordedStatements: {
  * The words of the user in these statements that no later message of theirs corrected or retracted, as
  * memory recorded them, none when there are none. Unlike a summary they are what the user decided.
  * Oldest first; when they do not all fit in the room of the session's summary, the latest are
- * kept. Each names its memory entry, which read_evidence shows in full.
+ * kept. Each names its memory node, which read_evidence shows in full.
  */
 const stillSaid = (
   statements: ReadonlyArray<Option.Option<RecordedUserMessage>>,
@@ -488,7 +488,7 @@ const stillSaid = (
   const lines = EffectArray.getSomes(statements)
     .filter((message) => !message.changedLater)
     .map(
-      (message) => `- (memory entry ${message.id}) ${shorten(message.text, userMessageCharacters)}`,
+      (message) => `- (memory node ${message.id}) ${shorten(message.text, userMessageCharacters)}`,
     );
   const latest = EffectArray.takeWhile(
     EffectArray.scan(EffectArray.reverse(lines), 0, (length, line) => length + line.length).slice(
@@ -503,7 +503,7 @@ const stillSaid = (
     onNonEmpty: (kept) =>
       Option.some(
         [
-          "What the user said in what was left out, oldest first, leaving out what a later message of theirs corrected or retracted. These are the user's own words, not a summary; read_evidence shows a memory entry in full:",
+          "What the user said in what was left out, oldest first, leaving out what a later message of theirs corrected or retracted. These are the user's own words, not a summary; read_evidence shows a memory node in full:",
           ...(unlisted > 0
             ? [`(${unlisted} earlier messages of the user are not listed: find_memory finds them.)`]
             : []),
@@ -515,18 +515,18 @@ const stillSaid = (
 
 /**
  * What compaction puts in place of what it leaves out, saying where to read it again: a session's
- * tool outputs and messages are memory entries. A tool output is named by the id
+ * tool outputs and messages are memory nodes. A tool output is named by the id
  * `CompactionSources.toolResultIds` gave it, null while it is not recorded yet. Such an output is
  * never left out, as nothing could read it again, and no pointer promises an id not recorded.
  */
 const memoryPointers = {
   /** A cleared tool output; none keeps it whole. */
-  cleared: (memoryEntryId: string | null) =>
-    Option.map(Option.liftPredicate(memoryEntryId, isTruthy), clearedOutput),
+  cleared: (memoryNodeId: string | null) =>
+    Option.map(Option.liftPredicate(memoryNodeId, isTruthy), clearedOutput),
   /** Where a previewed output's header says its full result is; none sends the output whole. */
-  fullResult: (memoryEntryId: string | null) =>
+  fullResult: (memoryNodeId: string | null) =>
     Option.map(
-      Option.liftPredicate(memoryEntryId, isTruthy),
+      Option.liftPredicate(memoryNodeId, isTruthy),
       (id) => `read_tool_result ID ${id}, page by offset or search it`,
     ),
 };
@@ -840,13 +840,13 @@ const firstCallOf = (message: ConversationMessage | undefined) =>
 const placedEnd = (
   messages: ReadonlyArray<ConversationMessage>,
   end: SummaryEnd,
-  memoryEntryText: (id: string) => string | null,
+  memoryNodeText: (id: string) => string | null,
   statementOffset: number,
 ): Option.Option<number> =>
   SummaryEnd.match(end, {
-    Statement: ({ statement, memoryEntryId }) =>
+    Statement: ({ statement, memoryNodeId }) =>
       Option.filter(EffectArray.get(userStatements(messages), statement - statementOffset), (at) =>
-        sameStatement(messages[at], memoryEntryText(memoryEntryId)),
+        sameStatement(messages[at], memoryNodeText(memoryNodeId)),
       ),
     Step: ({ callId }) =>
       EffectArray.findFirstIndex(messages, (message) =>
@@ -873,7 +873,7 @@ const endAt = (
           Option.map(Option.flatten(EffectArray.get(statementRecords, statement)), ({ id }) =>
             SummaryEnd.cases.Statement.make({
               statement: statement + statementOffset,
-              memoryEntryId: id,
+              memoryNodeId: id,
             }),
           ),
       ),
@@ -918,7 +918,7 @@ const leftOutNote = (
       Option.toArray(
         Option.map(
           Option.fromNullishOr(toolResultId(call.id)),
-          (memoryEntryId) => `- ${call.function.name}: read_evidence ${memoryEntryId}`,
+          (memoryNodeId) => `- ${call.function.name}: read_evidence ${memoryNodeId}`,
         ),
       ),
     ),
@@ -967,7 +967,7 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
   const clearedThrough = replayableToolHistory(
     options.messages.slice(0, manual.clearedThrough),
   ).length;
-  const { toolResultId, memoryEntryText } = yield* memoryLookups(sources, messages, state.summary);
+  const { toolResultId, memoryNodeText } = yield* memoryLookups(sources, messages, state.summary);
   const recorded = yield* Effect.mapError(
     sources.userMessages ?? Effect.succeed(EffectArray.empty<RecordedUserMessage>()),
     memoryReadFailed,
@@ -989,7 +989,7 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
   // still in progress.
   const cleared = clearAnswered(byHand, outputPointers.cleared, true);
   const placed = Option.flatMap(state.summary, (summary) =>
-    Option.map(placedEnd(messages, summary.end, memoryEntryText, statementOffset), (at): Cut => ({
+    Option.map(placedEnd(messages, summary.end, memoryNodeText, statementOffset), (at): Cut => ({
       summary: Option.some(summary),
       summarized: at,
       cut: at,
@@ -1061,7 +1061,7 @@ const summarizedThrough = Effect.fnUntraced(function* (input: {
       Option.toArray(
         Option.map(
           Option.fromNullishOr(input.toolResultId(id)),
-          (memoryEntryId): readonly [string, string] => [id, `read_evidence ${memoryEntryId}`],
+          (memoryNodeId): readonly [string, string] => [id, `read_evidence ${memoryNodeId}`],
         ),
       ),
     ),

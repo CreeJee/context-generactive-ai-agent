@@ -23,8 +23,8 @@ import { CompatibleEndpointsView } from "../../src/providers/compatible-endpoint
 import { EventsGroup } from "../../src/api/engine-api/events.ts";
 import {
   ProjectBoardCommand,
-  ProjectKnowledgeJobCommand,
-  ProjectKnowledgeJobsView,
+  ProjectMemoryBatchCommand,
+  ProjectMemoryBatchesView,
   ProjectSettings,
 } from "../../src/api/engine-api/projects.ts";
 import {
@@ -73,7 +73,7 @@ import { BoardEdit, BoardIntent, GoalAction, GoalPhaseMove } from "../../src/goa
 import { GoalStates } from "../../src/goals/goal-state.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
-import { ProjectKnowledgeJobs } from "../../src/memory/knowledge-jobs.ts";
+import { ProjectMemoryBatches } from "../../src/memory/memory-batches.ts";
 import { allCopyText, domainQuestionBundles } from "../../src/questions/markdown.ts";
 import { preReleaseBriefing, wikiDiff } from "../../src/goal-board/pre-release-briefing.ts";
 import { QuestionAnswerRequest, WikiCommand } from "../../src/api/engine-api/sessions.ts";
@@ -291,28 +291,28 @@ const route = Effect.fnUntraced(function* (
       "GET /api/projects/:project/boards",
       Effect.flatMap(Boards, (boards) => boards.list(projectBoards[1] ?? "")),
     );
-  const projectKnowledgeJobs = /^\/api\/projects\/([^/]+)\/knowledge-jobs$/.exec(path);
-  if (projectKnowledgeJobs !== null && request.method === "GET") {
-    const projectId = decodeURIComponent(projectKnowledgeJobs[1] ?? "");
-    return yield* Effect.flatMap(ProjectKnowledgeJobs, (jobs) => jobs.status(projectId)).pipe(
-      Effect.flatMap((view) => Schema.encodeEffect(ProjectKnowledgeJobsView)(view)),
+  const projectMemoryBatches = /^\/api\/projects\/([^/]+)\/memory-batches$/.exec(path);
+  if (projectMemoryBatches !== null && request.method === "GET") {
+    const projectId = decodeURIComponent(projectMemoryBatches[1] ?? "");
+    return yield* Effect.flatMap(ProjectMemoryBatches, (jobs) => jobs.status(projectId)).pipe(
+      Effect.flatMap((view) => Schema.encodeEffect(ProjectMemoryBatchesView)(view)),
       Effect.map((encoded) => Response.json(encoded)),
     );
   }
-  if (projectKnowledgeJobs !== null && request.method === "POST") {
-    const projectId = decodeURIComponent(projectKnowledgeJobs[1] ?? "");
-    const command = yield* Schema.decodeUnknownEffect(ProjectKnowledgeJobCommand)(yield* body);
-    return yield* Effect.flatMap(ProjectKnowledgeJobs, (jobs) =>
-      ProjectKnowledgeJobCommand.match(command, {
+  if (projectMemoryBatches !== null && request.method === "POST") {
+    const projectId = decodeURIComponent(projectMemoryBatches[1] ?? "");
+    const command = yield* Schema.decodeUnknownEffect(ProjectMemoryBatchCommand)(yield* body);
+    return yield* Effect.flatMap(ProjectMemoryBatches, (jobs) =>
+      ProjectMemoryBatchCommand.match(command, {
         start_tracking: ({ retryFailed }) => jobs.startTracking(projectId, { retryFailed }),
         stop_tracking: () => jobs.stopTracking(projectId),
-        start_wiki: () => jobs.startWiki(projectId),
-        stop_wiki: () => jobs.stopWiki(projectId),
+        start_wiki_drafting: () => jobs.startWikiDrafting(projectId),
+        stop_wiki_drafting: () => jobs.stopWikiDrafting(projectId),
         approve_wiki_proposal: ({ proposalId }) => jobs.approveWikiProposal(projectId, proposalId),
         discard_wiki_proposal: ({ proposalId }) => jobs.discardWikiProposal(projectId, proposalId),
       }),
     ).pipe(
-      Effect.flatMap((view) => Schema.encodeEffect(ProjectKnowledgeJobsView)(view)),
+      Effect.flatMap((view) => Schema.encodeEffect(ProjectMemoryBatchesView)(view)),
       Effect.map((encoded) => Response.json(encoded)),
     );
   }
@@ -857,7 +857,7 @@ export const engineFetch = Effect.gen(function* () {
     | GoalMergeSettingsStore
     | McpServers
     | Projects
-    | ProjectKnowledgeJobs
+    | ProjectMemoryBatches
     | GoalScheduler
     | ProjectSkills
     | ProviderRegistry

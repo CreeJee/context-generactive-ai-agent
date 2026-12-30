@@ -19,7 +19,7 @@ import { singleAnswer } from "../model/single-call.ts";
 import { AuthConnectionState, type ModelSelection } from "../providers/contracts.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { Interpretations } from "./interpretations.ts";
-import { MemoryEntryRow, MemoryEntries, type MemoryEntry } from "./entries.ts";
+import { MemoryNodeRow, MemoryNodes, type MemoryNode } from "./nodes.ts";
 import { JsonValue } from "../json.ts";
 import { meaningfulEntryFilter } from "./maintenance-rules.ts";
 import { MemorySearch } from "./search.ts";
@@ -75,7 +75,7 @@ export class InterpretationFailed extends Schema.TaggedError<
 }) {}
 
 const Job = Schema.Struct({
-  memory_entry_id: Schema.String,
+  memory_node_id: Schema.String,
   session_id: Schema.NullOr(Schema.String),
 });
 
@@ -102,7 +102,7 @@ const normalizeTopic = (label: string) =>
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const search = yield* MemorySearch;
   const interpretations = yield* Interpretations;
   const active = yield* ActiveProvider;
@@ -116,10 +116,10 @@ const make = Effect.gen(function* () {
   // A process that stopped mid-batch left jobs running; nothing is working on them now.
   yield* sql`UPDATE interpret_jobs SET status = 'pending' WHERE status = 'running'`;
   // Earlier builds queued assistant answers too; only the user's words are interpreted now.
-  // EXISTS looks up each pending job's memory entry by id; `IN (SELECT ... WHERE kind = ...)` scanned every
+  // EXISTS looks up each pending job's memory node by id; `IN (SELECT ... WHERE kind = ...)` scanned every
   //   node on each startup and blocked the event loop past the native index's startup deadline.
-  yield* sql`DELETE FROM interpret_jobs WHERE status = 'pending' AND EXISTS (SELECT 1 FROM memory_entries memory_entry
-    WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.kind = 'assistant')`;
+  yield* sql`DELETE FROM interpret_jobs WHERE status = 'pending' AND EXISTS (SELECT 1 FROM memory_nodes memory_node
+    WHERE memory_node.id = interpret_jobs.memory_node_id AND memory_node.kind = 'assistant')`;
 
   // The newest pending statement picks the session, so the conversation just held is interpreted
   // before an old backlog; inside that session statements still go oldest first. "Newest" is when
@@ -129,40 +129,40 @@ const make = Effect.gen(function* () {
     Request: Schema.Void,
     Result: Job,
     execute: () => sql`
-      SELECT interpret_job.memory_entry_id, memory_entry.session_id FROM interpret_jobs interpret_job JOIN memory_entries memory_entry ON memory_entry.id = interpret_job.memory_entry_id
-      WHERE interpret_job.status = 'pending' AND ${meaningful} ORDER BY memory_entry.created_at DESC, memory_entry.seq DESC LIMIT 1`,
+      SELECT interpret_job.memory_node_id, memory_node.session_id FROM interpret_jobs interpret_job JOIN memory_nodes memory_node ON memory_node.id = interpret_job.memory_node_id
+      WHERE interpret_job.status = 'pending' AND ${meaningful} ORDER BY memory_node.created_at DESC, memory_node.seq DESC LIMIT 1`,
   });
   const newestPendingForProject = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: Job,
     execute: (projectId) => sql`
-      SELECT interpret_job.memory_entry_id, memory_entry.session_id FROM interpret_jobs interpret_job JOIN memory_entries memory_entry ON memory_entry.id = interpret_job.memory_entry_id
-      WHERE interpret_job.status = 'pending' AND memory_entry.project_id = ${projectId} AND ${meaningful}
-      ORDER BY memory_entry.created_at DESC, memory_entry.seq DESC LIMIT 1`,
+      SELECT interpret_job.memory_node_id, memory_node.session_id FROM interpret_jobs interpret_job JOIN memory_nodes memory_node ON memory_node.id = interpret_job.memory_node_id
+      WHERE interpret_job.status = 'pending' AND memory_node.project_id = ${projectId} AND ${meaningful}
+      ORDER BY memory_node.created_at DESC, memory_node.seq DESC LIMIT 1`,
   });
   const pendingInProjectSession = SqlSchema.findAll({
     Request: Schema.Struct({ projectId: Schema.String, sessionId: Schema.String }),
-    Result: MemoryEntryRow,
+    Result: MemoryNodeRow,
     execute: ({ projectId, sessionId }) => sql`
-      SELECT memory_entry.* FROM interpret_jobs interpret_job JOIN memory_entries memory_entry ON memory_entry.id = interpret_job.memory_entry_id
-      WHERE interpret_job.status = 'pending' AND ${meaningful} AND memory_entry.project_id = ${projectId}
-        AND memory_entry.session_id = ${sessionId}
-      ORDER BY memory_entry.seq LIMIT ${batchSize}`,
+      SELECT memory_node.* FROM interpret_jobs interpret_job JOIN memory_nodes memory_node ON memory_node.id = interpret_job.memory_node_id
+      WHERE interpret_job.status = 'pending' AND ${meaningful} AND memory_node.project_id = ${projectId}
+        AND memory_node.session_id = ${sessionId}
+      ORDER BY memory_node.seq LIMIT ${batchSize}`,
   });
   const hasPendingForProject = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: Schema.Struct({ memory_entry_id: Schema.String }),
+    Result: Schema.Struct({ memory_node_id: Schema.String }),
     execute: (projectId) => sql`
-      SELECT interpret_job.memory_entry_id FROM interpret_jobs interpret_job JOIN memory_entries memory_entry ON memory_entry.id = interpret_job.memory_entry_id
-      WHERE interpret_job.status = 'pending' AND memory_entry.project_id = ${projectId} AND ${meaningful}
+      SELECT interpret_job.memory_node_id FROM interpret_jobs interpret_job JOIN memory_nodes memory_node ON memory_node.id = interpret_job.memory_node_id
+      WHERE interpret_job.status = 'pending' AND memory_node.project_id = ${projectId} AND ${meaningful}
       LIMIT 1`,
   });
   const countEligibleUserStatements = SqlSchema.findOne({
     Request: Schema.String,
     Result: Schema.Struct({ count: Schema.Finite }),
     execute: (projectId) => sql`
-      SELECT count(*) AS count FROM memory_entries memory_entry
-      WHERE memory_entry.project_id = ${projectId} AND memory_entry.kind = 'user' AND ${meaningful}`,
+      SELECT count(*) AS count FROM memory_nodes memory_node
+      WHERE memory_node.project_id = ${projectId} AND memory_node.kind = 'user' AND ${meaningful}`,
   });
   const countProjectJobStatuses = SqlSchema.findAll({
     Request: Schema.String,
@@ -172,45 +172,45 @@ const make = Effect.gen(function* () {
     }),
     execute: (projectId) => sql`
       SELECT interpret_job.status AS status, count(*) AS count
-      FROM memory_entries memory_entry
-      JOIN interpret_jobs interpret_job ON interpret_job.memory_entry_id = memory_entry.id
-      WHERE memory_entry.project_id = ${projectId} AND memory_entry.kind = 'user' AND ${meaningful}
+      FROM memory_nodes memory_node
+      JOIN interpret_jobs interpret_job ON interpret_job.memory_node_id = memory_node.id
+      WHERE memory_node.project_id = ${projectId} AND memory_node.kind = 'user' AND ${meaningful}
       GROUP BY interpret_job.status`,
   });
   const enqueueMissingProjectJobs = (projectId: string, now: string) => sql`
-    INSERT INTO interpret_jobs (memory_entry_id, status, attempts, updated_at)
-    SELECT memory_entry.id, 'pending', 0, ${now}
-    FROM memory_entries memory_entry
-    LEFT JOIN interpret_jobs interpret_job ON interpret_job.memory_entry_id = memory_entry.id
-    WHERE memory_entry.project_id = ${projectId} AND memory_entry.kind = 'user' AND ${meaningful} AND interpret_job.memory_entry_id IS NULL
-    ON CONFLICT(memory_entry_id) DO NOTHING`;
+    INSERT INTO interpret_jobs (memory_node_id, status, attempts, updated_at)
+    SELECT memory_node.id, 'pending', 0, ${now}
+    FROM memory_nodes memory_node
+    LEFT JOIN interpret_jobs interpret_job ON interpret_job.memory_node_id = memory_node.id
+    WHERE memory_node.project_id = ${projectId} AND memory_node.kind = 'user' AND ${meaningful} AND interpret_job.memory_node_id IS NULL
+    ON CONFLICT(memory_node_id) DO NOTHING`;
   const requeueFailedProjectJobs = (projectId: string, now: string) => sql`
     UPDATE interpret_jobs SET status = 'pending', attempts = 0, automatic_retries = 0,
       updated_at = ${now}
     WHERE status = 'failed' AND EXISTS (
-SELECT 1 FROM memory_entries memory_entry
-WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_id = ${projectId}
-        AND memory_entry.kind = 'user' AND ${meaningful})`;
+SELECT 1 FROM memory_nodes memory_node
+WHERE memory_node.id = interpret_jobs.memory_node_id AND memory_node.project_id = ${projectId}
+        AND memory_node.kind = 'user' AND ${meaningful})`;
   const pendingInSession = SqlSchema.findAll({
     Request: Schema.String,
-    Result: MemoryEntryRow,
+    Result: MemoryNodeRow,
     execute: (sessionId) => sql`
-      SELECT memory_entry.* FROM interpret_jobs interpret_job JOIN memory_entries memory_entry ON memory_entry.id = interpret_job.memory_entry_id
-      WHERE interpret_job.status = 'pending' AND ${meaningful} AND memory_entry.session_id = ${sessionId}
-      ORDER BY memory_entry.seq LIMIT ${batchSize}`,
+      SELECT memory_node.* FROM interpret_jobs interpret_job JOIN memory_nodes memory_node ON memory_node.id = interpret_job.memory_node_id
+      WHERE interpret_job.status = 'pending' AND ${meaningful} AND memory_node.session_id = ${sessionId}
+      ORDER BY memory_node.seq LIMIT ${batchSize}`,
   });
-  const markRunning = (memoryEntryId: string, now: string) =>
+  const markRunning = (memoryNodeId: string, now: string) =>
     sql`UPDATE interpret_jobs SET status = 'running', attempts = attempts + 1, updated_at = ${now}
-      WHERE memory_entry_id = ${memoryEntryId}`;
-  const markDone = (memoryEntryId: string, now: string) =>
+      WHERE memory_node_id = ${memoryNodeId}`;
+  const markDone = (memoryNodeId: string, now: string) =>
     sql`UPDATE interpret_jobs SET status = 'done', error = NULL, updated_at = ${now}
-      WHERE memory_entry_id = ${memoryEntryId}`;
-  const markFailed = (memoryEntryId: string, error: string, now: string) => sql`
+      WHERE memory_node_id = ${memoryNodeId}`;
+  const markFailed = (memoryNodeId: string, error: string, now: string) => sql`
     UPDATE interpret_jobs SET status = CASE WHEN attempts >= ${maxAttempts} THEN 'failed' ELSE 'pending' END,
-    error = ${error}, updated_at = ${now} WHERE memory_entry_id = ${memoryEntryId} AND status = 'running'`;
-  // Only statements a run would pick up: a hidden or blank memory entry's job would wait forever.
-  const isMeaningful = sql.literal(`EXISTS (SELECT 1 FROM memory_entries memory_entry
-    WHERE memory_entry.id = interpret_jobs.memory_entry_id AND ${meaningfulEntryFilter})`);
+    error = ${error}, updated_at = ${now} WHERE memory_node_id = ${memoryNodeId} AND status = 'running'`;
+  // Only statements a run would pick up: a hidden or blank memory node's job would wait forever.
+  const isMeaningful = sql.literal(`EXISTS (SELECT 1 FROM memory_nodes memory_node
+    WHERE memory_node.id = interpret_jobs.memory_node_id AND ${meaningfulEntryFilter})`);
   /** A model call answered, so model calls that failed before may work now. */
   const requeueModelCallFailures = (now: string) => sql`
     UPDATE interpret_jobs SET status = 'pending', automatic_retries = automatic_retries + 1,
@@ -226,13 +226,13 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
     Request: Schema.Void,
     Result: Schema.Struct({ count: Schema.Finite }),
     execute: () => sql`SELECT count(*) AS count FROM interpret_jobs interpret_job
-      CROSS JOIN memory_entries memory_entry ON memory_entry.id = interpret_job.memory_entry_id WHERE interpret_job.status = 'failed' AND ${meaningful}`,
+      CROSS JOIN memory_nodes memory_node ON memory_node.id = interpret_job.memory_node_id WHERE interpret_job.status = 'failed' AND ${meaningful}`,
   });
   const earlierInSession = SqlSchema.findAll({
     Request: Schema.Struct({ sessionId: Schema.String, seq: Schema.Finite }),
-    Result: MemoryEntryRow,
+    Result: MemoryNodeRow,
     execute: ({ sessionId, seq }) => sql`
-      SELECT memory_entry.* FROM memory_entries memory_entry WHERE ${meaningful} AND session_id = ${sessionId}
+      SELECT memory_node.* FROM memory_nodes memory_node WHERE ${meaningful} AND session_id = ${sessionId}
         AND kind IN ('user', 'assistant') AND seq < ${seq}
       ORDER BY seq DESC LIMIT 6`,
   });
@@ -241,7 +241,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
     Result: Schema.Struct({ text: Schema.String }),
     execute: (
       projectId,
-    ) => sql`SELECT memory_entry.text FROM memory_entries memory_entry WHERE ${meaningful}
+    ) => sql`SELECT memory_node.text FROM memory_nodes memory_node WHERE ${meaningful}
       AND project_id = ${projectId} AND kind = 'topic' ORDER BY seq DESC LIMIT 50`,
   });
   const topicByLabel = SqlSchema.findOneOption({
@@ -250,7 +250,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
     execute: ({
       projectId,
       label,
-    }) => sql`SELECT memory_entry.id FROM memory_entries memory_entry WHERE ${meaningful}
+    }) => sql`SELECT memory_node.id FROM memory_nodes memory_node WHERE ${meaningful}
       AND project_id = ${projectId} AND kind = 'topic' AND lower(text) = lower(${label}) LIMIT 1`,
   });
 
@@ -260,8 +260,8 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
     if (Option.isNone(first)) return [];
     const job = first.value;
     if (!isTruthy(job.session_id))
-      return [yield* memoryEntries.get(job.memory_entry_id)].filter(
-        (memoryEntry) => memoryEntry !== null,
+      return [yield* memoryNodes.get(job.memory_node_id)].filter(
+        (memoryNode) => memoryNode !== null,
       );
     return yield* pendingInSession(job.session_id);
   });
@@ -272,14 +272,14 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
       if (Option.isNone(first)) return [];
       const job = first.value;
       if (!isTruthy(job.session_id))
-        return [yield* memoryEntries.get(job.memory_entry_id)].filter(
-          (memoryEntry) => memoryEntry !== null,
+        return [yield* memoryNodes.get(job.memory_node_id)].filter(
+          (memoryNode) => memoryNode !== null,
         );
       return yield* pendingInProjectSession({ projectId, sessionId: job.session_id });
     });
 
   /** Earlier statements a statement may relate to: its session's recent ones and search matches. */
-  const candidatesFor = (statement: MemoryEntry) =>
+  const candidatesFor = (statement: MemoryNode) =>
     Effect.gen(function* () {
       const recent = isTruthy(statement.sessionId)
         ? yield* earlierInSession({ sessionId: statement.sessionId, seq: statement.seq })
@@ -290,7 +290,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
           projectId: statement.projectId,
           crossProject: false,
           limit: candidatesPerStatement,
-          // A statement relates only to what was said before it; later memory entries would take the slots.
+          // A statement relates only to what was said before it; later memory nodes would take the slots.
           beforeSeq: statement.seq,
         })
         .pipe(
@@ -304,20 +304,16 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
             ),
           ),
         );
-      const matched = (yield* Effect.forEach(
-        found.matches,
-        (match) => memoryEntries.get(match.id),
-        {
-          concurrency: 1,
-        },
-      )).filter((memoryEntry) => memoryEntry !== null);
+      const matched = (yield* Effect.forEach(found.matches, (match) => memoryNodes.get(match.id), {
+        concurrency: 1,
+      })).filter((memoryNode) => memoryNode !== null);
       return EffectArray.dedupeWith(
         [...recent, ...matched].filter(
-          (memoryEntry) =>
-            memoryEntry.id !== statement.id &&
-            memoryEntry.seq < statement.seq &&
-            memoryEntry.createdAt <= statement.createdAt &&
-            (memoryEntry.kind === "user" || memoryEntry.kind === "assistant"),
+          (memoryNode) =>
+            memoryNode.id !== statement.id &&
+            memoryNode.seq < statement.seq &&
+            memoryNode.createdAt <= statement.createdAt &&
+            (memoryNode.kind === "user" || memoryNode.kind === "assistant"),
         ),
         (left, right) => left.id === right.id,
       ).slice(0, candidatesPerStatement);
@@ -327,7 +323,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
     Effect.gen(function* () {
       const existing = yield* topicByLabel({ projectId, label });
       if (Option.isSome(existing)) return existing.value.id;
-      return (yield* memoryEntries.append({
+      return (yield* memoryNodes.append({
         projectId,
         sessionId: null,
         kind: "topic",
@@ -343,7 +339,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
     readonly modelFailed: boolean;
   };
 
-  const interpretBatch = (pending: readonly MemoryEntry[], selection: ModelSelection) =>
+  const interpretBatch = (pending: readonly MemoryNode[], selection: ModelSelection) =>
     Effect.gen(function* () {
       const candidates = HashMap.fromIterable(
         yield* Effect.forEach(
@@ -353,7 +349,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
           { concurrency: 1 },
         ),
       );
-      const offeredTo = (statement: MemoryEntry) =>
+      const offeredTo = (statement: MemoryNode) =>
         Option.getOrElse(HashMap.get(candidates, statement.id), () => []);
       // A statement with no earlier candidate can relate to nothing, so it costs no model call.
       const batch = pending.filter((statement) => offeredTo(statement).length > 0);
@@ -440,7 +436,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
         decodeAnswer(answer.text.match(/\{[\s\S]*\}/)?.[0] ?? ""),
         () => InterpretationFailed.make({ reason: "unreadable_answer" }),
       );
-      const entryOf = (statement: MemoryEntry) =>
+      const entryOf = (statement: MemoryNode) =>
         EffectArray.findFirst(labelled.statements, (entry) =>
           Option.exists(decodeStatementId(entry), ({ id }) => id === statement.id),
         );
@@ -463,7 +459,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
           Effect.fnUntraced(function* ({ statement, result }) {
             const offered = offeredTo(statement);
             const allowed = HashSet.fromIterable(
-              Iterable.map(offered, (memoryEntry) => memoryEntry.id),
+              Iterable.map(offered, (memoryNode) => memoryNode.id),
             );
             yield* Effect.forEach(
               EffectArray.dedupe(result.topics.map(normalizeTopic)).filter(
@@ -473,7 +469,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
                 Effect.flatMap(topicEntry(statement.projectId, label), (targetId) =>
                   Effect.andThen(
                     interpretations.record({
-                      memoryEntryId: statement.id,
+                      memoryNodeId: statement.id,
                       kind: "about",
                       targetId,
                       status: "applied",
@@ -495,12 +491,12 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
                     Effect.when(
                       Effect.andThen(
                         interpretations.record({
-                          memoryEntryId: statement.id,
+                          memoryNodeId: statement.id,
                           kind,
                           targetId: link.target,
                           status:
                             link.certainty === "clear" &&
-                            (offered.find((memoryEntry) => memoryEntry.id === link.target)
+                            (offered.find((memoryNode) => memoryNode.id === link.target)
                               ?.sessionId === statement.sessionId ||
                               link.sameDecision === true)
                               ? "applied"
@@ -516,7 +512,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
                   Match.when("related", () =>
                     Effect.when(
                       interpretations.record({
-                        memoryEntryId: statement.id,
+                        memoryNodeId: statement.id,
                         kind: "related",
                         targetId: link.target,
                         status: "applied",
@@ -558,7 +554,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
       };
     });
 
-  const runBatchGuarded = (batch: readonly MemoryEntry[], selection: ModelSelection) =>
+  const runBatchGuarded = (batch: readonly MemoryNode[], selection: ModelSelection) =>
     Effect.gen(function* () {
       const now = yield* nowIso;
       yield* Effect.forEach(batch, (statement) => markRunning(statement.id, now), {
@@ -696,7 +692,7 @@ WHERE memory_entry.id = interpret_jobs.memory_entry_id AND memory_entry.project_
   };
 });
 
-/** llm-interpret: turns stored statements into topic, correction and relation memory links, afterwards. */
+/** llm-interpret: turns stored statements into topic, correction and relation memory edges, afterwards. */
 export class Interpreter extends Context.Service<
   Interpreter,
   Effect.Success<typeof make> & {

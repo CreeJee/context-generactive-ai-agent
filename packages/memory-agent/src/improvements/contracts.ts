@@ -20,7 +20,7 @@ export const ImprovementItem = Schema.Struct({
   /** How many signals it groups; a Goal task counts its failures and replans. */
   count: Schema.Int,
   /**
-   * Memory entry ids, or a Goal task's id after its Goal's (`<goal>/<goalTask>`); the newest first, at most
+   * Memory node ids, or a Goal task's id after its Goal's (`<goal>/<goalTask>`); the newest first, at most
    * {@link grouping.evidence}.
    */
   evidence: Schema.Array(Schema.String),

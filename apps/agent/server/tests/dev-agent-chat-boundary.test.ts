@@ -81,7 +81,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         );
         expect(foreign.status).toBe(403);
         expect(context.provider!.invocations).toHaveLength(0);
-        for (const table of ["goal_run_bindings", "chat_runs", "memory_entries"])
+        for (const table of ["goal_run_bindings", "chat_runs", "memory_nodes"])
           expect(yield* sqlGet(`SELECT count(*) AS n FROM ${table}`)).toEqual({ n: 0 });
         const valid = yield* serve(
           yield* request(context.session.id, "owned-local-run", "http://localhost"),
@@ -141,7 +141,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         );
         // Each table's stable order; the Goal history is WITHOUT ROWID and orders by its primary key.
         const tables = {
-          memory_entries: "rowid",
+          memory_nodes: "rowid",
           chat_runs: "rowid",
           goal_run_bindings: "rowid",
           run_log_entries: "rowid",
@@ -216,7 +216,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         const original = yield* serve(yield* native(context.session.id, "session-a-run"));
         expect(original.status).toBe(200);
         expect(yield* sdkCall(() => original.text())).toContain("Hello from fast-1");
-        const tables = ["memory_entries", "chat_runs", "goal_run_bindings", "run_log_entries"];
+        const tables = ["memory_nodes", "chat_runs", "goal_run_bindings", "run_log_entries"];
         const snapshot = Effect.forEach(
           tables,
           (table) => sqlAll(`SELECT * FROM ${table} ORDER BY rowid`),

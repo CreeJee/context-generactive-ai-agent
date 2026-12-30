@@ -5,17 +5,17 @@ import { NodeCrypto } from "@effect/platform-node";
 import { Context, Effect, Layer, Match, Ref, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { memoryLinkWeights, type MemoryLinkKind } from "../memory/links.ts";
+import { memoryEdgeWeights, type MemoryEdgeKind } from "../memory/edges.ts";
 import {
   hasStatementText,
   isSuppressedMemoryTool,
   memoryRepairVersion,
 } from "../memory/maintenance-rules.ts";
-import { MemoryEntryDetail, type MemoryEntryKind } from "../memory/entries.ts";
+import { MemoryNodeDetail, type MemoryNodeKind } from "../memory/nodes.ts";
 import { TranscriptItem, type ConversationImportSourceName } from "./items.ts";
 
-/** Statements worth interpreting, the same rule live memory entries follow (`interpretedKinds` in memory_entries.ts). */
-const interpretedKinds = HashSet.fromIterable<MemoryEntryKind>(["user"]);
+/** Statements worth interpreting, the same rule live memory nodes follow (`interpretedKinds` in memory_nodes.ts). */
+const interpretedKinds = HashSet.fromIterable<MemoryNodeKind>(["user"]);
 
 /** One conversation's worth of items, already tied to a project and a session. */
 export interface Migration {
@@ -39,7 +39,7 @@ export class BulkWriteFailed extends Schema.TaggedError<
 const IdRow = Schema.Struct({ id: Schema.String });
 const InsertedSeq = Schema.Struct({ seq: Schema.Finite });
 const decodeInsertedSeq = Schema.decodeUnknownEffect(InsertedSeq);
-const encodeDetail = Schema.encodeEffect(Schema.fromJsonString(MemoryEntryDetail));
+const encodeDetail = Schema.encodeEffect(Schema.fromJsonString(MemoryNodeDetail));
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -52,19 +52,19 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ ref: Schema.String, projectId: Schema.String }),
     Result: IdRow,
     execute: ({ ref, projectId }) => sql`
-      SELECT r.memory_entry_id AS id FROM memory_entry_refs r JOIN memory_entries n ON n.id = r.memory_entry_id
+      SELECT r.memory_node_id AS id FROM memory_node_refs r JOIN memory_nodes n ON n.id = r.memory_node_id
       WHERE r.ref = ${ref} AND n.project_id = ${projectId} ORDER BY n.seq DESC LIMIT 1`,
   });
   const lastInSession = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: IdRow,
     execute: (sessionId) =>
-      sql`SELECT id FROM memory_entries WHERE session_id = ${sessionId} ORDER BY seq DESC LIMIT 1`,
+      sql`SELECT id FROM memory_nodes WHERE session_id = ${sessionId} ORDER BY seq DESC LIMIT 1`,
   });
   const lastUser = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: IdRow,
-    execute: (sessionId) => sql`SELECT id FROM memory_entries WHERE session_id = ${sessionId}
+    execute: (sessionId) => sql`SELECT id FROM memory_nodes WHERE session_id = ${sessionId}
       AND kind = 'user' ORDER BY seq DESC LIMIT 1`,
   });
   // Only an answer in the exchange still open: after a user message nothing has answered yet.
@@ -72,8 +72,8 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: IdRow,
     execute: (sessionId) => sql`
-      SELECT id FROM memory_entries WHERE session_id = ${sessionId} AND kind = 'assistant'
-      AND seq > coalesce((SELECT max(seq) FROM memory_entries
+      SELECT id FROM memory_nodes WHERE session_id = ${sessionId} AND kind = 'assistant'
+      AND seq > coalesce((SELECT max(seq) FROM memory_nodes
         WHERE session_id = ${sessionId} AND kind = 'user'), 0)
       ORDER BY seq DESC LIMIT 1`,
   });
@@ -81,7 +81,7 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ sessionId: Schema.String, toolCallId: Schema.String }),
     Result: Schema.Struct({ id: Schema.String, tool_name: Schema.NullOr(Schema.String) }),
     execute: ({ sessionId, toolCallId }) => sql`
-      SELECT id, json_extract(detail, '$.toolName') AS tool_name FROM memory_entries
+      SELECT id, json_extract(detail, '$.toolName') AS tool_name FROM memory_nodes
       WHERE session_id = ${sessionId} AND kind = 'tool_call'
       AND json_extract(detail, '$.toolCallId') = ${toolCallId} ORDER BY seq LIMIT 1`,
   });
@@ -92,25 +92,25 @@ const make = Effect.gen(function* () {
     }),
     Result: Schema.Struct({ externalId: Schema.String }),
     execute: ({ source, externalIds }) => sql`
-      SELECT imported.external_id AS "externalId" FROM imported_memory_entries imported
+      SELECT imported.external_id AS "externalId" FROM imported_memory_nodes imported
       WHERE imported.source = ${source}
         AND imported.external_id IN (SELECT value FROM json_each(${externalIds}))`,
   });
 
-  /** An memory link between two memory entries; none while an end is unknown (nothing before it, a call unseen). */
-  const link = (fromId: string | null, toId: string | null, kind: MemoryLinkKind, at: string) =>
+  /** An memory edge between two memory nodes; none while an end is unknown (nothing before it, a call unseen). */
+  const link = (fromId: string | null, toId: string | null, kind: MemoryEdgeKind, at: string) =>
     Option.match(Option.all([Option.fromNullishOr(fromId), Option.fromNullishOr(toId)]), {
       onNone: () => Effect.void,
       onSome: ([from, to]) =>
-        Effect.asVoid(sql`INSERT INTO memory_links
-          VALUES (${from}, ${to}, ${kind}, 'structure', ${memoryLinkWeights[kind]}, ${at})
+        Effect.asVoid(sql`INSERT INTO memory_edges
+          VALUES (${from}, ${to}, ${kind}, 'structure', ${memoryEdgeWeights[kind]}, ${at})
           ON CONFLICT DO NOTHING`),
     });
 
   /**
-   * Writes one conversation as memory entries, keeping the times the other tool recorded, and gives how many
-   * it wrote. This is the bulk path on purpose: `MemoryEntries.append` stamps the present and opens a
-   * transaction per memory entry, which is right for a live run and wrong for a transcript of thousands of
+   * Writes one conversation as memory nodes, keeping the times the other tool recorded, and gives how many
+   * it wrote. This is the bulk path on purpose: `MemoryNodes.append` stamps the present and opens a
+   * transaction per memory node, which is right for a live run and wrong for a transcript of thousands of
    * lines.
    */
   const write = (migration: Migration) =>
@@ -119,7 +119,7 @@ const make = Effect.gen(function* () {
       // Resuming mid-transcript (a later pass, or the next piece of a long one) must continue the
       // exchange it stopped in, so the state comes from the session rather than from this batch.
       const previousId = yield* Ref.make(yield* idOf(lastInSession(sessionId)));
-      /** The user memory entry of the open exchange, and the answer it has so far. */
+      /** The user memory node of the open exchange, and the answer it has so far. */
       const openExchange = yield* Ref.make({
         user: yield* idOf(lastUser(sessionId)),
         assistant: yield* idOf(answerInOpenExchange(sessionId)),
@@ -147,11 +147,11 @@ const make = Effect.gen(function* () {
       );
 
       const append = Effect.fnUntraced(function* (
-        kind: MemoryEntryKind,
+        kind: MemoryNodeKind,
         text: string,
         at: string,
         externalId: string | null,
-        detail: MemoryEntryDetail,
+        detail: MemoryNodeDetail,
       ) {
         const id = yield* crypto.uuidV4();
         // A user statement opens its own run, and what answers it joins that run. `history.ts` groups
@@ -160,7 +160,7 @@ const make = Effect.gen(function* () {
           kind === "user"
             ? `imported:${id}`
             : `imported:${(yield* Ref.get(openExchange)).user ?? sessionId}`;
-        const [inserted] = yield* sql`INSERT INTO memory_entries ${sql.insert({
+        const [inserted] = yield* sql`INSERT INTO memory_nodes ${sql.insert({
           id,
           project_id: projectId,
           session_id: sessionId,
@@ -172,7 +172,7 @@ const make = Effect.gen(function* () {
         })} RETURNING seq`;
         const { seq } = yield* decodeInsertedSeq(inserted);
         yield* Effect.when(
-          sql`INSERT INTO suppressed_memory_entries (memory_entry_seq, version, reason)
+          sql`INSERT INTO suppressed_memory_nodes (memory_node_seq, version, reason)
             VALUES (${seq}, ${memoryRepairVersion}, 'memory_tool_echo')
             ON CONFLICT DO NOTHING`,
           Effect.succeed(
@@ -183,10 +183,10 @@ const make = Effect.gen(function* () {
         yield* link(yield* Ref.getAndSet(previousId, id), id, "next", at);
         // An empty answer is not a statement; interpreting it would cost a model call for nothing.
         if (migration.interpret && HashSet.has(interpretedKinds, kind) && hasStatementText(text))
-          yield* sql`INSERT INTO interpret_jobs (memory_entry_id, status, updated_at)
+          yield* sql`INSERT INTO interpret_jobs (memory_node_id, status, updated_at)
             VALUES (${id}, 'pending', ${at})`;
         yield* Effect.when(
-          sql`INSERT INTO imported_memory_entries (source, external_id, memory_entry_id)
+          sql`INSERT INTO imported_memory_nodes (source, external_id, memory_node_id)
             VALUES (${source}, ${externalId}, ${id}) ON CONFLICT DO NOTHING`,
           Effect.succeed(externalId !== null),
         );
@@ -197,7 +197,7 @@ const make = Effect.gen(function* () {
       /**
        * The assistant statement a tool call belongs to. When the assistant called a tool without saying
        * anything, there is no statement to hang the call on, so an empty one stands in — the same
-       * memory entry the live recorder writes in that case, so both look alike to `trace_evidence`.
+       * memory node the live recorder writes in that case, so both look alike to `trace_evidence`.
        */
       const assistantFor = Effect.fnUntraced(function* (at: string) {
         const open = yield* Ref.get(openExchange);
@@ -208,7 +208,7 @@ const make = Effect.gen(function* () {
         return id;
       });
 
-      /** Writes an item unless its line already became a memory entry, so rereading a transcript is free. */
+      /** Writes an item unless its line already became a memory node, so rereading a transcript is free. */
       const once = <E, R>(externalId: string, writeItem: Effect.Effect<void, E, R>) =>
         Effect.flatMap(Ref.get(imported), (known) =>
           HashSet.has(known, externalId)
@@ -251,7 +251,7 @@ const make = Effect.gen(function* () {
                     (ref) =>
                       Effect.gen(function* () {
                         const earlier = yield* idOf(latestWithRef({ ref, projectId }));
-                        yield* sql`INSERT INTO memory_entry_refs VALUES (${id}, ${ref}) ON CONFLICT DO NOTHING`;
+                        yield* sql`INSERT INTO memory_node_refs VALUES (${id}, ${ref}) ON CONFLICT DO NOTHING`;
                         yield* link(id, earlier, "touches", item.at);
                       }),
                     { discard: true, concurrency: 1 },
@@ -286,14 +286,12 @@ const make = Effect.gen(function* () {
 });
 
 /**
- * Writes a migrated conversation straight into the memory entry tables. Memory entries stay immutable evidence and
- * get the same structural memory links live ones do; only the clock differs.
+ * Writes a migrated conversation straight into the memory node tables. Memory nodes stay immutable evidence and
+ * get the same structural memory edges live ones do; only the clock differs.
  */
-export class BulkMemoryEntries extends Context.Service<
-  BulkMemoryEntries,
+export class BulkMemoryNodes extends Context.Service<
+  BulkMemoryNodes,
   Effect.Success<typeof make>
->()("memory-agent/conversation-imports/bulk/BulkMemoryEntries") {
-  static readonly layer = Layer.effect(BulkMemoryEntries, make).pipe(
-    Layer.provide(NodeCrypto.layer),
-  );
+>()("memory-agent/conversation-imports/bulk/BulkMemoryNodes") {
+  static readonly layer = Layer.effect(BulkMemoryNodes, make).pipe(Layer.provide(NodeCrypto.layer));
 }

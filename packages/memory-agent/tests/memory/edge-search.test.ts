@@ -1,8 +1,8 @@
 import { DateTime, Effect, MutableHashMap } from "effect";
 import { expect } from "vite-plus/test";
-import { MemoryLinkSearch } from "../../src/memory/link-search.ts";
-import { evidencePageLength } from "../../src/memory/entries.ts";
-import { conversation } from "../support/memory-link-search.ts";
+import { MemoryEdgeSearch } from "../../src/memory/edge-search.ts";
+import { evidencePageLength } from "../../src/memory/nodes.ts";
+import { conversation } from "../support/memory-edge-search.ts";
 import { testAgent } from "../support/test-env.ts";
 import { sqlRun } from "../support/sql.ts";
 
@@ -13,7 +13,7 @@ const addLlmLink = Effect.fnUntraced(function* (
   weight: number,
 ) {
   yield* sqlRun(
-    "INSERT INTO memory_links VALUES (?, ?, ?, 'llm', ?, ?)",
+    "INSERT INTO memory_edges VALUES (?, ?, ?, 'llm', ?, ?)",
     fromId,
     toId,
     kind,
@@ -22,40 +22,40 @@ const addLlmLink = Effect.fnUntraced(function* (
   );
 });
 
-testAgent()("memory links", (it) => {
+testAgent()("memory edges", (it) => {
   it.effect(
-    "empty memory entries bridge evidence paths without filling search results or bypassing the budget",
+    "empty memory nodes bridge evidence paths without filling search results or bypassing the budget",
     () =>
       Effect.gen(function* () {
-        const { project, memoryEntries, assistant, call, result, user } = yield* conversation;
-        const empty = yield* memoryEntries.append({
+        const { project, memoryNodes, assistant, call, result, user } = yield* conversation;
+        const empty = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: assistant.sessionId,
           kind: "assistant",
           text: "\n ",
-          links: [{ kind: "reply", memoryEntryId: user.id }],
+          links: [{ kind: "reply", memoryNodeId: user.id }],
         });
         yield* sqlRun(
-          "DELETE FROM memory_links WHERE from_id = ? AND to_id = ? AND kind = 'calls'",
+          "DELETE FROM memory_edges WHERE from_id = ? AND to_id = ? AND kind = 'calls'",
           assistant.id,
           call.id,
         );
         yield* sqlRun(
-          "INSERT INTO memory_links VALUES (?, ?, 'calls', 'structure', 0.95, ?)",
+          "INSERT INTO memory_edges VALUES (?, ?, 'calls', 'structure', 0.95, ?)",
           empty.id,
           call.id,
           empty.createdAt,
         );
-        const linkSearch = yield* MemoryLinkSearch;
+        const linkSearch = yield* MemoryEdgeSearch;
         const walk = yield* linkSearch.traverse(MutableHashMap.fromIterable([[result.id, 1]]), {
           budget: 20,
           minUtility: 0.1,
           projectIds: [project.id],
           includeEmpty: false,
         });
-        expect(walk.visits.some((visit) => visit.memoryEntry.id === empty.id)).toBe(false);
-        expect(walk.visits.find((visit) => visit.memoryEntry.id === user.id)?.path).toContainEqual({
-          memoryEntryId: empty.id,
+        expect(walk.visits.some((visit) => visit.memoryNode.id === empty.id)).toBe(false);
+        expect(walk.visits.find((visit) => visit.memoryNode.id === user.id)?.path).toContainEqual({
+          memoryNodeId: empty.id,
           kind: "calls",
           direction: "in",
         });
@@ -67,7 +67,7 @@ testAgent()("memory links", (it) => {
         });
         expect(bounded).toEqual({ visits: [], complete: false });
         expect(
-          (yield* linkSearch.trace(result.id))?.chain.map((memoryEntry) => memoryEntry.id),
+          (yield* linkSearch.trace(result.id))?.chain.map((memoryNode) => memoryNode.id),
         ).toEqual([result.id, call.id, empty.id, user.id]);
       }),
   );
@@ -76,9 +76,9 @@ testAgent()("memory links", (it) => {
     Effect.gen(function* () {
       const { user, assistant, call, result, correction } = yield* conversation;
       yield* addLlmLink(correction.id, user.id, "corrects", 0.95);
-      const linkSearch = yield* MemoryLinkSearch;
+      const linkSearch = yield* MemoryEdgeSearch;
       const provenance = yield* linkSearch.trace(result.id);
-      expect(provenance?.chain.map((memoryEntry) => memoryEntry.id)).toEqual([
+      expect(provenance?.chain.map((memoryNode) => memoryNode.id)).toEqual([
         result.id,
         call.id,
         assistant.id,
@@ -86,7 +86,7 @@ testAgent()("memory links", (it) => {
       ]);
       expect(provenance?.challengedBy).toEqual([
         {
-          memoryEntry: expect.objectContaining({ id: correction.id }),
+          memoryNode: expect.objectContaining({ id: correction.id }),
           kind: "corrects",
           target: user.id,
         },
@@ -97,20 +97,20 @@ testAgent()("memory links", (it) => {
 
   it.effect("trace stops at a cause already in the chain and at a suppressed cause", () =>
     Effect.gen(function* () {
-      const { memoryEntries, project, session, call, result } = yield* conversation;
-      const loopResult = yield* memoryEntries.append({
+      const { memoryNodes, project, session, call, result } = yield* conversation;
+      const loopResult = yield* memoryNodes.append({
         projectId: project.id,
         sessionId: session.id,
         kind: "tool_result",
         text: "looped result",
       });
-      const loopCall = yield* memoryEntries.append({
+      const loopCall = yield* memoryNodes.append({
         projectId: project.id,
         sessionId: session.id,
         kind: "tool_call",
         text: "looped call",
       });
-      const loopAnswer = yield* memoryEntries.append({
+      const loopAnswer = yield* memoryNodes.append({
         projectId: project.id,
         sessionId: session.id,
         kind: "assistant",
@@ -119,13 +119,13 @@ testAgent()("memory links", (it) => {
       yield* addLlmLink(loopAnswer.id, loopResult.id, "reply", 0.9);
       yield* addLlmLink(loopCall.id, loopResult.id, "returns", 0.9);
       yield* addLlmLink(loopAnswer.id, loopCall.id, "calls", 0.9);
-      yield* sqlRun("INSERT INTO suppressed_memory_entries VALUES (?, 1, 'fixture')", call.seq);
-      const linkSearch = yield* MemoryLinkSearch;
+      yield* sqlRun("INSERT INTO suppressed_memory_nodes VALUES (?, 1, 'fixture')", call.seq);
+      const linkSearch = yield* MemoryEdgeSearch;
       expect(
-        (yield* linkSearch.trace(loopAnswer.id))?.chain.map((memoryEntry) => memoryEntry.id),
+        (yield* linkSearch.trace(loopAnswer.id))?.chain.map((memoryNode) => memoryNode.id),
       ).toEqual([loopAnswer.id, loopResult.id, loopCall.id]);
       expect(
-        (yield* linkSearch.trace(result.id))?.chain.map((memoryEntry) => memoryEntry.id),
+        (yield* linkSearch.trace(result.id))?.chain.map((memoryNode) => memoryNode.id),
       ).toEqual([result.id]);
       expect((yield* linkSearch.trace(call.id))?.chain[0]?.id).toBe(call.id);
     }),
@@ -135,21 +135,21 @@ testAgent()("memory links", (it) => {
     "evidence pages split original text without breaking surrogate pairs or touching CRLF",
     () =>
       Effect.gen(function* () {
-        const { memoryEntries, project, session } = yield* conversation;
+        const { memoryNodes, project, session } = yield* conversation;
         const text = `${"a".repeat(evidencePageLength - 1)}😀\r\n끝`;
-        const memoryEntry = yield* memoryEntries.append({
+        const memoryNode = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "tool_result",
           text,
         });
-        const first = yield* memoryEntries.page(memoryEntry);
+        const first = yield* memoryNodes.page(memoryNode);
         expect(first).toMatchObject({
           offset: 0,
           nextOffset: evidencePageLength - 1,
           length: text.length,
         });
-        const second = yield* memoryEntries.page(memoryEntry, first.nextOffset!);
+        const second = yield* memoryNodes.page(memoryNode, first.nextOffset!);
         expect(second).toMatchObject({ text: "😀\r\n끝", nextOffset: null });
         expect(first.text + second.text).toBe(text);
       }),

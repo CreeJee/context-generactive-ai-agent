@@ -96,7 +96,7 @@ export interface RunScope {
    * Runs `write` without holding the run up, after the run's earlier background writes, so they
    * land in the order they were asked for. The run waits for all of them before it saves its end,
    * and a failure fails the run at its next step or at its end. For writes that what the run does
-   * next does not read, such as memory entries.
+   * next does not read, such as memory nodes.
    */
   readonly inBackground: (write: Effect.Effect<void, RunFailed>) => Effect.Effect<void>;
 }

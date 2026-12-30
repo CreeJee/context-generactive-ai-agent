@@ -18,7 +18,7 @@ import {
 } from "../agent/compaction.ts";
 import { modelHandoffNamespace } from "../agent/model-handoff-state.ts";
 import { RunStore } from "../runs/store.ts";
-import { MemoryEntries } from "../memory/entries.ts";
+import { MemoryNodes } from "../memory/nodes.ts";
 import { Sessions } from "./sessions.ts";
 
 /**
@@ -90,29 +90,29 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const sessions = yield* Sessions;
   const runStore = yield* RunStore;
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
 
   const seqOf = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: SeqRow,
-    execute: (id) => sql`SELECT seq FROM memory_entries WHERE id = ${id}`,
+    execute: (id) => sql`SELECT seq FROM memory_nodes WHERE id = ${id}`,
   });
   const lastSeq = SqlSchema.findOne({
     Request: Schema.Void,
     Result: SeqRow,
-    execute: () => sql`SELECT coalesce(max(seq), 0) AS seq FROM memory_entries`,
+    execute: () => sql`SELECT coalesce(max(seq), 0) AS seq FROM memory_nodes`,
   });
 
   /**
-   * The last memory entry seq of the source that a fork of its first `cut` messages carries: the memory entry
+   * The last memory node seq of the source that a fork of its first `cut` messages carries: the memory node
    * before the first user statement after the cut that memory recorded, or everything recorded so
-   * far. A run the engine started between the cut and that statement is carried too; its memory entries answer
+   * far. A run the engine started between the cut and that statement is carried too; its memory nodes answer
    * no message of the fork.
    */
   const carriedThrough = (sourceId: string, messages: ReadonlyArray<StoredMessage>, cut: number) =>
     Effect.gen(function* () {
       const statementIndexes = userStatements(messages);
-      const records = recordedStatements(messages, yield* memoryEntries.userMessages(sourceId));
+      const records = recordedStatements(messages, yield* memoryNodes.userMessages(sourceId));
       const next = Option.flatten(
         EffectArray.findFirst(
           records,

@@ -2,7 +2,7 @@
  * The read-only storage assembly for the standalone memory CLI.
  *
  * It provides the memory-read services the CLI commands need over a storage folder opened
- * read-only: `Projects`, `MemoryEntries`, `MemoryLinkSearch`, `Interpretations` and `MemorySearch` with the reranker
+ * read-only: `Projects`, `MemoryNodes`, `MemoryEdgeSearch`, `Interpretations` and `MemorySearch` with the reranker
  * disabled. It differs from `memoryAgentLayer` (`../layers.ts`): no migration, no writer lease and
  * no lexical writer — the native index, the lexical index and the SQLite read session are opened in
  * this process read-only, so a running engine is never locked out. It reads the vectors of the mode
@@ -19,8 +19,8 @@ import { Database, DatabaseSchemaRejected, assertDatabaseSchema } from "../db/da
 import { StorageFolder } from "../settings/storage-folder.ts";
 import { Projects } from "../projects/projects.ts";
 import { Interpretations } from "../memory/interpretations.ts";
-import { MemoryEntries } from "../memory/entries.ts";
-import { MemoryLinkSearch } from "../memory/link-search.ts";
+import { MemoryNodes } from "../memory/nodes.ts";
+import { MemoryEdgeSearch } from "../memory/edge-search.ts";
 import { MemorySearch, searchTuning, type SearchTuning } from "../memory/search.ts";
 import {
   Embedder,
@@ -161,8 +161,8 @@ export function readOnlyMemoryLayer(options: {
       const foundation = Layer.mergeAll(nodePlatformLayer, StorageFolder.layer(storage));
       const readServices = Layer.mergeAll(
         Projects.layer,
-        MemoryEntries.layer,
-        MemoryLinkSearch.layer,
+        MemoryNodes.layer,
+        MemoryEdgeSearch.layer,
         Interpretations.layer,
       ).pipe(Layer.provide(database), Layer.provide(foundation));
       const resolvedEmbedder = options.embedder ?? embedderLayer(storage, mode, modelFound);

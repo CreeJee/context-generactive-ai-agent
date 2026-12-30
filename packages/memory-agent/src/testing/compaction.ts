@@ -11,7 +11,7 @@ import type { ChatMetadata } from "../chat-store/metadata.ts";
 /** Sources answered from lookups already in memory, as evaluations and fixtures have them. */
 export const lookupSources = (lookups: {
   readonly toolResultId: (toolCallId: string) => string | null;
-  readonly memoryEntryText: (id: string) => string | null;
+  readonly memoryNodeText: (id: string) => string | null;
 }) => {
   const found = (ids: readonly string[], lookup: (id: string) => string | null) =>
     Effect.succeed(
@@ -27,7 +27,7 @@ export const lookupSources = (lookups: {
   // They never fail, so a model handoff's lookup takes them as well.
   return {
     toolResultIds: (ids: readonly string[]) => found(ids, lookups.toolResultId),
-    memoryEntryTexts: (ids: readonly string[]) => found(ids, lookups.memoryEntryText),
+    memoryNodeTexts: (ids: readonly string[]) => found(ids, lookups.memoryNodeText),
   } satisfies CompactionSources;
 };
 

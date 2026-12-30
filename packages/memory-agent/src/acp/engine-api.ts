@@ -3,8 +3,8 @@ import { GeneratedImage } from "../api/engine-api/image-generation.ts";
 import {
   ProjectBoardCommand,
   ProjectBoardSettings,
-  ProjectKnowledgeJobCommand,
-  ProjectKnowledgeJobsView,
+  ProjectMemoryBatchCommand,
+  ProjectMemoryBatchesView,
   ProjectSettings,
 } from "../api/engine-api/projects.ts";
 import {
@@ -475,19 +475,19 @@ function createEngineApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       ),
 
     /** A project's knowledge base batch job coverage and running states. */
-    projectKnowledgeJobs: (projectId: string) =>
+    projectMemoryBatches: (projectId: string) =>
       request(
-        ProjectKnowledgeJobsView,
-        `/api/projects/${encodeURIComponent(projectId)}/knowledge-jobs`,
+        ProjectMemoryBatchesView,
+        `/api/projects/${encodeURIComponent(projectId)}/memory-batches`,
       ),
 
     /** Starts or stops a project's provenance tracking or wiki proposal job. */
-    projectKnowledgeJobAction: (projectId: string, command: ProjectKnowledgeJobCommand) =>
+    projectMemoryBatchAction: (projectId: string, command: ProjectMemoryBatchCommand) =>
       send(
-        ProjectKnowledgeJobCommand,
+        ProjectMemoryBatchCommand,
         command,
-        ProjectKnowledgeJobsView,
-        `/api/projects/${encodeURIComponent(projectId)}/knowledge-jobs`,
+        ProjectMemoryBatchesView,
+        `/api/projects/${encodeURIComponent(projectId)}/memory-batches`,
       ),
 
     /** Replaces the branches the project's Goals never auto-merge into. */

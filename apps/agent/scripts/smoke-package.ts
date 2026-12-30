@@ -289,7 +289,7 @@ const program = Effect.gen(function* () {
     try {
       database
         .prepare(
-          "INSERT INTO memory_entries (id, project_id, session_id, kind, text, created_at) VALUES ('smoke-secret', ?, ?, 'tool_result', ?, ?)",
+          "INSERT INTO memory_nodes (id, project_id, session_id, kind, text, created_at) VALUES ('smoke-secret', ?, ?, 'tool_result', ?, ?)",
         )
         .run(projectId, sessionId, `GITHUB_TOKEN=${smokeToken}`, seededAt);
       return true;
@@ -318,7 +318,7 @@ const program = Effect.gen(function* () {
       const database = new DatabaseSync(join(storage, "agent.db"), { readOnly: true });
       try {
         const row = database
-          .prepare("SELECT text FROM memory_entries WHERE id = 'smoke-secret'")
+          .prepare("SELECT text FROM memory_nodes WHERE id = 'smoke-secret'")
           .get();
         const text = isTruthy(row)
           ? Schema.decodeUnknownOption(Text)(row).pipe(

@@ -1,9 +1,9 @@
 import { layer } from "@effect/vitest";
 import { Context, Effect, Layer } from "effect";
 import { expect } from "vite-plus/test";
-import { MemoryLinkSearch } from "../../src/memory/link-search.ts";
+import { MemoryEdgeSearch } from "../../src/memory/edge-search.ts";
 import { Interpretations } from "../../src/memory/interpretations.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import {
   MemoryTools,
@@ -19,8 +19,8 @@ import { TestEnv } from "../support/test-env.ts";
 const environment = Effect.gen(function* () {
   return {
     search: yield* MemorySearch,
-    memoryEntries: yield* MemoryEntries,
-    linkSearch: yield* MemoryLinkSearch,
+    memoryNodes: yield* MemoryNodes,
+    linkSearch: yield* MemoryEdgeSearch,
     interpretations: yield* Interpretations,
   };
 });
@@ -69,7 +69,7 @@ layer(
         const envA = yield* environment;
         const envB = yield* second.use(environment);
         const append = (env: typeof envA, fixture: typeof first, text: string) =>
-          env.memoryEntries.append({
+          env.memoryNodes.append({
             projectId: fixture.project.id,
             sessionId: fixture.session.id,
             kind: "user",

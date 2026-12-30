@@ -3,7 +3,7 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
 import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { GoalStates } from "../../src/goals/goal-state.ts";
 import { GoalExecutionStates } from "../../src/goals/execution.ts";
 import { goalTask, executingSession } from "../../src/testing/goal-board.ts";
@@ -315,7 +315,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })(
         yield* current(
           Effect.gen(function* () {
             // The user's request the Goal's runs go on with.
-            yield* (yield* MemoryEntries).append({
+            yield* (yield* MemoryNodes).append({
               projectId: env.project.id,
               sessionId,
               kind: "user",

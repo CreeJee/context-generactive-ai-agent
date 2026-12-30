@@ -136,11 +136,11 @@ const readEvidence = Command.make(
   "read-evidence",
   {
     id: Argument.String("id").pipe(
-      Argument.withDescription("memory entry id to read, as find-memory returned it"),
+      Argument.withDescription("memory node id to read, as find-memory returned it"),
     ),
     offset: Flag.Int("offset").pipe(
       Flag.withDescription(
-        "UTF-16 offset to read from; a match's matchedSpan.start resumes a memory entry",
+        "UTF-16 offset to read from; a match's matchedSpan.start resumes a memory node",
       ),
       Flag.withDefault(0),
     ),
@@ -160,19 +160,19 @@ const readEvidence = Command.make(
         Effect.provide(readOnlyMemoryLayer({ storage: root })),
       );
       if (page === null) {
-        return yield* CliFailure.make({ code: "memory_entry_not_found", detail: { id } });
+        return yield* CliFailure.make({ code: "memory_node_not_found", detail: { id } });
       }
       yield* print(page);
     }),
 ).pipe(
-  Command.withDescription("read a memory entry's original text with its provenance and changes"),
+  Command.withDescription("read a memory node's original text with its provenance and changes"),
 );
 
 const traceEvidence = Command.make(
   "trace-evidence",
   {
     id: Argument.String("id").pipe(
-      Argument.withDescription("memory entry id to trace, as find-memory returned it"),
+      Argument.withDescription("memory node id to trace, as find-memory returned it"),
     ),
     projectId: projectIdFlag,
     project: projectFlag,
@@ -190,7 +190,7 @@ const traceEvidence = Command.make(
         Effect.provide(readOnlyMemoryLayer({ storage: root })),
       );
       if (trace === null) {
-        return yield* CliFailure.make({ code: "memory_entry_not_found", detail: { id } });
+        return yield* CliFailure.make({ code: "memory_node_not_found", detail: { id } });
       }
       yield* print(trace);
     }),

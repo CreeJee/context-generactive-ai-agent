@@ -11,7 +11,7 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
 export const Provenance = Schema.Struct({
   source: Schema.Literals(["user", "memory", "code_confirmed"]),
   quote: Schema.String,
-  memoryEntryId: Schema.optional(Schema.String),
+  memoryNodeId: Schema.optional(Schema.String),
 });
 export type Provenance = typeof Provenance.Type;
 
@@ -230,9 +230,9 @@ export const BaseKeys = Schema.Struct({
 });
 export type BaseKeys = typeof BaseKeys.Type;
 
-/** A memory entry a wiki entry cites as provenance that later statements corrected or retracted. */
+/** A memory node a wiki entry cites as provenance that later statements corrected or retracted. */
 export const ChallengedProvenanceEntry = Schema.Struct({
-  memoryEntryId: Schema.String,
+  memoryNodeId: Schema.String,
   appliedCount: Schema.Int,
   unconfirmedCount: Schema.Int,
   latestReason: Schema.NullOr(Schema.String),

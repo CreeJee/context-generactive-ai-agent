@@ -626,7 +626,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     }),
     /**
      * `/compact`: the model is no longer sent the tool output it has already answered from; each
-     * cleared output keeps a pointer to its memory entry.
+     * cleared output keeps a pointer to its memory node.
      */
     HttpApiEndpoint.post("compact", "/api/sessions/:session/compact", {
       params: session,

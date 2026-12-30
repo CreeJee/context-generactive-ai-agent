@@ -44,7 +44,7 @@ const task = "파일들을 읽어 줘";
 
 /** Sources whose outputs are read again by their call id, or by nothing. */
 const sources = (rereadable: boolean) =>
-  lookupSources({ toolResultId: (id) => (rereadable ? id : null), memoryEntryText: () => null });
+  lookupSources({ toolResultId: (id) => (rereadable ? id : null), memoryNodeText: () => null });
 
 /**
  * Past 4,000 tokens a request comes down to 2,000: the latest ten steps' calls and pointers, the

@@ -22,12 +22,12 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 import {
-  KnowledgeJobFailure,
-  KnowledgeTrackingState,
-  type ProjectKnowledgeCoverage,
-  type ProjectKnowledgeJobsView,
-  type WikiProposalJobAdded,
-  WikiProposalJobState,
+  MemoryBatchFailure,
+  MemoryTrackingState,
+  type ProjectMemoryCoverage,
+  type ProjectMemoryBatchesView,
+  type WikiDraftingAdded,
+  WikiDraftingState,
 } from "../api/engine-api/projects.ts";
 import { JsonValue } from "../json.ts";
 import { singleAnswerParts } from "../model/single-call.ts";
@@ -77,14 +77,14 @@ const DomainPageCandidate = Schema.Struct({
   slug: Schema.String,
   title: Schema.String,
   summary: Schema.String,
-  memoryEntryId: Schema.String,
+  memoryNodeId: Schema.String,
   quote: Schema.optional(Schema.String),
 });
 const DomainRuleCandidate = Schema.Struct({
   slug: Schema.String,
   ruleId: Schema.String,
   body: Schema.String,
-  memoryEntryId: Schema.String,
+  memoryNodeId: Schema.String,
   quote: Schema.optional(Schema.String),
 });
 const KnowledgeArticleCandidate = Schema.Struct({
@@ -94,7 +94,7 @@ const KnowledgeArticleCandidate = Schema.Struct({
   body: Schema.String,
   isReusable: Schema.optional(Schema.Boolean),
   relatedDomainSlugs: listOrEmpty(Schema.String),
-  memoryEntryId: Schema.String,
+  memoryNodeId: Schema.String,
   quote: Schema.optional(Schema.String),
 });
 const AdrCandidate = Schema.Struct({
@@ -106,7 +106,7 @@ const AdrCandidate = Schema.Struct({
   invariants: listOrEmpty(Schema.String),
   relatedDomainSlugs: listOrEmpty(Schema.String),
   modulePaths: listOrEmpty(Schema.String),
-  memoryEntryId: Schema.optional(Schema.String),
+  memoryNodeId: Schema.optional(Schema.String),
   quote: Schema.optional(Schema.String),
 });
 const VocabularyEntryCandidate = Schema.Struct({
@@ -114,7 +114,7 @@ const VocabularyEntryCandidate = Schema.Struct({
   englishName: Schema.String,
   meaning: Schema.String,
   forbiddenSynonyms: listOrEmpty(Schema.String),
-  memoryEntryId: Schema.String,
+  memoryNodeId: Schema.String,
   quote: Schema.optional(Schema.String),
 });
 
@@ -142,20 +142,20 @@ type EvidenceEntry = typeof ClusterEntryRow.Type;
 
 interface EvidenceCluster {
   readonly label: string;
-  readonly memoryEntries: ReadonlyArray<EvidenceEntry>;
+  readonly memoryNodes: ReadonlyArray<EvidenceEntry>;
 }
 
 interface ProjectJobState {
-  readonly tracking: KnowledgeTrackingState;
-  readonly wikiProposalJob: WikiProposalJobState;
+  readonly tracking: MemoryTrackingState;
+  readonly wikiDrafting: WikiDraftingState;
 }
 
 const idleState: ProjectJobState = {
-  tracking: KnowledgeTrackingState.cases.idle.make({}),
-  wikiProposalJob: WikiProposalJobState.cases.idle.make({}),
+  tracking: MemoryTrackingState.cases.idle.make({}),
+  wikiDrafting: WikiDraftingState.cases.idle.make({}),
 };
 
-const emptyAdded: WikiProposalJobAdded = {
+const emptyAdded: WikiDraftingAdded = {
   domainPages: 0,
   domainRules: 0,
   knowledgeArticles: 0,
@@ -179,21 +179,21 @@ const verifiedQuote = (quote: string | undefined, fallbackText: string): string 
   return fallbackText.replace(/\s+/gu, " ").trim().slice(0, 160);
 };
 
-class KnowledgeJobError extends Schema.TaggedError<
-  KnowledgeJobError,
+class MemoryBatchError extends Schema.TaggedError<
+  MemoryBatchError,
   { readonly brand: unique symbol }
->()("KnowledgeJobError", {
-  reason: KnowledgeJobFailure,
+>()("MemoryBatchError", {
+  reason: MemoryBatchFailure,
 }) {}
 
 /** Fails with `reason` whatever the effect failed with. */
 const asJobFailure =
-  (reason: KnowledgeJobFailure) =>
+  (reason: MemoryBatchFailure) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.mapError(effect, () => KnowledgeJobError.make({ reason }));
+    Effect.mapError(effect, () => MemoryBatchError.make({ reason }));
 
 /** Why a run that nobody stopped did not finish. */
-const failureReason = (cause: Cause.Cause<KnowledgeJobError>): KnowledgeJobFailure =>
+const failureReason = (cause: Cause.Cause<MemoryBatchError>): MemoryBatchFailure =>
   Option.match(Cause.findErrorOption(cause), {
     onNone: () => "internal",
     onSome: ({ reason }) => reason,
@@ -207,7 +207,7 @@ export class WikiProposalNotPending extends Schema.TaggedError<
   proposalId: Schema.String,
 }) {}
 
-const isUserStatement = (memoryEntry: { readonly kind: string }) => memoryEntry.kind === "user";
+const isUserStatement = (memoryNode: { readonly kind: string }) => memoryNode.kind === "user";
 
 type EvidenceEntriesById = HashMap.HashMap<string, EvidenceEntry>;
 
@@ -266,13 +266,13 @@ const requireUnusedKey = (
 ): Result.Result<string, SkipReason> =>
   HashSet.has(usedKeys, key) ? Result.fail("alreadyInWiki") : Result.succeed(key);
 
-const requireEvidenceEntry = (evidenceEntriesById: EvidenceEntriesById, memoryEntryId: string) =>
-  Result.fromOption(HashMap.get(evidenceEntriesById, memoryEntryId), (): SkipReason => "unusable");
+const requireEvidenceEntry = (evidenceEntriesById: EvidenceEntriesById, memoryNodeId: string) =>
+  Result.fromOption(HashMap.get(evidenceEntriesById, memoryNodeId), (): SkipReason => "unusable");
 
 const requireUserStatement = (
-  memoryEntry: EvidenceEntry,
+  memoryNode: EvidenceEntry,
 ): Result.Result<EvidenceEntry, SkipReason> =>
-  isUserStatement(memoryEntry) ? Result.succeed(memoryEntry) : Result.fail("withoutUserStatement");
+  isUserStatement(memoryNode) ? Result.succeed(memoryNode) : Result.fail("withoutUserStatement");
 
 const requirePure = <Impurity>(
   impurity: Option.Option<Impurity>,
@@ -286,7 +286,7 @@ const proposeDomainPage = (
 ): Result.Result<ProposedDomainPage, SkipReason> =>
   Result.gen(function* () {
     const slug = yield* requireNonEmpty(normalizeSlug(page.slug));
-    const evidenceEntry = yield* requireEvidenceEntry(evidenceEntriesById, page.memoryEntryId);
+    const evidenceEntry = yield* requireEvidenceEntry(evidenceEntriesById, page.memoryNodeId);
     yield* requireUnusedKey(usedKeys.pageSlugs, slug);
     yield* requireUserStatement(evidenceEntry);
     const title = yield* requireNonEmpty(page.title.trim().slice(0, 160));
@@ -308,7 +308,7 @@ const proposeDomainRule = (
   Result.gen(function* () {
     const slug = yield* requireNonEmpty(normalizeSlug(rule.slug));
     const ruleId = yield* requireNonEmpty(normalizeKey(rule.ruleId));
-    const evidenceEntry = yield* requireEvidenceEntry(evidenceEntriesById, rule.memoryEntryId);
+    const evidenceEntry = yield* requireEvidenceEntry(evidenceEntriesById, rule.memoryNodeId);
     yield* requireUnusedKey(usedKeys.ruleKeys, ruleKeyOf(slug, ruleId));
     yield* requireUserStatement(evidenceEntry);
     const body = yield* requireNonEmpty(rule.body.trim().slice(0, 1_500));
@@ -320,7 +320,7 @@ const proposeDomainRule = (
       provenance: {
         source: "memory",
         quote: verifiedQuote(rule.quote, evidenceEntry.text),
-        memoryEntryId: rule.memoryEntryId,
+        memoryNodeId: rule.memoryNodeId,
       },
     };
   });
@@ -332,7 +332,7 @@ const proposeKnowledgeArticle = (
 ): Result.Result<KnowledgeArticle, SkipReason> =>
   Result.gen(function* () {
     const slug = yield* requireNonEmpty(normalizeSlug(article.slug));
-    const evidenceEntry = yield* requireEvidenceEntry(evidenceEntriesById, article.memoryEntryId);
+    const evidenceEntry = yield* requireEvidenceEntry(evidenceEntriesById, article.memoryNodeId);
     yield* requireUnusedKey(usedKeys.knowledgeSlugs, slug);
     if (article.isReusable !== true) return yield* Result.fail("nonReusableKnowledge" as const);
     const title = yield* requireNonEmpty(article.title.trim().slice(0, 160));
@@ -354,7 +354,7 @@ const proposeKnowledgeArticle = (
       provenance: {
         source: "memory",
         quote: verifiedQuote(article.quote, evidenceEntry.text),
-        memoryEntryId: article.memoryEntryId,
+        memoryNodeId: article.memoryNodeId,
       },
     };
   });
@@ -367,9 +367,8 @@ const proposeAdr = (
   Result.gen(function* () {
     const adrId = yield* requireNonEmpty(normalizeKey(adr.adrId));
     yield* requireUnusedKey(usedKeys.adrIds, adrId);
-    const evidenceEntry = Option.flatMap(
-      Option.fromUndefinedOr(adr.memoryEntryId),
-      (memoryEntryId) => HashMap.get(evidenceEntriesById, memoryEntryId),
+    const evidenceEntry = Option.flatMap(Option.fromUndefinedOr(adr.memoryNodeId), (memoryNodeId) =>
+      HashMap.get(evidenceEntriesById, memoryNodeId),
     );
     yield* Result.fromOption(evidenceEntry, (): SkipReason => "withoutUserStatement").pipe(
       Result.flatMap(requireUserStatement),
@@ -404,7 +403,7 @@ const proposeVocabularyEntry = (
     const meaning = yield* requireNonEmpty(vocabularyEntryCandidate.meaning.trim().slice(0, 600));
     const evidenceEntry = yield* requireEvidenceEntry(
       evidenceEntriesById,
-      vocabularyEntryCandidate.memoryEntryId,
+      vocabularyEntryCandidate.memoryNodeId,
     );
     yield* requireUserStatement(evidenceEntry);
     yield* requireUnusedKey(usedKeys.koreanNames, koreanName.toLowerCase());
@@ -419,7 +418,7 @@ const proposeVocabularyEntry = (
       provenance: {
         source: "memory",
         quote: verifiedQuote(vocabularyEntryCandidate.quote, evidenceEntry.text),
-        memoryEntryId: vocabularyEntryCandidate.memoryEntryId,
+        memoryNodeId: vocabularyEntryCandidate.memoryNodeId,
       },
     };
   });
@@ -532,7 +531,7 @@ const collectPayloadProposals = (
 
 const notSupersededSql = `NOT EXISTS (
   SELECT 1 FROM interpretations interpretation
-  WHERE interpretation.target_id = memory_entry.id AND interpretation.status = 'applied' AND interpretation.kind IN ('corrects', 'retracts')
+  WHERE interpretation.target_id = memory_node.id AND interpretation.status = 'applied' AND interpretation.kind IN ('corrects', 'retracts')
 )`;
 
 const make = Effect.gen(function* () {
@@ -564,25 +563,25 @@ const make = Effect.gen(function* () {
 
   const updateTracking = (
     projectId: string,
-    update: (current: KnowledgeTrackingState) => KnowledgeTrackingState,
+    update: (current: MemoryTrackingState) => MemoryTrackingState,
   ) => updateState(projectId, (current) => ({ ...current, tracking: update(current.tracking) }));
 
   const updateWikiState = (
     projectId: string,
-    update: (current: WikiProposalJobState) => WikiProposalJobState,
+    update: (current: WikiDraftingState) => WikiDraftingState,
   ) =>
     updateState(projectId, (current) => ({
       ...current,
-      wikiProposalJob: update(current.wikiProposalJob),
+      wikiDrafting: update(current.wikiDrafting),
     }));
 
   const countUnembedded = SqlSchema.findOne({
     Request: Schema.Struct({ projectId: Schema.String, embedder: Schema.String }),
     Result: CountRow,
     execute: ({ projectId, embedder: identity }) => sql`
-      SELECT count(*) AS count FROM memory_entries memory_entry
-      LEFT JOIN memory_entry_vectors memory_entry_vector ON memory_entry_vector.memory_entry_seq = memory_entry.seq AND memory_entry_vector.embedder = ${identity}
-      WHERE memory_entry.project_id = ${projectId} AND memory_entry_vector.memory_entry_seq IS NULL
+      SELECT count(*) AS count FROM memory_nodes memory_node
+      LEFT JOIN memory_node_vectors memory_node_vector ON memory_node_vector.memory_node_seq = memory_node.seq AND memory_node_vector.embedder = ${identity}
+      WHERE memory_node.project_id = ${projectId} AND memory_node_vector.memory_node_seq IS NULL
         AND ${meaningful} AND ${embeddedKind}`,
   });
 
@@ -590,22 +589,22 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: ClusterEntryRow,
     execute: (projectId) => sql`
-      SELECT memory_entry.id, memory_entry.kind, memory_entry.session_id, memory_entry.created_at, memory_entry.text
-      FROM memory_entries memory_entry
-      WHERE memory_entry.project_id = ${projectId}
+      SELECT memory_node.id, memory_node.kind, memory_node.session_id, memory_node.created_at, memory_node.text
+      FROM memory_nodes memory_node
+      WHERE memory_node.project_id = ${projectId}
         AND ${meaningful}
         AND ${notSuperseded}
 AND (
-  memory_entry.kind IN ('note', 'plan')
+  memory_node.kind IN ('note', 'plan')
   OR (
-    memory_entry.kind = 'user'
+    memory_node.kind = 'user'
     AND EXISTS (
       SELECT 1 FROM interpretations interpretation
-      WHERE interpretation.memory_entry_id = memory_entry.id AND interpretation.status = 'applied' AND interpretation.kind IN ('corrects', 'retracts')
+      WHERE interpretation.memory_node_id = memory_node.id AND interpretation.status = 'applied' AND interpretation.kind IN ('corrects', 'retracts')
     )
   )
 )
-      ORDER BY memory_entry.seq DESC
+      ORDER BY memory_node.seq DESC
       LIMIT ${maxCuratedClusterEntries}`,
   });
 
@@ -613,15 +612,15 @@ AND (
     Request: Schema.String,
     Result: TopTopicRow,
     execute: (projectId) => sql`
-      SELECT memory_entry.id, memory_entry.text AS label
-      FROM memory_entries memory_entry
-      JOIN memory_links memory_link ON memory_link.to_id = memory_entry.id AND memory_link.kind = 'about'
-      WHERE memory_entry.project_id = ${projectId}
-        AND memory_entry.kind = 'topic'
+      SELECT memory_node.id, memory_node.text AS label
+      FROM memory_nodes memory_node
+      JOIN memory_edges memory_edge ON memory_edge.to_id = memory_node.id AND memory_edge.kind = 'about'
+      WHERE memory_node.project_id = ${projectId}
+        AND memory_node.kind = 'topic'
         AND ${meaningful}
-      GROUP BY memory_entry.id
-      HAVING count(memory_link.from_id) >= 2
-      ORDER BY count(memory_link.from_id) DESC, memory_entry.seq DESC
+      GROUP BY memory_node.id
+      HAVING count(memory_edge.from_id) >= 2
+      ORDER BY count(memory_edge.from_id) DESC, memory_node.seq DESC
       LIMIT ${maxTopicClusters}`,
   });
 
@@ -629,17 +628,17 @@ AND (
     Request: Schema.Struct({ projectId: Schema.String, topicId: Schema.String }),
     Result: ClusterEntryRow,
     execute: ({ projectId, topicId }) => sql`
-      SELECT memory_entry.id, memory_entry.kind, memory_entry.session_id, memory_entry.created_at, memory_entry.text
-      FROM memory_links memory_link
-      JOIN memory_entries memory_entry ON memory_entry.id = memory_link.from_id
-      WHERE memory_link.to_id = ${topicId} AND memory_link.kind = 'about'
-        AND memory_entry.project_id = ${projectId}
+      SELECT memory_node.id, memory_node.kind, memory_node.session_id, memory_node.created_at, memory_node.text
+      FROM memory_edges memory_edge
+      JOIN memory_nodes memory_node ON memory_node.id = memory_edge.from_id
+      WHERE memory_edge.to_id = ${topicId} AND memory_edge.kind = 'about'
+        AND memory_node.project_id = ${projectId}
         AND ${meaningful}
         AND ${notSuperseded}
-AND memory_entry.kind IN ('note', 'plan', 'user')
+AND memory_node.kind IN ('note', 'plan', 'user')
       ORDER BY
-CASE memory_entry.kind WHEN 'user' THEN 0 WHEN 'note' THEN 1 ELSE 2 END,
-memory_entry.seq DESC
+CASE memory_node.kind WHEN 'user' THEN 0 WHEN 'note' THEN 1 ELSE 2 END,
+memory_node.seq DESC
       LIMIT ${maxEntriesPerCluster}`,
   });
 
@@ -647,20 +646,18 @@ memory_entry.seq DESC
     Request: Schema.String,
     Result: ClusterEntryRow,
     execute: (projectId) => sql`
-      SELECT memory_entry.id, memory_entry.kind, memory_entry.session_id, memory_entry.created_at, memory_entry.text
-      FROM memory_entries memory_entry
-      WHERE memory_entry.project_id = ${projectId}
-        AND memory_entry.kind = 'user'
+      SELECT memory_node.id, memory_node.kind, memory_node.session_id, memory_node.created_at, memory_node.text
+      FROM memory_nodes memory_node
+      WHERE memory_node.project_id = ${projectId}
+        AND memory_node.kind = 'user'
         AND ${meaningful}
         AND ${notSuperseded}
-AND length(memory_entry.text) >= 30
-      ORDER BY memory_entry.seq DESC
+AND length(memory_node.text) >= 30
+      ORDER BY memory_node.seq DESC
       LIMIT ${maxFallbackClusters * maxEntriesPerCluster * 2}`,
   });
 
-  const coverage = (
-    projectId: string,
-  ): Effect.Effect<ProjectKnowledgeCoverage, KnowledgeJobError> =>
+  const coverage = (projectId: string): Effect.Effect<ProjectMemoryCoverage, MemoryBatchError> =>
     Effect.all(
       [
         interpreter.projectCoverage(projectId),
@@ -680,7 +677,7 @@ AND length(memory_entry.text) >= 30
           failedStatements: statementCoverage.failedStatements,
           unembeddedEntries,
         }),
-        onFailure: () => KnowledgeJobError.make({ reason: "storage" }),
+        onFailure: () => MemoryBatchError.make({ reason: "storage" }),
       }),
     );
 
@@ -693,11 +690,11 @@ AND length(memory_entry.text) >= 30
       ],
       { concurrency: 1 },
     ).pipe(
-      Effect.map(([coverageNow, current, pendingWikiProposals]): ProjectKnowledgeJobsView => ({
+      Effect.map(([coverageNow, current, pendingWikiProposals]): ProjectMemoryBatchesView => ({
         projectId,
         coverage: coverageNow,
         tracking: current.tracking,
-        wikiProposalJob: current.wikiProposalJob,
+        wikiDrafting: current.wikiDrafting,
         pendingWikiProposals,
       })),
     );
@@ -709,7 +706,7 @@ AND length(memory_entry.text) >= 30
       readonly selection: ModelSelection;
       readonly runtime: Effect.Success<ReturnType<typeof active.resolve>>["services"]["runtime"];
     },
-    KnowledgeJobError
+    MemoryBatchError
   > =>
     Effect.gen(function* () {
       // The first of the roles that has a model of its own, or the model every role falls back to.
@@ -719,11 +716,11 @@ AND length(memory_entry.text) >= 30
         (found, selected) => (found === null ? selected : Effect.succeed(found)),
       ).pipe(asJobFailure("model_unavailable"));
       if (chosen === null) {
-        return yield* KnowledgeJobError.make({ reason: "model_unavailable" });
+        return yield* MemoryBatchError.make({ reason: "model_unavailable" });
       }
       const auth = yield* active.auth(chosen);
       if (!AuthConnectionState.$is("signed-in")(auth)) {
-        return yield* KnowledgeJobError.make({ reason: "model_unavailable" });
+        return yield* MemoryBatchError.make({ reason: "model_unavailable" });
       }
       const { services } = yield* active.resolve(chosen).pipe(asJobFailure("model_unavailable"));
       return { selection: chosen, runtime: services.runtime };
@@ -744,8 +741,8 @@ AND length(memory_entry.text) >= 30
           Ref.get(progressRef),
           ({ processed, topicsAdded, correctionsAdded, failedInRun }) =>
             updateTracking(projectId, (current) =>
-              KnowledgeTrackingState.guards.running(current)
-                ? KnowledgeTrackingState.cases.running.make({
+              MemoryTrackingState.guards.running(current)
+                ? MemoryTrackingState.cases.running.make({
                     startedAt,
                     phase: "interpreting",
                     done: Math.min(processed, pendingAtStart),
@@ -774,7 +771,7 @@ AND length(memory_entry.text) >= 30
               }).pipe(
                 Effect.mapBoth({
                   onSuccess: (countRow) => countRow.count,
-                  onFailure: () => KnowledgeJobError.make({ reason: "storage" }),
+                  onFailure: () => MemoryBatchError.make({ reason: "storage" }),
                 }),
               );
               if (unembedded <= 0) return;
@@ -803,7 +800,7 @@ AND length(memory_entry.text) >= 30
                 modelFailuresInARow: result.modelFailed ? progress.modelFailuresInARow + 1 : 0,
               }));
               if (modelFailuresInARow >= maxModelFailuresInARow) {
-                return yield* KnowledgeJobError.make({ reason: "model_unreachable" });
+                return yield* MemoryBatchError.make({ reason: "model_unreachable" });
               }
               yield* reportInterpreting(pendingStatements);
               return result.hasMore;
@@ -822,7 +819,7 @@ AND length(memory_entry.text) >= 30
             yield* updateTracking(projectId, () =>
               Exit.match(exit, {
                 onSuccess: () =>
-                  KnowledgeTrackingState.cases.completed.make({
+                  MemoryTrackingState.cases.completed.make({
                     startedAt,
                     completedAt: endedAt,
                     processed,
@@ -832,8 +829,8 @@ AND length(memory_entry.text) >= 30
                   }),
                 onFailure: (cause) =>
                   Cause.hasInterruptsOnly(cause)
-                    ? KnowledgeTrackingState.cases.stopped.make({ at: endedAt, processed })
-                    : KnowledgeTrackingState.cases.failed.make({
+                    ? MemoryTrackingState.cases.stopped.make({ at: endedAt, processed })
+                    : MemoryTrackingState.cases.failed.make({
                         reason: failureReason(cause),
                         at: endedAt,
                         processed,
@@ -860,30 +857,30 @@ AND length(memory_entry.text) >= 30
     Effect.gen(function* () {
       const curated: EvidenceCluster = {
         label: "Curated notes, plans, and corrections",
-        memoryEntries: yield* curatedClusterRows(projectId),
+        memoryNodes: yield* curatedClusterRows(projectId),
       };
       const topics = yield* Effect.forEach(
         yield* topTopicsRows(projectId),
         (topic) =>
           Effect.map(
             topicMemberRows({ projectId, topicId: topic.id }),
-            (memoryEntries): EvidenceCluster => ({
+            (memoryNodes): EvidenceCluster => ({
               label: `Topic: ${topic.label}`,
-              memoryEntries,
+              memoryNodes,
             }),
           ),
         { concurrency: 1 },
       );
-      const clusters = [curated, ...topics].filter(({ memoryEntries }) => memoryEntries.length > 0);
+      const clusters = [curated, ...topics].filter(({ memoryNodes }) => memoryNodes.length > 0);
       if (clusters.length > 0) return clusters;
       const recentStatements = yield* fallbackUserRows(projectId);
       const conversations = Record.toEntries(
-        Arr.groupBy(recentStatements, (memoryEntry) => memoryEntry.session_id ?? "none"),
+        Arr.groupBy(recentStatements, (memoryNode) => memoryNode.session_id ?? "none"),
       );
       return Arr.take(conversations, maxFallbackClusters).map(
-        ([sessionId, memoryEntries], index): EvidenceCluster => ({
+        ([sessionId, memoryNodes], index): EvidenceCluster => ({
           label: `Conversation ${index + 1} (${sessionId.slice(0, 8)})`,
-          memoryEntries: Arr.take(memoryEntries, maxEntriesPerCluster),
+          memoryNodes: Arr.take(memoryNodes, maxEntriesPerCluster),
         }),
       );
     }).pipe(asJobFailure("storage"));
@@ -906,11 +903,11 @@ AND length(memory_entry.text) >= 30
       const promptPayload = {
         cluster: cluster.label,
         existingWiki,
-        memoryEntries: cluster.memoryEntries.map((memoryEntry) => ({
-          memoryEntryId: memoryEntry.id,
-          kind: memoryEntry.kind,
-          createdAt: memoryEntry.created_at,
-          text: memoryEntry.text.slice(0, maxNodeTextChars),
+        memoryNodes: cluster.memoryNodes.map((memoryNode) => ({
+          memoryNodeId: memoryNode.id,
+          kind: memoryNode.kind,
+          createdAt: memoryNode.created_at,
+          text: memoryNode.text.slice(0, maxNodeTextChars),
         })),
       };
       const encodedPrompt = yield* encodePromptJson(promptPayload);
@@ -939,7 +936,7 @@ AND length(memory_entry.text) >= 30
       return decodeWikiCandidates(answer.match(/\{[\s\S]*\}/)?.[0] ?? "");
     });
 
-  const runWikiProposalJob = (projectId: string, startedAt: string) =>
+  const runWikiDrafting = (projectId: string, startedAt: string) =>
     Effect.gen(function* () {
       const reportRunning = (progress: {
         readonly phase: "proposing" | "saving_proposal";
@@ -948,8 +945,8 @@ AND length(memory_entry.text) >= 30
         readonly entriesPrepared: number;
       }) =>
         updateWikiState(projectId, (current) =>
-          WikiProposalJobState.guards.running(current)
-            ? WikiProposalJobState.cases.running.make({ startedAt, ...progress })
+          WikiDraftingState.guards.running(current)
+            ? WikiDraftingState.cases.running.make({ startedAt, ...progress })
             : current,
         );
 
@@ -1018,8 +1015,8 @@ AND length(memory_entry.text) >= 30
                         payload,
                         HashMap.fromIterable(
                           Iterable.map(
-                            cluster.memoryEntries,
-                            (memoryEntry) => [memoryEntry.id, memoryEntry] as const,
+                            cluster.memoryNodes,
+                            (memoryNode) => [memoryNode.id, memoryNode] as const,
                           ),
                         ),
                       ),
@@ -1027,7 +1024,7 @@ AND length(memory_entry.text) >= 30
                 ),
                 Effect.catch(() =>
                   progress.modelFailuresInARow + 1 >= maxModelFailuresInARow
-                    ? Effect.fail(KnowledgeJobError.make({ reason: "model_unreachable" }))
+                    ? Effect.fail(MemoryBatchError.make({ reason: "model_unreachable" }))
                     : Effect.succeed<ProposalProgress>({
                         ...progress,
                         modelFailuresInARow: progress.modelFailuresInARow + 1,
@@ -1094,7 +1091,7 @@ AND length(memory_entry.text) >= 30
           asJobFailure("storage"),
         );
 
-        const added: WikiProposalJobAdded = {
+        const added: WikiDraftingAdded = {
           domainPages: proposed.domainPages.length,
           domainRules: proposed.domainRules.length,
           knowledgeArticles: proposed.knowledgeArticles.length,
@@ -1111,7 +1108,7 @@ AND length(memory_entry.text) >= 30
             yield* updateWikiState(projectId, () =>
               Exit.match(exit, {
                 onSuccess: ({ clustersProcessed, added, skipped }) =>
-                  WikiProposalJobState.cases.completed.make({
+                  WikiDraftingState.cases.completed.make({
                     startedAt,
                     completedAt: endedAt,
                     clustersProcessed,
@@ -1122,8 +1119,8 @@ AND length(memory_entry.text) >= 30
                   }),
                 onFailure: (cause) =>
                   Cause.hasInterruptsOnly(cause)
-                    ? WikiProposalJobState.cases.stopped.make({ at: endedAt })
-                    : WikiProposalJobState.cases.failed.make({
+                    ? WikiDraftingState.cases.stopped.make({ at: endedAt })
+                    : WikiDraftingState.cases.failed.make({
                         reason: failureReason(cause),
                         at: endedAt,
                       }),
@@ -1140,21 +1137,21 @@ AND length(memory_entry.text) >= 30
       );
     });
 
-  const startTracking = Effect.fn("ProjectKnowledgeJobs.startTracking")(function* (
+  const startTracking = Effect.fn("ProjectMemoryBatches.startTracking")(function* (
     projectId: string,
     options?: { readonly retryFailed?: boolean | undefined },
   ) {
     const startedAt = yield* nowIso;
     const claimed = yield* Ref.modify(states, (statesByProject) => {
       const current = Option.getOrElse(HashMap.get(statesByProject, projectId), () => idleState);
-      if (KnowledgeTrackingState.guards.running(current.tracking)) {
+      if (MemoryTrackingState.guards.running(current.tracking)) {
         return [false, statesByProject] as const;
       }
       return [
         true,
         HashMap.set(statesByProject, projectId, {
           ...current,
-          tracking: KnowledgeTrackingState.cases.running.make({
+          tracking: MemoryTrackingState.cases.running.make({
             startedAt,
             phase: "indexing",
             done: 0,
@@ -1176,25 +1173,27 @@ AND length(memory_entry.text) >= 30
     return yield* status(projectId);
   });
 
-  const stopTracking = Effect.fn("ProjectKnowledgeJobs.stopTracking")(function* (
+  const stopTracking = Effect.fn("ProjectMemoryBatches.stopTracking")(function* (
     projectId: string,
   ) {
     yield* FiberMap.remove(trackingFibers, projectId);
     return yield* status(projectId);
   });
 
-  const startWiki = Effect.fn("ProjectKnowledgeJobs.startWiki")(function* (projectId: string) {
+  const startWikiDrafting = Effect.fn("ProjectMemoryBatches.startWikiDrafting")(function* (
+    projectId: string,
+  ) {
     const startedAt = yield* nowIso;
     const claimed = yield* Ref.modify(states, (statesByProject) => {
       const current = Option.getOrElse(HashMap.get(statesByProject, projectId), () => idleState);
-      if (WikiProposalJobState.guards.running(current.wikiProposalJob)) {
+      if (WikiDraftingState.guards.running(current.wikiDrafting)) {
         return [false, statesByProject] as const;
       }
       return [
         true,
         HashMap.set(statesByProject, projectId, {
           ...current,
-          wikiProposalJob: WikiProposalJobState.cases.running.make({
+          wikiDrafting: WikiDraftingState.cases.running.make({
             startedAt,
             phase: "gathering",
             clustersDone: 0,
@@ -1205,12 +1204,14 @@ AND length(memory_entry.text) >= 30
       ] as const;
     });
     if (claimed) {
-      yield* FiberMap.run(wikiFibers, projectId, runWikiProposalJob(projectId, startedAt));
+      yield* FiberMap.run(wikiFibers, projectId, runWikiDrafting(projectId, startedAt));
     }
     return yield* status(projectId);
   });
 
-  const stopWiki = Effect.fn("ProjectKnowledgeJobs.stopWiki")(function* (projectId: string) {
+  const stopWikiDrafting = Effect.fn("ProjectMemoryBatches.stopWikiDrafting")(function* (
+    projectId: string,
+  ) {
     yield* FiberMap.remove(wikiFibers, projectId);
     return yield* status(projectId);
   });
@@ -1223,7 +1224,7 @@ AND length(memory_entry.text) >= 30
       if (Option.isNone(proposal)) return yield* WikiProposalNotPending.make({ proposalId });
     });
 
-  const approveWikiProposal = Effect.fn("ProjectKnowledgeJobs.approveWikiProposal")(function* (
+  const approveWikiProposal = Effect.fn("ProjectMemoryBatches.approveWikiProposal")(function* (
     projectId: string,
     proposalId: string,
   ) {
@@ -1235,7 +1236,7 @@ AND length(memory_entry.text) >= 30
     return yield* status(projectId);
   });
 
-  const discardWikiProposal = Effect.fn("ProjectKnowledgeJobs.discardWikiProposal")(function* (
+  const discardWikiProposal = Effect.fn("ProjectMemoryBatches.discardWikiProposal")(function* (
     projectId: string,
     proposalId: string,
   ) {
@@ -1248,17 +1249,17 @@ AND length(memory_entry.text) >= 30
     status,
     startTracking,
     stopTracking,
-    startWiki,
-    stopWiki,
+    startWikiDrafting,
+    stopWikiDrafting,
     approveWikiProposal,
     discardWikiProposal,
   };
 });
 
-/** Project-scoped knowledge batch jobs: provenance tracking and wiki proposal generation. */
-export class ProjectKnowledgeJobs extends Context.Service<
-  ProjectKnowledgeJobs,
+/** Project-scoped memory batches: provenance tracking and wiki proposal generation. */
+export class ProjectMemoryBatches extends Context.Service<
+  ProjectMemoryBatches,
   Effect.Success<typeof make>
->()("memory-agent/memory/knowledge-jobs/ProjectKnowledgeJobs") {
-  static readonly layer = Layer.effect(ProjectKnowledgeJobs, make);
+>()("memory-agent/memory/memory-batches/ProjectMemoryBatches") {
+  static readonly layer = Layer.effect(ProjectMemoryBatches, make);
 }

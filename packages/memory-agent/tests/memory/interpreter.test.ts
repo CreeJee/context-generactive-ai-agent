@@ -3,7 +3,7 @@ import { expect } from "vite-plus/test";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { Interpretations } from "../../src/memory/interpretations.ts";
 import { Interpreter } from "../../src/memory/interpreter.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -13,7 +13,7 @@ import { callTool } from "../support/run-tools.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 
-const MemoryLinkRow = Schema.Struct({
+const MemoryEdgeRow = Schema.Struct({
   from_id: Schema.String,
   to_id: Schema.String,
   kind: Schema.String,
@@ -44,26 +44,26 @@ const freshProject = Effect.gen(function* () {
     yield* fs.makeTempDirectory({ directory: env.base }),
   );
   const session = yield* (yield* Sessions).create(project.id);
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const say = (kind: "user" | "assistant", text: string) =>
-    memoryEntries.append({ projectId: project.id, sessionId: session.id, kind, text });
-  const memoryLinks = (kind: string) =>
+    memoryNodes.append({ projectId: project.id, sessionId: session.id, kind, text });
+  const memoryEdges = (kind: string) =>
     Effect.gen(function* () {
-      return yield* Schema.decodeUnknownEffect(Schema.Array(MemoryLinkRow))(
+      return yield* Schema.decodeUnknownEffect(Schema.Array(MemoryEdgeRow))(
         yield* sqlAll(
-          `SELECT e.from_id, e.to_id, e.kind FROM memory_links e JOIN memory_entries n ON n.id = e.from_id
+          `SELECT e.from_id, e.to_id, e.kind FROM memory_edges e JOIN memory_nodes n ON n.id = e.from_id
            WHERE e.kind = ? AND e.origin = 'llm' AND n.project_id = ?`,
           kind,
           project.id,
         ),
       );
     });
-  const job = (memoryEntryId: string) =>
+  const job = (memoryNodeId: string) =>
     Effect.gen(function* () {
       return yield* Schema.decodeUnknownEffect(JobRow)(
         yield* sqlGet(
-          "SELECT status, attempts FROM interpret_jobs WHERE memory_entry_id = ?",
-          memoryEntryId,
+          "SELECT status, attempts FROM interpret_jobs WHERE memory_node_id = ?",
+          memoryNodeId,
         ),
       );
     });
@@ -81,7 +81,7 @@ const freshProject = Effect.gen(function* () {
       yield* callTool(tools, "trace_evidence", { id }),
     );
   });
-  return { project, say, memoryLinks, job, find, trace };
+  return { project, say, memoryEdges, job, find, trace };
 });
 
 const interpret = Effect.flatMap(Indexer, (indexer) => indexer.indexAll()).pipe(
@@ -108,12 +108,12 @@ testAgent({ testProvider: {} })("llm-interpret", (it) => {
 
         // One topic per label in the project, from the statement the model labelled.
         const topics = yield* sqlAll(
-          "SELECT id FROM memory_entries WHERE kind = 'topic' AND text = 'database' AND project_id = ?",
+          "SELECT id FROM memory_nodes WHERE kind = 'topic' AND text = 'database' AND project_id = ?",
           context.project.id,
         );
         expect(topics).toHaveLength(1);
-        expect(yield* context.memoryLinks("about")).toHaveLength(1);
-        expect(yield* context.memoryLinks("corrects")).toEqual([
+        expect(yield* context.memoryEdges("about")).toHaveLength(1);
+        expect(yield* context.memoryEdges("corrects")).toEqual([
           { from_id: change.id, to_id: decision.id, kind: "corrects" },
         ]);
         expect(yield* context.job(change.id)).toEqual({ status: "done", attempts: 1 });
@@ -131,7 +131,7 @@ testAgent({ testProvider: {} })("llm-interpret", (it) => {
       }),
   );
 
-  it.effect("an unclear correction is kept as a question, not a memory link", () =>
+  it.effect("an unclear correction is kept as a question, not a memory edge", () =>
     Effect.gen(function* () {
       yield* selectTestModel();
       const context = yield* freshProject;
@@ -139,7 +139,7 @@ testAgent({ testProvider: {} })("llm-interpret", (it) => {
       const vague = yield* context.say("user", "그거 그냥 빼자 [maybe-retracts:Redis]");
       yield* interpret;
 
-      expect(yield* context.memoryLinks("retracts")).toEqual([]);
+      expect(yield* context.memoryEdges("retracts")).toEqual([]);
       const match = (yield* context.find("Redis")).matches.find(
         (entry) => entry.id === decision.id,
       );
@@ -167,10 +167,10 @@ testAgent({ testProvider: {} })("llm-interpret", (it) => {
         const stray = yield* context.say("user", "다른 이야기 [bad-target]");
         yield* interpret;
 
-        expect(yield* context.memoryLinks("corrects")).toEqual([]);
+        expect(yield* context.memoryEdges("corrects")).toEqual([]);
         // An assistant answer is a candidate, never a job of its own.
         expect(
-          yield* sqlGet("SELECT 1 FROM interpret_jobs WHERE memory_entry_id = ?", claim.id),
+          yield* sqlGet("SELECT 1 FROM interpret_jobs WHERE memory_node_id = ?", claim.id),
         ).toBeUndefined();
         expect((yield* context.job(stray.id)).status).toBe("done");
       }),
@@ -202,7 +202,7 @@ testAgent({ testProvider: {} })("llm-interpret", (it) => {
       const old = yield* context.say("user", "회의 장소 이야기");
       yield* sqlRun(
         `UPDATE interpret_jobs SET status = 'failed', attempts = 3, error = 'model_call_failed',
-          automatic_retries = CASE WHEN memory_entry_id = ? THEN 3 ELSE 0 END WHERE memory_entry_id IN (?, ?)`,
+          automatic_retries = CASE WHEN memory_node_id = ? THEN 3 ELSE 0 END WHERE memory_node_id IN (?, ?)`,
         old.id,
         stalled.id,
         old.id,
@@ -211,7 +211,7 @@ testAgent({ testProvider: {} })("llm-interpret", (it) => {
       yield* interpret;
 
       expect(yield* context.job(stalled.id)).toEqual({ status: "done", attempts: 4 });
-      expect(yield* context.memoryLinks("corrects")).toHaveLength(1);
+      expect(yield* context.memoryEdges("corrects")).toHaveLength(1);
       expect(yield* context.job(old.id)).toEqual({ status: "failed", attempts: 3 });
     }),
   );
@@ -254,7 +254,7 @@ testAgent({ testProvider: {} })("llm-interpret", (it) => {
       // Retried in the run's later batches on its own, then left failed.
       expect(yield* context.job(malformed.id)).toEqual({ status: "failed", attempts: 3 });
       expect(yield* context.job(fine.id)).toEqual({ status: "done", attempts: 1 });
-      expect(yield* context.memoryLinks("corrects")).toHaveLength(1);
+      expect(yield* context.memoryEdges("corrects")).toHaveLength(1);
     }),
   );
 });
@@ -264,7 +264,7 @@ testAgent({ testProvider: {} })("interpretation without a model", (it) => {
   it.effect("without a selected model nothing is interpreted and the jobs wait", () =>
     Effect.gen(function* () {
       const { project, session } = yield* TestEnv;
-      yield* (yield* MemoryEntries).append({
+      yield* (yield* MemoryNodes).append({
         projectId: project.id,
         sessionId: session.id,
         kind: "user",
@@ -274,28 +274,28 @@ testAgent({ testProvider: {} })("interpretation without a model", (it) => {
     }),
   );
 
-  it.effect("new empty memory entries create no interpretation jobs or semantic memory links", () =>
+  it.effect("new empty memory nodes create no interpretation jobs or semantic memory edges", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const session = yield* (yield* Sessions).create(project.id);
-      const memoryEntries = yield* MemoryEntries;
+      const memoryNodes = yield* MemoryNodes;
       const indexer = yield* Indexer;
-      // Earlier tests' memory entries are indexed first, so the count below is only this test's.
+      // Earlier tests' memory nodes are indexed first, so the count below is only this test's.
       yield* indexer.indexAll();
-      const meaningful = yield* memoryEntries.append({
+      const meaningful = yield* memoryNodes.append({
         projectId: project.id,
         sessionId: session.id,
         kind: "user",
         text: "SQLite",
       });
-      const empty = yield* memoryEntries.append({
+      const empty = yield* memoryNodes.append({
         projectId: project.id,
         sessionId: session.id,
         kind: "assistant",
         text: " \n",
       });
       yield* (yield* Interpretations).record({
-        memoryEntryId: empty.id,
+        memoryNodeId: empty.id,
         targetId: meaningful.id,
         kind: "related",
         status: "applied",
@@ -303,10 +303,10 @@ testAgent({ testProvider: {} })("interpretation without a model", (it) => {
         model: "test",
       });
       expect(
-        yield* sqlGet("SELECT * FROM interpret_jobs WHERE memory_entry_id = ?", empty.id),
+        yield* sqlGet("SELECT * FROM interpret_jobs WHERE memory_node_id = ?", empty.id),
       ).toBeUndefined();
       expect(
-        yield* sqlAll("SELECT * FROM interpretations WHERE memory_entry_id = ?", empty.id),
+        yield* sqlAll("SELECT * FROM interpretations WHERE memory_node_id = ?", empty.id),
       ).toEqual([]);
       expect(yield* indexer.indexAll()).toBe(1);
     }),

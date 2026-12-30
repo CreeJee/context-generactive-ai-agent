@@ -628,7 +628,7 @@ describe("what 0.11.4 stored", () => {
               }),
             },
           ]);
-          expect(yield* sqlAll("SELECT text, detail FROM memory_entries")).toEqual([
+          expect(yield* sqlAll("SELECT text, detail FROM memory_nodes")).toEqual([
             {
               text: "permission",
               detail: json({

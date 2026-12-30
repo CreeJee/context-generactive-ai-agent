@@ -10,7 +10,7 @@
  * in for the embedding; the stages' cost does not depend on which vector it is. The text and morph
  * stages read the lexical index in `--lexical` (`auto`: the copy's own, as the engine names it under
  * `<db dir>/lexical`) and are off without it. An engine run on the copy (search-set pool, relevance)
- * builds that index; changes still journaled drop their memory entries, and the report counts them.
+ * builds that index; changes still journaled drop their memory nodes, and the report counts them.
  *
  * Query groups, the shapes the engine searches with:
  * - find: the find_memory queries recorded in the copy's tool calls (limit 12, own project);
@@ -100,7 +100,7 @@ const embedder =
     await Effect.runPromise(
       Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ embedder: Schema.String })))(
         select(
-          "SELECT embedder FROM memory_entry_vectors GROUP BY embedder ORDER BY count(*) DESC LIMIT 1",
+          "SELECT embedder FROM memory_node_vectors GROUP BY embedder ORDER BY count(*) DESC LIMIT 1",
         ),
       ),
     )
@@ -115,9 +115,7 @@ const ownProject =
   (
     await Effect.runPromise(
       Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ project_id: Schema.String })))(
-        select(
-          "SELECT project_id FROM memory_entries WHERE kind = 'user' ORDER BY seq DESC LIMIT 1",
-        ),
+        select("SELECT project_id FROM memory_nodes WHERE kind = 'user' ORDER BY seq DESC LIMIT 1"),
       ),
     )
   )[0].project_id;
@@ -130,7 +128,7 @@ const recordedFinds = (
       Schema.Array(Schema.Struct({ text: Schema.String, project_id: Schema.String })),
     )(
       select(
-        "SELECT text, project_id FROM memory_entries WHERE kind = 'tool_call' AND json_extract(detail, '$.toolName') = 'find_memory' ORDER BY seq DESC LIMIT 2000",
+        "SELECT text, project_id FROM memory_nodes WHERE kind = 'tool_call' AND json_extract(detail, '$.toolName') = 'find_memory' ORDER BY seq DESC LIMIT 2000",
       ),
     ),
   )
@@ -162,7 +160,7 @@ const users = await Effect.runPromise(
     Schema.Array(Schema.Struct({ text: Schema.String, session_id: Schema.NullOr(Schema.String) })),
   )(
     select(
-      "SELECT text, session_id FROM memory_entries WHERE kind = 'user' AND project_id = ? AND length(text) > 20 ORDER BY seq DESC LIMIT 600",
+      "SELECT text, session_id FROM memory_nodes WHERE kind = 'user' AND project_id = ? AND length(text) > 20 ORDER BY seq DESC LIMIT 600",
       ownProject,
     ),
   ),
@@ -334,13 +332,13 @@ const stat = (values: readonly number[]) =>
 await print(
   `session ${sharedSession ? "shared" : "per query"}; rss growth ${rssGrowthMb.toFixed(0)} MB`,
 );
-const memoryEntryCount = await count("SELECT count(*) AS n FROM memory_entries");
+const memoryNodeCount = await count("SELECT count(*) AS n FROM memory_nodes");
 const ownNodeCount = await count(
-  "SELECT count(*) AS n FROM memory_entries WHERE project_id = ?",
+  "SELECT count(*) AS n FROM memory_nodes WHERE project_id = ?",
   ownProject,
 );
 await print(
-  `db rows: ${memoryEntryCount} memory entries, own project ${ownNodeCount} memory entries; index ${indexPath === undefined ? "none" : index.size()} vectors; lexical ${lexical === null ? "none" : `${lexical.size()} documents, ${Math.max(0, ...rows.map((row) => row.coverage.lexicalPending))} changes pending`}; queries find ${finds.length} interpret ${interprets.length} recall ${recalls.length} extra ${extra.length}; rounds ${rounds}`,
+  `db rows: ${memoryNodeCount} memory nodes, own project ${ownNodeCount} memory nodes; index ${indexPath === undefined ? "none" : index.size()} vectors; lexical ${lexical === null ? "none" : `${lexical.size()} documents, ${Math.max(0, ...rows.map((row) => row.coverage.lexicalPending))} changes pending`}; queries find ${finds.length} interpret ${interprets.length} recall ${recalls.length} extra ${extra.length}; rounds ${rounds}`,
 );
 await print(
   "| group | pass | n | fail (stage) | wall p50/p95 | text p50/p95 | trigram p50/p95 | short sum p50/p95 | short max p95 | short terms p50/max | trigram terms p50/max | candidate+vector p50/p95 | morph p50/p95 | morph terms p50/max | coverage p50/p95 |",

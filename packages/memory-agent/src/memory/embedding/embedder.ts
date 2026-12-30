@@ -81,7 +81,7 @@ export interface EmbedderApi {
     role: EmbeddingRole,
     priority?: EmbeddingPriority,
   ) => Effect.Effect<Float32Array[], EmbeddingError>;
-  /** Local document windows; custom evaluation embedders may keep one vector per memory entry. */
+  /** Local document windows; custom evaluation embedders may keep one vector per memory node. */
   readonly chunks?: (
     texts: readonly string[],
   ) => Effect.Effect<readonly (readonly ChunkSpan[])[], EmbeddingError>;
@@ -228,7 +228,7 @@ const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
 /**
  * The model in a worker thread, started on the first request and kept. onnxruntime-node runs a
  * session synchronously, so on the main thread a backlog of batches held up every request the
- * server answered meanwhile: a start with ~1,100 memory entries to embed kept settings waiting for over a
+ * server answered meanwhile: a start with ~1,100 memory nodes to embed kept settings waiting for over a
  * minute. Releasing the model when idle was measured and dropped: the freed memory mostly stays with
  * the allocator (granite quint8: ~40 MB back) and each reload grows the footprint a little.
  *

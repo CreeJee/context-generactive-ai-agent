@@ -139,7 +139,7 @@ export const chatScenarios = (it: It) => {
         () => {},
       ),
   );
-  // The model gets an error result and the run goes on. Today the tool_result memory entry's text is
+  // The model gets an error result and the run goes on. Today the tool_result memory node's text is
   // `[object Object]`.
   scenario("a call to a tool the run never offered", "unknown-tool", "ask", (chat) =>
     chat.send("golden:unknown-tool"),

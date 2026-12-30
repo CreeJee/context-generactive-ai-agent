@@ -1,7 +1,7 @@
 import { Effect, Option } from "effect";
 import { expect } from "vite-plus/test";
 import { RunStore } from "../../src/runs/store.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -23,9 +23,9 @@ const pendingApproval = Effect.fnUntraced(function* () {
   return { sessionId, page };
 });
 
-const kinds = (memoryEntries: MemoryEntries["Service"], sessionId: string) =>
-  Effect.map(memoryEntries.session(sessionId), (session) =>
-    session.map((memoryEntry) => memoryEntry.kind),
+const kinds = (memoryNodes: MemoryNodes["Service"], sessionId: string) =>
+  Effect.map(memoryNodes.session(sessionId), (session) =>
+    session.map((memoryNode) => memoryNode.kind),
   );
 
 testAgent({ testProvider: { responder: sessionScopedResponder } })(
@@ -36,7 +36,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
         const { provider } = yield* TestEnv;
         const invocations = provider!.invocations;
         const before = invocations.length;
-        const memoryEntries = yield* MemoryEntries;
+        const memoryNodes = yield* MemoryNodes;
         const { sessionId, page } = yield* pendingApproval();
         expect(page.pending()[0]).toMatchObject({
           reason: "tool_call",
@@ -50,19 +50,19 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           },
         });
         // Nothing has run yet: the call is recorded, its result is not.
-        expect(yield* kinds(memoryEntries, sessionId)).toEqual(["user", "assistant", "tool_call"]);
+        expect(yield* kinds(memoryNodes, sessionId)).toEqual(["user", "assistant", "tool_call"]);
 
         yield* page.resolve(() => true);
         expect(page.answer()).toContain("Shell said");
         expect(page.answer()).toContain("approved-output");
-        expect(yield* kinds(memoryEntries, sessionId)).toEqual([
+        expect(yield* kinds(memoryNodes, sessionId)).toEqual([
           "user",
           "assistant",
           "tool_call",
           "tool_result",
           "assistant",
         ]);
-        const [, , call, result] = yield* memoryEntries.session(sessionId);
+        const [, , call, result] = yield* memoryNodes.session(sessionId);
         expect(result.runId).toBe(call.runId);
         expect(result.detail).toMatchObject({ toolName: "run_command", ok: true });
 
@@ -79,8 +79,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
         yield* page.resolve(() => false);
         expect(page.answer()).toContain("User declined tool execution");
         expect(page.answer()).not.toContain("approved-output");
-        const result = (yield* (yield* MemoryEntries).session(sessionId)).find(
-          (memoryEntry) => memoryEntry.kind === "tool_result",
+        const result = (yield* (yield* MemoryNodes).session(sessionId)).find(
+          (memoryNode) => memoryNode.kind === "tool_result",
         );
         expect(result?.detail).toMatchObject({ toolName: "run_command", ok: false });
       }),

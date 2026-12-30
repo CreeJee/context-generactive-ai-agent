@@ -18,7 +18,7 @@ import { lookupSources, requestHistory } from "../testing/compaction.ts";
 
 const noLimit = 1_000_000;
 const unlimited: Budget = { leaveOutAt: noLimit, inputCeiling: noLimit };
-const noSources = lookupSources({ toolResultId: () => null, memoryEntryText: () => null });
+const noSources = lookupSources({ toolResultId: () => null, memoryNodeText: () => null });
 const fresh = { manual: { clearedThrough: 0, summarizedStatements: 0 }, summary: Option.none() };
 
 /** A session with nothing stored about compacting it. */
@@ -84,12 +84,12 @@ describe("compact", () => {
           manual: { clearedThrough: 0, summarizedStatements: 0 },
           summary: Option.some({
             text: "Earlier image discussed.",
-            end: SummaryEnd.cases.Statement.make({ statement: 1, memoryEntryId: "next" }),
+            end: SummaryEnd.cases.Statement.make({ statement: 1, memoryNodeId: "next" }),
           }),
         },
         sources: lookupSources({
           toolResultId: () => null,
-          memoryEntryText: () => "next question",
+          memoryNodeText: () => "next question",
         }),
         budget: budgetFor(noLimit),
       });
@@ -240,13 +240,13 @@ describe("compact", () => {
       const sources: CompactionSources = {
         ...lookupSources({
           toolResultId: (toolCallId) => (toolCallId === "old-1" ? "omitted-entry" : null),
-          memoryEntryText: () => null,
+          memoryNodeText: () => null,
         }),
         relatedMemories: () =>
           Ref.update(relatedMemoriesCalls, Num.increment).pipe(
             Effect.as({
               role: "user" as const,
-              content: "[Related memories]\n- memory entry omitted-entry",
+              content: "[Related memories]\n- memory node omitted-entry",
             }),
           ),
       };
@@ -259,7 +259,7 @@ describe("compact", () => {
       expect(yield* Ref.get(relatedMemoriesCalls)).toBe(1);
       expect(compacted.messages.at(-2)).toEqual({
         role: "user",
-        content: "[Related memories]\n- memory entry omitted-entry",
+        content: "[Related memories]\n- memory node omitted-entry",
       });
       expect(compacted.messages.at(-1)).toEqual({ role: "user", content: "current question" });
       const intactCalls = yield* Ref.make(0);
@@ -285,7 +285,7 @@ describe("compact", () => {
             state: fresh,
             sources: lookupSources({
               toolResultId: () => toolResultId,
-              memoryEntryText: () => null,
+              memoryNodeText: () => null,
             }),
             budget: unlimited,
           }),
@@ -419,7 +419,7 @@ describe("request history", () => {
         };
         const sent = yield* firstSent(
           [...earlier, instruction, ...steps.slice(0, 6), notice, ...steps.slice(6)],
-          lookupSources({ toolResultId: (id) => `entry-${id}`, memoryEntryText: () => null }),
+          lookupSources({ toolResultId: (id) => `entry-${id}`, memoryNodeText: () => null }),
           { leaveOutAt: 6_000, inputCeiling: noLimit },
         );
         expect(sent[0]?.content).toContain("left out to save context");
@@ -535,7 +535,7 @@ describe("request history", () => {
         ]).flat();
         const sent = yield* firstSent(
           [{ role: "user", content: "이어서 해줘" }, ...steps],
-          lookupSources({ toolResultId: (id) => `entry-${id}`, memoryEntryText: () => null }),
+          lookupSources({ toolResultId: (id) => `entry-${id}`, memoryNodeText: () => null }),
           { leaveOutAt: 3_000, inputCeiling: noLimit },
         );
         const thinking = sent.flatMap((message: ConversationMessage) =>
@@ -573,7 +573,7 @@ describe("request history", () => {
       ];
       const sent = yield* firstSent(
         messages,
-        lookupSources({ toolResultId: (id) => `entry-${id}`, memoryEntryText: () => null }),
+        lookupSources({ toolResultId: (id) => `entry-${id}`, memoryNodeText: () => null }),
         { leaveOutAt: 1_000, inputCeiling: noLimit },
       );
       expect(sent).toEqual([

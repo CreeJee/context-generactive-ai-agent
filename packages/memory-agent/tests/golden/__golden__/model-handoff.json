@@ -6,7 +6,7 @@
   "execution": [],
   "goalState": [],
   "interrupts": [],
-  "memoryEntries": [
+  "memoryNodes": [
     {
       "detail": {},
       "kind": "user",

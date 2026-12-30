@@ -366,16 +366,16 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
       }),
     );
 
-    /** One pass, waited for. Returns how many memory entries it wrote; embedding them is left to the caller. */
+    /** One pass, waited for. Returns how many memory nodes it wrote; embedding them is left to the caller. */
     const runOnce = Effect.flatMap(begin, Deferred.await);
 
     /**
      * Indexes what a migration added, taking as long as it takes. The indexer gives up its permit
-     * between batches, so a conversation held meanwhile is still indexed first: its memory entries are the
-     * newest by time, and that is the order pending memory entries come out in.
+     * between batches, so a conversation held meanwhile is still indexed first: its memory nodes are the
+     * newest by time, and that is the order pending memory nodes come out in.
      */
     const backfill = <E extends { readonly _tag: string }>(drain: Effect.Effect<number, E>) =>
-      // Pending memory entries stay pending; the next pass or start indexes them.
+      // Pending memory nodes stay pending; the next pass or start indexes them.
       drain.pipe(
         ignoreLogged("conversation_import_backfill_failed"),
         oneDrainAtATime.withPermits(1),
@@ -404,8 +404,8 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
     );
     const afterBoardRuns = yield* (yield* BoardActivity).afterRuns;
     /**
-     * What follows a pass that wrote memory entries. The words are searchable at once; embedding waits for
-     * board runs. Interpretation searches the memory entries, so it comes last.
+     * What follows a pass that wrote memory nodes. The words are searchable at once; embedding waits for
+     * board runs. Interpretation searches the memory nodes, so it comes last.
      */
     const indexWritten = Effect.andThen(
       backfill(indexer.lexicalAll()),
@@ -496,7 +496,7 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
             root: source.root(home),
             transcripts: Option.getOrElse(HashMap.get(transcriptsBySource, source.name), () => 0),
             migrated: totals.migrated,
-            memoryEntries: totals.memoryEntries,
+            memoryNodes: totals.memoryNodes,
             failed: totals.failed,
           }),
         ),

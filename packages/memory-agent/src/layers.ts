@@ -62,7 +62,7 @@ import { FreePages } from "./db/free-pages.ts";
 import { PlannerStatistics } from "./db/planner-statistics.ts";
 import { ChangeEvents } from "./events/changes.ts";
 import { Kagi } from "./kagi/kagi.ts";
-import { BulkMemoryEntries } from "./conversation-imports/bulk.ts";
+import { BulkMemoryNodes } from "./conversation-imports/bulk.ts";
 import { ConversationImporter } from "./conversation-imports/importer.ts";
 import { EditorMcpServers } from "./mcp/editor-servers.ts";
 import { McpServers } from "./mcp/servers.ts";
@@ -79,12 +79,12 @@ import { Reranker } from "./memory/rerank/reranker.ts";
 import { Indexer } from "./memory/embedding/indexer.ts";
 import { EmbeddingSetup } from "./memory/embedding/setup.ts";
 import { nativeVectorIndexLayer } from "./memory/embedding/native-vector-index.ts";
-import { MemoryLinkSearch } from "./memory/link-search.ts";
+import { MemoryEdgeSearch } from "./memory/edge-search.ts";
 import { Interpreter } from "./memory/interpreter.ts";
-import { ProjectKnowledgeJobs } from "./memory/knowledge-jobs.ts";
+import { ProjectMemoryBatches } from "./memory/memory-batches.ts";
 import { Interpretations } from "./memory/interpretations.ts";
-import { MemoryEntries } from "./memory/entries.ts";
-import { PlanMemoryEntries } from "./goals/plan-memory-entries.ts";
+import { MemoryNodes } from "./memory/nodes.ts";
+import { PlanMemoryNodes } from "./goals/plan-memory-nodes.ts";
 import { LinkedSessions } from "./memory/linked-sessions.ts";
 import { ProgressMemos } from "./memory/progress-memo.ts";
 import { Recorder } from "./memory/record.ts";
@@ -283,7 +283,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
     VocabularyEntriesWithoutEnglishName.layer,
     Wiki.layer,
     DomainQuestions.layer,
-    MemoryEntries.layer,
+    MemoryNodes.layer,
     ApprovalDecisions.layer,
     Attachments.layer,
     FreePages.layer,
@@ -292,7 +292,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
     ModelNotices.layer,
     Interpretations.layer,
     SubagentApprovalRequests.layer,
-    BulkMemoryEntries.layer,
+    BulkMemoryNodes.layer,
     SecretRedactor.layer,
     GoalStates.layer,
     Boards.layer.pipe(Layer.provide([GoalExecutionOrder.layer, ExpectedResultVerdicts.layer])),
@@ -314,12 +314,12 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
   const memory = Layer.mergeAll(
     Sessions.layer,
     ProjectVocabulary.layer,
-    PlanMemoryEntries.layer,
+    PlanMemoryNodes.layer,
     ProgressMemos.layer,
     LinkedSessions.layer,
     Recorder.layer,
     DrawingPreviews.layer,
-    MemoryLinkSearch.layer,
+    MemoryEdgeSearch.layer,
     options.vectorIndex ?? nativeVectorIndexLayer,
     ChatState.layer,
     RunStore.layer,
@@ -386,7 +386,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
     // Above the board runtime, so approving a spec reaches the Goal Merge queue.
     Layer.provideMerge(GoalTools.layer),
     // Above Interpreter, Indexer, Embedder, and Wiki for project batch jobs.
-    Layer.provideMerge(ProjectKnowledgeJobs.layer),
+    Layer.provideMerge(ProjectMemoryBatches.layer),
     Layer.provideMerge(boardRuntime),
     Layer.provideMerge(
       Layer.mergeAll(
@@ -401,7 +401,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
         Subagents.layer,
         ApprovalHooks.layer,
         WorkCheckpoints.layer,
-        // Above retrieval: migrating a transcript hands its memory entries straight to the indexer, then to
+        // Above retrieval: migrating a transcript hands its memory nodes straight to the indexer, then to
         // the interpreter.
         Layer.unwrap(
           Effect.map(Interpreter, ({ automatic, runPending }) =>
@@ -414,7 +414,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
         ).pipe(Layer.provideMerge(Interpreter.layer(options.interpretAutomatically))),
         EmbeddingSetup.layer,
         leftoverStorageCleanup,
-        // Above retrieval too: a swept memory entry's vector and terms are dropped and made again.
+        // Above retrieval too: a swept memory node's vector and terms are dropped and made again.
         StoredSecretRedaction.layer(options.redactStoredSecrets),
       ),
     ),
@@ -423,7 +423,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
       Layer.mergeAll(
         CodeTools.layer,
         DisconnectedCallChecks.layer,
-        // Above memory: a fork copies a conversation with the run store and reads its memory entries.
+        // Above memory: a fork copies a conversation with the run store and reads its memory nodes.
         SessionForks.layer,
       ),
     ),

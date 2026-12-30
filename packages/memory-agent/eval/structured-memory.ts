@@ -68,7 +68,7 @@ const repeats = 2;
 const inputLimit = 6_000;
 const outputLimit = 2_048;
 const system =
-  'Answer the question using only the supplied memory evidence. Distinguish user decisions from observations, applied changes from unconfirmed proposals, current scope from historical scope, and the target of each correction. An applied relation is a recorded interpretation, not independent proof. Do not guess missing values. Return only JSON: {"value":"literal configuration value or UNKNOWN","explanation":"brief reasoning","evidence":[{"id":"source memory entry id","quote":"exact supporting text from the supplied evidence"}]}. Use UNKNOWN if the requested value is not established, has been withdrawn without replacement, or remains unresolved. Give no more than 3 short quotes. Do not call tools.';
+  'Answer the question using only the supplied memory evidence. Distinguish user decisions from observations, applied changes from unconfirmed proposals, current scope from historical scope, and the target of each correction. An applied relation is a recorded interpretation, not independent proof. Do not guess missing values. Return only JSON: {"value":"literal configuration value or UNKNOWN","explanation":"brief reasoning","evidence":[{"id":"source memory node id","quote":"exact supporting text from the supplied evidence"}]}. Use UNKNOWN if the requested value is not established, has been withdrawn without replacement, or remains unresolved. Give no more than 3 short quotes. Do not call tools.';
 
 const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;

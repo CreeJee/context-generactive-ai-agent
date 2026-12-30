@@ -2,7 +2,7 @@
  * Search runs over the copy for every item. `engine` is MemorySearch.find as the engine runs it (or with a
  * tuning override, under another name). `vector`, `text` and `morph` are the native read's own
  * lists before fusion, so the pool also holds what one channel finds and fusion drops. A recorded
- * question searches only the memory entries stored before it was asked (`beforeSeq`), as the memory was then.
+ * question searches only the memory nodes stored before it was asked (`beforeSeq`), as the memory was then.
  */
 import { Array as Arr, Console, Effect, HashMap, HashSet, Iterable, Option } from "effect";
 import { Embedder } from "../../src/memory/embedding/embedder.ts";

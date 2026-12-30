@@ -8,15 +8,15 @@ import {
   GoalExecutionOrder,
   DomainQuestions,
   GoalMergeSettingsStore,
-  MemoryLinkSearch,
+  MemoryEdgeSearch,
   Interpretations,
   McpServers,
   type MemorySearch,
-  MemoryEntries,
+  MemoryNodes,
   type Project,
   ProjectVocabulary,
   ProjectNotFound,
-  ProjectKnowledgeJobs,
+  ProjectMemoryBatches,
   Projects,
   GoalScheduler,
   ProjectSkills,
@@ -30,7 +30,7 @@ import {
   Wiki,
   wikiDiff,
 } from "memory-agent";
-import { EngineApi, ProjectKnowledgeJobCommand } from "memory-agent/engine-api";
+import { EngineApi, ProjectMemoryBatchCommand } from "memory-agent/engine-api";
 import { boardRefusal } from "../board-failures.ts";
 import { viewProjectMemory } from "../project-memory.ts";
 
@@ -39,7 +39,7 @@ const wikiProposalNotPending = () => Effect.fail({ error: "wiki_proposal_not_pen
 const vocabularyEntryNotFound = () => Effect.fail({ error: "vocabulary_entry_not_found" } as const);
 const vocabularyEntryChanged = () => Effect.fail({ error: "vocabulary_entry_changed" } as const);
 const vocabularyNameTaken = () => Effect.fail({ error: "vocabulary_name_taken" } as const);
-const memoryEntryNotFound = () => Effect.fail({ error: "memory_entry_not_found" } as const);
+const memoryNodeNotFound = () => Effect.fail({ error: "memory_node_not_found" } as const);
 
 /** The projects group of `EngineApi` (`/api/projects/*`). */
 export const ProjectsApiHandlers = HttpApiBuilder.group(
@@ -58,9 +58,9 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const wiki = yield* Wiki;
     const vocabulary = yield* ProjectVocabulary;
     const domainQuestions = yield* DomainQuestions;
-    const knowledgeJobs = yield* ProjectKnowledgeJobs;
+    const memoryBatches = yield* ProjectMemoryBatches;
     const memoryContext = yield* Effect.context<
-      MemoryLinkSearch | Interpretations | MemorySearch | MemoryEntries | SqlClient.SqlClient
+      MemoryEdgeSearch | Interpretations | MemorySearch | MemoryNodes | SqlClient.SqlClient
     >();
 
     /**
@@ -303,24 +303,24 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           Effect.provide(memoryContext),
           Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
         ),
-      knowledgeJobs: ({ params }) =>
+      memoryBatches: ({ params }) =>
         projects.get(params.project).pipe(
-          Effect.flatMap((project) => knowledgeJobs.status(project.id)),
+          Effect.flatMap((project) => memoryBatches.status(project.id)),
           Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
         ),
-      knowledgeJobAction: ({ params, payload }) =>
+      memoryBatchAction: ({ params, payload }) =>
         projects.get(params.project).pipe(
           Effect.flatMap((project) =>
-            ProjectKnowledgeJobCommand.match(payload, {
+            ProjectMemoryBatchCommand.match(payload, {
               start_tracking: ({ retryFailed }) =>
-                knowledgeJobs.startTracking(project.id, { retryFailed }),
-              stop_tracking: () => knowledgeJobs.stopTracking(project.id),
-              start_wiki: () => knowledgeJobs.startWiki(project.id),
-              stop_wiki: () => knowledgeJobs.stopWiki(project.id),
+                memoryBatches.startTracking(project.id, { retryFailed }),
+              stop_tracking: () => memoryBatches.stopTracking(project.id),
+              start_wiki_drafting: () => memoryBatches.startWikiDrafting(project.id),
+              stop_wiki_drafting: () => memoryBatches.stopWikiDrafting(project.id),
               approve_wiki_proposal: ({ proposalId }) =>
-                knowledgeJobs.approveWikiProposal(project.id, proposalId),
+                memoryBatches.approveWikiProposal(project.id, proposalId),
               discard_wiki_proposal: ({ proposalId }) =>
-                knowledgeJobs.discardWikiProposal(project.id, proposalId),
+                memoryBatches.discardWikiProposal(project.id, proposalId),
             }),
           ),
           Effect.catchTags(
@@ -331,7 +331,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
             storageFailure,
           ),
         ),
-      memoryEntry: ({ params, query }) =>
+      memoryNode: ({ params, query }) =>
         projects.get(params.project).pipe(
           Effect.flatMap((project) =>
             Effect.gen(function* () {
@@ -339,15 +339,15 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               const crossProject = query.crossProject === "1";
               const [evidence, trace] = yield* Effect.all(
                 [
-                  readStructuredEvidence(params.memoryEntry, offset, project.id, crossProject),
-                  traceStructuredEvidence(params.memoryEntry, project.id, crossProject),
+                  readStructuredEvidence(params.memoryNode, offset, project.id, crossProject),
+                  traceStructuredEvidence(params.memoryNode, project.id, crossProject),
                 ],
                 { concurrency: 1 },
               );
-              if (evidence === null) return yield* memoryEntryNotFound();
+              if (evidence === null) return yield* memoryNodeNotFound();
 
               return {
-                memoryEntryId: evidence.id,
+                memoryNodeId: evidence.id,
                 kind: evidence.kind,
                 createdAt: evidence.createdAt,
                 projectId: evidence.projectId,

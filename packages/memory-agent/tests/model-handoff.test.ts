@@ -40,7 +40,7 @@ function fixture(stored: ReadonlyArray<StoredMessage>) {
         loadHistory: Effect.succeed(history),
         toolResultIds: lookupSources({
           toolResultId: (toolCallId) => (toolCallId === "old-call" ? "old-result" : null),
-          memoryEntryText: () => null,
+          memoryNodeText: () => null,
         }).toolResultIds,
       }).pipe(Effect.flatMap((restore) => restore(messages)));
   return { restore, metadata };
@@ -68,7 +68,7 @@ const notice: StoredMessage = { role: "assistant", content: modelHandoffNotice }
 const pointer: StoredMessage = {
   role: "assistant",
   content:
-    "[Earlier tool call run_shell. Its output is kept in memory as memory entry old-result: call read_evidence with that id to read it.]",
+    "[Earlier tool call run_shell. Its output is kept in memory as memory node old-result: call read_evidence with that id to read it.]",
 };
 
 it.effect("a new model gets the earlier messages as text and pointers, not the old protocol", () =>

@@ -111,7 +111,7 @@ const writeTimeout = Duration.seconds(15);
 
 /**
  * How long a coverage count may take before the host gives up on a hung worker. It walks every
- * embeddable memory entry on the worker's read-only connection: 0.2–0.3 s alone, 2.9 s while a Goal task run,
+ * embeddable memory node on the worker's read-only connection: 0.2–0.3 s alone, 2.9 s while a Goal task run,
  * the local model and a busy disk shared the machine (2026-11-23). The search stops waiting long
  * before this (`MemorySearch`), so, like `writeTimeout`, this only bounds a worker that never
  * answers.

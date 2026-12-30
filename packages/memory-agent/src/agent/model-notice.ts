@@ -74,7 +74,7 @@ export const noticeLines = ({ delegations, background }: DelegationNotices) => [
  * The message the engine sends to start an automatic run: a task's end, the Goal's next run or the
  * Goal board. The thread keeps it and the page shows it as the engine's. The model reads it as a
  * user message, so the conversation never ends on the last answer, which Anthropic refuses as a
- * prefill. It is never a user memory entry, so it authorizes nothing the user must.
+ * prefill. It is never a user memory node, so it authorizes nothing the user must.
  */
 export const modelNoticeMessage: {
   (

@@ -1,5 +1,5 @@
 // The import pass in a worker thread. Reading transcripts, hiding secrets in them and writing them
-// as memory entries is steady CPU work; on the server's main thread it held up every request meanwhile.
+// as memory nodes is steady CPU work; on the server's main thread it held up every request meanwhile.
 // In a source checkout Node runs this file as TypeScript; the executable ships it bundled
 // (`scripts/package.ts`).
 import * as NodePath from "@effect/platform-node/NodePath";
@@ -16,7 +16,7 @@ import { workerObservabilityLayer } from "../runtime/worker-observability.ts";
 import { runNativeEffect } from "../runtime/native-effect.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import { Sessions } from "../sessions/sessions.ts";
-import { BulkMemoryEntries } from "./bulk.ts";
+import { BulkMemoryNodes } from "./bulk.ts";
 import { ProjectWorktrees } from "./worktree-projects.ts";
 import { TranscriptPass } from "./pass.ts";
 import {
@@ -87,7 +87,7 @@ const services = Layer.unwrap(
         Layer.mergeAll(
           Projects.layer,
           GlobalSettings.layer,
-          BulkMemoryEntries.layer,
+          BulkMemoryNodes.layer,
           SecretRedactor.layer,
           ProjectWorktrees.layer,
           WriteSlots.layer,

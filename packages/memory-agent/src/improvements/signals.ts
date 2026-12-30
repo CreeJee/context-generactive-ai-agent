@@ -9,7 +9,7 @@ export const Signal = Schema.TaggedUnion({
   correction: {
     projectId: Schema.String,
     /** The user message that made the correction. */
-    memoryEntryId: Schema.String,
+    memoryNodeId: Schema.String,
     text: Schema.String,
     /** The latest message it corrected. */
     corrected: Schema.String,
@@ -17,7 +17,7 @@ export const Signal = Schema.TaggedUnion({
   },
   tool_failure: {
     projectId: Schema.String,
-    memoryEntryId: Schema.String,
+    memoryNodeId: Schema.String,
     toolName: Schema.String,
     /** What failures of the same cause share; see {@link failureSignature}. */
     signature: Schema.String,
@@ -116,11 +116,11 @@ export const collectSignals = Effect.fn("Improve.collectSignals")(function* (
       );
   const [corrections, failures, goalTasks] = yield* Effect.all(
     [
-      // A message that corrects several memory entries is one correction, paired with the latest of them.
+      // A message that corrects several memory nodes is one correction, paired with the latest of them.
       rows(CorrectionRow)(sql`SELECT project_id, id, text, corrected, created_at FROM (
           SELECT u.project_id, u.id, u.text, u.created_at, u.seq, t.text AS corrected,
             row_number() OVER (PARTITION BY u.id ORDER BY t.seq DESC) AS latest
-          FROM memory_links e JOIN memory_entries u ON u.id = e.from_id JOIN memory_entries t ON t.id = e.to_id
+          FROM memory_edges e JOIN memory_nodes u ON u.id = e.from_id JOIN memory_nodes t ON t.id = e.to_id
           WHERE e.kind = 'corrects' AND u.kind = 'user'
             AND u.project_id IN ${sql.in(projectIds)} AND u.created_at >= ${since})
         WHERE latest = 1 ORDER BY seq`),
@@ -130,7 +130,7 @@ export const collectSignals = Effect.fn("Improve.collectSignals")(function* (
       // fixed text and no other mark.
       rows(FailureRow)(sql`SELECT project_id, id, json_extract(detail, '$.toolName') AS tool_name,
           substr(text, 1, 2000) AS text, created_at
-        FROM memory_entries
+        FROM memory_nodes
         WHERE kind = 'tool_result' AND json_extract(detail, '$.ok') = 0
           AND json_extract(detail, '$.importedFrom') IS NOT NULL
           AND NOT (json_extract(detail, '$.importedFrom') = 'claude-code'
@@ -159,7 +159,7 @@ export const collectSignals = Effect.fn("Improve.collectSignals")(function* (
     ...corrections.map((row) =>
       Signal.cases.correction.make({
         projectId: row.project_id,
-        memoryEntryId: row.id,
+        memoryNodeId: row.id,
         text: row.text.slice(0, excerptLength),
         corrected: row.corrected.slice(0, excerptLength),
         createdAt: row.created_at,
@@ -168,7 +168,7 @@ export const collectSignals = Effect.fn("Improve.collectSignals")(function* (
     ...failures.map((row) =>
       Signal.cases.tool_failure.make({
         projectId: row.project_id,
-        memoryEntryId: row.id,
+        memoryNodeId: row.id,
         toolName: row.tool_name ?? "unknown",
         signature: failureSignature(row.text),
         excerpt: row.text.slice(0, excerptLength),

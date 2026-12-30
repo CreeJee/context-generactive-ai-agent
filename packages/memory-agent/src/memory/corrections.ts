@@ -1,19 +1,19 @@
 import { Array as EffectArray, Function as EffectFunction, HashSet } from "effect";
-import type { Provenance } from "./link-search.ts";
-import type { MemoryEntry } from "./entries.ts";
+import type { Provenance } from "./edge-search.ts";
+import type { MemoryNode } from "./nodes.ts";
 
 /**
  * Who may correct or retract a statement: only a later user statement in the target's own project.
  * find_memory, trace_evidence and read_evidence all judge changes by this one rule.
  */
 export const isChangeAuthority: {
-  (target: MemoryEntry): (source: MemoryEntry) => boolean;
+  (target: MemoryNode): (source: MemoryNode) => boolean;
 } & typeof isChangeAuthorityBody = EffectFunction.dual(2, isChangeAuthorityBody);
-function isChangeAuthorityBody(source: MemoryEntry, target: MemoryEntry) {
+function isChangeAuthorityBody(source: MemoryNode, target: MemoryNode) {
   return source.kind === "user" && source.projectId === target.projectId && source.seq > target.seq;
 }
 
-/** {@link isChangeAuthority} over two `memory entries` row aliases, for queries that filter in SQLite. */
+/** {@link isChangeAuthority} over two `memory nodes` row aliases, for queries that filter in SQLite. */
 export const changeAuthoritySql: {
   (target: string): (source: string) => string;
 } & typeof changeAuthoritySqlBody = EffectFunction.dual(2, changeAuthoritySqlBody);
@@ -26,14 +26,14 @@ function changeAuthoritySqlBody(source: string, target: string) {
  * or attach that hidden ancestor's corrections to the visible source.
  */
 export const scopedChain: {
-  (visible: MemoryScope): (trace: Provenance | null) => MemoryEntry[];
+  (visible: MemoryScope): (trace: Provenance | null) => MemoryNode[];
 } & typeof scopedChainBody = EffectFunction.dual(2, scopedChainBody);
-function scopedChainBody(trace: Provenance | null, visible: MemoryScope): MemoryEntry[] {
+function scopedChainBody(trace: Provenance | null, visible: MemoryScope): MemoryNode[] {
   return EffectArray.takeWhile(trace?.chain ?? [], inScope(visible));
 }
 
 /**
- * What a memory read may show: the memory entries of `projects`, and the memory entries of `sessions`, the
+ * What a memory read may show: the memory nodes of `projects`, and the memory nodes of `sessions`, the
  * conversations the user linked from projects the read does not otherwise reach.
  */
 export interface MemoryScope {
@@ -43,11 +43,11 @@ export interface MemoryScope {
 
 /** Whether `node` is in the scope. */
 export const inScope: {
-  (scope: MemoryScope): (memoryEntry: MemoryEntry) => boolean;
+  (scope: MemoryScope): (memoryNode: MemoryNode) => boolean;
 } & typeof inScopeBody = EffectFunction.dual(2, inScopeBody);
-function inScopeBody(memoryEntry: MemoryEntry, scope: MemoryScope) {
+function inScopeBody(memoryNode: MemoryNode, scope: MemoryScope) {
   return (
-    HashSet.has(scope.projects, memoryEntry.projectId) ||
-    (memoryEntry.sessionId !== null && HashSet.has(scope.sessions, memoryEntry.sessionId))
+    HashSet.has(scope.projects, memoryNode.projectId) ||
+    (memoryNode.sessionId !== null && HashSet.has(scope.sessions, memoryNode.sessionId))
   );
 }

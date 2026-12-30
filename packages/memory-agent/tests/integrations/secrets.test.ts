@@ -6,7 +6,7 @@ import { Embedder } from "../../src/memory/embedding/embedder.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
 import { embeddedKindFilter } from "../../src/memory/maintenance-rules.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { ApprovalDecisions } from "../../src/approvals/reviews.ts";
 import { StoredSecretRedaction } from "../../src/secrets/redact-stored.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -32,9 +32,9 @@ const value = Effect.fnUntraced(function* (sql: string, ...values: Array<string 
 });
 
 const sessionText = (sessionId: string) =>
-  Effect.flatMap(MemoryEntries, (memoryEntries) =>
-    Effect.map(memoryEntries.session(sessionId), (session) =>
-      session.map((memoryEntry) => memoryEntry.text).join("\n"),
+  Effect.flatMap(MemoryNodes, (memoryNodes) =>
+    Effect.map(memoryNodes.session(sessionId), (session) =>
+      session.map((memoryNode) => memoryNode.text).join("\n"),
     ),
   );
 
@@ -87,7 +87,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
       const session = yield* freshSession;
       yield* selectTestModel();
       yield* sendStatement(session, `${session}:paste`, `이 토큰으로 배포해줘 ${githubToken}`);
-      expect((yield* (yield* MemoryEntries).latestOfKind(session, "user"))?.text).toBe(
+      expect((yield* (yield* MemoryNodes).latestOfKind(session, "user"))?.text).toBe(
         "이 토큰으로 배포해줘 [redacted:github]",
       );
     }),
@@ -152,7 +152,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
       // The URL the call named is remembered as a reference, without its token.
       const refs = yield* decodeRefs(
         yield* sqlAll(
-          "SELECT ref FROM memory_entry_refs WHERE memory_entry_id IN (SELECT id FROM memory_entries WHERE session_id = ?)",
+          "SELECT ref FROM memory_node_refs WHERE memory_node_id IN (SELECT id FROM memory_nodes WHERE session_id = ?)",
           migratedId,
         ),
       );
@@ -169,7 +169,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
         const { project } = yield* TestEnv;
         const session = yield* freshSession;
         const queued = `${session}:queued`;
-        const call = yield* (yield* MemoryEntries).append({
+        const call = yield* (yield* MemoryNodes).append({
           projectId: project.id,
           sessionId: session,
           kind: "tool_call",
@@ -209,7 +209,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
         expect((yield* sweep.progress).every((entry) => entry.done)).toBe(true);
         expect(
           yield* value(
-            "SELECT ref AS value FROM memory_entry_refs WHERE memory_entry_id = ?",
+            "SELECT ref AS value FROM memory_node_refs WHERE memory_node_id = ?",
             call.id,
           ),
         ).toBe("https://api.example.com/?token=[redacted:github]");
@@ -327,23 +327,23 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
 });
 
 // The search indexes are counted across the whole database, so this sweep owns an agent.
-testAgent()("StoredSecretRedaction of stored memory entries", (it) => {
+testAgent()("StoredSecretRedaction of stored memory nodes", (it) => {
   it.effect(
     "hides secrets stored before redaction, in the text and in everything made from it",
     () =>
       Effect.gen(function* () {
         const { project, session } = yield* TestEnv;
-        const memoryEntries = yield* MemoryEntries;
+        const memoryNodes = yield* MemoryNodes;
         const indexer = yield* Indexer;
         // Written the way it was before redaction existed: straight in. A statement, so it has a
         // vector to drop and make again.
-        const leaked = yield* memoryEntries.append({
+        const leaked = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
           text: `GITHUB_TOKEN=${githubToken}\ndeploy ok`,
         });
-        const clean = yield* memoryEntries.append({
+        const clean = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "assistant",
@@ -355,7 +355,7 @@ testAgent()("StoredSecretRedaction of stored memory entries", (it) => {
         const count = Effect.fnUntraced(function* (sql: string, ...values: Array<string | number>) {
           return (yield* decodeCount(yield* sqlGet(sql, ...values))).count;
         });
-        // A text-only read of the lexical index: the memory entries holding `phrase`, and those sharing a
+        // A text-only read of the lexical index: the memory nodes holding `phrase`, and those sharing a
         // morph term with `question`.
         const lexical = Effect.fnUntraced(function* (phrase: string, question: string) {
           const { result } = yield* (yield* VectorIndex).backend.read({
@@ -383,7 +383,7 @@ testAgent()("StoredSecretRedaction of stored memory entries", (it) => {
 
         expect(yield* (yield* StoredSecretRedaction).run).toBe(1);
         const text = (id: string) =>
-          value("SELECT text AS value FROM memory_entries WHERE id = ?", id);
+          value("SELECT text AS value FROM memory_nodes WHERE id = ?", id);
         expect(yield* text(leaked.id)).toBe("GITHUB_TOKEN=[redacted:github]\ndeploy ok");
         expect(yield* text(clean.id)).toBe("배포가 끝났어요");
         // The search index lost the old text and holds the new one.
@@ -392,17 +392,17 @@ testAgent()("StoredSecretRedaction of stored memory entries", (it) => {
         // Re-embedding and the lexical update ran inside the sweep; nothing is left pending.
         expect(
           yield* count(
-            `SELECT count(*) AS count FROM memory_entries memory_entry LEFT JOIN memory_entry_vectors v ON v.memory_entry_seq = memory_entry.seq WHERE v.memory_entry_seq IS NULL AND length(memory_entry.text) > 0 AND ${embeddedKindFilter}`,
+            `SELECT count(*) AS count FROM memory_nodes memory_node LEFT JOIN memory_node_vectors v ON v.memory_node_seq = memory_node.seq WHERE v.memory_node_seq IS NULL AND length(memory_node.text) > 0 AND ${embeddedKindFilter}`,
           ),
         ).toBe(0);
         expect(yield* count("SELECT count(*) AS count FROM lexical_changes")).toBe(0);
       }),
   );
 
-  it.effect("memory entries stay immutable outside a sweep", () =>
+  it.effect("memory nodes stay immutable outside a sweep", () =>
     Effect.gen(function* () {
       const { project, session } = yield* TestEnv;
-      const memoryEntry = yield* (yield* MemoryEntries).append({
+      const memoryNode = yield* (yield* MemoryNodes).append({
         projectId: project.id,
         sessionId: session.id,
         kind: "user",
@@ -411,22 +411,22 @@ testAgent()("StoredSecretRedaction of stored memory entries", (it) => {
       expect(
         String(
           (yield* Effect.flip(
-            sqlRun("UPDATE memory_entries SET text = 'changed' WHERE seq = ?", memoryEntry.seq),
+            sqlRun("UPDATE memory_nodes SET text = 'changed' WHERE seq = ?", memoryNode.seq),
           )).reason.cause,
         ),
-      ).toContain("memory entries are immutable evidence");
+      ).toContain("memory nodes are immutable evidence");
       // Even with a permit, only the text may change.
-      yield* sqlRun("INSERT INTO secret_redaction_permits VALUES (?)", memoryEntry.seq);
+      yield* sqlRun("INSERT INTO secret_redaction_permits VALUES (?)", memoryNode.seq);
       expect(
         String(
           (yield* Effect.flip(
-            sqlRun("UPDATE memory_entries SET kind = 'assistant' WHERE seq = ?", memoryEntry.seq),
+            sqlRun("UPDATE memory_nodes SET kind = 'assistant' WHERE seq = ?", memoryNode.seq),
           )).reason.cause,
         ),
-      ).toContain("memory entries are immutable evidence");
+      ).toContain("memory nodes are immutable evidence");
       yield* sqlRun(
-        "DELETE FROM secret_redaction_permits WHERE memory_entry_seq = ?",
-        memoryEntry.seq,
+        "DELETE FROM secret_redaction_permits WHERE memory_node_seq = ?",
+        memoryNode.seq,
       );
     }),
   );

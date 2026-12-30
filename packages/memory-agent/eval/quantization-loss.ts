@@ -4,7 +4,7 @@
  *   node --no-warnings eval/quantization-loss.ts <storage copy> [--entries 2000] [--queries 40]
  *     [--json <file>]
  *
- * Re-embeds sampled memory entry texts with the model file that made the copy's vectors, adds those
+ * Re-embeds sampled memory node texts with the model file that made the copy's vectors, adds those
  * vectors to a fresh 4-bit index (the same quantization the production index stores), and compares,
  * per query, the exact inner-product ranking with the 4-bit ranking over the same vectors. Numbers
  * only: the engine keeps its quantization; this records what it costs,
@@ -38,7 +38,7 @@ const flag = (name: string) => {
   const at = argv.indexOf(name);
   return at === -1 ? undefined : argv.splice(at, 2)[1];
 };
-const memoryEntryCount = Number(flag("--entries") ?? "2000");
+const memoryNodeCount = Number(flag("--entries") ?? "2000");
 const queryCount = Number(flag("--queries") ?? "40");
 const jsonOut = flag("--json");
 const storage = argv[0];
@@ -59,7 +59,7 @@ const top = (
     )(
       db
         .prepare(
-          "SELECT embedder, count(*) AS n FROM memory_entry_vectors GROUP BY embedder ORDER BY n DESC LIMIT 1",
+          "SELECT embedder, count(*) AS n FROM memory_node_vectors GROUP BY embedder ORDER BY n DESC LIMIT 1",
         )
         .all(),
     ),
@@ -77,7 +77,7 @@ const project = (
     Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ project_id: Schema.String })))(
       db
         .prepare(
-          "SELECT project_id, count(*) AS n FROM memory_entries GROUP BY project_id ORDER BY n DESC LIMIT 1",
+          "SELECT project_id, count(*) AS n FROM memory_nodes GROUP BY project_id ORDER BY n DESC LIMIT 1",
         )
         .all(),
     ),
@@ -88,11 +88,11 @@ const texts = (
     Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ text: Schema.String })))(
       db
         .prepare(
-          // substr keeps a whole-memory entry sample within the model's token window: the production indexer
+          // substr keeps a whole-memory node sample within the model's token window: the production indexer
           // would chunk longer texts, and a truncated re-embedding would not be its ground truth.
-          "SELECT substr(text, 1, 4000) AS text FROM memory_entries WHERE project_id = ? AND length(trim(text)) > 0 ORDER BY seq DESC LIMIT ?",
+          "SELECT substr(text, 1, 4000) AS text FROM memory_nodes WHERE project_id = ? AND length(trim(text)) > 0 ORDER BY seq DESC LIMIT ?",
         )
-        .all(project, memoryEntryCount),
+        .all(project, memoryNodeCount),
     ),
   )
 ).map((row) => row.text);
@@ -107,7 +107,7 @@ const userTexts = (
     Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ text: Schema.String })))(
       db
         .prepare(
-          "SELECT text FROM memory_entries WHERE project_id = ? AND kind = 'user' AND length(trim(text)) > 0 ORDER BY seq DESC LIMIT ?",
+          "SELECT text FROM memory_nodes WHERE project_id = ? AND kind = 'user' AND length(trim(text)) > 0 ORDER BY seq DESC LIMIT ?",
         )
         .all(project, queryCount),
     ),
@@ -211,7 +211,7 @@ const program = Effect.gen(function* () {
     .map((row) => row.exactTop1QuantRank);
   yield* Console.log(
     [
-      `memory entries ${vectors.length} (project ${project.slice(0, 8)}…), queries ${rows.length}, ${top.embedder} -> ${mode}, fresh index bits 4`,
+      `memory nodes ${vectors.length} (project ${project.slice(0, 8)}…), queries ${rows.length}, ${top.embedder} -> ${mode}, fresh index bits 4`,
       `| 4-bit vs exact | overlap@5 ${mean(rows.map((row) => row.overlap5)).toFixed(3)} | overlap@12 ${mean(rows.map((row) => row.overlap12)).toFixed(3)} | top1 same ${(mean(rows.map((row) => (row.top1Same ? 1 : 0))) * 100).toFixed(1)}% | exact-top1 quant rank mean ${(quantRankValues.length === 0 ? 0 : mean(quantRankValues)).toFixed(2)} (lost ${rows.length - quantRankValues.length}) | Δscore mean ${mean(rows.map((row) => row.deltaMean)).toExponential(2)} max ${Math.max(0, ...rows.map((row) => row.deltaMax)).toExponential(2)} | 4-bit ${mean(rows.map((row) => row.searchMs)).toFixed(2)} ms | exact ${mean(rows.map((row) => row.exactMs)).toFixed(2)} ms |`,
     ].join("\n"),
   );

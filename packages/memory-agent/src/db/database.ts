@@ -258,7 +258,7 @@ export function assertDatabaseSchema(sqlite: DatabaseSync) {
   sqlite.prepare(
     "SELECT execution_id,created_at,updated_at FROM durable_workflow_executions LIMIT 0",
   );
-  sqlite.prepare("SELECT id,seq,project_id,session_id,kind,text FROM memory_entries LIMIT 0");
+  sqlite.prepare("SELECT id,seq,project_id,session_id,kind,text FROM memory_nodes LIMIT 0");
   return actual;
 }
 

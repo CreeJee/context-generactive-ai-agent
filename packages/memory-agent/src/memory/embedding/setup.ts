@@ -64,7 +64,7 @@ const make = Effect.gen(function* () {
     layerScope,
   );
 
-  // Journaled memory entry changes, a whole rebuild after a new lexical index among them, are applied
+  // Journaled memory node changes, a whole rebuild after a new lexical index among them, are applied
   // whatever the embedder; failed batches stay journaled for the next run.
   yield* Effect.forkIn(
     indexer.lexicalAll().pipe(
@@ -79,7 +79,7 @@ const make = Effect.gen(function* () {
   // The model loads here, not in the first message's search: loading it (and on a first start,
   // downloading it) took seconds there. A changed chunk identity
   // must rebuild existing conversations even when no new import or chat arrives. The service Scope
-  // owns the drain; failed memory entries remain pending for the next run.
+  // owns the drain; failed memory nodes remain pending for the next run.
   const loadAndBackfill = Effect.forkIn(
     embedder.embed([memoryPrompts.warmUp], "query").pipe(
       Effect.catch(logFailure("memory_embedder_warm_up_failed")),

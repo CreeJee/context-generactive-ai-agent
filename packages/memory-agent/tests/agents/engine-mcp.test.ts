@@ -41,7 +41,7 @@ import {
   DeveloperDecisions,
 } from "../../src/goal-board/developer-decision.ts";
 import { connectClient } from "../../src/mcp/client.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
 import { SupervisedRetryHealth } from "../../src/runtime/supervised-retry.ts";
 import { QueuedMessageState } from "../../src/queued-messages/queue-state.ts";
@@ -307,7 +307,7 @@ testAgent()("engine MCP endpoint", (it) => {
         "edit_project",
         "edit_provider_account",
         "read_subagents",
-        "control_knowledge_jobs",
+        "control_memory_batches",
         "control_conversation",
       ]);
       expect(tools.find((tool) => tool.name === "wait_goal_board")?.annotations).toMatchObject({
@@ -513,38 +513,36 @@ testAgent()("engine MCP endpoint", (it) => {
     }),
   );
 
-  it.effect(
-    "read_evidence and trace_evidence read memory entries of the folder's project only",
-    () =>
-      Effect.gen(function* () {
-        const { project, session } = yield* TestEnv;
-        const other = yield* freshProject();
-        const append = (projectId: string, sessionId: string, text: string) =>
-          current(
-            Effect.flatMap(MemoryEntries, (memoryEntries) =>
-              memoryEntries.append({ projectId, sessionId, kind: "user", text }),
-            ),
-          );
-        const here = yield* append(project.id, session.id, "The release goes out on Tuesday");
-        const there = yield* append(other.project.id, other.sessionId, "Another project's plan");
-        const { handle, token } = yield* endpoint;
-        const client = yield* connected(handle, token);
+  it.effect("read_evidence and trace_evidence read memory nodes of the folder's project only", () =>
+    Effect.gen(function* () {
+      const { project, session } = yield* TestEnv;
+      const other = yield* freshProject();
+      const append = (projectId: string, sessionId: string, text: string) =>
+        current(
+          Effect.flatMap(MemoryNodes, (memoryNodes) =>
+            memoryNodes.append({ projectId, sessionId, kind: "user", text }),
+          ),
+        );
+      const here = yield* append(project.id, session.id, "The release goes out on Tuesday");
+      const there = yield* append(other.project.id, other.sessionId, "Another project's plan");
+      const { handle, token } = yield* endpoint;
+      const client = yield* connected(handle, token);
 
-        expect(
-          yield* called(client, "read_evidence", { id: here.id, folder: project.root }),
-        ).toMatchObject({ refused: false, value: { text: here.text } });
-        expect(
-          yield* called(client, "trace_evidence", { id: here.id, folder: project.root }),
-        ).toMatchObject({ refused: false, value: { chain: [{ id: here.id }] } });
+      expect(
+        yield* called(client, "read_evidence", { id: here.id, folder: project.root }),
+      ).toMatchObject({ refused: false, value: { text: here.text } });
+      expect(
+        yield* called(client, "trace_evidence", { id: here.id, folder: project.root }),
+      ).toMatchObject({ refused: false, value: { chain: [{ id: here.id }] } });
 
-        // A memory entry of another project is not found through this folder.
-        for (const tool of ["read_evidence", "trace_evidence"]) {
-          expect(yield* called(client, tool, { id: there.id, folder: project.root })).toEqual({
-            refused: true,
-            value: { error: "not_found", id: there.id },
-          });
-        }
-      }),
+      // A memory node of another project is not found through this folder.
+      for (const tool of ["read_evidence", "trace_evidence"]) {
+        expect(yield* called(client, tool, { id: there.id, folder: project.root })).toEqual({
+          refused: true,
+          value: { error: "not_found", id: there.id },
+        });
+      }
+    }),
   );
 
   it.effect(
@@ -1088,10 +1086,10 @@ testAgent()("engine MCP endpoint", (it) => {
         yield* current(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* sql`INSERT INTO memory_entries (id, project_id, session_id, kind, text, created_at)
+            yield* sql`INSERT INTO memory_nodes (id, project_id, session_id, kind, text, created_at)
               VALUES ('src-n1', ${project.id}, ${sessionId}, 'user', '옛 기준', '2026-01-01T00:00:00Z'),
                      ('fix-n2', ${project.id}, ${sessionId}, 'user', '새 기준', '2026-01-02T00:00:00Z')`;
-            yield* sql`INSERT INTO interpretations (memory_entry_id, kind, target_id, status, reason, model, created_at)
+            yield* sql`INSERT INTO interpretations (memory_node_id, kind, target_id, status, reason, model, created_at)
               VALUES ('fix-n2', 'corrects', 'src-n1', 'applied', '정책 변경', 'test', '2026-01-02T00:00:00Z')`;
             const wiki = yield* Wiki;
             yield* wiki.overlay.saveKnowledgeArticle(project.id, "goal-k1", {
@@ -1099,7 +1097,7 @@ testAgent()("engine MCP endpoint", (it) => {
               title: "Goal 태스크 정산 배경",
               summary: "정산 주기 개요",
               body: "카드사 정산은 영업일 단위로 이뤄진다.",
-              provenance: { source: "memory", quote: "옛 기준", memoryEntryId: "src-n1" },
+              provenance: { source: "memory", quote: "옛 기준", memoryNodeId: "src-n1" },
               relatedDomainSlugs: [],
             });
             yield* wiki.promoteOverlay("goal-k1");
@@ -2575,12 +2573,12 @@ testAgent()("engine MCP endpoint", (it) => {
       }),
   );
 
-  it.effect("control_knowledge_jobs reads a registered project's knowledge coverage", () =>
+  it.effect("control_memory_batches reads a registered project's knowledge coverage", () =>
     Effect.gen(function* () {
       const { project } = yield* freshProject();
       const { handle, token } = yield* endpoint;
       const client = yield* connected(handle, token);
-      const status = yield* called(client, "control_knowledge_jobs", {
+      const status = yield* called(client, "control_memory_batches", {
         folder: project.root,
       });
       expect(status.refused).toBe(false);
@@ -2595,7 +2593,7 @@ testAgent()("engine MCP endpoint", (it) => {
           unembeddedEntries: 0,
         },
         tracking: { type: "idle" },
-        wikiProposalJob: { type: "idle" },
+        wikiDrafting: { type: "idle" },
       });
     }),
   );

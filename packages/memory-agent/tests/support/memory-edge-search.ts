@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { TestEnv } from "./test-env.ts";
 
@@ -7,37 +7,37 @@ import { TestEnv } from "./test-env.ts";
 export const conversation = Effect.gen(function* () {
   const { project } = yield* TestEnv;
   const session = yield* (yield* Sessions).create(project.id);
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const at = { projectId: project.id, sessionId: session.id };
   const runId = `${session.id}:run`;
 
-  const user = yield* memoryEntries.append({ ...at, kind: "user", text: "저장소는 SQLite로 하자" });
-  const assistant = yield* memoryEntries.append({
+  const user = yield* memoryNodes.append({ ...at, kind: "user", text: "저장소는 SQLite로 하자" });
+  const assistant = yield* memoryNodes.append({
     ...at,
     runId,
     kind: "assistant",
     text: "스키마 파일을 확인할게요.",
-    links: [{ kind: "reply", memoryEntryId: user.id }],
+    links: [{ kind: "reply", memoryNodeId: user.id }],
   });
-  const call = yield* memoryEntries.append({
+  const call = yield* memoryNodes.append({
     ...at,
     runId,
     kind: "tool_call",
     text: 'read_file {"path":"schema.sql"}',
-    links: [{ kind: "calls", memoryEntryId: assistant.id }],
+    links: [{ kind: "calls", memoryNodeId: assistant.id }],
     refs: ["schema.sql"],
   });
-  const result = yield* memoryEntries.append({
+  const result = yield* memoryNodes.append({
     ...at,
     runId,
     kind: "tool_result",
-    text: "CREATE TABLE memory_entries (...)",
-    links: [{ kind: "returns", memoryEntryId: call.id }],
+    text: "CREATE TABLE memory_nodes (...)",
+    links: [{ kind: "returns", memoryNodeId: call.id }],
   });
-  const correction = yield* memoryEntries.append({
+  const correction = yield* memoryNodes.append({
     ...at,
     kind: "user",
     text: "아니 Postgres로 바꾸자",
   });
-  return { project, session, memoryEntries, user, assistant, call, result, correction };
+  return { project, session, memoryNodes, user, assistant, call, result, correction };
 });

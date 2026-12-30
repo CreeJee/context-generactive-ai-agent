@@ -1,7 +1,7 @@
 import { layer } from "@effect/vitest";
 import { Context, Effect, Layer, Scope } from "effect";
 import { expect } from "vite-plus/test";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { makeRecordingHook } from "../../src/memory/record.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { scriptedRun } from "../support/scripted-run.ts";
@@ -34,8 +34,8 @@ layer(otherAgent.pipe(Layer.provideMerge(TestEnv.layer())), { excludeTestService
         const recordHello = Effect.fnUntraced(function* () {
           const { project } = yield* TestEnv;
           const session = yield* (yield* Sessions).create(project.id);
-          const memoryEntries = yield* MemoryEntries;
-          const user = yield* memoryEntries.append({
+          const memoryNodes = yield* MemoryNodes;
+          const user = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "user",
@@ -55,7 +55,7 @@ layer(otherAgent.pipe(Layer.provideMerge(TestEnv.layer())), { excludeTestService
             hooks: [hook],
           });
           expect(
-            (yield* memoryEntries.session(session.id)).map((memoryEntry) => memoryEntry.text),
+            (yield* memoryNodes.session(session.id)).map((memoryNode) => memoryNode.text),
           ).toEqual(["hello", "owner answer"]);
           return session.id;
         });
@@ -64,7 +64,7 @@ layer(otherAgent.pipe(Layer.provideMerge(TestEnv.layer())), { excludeTestService
         const otherSession = yield* other.use(
           recordHello().pipe(Effect.provideService(TestEnv, other)),
         );
-        expect(yield* (yield* MemoryEntries).session(otherSession)).toEqual([]);
+        expect(yield* (yield* MemoryNodes).session(otherSession)).toEqual([]);
       }),
     );
   },

@@ -27,7 +27,7 @@ import {
   type SavedModelHandoff,
 } from "./model-handoff-state.ts";
 import type { ProviderId } from "../providers/contracts.ts";
-import type { MemoryEntryStoreFailed } from "../memory/entries.ts";
+import type { MemoryNodeStoreFailed } from "../memory/nodes.ts";
 import { optionalProperty } from "../optional-property.ts";
 
 export const ModelHandoffReason = Schema.TaggedUnion({
@@ -79,8 +79,8 @@ const callPointer = (name: string, resultEntryId: string | null | undefined) =>
         `[Earlier tool call ${name}. Its output is kept in memory: find it with find_memory, then read it with read_evidence.]`,
     ),
     Match.orElse(
-      (memoryEntryId) =>
-        `[Earlier tool call ${name}. Its output is kept in memory as memory entry ${memoryEntryId}: call read_evidence with that id to read it.]`,
+      (memoryNodeId) =>
+        `[Earlier tool call ${name}. Its output is kept in memory as memory node ${memoryNodeId}: call read_evidence with that id to read it.]`,
     ),
   );
 
@@ -201,10 +201,10 @@ export interface ModelHandoffOptions<M extends ConversationMessage, E> {
   readonly previous?: { readonly provider: ProviderId; readonly model: string } | undefined;
   /** The conversation as stored, read only when the saved state does not already fit the target. */
   readonly loadHistory: Effect.Effect<ReadonlyArray<M>, E>;
-  /** The recorded tool_result memory entry of each of these earlier calls that has one. */
+  /** The recorded tool_result memory node of each of these earlier calls that has one. */
   readonly toolResultIds: (
     toolCallIds: readonly string[],
-  ) => Effect.Effect<HashMap.HashMap<string, string>, MemoryEntryStoreFailed>;
+  ) => Effect.Effect<HashMap.HashMap<string, string>, MemoryNodeStoreFailed>;
 }
 
 export const modelHandoffHistoryEffect = <M extends ConversationMessage, E>(

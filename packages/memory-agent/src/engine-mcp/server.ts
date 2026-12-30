@@ -30,10 +30,7 @@ import type {
   RunSummary,
 } from "../acp/engine-api.ts";
 import { SessionChange, type SubagentTranscript } from "../api/engine-api/sessions.ts";
-import {
-  ProjectKnowledgeJobCommand,
-  ProjectKnowledgeJobsView,
-} from "../api/engine-api/projects.ts";
+import { ProjectMemoryBatchCommand, ProjectMemoryBatchesView } from "../api/engine-api/projects.ts";
 import {
   EmbeddingCommand,
   ImageSettingsCommand,
@@ -75,9 +72,9 @@ import {
   ModelDownload,
 } from "../memory/embedding/contracts.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../memory/evidence.ts";
-import type { MemoryLinkSearch } from "../memory/link-search.ts";
+import type { MemoryEdgeSearch } from "../memory/edge-search.ts";
 import type { Interpretations } from "../memory/interpretations.ts";
-import type { MemoryEntries } from "../memory/entries.ts";
+import type { MemoryNodes } from "../memory/nodes.ts";
 import { MemorySearch } from "../memory/search.ts";
 import { closedJsonSchema } from "../model/tool-schema.ts";
 import { SubscriptionQuotaReport } from "../oauth/contracts.ts";
@@ -113,8 +110,8 @@ import { noGoalTasks } from "../goals/goal-task.ts";
 import { engineMcpToken, mcpTokenFile } from "./token.ts";
 import { waitForBoard } from "./wait-board.ts";
 
-/** The services the memory tools read with: the search, and what reading and tracing a memory entry use. */
-type MemoryReads = MemorySearch | MemoryEntries | MemoryLinkSearch | Interpretations;
+/** The services the memory tools read with: the search, and what reading and tracing a memory node use. */
+type MemoryReads = MemorySearch | MemoryNodes | MemoryEdgeSearch | Interpretations;
 
 /** What the wiki tools use: the wiki, the vocabulary, and the store that names a conversation's Goal. */
 type WikiUses = Wiki | ProjectVocabulary | SqlClient.SqlClient;
@@ -169,8 +166,8 @@ export type EngineMcpApi = GoalBoardApi &
     | "addProject"
     | "updateProject"
     | "projectBoardSettings"
-    | "projectKnowledgeJobs"
-    | "projectKnowledgeJobAction"
+    | "projectMemoryBatches"
+    | "projectMemoryBatchAction"
     | "setProtectedBranches"
     | "setBoardSettings"
     | "conversationSettings"
@@ -568,7 +565,7 @@ const ControlConversationInput = Schema.Struct({
   command: ControlConversationCommand,
 });
 
-const ControlKnowledgeJobsInput = Schema.Struct({
+const ControlMemoryBatchesInput = Schema.Struct({
   folder: Schema.optionalKey(Folder),
   projectId: Schema.optionalKey(
     Schema.String.annotate({
@@ -576,11 +573,17 @@ const ControlKnowledgeJobsInput = Schema.Struct({
     }),
   ),
   action: Schema.optionalKey(
-    Schema.Literals(["status", "start_tracking", "stop_tracking", "start_wiki", "stop_wiki"]),
+    Schema.Literals([
+      "status",
+      "start_tracking",
+      "stop_tracking",
+      "start_wiki_drafting",
+      "stop_wiki_drafting",
+    ]),
   ),
   retryFailed: Schema.optionalKey(Schema.Boolean),
 });
-const encodeKnowledgeJobsView = Schema.encodeEffect(ProjectKnowledgeJobsView);
+const encodeMemoryBatchesView = Schema.encodeEffect(ProjectMemoryBatchesView);
 
 const instructions = `Tools of the context-agent engine on this computer: its Goals, their boards, and its stored memory.
 A Goal belongs to one engine conversation. Its Goal board shows the Goal tasks of its Plan; when the Plan is approved the board runs. Goal task agents use separate Git Worktrees when available. Otherwise they work one at a time in the project folder.
@@ -1137,8 +1140,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   });
 
   /**
-   * A memory entry's original page or its trace, read as the engine's own tools read it but only
-   * in the folder's project: a memory entry of another project is not found.
+   * A memory node's original page or its trace, read as the engine's own tools read it but only
+   * in the folder's project: a memory node of another project is not found.
    */
   const memoryRead = <A, E>(
     id: string,
@@ -1273,7 +1276,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           knowledgeArticles: index.knowledgeArticles,
           adrs: index.adrs,
           vocabularyEntryCount: index.vocabularyEntryCount,
-          challengedProvenance: challenged.map(({ memoryEntryId }) => memoryEntryId),
+          challengedProvenance: challenged.map(({ memoryNodeId }) => memoryNodeId),
         });
       }),
     );
@@ -2173,12 +2176,12 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
   });
 
-  const controlKnowledgeJobs = Effect.fn("EngineMcp.controlKnowledgeJobs")(function* ({
+  const controlMemoryBatches = Effect.fn("EngineMcp.controlMemoryBatches")(function* ({
     folder,
     projectId,
     action = "status",
     retryFailed,
-  }: typeof ControlKnowledgeJobsInput.Type) {
+  }: typeof ControlMemoryBatchesInput.Type) {
     if (projectId === undefined && folder === undefined) {
       return yield* refused({ error: "invalid_input", reason: "projectId or folder needed" });
     }
@@ -2196,36 +2199,36 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         : yield* resolveProjectId(projects, projectId ?? "");
     if (Result.isFailure(targetId)) return yield* refused(targetId.failure);
     const view = yield* Match.value(action).pipe(
-      Match.when("status", () => api.projectKnowledgeJobs(targetId.success)),
+      Match.when("status", () => api.projectMemoryBatches(targetId.success)),
       Match.when("start_tracking", () =>
-        api.projectKnowledgeJobAction(
+        api.projectMemoryBatchAction(
           targetId.success,
-          ProjectKnowledgeJobCommand.cases.start_tracking.make({
+          ProjectMemoryBatchCommand.cases.start_tracking.make({
             ...optionalProperty("retryFailed", retryFailed),
           }),
         ),
       ),
       Match.when("stop_tracking", () =>
-        api.projectKnowledgeJobAction(
+        api.projectMemoryBatchAction(
           targetId.success,
-          ProjectKnowledgeJobCommand.cases.stop_tracking.make({}),
+          ProjectMemoryBatchCommand.cases.stop_tracking.make({}),
         ),
       ),
-      Match.when("start_wiki", () =>
-        api.projectKnowledgeJobAction(
+      Match.when("start_wiki_drafting", () =>
+        api.projectMemoryBatchAction(
           targetId.success,
-          ProjectKnowledgeJobCommand.cases.start_wiki.make({}),
+          ProjectMemoryBatchCommand.cases.start_wiki_drafting.make({}),
         ),
       ),
-      Match.when("stop_wiki", () =>
-        api.projectKnowledgeJobAction(
+      Match.when("stop_wiki_drafting", () =>
+        api.projectMemoryBatchAction(
           targetId.success,
-          ProjectKnowledgeJobCommand.cases.stop_wiki.make({}),
+          ProjectMemoryBatchCommand.cases.stop_wiki_drafting.make({}),
         ),
       ),
       Match.exhaustive,
     );
-    const encoded = yield* encodeKnowledgeJobsView(view).pipe(Effect.orDie);
+    const encoded = yield* encodeMemoryBatchesView(view).pipe(Effect.orDie);
     return yield* answered(encoded);
   });
 
@@ -2720,7 +2723,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
       {
         input: FindMemoryInput,
         annotations: readOnlyTool,
-        description: `Search what the engine remembers of a project (earlier conversations, decisions, facts) for a query. Read-only; only that project's memory. Answers matches with their memory entry ids, a snippet of each and where they came from; read a whole original with read_evidence. ${findMemoryUse}`,
+        description: `Search what the engine remembers of a project (earlier conversations, decisions, facts) for a query. Read-only; only that project's memory. Answers matches with their memory node ids, a snippet of each and where they came from; read a whole original with read_evidence. ${findMemoryUse}`,
       },
       findMemory,
     ),
@@ -2729,7 +2732,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
       {
         input: ReadEvidenceInput,
         annotations: readOnlyTool,
-        description: `${readEvidence.description} Only memory entries of the folder's project; another project's memory entry is not_found.`,
+        description: `${readEvidence.description} Only memory nodes of the folder's project; another project's memory node is not_found.`,
       },
       readMemoryEvidence,
     ),
@@ -2738,7 +2741,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
       {
         input: TraceEvidenceInput,
         annotations: readOnlyTool,
-        description: `${traceEvidence.description} Only memory entries of the folder's project; another project's memory entry is not_found.`,
+        description: `${traceEvidence.description} Only memory nodes of the folder's project; another project's memory node is not_found.`,
       },
       traceMemoryEvidence,
     ),
@@ -2748,7 +2751,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
         input: ListWikiInput,
         annotations: readOnlyTool,
         description:
-          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, `ruleCount`), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), `vocabularyEntryCount`, and any memory memoryEntryIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
+          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, `ruleCount`), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), `vocabularyEntryCount`, and any memory memoryNodeIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
       },
       listWiki,
     ),
@@ -2923,14 +2926,14 @@ Answer only what the user decided. Answers the decision, the Goal task before an
       readSubagents,
     ),
     tool(
-      "control_knowledge_jobs",
+      "control_memory_batches",
       {
-        input: ControlKnowledgeJobsInput,
+        input: ControlMemoryBatchesInput,
         annotations: changingTool,
         description:
-          "Read or control a project's knowledge base batch jobs without touching SQLite. `action`: `status` (default), `start_tracking` (backfill and run provenance/topic tracking; optional `retryFailed`), `stop_tracking`, `start_wiki` (propose wiki entries from non-superseded memory as a draft wiki proposal; it waits in `pendingWikiProposals` for a person to approve or discard it in the engine, and Base does not change until then), or `stop_wiki`. Pass `folder` or `projectId`.",
+          "Read or control a project's memory batches without touching SQLite. `action`: `status` (default), `start_tracking` (backfill and run provenance/topic tracking; optional `retryFailed`), `stop_tracking`, `start_wiki_drafting` (Memory Batch Wiki Drafting creates a WikiProposal from current memory nodes. It waits in `pendingWikiProposals` for approval or discard. Only approval changes Wiki Base), or `stop_wiki_drafting`. Pass `folder` or `projectId`.",
       },
-      controlKnowledgeJobs,
+      controlMemoryBatches,
     ),
     tool(
       "control_conversation",

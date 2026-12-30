@@ -109,8 +109,8 @@ function legacyRequest(messages: readonly StoredMessage[]): StoredMessage[] {
   ];
 }
 
-const memoryEntryId = (question: number) => `entry-user-${question}`;
-const memoryEntryText = (id: string) => {
+const memoryNodeId = (question: number) => `entry-user-${question}`;
+const memoryNodeText = (id: string) => {
   const question = Number(id.replace("entry-user-", ""));
   return Number.isInteger(question) && question > 0 ? userText(question) : null;
 };
@@ -122,10 +122,10 @@ function sessionSummary(statements: number): Option.Option<SessionSummary> {
     through < 14 ? "배포 창은 화요일 오후라는 초기 결정" : "배포 창은 목요일 오후라는 최신 정정";
   return Option.liftPredicate(
     {
-      text: `- ${decision}을 포함해 1-${through}번 발언을 요약했다. (memory entry ${memoryEntryId(through)})`,
+      text: `- ${decision}을 포함해 1-${through}번 발언을 요약했다. (memory node ${memoryNodeId(through)})`,
       end: SummaryEnd.cases.Statement.make({
         statement: through,
-        memoryEntryId: memoryEntryId(through + 1),
+        memoryNodeId: memoryNodeId(through + 1),
       }),
     },
     () => through > 0,
@@ -136,7 +136,7 @@ const retrieval = {
   role: "assistant" as const,
   content:
     "[Related memories for content omitted from this request. They require read_evidence and trace_evidence.]\n" +
-    `- memory entry ${memoryEntryId(14)} (current session · user): ${userText(14)}`,
+    `- memory node ${memoryNodeId(14)} (current session · user): ${userText(14)}`,
 };
 
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
@@ -151,7 +151,7 @@ const currentRequest = Effect.fnUntraced(function* (messages: readonly StoredMes
     sources: {
       ...lookupSources({
         toolResultId: (toolCallId) => (toolCallId === "long-tool" ? "entry-tool-result" : null),
-        memoryEntryText,
+        memoryNodeText,
       }),
       relatedMemories: () => Effect.succeed(retrieval),
     },
@@ -207,9 +207,9 @@ export const evaluateCompactionEffect: Effect.Effect<
   );
   const relatedMemoriesText = isTruthy(relatedMemories) ? messageText(relatedMemories) : "";
   const retrievalTokens = isTruthy(relatedMemories) ? estimateTokens(relatedMemories) : 0;
-  const evidenceReachRate = relatedMemoriesText.includes(memoryEntryId(14)) ? 1 : 0;
+  const evidenceReachRate = relatedMemoriesText.includes(memoryNodeId(14)) ? 1 : 0;
   const correctionAppliedRate =
-    relatedMemoriesText.includes("목요일 오후") && !relatedMemoriesText.includes(memoryEntryId(3))
+    relatedMemoriesText.includes("목요일 오후") && !relatedMemoriesText.includes(memoryNodeId(3))
       ? 1
       : 0;
   const legacy = profile(

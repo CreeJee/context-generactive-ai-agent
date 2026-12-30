@@ -32,7 +32,7 @@ import type { StorageFolder } from "../settings/storage-folder.ts";
 
 const idsPerStatement = 1000;
 
-const MemoryEntryRow = Schema.Struct({
+const MemoryNodeRow = Schema.Struct({
   seq: Schema.Int,
   id: Schema.String,
   project_id: Schema.String,
@@ -79,7 +79,7 @@ const indexFailed =
   <C>(cause: C) =>
     VectorIndexError.make({ operation, cause });
 
-const idOfSeq = (bySeq: HashMap.HashMap<number, typeof MemoryEntryRow.Type>, seq: number) =>
+const idOfSeq = (bySeq: HashMap.HashMap<number, typeof MemoryNodeRow.Type>, seq: number) =>
   HashMap.get(bySeq, seq).pipe(
     Option.map((row) => row.id),
     Option.toArray,
@@ -97,8 +97,8 @@ const makeInMemoryVectorIndex = Effect.gen(function* () {
   const decodeCount = Schema.decodeUnknownEffect(CountRow);
   const selectEntries = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: MemoryEntryRow,
-    execute: () => sql`SELECT seq, id, project_id, text FROM memory_entries ORDER BY seq`,
+    Result: MemoryNodeRow,
+    execute: () => sql`SELECT seq, id, project_id, text FROM memory_nodes ORDER BY seq`,
   });
   const countQuery = (query: string, params: readonly string[]) =>
     sql.unsafe(query, params).pipe(
@@ -168,13 +168,13 @@ const makeInMemoryVectorIndex = Effect.gen(function* () {
       .withTransaction(
         Effect.all(
           [
-            seqsOf(sql`SELECT memory_entry_seq AS seq FROM memory_vector_removals
-              WHERE embedder = ${embedder.identity} ORDER BY memory_entry_seq`),
+            seqsOf(sql`SELECT memory_node_seq AS seq FROM memory_vector_removals
+              WHERE embedder = ${embedder.identity} ORDER BY memory_node_seq`),
             seqsOf(sql`
               SELECT vector_id AS seq FROM memory_chunk_vector_removals
               WHERE embedder = ${embedder.identity}
-              UNION SELECT c.vector_id AS seq FROM memory_entry_vector_chunks c
-              JOIN memory_vector_removals r ON r.memory_entry_seq = c.memory_entry_seq AND r.embedder = c.embedder
+              UNION SELECT c.vector_id AS seq FROM memory_node_vector_chunks c
+              JOIN memory_vector_removals r ON r.memory_node_seq = c.memory_node_seq AND r.embedder = c.embedder
               WHERE c.embedder = ${embedder.identity}`),
           ],
           { concurrency: 1 },
@@ -189,13 +189,13 @@ const makeInMemoryVectorIndex = Effect.gen(function* () {
           [
             inBatches(
               pending,
-              (batch) => sql`DELETE FROM memory_entry_vectors
-                WHERE embedder = ${embedder.identity} AND memory_entry_seq IN ${sql.in(batch)}`,
+              (batch) => sql`DELETE FROM memory_node_vectors
+                WHERE embedder = ${embedder.identity} AND memory_node_seq IN ${sql.in(batch)}`,
             ),
             inBatches(
               pending,
               (batch) => sql`DELETE FROM memory_vector_removals
-                WHERE embedder = ${embedder.identity} AND memory_entry_seq IN ${sql.in(batch)}`,
+                WHERE embedder = ${embedder.identity} AND memory_node_seq IN ${sql.in(batch)}`,
             ),
             inBatches(
               removedChunks,
@@ -321,18 +321,18 @@ const makeInMemoryVectorIndex = Effect.gen(function* () {
         const [unindexed, lexicalPending, uninterpreted] = yield* Effect.all(
           [
             countQuery(
-              `SELECT count(*) AS count FROM memory_entries memory_entry
-               LEFT JOIN memory_entry_vectors memory_entry_vector ON memory_entry_vector.memory_entry_seq = memory_entry.seq AND memory_entry_vector.embedder = ?
-               WHERE memory_entry_vector.memory_entry_seq IS NULL AND ${meaningfulEntryFilter} AND ${embeddedKindFilter}`,
+              `SELECT count(*) AS count FROM memory_nodes memory_node
+               LEFT JOIN memory_node_vectors memory_node_vector ON memory_node_vector.memory_node_seq = memory_node.seq AND memory_node_vector.embedder = ?
+               WHERE memory_node_vector.memory_node_seq IS NULL AND ${meaningfulEntryFilter} AND ${embeddedKindFilter}`,
               [input.embedder],
             ),
             countQuery("SELECT count(*) AS count FROM lexical_changes", []),
             input.allowedProjects.length === 0
               ? Effect.succeed(0)
               : countQuery(
-                  `SELECT count(*) AS count FROM interpret_jobs interpret_job CROSS JOIN memory_entries memory_entry ON memory_entry.id = interpret_job.memory_entry_id
+                  `SELECT count(*) AS count FROM interpret_jobs interpret_job CROSS JOIN memory_nodes memory_node ON memory_node.id = interpret_job.memory_node_id
                    WHERE interpret_job.status != 'done' AND ${meaningfulEntryFilter}
-                     AND memory_entry.project_id IN (${input.allowedProjects.map(() => "?").join(", ")})`,
+                     AND memory_node.project_id IN (${input.allowedProjects.map(() => "?").join(", ")})`,
                   input.allowedProjects,
                 ),
           ],

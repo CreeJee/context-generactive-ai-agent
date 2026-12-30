@@ -92,8 +92,8 @@ export const BoardAuthor = JsonTaggedUnion({
   User: {},
   /**
    * A run changed it: the planner's, or one the board started. `toolCallId` is the call that saved
-   * the change when a Goal tool did, so the Plan version's memory entry can cite that call's
-   * memory entry.
+   * the change when a Goal tool did, so the Plan version's memory node can cite that call's
+   * memory node.
    */
   Run: { runId: Schema.String, toolCallId: Schema.optional(Schema.String) },
 });

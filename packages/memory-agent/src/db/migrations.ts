@@ -1492,7 +1492,7 @@ export const wikiBaseEntriesMigration = `
 `;
 
 /**
- * Who opened an Overlay is a column, not an id prefix: a Goal, or the knowledge job's wiki proposal.
+ * Who opened an Overlay is a column, not an id prefix: a Goal, or the memory batch's wiki proposal.
  * Proposals opened as \`wiki-distill:<uuid>\` keep the uuid as their id. Rewriting promoted history
  * is the one thing the append-only triggers refuse, so they step aside for this rename and come
  * back unchanged in meaning.
@@ -1728,7 +1728,7 @@ const renamedVocabularyEntrySql = `CASE WHEN entry IS NOT NULL THEN json_object(
  */
 const renamedWikiEntrySql = `replace(
       CASE kind WHEN 'glossary_term' THEN ${renamedVocabularyEntrySql} ELSE entry END,
-      '"nodeId":', '"memoryEntryId":')`;
+      '"nodeId":', '"memoryNodeId":')`;
 
 /** What a stored run id of the board says after its Goal, with the colon before it. */
 const afterGoalSql = (runId: string) =>
@@ -1831,7 +1831,7 @@ export const vocabularyNamesMigration = `
   ALTER TABLE workflow_new_goal_requests RENAME COLUMN settled_at TO resolved_at;
   ALTER TABLE session_summaries RENAME COLUMN next_turn TO next_statement;
   ALTER TABLE session_summaries
-    RENAME COLUMN next_turn_node_id TO next_statement_memory_entry_id;
+    RENAME COLUMN next_turn_node_id TO next_statement_memory_node_id;
   ALTER TABLE project_terms RENAME TO vocabulary_entries_without_english_name;
   ALTER TABLE vocabulary_entries_without_english_name RENAME COLUMN term TO korean_name;
   DROP INDEX persisted_queue_items_settled;
@@ -2084,7 +2084,7 @@ export const vocabularyNamesMigration = `
   SET activity_name = replace(activity_name, 'RelayedApproval/', 'SubagentApprovalRequest/')
   WHERE activity_name GLOB '*RelayedApproval/*';
 
-  -- The rest of the names: what said node, edge or graph is a memory entry or a memory link, a task
+  -- The rest of the names: what said node, edge or graph is a memory node or a memory edge, a task
   -- of the engine an agent delegation, a workflow's Goal state a Goal's own, an owner workflow a
   -- durable workflow, a permission review an approval decision, a sweep a redaction. These triggers
   -- hold a name in a text, which a rename leaves; they are made again at the end.
@@ -2102,33 +2102,33 @@ export const vocabularyNamesMigration = `
   DROP TRIGGER workflow_ledger_events_no_update;
   DROP TRIGGER workflow_state_revisions_no_update;
 
-  ALTER TABLE nodes RENAME TO memory_entries;
-  ALTER TABLE edges RENAME TO memory_links;
-  ALTER TABLE node_attachments RENAME TO memory_entry_attachments;
-  ALTER TABLE memory_entry_attachments RENAME COLUMN node_id TO memory_entry_id;
-  ALTER TABLE node_refs RENAME TO memory_entry_refs;
-  ALTER TABLE memory_entry_refs RENAME COLUMN node_id TO memory_entry_id;
-  ALTER TABLE node_vector_chunks RENAME TO memory_entry_vector_chunks;
-  ALTER TABLE memory_entry_vector_chunks RENAME COLUMN node_seq TO memory_entry_seq;
-  ALTER TABLE node_vectors RENAME TO memory_entry_vectors;
-  ALTER TABLE memory_entry_vectors RENAME COLUMN node_seq TO memory_entry_seq;
-  ALTER TABLE node_project_moves RENAME TO memory_entry_project_moves;
-  ALTER TABLE imported_nodes RENAME TO imported_memory_entries;
-  ALTER TABLE imported_memory_entries RENAME COLUMN node_id TO memory_entry_id;
-  ALTER TABLE interpret_jobs RENAME COLUMN node_id TO memory_entry_id;
-  ALTER TABLE interpretations RENAME COLUMN node_id TO memory_entry_id;
-  ALTER TABLE lexical_changes RENAME COLUMN node_seq TO memory_entry_seq;
-  ALTER TABLE memory_graph_edge_repairs RENAME TO memory_link_repairs;
+  ALTER TABLE nodes RENAME TO memory_nodes;
+  ALTER TABLE edges RENAME TO memory_edges;
+  ALTER TABLE node_attachments RENAME TO memory_node_attachments;
+  ALTER TABLE memory_node_attachments RENAME COLUMN node_id TO memory_node_id;
+  ALTER TABLE node_refs RENAME TO memory_node_refs;
+  ALTER TABLE memory_node_refs RENAME COLUMN node_id TO memory_node_id;
+  ALTER TABLE node_vector_chunks RENAME TO memory_node_vector_chunks;
+  ALTER TABLE memory_node_vector_chunks RENAME COLUMN node_seq TO memory_node_seq;
+  ALTER TABLE node_vectors RENAME TO memory_node_vectors;
+  ALTER TABLE memory_node_vectors RENAME COLUMN node_seq TO memory_node_seq;
+  ALTER TABLE node_project_moves RENAME TO memory_node_project_moves;
+  ALTER TABLE imported_nodes RENAME TO imported_memory_nodes;
+  ALTER TABLE imported_memory_nodes RENAME COLUMN node_id TO memory_node_id;
+  ALTER TABLE interpret_jobs RENAME COLUMN node_id TO memory_node_id;
+  ALTER TABLE interpretations RENAME COLUMN node_id TO memory_node_id;
+  ALTER TABLE lexical_changes RENAME COLUMN node_seq TO memory_node_seq;
+  ALTER TABLE memory_graph_edge_repairs RENAME TO memory_edge_repairs;
   ALTER TABLE memory_graph_interpretation_repairs RENAME TO memory_interpretation_repairs;
   ALTER TABLE memory_graph_maintenance RENAME TO memory_maintenance;
   ALTER TABLE memory_maintenance RENAME COLUMN repaired_edges TO repaired_links;
   ALTER TABLE memory_maintenance RENAME COLUMN suppressed_edges TO suppressed_links;
-  ALTER TABLE memory_graph_suppressed_nodes RENAME TO suppressed_memory_entries;
-  ALTER TABLE suppressed_memory_entries RENAME COLUMN node_seq TO memory_entry_seq;
+  ALTER TABLE memory_graph_suppressed_nodes RENAME TO suppressed_memory_nodes;
+  ALTER TABLE suppressed_memory_nodes RENAME COLUMN node_seq TO memory_node_seq;
   ALTER TABLE memory_graph_topic_candidates RENAME TO memory_topic_candidates;
-  ALTER TABLE memory_topic_candidates RENAME COLUMN node_seq TO memory_entry_seq;
+  ALTER TABLE memory_topic_candidates RENAME COLUMN node_seq TO memory_node_seq;
   ALTER TABLE memory_graph_vector_removals RENAME TO memory_vector_removals;
-  ALTER TABLE memory_vector_removals RENAME COLUMN node_seq TO memory_entry_seq;
+  ALTER TABLE memory_vector_removals RENAME COLUMN node_seq TO memory_node_seq;
   ALTER TABLE projects RENAME COLUMN cross_recall_excluded TO cross_project_memory_search_excluded;
 
   ALTER TABLE work_tasks RENAME TO agent_delegations;
@@ -2168,7 +2168,7 @@ export const vocabularyNamesMigration = `
   ALTER TABLE secret_sweeps RENAME TO secret_redactions;
   ALTER TABLE secret_sweep_changes RENAME TO secret_redaction_changes;
   ALTER TABLE secret_sweep_permits RENAME TO secret_redaction_permits;
-  ALTER TABLE secret_redaction_permits RENAME COLUMN node_seq TO memory_entry_seq;
+  ALTER TABLE secret_redaction_permits RENAME COLUMN node_seq TO memory_node_seq;
 
   CREATE TABLE approval_decisions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2227,7 +2227,7 @@ export const vocabularyNamesMigration = `
     policy_version, purged_counts, retained_kinds, completed_at)
   SELECT id, operation_id, project_id,
     CASE target_kind WHEN 'task' THEN 'delegation' ELSE target_kind END, target_id, policy_version,
-    replace(replace(purged_counts, '"nodes":', '"memoryEntries":'), '"tasks":', '"delegations":'),
+    replace(replace(purged_counts, '"nodes":', '"memoryNodes":'), '"tasks":', '"delegations":'),
     replace(retained_kinds, '"task_tombstone"', '"delegation_tombstone"'), completed_at
   FROM purge_receipts ORDER BY rowid;
   DROP TABLE purge_receipts;
@@ -2239,7 +2239,7 @@ export const vocabularyNamesMigration = `
     WHERE status IN ('requested', 'cancelling', 'waiting_for_stop', 'purging');
   CREATE INDEX lifecycle_pending ON lifecycle_operations(status, updated_at, id);
 
-  UPDATE secret_redactions SET target = CASE target WHEN 'nodes' THEN 'memory_entries'
+  UPDATE secret_redactions SET target = CASE target WHEN 'nodes' THEN 'memory_nodes'
     ELSE 'approval_decisions' END
   WHERE target IN ('nodes', 'permission_reviews');
   UPDATE secret_redaction_changes SET target = 'approval_decisions'
@@ -2257,28 +2257,28 @@ export const vocabularyNamesMigration = `
       WHEN 'skill-routing' THEN 'skill-selection'
       ELSE 'diagnosis' END
   WHERE purpose IN ('permission-classification', 'skill-routing', 'report-diagnosis');
-  -- Who allowed or refused a call, which its result's memory entry holds.
-  UPDATE memory_entries SET detail = json_set(json_remove(detail, '$.permission'),
+  -- Who allowed or refused a call, which its result's memory node holds.
+  UPDATE memory_nodes SET detail = json_set(json_remove(detail, '$.permission'),
     '$.approvalDecision', json_replace(detail -> '$.permission', '$.decidedBy',
       CASE detail ->> '$.permission.decidedBy' WHEN 'classifier' THEN 'auto_review'
         ELSE detail ->> '$.permission.decidedBy' END))
   WHERE kind = 'tool_result' AND instr(detail, '"permission":{') > 0
     AND detail ->> '$.permission.decidedBy' IS NOT NULL;
 
-  CREATE TRIGGER memory_entries_immutable BEFORE UPDATE ON memory_entries
+  CREATE TRIGGER memory_nodes_immutable BEFORE UPDATE ON memory_nodes
   WHEN NOT (
     new.seq = old.seq AND new.id = old.id
     AND new.session_id IS old.session_id AND new.run_id IS old.run_id
     AND new.kind = old.kind AND new.detail = old.detail AND new.created_at = old.created_at
     AND (
-      (EXISTS (SELECT 1 FROM secret_redaction_permits WHERE memory_entry_seq = old.seq)
+      (EXISTS (SELECT 1 FROM secret_redaction_permits WHERE memory_node_seq = old.seq)
         AND new.project_id = old.project_id)
-      OR (EXISTS (SELECT 1 FROM memory_entry_project_moves
+      OR (EXISTS (SELECT 1 FROM memory_node_project_moves
             WHERE from_project = old.project_id AND to_project = new.project_id)
         AND new.text = old.text)
     )
   )
-  BEGIN SELECT RAISE(ABORT, 'memory entries are immutable evidence'); END;
+  BEGIN SELECT RAISE(ABORT, 'memory nodes are immutable evidence'); END;
   CREATE TRIGGER goal_history_events_no_update BEFORE UPDATE ON goal_history_events
   BEGIN SELECT RAISE(ABORT, 'goal history events are immutable'); END;
   CREATE TRIGGER goal_state_revisions_no_update BEFORE UPDATE ON goal_state_revisions

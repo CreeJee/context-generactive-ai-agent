@@ -46,7 +46,7 @@ const seed = Effect.all(
     ),
     sqlExec("INSERT INTO sessions (id, project_id, created_at) VALUES ('s', 'project', 'now')"),
     sqlExec(
-      "INSERT INTO memory_entries (id, project_id, session_id, kind, text, created_at) VALUES ('n1', 'project', 's', 'user', 'hi', 'now')",
+      "INSERT INTO memory_nodes (id, project_id, session_id, kind, text, created_at) VALUES ('n1', 'project', 's', 'user', 'hi', 'now')",
     ),
   ],
   { concurrency: 1 },
@@ -69,7 +69,7 @@ const session = (goal: { version: number; status: string }, projectRoot = "/test
 const rule = (
   source: "memory" | "code_confirmed",
   body = "환불은 주문 뒤에만 된다",
-  memoryEntryId?: string,
+  memoryNodeId?: string,
 ) => ({
   edit: {
     action: "save" as const,
@@ -79,9 +79,7 @@ const rule = (
       ruleId: "r1",
       body,
       provenance:
-        memoryEntryId === undefined
-          ? { source, quote: "q" }
-          : { source, quote: "q", memoryEntryId },
+        memoryNodeId === undefined ? { source, quote: "q" } : { source, quote: "q", memoryNodeId },
     },
   },
 });
@@ -116,15 +114,15 @@ describe("wiki tools", () => {
     expect(toolParameters(tool).type).toBe("object");
   });
 
-  it.effect("refuses memory provenance without a memory entry of the project", () =>
+  it.effect("refuses memory provenance without a memory node of the project", () =>
     Effect.gen(function* () {
       yield* seed;
       const tools = session({ version: 2, status: "active" });
       expect(yield* tools.editWikiOverlay(rule("memory"))).toMatchObject({
-        error: "unverified_memory_entry",
+        error: "unverified_memory_node",
       });
       expect(yield* tools.editWikiOverlay(rule("memory", undefined, "missing"))).toMatchObject({
-        error: "unverified_memory_entry",
+        error: "unverified_memory_node",
       });
       expect(yield* tools.editWikiOverlay(rule("memory", undefined, "n1"))).toMatchObject({
         saved: true,

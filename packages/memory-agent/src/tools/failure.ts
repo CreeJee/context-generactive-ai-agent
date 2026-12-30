@@ -163,7 +163,7 @@ function toolFailureBody(error: Error, path: string): ToolFailed {
   );
 }
 
-/** Keep model-facing path/error redaction at the SDK memory link, including native callback exceptions. */
+/** Keep model-facing path/error redaction at the SDK memory edge, including native callback exceptions. */
 export const guardedEffect: {
   <A, E, R>(
     program: Effect.Effect<A, E, R>,

@@ -67,7 +67,7 @@ const memoryDatabase = Effect.acquireRelease(
   (sqlite) => Effect.sync(() => sqlite.close()),
 );
 
-function seed(db: RawDatabase, entriesTable = "memory_entries") {
+function seed(db: RawDatabase, entriesTable = "memory_nodes") {
   const now = DateTime.formatIso(DateTime.nowUnsafe());
   db.sqlite
     .prepare(
@@ -170,7 +170,7 @@ describe("Database", () => {
         expect(sqlite.prepare("PRAGMA user_version").get()).toEqual({
           user_version: migrations.length,
         });
-        expect(sqlite.prepare("SELECT * FROM memory_entries ORDER BY seq").all()).toEqual(before);
+        expect(sqlite.prepare("SELECT * FROM memory_nodes ORDER BY seq").all()).toEqual(before);
         expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
         expect(sqlite.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
       }),
@@ -182,13 +182,11 @@ describe("Database", () => {
       yield* withDatabase(file, seed);
       const reopened = yield* withDatabase(file, (db) => ({
         version: db.sqlite.prepare("PRAGMA user_version").get(),
-        memoryEntries: db.sqlite
-          .prepare("SELECT seq, id, text FROM memory_entries ORDER BY seq")
-          .all(),
+        memoryNodes: db.sqlite.prepare("SELECT seq, id, text FROM memory_nodes ORDER BY seq").all(),
       }));
       expect(reopened.version).toEqual({ user_version: migrations.length });
       // Evidence text survives byte-for-byte, CRLF included.
-      expect(reopened.memoryEntries).toEqual([
+      expect(reopened.memoryNodes).toEqual([
         { seq: 1, id: "n1", text: "저장소는 SQLite로 결정했다\r\n" },
         { seq: 2, id: "n2", text: '{"path":"README.md"}' },
       ]);
@@ -231,8 +229,8 @@ describe("Database", () => {
         const read = () =>
           withDatabase(file, (db) => ({
             version: db.sqlite.prepare("PRAGMA user_version").get(),
-            memoryEntries: db.sqlite
-              .prepare("SELECT seq, id, text FROM memory_entries ORDER BY seq")
+            memoryNodes: db.sqlite
+              .prepare("SELECT seq, id, text FROM memory_nodes ORDER BY seq")
               .all(),
             state: db.sqlite
               .prepare(`SELECT ${revisionStateSql("r")} AS state FROM ${currentStatesSql}`)
@@ -250,7 +248,7 @@ describe("Database", () => {
         const upgraded = yield* read();
         expect(upgraded).toEqual({
           version: { user_version: migrations.length },
-          memoryEntries: [
+          memoryNodes: [
             { seq: 1, id: "n1", text: "저장소는 SQLite로 결정했다\r\n" },
             { seq: 2, id: "n2", text: '{"path":"README.md"}' },
           ],
@@ -387,16 +385,16 @@ describe("Database", () => {
     }).pipe(withTestPlatform),
   );
 
-  it.live("keeps memory entries immutable and journals them for the lexical index", () =>
+  it.live("keeps memory nodes immutable and journals them for the lexical index", () =>
     Effect.gen(function* () {
       yield* withDatabase(yield* databaseFile(), (db) => {
         seed(db);
         expect(() =>
-          db.sqlite.prepare("UPDATE memory_entries SET text = 'changed' WHERE id = 'n1'").run(),
-        ).toThrow("memory entries are immutable evidence");
+          db.sqlite.prepare("UPDATE memory_nodes SET text = 'changed' WHERE id = 'n1'").run(),
+        ).toThrow("memory nodes are immutable evidence");
         const journaled = db.sqlite
           .prepare(
-            "SELECT n.id FROM lexical_changes c JOIN memory_entries n ON n.seq = c.memory_entry_seq WHERE n.id = 'n1'",
+            "SELECT n.id FROM lexical_changes c JOIN memory_nodes n ON n.seq = c.memory_node_seq WHERE n.id = 'n1'",
           )
           .all();
         expect(journaled).toEqual([{ id: "n1" }]);
@@ -404,16 +402,16 @@ describe("Database", () => {
     }).pipe(withTestPlatform),
   );
 
-  it.live("rejects memory links to unknown memory entries", () =>
+  it.live("rejects memory edges to unknown memory nodes", () =>
     Effect.gen(function* () {
       yield* withDatabase(yield* databaseFile(), (db) => {
         seed(db);
         const now = DateTime.formatIso(DateTime.nowUnsafe());
-        const memoryLink = db.sqlite.prepare(
-          "INSERT INTO memory_links VALUES (?, ?, 'calls', 'structure', 1, ?)",
+        const memoryEdge = db.sqlite.prepare(
+          "INSERT INTO memory_edges VALUES (?, ?, 'calls', 'structure', 1, ?)",
         );
-        memoryLink.run("n1", "n2", now);
-        expect(() => memoryLink.run("n1", "missing", now)).toThrow(/FOREIGN KEY constraint failed/);
+        memoryEdge.run("n1", "n2", now);
+        expect(() => memoryEdge.run("n1", "missing", now)).toThrow(/FOREIGN KEY constraint failed/);
       });
     }).pipe(withTestPlatform),
   );

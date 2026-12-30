@@ -85,7 +85,7 @@ export const EmbeddingOverview = Schema.Struct({
   /** How it will run from the next start, with the settings as they are now. */
   next: EmbeddingMode,
   gpu: GpuState,
-  /** Memory entries the running embedder has not embedded yet. */
+  /** Memory nodes the running embedder has not embedded yet. */
   unindexed: Schema.Finite,
   maintenance: MaintenanceOverview,
 });

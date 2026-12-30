@@ -89,7 +89,7 @@ const userCommit = (fixture: BoardFixture, file: string, text: string) =>
     return yield* git(fixture.project, "rev-parse", "HEAD");
   });
 
-/** Reads a worktree's HEAD from inside a verifier, with the test's memory entry services. */
+/** Reads a worktree's HEAD from inside a verifier, with the test's memory node services. */
 const headReader = Effect.map(
   Effect.context<ChildProcessSpawner.ChildProcessSpawner>(),
   (context) => (folder: string) =>

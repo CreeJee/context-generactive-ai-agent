@@ -259,7 +259,7 @@ export class SettingsGroup extends HttpApiGroup.make("settings")
     }),
     /**
      * How the embedding model runs now and from the next start, the machine's memory, whether
-     * WebGPU works, and how many memory entries wait to be embedded.
+     * WebGPU works, and how many memory nodes wait to be embedded.
      */
     HttpApiEndpoint.get("embedding", "/api/settings/embedding", { success: EmbeddingOverview }),
     HttpApiEndpoint.post("embeddingAction", "/api/settings/embedding", {

@@ -5,7 +5,7 @@ import { sessionMessages } from "../../src/agent/history.ts";
 import { Attachments } from "../../src/attachments/attachments.ts";
 import { attachmentUrl } from "../../src/attachments/urls.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { ProviderRegistry } from "../../src/providers/registry.ts";
 import {
   scriptedModel,
@@ -59,7 +59,7 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
           sessionId,
         ))?.count,
         users: (yield* sqlGet(
-          "SELECT count(*) AS count FROM memory_entries WHERE session_id = ? AND kind = 'user'",
+          "SELECT count(*) AS count FROM memory_nodes WHERE session_id = ? AND kind = 'user'",
           sessionId,
         ))?.count,
       }).toEqual({ runs: 0, users: 0 });
@@ -70,9 +70,9 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
     Effect.gen(function* () {
       yield* selectTestModel();
       const { project } = yield* TestEnv;
-      const memoryEntries = yield* MemoryEntries;
+      const memoryNodes = yield* MemoryNodes;
       const indexer = yield* Indexer;
-      const earlier = yield* memoryEntries.append({
+      const earlier = yield* memoryNodes.append({
         projectId: project.id,
         sessionId: yield* freshSession,
         kind: "user",
@@ -84,8 +84,8 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
       const events = yield* eventsOf(yield* post(sessionId, "what did we decide? remember"));
       expect(streamedText(events)).toBe("Found: 저장소는 SQLite로 결정했다.");
 
-      const recorded = yield* memoryEntries.session(sessionId);
-      expect(recorded.map((memoryEntry) => memoryEntry.kind)).toEqual([
+      const recorded = yield* memoryNodes.session(sessionId);
+      expect(recorded.map((memoryNode) => memoryNode.kind)).toEqual([
         "user",
         "assistant",
         "tool_call",
@@ -123,10 +123,10 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
       yield* page.send([{ type: "text", content: "look at #1 please" }, part]);
       expect(page.answer()).toBe("Saw 1 image(s)");
 
-      const memoryEntries = yield* MemoryEntries;
+      const memoryNodes = yield* MemoryNodes;
       const attachments = yield* Attachments;
-      const user = (yield* memoryEntries.session(sessionId)).find(
-        (memoryEntry) => memoryEntry.kind === "user",
+      const user = (yield* memoryNodes.session(sessionId)).find(
+        (memoryNode) => memoryNode.kind === "user",
       );
       expect(user?.text).toBe("look at #1 please");
       expect((yield* attachments.forEntry(user?.id ?? "")).map((stored) => stored.id)).toEqual([
@@ -150,20 +150,19 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
       expect(invocations()[1]?.system.join("\n")).toContain(attachmentInstructions);
 
       // The stored transcript shows the image again after a reload.
-      const session = yield* memoryEntries.session(sessionId);
+      const session = yield* memoryNodes.session(sessionId);
       const images = yield* Effect.forEach(
         session,
-        (memoryEntry) =>
-          Effect.map(attachments.forEntry(memoryEntry.id), (found) => ({
-            memoryEntryId: memoryEntry.id,
+        (memoryNode) =>
+          Effect.map(attachments.forEntry(memoryNode.id), (found) => ({
+            memoryNodeId: memoryNode.id,
             found,
           })),
         { concurrency: 1 },
       );
       const [firstUser] = sessionMessages(
         session,
-        (memoryEntryId) =>
-          images.find((entry) => entry.memoryEntryId === memoryEntryId)?.found ?? [],
+        (memoryNodeId) => images.find((entry) => entry.memoryNodeId === memoryNodeId)?.found ?? [],
       );
       expect(firstUser?.content).toEqual([{ type: "text", content: "look at #1 please" }, part]);
     }),

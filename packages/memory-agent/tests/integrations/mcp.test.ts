@@ -10,7 +10,7 @@ import {
   McpServerState,
   mcpToolName,
 } from "../../src/mcp/servers.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { ApprovalDecisions } from "../../src/approvals/reviews.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -828,14 +828,14 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
       () =>
         Effect.gen(function* () {
           const { page, session, callId } = yield* mcpChat("ask");
-          const memoryEntries = yield* MemoryEntries;
+          const memoryNodes = yield* MemoryNodes;
           yield* page.send('call mcp_fake__echo {"text":"hi from mcp"}');
           expect(page.pending()).toMatchObject([
             { reason: "approval_request", metadata: { payload: { toolName: "mcp_fake__echo" } } },
           ]);
           expect(
-            (yield* memoryEntries.session(session)).some(
-              (memoryEntry) => memoryEntry.kind === "tool_result",
+            (yield* memoryNodes.session(session)).some(
+              (memoryNode) => memoryNode.kind === "tool_result",
             ),
           ).toBe(false);
           yield* page.resolve(() => true);
@@ -859,8 +859,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           expect(page.answer()).toContain("mcp_fake__echo said");
           expect(page.answer()).not.toContain("echo: never");
           expect(
-            (yield* (yield* MemoryEntries).session(session)).find(
-              (memoryEntry) => memoryEntry.kind === "tool_result",
+            (yield* (yield* MemoryNodes).session(session)).find(
+              (memoryNode) => memoryNode.kind === "tool_result",
             )?.detail,
           ).toMatchObject({ ok: false, approvalDecision: { decision: "denied" } });
         }),

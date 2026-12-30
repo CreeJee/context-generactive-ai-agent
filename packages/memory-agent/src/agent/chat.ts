@@ -64,7 +64,7 @@ import { everyCallMcpTools, McpServers, mcpInstructionsForMode } from "../mcp/se
 import { Indexer } from "../memory/embedding/indexer.ts";
 import { BoardActivity } from "../memory/board-activity.ts";
 import { Interpreter } from "../memory/interpreter.ts";
-import { MemoryEntries } from "../memory/entries.ts";
+import { MemoryNodes } from "../memory/nodes.ts";
 import { Recorder } from "../memory/record.ts";
 import { type LinkedSession, LinkedSessions, readableSessions } from "../memory/linked-sessions.ts";
 import { ProgressMemos } from "../memory/progress-memo.ts";
@@ -341,7 +341,7 @@ const userStatement = (content: (typeof StoredUserMessage.Type)["content"]): Use
 const cancelWaitMs = 5_000;
 
 /**
- * How many memory entries the tidy-up after a run indexes. The run's own memory entries are the newest, so they are
+ * How many memory nodes the tidy-up after a run indexes. The run's own memory nodes are the newest, so they are
  * always covered; a migrated backlog of thousands is left to the fibre that drains it, instead of
  * making one run's tidy-up take hours and hold up interpretation behind it.
  */
@@ -505,7 +505,7 @@ const make = Effect.gen(function* () {
       WHERE root_session_id = ${sessionId} AND thread_id = ${sessionId} AND purpose = 'main'
       ORDER BY created_at DESC, id DESC LIMIT 1`,
   });
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const recorder = yield* Recorder;
   const memoryTools = yield* MemoryTools;
   const memos = yield* ProgressMemos;
@@ -799,9 +799,9 @@ const make = Effect.gen(function* () {
     retrievalSeed: readonly string[] = [],
   ): CompactionSources => {
     const base: CompactionSources = {
-      toolResultIds: (toolCallIds) => memoryEntries.toolResultIds(sessionId, toolCallIds),
-      memoryEntryTexts: memoryEntries.texts,
-      userMessages: memoryEntries.userMessages(sessionId),
+      toolResultIds: (toolCallIds) => memoryNodes.toolResultIds(sessionId, toolCallIds),
+      memoryNodeTexts: memoryNodes.texts,
+      userMessages: memoryNodes.userMessages(sessionId),
       memoNote: memos.noteFor(sessionId),
     };
     if (!(project !== undefined)) return base;
@@ -809,10 +809,10 @@ const make = Effect.gen(function* () {
       ...base,
       relatedMemories: (sent: Parameters<NonNullable<CompactionSources["relatedMemories"]>>[0]) =>
         Effect.gen(function* () {
-          const currentUser = yield* memoryEntries.latestOfKind(sessionId, "user");
+          const currentUser = yield* memoryNodes.latestOfKind(sessionId, "user");
           if (!isTruthy(currentUser)) return null;
-          const recentStatements = (yield* memoryEntries.recentOfKind(sessionId, "user", 3)).map(
-            (memoryEntry) => memoryEntry.text,
+          const recentStatements = (yield* memoryNodes.recentOfKind(sessionId, "user", 3)).map(
+            (memoryNode) => memoryNode.text,
           );
           const query = EffectArray.dedupe([...retrievalSeed, ...recentStatements])
             .filter((text) => text.length > 0)
@@ -826,12 +826,12 @@ const make = Effect.gen(function* () {
             crossProject: yield* crossProjectMemorySearch,
             rerank: true,
           });
-          // A memory entry can remain as raw text or as a tool-result pointer. Do not retrieve either again.
-          // Only the memory entries this session carries count (a fork's copied messages were recorded in
+          // A memory node can remain as raw text or as a tool-result pointer. Do not retrieve either again.
+          // Only the memory nodes this session carries count (a fork's copied messages were recorded in
           // the conversation it was forked from), so only the texts of those matches are read and
-          // checked: the session's other memory entries are never loaded.
+          // checked: the session's other memory nodes are never loaded.
           const sentTexts = sent.map(messageText);
-          const ownTexts = yield* memoryEntries.carriedTexts(
+          const ownTexts = yield* memoryNodes.carriedTexts(
             sessionId,
             found.matches.map((match) => match.id),
           );
@@ -868,7 +868,7 @@ const make = Effect.gen(function* () {
               kept: RelatedMemoriesSize,
               match,
             ): readonly [RelatedMemoriesSize, Option.Option<string>] => {
-              const line = `- memory entry ${match.id} (${relatedMemorySource(match)} · ${match.foundBy}): ${relatedMemorySnippet(match)}`;
+              const line = `- memory node ${match.id} (${relatedMemorySource(match)} · ${match.foundBy}): ${relatedMemorySnippet(match)}`;
               const tokens = kept.tokens + estimateTokens({ role: "assistant", content: line });
               return kept.lines < relatedMemoryLimit && tokens <= retrievalTokenLimit
                 ? [{ lines: kept.lines + 1, tokens }, Option.some(line)]
@@ -1573,7 +1573,7 @@ const make = Effect.gen(function* () {
         if (isTruthy(otherStart) && otherStart !== runId)
           return refused({ error: "run_in_progress" });
         // Run IDs are globally unique in chat_runs. Reject another session's ID before
-        // appending its user memory entry or passing the collision to createOrResume.
+        // appending its user memory node or passing the collision to createOrResume.
         const previousRun = Option.getOrUndefined(yield* runStore.run(runId));
         if (isTruthy(previousRun) && previousRun.threadId !== sessionId)
           return refused({ error: "run_id_conflict" });
@@ -1661,13 +1661,13 @@ const make = Effect.gen(function* () {
           });
 
         const userEntry = yield* Ref.make(
-          newStatement !== null ? null : yield* memoryEntries.latestOfKind(sessionId, "user"),
+          newStatement !== null ? null : yield* memoryNodes.latestOfKind(sessionId, "user"),
         );
         const keptStatement =
           newStatement !== null ? (yield* redactor.redactText(newStatement.text)).text : null;
         const persistUserStatement = Effect.gen(function* () {
           if (keptStatement === null) return;
-          const appended = yield* memoryEntries.append({
+          const appended = yield* memoryNodes.append({
             projectId,
             sessionId,
             kind: "user",
@@ -1677,9 +1677,9 @@ const make = Effect.gen(function* () {
           yield* attachments.link(appended.id, attached);
           if (title === null) yield* events.publishProject(projectId, "sessions");
         });
-        const userEntryId = Effect.flatMap(Ref.get(userEntry), (memoryEntry) =>
-          isTruthy(memoryEntry)
-            ? Effect.succeed(memoryEntry.id)
+        const userEntryId = Effect.flatMap(Ref.get(userEntry), (memoryNode) =>
+          isTruthy(memoryNode)
+            ? Effect.succeed(memoryNode.id)
             : Effect.die(UserStatementReadEarly.make({})),
         );
         if (newGoalRun === null) yield* persistUserStatement;
@@ -1958,7 +1958,7 @@ const make = Effect.gen(function* () {
           previous: previousModel,
           // The conversation as the earlier model left it; this run's statement comes after the cut.
           loadHistory: Effect.succeed(stored),
-          toolResultIds: (toolCallIds) => memoryEntries.toolResultIds(sessionId, toolCallIds),
+          toolResultIds: (toolCallIds) => memoryNodes.toolResultIds(sessionId, toolCallIds),
         });
         const window = () => runtime.contextWindow(selection.model);
         const lastUsage = yield* lastContextUsageEffect({
@@ -2264,7 +2264,7 @@ const make = Effect.gen(function* () {
 
     /**
      * Writes a generated image into the conversation as the user's prompt, a `generate_image` call
-     * and its result, with the picture tied to the result's memory entry so cleanup keeps it. Waits for a
+     * and its result, with the picture tied to the result's memory node so cleanup keeps it. Waits for a
      * run that started meanwhile, and finishes even if the page that asked has gone: the image is
      * already paid for.
      */
@@ -2286,19 +2286,19 @@ const make = Effect.gen(function* () {
           const resultText = stringifyJson(imageResult(image.asset));
           const base = { projectId: session.projectId, sessionId };
           yield* Effect.gen(function* () {
-            yield* memoryEntries.append({ ...base, kind: "user", text: prompt });
-            const callEntry = yield* memoryEntries.append({
+            yield* memoryNodes.append({ ...base, kind: "user", text: prompt });
+            const callEntry = yield* memoryNodes.append({
               ...base,
               kind: "tool_call",
               text: argumentsText,
               detail: { toolName: imageToolName, toolCallId: ids.toolCall },
             });
-            const resultEntry = yield* memoryEntries.append({
+            const resultEntry = yield* memoryNodes.append({
               ...base,
               kind: "tool_result",
               text: resultText,
               detail: { toolName: imageToolName, toolCallId: ids.toolCall, ok: true },
-              links: [{ kind: "returns", memoryEntryId: callEntry.id }],
+              links: [{ kind: "returns", memoryNodeId: callEntry.id }],
             });
             yield* attachments.linkStored(resultEntry.id, [image.asset.attachment.id]);
             const stored = yield* runStore.thread(sessionId);
@@ -2337,7 +2337,7 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.catchTags({
           SessionNotFound: unknownSession,
-          MemoryEntryStoreFailed: imageNotRecorded,
+          MemoryNodeStoreFailed: imageNotRecorded,
           SecretRedactionFailed: imageNotRecorded,
           NoSuchElementError: imageNotRecorded,
           SqlError: imageNotRecorded,

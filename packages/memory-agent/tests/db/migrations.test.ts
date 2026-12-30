@@ -16,8 +16,8 @@ const release0017Fixture = new URL("../fixtures/release-0.0.17.sql", import.meta
 const expectedTables = [
   "projects",
   "sessions",
-  "memory_entries",
-  "memory_links",
+  "memory_nodes",
+  "memory_edges",
   "chat_runs",
   "chat_interrupts",
   "agent_delegations",

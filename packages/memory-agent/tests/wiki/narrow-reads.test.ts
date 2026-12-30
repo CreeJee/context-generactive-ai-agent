@@ -23,16 +23,16 @@ const withWiki = <A, E, R>(program: Effect.Effect<A, E, R>) =>
 const vocabularyEntry = (
   koreanName: string,
   englishName: string,
-  memoryEntryId?: string,
+  memoryNodeId?: string,
 ): WikiVocabularyEntry => ({
   koreanName,
   englishName,
   meaning: `${koreanName} meaning`,
   forbiddenSynonyms: [],
   provenance:
-    memoryEntryId === undefined
+    memoryNodeId === undefined
       ? { source: "user", quote: "said so" }
-      : { source: "memory", quote: "said so", memoryEntryId },
+      : { source: "memory", quote: "said so", memoryNodeId },
 });
 
 const page = (slug: string, title: string) => ({ slug, title, summary: `${title} 요약` });
@@ -223,15 +223,15 @@ describe("Wiki narrow reads", () => {
     }).pipe(withWiki),
   );
 
-  it.effect("summarizes the challenges of the memory entries the view cites", () =>
+  it.effect("summarizes the challenges of the memory nodes the view cites", () =>
     Effect.gen(function* () {
       const wiki = yield* seededBase;
-      yield* sqlExec(`INSERT INTO memory_entries (id, project_id, kind, text, created_at) VALUES
+      yield* sqlExec(`INSERT INTO memory_nodes (id, project_id, kind, text, created_at) VALUES
         ('cited', 'project', 'topic', '옛 기준', '2026-01-01'),
         ('fix-1', 'project', 'topic', '새 기준', '2026-01-02'),
         ('fix-2', 'project', 'topic', '더 새 기준', '2026-01-03')`);
       yield* sqlExec(`INSERT INTO interpretations
-        (memory_entry_id, kind, target_id, status, reason, model, created_at) VALUES
+        (memory_node_id, kind, target_id, status, reason, model, created_at) VALUES
         ('fix-1', 'corrects', 'cited', 'applied', '정책 변경', 'test', '2026-01-02'),
         ('fix-2', 'retracts', 'cited', 'unconfirmed', '다시 변경', 'test', '2026-01-03')`);
       yield* wiki.overlay.saveVocabularyEntry(
@@ -243,7 +243,7 @@ describe("Wiki narrow reads", () => {
 
       expect(yield* wiki.listChallengedProvenance("project", overlay)).toEqual([
         {
-          memoryEntryId: "cited",
+          memoryNodeId: "cited",
           appliedCount: 1,
           unconfirmedCount: 1,
           latestReason: "다시 변경",

@@ -26,12 +26,12 @@ import {
 } from "./maintenance-rules.ts";
 import { createSupersededReads } from "./superseded-reads.ts";
 import { firstMessageTitle } from "../sessions/title.ts";
-import { MemoryLink, type MemoryLinkKind, memoryLinkWeights, type NewMemoryLink } from "./links.ts";
-import { MemoryEntryKind } from "./contracts.ts";
-export { MemoryEntryKind };
+import { MemoryEdge, type MemoryEdgeKind, memoryEdgeWeights, type NewMemoryEdge } from "./edges.ts";
+import { MemoryNodeKind } from "./contracts.ts";
+export { MemoryNodeKind };
 
-/** Facts about a memory entry that are not its text. Every field is optional because kinds use different ones. */
-export const MemoryEntryDetail = Schema.Struct({
+/** Facts about a memory node that are not its text. Every field is optional because kinds use different ones. */
+export const MemoryNodeDetail = Schema.Struct({
   toolName: Schema.optional(Schema.String),
   toolCallId: Schema.optional(Schema.String),
   /** tool_result: false when the tool threw or was rejected. */
@@ -43,7 +43,7 @@ export const MemoryEntryDetail = Schema.Struct({
   approvalDecision: Schema.optional(
     Schema.Struct({ decision: Schema.String, decidedBy: Schema.String, reason: Schema.String }),
   ),
-  // Older assistant memory entries keep the name of the agent that wrote them.
+  // Older assistant memory nodes keep the name of the agent that wrote them.
   externalAgent: Schema.optional(Schema.String),
   /** assistant: written by a Goal board child (Goal task agent, verifier, or conflict resolver). */
   boardRun: Schema.optional(Schema.Boolean),
@@ -52,11 +52,11 @@ export const MemoryEntryDetail = Schema.Struct({
    * Its approvals and permissions were that tool's, and do not carry over.
    */
   importedFrom: Schema.optional(Schema.String),
-  /** Project-owned topic memory entry created only after an explicit memory-promotion disposition. */
+  /** Project-owned topic memory node created only after an explicit memory-promotion disposition. */
   memoryCandidateId: Schema.optional(Schema.String),
   /** User message whose run authorized the promotion disposition. */
   authorizedByUserEntryId: Schema.optional(Schema.String),
-  /** plan: the Plan version this memory entry holds. */
+  /** plan: the Plan version this memory node holds. */
   planVersion: Schema.optional(Schema.Int),
   /**
    * plan: the board revision that first saved this version. A new Goal numbers its Plan from 1
@@ -69,50 +69,50 @@ export const MemoryEntryDetail = Schema.Struct({
    */
   memo: Schema.optional(Schema.Literals(["found", "done", "tried", "open", "removed"])),
 });
-export type MemoryEntryDetail = typeof MemoryEntryDetail.Type;
+export type MemoryNodeDetail = typeof MemoryNodeDetail.Type;
 
-export const MemoryEntry = Schema.Struct({
+export const MemoryNode = Schema.Struct({
   seq: Schema.Finite,
   id: Schema.String,
   projectId: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
   runId: Schema.NullOr(Schema.String),
-  kind: MemoryEntryKind,
+  kind: MemoryNodeKind,
   text: Schema.String,
-  detail: MemoryEntryDetail,
+  detail: MemoryNodeDetail,
   createdAt: Schema.String,
 });
-export type MemoryEntry = typeof MemoryEntry.Type;
+export type MemoryNode = typeof MemoryNode.Type;
 
-/** The `memory entries` row aliased `alias` as a JSON object of {@link Node}. Only internal aliases go here. */
-export const memoryEntryJsonSql = (alias: string) =>
+/** The `memory nodes` row aliased `alias` as a JSON object of {@link Node}. Only internal aliases go here. */
+export const memoryNodeJsonSql = (alias: string) =>
   `json_object('seq', ${alias}.seq, 'id', ${alias}.id, 'projectId', ${alias}.project_id,
     'sessionId', ${alias}.session_id, 'runId', ${alias}.run_id, 'kind', ${alias}.kind,
     'text', ${alias}.text, 'detail', json(${alias}.detail), 'createdAt', ${alias}.created_at)`;
 
-export interface NewMemoryEntry {
+export interface NewMemoryNode {
   readonly projectId: string;
   /** Required for every kind except topic. */
   readonly sessionId: string | null;
   readonly runId?: string;
-  readonly kind: MemoryEntryKind;
+  readonly kind: MemoryNodeKind;
   /** Stored verbatim; this is the evidence. */
   readonly text: string;
-  readonly detail?: MemoryEntryDetail;
-  readonly links?: readonly NewMemoryLink[];
-  /** Files or URLs this memory entry refers to. */
+  readonly detail?: MemoryNodeDetail;
+  readonly links?: readonly NewMemoryEdge[];
+  /** Files or URLs this memory node refers to. */
   readonly refs?: readonly string[];
   /**
-   * False for a memory entry written apart from the conversation's flow, like a Plan version recorded when
-   * a Goal task first needs it: it gets no `next` memory link from the session's latest memory entry.
+   * False for a memory node written apart from the conversation's flow, like a Plan version recorded when
+   * a Goal task first needs it: it gets no `next` memory edge from the session's latest memory node.
    */
   readonly inFlow?: boolean;
 }
 
-/** A window of a memory entry's original text. Offsets are UTF-16 code units, like JavaScript strings. */
+/** A window of a memory node's original text. Offsets are UTF-16 code units, like JavaScript strings. */
 export interface EvidencePage {
   readonly id: string;
-  readonly kind: MemoryEntryKind;
+  readonly kind: MemoryNodeKind;
   readonly text: string;
   readonly offset: number;
   readonly nextOffset: number | null;
@@ -146,10 +146,10 @@ function textWindowBody(text: string, offset: number, length: number) {
   };
 }
 
-/** A {@link Node} as its `memory entries` row holds it. */
-export const MemoryEntryRow = Schema.Struct({
-  ...MemoryEntry.fields,
-  detail: Schema.fromJsonString(MemoryEntryDetail),
+/** A {@link Node} as its `memory nodes` row holds it. */
+export const MemoryNodeRow = Schema.Struct({
+  ...MemoryNode.fields,
+  detail: Schema.fromJsonString(MemoryNodeDetail),
 }).pipe(
   Schema.encodeKeys({
     projectId: "project_id",
@@ -159,15 +159,15 @@ export const MemoryEntryRow = Schema.Struct({
   }),
 );
 
-/** The memory entry store could not be read or written; the cause stays with the error. */
-export class MemoryEntryStoreFailed extends Schema.TaggedError<
-  MemoryEntryStoreFailed,
+/** The memory node store could not be read or written; the cause stays with the error. */
+export class MemoryNodeStoreFailed extends Schema.TaggedError<
+  MemoryNodeStoreFailed,
   { readonly brand: unique symbol }
->()("MemoryEntryStoreFailed", {
+>()("MemoryNodeStoreFailed", {
   cause: Schema.Defect(),
 }) {}
 const mapStoreFailure = <A, E>(effect: Effect.Effect<A, E>) =>
-  Effect.mapError(effect, (cause) => MemoryEntryStoreFailed.make({ cause }));
+  Effect.mapError(effect, (cause) => MemoryNodeStoreFailed.make({ cause }));
 
 /** Characters of original text returned per read_evidence page. */
 export const evidencePageLength = 4000;
@@ -176,7 +176,7 @@ export const evidencePageLength = 4000;
  * Statements worth interpreting for topics and corrections. Only the user's words can correct or
  * retract a decision, so assistant answers and tool output stay evidence and candidates, not jobs.
  */
-const interpretedKinds = HashSet.fromIterable<MemoryEntryKind>(["user"]);
+const interpretedKinds = HashSet.fromIterable<MemoryNodeKind>(["user"]);
 
 const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
@@ -185,12 +185,12 @@ const make = Effect.gen(function* () {
   const supersedeEarlierReads = yield* createSupersededReads;
   const one = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: MemoryEntryRow,
-    execute: (id) => sql`SELECT * FROM memory_entries WHERE id = ${id}`,
+    Result: MemoryNodeRow,
+    execute: (id) => sql`SELECT * FROM memory_nodes WHERE id = ${id}`,
   });
-  // A session forked from another carries the source's memory entries up to where it was forked
-  // (`session_forks`), and those of the source's own source up to there, and so on. Every memory entry a
-  // fork records comes after the memory entries it carries, so its lineage is newest first, part by part.
+  // A session forked from another carries the source's memory nodes up to where it was forked
+  // (`session_forks`), and those of the source's own source up to there, and so on. Every memory node a
+  // fork records comes after the memory nodes it carries, so its lineage is newest first, part by part.
   const lineage = (sessionId: string) => sql`lineage(session_id, through_seq, depth) AS (
       SELECT ${sessionId}, ${Number.MAX_SAFE_INTEGER}, 0
       UNION ALL
@@ -198,12 +198,12 @@ const make = Effect.gen(function* () {
       FROM session_forks fork JOIN lineage ON fork.session_id = lineage.session_id)`;
   // Each part is read newest first on its own session index, so a long conversation is not scanned.
   const latestInLineage = SqlSchema.findOneOption({
-    Request: Schema.Struct({ sessionId: Schema.String, kind: MemoryEntryKind }),
-    Result: MemoryEntryRow,
+    Request: Schema.Struct({ sessionId: Schema.String, kind: MemoryNodeKind }),
+    Result: MemoryNodeRow,
     execute: ({ sessionId, kind }) => sql`
       WITH RECURSIVE ${lineage(sessionId)}
-      SELECT memory_entry.* FROM lineage JOIN memory_entries memory_entry ON memory_entry.id = (
-        SELECT latest.id FROM memory_entries latest
+      SELECT memory_node.* FROM lineage JOIN memory_nodes memory_node ON memory_node.id = (
+        SELECT latest.id FROM memory_nodes latest
         WHERE latest.session_id = lineage.session_id AND latest.kind = ${kind}
           AND latest.seq <= lineage.through_seq
         ORDER BY latest.seq DESC LIMIT 1)
@@ -212,19 +212,19 @@ const make = Effect.gen(function* () {
   const recentInLineage = SqlSchema.findAll({
     Request: Schema.Struct({
       sessionId: Schema.String,
-      kind: MemoryEntryKind,
+      kind: MemoryNodeKind,
       limit: Schema.Finite,
     }),
-    Result: MemoryEntryRow,
+    Result: MemoryNodeRow,
     execute: ({ sessionId, kind, limit }) => sql`
       WITH RECURSIVE ${lineage(sessionId)},
       recent AS (
-        SELECT memory_entry.*, lineage.depth AS lineage_depth FROM lineage JOIN memory_entries memory_entry ON memory_entry.id IN (
-          SELECT part_entry.id FROM memory_entries part_entry
+        SELECT memory_node.*, lineage.depth AS lineage_depth FROM lineage JOIN memory_nodes memory_node ON memory_node.id IN (
+          SELECT part_entry.id FROM memory_nodes part_entry
           WHERE part_entry.session_id = lineage.session_id AND part_entry.kind = ${kind}
             AND part_entry.seq <= lineage.through_seq
           ORDER BY part_entry.seq DESC LIMIT ${limit})
-        ORDER BY lineage.depth, memory_entry.seq DESC LIMIT ${limit})
+        ORDER BY lineage.depth, memory_node.seq DESC LIMIT ${limit})
       SELECT seq, id, project_id, session_id, run_id, kind, text, detail, created_at FROM recent
       ORDER BY lineage_depth DESC, seq`,
   });
@@ -234,39 +234,39 @@ const make = Effect.gen(function* () {
       kind: Schema.Literals(["tool_call", "tool_result"]),
       toolCallId: Schema.String,
     }),
-    Result: MemoryEntryRow,
-    execute: ({ sessionId, kind, toolCallId }) => sql`SELECT * FROM memory_entries
+    Result: MemoryNodeRow,
+    execute: ({ sessionId, kind, toolCallId }) => sql`SELECT * FROM memory_nodes
       WHERE session_id = ${sessionId} AND kind = ${kind}
         AND json_extract(detail, '$.toolCallId') = ${toolCallId} ORDER BY seq LIMIT 1`,
   });
   const sessionEntries = SqlSchema.findAll({
     Request: Schema.String,
-    Result: MemoryEntryRow,
+    Result: MemoryNodeRow,
     execute: (sessionId) =>
-      sql`SELECT * FROM memory_entries WHERE session_id = ${sessionId} ORDER BY seq`,
+      sql`SELECT * FROM memory_nodes WHERE session_id = ${sessionId} ORDER BY seq`,
   });
   const linksOf = SqlSchema.findAll({
     Request: Schema.String,
-    Result: MemoryLink,
+    Result: MemoryEdge,
     execute: (id) => sql`
       SELECT from_id AS "fromId", to_id AS "toId", kind, origin, weight, created_at AS "createdAt"
-      FROM memory_links WHERE from_id = ${id} OR to_id = ${id} ORDER BY created_at, kind`,
+      FROM memory_edges WHERE from_id = ${id} OR to_id = ${id} ORDER BY created_at, kind`,
   });
   const IdRow = Schema.Struct({ id: Schema.String });
   const lastInSession = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: IdRow,
     execute: (sessionId) =>
-      sql`SELECT id FROM memory_entries WHERE session_id = ${sessionId} ORDER BY seq DESC LIMIT 1`,
+      sql`SELECT id FROM memory_nodes WHERE session_id = ${sessionId} ORDER BY seq DESC LIMIT 1`,
   });
   const latestWithRef = SqlSchema.findOneOption({
     Request: Schema.Struct({ ref: Schema.String, projectId: Schema.String }),
     Result: IdRow,
     execute: ({ ref, projectId }) => sql`
-      SELECT r.memory_entry_id AS id FROM memory_entry_refs r JOIN memory_entries n ON n.id = r.memory_entry_id
+      SELECT r.memory_node_id AS id FROM memory_node_refs r JOIN memory_nodes n ON n.id = r.memory_node_id
       WHERE r.ref = ${ref} AND n.project_id = ${projectId} ORDER BY n.seq DESC LIMIT 1`,
   });
-  const encodeDetail = Schema.encodeEffect(Schema.fromJsonString(MemoryEntryDetail));
+  const encodeDetail = Schema.encodeEffect(Schema.fromJsonString(MemoryNodeDetail));
   // The asked calls go in as one JSON array, not one bound value each: a long conversation asks
   // for thousands. The first recorded result is the oldest one of the deepest part.
   const firstResultsInLineage = SqlSchema.findAll({
@@ -279,7 +279,7 @@ const make = Effect.gen(function* () {
           tool_result.id AS "resultId",
           row_number() OVER (PARTITION BY json_extract(tool_result.detail, '$.toolCallId')
             ORDER BY lineage.depth DESC, tool_result.seq) AS recorded_order
-        FROM lineage JOIN memory_entries tool_result ON tool_result.session_id = lineage.session_id
+        FROM lineage JOIN memory_nodes tool_result ON tool_result.session_id = lineage.session_id
           AND tool_result.seq <= lineage.through_seq
         WHERE tool_result.kind = 'tool_result'
           AND json_extract(tool_result.detail, '$.toolCallId')
@@ -289,18 +289,18 @@ const make = Effect.gen(function* () {
   const textsOf = SqlSchema.findAll({
     Request: Schema.Array(Schema.String),
     Result: Schema.Struct({ id: Schema.String, text: Schema.String }),
-    execute: (ids) => sql`SELECT id, text FROM memory_entries WHERE id IN ${sql.in(ids)}`,
+    execute: (ids) => sql`SELECT id, text FROM memory_nodes WHERE id IN ${sql.in(ids)}`,
   });
   const lineageTextsOf = SqlSchema.findAll({
     Request: Schema.Struct({ sessionId: Schema.String, ids: Schema.Array(Schema.String) }),
     Result: Schema.Struct({ id: Schema.String, text: Schema.String }),
     execute: ({ sessionId, ids }) => sql`
       WITH RECURSIVE ${lineage(sessionId)}
-      SELECT memory_entry.id, memory_entry.text FROM memory_entries memory_entry
-      JOIN lineage ON lineage.session_id = memory_entry.session_id AND memory_entry.seq <= lineage.through_seq
-      WHERE memory_entry.id IN ${sql.in(ids)}`,
+      SELECT memory_node.id, memory_node.text FROM memory_nodes memory_node
+      JOIN lineage ON lineage.session_id = memory_node.session_id AND memory_node.seq <= lineage.through_seq
+      WHERE memory_node.id IN ${sql.in(ids)}`,
   });
-  const changeAuthority = sql.literal(changeAuthoritySql("source", "memory_entry"));
+  const changeAuthority = sql.literal(changeAuthoritySql("source", "memory_node"));
   const userMessagesInLineage = SqlSchema.findAll({
     Request: Schema.String,
     Result: Schema.Struct({
@@ -310,25 +310,25 @@ const make = Effect.gen(function* () {
     }),
     execute: (sessionId) => sql`
       WITH RECURSIVE ${lineage(sessionId)}
-      SELECT memory_entry.id, memory_entry.text, EXISTS (SELECT 1 FROM memory_links memory_link
-        JOIN memory_entries source ON source.id = memory_link.from_id
-        WHERE memory_link.to_id = memory_entry.id AND memory_link.kind IN ('corrects', 'retracts') AND ${changeAuthority}
+      SELECT memory_node.id, memory_node.text, EXISTS (SELECT 1 FROM memory_edges memory_edge
+        JOIN memory_nodes source ON source.id = memory_edge.from_id
+        WHERE memory_edge.to_id = memory_node.id AND memory_edge.kind IN ('corrects', 'retracts') AND ${changeAuthority}
       ) AS "changedLater"
-      FROM lineage JOIN memory_entries memory_entry
-ON memory_entry.session_id = lineage.session_id AND memory_entry.seq <= lineage.through_seq
-      WHERE memory_entry.kind = 'user'
-      ORDER BY lineage.depth DESC, memory_entry.seq`,
+      FROM lineage JOIN memory_nodes memory_node
+ON memory_node.session_id = lineage.session_id AND memory_node.seq <= lineage.through_seq
+      WHERE memory_node.kind = 'user'
+      ORDER BY lineage.depth DESC, memory_node.seq`,
   });
   const idOf = Option.map((row: typeof IdRow.Type) => row.id);
   /** Rows keyed by `key`; a later row replaces an earlier one with the same key. */
   const keyed = <A>(rows: readonly A[], key: (row: A) => string, value: (row: A) => string) =>
     HashMap.fromIterable(Iterable.map(rows, (row) => [key(row), value(row)] as const));
 
-  const link = (fromId: string, toId: string, kind: MemoryLinkKind, createdAt: string) =>
-    sql`INSERT INTO memory_links VALUES (${fromId}, ${toId}, ${kind}, 'structure', ${memoryLinkWeights[kind]},
+  const link = (fromId: string, toId: string, kind: MemoryEdgeKind, createdAt: string) =>
+    sql`INSERT INTO memory_edges VALUES (${fromId}, ${toId}, ${kind}, 'structure', ${memoryEdgeWeights[kind]},
       ${createdAt}) ON CONFLICT DO NOTHING`;
 
-  const append = (input: NewMemoryEntry) =>
+  const append = (input: NewMemoryNode) =>
     mapStoreFailure(
       Effect.gen(function* () {
         const createdAt = DateTime.formatIso(yield* DateTime.now);
@@ -347,13 +347,13 @@ ON memory_entry.session_id = lineage.session_id AND memory_entry.seq <= lineage.
           created_at: createdAt,
         };
         // Only the seq comes back: returning the row would copy the text out of SQLite again.
-        const [inserted] = yield* sql`INSERT INTO memory_entries ${sql.insert(row)} RETURNING seq`;
-        const memoryEntry = yield* Schema.decodeUnknownEffect(MemoryEntryRow)({
+        const [inserted] = yield* sql`INSERT INTO memory_nodes ${sql.insert(row)} RETURNING seq`;
+        const memoryNode = yield* Schema.decodeUnknownEffect(MemoryNodeRow)({
           ...row,
           seq: inserted?.seq,
         });
-        if (memoryEntry.kind === "tool_result")
-          yield* resultPages.remember(memoryEntry.id, memoryEntry.text);
+        if (memoryNode.kind === "tool_result")
+          yield* resultPages.remember(memoryNode.id, memoryNode.text);
         // Only the first accepted, redacted user message names a local conversation.
         if (
           input.kind === "user" &&
@@ -365,71 +365,71 @@ ON memory_entry.session_id = lineage.session_id AND memory_entry.seq <= lineage.
             UPDATE sessions SET title = ${label}
             WHERE id = ${input.sessionId} AND title IS NULL
               AND NOT EXISTS (SELECT 1 FROM imported_sessions WHERE session_id = ${input.sessionId})
-              AND NOT EXISTS (SELECT 1 FROM memory_entries
-                WHERE session_id = ${input.sessionId} AND kind = 'user' AND seq < ${memoryEntry.seq})`;
+              AND NOT EXISTS (SELECT 1 FROM memory_nodes
+                WHERE session_id = ${input.sessionId} AND kind = 'user' AND seq < ${memoryNode.seq})`;
         }
 
         yield* Effect.transposeOption(
-          Option.map(previous, (id) => link(id, memoryEntry.id, "next", createdAt)),
+          Option.map(previous, (id) => link(id, memoryNode.id, "next", createdAt)),
         );
         yield* Effect.forEach(
           input.links ?? [],
           (declared) =>
             declared.kind === "calls" || declared.kind === "returns"
-              ? link(declared.memoryEntryId, memoryEntry.id, declared.kind, createdAt)
-              : link(memoryEntry.id, declared.memoryEntryId, declared.kind, createdAt),
+              ? link(declared.memoryNodeId, memoryNode.id, declared.kind, createdAt)
+              : link(memoryNode.id, declared.memoryNodeId, declared.kind, createdAt),
           { discard: true, concurrency: 1 },
         );
         yield* Effect.forEach(
           EffectArray.dedupe(input.refs ?? []),
           Effect.fnUntraced(function* (ref) {
             const earlier = idOf(yield* latestWithRef({ ref, projectId: input.projectId }));
-            yield* sql`INSERT INTO memory_entry_refs VALUES (${memoryEntry.id}, ${ref}) ON CONFLICT DO NOTHING`;
+            yield* sql`INSERT INTO memory_node_refs VALUES (${memoryNode.id}, ${ref}) ON CONFLICT DO NOTHING`;
             yield* Effect.transposeOption(
-              Option.map(earlier, (id) => link(memoryEntry.id, id, "touches", createdAt)),
+              Option.map(earlier, (id) => link(memoryNode.id, id, "touches", createdAt)),
             );
           }),
           { discard: true, concurrency: 1 },
         );
         yield* Effect.when(
-          supersedeEarlierReads(memoryEntry.id),
-          Effect.succeed(memoryEntry.kind === "tool_result"),
+          supersedeEarlierReads(memoryNode.id),
+          Effect.succeed(memoryNode.kind === "tool_result"),
         );
         yield* Effect.when(
-          sql`INSERT INTO suppressed_memory_entries (memory_entry_seq, version, reason)
-            VALUES (${memoryEntry.seq}, ${memoryRepairVersion}, 'memory_tool_echo')
+          sql`INSERT INTO suppressed_memory_nodes (memory_node_seq, version, reason)
+            VALUES (${memoryNode.seq}, ${memoryRepairVersion}, 'memory_tool_echo')
             ON CONFLICT DO NOTHING`,
           Effect.succeed(
-            (memoryEntry.kind === "tool_call" || memoryEntry.kind === "tool_result") &&
+            (memoryNode.kind === "tool_call" || memoryNode.kind === "tool_result") &&
               isSuppressedMemoryTool(input.detail?.toolName),
           ),
         );
         yield* Effect.when(
-          sql`INSERT INTO suppressed_memory_entries (memory_entry_seq, version, reason)
-            VALUES (${memoryEntry.seq}, ${memoryRepairVersion}, 'removed_memo')
+          sql`INSERT INTO suppressed_memory_nodes (memory_node_seq, version, reason)
+            VALUES (${memoryNode.seq}, ${memoryRepairVersion}, 'removed_memo')
             ON CONFLICT DO NOTHING`,
-          Effect.succeed(isRemovedMemoEntry({ kind: memoryEntry.kind, memo: input.detail?.memo })),
+          Effect.succeed(isRemovedMemoEntry({ kind: memoryNode.kind, memo: input.detail?.memo })),
         );
-        if (HashSet.has(interpretedKinds, memoryEntry.kind) && hasStatementText(memoryEntry.text))
-          yield* sql`INSERT INTO interpret_jobs (memory_entry_id, status, updated_at)
-            VALUES (${memoryEntry.id}, 'pending', ${createdAt})`;
-        return memoryEntry;
+        if (HashSet.has(interpretedKinds, memoryNode.kind) && hasStatementText(memoryNode.text))
+          yield* sql`INSERT INTO interpret_jobs (memory_node_id, status, updated_at)
+            VALUES (${memoryNode.id}, 'pending', ${createdAt})`;
+        return memoryNode;
       }).pipe(sql.withTransaction),
     );
 
-  const page = (memoryEntry: MemoryEntry, offset = 0): Effect.Effect<EvidencePage> =>
+  const page = (memoryNode: MemoryNode, offset = 0): Effect.Effect<EvidencePage> =>
     Effect.as(
       Effect.when(
-        resultPages.remember(memoryEntry.id, memoryEntry.text),
-        Effect.succeed(memoryEntry.kind === "tool_result"),
+        resultPages.remember(memoryNode.id, memoryNode.text),
+        Effect.succeed(memoryNode.kind === "tool_result"),
       ),
       {
-        id: memoryEntry.id,
-        kind: memoryEntry.kind,
-        ...textWindow(memoryEntry.text, offset, evidencePageLength),
+        id: memoryNode.id,
+        kind: memoryNode.kind,
+        ...textWindow(memoryNode.text, offset, evidencePageLength),
       },
     );
-  const found = Effect.map(Option.getOrNull<MemoryEntry>);
+  const found = Effect.map(Option.getOrNull<MemoryNode>);
 
   return {
     append,
@@ -440,19 +440,19 @@ ON memory_entry.session_id = lineage.session_id AND memory_entry.seq <= lineage.
     get: (id: string) => one(id).pipe(found, mapStoreFailure),
 
     /**
-     * The most recent memory entry of a kind in a session, e.g. the user statement a continued run answers. A
+     * The most recent memory node of a kind in a session, e.g. the user statement a continued run answers. A
      * forked session's lineage counts as its own: these read what its copied messages recorded.
      */
-    latestOfKind: (sessionId: string, kind: MemoryEntryKind) =>
+    latestOfKind: (sessionId: string, kind: MemoryNodeKind) =>
       latestInLineage({ sessionId, kind }).pipe(found, mapStoreFailure),
 
-    /** The latest `limit` memory entries of a kind in a session and its lineage, oldest first. */
-    recentOfKind: (sessionId: string, kind: MemoryEntryKind, limit: number) =>
+    /** The latest `limit` memory nodes of a kind in a session and its lineage, oldest first. */
+    recentOfKind: (sessionId: string, kind: MemoryNodeKind, limit: number) =>
       mapStoreFailure(recentInLineage({ sessionId, kind, limit })),
 
     /**
-     * The tool_call or tool_result memory entry for a tool call id in a session. A run resumed after an
-     * approval sees the same call again, and must attach to the memory entry recorded the first time.
+     * The tool_call or tool_result memory node for a tool call id in a session. A run resumed after an
+     * approval sees the same call again, and must attach to the memory node recorded the first time.
      */
     toolEntry: (sessionId: string, kind: "tool_call" | "tool_result", toolCallId: string) =>
       toolEntryOf({ sessionId, kind, toolCallId }).pipe(found, mapStoreFailure),
@@ -476,7 +476,7 @@ ON memory_entry.session_id = lineage.session_id AND memory_entry.seq <= lineage.
             ),
           ),
 
-    /** The text of each of these memory entries that exists. */
+    /** The text of each of these memory nodes that exists. */
     texts: (ids: readonly string[]) =>
       ids.length === 0
         ? Effect.succeed(HashMap.empty<string, string>())
@@ -493,7 +493,7 @@ ON memory_entry.session_id = lineage.session_id AND memory_entry.seq <= lineage.
           ),
 
     /**
-     * The text of each of these memory entries that the session carries: its own, and those its lineage
+     * The text of each of these memory nodes that the session carries: its own, and those its lineage
      * recorded up to where it was forked.
      */
     carriedTexts: (sessionId: string, ids: readonly string[]) =>
@@ -524,14 +524,14 @@ ON memory_entry.session_id = lineage.session_id AND memory_entry.seq <= lineage.
 
     linksOf: (id: string) => mapStoreFailure(linksOf(id)),
 
-    /** Reads original text of a loaded memory entry in pages without splitting a surrogate pair. */
+    /** Reads original text of a loaded memory node in pages without splitting a surrogate pair. */
     page,
   };
 });
 
-/** Append-only store of every message, with the structural memory links derived at write time. */
-export class MemoryEntries extends Context.Service<MemoryEntries, Effect.Success<typeof make>>()(
-  "memory-agent/memory/entries/MemoryEntries",
+/** Append-only store of every message, with the structural memory edges derived at write time. */
+export class MemoryNodes extends Context.Service<MemoryNodes, Effect.Success<typeof make>>()(
+  "memory-agent/memory/nodes/MemoryNodes",
 ) {
-  static readonly layer = Layer.effect(MemoryEntries, make).pipe(Layer.provide(NodeCrypto.layer));
+  static readonly layer = Layer.effect(MemoryNodes, make).pipe(Layer.provide(NodeCrypto.layer));
 }

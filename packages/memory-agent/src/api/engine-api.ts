@@ -23,7 +23,7 @@ export class EngineApi extends HttpApi.make("engine")
   .add(TextGenerationGroup) {}
 
 export {
-  ProjectKnowledgeJobCommand,
+  ProjectMemoryBatchCommand,
   ProjectMemoryItem,
   ProjectMemoryKindFilter,
   ProjectTopicSummary,

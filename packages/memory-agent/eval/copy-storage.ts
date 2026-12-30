@@ -161,7 +161,7 @@ const copyEmbedder = (storage: string) =>
       Request: Schema.Void,
       Result: EmbedderVectors,
       execute: () =>
-        sql`SELECT embedder, count(*) AS n FROM memory_entry_vectors GROUP BY embedder ORDER BY n DESC`,
+        sql`SELECT embedder, count(*) AS n FROM memory_node_vectors GROUP BY embedder ORDER BY n DESC`,
     })(undefined).pipe(Effect.orDie);
     const [top, mode] = yield* Option.match(
       Arr.findFirst(embedders, (row) =>
@@ -200,8 +200,8 @@ export interface CopyServices {
 }
 
 /**
- * Applies every journaled memory entry change to the copy's lexical index before the first search: a
- * change still pending drops its memory entry from the text and morph lists. The first run on a copy
+ * Applies every journaled memory node change to the copy's lexical index before the first search: a
+ * change still pending drops its memory node from the text and morph lists. The first run on a copy
  * builds the whole index; later runs apply only what changed.
  */
 const lexicalCaughtUp = Layer.effectDiscard(

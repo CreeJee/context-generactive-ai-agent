@@ -15,7 +15,7 @@ import {
   Stream,
 } from "effect";
 import { RpcClient } from "effect/rpc";
-import { MemoryEntries } from "../memory/entries.ts";
+import { MemoryNodes } from "../memory/nodes.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { Indexer } from "../memory/embedding/indexer.ts";
 import { VectorIndex } from "../memory/embedding/vector-index.ts";
@@ -32,7 +32,7 @@ const redactionVersion = 1;
 /** Rows looked at per transaction; redaction runs before it, so the database is held briefly. */
 const batchSize = 200;
 
-/** A text column outside `memory_entries` that can hold what a tool printed or a person pasted. */
+/** A text column outside `memory_nodes` that can hold what a tool printed or a person pasted. */
 interface Column {
   readonly name: string;
   /** Stored as JSON: secrets are hidden in its strings and the structure is kept. */
@@ -40,7 +40,7 @@ interface Column {
 }
 
 /**
- * Where text is kept besides the memory entries: the page's saved conversation, approval requests and the
+ * Where text is kept besides the memory nodes: the page's saved conversation, approval requests and the
  * arguments reviewed for them, queued messages, subagent requests and answers, and the tool calls of a
  * step that is not saved yet.
  */
@@ -77,22 +77,22 @@ const columnTables = {
   ],
 } as const satisfies Record<ColumnTable, readonly Column[]>;
 
-/** What one sweep covers; memory entries and their references need more than a column update. */
+/** What one sweep covers; memory nodes and their references need more than a column update. */
 type Target = Data.TaggedEnum<{
-  memoryEntries: {};
+  memoryNodes: {};
   refs: {};
   columns: { readonly table: ColumnTable };
 }>;
 const Target = Data.taggedEnum<Target>();
 
 const targets: readonly Target[] = [
-  Target.memoryEntries(),
+  Target.memoryNodes(),
   Target.refs(),
   ...ColumnTable.literals.map((table) => Target.columns({ table })),
 ];
 
 const targetName = Target.$match({
-  memoryEntries: () => "memory_entries" as const,
+  memoryNodes: () => "memory_nodes" as const,
   refs: () => "refs" as const,
   columns: ({ table }) => table,
 });
@@ -201,7 +201,7 @@ const make = (running: boolean) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const indexer = yield* Indexer;
-    const memoryEntries = yield* MemoryEntries;
+    const memoryNodes = yield* MemoryNodes;
     const vectors = yield* VectorIndex;
     const onePassAtATime = yield* Semaphore.make(1);
 
@@ -243,12 +243,12 @@ const make = (running: boolean) =>
         Option.getOrElse(() => notStarted),
       );
 
-    // MemoryEntries: the text changes under a permit, and what was derived from the old text goes with it.
-    const memoryEntryBatch = SqlSchema.findAll({
+    // MemoryNodes: the text changes under a permit, and what was derived from the old text goes with it.
+    const memoryNodeBatch = SqlSchema.findAll({
       Request: Schema.Finite,
       Result: Schema.Struct({ seq: Schema.Finite, text: Schema.String }),
       execute: (after) =>
-        sql`SELECT seq, text FROM memory_entries WHERE seq > ${after} ORDER BY seq LIMIT ${batchSize}`,
+        sql`SELECT seq, text FROM memory_nodes WHERE seq > ${after} ORDER BY seq LIMIT ${batchSize}`,
     });
     const rewriteEntry = Effect.fnUntraced(function* (row: {
       readonly seq: number;
@@ -256,14 +256,14 @@ const make = (running: boolean) =>
     }) {
       yield* sql`INSERT INTO secret_redaction_permits VALUES (${row.seq})`;
       // The update is journaled for the lexical index, which takes the hidden text in its place.
-      yield* sql`UPDATE memory_entries SET text = ${row.hidden} WHERE seq = ${row.seq}`;
-      yield* sql`DELETE FROM secret_redaction_permits WHERE memory_entry_seq = ${row.seq}`;
-      yield* sql`DELETE FROM memory_entry_vectors WHERE memory_entry_seq = ${row.seq}`;
+      yield* sql`UPDATE memory_nodes SET text = ${row.hidden} WHERE seq = ${row.seq}`;
+      yield* sql`DELETE FROM secret_redaction_permits WHERE memory_node_seq = ${row.seq}`;
+      yield* sql`DELETE FROM memory_node_vectors WHERE memory_node_seq = ${row.seq}`;
     });
 
     const redactEntries = (redact: Redact, after: number) =>
       Effect.gen(function* () {
-        const rows = yield* mapStoreFailure(memoryEntryBatch(after));
+        const rows = yield* mapStoreFailure(memoryNodeBatch(after));
         const redactions = yield* redact(
           "text",
           rows.map((row) => row.text),
@@ -274,7 +274,7 @@ const make = (running: boolean) =>
             ? [{ ...row, hidden: redaction.text }]
             : [];
         });
-        // Under the indexer's permit, so no batch embeds a memory entry between the vector
+        // Under the indexer's permit, so no batch embeds a memory node between the vector
         // being dropped here and its text changing.
         yield* indexer.exclusive(
           Effect.gen(function* () {
@@ -285,7 +285,7 @@ const make = (running: boolean) =>
                 .remove(changed.map((row) => row.seq))
                 .pipe(
                   Effect.andThen(vectors.save),
-                  Effect.andThen(memoryEntries.invalidateResultPages),
+                  Effect.andThen(memoryNodes.invalidateResultPages),
                 ),
               Effect.succeed(changed.length > 0),
             );
@@ -300,11 +300,11 @@ const make = (running: boolean) =>
       });
 
     // References: a URL a call named. Replacing keeps the row; a clash with an identical, already
-    // hidden reference of the same memory entry just leaves that one.
+    // hidden reference of the same memory node just leaves that one.
     const refBatch = SqlSchema.findAll({
       Request: Schema.Finite,
       Result: Schema.Struct({ row_key: Schema.Finite, ref: Schema.String }),
-      execute: (after) => sql`SELECT rowid AS row_key, ref FROM memory_entry_refs
+      execute: (after) => sql`SELECT rowid AS row_key, ref FROM memory_node_refs
         WHERE rowid > ${after} ORDER BY rowid LIMIT ${batchSize}`,
     });
 
@@ -325,7 +325,7 @@ const make = (running: boolean) =>
           Effect.forEach(
             changed,
             ({ rowKey, ref }) =>
-              sql`UPDATE OR REPLACE memory_entry_refs SET ref = ${ref} WHERE rowid = ${rowKey}`,
+              sql`UPDATE OR REPLACE memory_node_refs SET ref = ${ref} WHERE rowid = ${rowKey}`,
             { discard: true, concurrency: 1 },
           ).pipe(sql.withTransaction),
         );
@@ -434,7 +434,7 @@ const make = (running: boolean) =>
 
     const batchOf = (redact: Redact, target: Target, after: number) =>
       Target.$match(target, {
-        memoryEntries: () => redactEntries(redact, after),
+        memoryNodes: () => redactEntries(redact, after),
         refs: () => redactRefs(redact, after),
         columns: ({ table }) => redactionColumns(redact, table, after),
       });
@@ -442,7 +442,7 @@ const make = (running: boolean) =>
     /**
      * Where a table's sweep starts this time.
      *
-     * Memory entries and references are only ever added, and what is added now is hidden on the way in, so
+     * Memory nodes and references are only ever added, and what is added now is hidden on the way in, so
      * their sweep carries on from where it stopped — including rows added since, which is how text
      * written by an older build of this engine is still caught.
      *
@@ -452,7 +452,7 @@ const make = (running: boolean) =>
      */
     const resumesFrom = (target: Target, saved: number) =>
       Target.$match(target, {
-        memoryEntries: () => saved,
+        memoryNodes: () => saved,
         refs: () => saved,
         columns: () => 0,
       });
@@ -464,7 +464,7 @@ const make = (running: boolean) =>
         const start = Option.getOrElse(current, () => notStarted);
         yield* mapStoreFailure(
           Target.$match(target, {
-            memoryEntries: () => Effect.void,
+            memoryNodes: () => Effect.void,
             refs: () => Effect.void,
             columns: ({ table }) => markColumns(table, Option.isSome(current)),
           }),
@@ -495,8 +495,8 @@ const make = (running: boolean) =>
       });
 
     /**
-     * Sweeps what this detector has not seen. Memory entries whose text changed are embedded and analysed
-     * again afterwards, from the hidden text. Returns how many memory entries changed.
+     * Sweeps what this detector has not seen. Memory nodes whose text changed are embedded and analysed
+     * again afterwards, from the hidden text. Returns how many memory nodes changed.
      */
     const run = Effect.gen(function* () {
       const changedEntries = yield* Effect.scoped(
@@ -506,7 +506,7 @@ const make = (running: boolean) =>
             targets,
             (target) =>
               Effect.map(sweep(redact, target), (count) =>
-                Target.$is("memoryEntries")(target) ? count : 0,
+                Target.$is("memoryNodes")(target) ? count : 0,
               ),
             { concurrency: 1 },
           );
@@ -514,8 +514,8 @@ const make = (running: boolean) =>
         }),
       );
       yield* Effect.when(
-        // The hidden text is already stored; memory entries left unindexed are indexed by the next pass. The
-        // lexical index goes first: until it has the hidden text, reads drop those memory entries' matches.
+        // The hidden text is already stored; memory nodes left unindexed are indexed by the next pass. The
+        // lexical index goes first: until it has the hidden text, reads drop those memory nodes' matches.
         Effect.all([indexer.lexicalAll(), indexer.indexAll()], {
           discard: true,
           concurrency: 1,
@@ -549,7 +549,7 @@ const make = (running: boolean) =>
   });
 
 /**
- * Hides secrets in stored text that was not hidden on the way in: memory entries (and the search index,
+ * Hides secrets in stored text that was not hidden on the way in: memory nodes (and the search index,
  * morpheme terms and vectors made from them), references, the saved conversation, approvals,
  * queued messages and subagent records. Runs in the background on every start.
  */

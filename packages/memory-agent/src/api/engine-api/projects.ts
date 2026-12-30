@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { GoalMergeSettingsRefusalReason, ProtectedBranches } from "../../goal-board/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
-import { MemoryEntryKind } from "../../memory/contracts.ts";
+import { MemoryNodeKind } from "../../memory/contracts.ts";
 import { ListedProject, Project, ProjectPermissionMode } from "../../projects/contracts.ts";
 import { ProjectVocabularyCommand } from "../../projects/vocabulary-command.ts";
 import { WikiDiff } from "../../goal-board/pre-release-briefing.ts";
@@ -144,13 +144,13 @@ export const ProjectTopicSummary = Schema.Struct({
 export type ProjectTopicSummary = typeof ProjectTopicSummary.Type;
 
 export const ProjectMemoryItem = Schema.Struct({
-  memoryEntryId: Schema.String,
+  memoryNodeId: Schema.String,
   projectId: Schema.String,
   projectName: Schema.String,
   fromOtherProject: Schema.Boolean,
   sessionId: Schema.NullOr(Schema.String),
   sessionTitle: Schema.NullOr(Schema.String),
-  kind: MemoryEntryKind,
+  kind: MemoryNodeKind,
   isNote: Schema.Boolean,
   createdAt: Schema.String,
   snippet: Schema.String,
@@ -182,16 +182,16 @@ const ProjectMemoryView = Schema.Struct({
 });
 type ProjectMemoryView = typeof ProjectMemoryView.Type;
 
-export const KnowledgeJobFailure = Schema.Literals([
+export const MemoryBatchFailure = Schema.Literals([
   "storage",
   "embedding",
   "model_unavailable",
   "model_unreachable",
   "internal",
 ]);
-export type KnowledgeJobFailure = typeof KnowledgeJobFailure.Type;
+export type MemoryBatchFailure = typeof MemoryBatchFailure.Type;
 
-export const ProjectKnowledgeCoverage = Schema.Struct({
+export const ProjectMemoryCoverage = Schema.Struct({
   eligibleStatements: Schema.Int,
   trackedStatements: Schema.Int,
   pendingStatements: Schema.Int,
@@ -199,9 +199,9 @@ export const ProjectKnowledgeCoverage = Schema.Struct({
   failedStatements: Schema.Int,
   unembeddedEntries: Schema.Int,
 });
-export type ProjectKnowledgeCoverage = typeof ProjectKnowledgeCoverage.Type;
+export type ProjectMemoryCoverage = typeof ProjectMemoryCoverage.Type;
 
-export const KnowledgeTrackingState = JsonTaggedUnion({
+export const MemoryTrackingState = JsonTaggedUnion({
   idle: {},
   running: {
     startedAt: Schema.String,
@@ -221,7 +221,7 @@ export const KnowledgeTrackingState = JsonTaggedUnion({
     failedInRun: Schema.Int,
   },
   failed: {
-    reason: KnowledgeJobFailure,
+    reason: MemoryBatchFailure,
     at: Schema.String,
     processed: Schema.Int,
   },
@@ -230,18 +230,18 @@ export const KnowledgeTrackingState = JsonTaggedUnion({
     processed: Schema.Int,
   },
 });
-export type KnowledgeTrackingState = typeof KnowledgeTrackingState.Type;
+export type MemoryTrackingState = typeof MemoryTrackingState.Type;
 
-export const WikiProposalJobAdded = Schema.Struct({
+export const WikiDraftingAdded = Schema.Struct({
   domainPages: Schema.Int,
   domainRules: Schema.Int,
   knowledgeArticles: Schema.Int,
   adrs: Schema.Int,
   vocabularyEntries: Schema.Int,
 });
-export type WikiProposalJobAdded = typeof WikiProposalJobAdded.Type;
+export type WikiDraftingAdded = typeof WikiDraftingAdded.Type;
 
-export const WikiProposalJobState = JsonTaggedUnion({
+export const WikiDraftingState = JsonTaggedUnion({
   idle: {},
   running: {
     startedAt: Schema.String,
@@ -254,20 +254,20 @@ export const WikiProposalJobState = JsonTaggedUnion({
     startedAt: Schema.String,
     completedAt: Schema.String,
     clustersProcessed: Schema.Int,
-    added: WikiProposalJobAdded,
+    added: WikiDraftingAdded,
     skippedImpure: Schema.Int,
     skippedWithoutUserStatement: Schema.Int,
     skippedNonReusableKnowledge: Schema.Int,
   },
   failed: {
-    reason: KnowledgeJobFailure,
+    reason: MemoryBatchFailure,
     at: Schema.String,
   },
   stopped: {
     at: Schema.String,
   },
 });
-export type WikiProposalJobState = typeof WikiProposalJobState.Type;
+export type WikiDraftingState = typeof WikiDraftingState.Type;
 
 const WikiProposal = Schema.Struct({
   proposalId: Schema.String,
@@ -276,28 +276,28 @@ const WikiProposal = Schema.Struct({
 });
 type WikiProposal = typeof WikiProposal.Type;
 
-export const ProjectKnowledgeJobsView = Schema.Struct({
+export const ProjectMemoryBatchesView = Schema.Struct({
   projectId: Schema.String,
-  coverage: ProjectKnowledgeCoverage,
-  tracking: KnowledgeTrackingState,
-  wikiProposalJob: WikiProposalJobState,
+  coverage: ProjectMemoryCoverage,
+  tracking: MemoryTrackingState,
+  wikiDrafting: WikiDraftingState,
   pendingWikiProposals: Schema.Array(WikiProposal),
 });
-export type ProjectKnowledgeJobsView = typeof ProjectKnowledgeJobsView.Type;
+export type ProjectMemoryBatchesView = typeof ProjectMemoryBatchesView.Type;
 
-export const ProjectKnowledgeJobCommand = JsonTaggedUnion({
+export const ProjectMemoryBatchCommand = JsonTaggedUnion({
   start_tracking: { retryFailed: Schema.optional(Schema.Boolean) },
   stop_tracking: {},
-  start_wiki: {},
-  stop_wiki: {},
+  start_wiki_drafting: {},
+  stop_wiki_drafting: {},
   approve_wiki_proposal: { proposalId: Schema.String },
   discard_wiki_proposal: { proposalId: Schema.String },
 });
-export type ProjectKnowledgeJobCommand = typeof ProjectKnowledgeJobCommand.Type;
+export type ProjectMemoryBatchCommand = typeof ProjectMemoryBatchCommand.Type;
 
 const EvidenceExcerpt = Schema.Struct({
   id: Schema.String,
-  kind: MemoryEntryKind,
+  kind: MemoryNodeKind,
   projectId: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
   recordedAt: Schema.String,
@@ -315,15 +315,15 @@ const EvidenceChangeItem = Schema.Struct({
 
 const TraceEntrySummary = Schema.Struct({
   id: Schema.String,
-  kind: MemoryEntryKind,
+  kind: MemoryNodeKind,
   projectId: Schema.String,
   createdAt: Schema.String,
   snippet: Schema.String,
 });
 
-const ProjectMemoryEntryDetail = Schema.Struct({
-  memoryEntryId: Schema.String,
-  kind: MemoryEntryKind,
+const ProjectMemoryNodeDetail = Schema.Struct({
+  memoryNodeId: Schema.String,
+  kind: MemoryNodeKind,
   createdAt: Schema.String,
   projectId: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
@@ -364,7 +364,7 @@ const ProjectMemoryEntryDetail = Schema.Struct({
     ),
   }),
 });
-type ProjectMemoryEntryDetail = typeof ProjectMemoryEntryDetail.Type;
+type ProjectMemoryNodeDetail = typeof ProjectMemoryNodeDetail.Type;
 
 /** The project the path names is not registered. */
 const UnknownProject = engineRefusal(404, ["project_not_found"]);
@@ -379,8 +379,8 @@ const VocabularyChangeRefused = engineRefusal(409, [
   "vocabulary_entry_changed",
 ]);
 
-/** The requested memory entry does not exist or is outside the caller's memory scope. */
-const UnknownMemoryEntry = engineRefusal(404, ["memory_entry_not_found"]);
+/** The requested memory node does not exist or is outside the caller's memory scope. */
+const UnknownMemoryNode = engineRefusal(404, ["memory_node_not_found"]);
 
 /**
  * The directory cannot be a project; `reason` says why: `not_found`, `not_directory`,
@@ -528,8 +528,8 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       error: [UnknownProject, VocabularyChangeRefused, BoardStorageFailed],
     }),
     /**
-     * Browses or searches the project's stored memory links (knowledge base), with correction and
-     * topic summaries for each returned memory entry.
+     * Browses or searches the project's stored memory edges (knowledge base), with correction and
+     * topic summaries for each returned memory node.
      */
     HttpApiEndpoint.get("memory", "/api/projects/:project/memory", {
       params: project,
@@ -548,32 +548,32 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       error: [UnknownProject, BoardStorageFailed],
     }),
     /**
-     * Exact paginated original evidence and causal correction/provenance trace for one memory entry.
+     * Exact paginated original evidence and causal correction/provenance trace for one memory node.
      */
-    HttpApiEndpoint.get("memoryEntry", "/api/projects/:project/memory/:memoryEntry", {
-      params: { project: Schema.String, memoryEntry: Schema.String },
+    HttpApiEndpoint.get("memoryNode", "/api/projects/:project/memory/:memoryNode", {
+      params: { project: Schema.String, memoryNode: Schema.String },
       query: {
         offset: Schema.optional(Schema.FiniteFromString),
         crossProject: Schema.optional(Schema.Literals(["0", "1"])),
       },
-      success: ProjectMemoryEntryDetail,
-      error: [UnknownProject, UnknownMemoryEntry, BoardStorageFailed],
+      success: ProjectMemoryNodeDetail,
+      error: [UnknownProject, UnknownMemoryNode, BoardStorageFailed],
     }),
     /**
-     * Per-project knowledge base batch jobs: coverage, provenance tracking, and wiki proposal generation.
+     * Per-project memory batches: coverage, provenance tracking, and wiki proposal generation.
      */
-    HttpApiEndpoint.get("knowledgeJobs", "/api/projects/:project/knowledge-jobs", {
+    HttpApiEndpoint.get("memoryBatches", "/api/projects/:project/memory-batches", {
       params: project,
-      success: ProjectKnowledgeJobsView,
+      success: ProjectMemoryBatchesView,
       error: [UnknownProject, BoardStorageFailed],
     }),
     /**
      * Starts or stops the project's provenance batch tracking or wiki proposal job.
      */
-    HttpApiEndpoint.post("knowledgeJobAction", "/api/projects/:project/knowledge-jobs", {
+    HttpApiEndpoint.post("memoryBatchAction", "/api/projects/:project/memory-batches", {
       params: project,
-      payload: ProjectKnowledgeJobCommand,
-      success: ProjectKnowledgeJobsView,
+      payload: ProjectMemoryBatchCommand,
+      success: ProjectMemoryBatchesView,
       error: [UnknownProject, WikiProposalNotPending, BoardStorageFailed],
     }),
   )

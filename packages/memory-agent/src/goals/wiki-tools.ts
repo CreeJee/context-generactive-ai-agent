@@ -130,7 +130,7 @@ export const editWikiOverlay = {
 - spec_empty: approve found no domain page, rule, knowledge article or ADR in the Overlay.
 - overlay_locked: the spec is approved while the board runs; it reopens when the Goal returns to planning.
 - domain_impure: a domain page/rule names a repository path or code file extension, or a knowledge_article names one or contains normative prescription wording; keep each layer pure.
-- unverified_memory_entry: provenance source memory needs a memoryEntryId of a memory entry in this project.
+- unverified_memory_node: provenance source memory needs a memoryNodeId of a memory node in this project.
 - unconfirmed_code_behavior: provenance code_confirmed is refused while the Goal is its first draft; confirm the behavior with the user first.
 - english_name_taken: another vocabulary entry already has this englishName.
 - overlay_not_active, no_goal.`,
@@ -162,10 +162,10 @@ const adrStatusIn = (status: typeof AdrStatusInput.Type): AdrStatus =>
 const conflictOut = ({ _tag, ...fields }: WikiConflict) => ({ type: _tag, ...fields });
 
 type ProvenanceRefusal =
-  | { readonly error: "unverified_memory_entry"; readonly memoryEntryId: string }
+  | { readonly error: "unverified_memory_node"; readonly memoryNodeId: string }
   | { readonly error: "unconfirmed_code_behavior" };
 
-const MemoryEntryRow = Schema.Struct({ id: Schema.String });
+const MemoryNodeRow = Schema.Struct({ id: Schema.String });
 
 /** The tools' handlers over the calling session. */
 export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E, R>) => {
@@ -213,24 +213,24 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
     provenance: Provenance,
   ) =>
     Effect.gen(function* () {
-      const memoryEntryRefusal = Effect.gen(function* () {
-        const memoryEntryId = provenance.memoryEntryId ?? "";
+      const memoryNodeRefusal = Effect.gen(function* () {
+        const memoryNodeId = provenance.memoryNodeId ?? "";
         const found =
-          memoryEntryId.length === 0
+          memoryNodeId.length === 0
             ? []
             : yield* SqlSchema.findAll({
                 Request: Schema.String,
-                Result: MemoryEntryRow,
+                Result: MemoryNodeRow,
                 execute: (id) =>
-                  sql`SELECT id FROM memory_entries WHERE id = ${id} AND project_id = ${current.projectId}`,
-              })(memoryEntryId);
+                  sql`SELECT id FROM memory_nodes WHERE id = ${id} AND project_id = ${current.projectId}`,
+              })(memoryNodeId);
         return found.length === 0
-          ? Option.some<ProvenanceRefusal>({ error: "unverified_memory_entry", memoryEntryId })
+          ? Option.some<ProvenanceRefusal>({ error: "unverified_memory_node", memoryNodeId })
           : Option.none<ProvenanceRefusal>();
       });
       const firstDraft = current.goal?.version === 1 && current.goal.status === "draft";
       return yield* Match.value(provenance.source).pipe(
-        Match.when("memory", () => memoryEntryRefusal),
+        Match.when("memory", () => memoryNodeRefusal),
         Match.when("code_confirmed", () =>
           Effect.succeed(
             firstDraft

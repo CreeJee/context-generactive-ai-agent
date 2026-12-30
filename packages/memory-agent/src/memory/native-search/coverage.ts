@@ -25,9 +25,9 @@ export const readCoverage = Effect.fn("readCoverage")(function* (
   return yield* Effect.all(
     {
       unindexed: count(
-        `SELECT count(*) AS count FROM memory_entries memory_entry
-      LEFT JOIN memory_entry_vectors memory_entry_vector ON memory_entry_vector.memory_entry_seq = memory_entry.seq AND memory_entry_vector.embedder = ?
-      WHERE memory_entry_vector.memory_entry_seq IS NULL AND ${meaningfulEntryFilter} AND ${embeddedKindFilter}`,
+        `SELECT count(*) AS count FROM memory_nodes memory_node
+      LEFT JOIN memory_node_vectors memory_node_vector ON memory_node_vector.memory_node_seq = memory_node.seq AND memory_node_vector.embedder = ?
+      WHERE memory_node_vector.memory_node_seq IS NULL AND ${meaningfulEntryFilter} AND ${embeddedKindFilter}`,
         embedder,
       ),
       lexicalPending: count("SELECT count(*) AS count FROM lexical_changes"),
@@ -35,9 +35,9 @@ export const readCoverage = Effect.fn("readCoverage")(function* (
         allowedProjects.length === 0
           ? Effect.succeed(0)
           : count(
-              `SELECT count(*) AS count FROM interpret_jobs interpret_job CROSS JOIN memory_entries memory_entry ON memory_entry.id = interpret_job.memory_entry_id
+              `SELECT count(*) AS count FROM interpret_jobs interpret_job CROSS JOIN memory_nodes memory_node ON memory_node.id = interpret_job.memory_node_id
             WHERE interpret_job.status != 'done' AND ${meaningfulEntryFilter}
-              AND memory_entry.project_id IN (${allowedProjects.map(() => "?").join(", ")})`,
+              AND memory_node.project_id IN (${allowedProjects.map(() => "?").join(", ")})`,
               ...allowedProjects,
             ),
     },

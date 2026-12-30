@@ -82,7 +82,7 @@ if (!isMainThread) {
         const writer = createReadFixture(path);
         yield* Effect.addFinalizer(() => Effect.sync(() => writer.close()));
         // Establish the owner's WAL SHM mapping before the other thread opens its first reader.
-        writer.prepare("SELECT count(*) FROM memory_entries").get();
+        writer.prepare("SELECT count(*) FROM memory_nodes").get();
         const protocol = yield* Layer.build(
           RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 }).pipe(
             Layer.provide(NodeWorker.layer(() => new Worker(new URL(import.meta.url)))),
@@ -92,7 +92,7 @@ if (!isMainThread) {
         const writes = MutableRef.make(0);
         const write = Effect.sync(() => {
           writer.exec(
-            `BEGIN; UPDATE memory_entries SET text = 'write-${MutableRef.get(writes)}' WHERE seq = 1; COMMIT;`,
+            `BEGIN; UPDATE memory_nodes SET text = 'write-${MutableRef.get(writes)}' WHERE seq = 1; COMMIT;`,
           );
           MutableRef.increment(writes);
         }).pipe(

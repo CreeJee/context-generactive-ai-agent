@@ -12,7 +12,7 @@ import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector
 import { readStructuredEvidence, traceStructuredEvidence } from "../../src/memory/evidence.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { Projects } from "../../src/projects/projects.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { fakeEmbedderLayer } from "../../src/testing/fake-embedder.ts";
@@ -40,7 +40,7 @@ testAgent({ vectorIndex: nativeVectorIndexLayer })("the CLI's read-only storage 
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const session = yield* (yield* Sessions).create(env.project.id);
-      const stored = yield* (yield* MemoryEntries).append({
+      const stored = yield* (yield* MemoryNodes).append({
         projectId: env.project.id,
         sessionId: session.id,
         kind: "user",
@@ -76,7 +76,7 @@ testAgent({ vectorIndex: nativeVectorIndexLayer })("the CLI's read-only storage 
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const session = yield* (yield* Sessions).create(env.project.id);
-      yield* (yield* MemoryEntries).append({
+      yield* (yield* MemoryNodes).append({
         projectId: env.project.id,
         sessionId: session.id,
         kind: "user",
@@ -125,7 +125,7 @@ testAgent({ vectorIndex: nativeVectorIndexLayer })("the CLI's read-only storage 
       expect(Duration.toMillis(cliQueryEmbedWait)).toBe(15_000);
       const env = yield* TestEnv;
       const session = yield* (yield* Sessions).create(env.project.id);
-      yield* (yield* MemoryEntries).append({
+      yield* (yield* MemoryNodes).append({
         projectId: env.project.id,
         sessionId: session.id,
         kind: "user",
@@ -149,7 +149,7 @@ testAgent({ vectorIndex: nativeVectorIndexLayer })("the CLI's read-only storage 
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const session = yield* (yield* Sessions).create(env.project.id);
-      const stored = yield* (yield* MemoryEntries).append({
+      const stored = yield* (yield* MemoryNodes).append({
         projectId: env.project.id,
         sessionId: session.id,
         kind: "user",

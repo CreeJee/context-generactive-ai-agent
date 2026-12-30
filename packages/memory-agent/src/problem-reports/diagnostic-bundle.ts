@@ -68,7 +68,7 @@ const RunRow = Schema.Struct({
   error_len: Schema.NullOr(Schema.Finite),
   error_code: Schema.NullOr(Schema.String),
 });
-const MemoryEntryRow = Schema.Struct({
+const MemoryNodeRow = Schema.Struct({
   kind: Schema.Literals(["user", "assistant", "tool_call", "tool_result"]),
   run_id: Schema.NullOr(Schema.String),
   created_at: Schema.String,
@@ -77,11 +77,11 @@ const MemoryEntryRow = Schema.Struct({
   tool_call_id: Schema.NullOr(Schema.String),
   tool_name: Schema.NullOr(Schema.String),
   ok: Schema.NullOr(Schema.Finite),
-  /** How many memory entries its run has, and this one's place counting back from the newest. */
+  /** How many memory nodes its run has, and this one's place counting back from the newest. */
   run_total: Schema.Finite,
   back: Schema.Finite,
 });
-type MemoryEntryRow = typeof MemoryEntryRow.Type;
+type MemoryNodeRow = typeof MemoryNodeRow.Type;
 const PromptRow = Schema.Struct({
   run_id: Schema.String,
   created_at: Schema.String,
@@ -349,18 +349,18 @@ export const collectDiagnosticBundle = Effect.fn("DiagnosticBundle.collect")(fun
       ) ORDER BY seq DESC LIMIT ${bundleLimits.runs}`,
   });
 
-  /** A run's start (epoch milliseconds in `column`) as memory entries write times, to compare as text. */
+  /** A run's start (epoch milliseconds in `column`) as memory nodes write times, to compare as text. */
   const runStartIso = (column: string) =>
     sql`strftime('%Y-%m-%dT%H:%M:%fZ', ${sql.literal(column)} / 1000.0, 'unixepoch')`;
 
   /**
-   * Memory entries of the given runs, at most `perRun` of the newest of each. For `null`, the memory entries of no
+   * Memory nodes of the given runs, at most `perRun` of the newest of each. For `null`, the memory nodes of no
    * run, leaving out the messages that asked for a run (`promptRows`).
    */
-  const memoryEntryRows = (runIds: readonly string[] | null, perRun: number) =>
+  const memoryNodeRows = (runIds: readonly string[] | null, perRun: number) =>
     SqlSchema.findAll({
       Request: Schema.String,
-      Result: MemoryEntryRow,
+      Result: MemoryNodeRow,
       execute: (id) => sql`
         SELECT * FROM (
           SELECT kind, run_id, created_at,
@@ -372,14 +372,14 @@ export const collectDiagnosticBundle = Effect.fn("DiagnosticBundle.collect")(fun
             json_extract(detail, '$.ok') AS ok,
             COUNT(*) OVER (PARTITION BY run_id) AS run_total,
             ROW_NUMBER() OVER (PARTITION BY run_id ORDER BY seq DESC) AS back, seq
-          FROM memory_entries
+          FROM memory_nodes
           WHERE session_id = ${id} AND project_id = ${project.id}
             AND kind IN ('user', 'assistant', 'tool_call', 'tool_result')
             AND ${
               runIds === null
                 ? sql`run_id IS NULL AND NOT (kind = 'user' AND EXISTS (
                     SELECT 1 FROM chat_runs r WHERE r.thread_id = ${id}
-                      AND ${runStartIso("r.started_at")} >= memory_entries.created_at))`
+                      AND ${runStartIso("r.started_at")} >= memory_nodes.created_at))`
                 : sql`run_id IN ${sql.in(runIds)}`
             }
         ) WHERE back <= ${perRun} ORDER BY seq`,
@@ -401,7 +401,7 @@ export const collectDiagnosticBundle = Effect.fn("DiagnosticBundle.collect")(fun
             ${runStartIso("LAG(started_at) OVER (ORDER BY started_at, run_id)")} AS previous
           FROM chat_runs WHERE thread_id = ${id}
         ) r
-        JOIN memory_entries n ON n.session_id = ${id} AND n.project_id = ${project.id}
+        JOIN memory_nodes n ON n.session_id = ${id} AND n.project_id = ${project.id}
           AND n.kind = 'user' AND n.run_id IS NULL
           AND n.created_at <= r.started AND (r.previous IS NULL OR n.created_at > r.previous)
         WHERE r.run_id IN ${sql.in(runIds)}
@@ -425,7 +425,7 @@ export const collectDiagnosticBundle = Effect.fn("DiagnosticBundle.collect")(fun
     })(session.id);
 
   /** Messages and tool calls in order; a result joins the call it answers. */
-  const eventsOf = (rows: readonly MemoryEntryRow[], texts: readonly BundleText[]) => {
+  const eventsOf = (rows: readonly MemoryNodeRow[], texts: readonly BundleText[]) => {
     const events: BundleEvent[] = [];
     const calls = MutableHashMap.empty<string, number>();
     // Each row hands on the number of the last tool call so far.
@@ -483,12 +483,12 @@ export const collectDiagnosticBundle = Effect.fn("DiagnosticBundle.collect")(fun
       const runs = (yield* runRows(session.id)).toReversed();
       if (runs.length === 0) return section<BundleRun>([]);
       const runIds = runs.map((run) => run.run_id);
-      // A call and its result are two memory entries: twice the events, cut again after pairing.
-      const memoryEntries = yield* memoryEntryRows(runIds, bundleLimits.eventsPerRun * 2);
+      // A call and its result are two memory nodes: twice the events, cut again after pairing.
+      const memoryNodes = yield* memoryNodeRows(runIds, bundleLimits.eventsPerRun * 2);
       const texts = yield* hideAll(
-        memoryEntries.map((memoryEntry) => ({
-          text: memoryEntry.excerpt,
-          length: memoryEntry.len,
+        memoryNodes.map((memoryNode) => ({
+          text: memoryNode.excerpt,
+          length: memoryNode.len,
         })),
       );
       const errors = yield* hideAll(
@@ -518,9 +518,9 @@ export const collectDiagnosticBundle = Effect.fn("DiagnosticBundle.collect")(fun
           .pipe(fallbackLogged("diagnostic_bundle_delegations_failed", () => [])),
         (delegation) => delegation.parentRunId,
       );
-      const memoryEntriesOf = groupedBy(
-        memoryEntries.map((memoryEntry, index) => ({ memoryEntry, text: texts[index] })),
-        (item) => item.memoryEntry.run_id ?? "",
+      const memoryNodesOf = groupedBy(
+        memoryNodes.map((memoryNode, index) => ({ memoryNode, text: texts[index] })),
+        (item) => item.memoryNode.run_id ?? "",
       );
       const approvalsOf = groupedBy(approvals, (approval) => approval.run_id);
       const asksOf = groupedBy(asks, (ask) => ask.runId);
@@ -529,9 +529,9 @@ export const collectDiagnosticBundle = Effect.fn("DiagnosticBundle.collect")(fun
           runs,
           (run, runIndex) =>
             Effect.gen(function* () {
-              const own = memoryEntriesOf(run.run_id);
+              const own = memoryNodesOf(run.run_id);
               const { events, calls } = eventsOf(
-                own.map((item) => item.memoryEntry),
+                own.map((item) => item.memoryNode),
                 own.map((item) => item.text ?? { text: "", cut: false }),
               );
               const extra: BundleEvent[] = [
@@ -572,7 +572,7 @@ export const collectDiagnosticBundle = Effect.fn("DiagnosticBundle.collect")(fun
               const timed = [...events, ...extra].toSorted((a, b) =>
                 timeOf(a).localeCompare(timeOf(b)),
               );
-              const total = own[0]?.memoryEntry.run_total ?? 0;
+              const total = own[0]?.memoryNode.run_total ?? 0;
               const asked = asksOf(run.run_id)
                 .map((ask) => ask.event)
                 .slice(-bundleLimits.promptsPerRun);
@@ -614,16 +614,16 @@ export const collectDiagnosticBundle = Effect.fn("DiagnosticBundle.collect")(fun
 
   const unlinked = guarded(
     Effect.gen(function* () {
-      const memoryEntries = yield* memoryEntryRows(null, bundleLimits.unlinked);
+      const memoryNodes = yield* memoryNodeRows(null, bundleLimits.unlinked);
       const texts = yield* hideAll(
-        memoryEntries.map((memoryEntry) => ({
-          text: memoryEntry.excerpt,
-          length: memoryEntry.len,
+        memoryNodes.map((memoryNode) => ({
+          text: memoryNode.excerpt,
+          length: memoryNode.len,
         })),
       );
       return section(
-        eventsOf(memoryEntries, texts).events,
-        (memoryEntries[0]?.run_total ?? 0) > memoryEntries.length,
+        eventsOf(memoryNodes, texts).events,
+        (memoryNodes[0]?.run_total ?? 0) > memoryNodes.length,
       );
     }),
   );

@@ -534,7 +534,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The memory entries the view's rules, knowledge articles and vocabulary entries cite as provenance
+   * The memory nodes the view's rules, knowledge articles and vocabulary entries cite as provenance
    * that a later memory corrects or retracts, the most recently challenged first.
    */
   const listChallengedProvenance = Effect.fn("Wiki.listChallengedProvenance")(function* (
@@ -544,23 +544,23 @@ const make = Effect.gen(function* () {
     return yield* Effect.flatMap(
       sql`
         WITH cited AS (
-          SELECT DISTINCT json_extract(entry, '$.provenance.memoryEntryId') AS memory_entry_id
+          SELECT DISTINCT json_extract(entry, '$.provenance.memoryNodeId') AS memory_node_id
           FROM (${effectiveEntries(projectId, overlay)})
 WHERE kind IN ('domain_rule', 'knowledge_article', 'vocabulary_entry')
-  AND coalesce(json_extract(entry, '$.provenance.memoryEntryId'), '') <> ''),
+  AND coalesce(json_extract(entry, '$.provenance.memoryNodeId'), '') <> ''),
         challenge AS (
-SELECT interpretation.id, interpretation.target_id, interpretation.memory_entry_id,
+SELECT interpretation.id, interpretation.target_id, interpretation.memory_node_id,
   interpretation.status, interpretation.reason,
   row_number() OVER (
     PARTITION BY interpretation.target_id ORDER BY interpretation.id DESC) AS recency
 FROM interpretations interpretation
-JOIN cited ON cited.memory_entry_id = interpretation.target_id
+JOIN cited ON cited.memory_node_id = interpretation.target_id
 WHERE interpretation.kind IN ('corrects', 'retracts'))
-        SELECT target_id AS "memoryEntryId",
+        SELECT target_id AS "memoryNodeId",
 sum(status = 'applied') AS "appliedCount",
 sum(status = 'unconfirmed') AS "unconfirmedCount",
 max(CASE WHEN recency = 1 THEN reason END) AS "latestReason",
-max(CASE WHEN recency = 1 THEN memory_entry_id END) AS "latestChallengingEntryId"
+max(CASE WHEN recency = 1 THEN memory_node_id END) AS "latestChallengingEntryId"
         FROM challenge
         GROUP BY target_id
         ORDER BY max(id) DESC`,

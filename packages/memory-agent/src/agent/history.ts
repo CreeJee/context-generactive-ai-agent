@@ -11,36 +11,36 @@ import {
 import type { Attachment } from "../attachments/attachments.ts";
 import { attachmentUrl } from "../attachments/urls.ts";
 import type { StoredMessage, StoredToolCall, StoredUserMessage } from "../chat-store/schema.ts";
-import type { MemoryEntry } from "../memory/entries.ts";
+import type { MemoryNode } from "../memory/nodes.ts";
 import { optionalProperty } from "../optional-property.ts";
 
-/** The memory entry kinds a conversation shows; the rest are memory the conversation left. */
+/** The memory node kinds a conversation shows; the rest are memory the conversation left. */
 const isConversation = Schema.is(
   Schema.Literals(["user", "assistant", "tool_call", "tool_result"]),
 );
 
 /**
- * Rebuilds the stored thread of a session from its memory entries: one user message per user statement (its
+ * Rebuilds the stored thread of a session from its memory nodes: one user message per user statement (its
  * text, then its images in attachment order), and for each run its answer split at each tool
  * result, every part followed by the result that ended it. A user statement with neither text nor
  * images has nothing to keep and is left out.
  */
 export const sessionMessages: {
   (
-    attachmentsOf: (memoryEntryId: string) => readonly Attachment[],
-  ): (memoryEntries: readonly MemoryEntry[]) => ReturnType<typeof sessionMessagesBody>;
+    attachmentsOf: (memoryNodeId: string) => readonly Attachment[],
+  ): (memoryNodes: readonly MemoryNode[]) => ReturnType<typeof sessionMessagesBody>;
 } & typeof sessionMessagesBody = EffectFunction.dual(2, sessionMessagesBody);
 function sessionMessagesBody(
-  memoryEntries: readonly MemoryEntry[],
-  attachmentsOf: (memoryEntryId: string) => readonly Attachment[],
+  memoryNodes: readonly MemoryNode[],
+  attachmentsOf: (memoryNodeId: string) => readonly Attachment[],
 ): StoredMessage[] {
-  // A user statement is one memory entry; a run is the memory entries of one run id between user statements.
-  // Iterable's groupWith reads the memory entries once; Array's copies the rest of them for every group.
+  // A user statement is one memory node; a run is the memory nodes of one run id between user statements.
+  // Iterable's groupWith reads the memory nodes once; Array's copies the rest of them for every group.
   return EffectArray.fromIterable(
     Iterable.groupWith(
-      memoryEntries.filter((memoryEntry) => isConversation(memoryEntry.kind)),
-      (first, memoryEntry) =>
-        first.kind !== "user" && memoryEntry.kind !== "user" && memoryEntry.runId === first.runId,
+      memoryNodes.filter((memoryNode) => isConversation(memoryNode.kind)),
+      (first, memoryNode) =>
+        first.kind !== "user" && memoryNode.kind !== "user" && memoryNode.runId === first.runId,
     ),
   ).flatMap((group) =>
     group[0].kind === "user"
@@ -49,13 +49,10 @@ function sessionMessagesBody(
   );
 }
 
-const createdAt = (memoryEntry: MemoryEntry) =>
-  DateTime.formatIso(DateTime.makeUnsafe(memoryEntry.createdAt));
+const createdAt = (memoryNode: MemoryNode) =>
+  DateTime.formatIso(DateTime.makeUnsafe(memoryNode.createdAt));
 
-function userMessage(
-  memoryEntry: MemoryEntry,
-  attachments: readonly Attachment[],
-): StoredMessage[] {
+function userMessage(memoryNode: MemoryNode, attachments: readonly Attachment[]): StoredMessage[] {
   const images = attachments.map((attachment) => ({
     type: "image" as const,
     source: {
@@ -64,7 +61,7 @@ function userMessage(
       mimeType: attachment.mimeType,
     },
   }));
-  const text = Option.liftPredicate(memoryEntry.text, EffectString.isNonEmpty);
+  const text = Option.liftPredicate(memoryNode.text, EffectString.isNonEmpty);
   // Text alone is kept as a string, as the user sent it.
   const content: Option.Option<typeof StoredUserMessage.Type.content> =
     EffectArray.isReadonlyArrayNonEmpty(images)
@@ -75,32 +72,30 @@ function userMessage(
       : text;
   return Option.toArray(
     Option.map(content, (content) => ({
-      id: memoryEntry.id,
+      id: memoryNode.id,
       role: "user" as const,
       content,
-      createdAt: createdAt(memoryEntry),
+      createdAt: createdAt(memoryNode),
     })),
   );
 }
 
-const resultCallId = (memoryEntry: MemoryEntry) => memoryEntry.detail.toolCallId ?? memoryEntry.id;
+const resultCallId = (memoryNode: MemoryNode) => memoryNode.detail.toolCallId ?? memoryNode.id;
 
 function runMessages(
-  run: EffectArray.NonEmptyReadonlyArray<MemoryEntry>,
+  run: EffectArray.NonEmptyReadonlyArray<MemoryNode>,
 ): ReadonlyArray<StoredMessage> {
-  // Every part of the answer has the run's first memory entry's id and time.
+  // Every part of the answer has the run's first memory node's id and time.
   const identity = { id: run[0].id, createdAt: createdAt(run[0]) };
   /**
    * The segment (the run's answer between two tool results) as an assistant message, unless it is
    * empty and not `forced`.
    */
-  const answer = (segment: ReadonlyArray<MemoryEntry>, forced: boolean): StoredMessage[] => {
+  const answer = (segment: ReadonlyArray<MemoryNode>, forced: boolean): StoredMessage[] => {
     const texts = segment
-      .filter((memoryEntry) => memoryEntry.kind === "assistant" && memoryEntry.text.length > 0)
-      .map((memoryEntry) => memoryEntry.text);
-    const toolCalls = segment
-      .filter((memoryEntry) => memoryEntry.kind === "tool_call")
-      .map(toolCall);
+      .filter((memoryNode) => memoryNode.kind === "assistant" && memoryNode.text.length > 0)
+      .map((memoryNode) => memoryNode.text);
+    const toolCalls = segment.filter((memoryNode) => memoryNode.kind === "tool_call").map(toolCall);
     const content = texts.length === 0 ? null : texts.join("");
     return forced || content !== null || toolCalls.length > 0
       ? [
@@ -116,15 +111,15 @@ function runMessages(
         ]
       : [];
   };
-  const results = run.flatMap((memoryEntry, index) =>
-    memoryEntry.kind === "tool_result" ? [{ memoryEntry, index }] : [],
+  const results = run.flatMap((memoryNode, index) =>
+    memoryNode.kind === "tool_result" ? [{ memoryNode, index }] : [],
   );
   // A call keeps its first result; a later one still ends the segment before it.
   const firstResults = HashSet.fromIterable(
     Iterable.map(
       Object.values(
         EffectArray.groupBy(
-          results.map(({ memoryEntry }) => memoryEntry),
+          results.map(({ memoryNode }) => memoryNode),
           resultCallId,
         ),
       ),
@@ -132,16 +127,16 @@ function runMessages(
     ),
   );
   // A result ends the segment before it; the run's first result keeps an empty one, so the
-  // answer starts before it. The memory entries after the last result are the final segment.
+  // answer starts before it. The memory nodes after the last result are the final segment.
   const messages = [
-    ...results.flatMap(({ memoryEntry, index }, nth): StoredMessage[] => [
+    ...results.flatMap(({ memoryNode, index }, nth): StoredMessage[] => [
       ...answer(run.slice((results[nth - 1]?.index ?? -1) + 1, index), nth === 0),
-      ...(HashSet.has(firstResults, memoryEntry.id)
+      ...(HashSet.has(firstResults, memoryNode.id)
         ? [
             {
               role: "tool" as const,
-              content: memoryEntry.text,
-              toolCallId: resultCallId(memoryEntry),
+              content: memoryNode.text,
+              toolCallId: resultCallId(memoryNode),
             },
           ]
         : []),
@@ -152,18 +147,18 @@ function runMessages(
   return messages.length === 0 ? [{ ...identity, role: "assistant", content: null }] : messages;
 }
 
-function toolCall(memoryEntry: MemoryEntry): typeof StoredToolCall.Type {
-  const name = memoryEntry.detail.toolName ?? "";
-  // The memory entry's text is the call as the log shows it: the tool's name, then its arguments.
+function toolCall(memoryNode: MemoryNode): typeof StoredToolCall.Type {
+  const name = memoryNode.detail.toolName ?? "";
+  // The memory node's text is the call as the log shows it: the tool's name, then its arguments.
   const prefix = `${name} `;
   return {
-    id: memoryEntry.detail.toolCallId ?? memoryEntry.id,
+    id: memoryNode.detail.toolCallId ?? memoryNode.id,
     type: "function",
     function: {
       name,
-      arguments: memoryEntry.text.startsWith(prefix)
-        ? memoryEntry.text.slice(prefix.length)
-        : memoryEntry.text,
+      arguments: memoryNode.text.startsWith(prefix)
+        ? memoryNode.text.slice(prefix.length)
+        : memoryNode.text,
     },
   };
 }

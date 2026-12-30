@@ -20,7 +20,7 @@ interface ModelFile {
   readonly file: string;
   /**
    * Names the file's vectors in the embedder identity. A change to the model's entry that changes
-   * its vectors, prompts included, takes a new tag, so the indexer embeds every memory entry again.
+   * its vectors, prompts included, takes a new tag, so the indexer embeds every memory node again.
    */
   readonly tag: string;
 }
@@ -111,7 +111,7 @@ const embeddingModels = {
   },
 } as const satisfies Record<EmbeddingModelName, EmbeddingModel>;
 
-/** The model the engine runs. Changing it embeds every memory entry again with the new model. */
+/** The model the engine runs. Changing it embeds every memory node again with the new model. */
 export const localModel: EmbeddingModel = embeddingModels["embeddinggemma-2"];
 
 /** Where the file a mode runs sits in the model cache, relative to the model's folder. */

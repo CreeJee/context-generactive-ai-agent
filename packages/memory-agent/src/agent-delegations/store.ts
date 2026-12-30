@@ -898,23 +898,22 @@ delegation.deleted_at AS "deletedAt", delegation.updated_at AS "updatedAt"
     // The session and its subagents' sessions, whose records go with it.
     const tree = sql`SELECT ${sessionId} UNION ALL
       SELECT id FROM sessions WHERE parent_session_id = ${sessionId}`;
-    // One statement per table over all of the session's memory entries: a statement per memory entry kept the write
+    // One statement per table over all of the session's memory nodes: a statement per memory node kept the write
     // lock for minutes on a long conversation.
-    const ids = sql`SELECT id FROM memory_entries WHERE session_id IN (${tree})`;
-    const seqs = sql`SELECT seq FROM memory_entries WHERE session_id IN (${tree})`;
+    const ids = sql`SELECT id FROM memory_nodes WHERE session_id IN (${tree})`;
+    const seqs = sql`SELECT seq FROM memory_nodes WHERE session_id IN (${tree})`;
     yield* run(
-      sql`DELETE FROM interpretations WHERE memory_entry_id IN (${ids}) OR target_id IN (${ids})`,
+      sql`DELETE FROM interpretations WHERE memory_node_id IN (${ids}) OR target_id IN (${ids})`,
     );
-    yield* run(sql`DELETE FROM memory_links WHERE from_id IN (${ids}) OR to_id IN (${ids})`);
-    yield* run(sql`DELETE FROM memory_entry_refs WHERE memory_entry_id IN (${ids})`);
-    yield* run(sql`DELETE FROM memory_entry_attachments WHERE memory_entry_id IN (${ids})`);
-    yield* run(sql`DELETE FROM imported_memory_entries WHERE memory_entry_id IN (${ids})`);
-    yield* run(sql`DELETE FROM interpret_jobs WHERE memory_entry_id IN (${ids})`);
-    yield* run(sql`DELETE FROM memory_entry_vectors WHERE memory_entry_seq IN (${seqs})`);
-    yield* run(sql`DELETE FROM suppressed_memory_entries WHERE memory_entry_seq IN (${seqs})`);
-    const memoryEntries = (yield* run(
-      sql`DELETE FROM memory_entries WHERE session_id IN (${tree})`,
-    )).changes;
+    yield* run(sql`DELETE FROM memory_edges WHERE from_id IN (${ids}) OR to_id IN (${ids})`);
+    yield* run(sql`DELETE FROM memory_node_refs WHERE memory_node_id IN (${ids})`);
+    yield* run(sql`DELETE FROM memory_node_attachments WHERE memory_node_id IN (${ids})`);
+    yield* run(sql`DELETE FROM imported_memory_nodes WHERE memory_node_id IN (${ids})`);
+    yield* run(sql`DELETE FROM interpret_jobs WHERE memory_node_id IN (${ids})`);
+    yield* run(sql`DELETE FROM memory_node_vectors WHERE memory_node_seq IN (${seqs})`);
+    yield* run(sql`DELETE FROM suppressed_memory_nodes WHERE memory_node_seq IN (${seqs})`);
+    const memoryNodes = (yield* run(sql`DELETE FROM memory_nodes WHERE session_id IN (${tree})`))
+      .changes;
     yield* run(sql`DELETE FROM background_tasks WHERE session_id = ${sessionId}`);
     // Its agent delegation goes with it, also the tombstones of the delegations deleted above: no page shows a
     // deleted conversation's delegations. Their attempts, events and artifacts cascade, and so do the
@@ -957,7 +956,7 @@ delegation.deleted_at AS "deletedAt", delegation.updated_at AS "updatedAt"
     yield* run(sql`DELETE FROM sessions WHERE parent_session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM sessions WHERE id = ${sessionId}`);
     const purgedCounts = yield* encodeJson({
-      memoryEntries,
+      memoryNodes,
       subagents,
       goals,
       delegations,

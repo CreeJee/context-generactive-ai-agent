@@ -1,6 +1,6 @@
 /**
  * The memory search evaluation set: needs from recorded searches and from past rounds, pooled
- * results of several search systems, and grades from a model judge. It replaces "the memory entries the
+ * results of several search systems, and grades from a model judge. It replaces "the memory nodes the
  * model opened" as the only relevance signal, which rewarded returning what the search returned
  * then. Everything that holds memory text stays in <copy>/search-set; this prints counts and scores.
  *
@@ -141,7 +141,7 @@ const rerank = Command.make(
       Flag.withDefault(10),
     ),
     maxTokens: Flag.Int("max-tokens").pipe(
-      Flag.withDescription("tokens of one query and memory entry text pair"),
+      Flag.withDescription("tokens of one query and memory node text pair"),
       Flag.withDefault(256),
     ),
     dtype: Flag.Literals("dtype", RerankDtype.literals).pipe(Flag.withDefault("fp32")),

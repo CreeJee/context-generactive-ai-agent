@@ -3,7 +3,7 @@
  *
  * `memory import` needs the storage lock; this does not, so it answers while the engine is running.
  * The counts come from the import cursors the pass keeps, the transcripts are counted by walking
- * the other agents' folders, and the backlog is the same pending-memory entry query the indexer runs.
+ * the other agents' folders, and the backlog is the same pending-memory node query the indexer runs.
  */
 import { Array as EffectArray, Effect, FileSystem, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
@@ -54,9 +54,9 @@ export const conversationImportStatus = Effect.fnUntraced(function* (options: {
     Request: Schema.String,
     Result: Schema.Struct({ count: Schema.Finite }),
     execute: (identity) => sql`
-      SELECT count(*) AS count FROM memory_entries memory_entry
-      LEFT JOIN memory_entry_vectors memory_entry_vector ON memory_entry_vector.memory_entry_seq = memory_entry.seq AND memory_entry_vector.embedder = ${identity}
-      WHERE memory_entry_vector.memory_entry_seq IS NULL AND ${sql.literal(meaningfulEntryFilter)}
+      SELECT count(*) AS count FROM memory_nodes memory_node
+      LEFT JOIN memory_node_vectors memory_node_vector ON memory_node_vector.memory_node_seq = memory_node.seq AND memory_node_vector.embedder = ${identity}
+      WHERE memory_node_vector.memory_node_seq IS NULL AND ${sql.literal(meaningfulEntryFilter)}
         AND ${sql.literal(embeddedKindFilter)}`,
   });
   const totals = yield* readSourceTotals(sql)(
@@ -71,7 +71,7 @@ export const conversationImportStatus = Effect.fnUntraced(function* (options: {
         root,
         transcripts: found.length,
         migrated: counted.migrated,
-        memoryEntries: counted.memoryEntries,
+        memoryNodes: counted.memoryNodes,
         failed: counted.failed,
       }));
     },

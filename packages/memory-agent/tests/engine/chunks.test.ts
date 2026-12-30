@@ -10,7 +10,7 @@ import {
 import { Indexer, IndexingError } from "../../src/memory/embedding/indexer.ts";
 import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { Reranker } from "../../src/memory/rerank/reranker.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { readStructuredEvidence } from "../../src/memory/evidence.ts";
@@ -47,19 +47,19 @@ const chunked = Layer.succeed(Embedder, {
 
 testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })("chunk recovery", (it) => {
   it.effect(
-    "removes saved but uncommitted chunks on reopen without rebuilding committed memory entries",
+    "removes saved but uncommitted chunks on reopen without rebuilding committed memory nodes",
     () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
-        const memoryEntries = yield* MemoryEntries;
-        yield* memoryEntries.append({
+        const memoryNodes = yield* MemoryNodes;
+        yield* memoryNodes.append({
           projectId: env.project.id,
           sessionId: env.session.id,
           kind: "user",
           text: "목요일",
         });
         yield* (yield* Indexer).indexAll();
-        const pending = yield* memoryEntries.append({
+        const pending = yield* memoryNodes.append({
           projectId: env.project.id,
           sessionId: env.session.id,
           kind: "user",
@@ -71,7 +71,7 @@ testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })("chunk rec
             Effect.gen(function* () {
               const id = Number(
                 (yield* sqlRun(
-                  "INSERT INTO memory_entry_vector_chunks(memory_entry_seq,embedder,ordinal,start_offset,end_offset) VALUES (?, 'chunk-contract-v1', 0, 0, 3)",
+                  "INSERT INTO memory_node_vector_chunks(memory_node_seq,embedder,ordinal,start_offset,end_offset) VALUES (?, 'chunk-contract-v1', 0, 0, 3)",
                   pending.seq,
                 )).lastInsertRowid,
               );
@@ -104,17 +104,17 @@ testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })("chunked m
     () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
-        const memoryEntries = yield* MemoryEntries;
+        const memoryNodes = yield* MemoryNodes;
         const body =
           "앞부분에는 관련 없는 작업 기록만 있습니다. ".repeat(300) +
           "최종 배포 결정은 목요일입니다.";
-        const memoryEntry = yield* memoryEntries.append({
+        const memoryNode = yield* memoryNodes.append({
           projectId: env.project.id,
           sessionId: env.session.id,
           kind: "user",
           text: body,
         });
-        yield* memoryEntries.append({
+        yield* memoryNodes.append({
           projectId: env.project.id,
           sessionId: env.session.id,
           kind: "tool_result",
@@ -132,7 +132,7 @@ testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })("chunked m
             limit: 1,
           });
           const match = result.matches[0];
-          expect(match.id).toBe(memoryEntry.id);
+          expect(match.id).toBe(memoryNode.id);
           expect(match.matchedSpan!.start).toBeGreaterThan(2048);
           expect(body.slice(match.matchedSpan!.start, match.matchedSpan!.end)).toContain("목요일");
           const evidence = yield* readStructuredEvidence(
@@ -151,8 +151,8 @@ testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })("chunked m
           Effect.gen(function* () {
             expect(yield* (yield* Indexer).indexAll()).toBe(0);
             yield* sqlRun(
-              "DELETE FROM memory_entry_vectors WHERE memory_entry_seq=?",
-              memoryEntry.seq,
+              "DELETE FROM memory_node_vectors WHERE memory_node_seq=?",
+              memoryNode.seq,
             );
             expect(
               (yield* sqlGet("SELECT count(*) AS n FROM memory_chunk_vector_removals"))!.n,
@@ -160,7 +160,7 @@ testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })("chunked m
             const index = yield* VectorIndex;
             yield* index.flushRemovals;
             expect(index.size()).toBe(0);
-            expect((yield* sqlGet("SELECT count(*) AS n FROM memory_entry_vector_chunks"))!.n).toBe(
+            expect((yield* sqlGet("SELECT count(*) AS n FROM memory_node_vector_chunks"))!.n).toBe(
               0,
             );
             expect(
@@ -172,12 +172,12 @@ testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })("chunked m
             yield* (yield* Indexer).indexAll();
             // A mapping removed independently must retain its native removal ID, too.
             yield* sqlRun(
-              "DELETE FROM memory_entry_vector_chunks WHERE memory_entry_seq=?",
-              memoryEntry.seq,
+              "DELETE FROM memory_node_vector_chunks WHERE memory_node_seq=?",
+              memoryNode.seq,
             );
             yield* sqlRun(
-              "DELETE FROM memory_entry_vectors WHERE memory_entry_seq=?",
-              memoryEntry.seq,
+              "DELETE FROM memory_node_vectors WHERE memory_node_seq=?",
+              memoryNode.seq,
             );
             expect(
               (yield* sqlGet("SELECT count(*) AS n FROM memory_chunk_vector_removals"))!.n,
@@ -194,18 +194,18 @@ testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })(
   "chunk parent ranking",
   (it) => {
     it.effect(
-      "fills the parent candidate budget even when many highest-scoring chunks belong to one memory entry",
+      "fills the parent candidate budget even when many highest-scoring chunks belong to one memory node",
       () =>
         Effect.gen(function* () {
           const { project, session, base } = yield* TestEnv;
-          const memoryEntries = yield* MemoryEntries;
-          const long = yield* memoryEntries.append({
+          const memoryNodes = yield* MemoryNodes;
+          const long = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "user",
             text: "목요일 ".repeat(6000),
           });
-          const second = yield* memoryEntries.append({
+          const second = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "user",
@@ -215,7 +215,7 @@ testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })(
           yield* (yield* FileSystem.FileSystem).makeDirectory(hiddenRoot);
           const hiddenProject = yield* (yield* Projects).add(hiddenRoot);
           const hiddenSession = yield* (yield* Sessions).create(hiddenProject.id);
-          yield* memoryEntries.append({
+          yield* memoryNodes.append({
             projectId: hiddenProject.id,
             sessionId: hiddenSession.id,
             kind: "user",
@@ -255,14 +255,14 @@ testAgent({ embedder: chunked, reranker: headChunkReranker, vectorIndex: nativeV
     it.effect("passes the matched chunk span rather than offset 0 to the reranker", () =>
       Effect.gen(function* () {
         const { project, session } = yield* TestEnv;
-        const memoryEntries = yield* MemoryEntries;
-        const lateChunkMatch = yield* memoryEntries.append({
+        const memoryNodes = yield* MemoryNodes;
+        const lateChunkMatch = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
           text: `${"앞부분에는 관련 없는 작업 기록만 있습니다. ".repeat(300)}최종 배포 결정은 목요일입니다.`,
         });
-        const shortDistractor = yield* memoryEntries.append({
+        const shortDistractor = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",

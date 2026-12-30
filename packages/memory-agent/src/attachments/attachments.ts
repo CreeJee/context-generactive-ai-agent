@@ -116,26 +116,26 @@ const make = Effect.gen(function* () {
   const selectForEntry = SqlSchema.findAll({
     Request: Schema.String,
     Result: Attachment,
-    execute: (memoryEntryId) => sql`
+    execute: (memoryNodeId) => sql`
       SELECT attachment.id, attachment.mime_type AS "mimeType", attachment.bytes,
         attachment.created_at AS "createdAt"
-      FROM memory_entry_attachments link JOIN attachments attachment ON attachment.id = link.attachment_id
-      WHERE link.memory_entry_id = ${memoryEntryId} ORDER BY link.position`,
+      FROM memory_node_attachments link JOIN attachments attachment ON attachment.id = link.attachment_id
+      WHERE link.memory_node_id = ${memoryNodeId} ORDER BY link.position`,
   });
   const selectForEntries = SqlSchema.findAll({
     Request: Schema.fromJsonString(Schema.Array(Schema.String)),
     Result: Schema.Struct({
-      memoryEntryId: Schema.String,
+      memoryNodeId: Schema.String,
       attachments: Schema.fromJsonString(Schema.Array(Attachment)),
     }),
-    execute: (memoryEntryIds) => sql`
-      SELECT link.memory_entry_id AS "memoryEntryId",
+    execute: (memoryNodeIds) => sql`
+      SELECT link.memory_node_id AS "memoryNodeId",
         json_group_array(json_object('id', attachment.id, 'mimeType', attachment.mime_type,
           'bytes', attachment.bytes, 'createdAt', attachment.created_at)
           ORDER BY link.position) AS attachments
-      FROM memory_entry_attachments link JOIN attachments attachment ON attachment.id = link.attachment_id
-      WHERE link.memory_entry_id IN (SELECT value FROM json_each(${memoryEntryIds}))
-      GROUP BY link.memory_entry_id`,
+      FROM memory_node_attachments link JOIN attachments attachment ON attachment.id = link.attachment_id
+      WHERE link.memory_node_id IN (SELECT value FROM json_each(${memoryNodeIds}))
+      GROUP BY link.memory_node_id`,
   });
   // The no-op update makes RETURNING give the row already stored, which DO NOTHING would not.
   const storeAttachment = SqlSchema.findOneOption({
@@ -151,12 +151,12 @@ const make = Effect.gen(function* () {
   // keeps SQLite from reading ON CONFLICT as the join's ON.
   const linkStoredIds = SqlSchema.void({
     Request: Schema.Struct({
-      memoryEntryId: Schema.String,
+      memoryNodeId: Schema.String,
       attachmentIds: Schema.fromJsonString(Schema.Array(Schema.String)),
     }),
-    execute: ({ memoryEntryId, attachmentIds }) => sql`
-      INSERT INTO memory_entry_attachments (memory_entry_id, position, attachment_id)
-      SELECT ${memoryEntryId}, carried.key, attachment.id
+    execute: ({ memoryNodeId, attachmentIds }) => sql`
+      INSERT INTO memory_node_attachments (memory_node_id, position, attachment_id)
+      SELECT ${memoryNodeId}, carried.key, attachment.id
       FROM json_each(${attachmentIds}) carried
       JOIN attachments attachment ON attachment.id = carried.value
       WHERE true
@@ -166,8 +166,8 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: Schema.Struct({ held: Schema.BooleanFromBit }),
     execute: (sessionId) => sql`SELECT EXISTS (
-      SELECT 1 FROM memory_entries memory_entry JOIN memory_entry_attachments link ON link.memory_entry_id = memory_entry.id
-      WHERE memory_entry.session_id = ${sessionId} AND memory_entry.kind = 'user') AS held`,
+      SELECT 1 FROM memory_nodes memory_node JOIN memory_node_attachments link ON link.memory_node_id = memory_node.id
+      WHERE memory_node.session_id = ${sessionId} AND memory_node.kind = 'user') AS held`,
   });
   // One statement decides and deletes, so a link added meanwhile keeps its blob.
   const deleteOrphans = SqlSchema.findAll({
@@ -176,7 +176,7 @@ const make = Effect.gen(function* () {
     execute: () => sql`
       DELETE FROM attachments AS attachment
       WHERE NOT EXISTS (
-          SELECT 1 FROM memory_entry_attachments link WHERE link.attachment_id = attachment.id)
+          SELECT 1 FROM memory_node_attachments link WHERE link.attachment_id = attachment.id)
         AND NOT EXISTS (
           SELECT 1 FROM queued_message_attachments queued WHERE queued.attachment_id = attachment.id)
       RETURNING id, mime_type AS "mimeType", bytes, created_at AS "createdAt"`,
@@ -248,18 +248,18 @@ const make = Effect.gen(function* () {
           Effect.mapError((cause) => AttachmentStorageFailed.make({ operation: "convert", cause })),
         );
         const [first, ...smaller] = [
-          { memoryLink: modelImageEdge, quality: 86 },
-          { memoryLink: 1600, quality: 78 },
-          { memoryLink: 1280, quality: 70 },
-          { memoryLink: 1024, quality: 64 },
+          { memoryEdge: modelImageEdge, quality: 86 },
+          { memoryEdge: 1600, quality: 78 },
+          { memoryEdge: 1280, quality: 70 },
+          { memoryEdge: 1024, quality: 64 },
         ] as const;
-        const convert = (attempt: { readonly memoryLink: number; readonly quality: number }) =>
+        const convert = (attempt: { readonly memoryEdge: number; readonly quality: number }) =>
           io("convert", () =>
             sharp(upload.path)
               .rotate()
               .resize({
-                width: attempt.memoryLink,
-                height: attempt.memoryLink,
+                width: attempt.memoryEdge,
+                height: attempt.memoryEdge,
                 fit: "inside",
                 withoutEnlargement: true,
               })
@@ -416,14 +416,14 @@ const make = Effect.gen(function* () {
     dataUrl,
 
     /** Records the images a message carried, in order. */
-    link: (memoryEntryId: string, attachments: readonly Attachment[]) =>
+    link: (memoryNodeId: string, attachments: readonly Attachment[]) =>
       EffectArray.match(attachments, {
         onEmpty: () => Effect.void,
         onNonEmpty: (carried) =>
           Effect.asVoid(sql`
-            INSERT INTO memory_entry_attachments ${sql.insert(
+            INSERT INTO memory_node_attachments ${sql.insert(
               EffectArray.map(carried, (attachment, position) => ({
-                memory_entry_id: memoryEntryId,
+                memory_node_id: memoryNodeId,
                 position,
                 attachment_id: attachment.id,
               })),
@@ -432,19 +432,19 @@ const make = Effect.gen(function* () {
       }),
 
     /**
-     * Ties stored pictures to the memory entry that records the result naming them, so cleanup keeps them.
+     * Ties stored pictures to the memory node that records the result naming them, so cleanup keeps them.
      * An id whose picture is already gone is skipped: the insert reads from `attachments`.
      */
-    linkStored: (memoryEntryId: string, attachmentIds: readonly string[]) =>
-      linkStoredIds({ memoryEntryId, attachmentIds }),
+    linkStored: (memoryNodeId: string, attachmentIds: readonly string[]) =>
+      linkStoredIds({ memoryNodeId, attachmentIds }),
 
-    forEntry: (memoryEntryId: string) => selectForEntry(memoryEntryId),
+    forEntry: (memoryNodeId: string) => selectForEntry(memoryNodeId),
 
     /** The images each of these messages carried, in order; a message with none is left out. */
-    forEntries: (memoryEntryIds: readonly string[]) =>
-      Effect.map(selectForEntries(memoryEntryIds), (rows) =>
+    forEntries: (memoryNodeIds: readonly string[]) =>
+      Effect.map(selectForEntries(memoryNodeIds), (rows) =>
         HashMap.fromIterable(
-          Iterable.map(rows, (row) => [row.memoryEntryId, row.attachments] as const),
+          Iterable.map(rows, (row) => [row.memoryNodeId, row.attachments] as const),
         ),
       ),
 

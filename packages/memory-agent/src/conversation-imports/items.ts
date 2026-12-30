@@ -36,7 +36,7 @@ export type TranscriptItem = Data.TaggedEnum<{
     readonly at: string;
     readonly toolName: string;
     readonly toolCallId: string;
-    /** The text a `tool_call` memory entry holds: the name followed by the arguments, as `record.ts` writes it. */
+    /** The text a `tool_call` memory node holds: the name followed by the arguments, as `record.ts` writes it. */
     readonly text: string;
     readonly refs: readonly string[];
   };

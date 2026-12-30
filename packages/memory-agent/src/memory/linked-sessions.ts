@@ -23,7 +23,7 @@ export interface SessionLink {
   readonly sessionId: string;
 }
 
-/** A message of a linked conversation, listed so the model can read it by its memory entry id. */
+/** A message of a linked conversation, listed so the model can read it by its memory node id. */
 export interface LinkedMessage {
   readonly id: string;
   readonly kind: "user" | "assistant";
@@ -98,7 +98,7 @@ const make = Effect.gen(function* () {
   const linkingTexts = SqlSchema.findAll({
     Request: Schema.String,
     Result: Schema.Struct({ text: Schema.String }),
-    execute: (sessionId) => sql`SELECT text FROM memory_entries
+    execute: (sessionId) => sql`SELECT text FROM memory_nodes
       WHERE session_id = ${sessionId} AND kind = 'user' AND instr(text, 'session=') > 0
       ORDER BY seq`,
   });
@@ -135,11 +135,11 @@ const make = Effect.gen(function* () {
       SELECT
         (SELECT json_group_array(json_object('id', latest.id, 'kind', latest.kind, 'text', latest.text)
             ORDER BY latest.seq)
-          FROM (SELECT message.seq, message.id, message.kind, message.text FROM memory_entries message
+          FROM (SELECT message.seq, message.id, message.kind, message.text FROM memory_nodes message
             WHERE message.session_id = ${sessionId} AND message.kind IN ('user', 'assistant')
               AND message.text <> ''
             ORDER BY message.seq DESC LIMIT ${linkedMessageLimit}) latest) AS messages,
-        (SELECT count(*) FROM memory_entries message
+        (SELECT count(*) FROM memory_nodes message
           WHERE message.session_id = ${sessionId} AND message.kind IN ('user', 'assistant')
             AND message.text <> '') AS total`,
   });

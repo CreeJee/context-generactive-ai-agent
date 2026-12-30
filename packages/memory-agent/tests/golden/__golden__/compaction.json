@@ -6,7 +6,7 @@
   "execution": [],
   "goalState": [],
   "interrupts": [],
-  "memoryEntries": [
+  "memoryNodes": [
     {
       "detail": {},
       "kind": "user",
@@ -222,7 +222,7 @@
     {
       "next_call_id": null,
       "next_statement": 2,
-      "next_statement_memory_entry_id": "<id-16>",
+      "next_statement_memory_node_id": "<id-16>",
       "text": "- 사용자 메시지 2개"
     }
   ],

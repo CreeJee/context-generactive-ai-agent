@@ -7,18 +7,18 @@ import {
 import { requestHistory } from "../../src/testing/compaction.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { RunStore } from "../../src/runs/store.ts";
-import { type MemoryEntry, MemoryEntries } from "../../src/memory/entries.ts";
+import { type MemoryNode, MemoryNodes } from "../../src/memory/nodes.ts";
 
 export const noLimit = 1_000_000;
 
 export const sourcesOf: {
-  (sessionId: string): (memoryEntries: MemoryEntries["Service"]) => CompactionSources;
-  (memoryEntries: MemoryEntries["Service"], sessionId: string): CompactionSources;
+  (sessionId: string): (memoryNodes: MemoryNodes["Service"]) => CompactionSources;
+  (memoryNodes: MemoryNodes["Service"], sessionId: string): CompactionSources;
 } = EffectFunction.dual(
   2,
-  (memoryEntries: MemoryEntries["Service"], sessionId: string): CompactionSources => ({
-    toolResultIds: (toolCallIds) => memoryEntries.toolResultIds(sessionId, toolCallIds),
-    memoryEntryTexts: memoryEntries.texts,
+  (memoryNodes: MemoryNodes["Service"], sessionId: string): CompactionSources => ({
+    toolResultIds: (toolCallIds) => memoryNodes.toolResultIds(sessionId, toolCallIds),
+    memoryNodeTexts: memoryNodes.texts,
   }),
 );
 
@@ -33,7 +33,7 @@ export const nextRequest = Effect.fnUntraced(function* (
     threadId: sessionId,
     messages,
     restored: null,
-    sources: sourcesOf(yield* MemoryEntries, sessionId),
+    sources: sourcesOf(yield* MemoryNodes, sessionId),
     budget,
   });
   return sent.messages;
@@ -52,24 +52,24 @@ export const conversation: {
   (
     at: ConversationAt,
     answers: readonly string[],
-  ): (memoryEntries: MemoryEntries["Service"]) => ReturnType<typeof conversationBody>;
+  ): (memoryNodes: MemoryNodes["Service"]) => ReturnType<typeof conversationBody>;
 } & typeof conversationBody = EffectFunction.dual(3, conversationBody);
 
 function conversationBody(
-  memoryEntries: MemoryEntries["Service"],
+  memoryNodes: MemoryNodes["Service"],
   at: ConversationAt,
   answers: readonly string[],
 ) {
   return Effect.gen(function* () {
     const toolOutput = "테스트 결과 ".repeat(200);
     const usedTool = Effect.andThen(
-      memoryEntries.append({
+      memoryNodes.append({
         ...at,
         kind: "tool_call",
         text: 'run_shell {"command":"pnpm test"}',
         detail: { toolName: "run_shell", toolCallId: "old-1" },
       }),
-      memoryEntries.append({
+      memoryNodes.append({
         ...at,
         kind: "tool_result",
         text: toolOutput,
@@ -94,9 +94,9 @@ function conversationBody(
       answers,
       Effect.fnUntraced(function* (answer, index) {
         const question = `질문 ${index + 1}`;
-        const userEntry = yield* memoryEntries.append({ ...at, kind: "user", text: question });
+        const userEntry = yield* memoryNodes.append({ ...at, kind: "user", text: question });
         const toolResult = yield* Effect.when(usedTool, Effect.succeed(index === 0));
-        yield* memoryEntries.append({ ...at, kind: "assistant", text: answer });
+        yield* memoryNodes.append({ ...at, kind: "assistant", text: answer });
         const messages: StoredMessage[] = [
           { role: "user", content: question },
           ...(Option.isSome(toolResult) ? toolMessages : []),
@@ -107,8 +107,8 @@ function conversationBody(
       { concurrency: 1 },
     );
     const last = `질문 ${answers.length + 1}`;
-    const lastEntry = yield* memoryEntries.append({ ...at, kind: "user", text: last });
-    const userEntries: MemoryEntry[] = [
+    const lastEntry = yield* memoryNodes.append({ ...at, kind: "user", text: last });
+    const userEntries: MemoryNode[] = [
       ...answeredStatements.map(({ userEntry }) => userEntry),
       lastEntry,
     ];

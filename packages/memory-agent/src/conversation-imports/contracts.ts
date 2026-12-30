@@ -8,7 +8,7 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  * code, so the browser bundle can use it; `importer.ts` builds the overview.
  */
 
-/** Where a pass stands: transcripts looked at of those found, memory entries written, transcripts failed. */
+/** Where a pass stands: transcripts looked at of those found, memory nodes written, transcripts failed. */
 export const PassProgress = Schema.Struct({
   checked: Schema.Finite,
   total: Schema.Finite,
@@ -71,7 +71,7 @@ export const ConversationImportOverview = Schema.Struct({
       root: Schema.String,
       transcripts: Schema.Finite,
       migrated: Schema.Finite,
-      memoryEntries: Schema.Finite,
+      memoryNodes: Schema.Finite,
       /** Transcripts whose latest pass failed. */
       failed: Schema.Finite,
     }),
@@ -80,7 +80,7 @@ export const ConversationImportOverview = Schema.Struct({
   unplaced: Schema.Array(UnplacedFolder),
   /** Some of the transcripts that could not be read, with why. */
   failures: Schema.Array(ConversationImportFailure),
-  /** Memory entries still waiting for the embedding backlog; migrated ones join the queue like any other. */
+  /** Memory nodes still waiting for the embedding backlog; migrated ones join the queue like any other. */
   unindexed: Schema.Finite,
   /** Null until this server has started a pass. */
   activity: Schema.NullOr(ConversationImportActivity),

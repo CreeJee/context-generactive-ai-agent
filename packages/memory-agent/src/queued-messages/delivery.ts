@@ -3,7 +3,7 @@ import { Attachments } from "../attachments/attachments.ts";
 import { attachmentUrl } from "../attachments/urls.ts";
 import type { StoredMessage } from "../chat-store/schema.ts";
 import { asRunFailed, type RunHook, type RunScope } from "../runs/run.ts";
-import { MemoryEntries } from "../memory/entries.ts";
+import { MemoryNodes } from "../memory/nodes.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import { QueuedMessages } from "./queue.ts";
 import { queuedMessageDeliveredEvent, type QueuedMessage } from "./queue-state.ts";
@@ -16,7 +16,7 @@ export interface DeliveryBinding {
 
 const make = Effect.gen(function* () {
   const queue = yield* QueuedMessages;
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const attachments = yield* Attachments;
   const redactor = yield* SecretRedactor;
 
@@ -52,14 +52,14 @@ const make = Effect.gen(function* () {
   const record = (binding: DeliveryBinding, message: QueuedMessage) =>
     Effect.gen(function* () {
       const kept = yield* redactor.redactText(message.text);
-      const memoryEntry = yield* memoryEntries.append({
+      const memoryNode = yield* memoryNodes.append({
         projectId: binding.projectId,
         sessionId: binding.sessionId,
         runId: binding.runId,
         kind: "user",
         text: kept.text,
       });
-      yield* attachments.link(memoryEntry.id, yield* imagesOf(message));
+      yield* attachments.link(memoryNode.id, yield* imagesOf(message));
     });
 
   /** Messages join only when the model is about to read a tool call's result. */
@@ -68,8 +68,8 @@ const make = Effect.gen(function* () {
 
   /**
    * Marks the waiting messages delivered, tells the page which, and gives them as user messages, in
-   * queue order. Nothing joins when the step is not `due`. Their memory entries are written in the
-   * background, after the memory entries of the step the model just ended.
+   * queue order. Nothing joins when the step is not `due`. Their memory nodes are written in the
+   * background, after the memory nodes of the step the model just ended.
    */
   const deliver = (binding: DeliveryBinding, due: boolean, scope: RunScope) =>
     Effect.flatMap(

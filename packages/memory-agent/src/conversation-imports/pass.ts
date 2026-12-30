@@ -23,7 +23,7 @@ import { canonicalPathEffect, relativeBySpelling } from "../files/paths.ts";
 import { Projects } from "../projects/projects.ts";
 import { SecretRedactor, type SecretRedactionFailed } from "../secrets/redactor.ts";
 import { Sessions } from "../sessions/sessions.ts";
-import { BulkMemoryEntries } from "./bulk.ts";
+import { BulkMemoryNodes } from "./bulk.ts";
 import {
   TranscriptItem,
   type ConversationImportSourceName,
@@ -96,7 +96,7 @@ type Cursor = typeof Cursor.Type;
 const ConversationImportStoreReason = Schema.TaggedUnion({
   // Folders a repository makes worktrees in, read at the start and kept at the end.
   WorktreeParents: {},
-  // Moving a worktree project's sessions and memory entries into its repository's project.
+  // Moving a worktree project's sessions and memory nodes into its repository's project.
   Fold: {},
   // Which session a transcript writes into.
   Mapping: {},
@@ -140,7 +140,7 @@ const make = (home: string) =>
     const storage = yield* StorageFolder;
     const projects = yield* Projects;
     const sessions = yield* Sessions;
-    const bulk = yield* BulkMemoryEntries;
+    const bulk = yield* BulkMemoryNodes;
     const slots = yield* WriteSlots;
     const config = yield* GlobalSettings;
     const redactor = yield* SecretRedactor;
@@ -289,14 +289,14 @@ const make = (home: string) =>
               AND session.parent_session_id IS NULL
               AND NOT EXISTS (SELECT 1 FROM imported_sessions imported
                 WHERE imported.session_id = session.id))
-            OR EXISTS (SELECT 1 FROM memory_entries memory_entry
-              WHERE memory_entry.project_id = project.id AND memory_entry.session_id IS NULL) AS owned
+            OR EXISTS (SELECT 1 FROM memory_nodes memory_node
+              WHERE memory_node.project_id = project.id AND memory_node.session_id IS NULL) AS owned
         FROM projects project ORDER BY project.created_at, project.id`,
     });
 
     /**
      * Folds a project that only migration made for a worktree into its repository's project. Its
-     * sessions and their memory entries move over; it is hidden, not removed, so the folder keeps resolving
+     * sessions and their memory nodes move over; it is hidden, not removed, so the folder keeps resolving
      * to the same owner. A project with a conversation held here, or memory outside a session, is
      * someone's own and stays as it is.
      */
@@ -316,10 +316,10 @@ const make = (home: string) =>
                   yield* sql`UPDATE sessions SET worktree_path = coalesce(worktree_path, ${project.root})
                   WHERE project_id = ${project.id}`;
                   yield* sql`UPDATE sessions SET project_id = ${owner.id} WHERE project_id = ${project.id}`;
-                  yield* sql`INSERT INTO memory_entry_project_moves (from_project, to_project)
+                  yield* sql`INSERT INTO memory_node_project_moves (from_project, to_project)
                   VALUES (${project.id}, ${owner.id})`;
-                  yield* sql`UPDATE memory_entries SET project_id = ${owner.id} WHERE project_id = ${project.id}`;
-                  yield* sql`DELETE FROM memory_entry_project_moves WHERE from_project = ${project.id}`;
+                  yield* sql`UPDATE memory_nodes SET project_id = ${owner.id} WHERE project_id = ${project.id}`;
+                  yield* sql`DELETE FROM memory_node_project_moves WHERE from_project = ${project.id}`;
                 }).pipe(sql.withTransaction),
               );
               yield* Effect.when(
@@ -374,7 +374,7 @@ const make = (home: string) =>
         return { sessionId: session.id, skipped: null };
       });
 
-    /** Reads what is new in one transcript. Returns how many memory entries it wrote. */
+    /** Reads what is new in one transcript. Returns how many memory nodes it wrote. */
     const migrate = (transcript: Transcript, interpret: boolean, placement: Placement) =>
       Effect.gen(function* () {
         const stats = yield* fs.stat(transcript.path).pipe(
@@ -396,7 +396,7 @@ const make = (home: string) =>
           cursor !== null && cursor.size === stats.size && cursor.mtime_ms === stats.mtimeMs;
         if (unchanged && !(yield* placeableNow(cursor, placement))) return 0;
         // A file shorter than the cursor was rewritten or truncated; reading it again is safe
-        // because `imported_memory_entries` drops every line that already became a memory entry.
+        // because `imported_memory_nodes` drops every line that already became a memory node.
         const from = cursor !== null && stats.size >= cursor.size ? cursor.byte_offset : 0;
 
         const source = conversationImportSources.find((entry) => entry.name === transcript.source);
@@ -463,7 +463,7 @@ const make = (home: string) =>
           ),
           Stream.runFold(
             () => 0,
-            (total, memoryEntries) => total + memoryEntries,
+            (total, memoryNodes) => total + memoryNodes,
           ),
         );
         // A conversation is named by what the person opened it with.

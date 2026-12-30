@@ -25,7 +25,7 @@ import {
   ConversationImportActivity,
   ConversationImporter,
 } from "../../src/conversation-imports/importer.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -107,13 +107,13 @@ const runOnce = Effect.flatMap(
   (conversationImporter) => conversationImporter.runOnce,
 );
 
-const MemoryEntryRow = Schema.Struct({
+const MemoryNodeRow = Schema.Struct({
   kind: Schema.String,
   text: Schema.String,
   created_at: Schema.String,
   run_id: Schema.NullOr(Schema.String),
 });
-const decodeEntries = Schema.decodeUnknownEffect(Schema.Array(MemoryEntryRow));
+const decodeEntries = Schema.decodeUnknownEffect(Schema.Array(MemoryNodeRow));
 const decodeLinks = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ kind: Schema.String, from_kind: Schema.String })),
 );
@@ -128,12 +128,12 @@ const migrated = Effect.fnUntraced(function* (source: "claude-code" | "codex") {
   return session;
 });
 
-/** The migrated session's memory entries in order. */
+/** The migrated session's memory nodes in order. */
 const migratedEntries = Effect.fnUntraced(function* (source: "claude-code" | "codex") {
   const session = yield* migrated(source);
   return yield* decodeEntries(
     yield* sqlAll(
-      "SELECT kind, text, created_at, run_id FROM memory_entries WHERE session_id = ? ORDER BY seq",
+      "SELECT kind, text, created_at, run_id FROM memory_nodes WHERE session_id = ? ORDER BY seq",
       session.id,
     ),
   );
@@ -225,18 +225,18 @@ testAgent()("migrating other agents' transcripts", (it) => {
         ]);
         // Everything answering one user statement shares its run, which is how the transcript renders.
         expect(EffectArray.dedupe(rows.map((row) => row.run_id)).length).toBe(1);
-        const memoryLinks = yield* decodeLinks(
+        const memoryEdges = yield* decodeLinks(
           yield* sqlAll(
             `
-          SELECT e.kind, n.kind AS from_kind FROM memory_links e JOIN memory_entries n ON n.id = e.from_id
+          SELECT e.kind, n.kind AS from_kind FROM memory_edges e JOIN memory_nodes n ON n.id = e.from_id
           WHERE n.project_id = ? ORDER BY e.kind, n.seq`,
             project.id,
           ),
         );
-        expect(memoryLinks).toContainEqual({ kind: "calls", from_kind: "assistant" });
-        expect(memoryLinks).toContainEqual({ kind: "returns", from_kind: "tool_call" });
-        expect(memoryLinks).toContainEqual({ kind: "reply", from_kind: "assistant" });
-        expect(memoryLinks.filter((memoryLink) => memoryLink.kind === "next")).toHaveLength(3);
+        expect(memoryEdges).toContainEqual({ kind: "calls", from_kind: "assistant" });
+        expect(memoryEdges).toContainEqual({ kind: "returns", from_kind: "tool_call" });
+        expect(memoryEdges).toContainEqual({ kind: "reply", from_kind: "assistant" });
+        expect(memoryEdges.filter((memoryEdge) => memoryEdge.kind === "next")).toHaveLength(3);
       }),
   );
 
@@ -274,7 +274,7 @@ testAgent()("migrating other agents' transcripts", (it) => {
       ]);
       expect(
         yield* count(
-          `SELECT count(*) AS count FROM memory_links e JOIN memory_entries n ON n.id = e.from_id
+          `SELECT count(*) AS count FROM memory_edges e JOIN memory_nodes n ON n.id = e.from_id
             WHERE e.kind = 'calls' AND n.project_id = ?`,
           project.id,
         ),
@@ -282,7 +282,7 @@ testAgent()("migrating other agents' transcripts", (it) => {
       // The stand-in says nothing, so it is not a statement to interpret.
       expect(
         yield* count(
-          `SELECT count(*) AS count FROM interpret_jobs j JOIN memory_entries n ON n.id = j.memory_entry_id
+          `SELECT count(*) AS count FROM interpret_jobs j JOIN memory_nodes n ON n.id = j.memory_node_id
             WHERE n.project_id = ?`,
           project.id,
         ),
@@ -338,8 +338,8 @@ testAgent()("migrating other agents' transcripts", (it) => {
       const calledFrom = yield* decodeEntries(
         yield* sqlAll(
           `
-          SELECT n.kind, n.text, n.created_at, n.run_id FROM memory_links e
-          JOIN memory_entries n ON n.id = e.from_id WHERE e.kind = 'calls' AND n.project_id = ?`,
+          SELECT n.kind, n.text, n.created_at, n.run_id FROM memory_edges e
+          JOIN memory_nodes n ON n.id = e.from_id WHERE e.kind = 'calls' AND n.project_id = ?`,
           project.id,
         ),
       );
@@ -418,7 +418,7 @@ testAgent()("migrating other agents' transcripts", (it) => {
   sharing("never reads this engine's own storage", () =>
     Effect.gen(function* () {
       const { project, storage } = yield* TestEnv;
-      // The engine's own codex home lives under the storage folder; its conversations are already memory entries.
+      // The engine's own codex home lives under the storage folder; its conversations are already memory nodes.
       yield* writeTranscript(
         yield* codexRollout((yield* Path.Path).join(storage, "codex")),
         codexLines(project.root),
@@ -439,12 +439,12 @@ testAgent()("migrating other agents' transcripts", (it) => {
       expect(session.createdAt).toBe("2026-04-02T02:00:00.000Z");
       expect(
         yield* count(
-          `SELECT count(*) AS count FROM interpret_jobs j JOIN memory_entries n ON n.id = j.memory_entry_id
+          `SELECT count(*) AS count FROM interpret_jobs j JOIN memory_nodes n ON n.id = j.memory_node_id
             WHERE j.status = 'pending' AND n.project_id = ?`,
           project.id,
         ),
       ).toBe(1);
-      const rendered = sessionMessages(yield* (yield* MemoryEntries).session(session.id), () => []);
+      const rendered = sessionMessages(yield* (yield* MemoryNodes).session(session.id), () => []);
       expect(rendered).toHaveLength(1);
       expect(rendered[0]?.role).toBe("user");
       expect(rendered[0]?.content).toBe("이어서");
@@ -545,16 +545,16 @@ testAgent()("migrating other agents' transcripts", (it) => {
         { source: "codex", externalId: "split" },
         { worktreePath: null, branch: null },
       );
-      // Memory entries are immutable evidence, but folding moves them along with their session.
+      // Memory nodes are immutable evidence, but folding moves them along with their session.
       yield* sqlAll(
-        `INSERT INTO memory_entries (id, project_id, session_id, kind, text, created_at)
+        `INSERT INTO memory_nodes (id, project_id, session_id, kind, text, created_at)
         VALUES ('folded-entry', ?, ?, 'user', '접힐 대화', '2026-04-02T02:00:01.000Z')`,
         split.id,
         moved.id,
       );
       yield* runOnce;
       expect(
-        yield* sqlGet("SELECT project_id, text FROM memory_entries WHERE id = 'folded-entry'"),
+        yield* sqlGet("SELECT project_id, text FROM memory_nodes WHERE id = 'folded-entry'"),
       ).toEqual({
         project_id: project.id,
         text: "접힐 대화",
@@ -589,7 +589,7 @@ testAgent()("migrating other agents' transcripts", (it) => {
         written: 4,
         failed: 0,
       });
-      expect(finished.sources[0]).toMatchObject({ transcripts: 1, migrated: 1, memoryEntries: 4 });
+      expect(finished.sources[0]).toMatchObject({ transcripts: 1, migrated: 1, memoryNodes: 4 });
     }),
   );
 });
@@ -728,9 +728,9 @@ testAgent({ testProvider: {}, interpretAutomatically: true })(
         ]);
         yield* (yield* ConversationImporter).start;
         const corrections = yield* sqlAll(
-          `SELECT source.text AS source, target.text AS target FROM memory_links memory_link
-           JOIN memory_entries source ON source.id = memory_link.from_id JOIN memory_entries target ON target.id = memory_link.to_id
-           WHERE memory_link.kind = 'corrects'`,
+          `SELECT source.text AS source, target.text AS target FROM memory_edges memory_edge
+           JOIN memory_nodes source ON source.id = memory_edge.from_id JOIN memory_nodes target ON target.id = memory_edge.to_id
+           WHERE memory_edge.kind = 'corrects'`,
         ).pipe(
           Effect.repeat({ until: (rows) => rows.length > 0, schedule: Schedule.spaced(20) }),
           Effect.timeout("10 seconds"),

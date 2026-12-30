@@ -1,6 +1,6 @@
 import { DateTime, Effect, Fiber, Match, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { goalRunBindings } from "../../src/goals/run-bindings.ts";
 import { GoalStates } from "../../src/goals/goal-state.ts";
 import { chatApi } from "../support/chat-api.ts";
@@ -130,7 +130,7 @@ testAgent({ testProvider: { delayedResponseGate: slowResponse.waitFor } })(
           { discard: true, concurrency: 1 },
         );
         expect(
-          yield* count("memory_entries WHERE session_id = ? AND kind = 'user'", session),
+          yield* count("memory_nodes WHERE session_id = ? AND kind = 'user'", session),
         ).toEqual({
           n: 2,
         });
@@ -159,7 +159,7 @@ testAgent({ testProvider: { delayedResponseGate: slowResponse.waitFor } })(
           const session = yield* withGoal;
           const target = yield* refusedRequest(refusal, session);
           expect(yield* Effect.flip(post(target.session, target.runId))).toEqual({ error });
-          expect(yield* count("memory_entries WHERE session_id = ?", target.session)).toEqual({
+          expect(yield* count("memory_nodes WHERE session_id = ?", target.session)).toEqual({
             n: 0,
           });
           expect(yield* count("chat_runs WHERE run_id = ?", target.runId)).toEqual({ n: 0 });
@@ -224,7 +224,7 @@ testAgent({ testProvider: { delayedResponseGate: slowResponse.waitFor } })(
 
     it.effect("a live run has one admission and replays only to its own session and run", () =>
       Effect.gen(function* () {
-        const memoryEntries = yield* MemoryEntries;
+        const memoryNodes = yield* MemoryNodes;
         yield* selectTestModel();
         const session = yield* freshSession;
         const runId = `${session}:baseline`;
@@ -239,8 +239,8 @@ testAgent({ testProvider: { delayedResponseGate: slowResponse.waitFor } })(
         slowResponse.release();
         expect(streamedText(yield* Fiber.join(reading))).toContain("done");
         const kinds = (id: string) =>
-          Effect.map(memoryEntries.session(id), (session) =>
-            session.map((memoryEntry) => memoryEntry.kind),
+          Effect.map(memoryNodes.session(id), (session) =>
+            session.map((memoryNode) => memoryNode.kind),
           );
         expect((yield* kinds(session)).filter((kind) => kind === "user")).toHaveLength(1);
         expect((yield* kinds(session)).filter((kind) => kind === "assistant")).toHaveLength(1);
@@ -251,7 +251,7 @@ testAgent({ testProvider: { delayedResponseGate: slowResponse.waitFor } })(
         expect(yield* Effect.flip(post(other, runId, "must not persist", "other-m1"))).toEqual({
           error: "run_id_conflict",
         });
-        expect(yield* memoryEntries.session(other)).toHaveLength(0);
+        expect(yield* memoryNodes.session(other)).toHaveLength(0);
         expect(yield* Effect.flip(join(other, runId))).toEqual({ error: "run_not_found" });
         // The place a join continues after must belong to the run it names. Otherwise an
         // authorized local run can be used to replay another session's memory log.
@@ -305,13 +305,11 @@ testAgent({ testProvider: {} })("Goal chat run binding across reopen", (it) => {
           error: "run_not_found",
         });
 
-        const memoryEntries = yield* env.use(MemoryEntries);
+        const memoryNodes = yield* env.use(MemoryNodes);
         expect(
           yield* sqlGet("SELECT thread_id, status FROM chat_runs WHERE run_id = ?", runId),
         ).toEqual({ thread_id: session, status: "completed" });
-        const kinds = (yield* memoryEntries.session(session)).map(
-          (memoryEntry) => memoryEntry.kind,
-        );
+        const kinds = (yield* memoryNodes.session(session)).map((memoryNode) => memoryNode.kind);
         expect(kinds.filter((kind) => kind === "user")).toHaveLength(1);
         expect(kinds.filter((kind) => kind === "assistant")).toHaveLength(1);
         expect(
@@ -326,11 +324,11 @@ testAgent({ testProvider: {} })("Goal chat run binding across reopen", (it) => {
           goal_state_revision_id: revision.id,
         });
 
-        const before = yield* count("memory_entries WHERE session_id = ?", session);
+        const before = yield* count("memory_nodes WHERE session_id = ?", session);
         expect(yield* Effect.flip(post(session, runId, "do it again", "again"))).toEqual({
           error: "run_already_completed",
         });
-        expect(yield* count("memory_entries WHERE session_id = ?", session)).toEqual(before);
+        expect(yield* count("memory_nodes WHERE session_id = ?", session)).toEqual(before);
         // The refused statement leaves the run's log as it was.
         expect(yield* Stream.runCollect(yield* join(session, runId, firstOffset))).toEqual(
           delivered.slice(1),
@@ -340,7 +338,7 @@ testAgent({ testProvider: {} })("Goal chat run binding across reopen", (it) => {
         expect(yield* Effect.flip(post(session, runId, "repeat the failed run", "retry"))).toEqual({
           error: "run_id_conflict",
         });
-        expect(yield* count("memory_entries WHERE session_id = ?", session)).toEqual(before);
+        expect(yield* count("memory_nodes WHERE session_id = ?", session)).toEqual(before);
       }),
   );
 });

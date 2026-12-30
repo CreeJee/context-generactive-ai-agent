@@ -104,6 +104,11 @@
 
 업스트림 T3 Code의 스레드 정리(`thread.settle`)와 JavaScript의 `Promise.allSettled`처럼 우리가 정하지 않은 이름은 그대로 둡니다. 정산을 뜻하는 업무 낱말 settlement도 이 기준과 관계없습니다.
 
+## 메모리와 위키 초안
+
+- 메모리 노드(Memory Node, `MemoryNode`)는 메모리에 저장된 기록 한 건이다. 메모리 엣지(Memory Edge, `MemoryEdge`)는 두 노드 사이의 방향이 있는 관계다.
+- 메모리 배치 위키 초안 작성(Memory Batch Wiki Drafting, `ProjectMemoryBatches.startWikiDrafting`)은 메모리에서 위키 변경 제안을 만든다. 메모리 색인·정정 추적과 별도로 실행하며, 사용자가 승인한 제안만 Wiki Base에 반영한다.
+
 ## 저장하고 주고받는 이름
 
 HTTP 경로·필드·값·거절 사유, DB 표·열·JSON, workflow 이름, 모델에게 보이는 도구 이름·입력·결과도 위 이름을 쓴다. 코드와 데이터의 이름이 같으므로 그 사이를 잇는 변환을 두지 않는다.
@@ -111,5 +116,5 @@ HTTP 경로·필드·값·거절 사유, DB 표·열·JSON, workflow 이름, 모
 - 저장된 이름을 바꿀 때는 마이그레이션으로 한 번에 옮긴다. 두 이름을 모두 읽는 코드나 SQL의 `CASE`를 두지 않는다. JSON 안의 이름은 `src/db/stored-json.ts`로 옮긴다.
 - workflow나 큐의 이름을 바꾸면 실행 id와 큐 항목 id도 바뀐다. 저장된 것을 끝난 것까지 함께 옮긴다. 옮기지 않으면 기다리던 실행이 재시작한 뒤 이어지지 않고, 이미 답한 결정을 다시 묻거나 일하던 Goal 태스크를 처음부터 다시 돌린다.
 - 주고받는 이름을 바꾸면 Context Agent 앱의 `engineRelease.ts`와 읽는 쪽을 같은 릴리스에서 함께 올린다.
-- 사람과 모델이 쓴 글, 메모리 항목, 옛 마이그레이션이 읽는 이름은 기록이므로 그대로 둔다.
+- 사람과 모델이 쓴 글, 메모리 노드, 옛 마이그레이션이 읽는 이름은 기록이므로 그대로 둔다.
 - 밖에서 정한 이름은 그대로 둔다. AG-UI의 `RUN_FINISHED.outcome`, ACP의 `outcome`과 `turn`이 여기에 든다. ACP의 turn 하나에는 여러 `Run`이 들어갈 수 있어서 `Run`이라고 부르면 틀린 말이 된다.

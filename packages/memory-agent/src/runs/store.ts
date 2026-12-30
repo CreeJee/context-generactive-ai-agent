@@ -318,7 +318,7 @@ const make = Effect.gen(function* () {
   /**
    * The thread's messages; a thread never saved is empty. `ChatState` writes the threads of
    * sessions recorded before chat state at startup, so a missing thread is a new one: rebuilding
-   * it from memory entries would repeat the user memory entry `AgentChat` records just before a first run.
+   * it from memory nodes would repeat the user memory node `AgentChat` records just before a first run.
    * Remembered messages are given while the thread is still at their revision; otherwise its rows
    * are read.
    */
@@ -741,13 +741,13 @@ const make = Effect.gen(function* () {
     Schema.Struct({
       text: Schema.String,
       nextStatement: Schema.Int,
-      nextStatementMemoryEntryId: Schema.String,
+      nextStatementMemoryNodeId: Schema.String,
       nextCallId: Schema.Null,
     }),
     Schema.Struct({
       text: Schema.String,
       nextStatement: Schema.Null,
-      nextStatementMemoryEntryId: Schema.Null,
+      nextStatementMemoryNodeId: Schema.Null,
       nextCallId: Schema.String,
     }),
   ]);
@@ -755,7 +755,7 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: SummaryRow,
     execute: (sessionId) => sql`SELECT text, next_statement AS nextStatement,
-        next_statement_memory_entry_id AS nextStatementMemoryEntryId, next_call_id AS nextCallId
+        next_statement_memory_node_id AS nextStatementMemoryNodeId, next_call_id AS nextCallId
       FROM session_summaries WHERE session_id = ${sessionId}`,
   });
   const summaryOf = (row: typeof SummaryRow.Type): SessionSummary => ({
@@ -764,7 +764,7 @@ const make = Effect.gen(function* () {
       row.nextCallId === null
         ? SummaryEnd.cases.Statement.make({
             statement: row.nextStatement,
-            memoryEntryId: row.nextStatementMemoryEntryId,
+            memoryNodeId: row.nextStatementMemoryNodeId,
           })
         : SummaryEnd.cases.Step.make({ callId: row.nextCallId }),
   });
@@ -790,17 +790,16 @@ const make = Effect.gen(function* () {
         const current = yield* storedSummary(sessionId);
         if (!sameSummary(current, from)) return false;
         const [statement, callId] = SummaryEnd.match(next.end, {
-          Statement: ({ statement, memoryEntryId }) =>
-            [{ statement, memoryEntryId }, null] as const,
+          Statement: ({ statement, memoryNodeId }) => [{ statement, memoryNodeId }, null] as const,
           Step: ({ callId }) => [null, callId] as const,
         });
         yield* sql`INSERT INTO session_summaries
-            (session_id, text, next_statement, next_statement_memory_entry_id, next_call_id)
-          VALUES (${sessionId}, ${next.text}, ${statement?.statement ?? null}, ${statement?.memoryEntryId ?? null},
+            (session_id, text, next_statement, next_statement_memory_node_id, next_call_id)
+          VALUES (${sessionId}, ${next.text}, ${statement?.statement ?? null}, ${statement?.memoryNodeId ?? null},
             ${callId})
           ON CONFLICT(session_id) DO UPDATE SET text = excluded.text,
 next_statement = excluded.next_statement,
-next_statement_memory_entry_id = excluded.next_statement_memory_entry_id,
+next_statement_memory_node_id = excluded.next_statement_memory_node_id,
 next_call_id = excluded.next_call_id`;
         return true;
       }).pipe(sql.withTransaction, Effect.mapError(metadataFailed)),

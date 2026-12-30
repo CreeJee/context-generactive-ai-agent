@@ -132,7 +132,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
           yield* Effect.flip(chat.subagentTranscript(sessionId, "no-such-child", 20, undefined)),
         ).toEqual({ error: "subagent_not_found" });
         // The child's conversation is a session of its own under the parent's, kept in memory. Its
-        // task is the parent's words, not the user's: it has no user memory entry, and its answer replies to
+        // task is the parent's words, not the user's: it has no user memory node, and its answer replies to
         // the parent's call that gave the task.
         const childSessionId = subagentThreadId(child.id);
         expect(
@@ -140,15 +140,15 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
         ).toEqual({ parent_session_id: sessionId });
         expect(
           yield* sqlAll(
-            "SELECT kind FROM memory_entries WHERE session_id = ? ORDER BY seq",
+            "SELECT kind FROM memory_nodes WHERE session_id = ? ORDER BY seq",
             childSessionId,
           ),
         ).toEqual([{ kind: "assistant" }]);
         expect(
           yield* sqlGet(
             `SELECT c.session_id, json_extract(c.detail, '$.toolName') AS tool_name
-             FROM memory_entries a JOIN memory_links e ON e.from_id = a.id AND e.kind = 'reply'
-             JOIN memory_entries c ON c.id = e.to_id
+             FROM memory_nodes a JOIN memory_edges e ON e.from_id = a.id AND e.kind = 'reply'
+             JOIN memory_nodes c ON c.id = e.to_id
              WHERE a.session_id = ?`,
             childSessionId,
           ),
@@ -332,7 +332,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
         // The results in each child's session carry the user's answer, as the parent's would.
         expect(
           yield* sqlAll(
-            `SELECT json_extract(detail, '$.approvalDecision.decision') AS decision FROM memory_entries
+            `SELECT json_extract(detail, '$.approvalDecision.decision') AS decision FROM memory_nodes
                        WHERE session_id IN (?, ?) AND kind = 'tool_result'
              AND json_extract(detail, '$.toolCallId') = 'call-shell'
                        ORDER BY seq`,
@@ -355,7 +355,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
         const [child] = yield* (yield* Subagents).statuses(sessionId, Option.none());
         expect(
           yield* sqlAll(
-            "SELECT session_id, json_extract(detail, '$.memo') AS memo FROM memory_entries WHERE kind = 'note' AND text = 'which config wins'",
+            "SELECT session_id, json_extract(detail, '$.memo') AS memo FROM memory_nodes WHERE kind = 'note' AND text = 'which config wins'",
           ),
         ).toEqual([{ session_id: subagentThreadId(child.id), memo: "open" }]);
         expect(answer).toContain('"memo":[{');

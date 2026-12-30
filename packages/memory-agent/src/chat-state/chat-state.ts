@@ -3,7 +3,7 @@ import { sessionMessages } from "../agent/history.ts";
 import { Attachments } from "../attachments/attachments.ts";
 import { threadMessages } from "../chat-store/thread-messages.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { MemoryEntries } from "../memory/entries.ts";
+import { MemoryNodes } from "../memory/nodes.ts";
 import { serverRestartedCode, serverRestartedMessage } from "../agent/run-state.ts";
 import { endDisconnectedRunLogs } from "../goals/durable-stream.ts";
 import { displayMessages } from "./display-messages.ts";
@@ -16,7 +16,7 @@ export type RestartedRun = typeof RestartedRun.Type;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const attachments = yield* Attachments;
   const rows = yield* threadMessages;
 
@@ -24,15 +24,15 @@ const make = Effect.gen(function* () {
   // This keeps provider migration independent of any provider-side conversation state.
   const fallbackThread = (threadId: string) =>
     Effect.gen(function* () {
-      const session = yield* memoryEntries.session(threadId);
+      const session = yield* memoryNodes.session(threadId);
       // Read the images first: the transcript is built in one synchronous pass.
       const images = yield* attachments.forEntries(
         session
-          .filter((memoryEntry) => memoryEntry.kind === "user")
-          .map((memoryEntry) => memoryEntry.id),
+          .filter((memoryNode) => memoryNode.kind === "user")
+          .map((memoryNode) => memoryNode.id),
       );
-      return sessionMessages(session, (memoryEntryId) =>
-        Option.getOrElse(HashMap.get(images, memoryEntryId), () => []),
+      return sessionMessages(session, (memoryNodeId) =>
+        Option.getOrElse(HashMap.get(images, memoryNodeId), () => []),
       );
     });
 
@@ -53,7 +53,7 @@ const make = Effect.gen(function* () {
       LEFT JOIN chat_threads ON chat_threads.thread_id = sessions.id
       WHERE sessions.id = ${id} AND chat_threads.thread_id IS NULL`,
   });
-  /** Writes the session's thread as its memory entries recorded it, unless the thread exists. */
+  /** Writes the session's thread as its memory nodes recorded it, unless the thread exists. */
   const materialize = (threadId: string, updatedAt: number) =>
     Effect.flatMap(fallbackThread(threadId), (messages) =>
       sql`
@@ -66,12 +66,12 @@ const make = Effect.gen(function* () {
     );
 
   // Existing chat threads are authoritative and are never overwritten. The session id remains the
-  // thread id, so titles, memory entries, attachments and URLs keep pointing at the same
+  // thread id, so titles, memory nodes, attachments and URLs keep pointing at the same
   // conversation after the provider runtime migration.
   yield* sql.withTransaction(
     Effect.gen(function* () {
       const updatedAt = yield* Clock.currentTimeMillis;
-      // Sessions are rebuilt one after another: each reads its own memory entries and attachments.
+      // Sessions are rebuilt one after another: each reads its own memory nodes and attachments.
       yield* Effect.forEach(yield* missingThreads(), ({ id }) => materialize(id, updatedAt), {
         discard: true,
         concurrency: 1,

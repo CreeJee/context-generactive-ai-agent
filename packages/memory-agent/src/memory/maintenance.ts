@@ -44,8 +44,8 @@ const make = Effect.gen(function* () {
   const version = memoryRepairVersion;
   const meaningful = sql.literal(meaningfulEntryFilter);
   const nonBlankTarget = sql.literal(nonBlankTextSql("target.text"));
-  const memoryToolEcho = sql.literal(suppressedMemoryToolSql("memory_entry.detail"));
-  const removedMemo = sql.literal(removedMemoSql("memory_entry.detail"));
+  const memoryToolEcho = sql.literal(suppressedMemoryToolSql("memory_node.detail"));
+  const removedMemo = sql.literal(removedMemoSql("memory_node.detail"));
   const repaired = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.mapError(effect, (cause) => MemoryRepairFailed.make({ cause }));
 
@@ -71,86 +71,86 @@ const make = Effect.gen(function* () {
     sql`UPDATE memory_maintenance SET status = ${status}, error = ${error}
       WHERE version = ${version}`;
 
-  const memoryEntriesAfter = SqlSchema.findAll({
+  const memoryNodesAfter = SqlSchema.findAll({
     Request: Schema.Struct({ after: Schema.Finite, through: Schema.Finite }),
     Result: Position,
-    execute: ({ after, through }) => sql`SELECT seq, id FROM memory_entries
+    execute: ({ after, through }) => sql`SELECT seq, id FROM memory_nodes
       WHERE seq > ${after} AND seq <= ${through} ORDER BY seq LIMIT ${batchSize}`,
   });
   const emptyEntry = (id: string) =>
     Effect.map(
-      sql`SELECT 1 FROM memory_entries memory_entry WHERE memory_entry.id = ${id} AND NOT (${meaningful})`,
+      sql`SELECT 1 FROM memory_nodes memory_node WHERE memory_node.id = ${id} AND NOT (${meaningful})`,
       (rows) => rows.length > 0,
     );
   // Stores older than the rule recorded their reads without it.
   const supersedeEarlierReads = yield* createSupersededReads;
 
-  /** One memory entry's repairs, in the batch's transaction. */
+  /** One memory node's repairs, in the batch's transaction. */
   const repairEntry = Effect.fnUntraced(function* (id: string) {
     // Remember only topics affected by empty-source links, not every orphan topic.
     yield* Effect.when(
       sql`
-        INSERT INTO memory_topic_candidates (memory_entry_seq)
-        SELECT t.seq FROM memory_links e JOIN memory_entries t ON t.id = e.to_id
+        INSERT INTO memory_topic_candidates (memory_node_seq)
+        SELECT t.seq FROM memory_edges e JOIN memory_nodes t ON t.id = e.to_id
         WHERE e.from_id = ${id} AND e.origin = 'llm' AND e.kind = 'about' AND t.kind = 'topic'
         ON CONFLICT DO NOTHING`,
       emptyEntry(id),
     );
     yield* sql`
-      INSERT INTO memory_link_repairs
+      INSERT INTO memory_edge_repairs
         (version, from_id, to_id, kind, origin, weight, created_at, action, replacement_added)
       SELECT ${version}, e.from_id, e.to_id, e.kind, e.origin, e.weight, e.created_at,
         CASE WHEN e.kind = 'returns' THEN 'reverse' ELSE 'suppress' END,
         CASE WHEN e.kind = 'returns' THEN NOT EXISTS (
-          SELECT 1 FROM memory_links canonical WHERE canonical.from_id = e.to_id
+          SELECT 1 FROM memory_edges canonical WHERE canonical.from_id = e.to_id
           AND canonical.to_id = e.from_id AND canonical.kind = e.kind) ELSE 0 END
-      FROM memory_links e JOIN memory_entries memory_entry ON memory_entry.id = e.from_id JOIN memory_entries target ON target.id = e.to_id
-      WHERE memory_entry.id = ${id} AND (
-        (e.kind = 'returns' AND e.origin = 'structure' AND memory_entry.kind = 'tool_result'
-          AND target.kind = 'tool_call' AND memory_entry.project_id = target.project_id
-          AND memory_entry.session_id = target.session_id)
+      FROM memory_edges e JOIN memory_nodes memory_node ON memory_node.id = e.from_id JOIN memory_nodes target ON target.id = e.to_id
+      WHERE memory_node.id = ${id} AND (
+        (e.kind = 'returns' AND e.origin = 'structure' AND memory_node.kind = 'tool_result'
+          AND target.kind = 'tool_call' AND memory_node.project_id = target.project_id
+          AND memory_node.session_id = target.session_id)
         OR (e.origin = 'llm' AND (NOT (${meaningful}) OR NOT (${nonBlankTarget})))
       ) ON CONFLICT DO NOTHING`;
     yield* sql`
       INSERT INTO memory_interpretation_repairs (version, interpretation_id, previous_status)
       SELECT ${version}, i.id, i.status FROM interpretations i
-      JOIN memory_link_repairs r ON r.version = ${version} AND r.from_id = i.memory_entry_id
+      JOIN memory_edge_repairs r ON r.version = ${version} AND r.from_id = i.memory_node_id
         AND r.to_id = i.target_id AND r.kind = i.kind AND r.action = 'suppress'
-      WHERE i.memory_entry_id = ${id} AND i.status = 'applied' ON CONFLICT DO NOTHING`;
+      WHERE i.memory_node_id = ${id} AND i.status = 'applied' ON CONFLICT DO NOTHING`;
     yield* sql`
-      UPDATE interpretations SET status = 'unconfirmed' WHERE memory_entry_id = ${id} AND id IN (
+      UPDATE interpretations SET status = 'unconfirmed' WHERE memory_node_id = ${id} AND id IN (
         SELECT interpretation_id FROM memory_interpretation_repairs WHERE version = ${version})`;
     yield* sql`
-      INSERT INTO memory_links (from_id, to_id, kind, origin, weight, created_at)
-      SELECT to_id, from_id, kind, origin, weight, created_at FROM memory_link_repairs
+      INSERT INTO memory_edges (from_id, to_id, kind, origin, weight, created_at)
+      SELECT to_id, from_id, kind, origin, weight, created_at FROM memory_edge_repairs
       WHERE version = ${version} AND from_id = ${id} AND action = 'reverse' ON CONFLICT DO NOTHING`;
     yield* sql`
-      DELETE FROM memory_links WHERE from_id = ${id} AND EXISTS (
-        SELECT 1 FROM memory_link_repairs r WHERE r.version = ${version}
-        AND r.from_id = memory_links.from_id AND r.to_id = memory_links.to_id AND r.kind = memory_links.kind)`;
+      DELETE FROM memory_edges WHERE from_id = ${id} AND EXISTS (
+        SELECT 1 FROM memory_edge_repairs r WHERE r.version = ${version}
+        AND r.from_id = memory_edges.from_id AND r.to_id = memory_edges.to_id AND r.kind = memory_edges.kind)`;
     yield* sql`
-      DELETE FROM interpret_jobs WHERE memory_entry_id = ${id} AND EXISTS (
-        SELECT 1 FROM memory_entries memory_entry WHERE memory_entry.id = interpret_jobs.memory_entry_id AND NOT (${meaningful}))`;
+      DELETE FROM interpret_jobs WHERE memory_node_id = ${id} AND EXISTS (
+        SELECT 1 FROM memory_nodes memory_node WHERE memory_node.id = interpret_jobs.memory_node_id AND NOT (${meaningful}))`;
     yield* supersedeEarlierReads(id);
     yield* sql`
-      INSERT INTO suppressed_memory_entries (memory_entry_seq, version, reason)
-      SELECT memory_entry.seq, ${version}, 'memory_tool_echo' FROM memory_entries memory_entry
-      WHERE memory_entry.id = ${id} AND memory_entry.kind IN ('tool_call', 'tool_result') AND ${memoryToolEcho}
+      INSERT INTO suppressed_memory_nodes (memory_node_seq, version, reason)
+      SELECT memory_node.seq, ${version}, 'memory_tool_echo' FROM memory_nodes memory_node
+      WHERE memory_node.id = ${id} AND memory_node.kind IN ('tool_call', 'tool_result') AND ${memoryToolEcho}
       ON CONFLICT DO NOTHING`;
     yield* sql`
-      INSERT INTO suppressed_memory_entries (memory_entry_seq, version, reason)
-      SELECT memory_entry.seq, ${version}, 'removed_memo' FROM memory_entries memory_entry
-      WHERE memory_entry.id = ${id} AND memory_entry.kind = 'note' AND ${removedMemo}
+      INSERT INTO suppressed_memory_nodes (memory_node_seq, version, reason)
+      SELECT memory_node.seq, ${version}, 'removed_memo' FROM memory_nodes memory_node
+      WHERE memory_node.id = ${id} AND memory_node.kind = 'note' AND ${removedMemo}
       ON CONFLICT DO NOTHING`;
   });
 
   // Version 1 also suppressed every cross-session correction it could not tie to the same
   // decision. Those with a meaningful source and target were suppressed for that reason alone.
   const demotedAcrossSessions = sql.literal(`
-    FROM memory_link_repairs r
-    JOIN memory_entries memory_entry ON memory_entry.id = r.from_id JOIN memory_entries target ON target.id = r.to_id
+    FROM memory_edge_repairs r
+    JOIN memory_nodes memory_node ON memory_node.id = r.from_id JOIN memory_nodes target ON target.id = r.to_id
     WHERE r.version = 1 AND r.action = 'suppress' AND r.kind IN ('corrects', 'retracts')
-      AND memory_entry.session_id IS NOT target.session_id
+      AND memory_node.session_id IS NOT target.session_id
       AND ${meaningfulEntryFilter} AND ${nonBlankTextSql("target.text")}`);
   /** Undoes version 1's cross-session demotions. Running it again finds nothing left to undo. */
   const restoreCrossSession = indexer.exclusive(
@@ -161,61 +161,61 @@ const make = Effect.gen(function* () {
             SELECT ir.interpretation_id FROM memory_interpretation_repairs ir
             JOIN interpretations i ON i.id = ir.interpretation_id
             WHERE ir.version = 1 AND EXISTS (SELECT 1 ${demotedAcrossSessions}
-              AND r.from_id = i.memory_entry_id AND r.to_id = i.target_id AND r.kind = i.kind))`;
+              AND r.from_id = i.memory_node_id AND r.to_id = i.target_id AND r.kind = i.kind))`;
         yield* sql`
-          INSERT INTO memory_links (from_id, to_id, kind, origin, weight, created_at)
+          INSERT INTO memory_edges (from_id, to_id, kind, origin, weight, created_at)
           SELECT r.from_id, r.to_id, r.kind, r.origin, r.weight, r.created_at ${demotedAcrossSessions}
           ON CONFLICT DO NOTHING`;
         yield* sql`
           DELETE FROM memory_interpretation_repairs WHERE version = 1 AND interpretation_id IN (
             SELECT i.id FROM interpretations i WHERE EXISTS (SELECT 1 ${demotedAcrossSessions}
-              AND r.from_id = i.memory_entry_id AND r.to_id = i.target_id AND r.kind = i.kind))`;
+              AND r.from_id = i.memory_node_id AND r.to_id = i.target_id AND r.kind = i.kind))`;
         yield* sql`
-          DELETE FROM memory_link_repairs
+          DELETE FROM memory_edge_repairs
           WHERE rowid IN (SELECT r.rowid ${demotedAcrossSessions})`;
       }).pipe(sql.withTransaction),
     ),
   );
 
-  // Drive from the small work queue, including when it is empty, instead of scanning all memory entries.
+  // Drive from the small work queue, including when it is empty, instead of scanning all memory nodes.
   const topics = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Position,
     execute: () => sql`
-      SELECT memory_entry.seq, memory_entry.id FROM memory_topic_candidates c CROSS JOIN memory_entries memory_entry ON memory_entry.seq = c.memory_entry_seq
-      ORDER BY c.memory_entry_seq LIMIT ${batchSize}`,
+      SELECT memory_node.seq, memory_node.id FROM memory_topic_candidates c CROSS JOIN memory_nodes memory_node ON memory_node.seq = c.memory_node_seq
+      ORDER BY c.memory_node_seq LIMIT ${batchSize}`,
   });
   const retireTopic = Effect.fnUntraced(function* (seq: number) {
     yield* sql`
-      INSERT INTO suppressed_memory_entries (memory_entry_seq, version, reason)
-      SELECT memory_entry.seq, ${version}, 'empty_statement_topic' FROM memory_entries memory_entry WHERE memory_entry.seq = ${seq}
-        AND memory_entry.kind = 'topic'
-        AND json_extract(memory_entry.detail, '$.memoryCandidateId') IS NULL
-        AND json_extract(memory_entry.detail, '$.authorizedByUserEntryId') IS NULL
-        AND NOT EXISTS (SELECT 1 FROM memory_entry_refs r WHERE r.memory_entry_id = memory_entry.id)
-        AND NOT EXISTS (SELECT 1 FROM memory_links e WHERE e.from_id = memory_entry.id OR e.to_id = memory_entry.id)
+      INSERT INTO suppressed_memory_nodes (memory_node_seq, version, reason)
+      SELECT memory_node.seq, ${version}, 'empty_statement_topic' FROM memory_nodes memory_node WHERE memory_node.seq = ${seq}
+        AND memory_node.kind = 'topic'
+        AND json_extract(memory_node.detail, '$.memoryCandidateId') IS NULL
+        AND json_extract(memory_node.detail, '$.authorizedByUserEntryId') IS NULL
+        AND NOT EXISTS (SELECT 1 FROM memory_node_refs r WHERE r.memory_node_id = memory_node.id)
+        AND NOT EXISTS (SELECT 1 FROM memory_edges e WHERE e.from_id = memory_node.id OR e.to_id = memory_node.id)
       ON CONFLICT DO NOTHING`;
     yield* sql`
-      INSERT INTO memory_vector_removals (memory_entry_seq, embedder)
-      SELECT memory_entry_vector.memory_entry_seq, memory_entry_vector.embedder FROM memory_entry_vectors memory_entry_vector
-      JOIN suppressed_memory_entries suppressed_entry ON suppressed_entry.memory_entry_seq = memory_entry_vector.memory_entry_seq
-      WHERE memory_entry_vector.memory_entry_seq = ${seq} ON CONFLICT DO NOTHING`;
-    yield* sql`DELETE FROM memory_topic_candidates WHERE memory_entry_seq = ${seq}`;
+      INSERT INTO memory_vector_removals (memory_node_seq, embedder)
+      SELECT memory_node_vector.memory_node_seq, memory_node_vector.embedder FROM memory_node_vectors memory_node_vector
+      JOIN suppressed_memory_nodes suppressed_entry ON suppressed_entry.memory_node_seq = memory_node_vector.memory_node_seq
+      WHERE memory_node_vector.memory_node_seq = ${seq} ON CONFLICT DO NOTHING`;
+    yield* sql`DELETE FROM memory_topic_candidates WHERE memory_node_seq = ${seq}`;
   });
   const update = (afterSeq: number, scanned: number) => sql`
     UPDATE memory_maintenance SET after_seq = ${afterSeq}, scanned = scanned + ${scanned},
-      repaired_links = (SELECT count(*) FROM memory_link_repairs
+      repaired_links = (SELECT count(*) FROM memory_edge_repairs
         WHERE version = ${version} AND action = 'reverse'),
-      suppressed_links = (SELECT count(*) FROM memory_link_repairs
+      suppressed_links = (SELECT count(*) FROM memory_edge_repairs
 WHERE version = ${version} AND action = 'suppress'),
-      retired_topics = (SELECT count(*) FROM suppressed_memory_entries
+      retired_topics = (SELECT count(*) FROM suppressed_memory_nodes
 WHERE version = ${version} AND reason = 'empty_statement_topic')
     WHERE version = ${version}`;
 
   const batch = Effect.gen(function* () {
     const current = yield* repaired(progress);
     const rows = yield* repaired(
-      memoryEntriesAfter({ after: current.after_seq, through: current.through_seq }),
+      memoryNodesAfter({ after: current.after_seq, through: current.through_seq }),
     );
     const candidates = yield* repaired(topics());
     if (rows.length === 0 && candidates.length === 0) return false;
@@ -223,7 +223,7 @@ WHERE version = ${version} AND reason = 'empty_statement_topic')
       Effect.gen(function* () {
         yield* repaired(
           Effect.gen(function* () {
-            yield* Effect.forEach(rows, (memoryEntry) => repairEntry(memoryEntry.id), {
+            yield* Effect.forEach(rows, (memoryNode) => repairEntry(memoryNode.id), {
               discard: true,
               concurrency: 1,
             });
@@ -246,14 +246,14 @@ WHERE version = ${version} AND reason = 'empty_statement_topic')
     yield* setStatus(
       "failed",
       i18n._(msg`그래프 정리를 완료하지 못했습니다. 다음 시작 시 다시 시도합니다.`),
-    ).pipe(Effect.catch(logFailure("Memory link maintenance status not saved")));
+    ).pipe(Effect.catch(logFailure("Memory edge maintenance status not saved")));
     yield* events.publishGlobal("embedding");
   });
 
   const run = Effect.gen(function* () {
     yield* restoreCrossSession;
     yield* repaired(sql`INSERT INTO memory_maintenance (version, through_seq, status)
-      SELECT ${version}, coalesce(max(seq), 0), 'pending' FROM memory_entries WHERE true
+      SELECT ${version}, coalesce(max(seq), 0), 'pending' FROM memory_nodes WHERE true
       ON CONFLICT DO NOTHING`);
     if ((yield* repaired(progress)).status === "completed") return;
     yield* repaired(setStatus("running"));
@@ -267,12 +267,12 @@ WHERE version = ${version} AND reason = 'empty_statement_topic')
     // The next start retries a failed or broken run. Logs carry the tag only: causes hold SQL.
     // A defect stays in the run's exit after the status is saved.
     Effect.catch((error) =>
-      Effect.andThen(failed, logFailure("Memory link maintenance failed")(error)),
+      Effect.andThen(failed, logFailure("Memory edge maintenance failed")(error)),
     ),
     Effect.tapDefect(() =>
       Effect.andThen(
         failed,
-        Effect.logWarning("Memory link maintenance failed", { error: "Defect" }),
+        Effect.logWarning("Memory edge maintenance failed", { error: "Defect" }),
       ),
     ),
     permit.withPermits(1),
@@ -302,7 +302,7 @@ WHERE version = ${version} AND reason = 'empty_statement_topic')
 
 /**
  * Automatic, local repairs of links older versions wrote wrongly. They only fix what has no use,
- * so every store runs them; original memory entries are never deleted or rewritten.
+ * so every store runs them; original memory nodes are never deleted or rewritten.
  */
 export class MemoryMaintenance extends Context.Service<
   MemoryMaintenance,

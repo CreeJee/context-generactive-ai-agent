@@ -223,12 +223,12 @@ const conversationRows = Effect.fnUntraced(function* (sessionId: string) {
       sessionId,
     ),
     summary: yield* rows(
-      `SELECT text, next_statement, next_statement_memory_entry_id, next_call_id FROM session_summaries
+      `SELECT text, next_statement, next_statement_memory_node_id, next_call_id FROM session_summaries
        WHERE session_id = ?`,
       sessionId,
     ),
-    memoryEntries: yield* rows(
-      "SELECT kind, run_id, text, detail FROM memory_entries WHERE session_id = ? ORDER BY seq",
+    memoryNodes: yield* rows(
+      "SELECT kind, run_id, text, detail FROM memory_nodes WHERE session_id = ? ORDER BY seq",
       sessionId,
     ),
     subagents: yield* rows(

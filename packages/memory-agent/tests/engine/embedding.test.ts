@@ -30,7 +30,7 @@ import { localModel, modelFile } from "../../src/memory/embedding/models.ts";
 import { Indexer, IndexingError } from "../../src/memory/embedding/indexer.ts";
 import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
-import { MemoryEntries, type MemoryEntryKind } from "../../src/memory/entries.ts";
+import { MemoryNodes, type MemoryNodeKind } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { readStructuredEvidence } from "../../src/memory/evidence.ts";
 import { memoryAgentLayer } from "../../src/layers.ts";
@@ -46,22 +46,22 @@ const texts = [
   "cargo build failed: cargo not found on PATH",
 ];
 
-const said = (kind: MemoryEntryKind) => (text: string) => ({ kind, text });
+const said = (kind: MemoryNodeKind) => (text: string) => ({ kind, text });
 
 /**
- * Index whatever earlier tests left pending, then append `memory entries` to a fresh session. The vector
+ * Index whatever earlier tests left pending, then append `memory nodes` to a fresh session. The vector
  * index belongs to the whole agent, so a test sharing it counts from the returned `size`.
  */
 const seeded = Effect.fnUntraced(function* (
-  memoryEntries: ReadonlyArray<{ readonly kind: MemoryEntryKind; readonly text: string }>,
+  memoryNodes: ReadonlyArray<{ readonly kind: MemoryNodeKind; readonly text: string }>,
 ) {
   const { project } = yield* TestEnv;
   yield* (yield* Indexer).indexAll();
   const session = yield* (yield* Sessions).create(project.id);
-  const append = yield* MemoryEntries;
+  const append = yield* MemoryNodes;
   const size = (yield* VectorIndex).size();
   const stored = yield* Effect.forEach(
-    memoryEntries,
+    memoryNodes,
     ({ kind, text }) => append.append({ projectId: project.id, sessionId: session.id, kind, text }),
     { concurrency: 1 },
   );
@@ -74,7 +74,7 @@ const nearest = Effect.fnUntraced(function* (query: string) {
 });
 
 testAgent({ vectorIndex: nativeVectorIndexLayer })("Indexer + VectorIndex", (it) => {
-  it.effect("indexes non-empty memory entries once and finds the closest one", () =>
+  it.effect("indexes non-empty memory nodes once and finds the closest one", () =>
     Effect.gen(function* () {
       const { stored } = yield* seeded(texts.map(said("user")));
       const indexer = yield* Indexer;
@@ -104,8 +104,8 @@ testAgent({ vectorIndex: nativeVectorIndexLayer })("Indexer + VectorIndex", (it)
       );
       const indexer = yield* Indexer;
       expect(yield* indexer.pending).toBe(3);
-      // A vector from another model (the other mode) does not make a memory entry indexed for this one.
-      yield* sqlRun("INSERT INTO memory_entry_vectors VALUES (?, 'another-model')", stored[0].seq);
+      // A vector from another model (the other mode) does not make a memory node indexed for this one.
+      yield* sqlRun("INSERT INTO memory_node_vectors VALUES (?, 'another-model')", stored[0].seq);
       expect(yield* indexer.pending).toBe(3);
       yield* indexer.indexAll();
       expect(yield* indexer.pending).toBe(0);
@@ -160,7 +160,7 @@ testAgent({ vectorIndex: nativeVectorIndexLayer })(
 );
 
 testAgent({ vectorIndex: nativeVectorIndexLayer })(
-  "an index an older build filled with tool memory entries",
+  "an index an older build filled with tool memory nodes",
   (it) => {
     it.effect("keeps only the statements", () =>
       Effect.gen(function* () {
@@ -177,17 +177,17 @@ testAgent({ vectorIndex: nativeVectorIndexLayer })(
         const [first, second] = yield* embedder.embed([statement.text, call.text], "document");
         yield* vectors.add([statement.seq, call.seq], [first, second]);
         yield* vectors.save;
-        const mark = "INSERT INTO memory_entry_vectors VALUES (?, ?)";
+        const mark = "INSERT INTO memory_node_vectors VALUES (?, ?)";
         yield* sqlRun(mark, statement.seq, embedder.identity);
         yield* sqlRun(mark, call.seq, embedder.identity);
-        // The migration that stopped embedding tool memory entries, as an upgrade runs it.
+        // The migration that stopped embedding tool memory nodes, as an upgrade runs it.
         const cleanup = migrations.find((step) => step.includes("DELETE FROM node_vectors"));
         expect(cleanup).toBeDefined();
         yield* sqlExec(
           cleanup!
-            .replaceAll("node_vectors", "memory_entry_vectors")
-            .replaceAll("node_seq", "memory_entry_seq")
-            .replaceAll("nodes", "memory_entries"),
+            .replaceAll("node_vectors", "memory_node_vectors")
+            .replaceAll("node_seq", "memory_node_seq")
+            .replaceAll("nodes", "memory_nodes"),
         );
 
         yield* env.reopen;
@@ -267,7 +267,7 @@ testAgent({ embedder: lateEmbedder, vectorIndex: nativeVectorIndexLayer })(
   "late embedding",
   (it) => {
     it.effect(
-      "revalidates late embedding once per batch and preserves vector positions for unchanged memory entries",
+      "revalidates late embedding once per batch and preserves vector positions for unchanged memory nodes",
       () =>
         Effect.gen(function* () {
           const {
@@ -285,8 +285,8 @@ testAgent({ embedder: lateEmbedder, vectorIndex: nativeVectorIndexLayer })(
           /** Use the permitted text-redaction path; the immutable evidence triggers stay on. */
           const redact = Effect.fnUntraced(function* (seq: number, text: string) {
             yield* sqlRun("INSERT INTO secret_redaction_permits VALUES (?)", seq);
-            yield* sqlRun("UPDATE memory_entries SET text=? WHERE seq=?", text, seq);
-            yield* sqlRun("DELETE FROM secret_redaction_permits WHERE memory_entry_seq=?", seq);
+            yield* sqlRun("UPDATE memory_nodes SET text=? WHERE seq=?", text, seq);
+            yield* sqlRun("DELETE FROM secret_redaction_permits WHERE memory_node_seq=?", seq);
           });
           const sql = yield* SqlClient.SqlClient;
           yield* Ref.set(
@@ -300,11 +300,11 @@ testAgent({ embedder: lateEmbedder, vectorIndex: nativeVectorIndexLayer })(
                 // Referenced evidence keeps its FKs; redaction makes it no longer meaningful.
                 yield* redact(emptied.seq, " \t\n");
                 yield* sqlRun(
-                  "INSERT INTO suppressed_memory_entries(memory_entry_seq,version,reason) VALUES(?,1,'fixture')",
+                  "INSERT INTO suppressed_memory_nodes(memory_node_seq,version,reason) VALUES(?,1,'fixture')",
                   suppressed.seq,
                 );
                 yield* sqlRun(
-                  "INSERT INTO memory_entry_vectors VALUES(?,?)",
+                  "INSERT INTO memory_node_vectors VALUES(?,?)",
                   recorded.seq,
                   lateIdentity,
                 );
@@ -319,13 +319,11 @@ testAgent({ embedder: lateEmbedder, vectorIndex: nativeVectorIndexLayer })(
           ]);
           expect(
             yield* sqlAll(
-              "SELECT memory_entry_seq FROM memory_entry_vectors WHERE embedder=? ORDER BY memory_entry_seq",
+              "SELECT memory_node_seq FROM memory_node_vectors WHERE embedder=? ORDER BY memory_node_seq",
               lateIdentity,
             ),
-          ).toEqual([{ memory_entry_seq: stable.seq }, { memory_entry_seq: recorded.seq }]);
-          expect(yield* sqlAll("SELECT memory_entry_seq FROM secret_redaction_permits")).toEqual(
-            [],
-          );
+          ).toEqual([{ memory_node_seq: stable.seq }, { memory_node_seq: recorded.seq }]);
+          expect(yield* sqlAll("SELECT memory_node_seq FROM secret_redaction_permits")).toEqual([]);
           yield* Ref.set(lateEdits, Effect.void);
           expect(yield* indexer.indexBatch(16)).toBe(1);
           expect(index.size()).toBe(3);
@@ -369,7 +367,7 @@ testAgent({ vectorIndex: nativeVectorIndexLayer })("vector publication", (it) =>
               Effect.sync(() => expect(exists).toBe(true)).pipe(
                 Effect.andThen(
                   sqlRun(
-                    "INSERT INTO memory_entry_vectors VALUES (?,?)",
+                    "INSERT INTO memory_node_vectors VALUES (?,?)",
                     first.seq,
                     embedder.identity,
                   ),
@@ -397,10 +395,10 @@ testAgent({ vectorIndex: nativeVectorIndexLayer })("vector publication", (it) =>
       expect(vectors.size()).toBe(2);
       expect(
         yield* sqlAll(
-          "SELECT memory_entry_seq FROM memory_entry_vectors WHERE embedder=?",
+          "SELECT memory_node_seq FROM memory_node_vectors WHERE embedder=?",
           embedder.identity,
         ),
-      ).toEqual([{ memory_entry_seq: first.seq }]);
+      ).toEqual([{ memory_node_seq: first.seq }]);
     }),
   );
 });
@@ -443,11 +441,11 @@ describe.skipIf(!cachedModels.cpu)("real model chunk retrieval", () => {
       () =>
         Effect.gen(function* () {
           const { project, session } = yield* TestEnv;
-          const memoryEntries = yield* MemoryEntries;
+          const memoryNodes = yield* MemoryNodes;
           const body =
             "창고의 재고와 주문 처리 상태를 확인했습니다. ".repeat(600) +
             "최종 결정: 다음 배포는 목요일 오전에 진행합니다.";
-          const target = yield* memoryEntries.append({
+          const target = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "user",
@@ -460,7 +458,7 @@ describe.skipIf(!cachedModels.cpu)("real model chunk retrieval", () => {
               "빌드 오류를 해결하고 테스트를 통과했습니다.",
             ],
             (text) =>
-              memoryEntries.append({
+              memoryNodes.append({
                 projectId: project.id,
                 sessionId: session.id,
                 kind: "user",

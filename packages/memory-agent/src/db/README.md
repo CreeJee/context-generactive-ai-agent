@@ -18,7 +18,7 @@
 
 ## 표를 더할 때
 
-- `memory_entries`는 고치지 않는다. `memory_entries.seq`는 벡터 색인의 id이기도 해서, 지운 행의 번호를 다시 쓰면 다른 글의 벡터를 가리킨다. `memory_entries`를 다시 만드는 단계는 AUTOINCREMENT 값도 옮긴다.
-- 글자 색인이 볼 변경은 트리거가 `lexical_changes`에 적는다. 트리거를 거치지 않고 `memory_entries`를 바꾸면 검색이 옛 내용을 찾는다.
+- `memory_nodes`는 고치지 않는다. `memory_nodes.seq`는 벡터 색인의 id이기도 해서, 지운 행의 번호를 다시 쓰면 다른 글의 벡터를 가리킨다. `memory_nodes`를 다시 만드는 단계는 AUTOINCREMENT 값도 옮긴다.
+- 글자 색인이 볼 변경은 트리거가 `lexical_changes`에 적는다. 트리거를 거치지 않고 `memory_nodes`를 바꾸면 검색이 옛 내용을 찾는다.
 - 채웠다가 비우는 표는 `planner-statistics.ts`의 `drainedTables`에 더한다. 거의 비었을 때 잰 통계로 고른 실행 계획은 표가 찬 뒤에 매번 전체를 읽는다.
 - 전체 `VACUUM`은 돌리지 않는다. 파일이 큰 만큼 엔진이 멈춘다. 빈 페이지는 `free-pages.ts`가 조금씩 돌려주고, `auto_vacuum`이 켜진 새 파일에서만 동작한다.

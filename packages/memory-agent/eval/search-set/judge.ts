@@ -1,7 +1,7 @@
 /**
  * Grades the pooled results of every need with the model: the top `depth` ids of each item of the
- * need in each run, and the need's known memory entries. Pairs already graded are not asked again, so a new
- * search system's run only costs the memory entries no earlier system returned. A second model can grade a
+ * need in each run, and the need's known memory nodes. Pairs already graded are not asked again, so a new
+ * search system's run only costs the memory nodes no earlier system returned. A second model can grade a
  * share of the same pairs into its own file, and `agreement` compares the two.
  */
 import * as Num from "effect/Number";
@@ -27,7 +27,7 @@ import {
   setFiles,
 } from "./files.ts";
 import { answerObject, EvalModel } from "./model.ts";
-import { type MemoryEntryRecord, memoryEntryRecords } from "./memory-entries.ts";
+import { type MemoryNodeRecord, memoryNodeRecords } from "./memory-nodes.ts";
 
 /** Records per model call. */
 const batchSize = 10;
@@ -59,19 +59,19 @@ const needFraming = {
 
 const needText = (need: Need) => needFraming[need.kind](need.description);
 
-const recordText = (record: MemoryEntryRecord, n: number) =>
+const recordText = (record: MemoryNodeRecord, n: number) =>
   `[${n}] ${record.kind}, ${record.created_at.slice(0, 10)}\n${
     record.text.length > recordCharacters
       ? `${record.text.slice(0, recordCharacters)}…`
       : record.text
   }`;
 
-const pairKey = (need: string, memoryEntry: string) => `${need}\u0000${memoryEntry}`;
+const pairKey = (need: string, memoryNode: string) => `${need}\u0000${memoryNode}`;
 
 /** One need and the records of it still to grade. */
 interface Work {
   readonly need: Need;
-  readonly records: ReadonlyArray<MemoryEntryRecord>;
+  readonly records: ReadonlyArray<MemoryNodeRecord>;
 }
 
 /** Grades the work's records in batches and appends the grades to `file` as each batch ends. */
@@ -106,7 +106,7 @@ const gradeBatches = Effect.fn("searchSet.gradeBatches")(function* (
             return batch.flatMap((record, index) =>
               Option.toArray(HashMap.get(grades, index + 1)).map((grade): Judgment => ({
                 need: need.need,
-                memoryEntry: record.id,
+                memoryNode: record.id,
                 grade,
                 judge: model.name,
               })),
@@ -132,7 +132,7 @@ export interface JudgeInput {
 
 /**
  * Grades every pooled pair not graded yet: the top `depth` ids of the named runs (all runs when none
- * are named) for each item, and each need's known memory entries.
+ * are named) for each item, and each need's known memory nodes.
  */
 export const judgePools = Effect.fn("searchSet.judge")(function* ({
   storage,
@@ -156,25 +156,25 @@ export const judgePools = Effect.fn("searchSet.judge")(function* ({
   const pooled = Arr.groupBy(
     ranked.flatMap((row) =>
       Option.toArray(HashMap.get(needOf, row.item)).flatMap((need) =>
-        row.ids.slice(0, depth).map((memoryEntry) => ({ need, memoryEntry })),
+        row.ids.slice(0, depth).map((memoryNode) => ({ need, memoryNode })),
       ),
     ),
     ({ need }) => need,
   );
   const judged = HashSet.fromIterable(
-    Iterable.map(yield* readRows(files.judgments), ({ need, memoryEntry }) =>
-      pairKey(need, memoryEntry),
+    Iterable.map(yield* readRows(files.judgments), ({ need, memoryNode }) =>
+      pairKey(need, memoryNode),
     ),
   );
   const work = yield* Effect.forEach(
     yield* readRows(files.needs),
     (need) =>
       Effect.map(
-        memoryEntryRecords(
+        memoryNodeRecords(
           Arr.dedupe([
             ...need.known,
-            ...(pooled[need.need] ?? []).map(({ memoryEntry }) => memoryEntry),
-          ]).filter((memoryEntry) => !HashSet.has(judged, pairKey(need.need, memoryEntry))),
+            ...(pooled[need.need] ?? []).map(({ memoryNode }) => memoryNode),
+          ]).filter((memoryNode) => !HashSet.has(judged, pairKey(need.need, memoryNode))),
         ),
         (records): Work => ({ need, records }),
       ),
@@ -209,12 +209,12 @@ export const judgeCheck = Effect.fn("searchSet.judgeCheck")(function* ({
   const files = setFiles(storage);
   const file = files.check(model.name);
   const checked = HashSet.fromIterable(
-    Iterable.map(yield* readRows(file), ({ need, memoryEntry }) => pairKey(need, memoryEntry)),
+    Iterable.map(yield* readRows(file), ({ need, memoryNode }) => pairKey(need, memoryNode)),
   );
   const pending = Arr.groupBy(
     (yield* readRows(files.judgments)).filter(
-      ({ need, memoryEntry }) =>
-        inShare(need, share) && !HashSet.has(checked, pairKey(need, memoryEntry)),
+      ({ need, memoryNode }) =>
+        inShare(need, share) && !HashSet.has(checked, pairKey(need, memoryNode)),
     ),
     ({ need }) => need,
   );
@@ -222,7 +222,7 @@ export const judgeCheck = Effect.fn("searchSet.judgeCheck")(function* ({
     (yield* readRows(files.needs)).filter((need) => Object.hasOwn(pending, need.need)),
     (need) =>
       Effect.map(
-        memoryEntryRecords(pending[need.need].map(({ memoryEntry }) => memoryEntry)),
+        memoryNodeRecords(pending[need.need].map(({ memoryNode }) => memoryNode)),
         (records): Work => ({
           need,
           records,
@@ -250,12 +250,12 @@ export const agreement = Effect.fn("searchSet.agreement")(function* ({
   const files = setFiles(storage);
   const main = HashMap.fromIterable(
     Iterable.map(yield* readRows(files.judgments), (row) => [
-      pairKey(row.need, row.memoryEntry),
+      pairKey(row.need, row.memoryNode),
       row.grade,
     ]),
   );
   const pairs = (yield* readRows(files.check(model))).flatMap((row) =>
-    Option.toArray(HashMap.get(main, pairKey(row.need, row.memoryEntry))).map(
+    Option.toArray(HashMap.get(main, pairKey(row.need, row.memoryNode))).map(
       (first) => [first, row.grade] as const,
     ),
   );

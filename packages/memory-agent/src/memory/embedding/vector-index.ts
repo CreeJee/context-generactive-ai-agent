@@ -106,7 +106,7 @@ export class VectorIndexError extends Schema.TaggedError<
 }
 
 export interface VectorHit {
-  /** `memory_entries.seq` of the matched memory entry. */
+  /** `memory_nodes.seq` of the matched memory node. */
   readonly seq: number;
   /** Inner product of normalized vectors, i.e. cosine similarity. */
   readonly score: number;

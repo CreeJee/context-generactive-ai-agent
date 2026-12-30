@@ -1,8 +1,8 @@
-//! The Tantivy lexical index of the memory entries. SQLite stays the source of truth: the host
-//! journals every change of a memory entry and applies the journal here in bounded batches, and a read
+//! The Tantivy lexical index of the memory nodes. SQLite stays the source of truth: the host
+//! journals every change of a memory node and applies the journal here in bounded batches, and a read
 //! checks every hit against its SQLite snapshot.
 //!
-//! One index of every searchable memory entry, with `ngram` (lowercased three-character grams with
+//! One index of every searchable memory node, with `ngram` (lowercased three-character grams with
 //! positions, as FTS5's trigram, so a term is searched as the phrase of its grams) and `lindera`
 //! (terms made by Kiwi's rules from Lindera's ko-dic morphemes). `seq` and `project` are fast
 //! fields; the project is filtered while collecting, and every matching document is scored:
@@ -321,7 +321,7 @@ fn schema() -> (Schema, Fields) {
     )
 }
 
-/// A memory entry as the host sends it to be indexed.
+/// A memory node as the host sends it to be indexed.
 #[napi(object)]
 pub struct LexicalDocument {
     pub seq: i64,
@@ -495,7 +495,7 @@ impl Lexical {
         let analyzing = Instant::now();
         let built = documents
             .iter()
-            .map(|memory_entry| self.document(memory_entry))
+            .map(|memory_node| self.document(memory_node))
             .collect::<Failed<Vec<_>>>()?;
         let analyze_ms = ms(analyzing);
         let writing = Instant::now();
@@ -503,7 +503,7 @@ impl Lexical {
         let writer = writer.as_mut().ok_or_else(read_only)?;
         for value in removed
             .iter()
-            .chain(documents.iter().map(|memory_entry| &memory_entry.seq))
+            .chain(documents.iter().map(|memory_node| &memory_node.seq))
         {
             writer.delete_term(Term::from_field_u64(self.fields.seq, seq(*value)?));
         }
@@ -524,14 +524,14 @@ impl Lexical {
         })
     }
 
-    fn document(&self, memory_entry: &LexicalDocument) -> Failed<TantivyDocument> {
+    fn document(&self, memory_node: &LexicalDocument) -> Failed<TantivyDocument> {
         let mut doc = TantivyDocument::new();
-        doc.add_u64(self.fields.seq, seq(memory_entry.seq)?);
-        doc.add_text(self.fields.project, &memory_entry.project);
-        doc.add_text(self.fields.ngram, &memory_entry.text);
+        doc.add_u64(self.fields.seq, seq(memory_node.seq)?);
+        doc.add_text(self.fields.project, &memory_node.project);
+        doc.add_text(self.fields.ngram, &memory_node.text);
         doc.add_text(
             self.fields.lindera,
-            self.morphology.terms(&memory_entry.text)?.join(" "),
+            self.morphology.terms(&memory_node.text)?.join(" "),
         );
         Ok(doc)
     }
@@ -542,7 +542,7 @@ impl Lexical {
 }
 
 fn seq(value: i64) -> Failed<u64> {
-    u64::try_from(value).map_err(|_| "Invalid memory entry seq".to_string())
+    u64::try_from(value).map_err(|_| "Invalid memory node seq".to_string())
 }
 
 /// The documents one read may see: those of the allowed projects, and with `before` only those
@@ -901,7 +901,7 @@ mod tests {
         ))
     }
 
-    fn memory_entry(seq: i64, project: &str, text: &str) -> LexicalDocument {
+    fn memory_node(seq: i64, project: &str, text: &str) -> LexicalDocument {
         LexicalDocument {
             seq,
             project: project.into(),
@@ -968,10 +968,10 @@ mod tests {
         lexical
             .apply(
                 &[
-                    memory_entry(1, "p", "검색엔진을 바꿨다"),
-                    memory_entry(2, "p", "오늘 PR을 열었다"),
-                    memory_entry(3, "q", "검색엔진 문서"),
-                    memory_entry(4, "p", "다른 이야기 오늘"),
+                    memory_node(1, "p", "검색엔진을 바꿨다"),
+                    memory_node(2, "p", "오늘 PR을 열었다"),
+                    memory_node(3, "q", "검색엔진 문서"),
+                    memory_node(4, "p", "다른 이야기 오늘"),
                 ],
                 &[],
             )
@@ -991,14 +991,14 @@ mod tests {
                     .unwrap(),
                 [1]
             );
-            // Newest first; "오늘" ends the text of memory entry 4.
+            // Newest first; "오늘" ends the text of memory node 4.
             assert_eq!(
                 search
                     .short_terms(&["오늘".into(), "PR".into()], 10, &scope, &ok)
                     .unwrap(),
                 [vec![4, 2], vec![2]]
             );
-            // Bounded before memory entry 4: what memory held when it was stored.
+            // Bounded before memory node 4: what memory held when it was stored.
             let earlier = Scope {
                 projects: &projects,
                 before: Some(4),
@@ -1010,9 +1010,9 @@ mod tests {
                 [vec![2]]
             );
         }
-        // Memory entry 1's text changed and memory entry 2 went away.
+        // Memory node 1's text changed and memory node 2 went away.
         lexical
-            .apply(&[memory_entry(1, "p", "[hidden]")], &[2])
+            .apply(&[memory_node(1, "p", "[hidden]")], &[2])
             .unwrap();
         assert_eq!(size(&lexical), 3);
         {
@@ -1051,7 +1051,7 @@ mod tests {
         let writer = Lexical::open(&dir, false).unwrap();
         writer.reset("first".into()).unwrap();
         writer
-            .apply(&[memory_entry(1, "p", "검색엔진을 바꿨다")], &[])
+            .apply(&[memory_node(1, "p", "검색엔진을 바꿨다")], &[])
             .unwrap();
         let reader = Lexical::open_read_only(&dir).unwrap();
         assert_eq!(reader.instance.lock().unwrap().as_deref(), Some("first"));
@@ -1065,10 +1065,10 @@ mod tests {
             search(&reader).morphs("검색엔진", 10, &scope, &ok).unwrap(),
             [1]
         );
-        assert!(reader.apply(&[memory_entry(2, "p", "오늘")], &[]).is_err());
+        assert!(reader.apply(&[memory_node(2, "p", "오늘")], &[]).is_err());
         assert!(reader.reset("second".into()).is_err());
         // The writer keeps writing while the reader is open.
-        writer.apply(&[memory_entry(2, "p", "오늘")], &[]).unwrap();
+        writer.apply(&[memory_node(2, "p", "오늘")], &[]).unwrap();
         drop(reader);
         drop(writer);
         std::fs::remove_dir_all(dir).unwrap();

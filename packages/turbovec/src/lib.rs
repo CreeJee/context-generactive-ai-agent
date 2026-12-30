@@ -80,11 +80,11 @@ impl CacheLease {
     }
 }
 
-/// The vectors and which memory entry each belongs to, changed together under one lock so a read's
+/// The vectors and which memory node each belongs to, changed together under one lock so a read's
 /// allowlist always names vectors the index holds.
 pub(crate) struct Vectors {
     pub(crate) index: IdMapIndex,
-    /// The memory entry and holder of each vector `attach_owners` found; reads build their allowlist here.
+    /// The memory node and holder of each vector `attach_owners` found; reads build their allowlist here.
     pub(crate) owners: owners::Owners,
 }
 
@@ -260,8 +260,8 @@ impl VectorIndex {
         vectors.owners.remove(id);
         Ok(removed)
     }
-    /// Reads from `session` the memory entry and holder of `ids`, or of every vector when omitted, and
-    /// keeps them for reads. A vector whose memory entry the database does not have stays unowned: no read
+    /// Reads from `session` the memory node and holder of `ids`, or of every vector when omitted, and
+    /// keeps them for reads. A vector whose memory node the database does not have stays unowned: no read
     /// finds it. Returns how many vectors the index now owns. The database is read before the
     /// lock is taken, so reads go on meanwhile.
     #[napi]

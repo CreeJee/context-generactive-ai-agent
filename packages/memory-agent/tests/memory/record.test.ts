@@ -10,7 +10,7 @@ import { boardRunNodesMigration, migrations } from "../../src/db/migrations.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { Embedder, EmbedderRuntime } from "../../src/memory/embedding/embedder.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { makeRecordingHook, Recorder } from "../../src/memory/record.ts";
 import { ApprovalDecisions } from "../../src/approvals/reviews.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -45,7 +45,7 @@ const runTests = runTool({
 const userStatement = Effect.fnUntraced(function* (text: string) {
   const { project } = yield* TestEnv;
   const session = yield* (yield* Sessions).create(project.id);
-  const user = yield* (yield* MemoryEntries).append({
+  const user = yield* (yield* MemoryNodes).append({
     projectId: project.id,
     sessionId: session.id,
     kind: "user",
@@ -84,14 +84,14 @@ const recordedSkillResult = Effect.fnUntraced(function* (result: JsonValue) {
       }),
     ],
   });
-  return (yield* (yield* MemoryEntries).toolEntry(session.id, "tool_result", "call-1"))?.detail;
+  return (yield* (yield* MemoryNodes).toolEntry(session.id, "tool_result", "call-1"))?.detail;
 });
 
 testAgent()("Recorder", (it) => {
-  it.effect("stores every message of a tool-using run with structural memory links", () =>
+  it.effect("stores every message of a tool-using run with structural memory edges", () =>
     Effect.gen(function* () {
       const { project, session, user } = yield* userStatement("README 읽고 테스트 돌려줘");
-      const memoryEntries = yield* MemoryEntries;
+      const memoryNodes = yield* MemoryNodes;
       const runId = `${session.id}:run`;
       yield* scriptedRun({
         responses: [
@@ -117,9 +117,9 @@ testAgent()("Recorder", (it) => {
         ],
       });
 
-      const stored = yield* memoryEntries.session(session.id);
+      const stored = yield* memoryNodes.session(session.id);
       expect(
-        stored.map((memoryEntry) => [memoryEntry.kind, memoryEntry.text, memoryEntry.detail]),
+        stored.map((memoryNode) => [memoryNode.kind, memoryNode.text, memoryNode.detail]),
       ).toEqual([
         ["user", "README 읽고 테스트 돌려줘", {}],
         ["assistant", "먼저 README를 읽고 테스트를 실행할게요.", {}],
@@ -142,15 +142,15 @@ testAgent()("Recorder", (it) => {
         ["assistant", "README는 Vite+ 사용법이고, 테스트 2개가 실패했습니다.", {}],
       ]);
       expect(
-        stored.every((memoryEntry) => memoryEntry.runId === runId || memoryEntry.kind === "user"),
+        stored.every((memoryNode) => memoryNode.runId === runId || memoryNode.kind === "user"),
       ).toBe(true);
 
       const [, firstAnswer, readCall, readResult, testCall, testResult, finalAnswer] = stored;
       const kindsFrom = (id: string) =>
-        Effect.map(memoryEntries.linksOf(id), (memoryLinks) =>
-          memoryLinks
-            .filter((memoryLink) => memoryLink.fromId === id)
-            .map((memoryLink) => [memoryLink.kind, memoryLink.toId]),
+        Effect.map(memoryNodes.linksOf(id), (memoryEdges) =>
+          memoryEdges
+            .filter((memoryEdge) => memoryEdge.fromId === id)
+            .map((memoryEdge) => [memoryEdge.kind, memoryEdge.toId]),
         );
       expect(yield* kindsFrom(firstAnswer.id)).toEqual(
         expect.arrayContaining([
@@ -196,17 +196,17 @@ testAgent()("Recorder", (it) => {
     }),
   );
 
-  it.effect("links memory entries that refer to the same file across runs", () =>
+  it.effect("links memory nodes that refer to the same file across runs", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const session = yield* (yield* Sessions).create(project.id);
-      const memoryEntries = yield* MemoryEntries;
+      const memoryNodes = yield* MemoryNodes;
       const recorder = yield* Recorder;
       yield* Effect.forEach(
         ["a", "b"],
         Effect.fnUntraced(function* (run) {
           const runId = `${session.id}:${run}`;
-          const user = yield* memoryEntries.append({
+          const user = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "user",
@@ -237,14 +237,14 @@ testAgent()("Recorder", (it) => {
         { discard: true, concurrency: 1 },
       );
 
-      const calls = (yield* memoryEntries.session(session.id)).filter(
-        (memoryEntry) => memoryEntry.kind === "tool_call",
+      const calls = (yield* memoryNodes.session(session.id)).filter(
+        (memoryNode) => memoryNode.kind === "tool_call",
       );
       expect(calls).toHaveLength(2);
-      const touches = (yield* memoryEntries.linksOf(calls[1].id)).filter(
-        (memoryLink) => memoryLink.kind === "touches",
+      const touches = (yield* memoryNodes.linksOf(calls[1].id)).filter(
+        (memoryEdge) => memoryEdge.kind === "touches",
       );
-      expect(touches.map((memoryLink) => [memoryLink.fromId, memoryLink.toId])).toEqual([
+      expect(touches.map((memoryEdge) => [memoryEdge.fromId, memoryEdge.toId])).toEqual([
         [calls[1].id, calls[0].id],
       ]);
     }),
@@ -268,7 +268,7 @@ testAgent()("Recorder", (it) => {
         ],
       });
 
-      expect((yield* (yield* MemoryEntries).session(session.id)).at(-1)).toMatchObject({
+      expect((yield* (yield* MemoryNodes).session(session.id)).at(-1)).toMatchObject({
         kind: "assistant",
         text: "설명을 시작하면, 먼저",
         detail: { partial: true, reason: modelFailed },
@@ -279,7 +279,7 @@ testAgent()("Recorder", (it) => {
   it.effect("recording hooks isolate reused call IDs and defer the user binding", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
-      const memoryEntries = yield* MemoryEntries;
+      const memoryNodes = yield* MemoryNodes;
       const reviews = yield* ApprovalDecisions;
       const sessions = yield* Sessions;
       const first = yield* sessions.create(project.id);
@@ -291,7 +291,7 @@ testAgent()("Recorder", (it) => {
       yield* Effect.forEach(
         executions,
         Effect.fnUntraced(function* (entry) {
-          const user = yield* memoryEntries.append({
+          const user = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: entry.session.id,
             kind: "user",
@@ -348,9 +348,9 @@ testAgent()("Recorder", (it) => {
             hooks: [hook],
           });
           expect(yield* Ref.get(reads)).toBeGreaterThan(0);
-          const stored = yield* memoryEntries.session(entry.session.id);
+          const stored = yield* memoryNodes.session(entry.session.id);
           expect(
-            yield* memoryEntries.toolEntry(entry.session.id, "tool_result", "shared-call"),
+            yield* memoryNodes.toolEntry(entry.session.id, "tool_result", "shared-call"),
           ).toMatchObject({
             runId: entry.runId,
             text: entry.fail
@@ -365,16 +365,14 @@ testAgent()("Recorder", (it) => {
               },
             },
           });
-          expect(stored.filter((memoryEntry) => memoryEntry.kind === "tool_result")).toHaveLength(
-            1,
-          );
-          expect(stored.filter((memoryEntry) => memoryEntry.kind === "tool_call")).toHaveLength(1);
-          expect(stored.map((memoryEntry) => memoryEntry.text).join("\n")).not.toContain(secret);
+          expect(stored.filter((memoryNode) => memoryNode.kind === "tool_result")).toHaveLength(1);
+          expect(stored.filter((memoryNode) => memoryNode.kind === "tool_call")).toHaveLength(1);
+          expect(stored.map((memoryNode) => memoryNode.text).join("\n")).not.toContain(secret);
           yield* Effect.forEach(
-            stored.filter((memoryEntry) => memoryEntry.kind === "assistant"),
+            stored.filter((memoryNode) => memoryNode.kind === "assistant"),
             (assistant) =>
-              Effect.map(memoryEntries.linksOf(assistant.id), (memoryLinks) =>
-                expect(memoryLinks).toEqual(
+              Effect.map(memoryNodes.linksOf(assistant.id), (memoryEdges) =>
+                expect(memoryEdges).toEqual(
                   expect.arrayContaining([
                     expect.objectContaining({
                       kind: "reply",
@@ -396,7 +394,7 @@ testAgent()("Recorder", (it) => {
     Effect.gen(function* () {
       const { project, session, user } = yield* userStatement("고양이 그려줘");
       const attachments = yield* Attachments;
-      const memoryEntries = yield* MemoryEntries;
+      const memoryNodes = yield* MemoryNodes;
       const picture = yield* attachments.saveDrawing(Buffer.from(drawing("#ff0000")));
       const runId = `${session.id}:run`;
       const writeFile = runTool({
@@ -429,7 +427,7 @@ testAgent()("Recorder", (it) => {
 
       expect(yield* attachments.purgeOrphans).toBe(0);
       expect(yield* attachments.get(picture.id)).not.toBeNull();
-      const result = yield* memoryEntries.toolEntry(session.id, "tool_result", "call-1");
+      const result = yield* memoryNodes.toolEntry(session.id, "tool_result", "call-1");
       expect((yield* attachments.forEntry(result!.id)).map(({ id }) => id)).toEqual([picture.id]);
     }),
   );
@@ -457,41 +455,39 @@ const countingEmbedder = Layer.succeed(Embedder, {
 });
 
 testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => {
-  it.effect(
-    "keeps boardRun assistant memory entries searchable in SQL without embedding them",
-    () =>
-      Effect.gen(function* () {
-        MutableRef.set(embedCalls, 0);
-        const { project, session, user } = yield* userStatement("board child test");
-        const memoryEntries = yield* MemoryEntries;
-        const indexer = yield* Indexer;
-        yield* scriptedRun({
-          responses: [{ text: "intermediate Goal task reasoning" }],
-          runId: "board:goal-1:goal-task-1:1",
-          conversation: [{ role: "user", content: user.text }],
-          tools: [],
-          hooks: [
-            yield* (yield* Recorder).hookFor({
-              projectId: project.id,
-              sessionId: session.id,
-              runId: "board:goal-1:goal-task-1:1",
-              replyTo: Effect.succeedSome(user.id),
-              boardRun: true,
-            }),
-          ],
-        });
-        const recorded = yield* memoryEntries.session(session.id);
-        expect(recorded.find(({ kind }) => kind === "assistant")?.detail).toEqual({
-          boardRun: true,
-        });
-        // Only the user memory entry is embeddable; the board child's assistant memory entry is excluded.
-        expect(yield* indexer.pending).toBe(1);
-        expect(yield* indexer.indexAll()).toBe(1);
-        expect(yield* indexer.pending).toBe(0);
-      }),
+  it.effect("keeps boardRun assistant memory nodes searchable in SQL without embedding them", () =>
+    Effect.gen(function* () {
+      MutableRef.set(embedCalls, 0);
+      const { project, session, user } = yield* userStatement("board child test");
+      const memoryNodes = yield* MemoryNodes;
+      const indexer = yield* Indexer;
+      yield* scriptedRun({
+        responses: [{ text: "intermediate Goal task reasoning" }],
+        runId: "board:goal-1:goal-task-1:1",
+        conversation: [{ role: "user", content: user.text }],
+        tools: [],
+        hooks: [
+          yield* (yield* Recorder).hookFor({
+            projectId: project.id,
+            sessionId: session.id,
+            runId: "board:goal-1:goal-task-1:1",
+            replyTo: Effect.succeedSome(user.id),
+            boardRun: true,
+          }),
+        ],
+      });
+      const recorded = yield* memoryNodes.session(session.id);
+      expect(recorded.find(({ kind }) => kind === "assistant")?.detail).toEqual({
+        boardRun: true,
+      });
+      // Only the user memory node is embeddable; the board child's assistant memory node is excluded.
+      expect(yield* indexer.pending).toBe(1);
+      expect(yield* indexer.indexAll()).toBe(1);
+      expect(yield* indexer.pending).toBe(0);
+    }),
   );
 
-  it.effect("the migration marks the assistant memory entries of earlier board subagents", () =>
+  it.effect("the migration marks the assistant memory nodes of earlier board subagents", () =>
     Effect.acquireUseRelease(
       Effect.sync(() => new DatabaseSync(":memory:")),
       (sqlite) =>
@@ -511,7 +507,7 @@ testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => 
           yield* migrateDatabase(sqlite);
           expect(
             sqlite
-              .prepare("SELECT id, detail ->> '$.boardRun' AS boardRun FROM memory_entries")
+              .prepare("SELECT id, detail ->> '$.boardRun' AS boardRun FROM memory_nodes")
               .all(),
           ).toEqual([
             { id: "board", boardRun: 1 },

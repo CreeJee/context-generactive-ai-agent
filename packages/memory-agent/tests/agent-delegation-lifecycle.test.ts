@@ -405,7 +405,7 @@ describe("agent delegation lifecycle", () => {
             "Completed",
           );
           const { lastInsertRowid: deletedSeq } = yield* sqlRun(
-            `INSERT INTO memory_entries (id, project_id, session_id, run_id, kind, text, detail, created_at)
+            `INSERT INTO memory_nodes (id, project_id, session_id, run_id, kind, text, detail, created_at)
          VALUES ('user-1', 'p1', 's1', 'parent-1', 'user', 'private lifecycle phrase', '{}', ?)`,
             DateTime.formatIso(DateTime.makeUnsafe(0)),
           );
@@ -416,32 +416,32 @@ describe("agent delegation lifecycle", () => {
             DateTime.formatIso(DateTime.makeUnsafe(0)),
           );
           yield* sqlRun(
-            `INSERT INTO memory_entries (id, project_id, session_id, run_id, kind, text, detail, created_at)
+            `INSERT INTO memory_nodes (id, project_id, session_id, run_id, kind, text, detail, created_at)
          VALUES ('child-1', 'p1', 'subagent-agent-1', 'child-run', 'assistant', 'child answer', '{}', ?)`,
             DateTime.formatIso(DateTime.makeUnsafe(0)),
           );
           yield* sqlRun(
-            `INSERT INTO memory_links (from_id, to_id, kind, origin, weight, created_at)
+            `INSERT INTO memory_edges (from_id, to_id, kind, origin, weight, created_at)
          VALUES ('child-1', 'user-1', 'reply', 'structure', 1, ?)`,
             DateTime.formatIso(DateTime.makeUnsafe(0)),
           );
-          // Another conversation's memory entry, linked to this one and imported like it, stays.
+          // Another conversation's memory node, linked to this one and imported like it, stays.
           yield* sqlRun(
             "INSERT INTO sessions (id, project_id, title, created_at) VALUES ('s2', 'p1', NULL, ?)",
             DateTime.formatIso(DateTime.makeUnsafe(0)),
           );
           yield* sqlRun(
-            `INSERT INTO memory_entries (id, project_id, session_id, run_id, kind, text, detail, created_at)
+            `INSERT INTO memory_nodes (id, project_id, session_id, run_id, kind, text, detail, created_at)
          VALUES ('other-1', 'p1', 's2', 'parent-2', 'user', 'other conversation', '{}', ?)`,
             DateTime.formatIso(DateTime.makeUnsafe(0)),
           );
           yield* sqlRun(
-            `INSERT INTO memory_links (from_id, to_id, kind, origin, weight, created_at)
+            `INSERT INTO memory_edges (from_id, to_id, kind, origin, weight, created_at)
          VALUES ('other-1', 'user-1', 'related', 'llm', 1, ?)`,
             DateTime.formatIso(DateTime.makeUnsafe(0)),
           );
           yield* sqlRun(
-            `INSERT INTO imported_memory_entries (source, external_id, memory_entry_id)
+            `INSERT INTO imported_memory_nodes (source, external_id, memory_node_id)
          VALUES ('codex', 'line-1', 'user-1'), ('codex', 'line-2', 'other-1')`,
           );
           yield* sqlRun("INSERT INTO chat_threads (thread_id, updated_at) VALUES ('s1', 1)");
@@ -486,7 +486,7 @@ describe("agent delegation lifecycle", () => {
           ).toEqual({ count: 0 });
           expect(
             yield* sqlGet(
-              "SELECT count(*) AS count FROM memory_entries WHERE session_id IN ('s1', 'subagent-agent-1')",
+              "SELECT count(*) AS count FROM memory_nodes WHERE session_id IN ('s1', 'subagent-agent-1')",
             ),
           ).toEqual({ count: 0 });
           expect(
@@ -518,18 +518,16 @@ describe("agent delegation lifecycle", () => {
           expect(yield* sqlGet("SELECT count(*) AS count FROM lifecycle_operations")).toEqual({
             count: 1,
           });
-          // The memory entry's insert and its delete are journaled, so the lexical index drops it too.
+          // The memory node's insert and its delete are journaled, so the lexical index drops it too.
           expect(
             yield* sqlGet(
-              "SELECT count(*) AS count FROM lexical_changes WHERE memory_entry_seq = ?",
+              "SELECT count(*) AS count FROM lexical_changes WHERE memory_node_seq = ?",
               deletedSeq,
             ),
           ).toEqual({ count: 2 });
-          expect(yield* sqlGet("SELECT count(*) AS count FROM memory_links")).toEqual({ count: 0 });
+          expect(yield* sqlGet("SELECT count(*) AS count FROM memory_edges")).toEqual({ count: 0 });
           expect(
-            yield* sqlGet(
-              "SELECT group_concat(memory_entry_id) AS ids FROM imported_memory_entries",
-            ),
+            yield* sqlGet("SELECT group_concat(memory_node_id) AS ids FROM imported_memory_nodes"),
           ).toEqual({
             ids: "other-1",
           });

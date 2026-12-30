@@ -78,7 +78,7 @@ const toolFailureItems = (repository: string, failures: readonly ToolFailure[]) 
         source: "tool_failure",
         title: `${sorted[0].toolName}: ${sorted[0].signature}`,
         count: group.length,
-        evidence: sorted.slice(0, grouping.evidence).map((failure) => failure.memoryEntryId),
+        evidence: sorted.slice(0, grouping.evidence).map((failure) => failure.memoryNodeId),
         excerpts: sorted.slice(0, grouping.excerpts).map((failure) => failure.excerpt),
         latestAt: sorted[0].createdAt,
       };
@@ -119,12 +119,12 @@ const correctionItems = Effect.fn("Improve.correctionItems")(function* (
       // The group's first member decided who joined it, so it names the group.
       const leader = corrections[group[0]];
       return {
-        id: itemId(repository, "correction", leader.memoryEntryId),
+        id: itemId(repository, "correction", leader.memoryNodeId),
         repository,
         source: "correction",
         title: leader.text.split("\n")[0].slice(0, 120),
         count: group.length,
-        evidence: sorted.slice(0, grouping.evidence).map((correction) => correction.memoryEntryId),
+        evidence: sorted.slice(0, grouping.evidence).map((correction) => correction.memoryNodeId),
         excerpts: sorted
           .slice(0, grouping.excerpts)
           .map((correction) =>

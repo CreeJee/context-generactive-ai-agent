@@ -27,9 +27,9 @@ const run = Effect.fnUntraced(function* <A, E>(
   return yield* Effect.provideContext(program, services);
 }, Effect.scoped);
 
-const memoryEntry = (id: string, kind: string, text: string, createdAt: string, detail = "{}") =>
+const memoryNode = (id: string, kind: string, text: string, createdAt: string, detail = "{}") =>
   sqlRun(
-    `INSERT INTO memory_entries (id, project_id, session_id, kind, text, detail, created_at)
+    `INSERT INTO memory_nodes (id, project_id, session_id, kind, text, detail, created_at)
      VALUES (?, 'p1', 's1', ?, ?, ?, ?)`,
     id,
     kind,
@@ -39,10 +39,10 @@ const memoryEntry = (id: string, kind: string, text: string, createdAt: string, 
   );
 const correction = (user: string, text: string, corrected: string, createdAt: string) =>
   Effect.gen(function* () {
-    yield* memoryEntry(`${user}-target`, "assistant", corrected, createdAt);
-    yield* memoryEntry(user, "user", text, createdAt);
+    yield* memoryNode(`${user}-target`, "assistant", corrected, createdAt);
+    yield* memoryNode(user, "user", text, createdAt);
     yield* sqlRun(
-      `INSERT INTO memory_links (from_id, to_id, kind, origin, weight, created_at)
+      `INSERT INTO memory_edges (from_id, to_id, kind, origin, weight, created_at)
        VALUES (?, ?, 'corrects', 'llm', 1, ?)`,
       user,
       `${user}-target`,
@@ -50,7 +50,7 @@ const correction = (user: string, text: string, corrected: string, createdAt: st
     );
   });
 const failed = (id: string, text: string, createdAt: string) =>
-  memoryEntry(
+  memoryNode(
     id,
     "tool_result",
     text,
@@ -136,7 +136,7 @@ describe("project improvement discovery", () => {
         yield* failed("f3", "Error: cannot open /c/three.ts", recent);
         yield* failed("f4", "Error: timeout after 30s", recent);
         // This engine's own tool asking the agent to retry, and a call the user declined: neither counts.
-        yield* memoryEntry(
+        yield* memoryNode(
           "own",
           "tool_result",
           "Error: cannot open /e.ts",
@@ -144,7 +144,7 @@ describe("project improvement discovery", () => {
           '{"toolName":"read_file","ok":false}',
         );
         yield* failed("declined", "The user doesn't want to proceed with this tool use.", recent);
-        yield* memoryEntry(
+        yield* memoryNode(
           "ok",
           "tool_result",
           "Error: cannot open /d.ts",

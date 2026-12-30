@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { ApprovalDecisions } from "../../src/approvals/reviews.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -23,14 +23,14 @@ const shellRequest = Effect.fnUntraced(function* (command: string) {
   const page = yield* openPage(sessionId);
   // With an argument the script is not one that only looks, which is not saved as a skill.
   yield* page.send(`shell: ${command} $1`);
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const reviews = yield* ApprovalDecisions;
   return {
     sessionId,
     page,
     shellResult: () =>
-      Effect.map(memoryEntries.session(sessionId), (session) =>
-        session.find((memoryEntry) => memoryEntry.kind === "tool_result"),
+      Effect.map(memoryNodes.session(sessionId), (session) =>
+        session.find((memoryNode) => memoryNode.kind === "tool_result"),
       ),
     review: reviews.latest(sessionId, scopedCallId("call-shell", sessionId)),
   };

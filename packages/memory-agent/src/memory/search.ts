@@ -23,9 +23,9 @@ import { Embedder } from "./embedding/embedder.ts";
 import { Reranker } from "./rerank/reranker.ts";
 import { VectorIndex } from "./embedding/vector-index.ts";
 import { changeAuthoritySql } from "./corrections.ts";
-import { MemoryLinkSearch, type Hop, type Visit } from "./link-search.ts";
+import { MemoryEdgeSearch, type Hop, type Visit } from "./edge-search.ts";
 import { latestResolver, type LatestEvidence } from "./latest-statement.ts";
-import { MemoryEntryKind, textWindow } from "./entries.ts";
+import { MemoryNodeKind, textWindow } from "./nodes.ts";
 import { ChunkSpan } from "./embedding/chunks.ts";
 import { maxVectorK, type NativeReadInput, ReadStage } from "./native-search/read-protocol.ts";
 import { NativeOwnerFailed } from "./native-search/worker-protocol.ts";
@@ -42,7 +42,7 @@ export interface FindInput {
   readonly otherProjects?: readonly string[];
   readonly limit?: number;
   /**
-   * Only memory entries stored before this seq are found or reached: what memory held when that memory entry was
+   * Only memory nodes stored before this seq are found or reached: what memory held when that memory node was
    * stored, as interpreting a past statement needs. The matches' corrections are still today's.
    */
   readonly beforeSeq?: number;
@@ -63,7 +63,7 @@ export interface MemorySearchProject {
 
 export interface Match {
   readonly id: string;
-  readonly kind: MemoryEntryKind;
+  readonly kind: MemoryNodeKind;
   readonly projectId: string;
   readonly sessionId: string | null;
   /**
@@ -78,7 +78,7 @@ export interface Match {
   readonly agent: string | null;
   /**
    * A progress memo entry (`note`): an agent's own note, not anything the user confirmed, with the
-   * memory entries it cites and the later entry of its session that replaced it, if one did.
+   * memory nodes it cites and the later entry of its session that replaced it, if one did.
    */
   readonly memo?: {
     readonly label: "agent memo, not user-confirmed";
@@ -91,7 +91,7 @@ export interface Match {
   /** Exact original UTF-16 span. Pass start as read_evidence's offset. */
   readonly matchedSpan?: ChunkSpan & { readonly unit: "utf16" };
   readonly utility: number;
-  /** vector/text: matched the query directly. link: reached by following memory links from a match. */
+  /** vector/text: matched the query directly. link: reached by following memory edges from a match. */
   readonly foundBy: "vector" | "text" | "link";
   readonly path: readonly Hop[];
   readonly projectName: string;
@@ -123,18 +123,18 @@ export interface FoundMatches {
 
 /**
  * What a search has not covered yet, for the model to judge a miss by. Counting it walks every
- * embeddable memory entry, so only the searches that report it to the model count it, and they answer
+ * embeddable memory node, so only the searches that report it to the model count it, and they answer
  * without it when the count is slow (`coverageWait`).
  */
 export interface SearchCoverage {
   /**
-   * Statements not embedded yet; they are only reachable by text match or memory links, as tool calls
+   * Statements not embedded yet; they are only reachable by text match or memory edges, as tool calls
    * and results always are.
    */
   readonly unindexed: number;
   /**
-   * Memory entry changes the text index has not taken in yet, over every project: text and morph matching
-   * miss those memory entries until it does. After a rebuild of the index this counts every memory entry.
+   * Memory node changes the text index has not taken in yet, over every project: text and morph matching
+   * miss those memory nodes until it does. After a rebuild of the index this counts every memory node.
    */
   readonly textUnindexed: number;
   /**
@@ -275,7 +275,7 @@ export function namesSomethingExactly(query: string) {
   return exactCount > 0 && terms.length - exactCount <= 3;
 }
 
-const isToolArtifactKind = (kind: MemoryEntryKind) =>
+const isToolArtifactKind = (kind: MemoryNodeKind) =>
   kind === "tool_call" || kind === "tool_result" || kind === "file_observation";
 
 const toolRerankPenalty = 1;
@@ -285,7 +285,7 @@ const effectiveRerankScore = ({
   score,
   exact,
 }: {
-  readonly kind: MemoryEntryKind;
+  readonly kind: MemoryNodeKind;
   readonly score: number;
   readonly exact: boolean;
 }) => {
@@ -302,7 +302,7 @@ const termSpecificity = (term: string) =>
   isExactTerm(stripTermPunctuation(term)) ? 3 : term.length >= 3 ? 2 : 1;
 
 /**
- * Finds the UTF-16 span to read or rerank inside a memory entry: the vector chunk span if available, or a
+ * Finds the UTF-16 span to read or rerank inside a memory node: the vector chunk span if available, or a
  * window around the most discriminating query term whose first match extends past the opening
  * snippet.
  */
@@ -465,7 +465,7 @@ export interface SearchTuning {
 /**
  * The engine's tuning, measured against the real-use relevance set and eval:memory-search:
  * a heavier vector channel revived
- * related memory entries the other channels pushed out of the top ranks; the appended merge of the
+ * related memory nodes the other channels pushed out of the top ranks; the appended merge of the
  * other projects' ranks passed alone but lost MRR when combined with the heavier vector
  * channel, so it stays alternating.
  */
@@ -488,7 +488,7 @@ const make = (tuning: SearchTuning) =>
     const embedder = yield* Embedder;
     const reranker = yield* Reranker;
     const vectors = yield* VectorIndex;
-    const link = yield* MemoryLinkSearch;
+    const link = yield* MemoryEdgeSearch;
     const scope = yield* Effect.scope;
     /**
      * `work`'s result if it comes within `wait`, else none. ONNX inference cannot be interrupted
@@ -509,8 +509,8 @@ const make = (tuning: SearchTuning) =>
       Request: Schema.String,
       Result: Challenge,
       execute: (id) => sql`
-        SELECT e.from_id, e.kind FROM memory_links e
-        JOIN memory_entries n ON n.id = e.from_id JOIN memory_entries t ON t.id = e.to_id
+        SELECT e.from_id, e.kind FROM memory_edges e
+        JOIN memory_nodes n ON n.id = e.from_id JOIN memory_nodes t ON t.id = e.to_id
         WHERE e.to_id = ${id} AND e.kind IN ('corrects', 'retracts') AND ${authority}
         ORDER BY n.seq`,
     });
@@ -520,16 +520,16 @@ const make = (tuning: SearchTuning) =>
       Result: Schema.Struct({ count: Schema.Finite }),
       execute: (id) => sql`
         SELECT count(*) AS count FROM interpretations i
-        JOIN memory_entries n ON n.id = i.memory_entry_id JOIN memory_entries t ON t.id = i.target_id
+        JOIN memory_nodes n ON n.id = i.memory_node_id JOIN memory_nodes t ON t.id = i.target_id
         WHERE i.target_id = ${id} AND i.status = 'unconfirmed'
           AND i.kind IN ('corrects', 'retracts') AND ${authority}
-          AND NOT EXISTS (SELECT 1 FROM memory_links e
-            WHERE e.from_id = i.memory_entry_id AND e.to_id = i.target_id AND e.kind = i.kind)`,
+          AND NOT EXISTS (SELECT 1 FROM memory_edges e
+            WHERE e.from_id = i.memory_node_id AND e.to_id = i.target_id AND e.kind = i.kind)`,
     });
     const sourceRow = SqlSchema.findOne({
       Request: Schema.String,
       Result: ChainSource,
-      execute: (id) => sql`SELECT id, seq, text, created_at FROM memory_entries WHERE id = ${id}`,
+      execute: (id) => sql`SELECT id, seq, text, created_at FROM memory_nodes WHERE id = ${id}`,
     });
     // A failed read stops the search instead of hiding later changes.
     const storageRead = <A, E>(read: Effect.Effect<A, E>) =>
@@ -554,9 +554,9 @@ const make = (tuning: SearchTuning) =>
         ),
     });
 
-    const matchAuthority = sql.literal(changeAuthoritySql("source", "memory_entry"));
+    const matchAuthority = sql.literal(changeAuthoritySql("source", "memory_node"));
     /**
-     * What a match shows besides its memory entry, for every match in one read: its project's name, the
+     * What a match shows besides its memory node, for every match in one read: its project's name, the
      * conversation a subagent's session runs under, its applied and unconfirmed changes, and for a
      * memo entry what it cites and the later entry that replaced it.
      */
@@ -564,37 +564,37 @@ const make = (tuning: SearchTuning) =>
       Request: Schema.Array(Schema.String),
       Result: MatchFacts,
       execute: (ids) => sql`
-        SELECT memory_entry.id AS "id",
-          coalesce(project.name, memory_entry.project_id) AS "projectName",
+        SELECT memory_node.id AS "id",
+          coalesce(project.name, memory_node.project_id) AS "projectName",
           session.parent_session_id AS "parentSessionId",
           subagent.name AS "agent",
           (SELECT json_group_array(
-              json_object('id', memory_link.from_id, 'relation', memory_link.kind) ORDER BY source.seq)
-            FROM memory_links memory_link JOIN memory_entries source ON source.id = memory_link.from_id
-            WHERE memory_link.to_id = memory_entry.id AND memory_link.kind IN ('corrects', 'retracts')
+              json_object('id', memory_edge.from_id, 'relation', memory_edge.kind) ORDER BY source.seq)
+            FROM memory_edges memory_edge JOIN memory_nodes source ON source.id = memory_edge.from_id
+            WHERE memory_edge.to_id = memory_node.id AND memory_edge.kind IN ('corrects', 'retracts')
               AND ${matchAuthority}) AS "supersededBy",
           (SELECT count(*) FROM interpretations interpretation
-            JOIN memory_entries source ON source.id = interpretation.memory_entry_id
-            WHERE interpretation.target_id = memory_entry.id AND interpretation.status = 'unconfirmed'
+            JOIN memory_nodes source ON source.id = interpretation.memory_node_id
+            WHERE interpretation.target_id = memory_node.id AND interpretation.status = 'unconfirmed'
 AND interpretation.kind IN ('corrects', 'retracts') AND ${matchAuthority}
-AND NOT EXISTS (SELECT 1 FROM memory_links applied
-  WHERE applied.from_id = interpretation.memory_entry_id
+AND NOT EXISTS (SELECT 1 FROM memory_edges applied
+  WHERE applied.from_id = interpretation.memory_node_id
     AND applied.to_id = interpretation.target_id
     AND applied.kind = interpretation.kind)) AS "unconfirmedChallenges",
-          CASE WHEN memory_entry.kind = 'note' THEN json_object(
+          CASE WHEN memory_node.kind = 'note' THEN json_object(
             'evidence', json((SELECT json_group_array(cite.to_id ORDER BY cite.created_at, cite.rowid)
-FROM memory_links cite WHERE cite.from_id = memory_entry.id AND cite.kind = 'cites')),
-            'replacedBy', (SELECT later.id FROM memory_links replacement
-JOIN memory_entries later ON later.id = replacement.from_id
-WHERE replacement.to_id = memory_entry.id AND replacement.kind = 'supersedes'
-  AND later.session_id = memory_entry.session_id AND later.seq > memory_entry.seq
+FROM memory_edges cite WHERE cite.from_id = memory_node.id AND cite.kind = 'cites')),
+            'replacedBy', (SELECT later.id FROM memory_edges replacement
+JOIN memory_nodes later ON later.id = replacement.from_id
+WHERE replacement.to_id = memory_node.id AND replacement.kind = 'supersedes'
+  AND later.session_id = memory_node.session_id AND later.seq > memory_node.seq
 ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
-        FROM memory_entries memory_entry
-        LEFT JOIN projects project ON project.id = memory_entry.project_id
-        LEFT JOIN sessions session ON session.id = memory_entry.session_id
+        FROM memory_nodes memory_node
+        LEFT JOIN projects project ON project.id = memory_node.project_id
+        LEFT JOIN sessions session ON session.id = memory_node.session_id
         LEFT JOIN subagents subagent
           ON session.parent_session_id IS NOT NULL AND session.id = 'subagent-' || subagent.id
-        WHERE memory_entry.id IN ${sql.in(ids)}`,
+        WHERE memory_node.id IN ${sql.in(ids)}`,
     });
     /**
      * The projects cross-project memory search reads besides `projectId`, the one with the newest conversation
@@ -620,23 +620,23 @@ ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
     const ChunkSpans = Schema.Array(
       Schema.Struct({ vector_id: Schema.Finite, ...ChunkSpan.fields }),
     );
-    /** Spans of the matched chunk ids, in one read; one-vector memory entries have none. */
+    /** Spans of the matched chunk ids, in one read; one-vector memory nodes have none. */
     const chunkSpans = (vectorIds: readonly number[]) =>
       vectorIds.length === 0
         ? Effect.succeed([])
-        : sql`SELECT vector_id, start_offset AS start, end_offset AS end FROM memory_entry_vector_chunks
+        : sql`SELECT vector_id, start_offset AS start, end_offset AS end FROM memory_node_vector_chunks
             WHERE embedder = ${embedder.identity} AND vector_id IN ${sql.in(vectorIds)}`.pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(ChunkSpans)),
           );
-    const MemoryEntryText = Schema.Struct({
+    const MemoryNodeText = Schema.Struct({
       id: Schema.String,
-      kind: MemoryEntryKind,
+      kind: MemoryNodeKind,
       text: Schema.String,
     });
-    const memoryEntryTexts = SqlSchema.findAll({
+    const memoryNodeTexts = SqlSchema.findAll({
       Request: Schema.Array(Schema.String),
-      Result: MemoryEntryText,
-      execute: (ids) => sql`SELECT id, kind, text FROM memory_entries WHERE id IN ${sql.in(ids)}`,
+      Result: MemoryNodeText,
+      execute: (ids) => sql`SELECT id, kind, text FROM memory_nodes WHERE id IN ${sql.in(ids)}`,
     });
     /**
      * The seeds reordered by the reranker over the best of each channel's first ids; the fused order
@@ -654,7 +654,7 @@ ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
       if (candidates.length === 0) return input.seeds;
       const byId = HashMap.fromIterable(
         Iterable.map(
-          yield* storageRead(memoryEntryTexts(candidates)),
+          yield* storageRead(memoryNodeTexts(candidates)),
           (row) => [row.id, row] as const,
         ),
       );
@@ -987,7 +987,7 @@ ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
         const maxLinkedToolsPerSeed = 2;
         const linkedToolRankFactor = 0.85;
         const isLinkedToolVisit = (visit: Visit) =>
-          visit.path.length > 0 && isToolArtifactKind(visit.memoryEntry.kind);
+          visit.path.length > 0 && isToolArtifactKind(visit.memoryNode.kind);
         const [, rankedVisits] = EffectArray.mapAccum(
           walk.visits,
           HashMap.empty<string, number>(),
@@ -1017,7 +1017,7 @@ ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
           Iterable.map(
             yield* storageRead(
               EffectArray.isReadonlyArrayNonEmpty(shownVisits)
-                ? matchFacts(shownVisits.map((visit) => visit.memoryEntry.id))
+                ? matchFacts(shownVisits.map((visit) => visit.memoryNode.id))
                 : Effect.succeed([]),
             ),
             (facts) => [facts.id, facts] as const,
@@ -1028,27 +1028,25 @@ ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
           (visit) =>
             Effect.gen(function* () {
               const facts = yield* Effect.fromOption(
-                HashMap.get(factsById, visit.memoryEntry.id),
+                HashMap.get(factsById, visit.memoryNode.id),
                 () => NativeMemorySearchFailed.make({ reason: "read-failed" }),
               );
               const latestEvidence: LatestEvidence = EffectArray.isReadonlyArrayNonEmpty(
                 facts.supersededBy,
               )
-                ? yield* latest(visit.memoryEntry.id)
+                ? yield* latest(visit.memoryNode.id)
                 : { kind: "unchanged" };
               const matched = locateMatchWindow({
-                text: visit.memoryEntry.text,
-                recordedSpan: Option.getOrUndefined(
-                  MutableHashMap.get(spans, visit.memoryEntry.id),
-                ),
+                text: visit.memoryNode.text,
+                recordedSpan: Option.getOrUndefined(MutableHashMap.get(spans, visit.memoryNode.id)),
                 terms,
               });
               const start = matched?.start ?? 0;
               const match: Match = {
-                id: visit.memoryEntry.id,
-                kind: visit.memoryEntry.kind,
-                projectId: visit.memoryEntry.projectId,
-                sessionId: visit.memoryEntry.sessionId,
+                id: visit.memoryNode.id,
+                kind: visit.memoryNode.kind,
+                projectId: visit.memoryNode.projectId,
+                sessionId: visit.memoryNode.sessionId,
                 parentSessionId: facts.parentSessionId,
                 agent: facts.agent,
                 ...optionalProperty(
@@ -1057,8 +1055,8 @@ ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
                     ? undefined
                     : { label: "agent memo, not user-confirmed" as const, ...facts.memo },
                 ),
-                createdAt: visit.memoryEntry.createdAt,
-                snippet: textWindow(visit.memoryEntry.text, start, snippetLength).text,
+                createdAt: visit.memoryNode.createdAt,
+                snippet: textWindow(visit.memoryNode.text, start, snippetLength).text,
                 ...optionalProperty(
                   "matchedSpan",
                   matched === undefined ? undefined : { ...matched, unit: "utf16" as const },
@@ -1067,12 +1065,12 @@ ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
                 foundBy:
                   visit.path.length > 0
                     ? "link"
-                    : HashSet.has(vectorIds, visit.memoryEntry.id)
+                    : HashSet.has(vectorIds, visit.memoryNode.id)
                       ? "vector"
                       : "text",
                 path: visit.path,
                 projectName: facts.projectName,
-                fromOtherProject: visit.memoryEntry.projectId !== input.projectId,
+                fromOtherProject: visit.memoryNode.projectId !== input.projectId,
                 supersededBy: facts.supersededBy,
                 unconfirmedChallenges: facts.unconfirmedChallenges,
                 latest: latestEvidence,
@@ -1101,7 +1099,7 @@ ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
 
     /**
      * The matches alone, for a caller that shows the model no coverage, such as a run's own
-     * retrieval: counting it walked every embeddable memory entry on each search.
+     * retrieval: counting it walked every embeddable memory node on each search.
      */
     const findMatches = (input: FindInput) =>
       Effect.map(search(input, false), ({ found }) => found);

@@ -1,8 +1,8 @@
 import { Array as EffectArray, Effect, HashSet, Schema } from "effect";
 import { inScope, isChangeAuthority, type MemoryScope, scopedChain } from "./corrections.ts";
-import { MemoryLinkSearch, type Provenance } from "./link-search.ts";
+import { MemoryEdgeSearch, type Provenance } from "./edge-search.ts";
 import { Interpretations, type Interpretation, type PendingChange } from "./interpretations.ts";
-import { MemoryEntries, textWindow, type EvidencePage, type MemoryEntry } from "./entries.ts";
+import { MemoryNodes, textWindow, type EvidencePage, type MemoryNode } from "./nodes.ts";
 import { MemorySearch } from "./search.ts";
 
 const ReadStage = Schema.Literals([
@@ -30,7 +30,7 @@ type EvidenceAssessment =
   | { readonly kind: "no_recorded_change" };
 
 interface Change {
-  readonly source: MemoryEntry;
+  readonly source: MemoryNode;
   readonly targetId: string;
   readonly relation: "corrects" | "retracts";
   readonly status: "applied" | "unconfirmed";
@@ -69,9 +69,9 @@ const visibleScope = Effect.fnUntraced(function* (
   );
 });
 
-/** The visible chain of a memory entry; an unknown or out-of-scope memory entry fails with NoSuchElementError. */
+/** The visible chain of a memory node; an unknown or out-of-scope memory node fails with NoSuchElementError. */
 const visibleTrace = Effect.fnUntraced(function* (id: string, allowed: MemoryScope) {
-  const linkSearch = yield* MemoryLinkSearch;
+  const linkSearch = yield* MemoryEdgeSearch;
   const trace = yield* storageRead("trace", linkSearch.trace(id));
   const chain = yield* Effect.succeed(scopedChain(trace, allowed)).pipe(
     Effect.filterOrFail(EffectArray.isReadonlyArrayNonEmpty),
@@ -80,7 +80,7 @@ const visibleTrace = Effect.fnUntraced(function* (id: string, allowed: MemorySco
 });
 
 /** Pending corrections/retractions of the chain by authorized sources, with those sources. */
-const pendingChanges = Effect.fnUntraced(function* (chain: readonly MemoryEntry[]) {
+const pendingChanges = Effect.fnUntraced(function* (chain: readonly MemoryNode[]) {
   const interpretations = yield* Interpretations;
   return yield* storageRead(
     "pending_changes",
@@ -93,23 +93,23 @@ const pendingChanges = Effect.fnUntraced(function* (chain: readonly MemoryEntry[
  * in trace order. A question later resolved into an applied relation is no longer unconfirmed.
  */
 function collectChanges(
-  chain: readonly MemoryEntry[],
+  chain: readonly MemoryNode[],
   trace: Provenance | null,
   pending: readonly PendingChange[],
 ) {
-  const hasAuthority = (source: MemoryEntry, targetId: string) => {
+  const hasAuthority = (source: MemoryNode, targetId: string) => {
     const target = chain.find((entry) => entry.id === targetId);
     return target !== undefined && isChangeAuthority(source, target);
   };
   const applied: Change[] = (trace?.challengedBy ?? [])
-    .filter((change) => hasAuthority(change.memoryEntry, change.target))
+    .filter((change) => hasAuthority(change.memoryNode, change.target))
     .map((change) => ({
-      source: change.memoryEntry,
+      source: change.memoryNode,
       targetId: change.target,
       relation: change.kind,
       status: "applied",
     }));
-  const resolved = (source: MemoryEntry, entry: PendingChange) =>
+  const resolved = (source: MemoryNode, entry: PendingChange) =>
     applied.some(
       (change) =>
         change.source.id === source.id &&
@@ -133,15 +133,15 @@ function collectChanges(
 }
 
 /** Exact excerpts retain UTF-16 source coordinates and a continuation, never a generated summary. */
-function excerpt(memoryEntry: MemoryEntry) {
-  const window = textWindow(memoryEntry.text, 0, relatedCharacters);
+function excerpt(memoryNode: MemoryNode) {
+  const window = textWindow(memoryNode.text, 0, relatedCharacters);
   return {
-    id: memoryEntry.id,
-    kind: memoryEntry.kind,
-    projectId: memoryEntry.projectId,
-    sessionId: memoryEntry.sessionId,
-    recordedAt: memoryEntry.createdAt,
-    detail: memoryEntry.detail,
+    id: memoryNode.id,
+    kind: memoryNode.kind,
+    projectId: memoryNode.projectId,
+    sessionId: memoryNode.sessionId,
+    recordedAt: memoryNode.createdAt,
+    detail: memoryNode.detail,
     text: window.text,
     span: { start: 0, end: window.text.length, unit: "utf16" as const },
     nextOffset: window.nextOffset,
@@ -163,27 +163,27 @@ function assess(id: string, traced: boolean, changes: readonly Change[]): Eviden
 }
 
 function assemble(
-  memoryEntry: MemoryEntry,
+  memoryNode: MemoryNode,
   page: EvidencePage,
   trace: Provenance | null,
-  chain: readonly MemoryEntry[],
+  chain: readonly MemoryNode[],
   found: readonly Change[],
 ) {
   // Keep direct applied changes ahead of contextual/pending ones; assess the complete set.
   const priority = (change: Change) =>
-    (change.status === "applied" ? 2 : 0) + (change.targetId === memoryEntry.id ? 1 : 0);
+    (change.status === "applied" ? 2 : 0) + (change.targetId === memoryNode.id ? 1 : 0);
   const changes = [...found].toSorted(
     (a, b) => priority(b) - priority(a) || b.source.seq - a.source.seq,
   );
   const causes = chain.slice(1);
   return {
     ...page,
-    projectId: memoryEntry.projectId,
-    sessionId: memoryEntry.sessionId,
-    createdAt: memoryEntry.createdAt,
-    detail: memoryEntry.detail,
+    projectId: memoryNode.projectId,
+    sessionId: memoryNode.sessionId,
+    createdAt: memoryNode.createdAt,
+    detail: memoryNode.detail,
     evidenceContext: {
-      assessment: assess(memoryEntry.id, trace !== null, changes),
+      assessment: assess(memoryNode.id, trace !== null, changes),
       hasUnconfirmedChanges: changes.some((change) => change.status === "unconfirmed"),
       provenanceScopeLimited: trace !== null && chain.length < trace.chain.length,
       sourceSpan: {
@@ -204,26 +204,26 @@ function assemble(
   };
 }
 
-function summary(memoryEntry: MemoryEntry) {
+function summary(memoryNode: MemoryNode) {
   return {
-    id: memoryEntry.id,
-    kind: memoryEntry.kind,
-    projectId: memoryEntry.projectId,
-    createdAt: memoryEntry.createdAt,
-    snippet: memoryEntry.text.slice(0, traceSnippetCharacters),
-    detail: memoryEntry.detail,
+    id: memoryNode.id,
+    kind: memoryNode.kind,
+    projectId: memoryNode.projectId,
+    createdAt: memoryNode.createdAt,
+    snippet: memoryNode.text.slice(0, traceSnippetCharacters),
+    detail: memoryNode.detail,
   };
 }
 
 function summarizeTrace(
-  chain: readonly MemoryEntry[],
+  chain: readonly MemoryNode[],
   changes: ReturnType<typeof collectChanges>,
   reasons: readonly Interpretation[],
 ) {
   const reasonFor = (change: Change) =>
     reasons.find(
       (entry) =>
-        entry.memoryEntryId === change.source.id &&
+        entry.memoryNodeId === change.source.id &&
         entry.targetId === change.targetId &&
         entry.kind === change.relation,
     )?.reason ?? null;
@@ -257,28 +257,28 @@ export const readStructuredEvidence = Effect.fn("Memory.readStructuredEvidence")
     crossProject: boolean,
     linkedSessions: ReadonlyArray<string> = [],
   ) {
-    const memoryEntries = yield* MemoryEntries;
+    const memoryNodes = yield* MemoryNodes;
     const allowed = yield* visibleScope(projectId, crossProject, linkedSessions);
-    const memoryEntry = yield* storageRead("source", memoryEntries.get(id)).pipe(
+    const memoryNode = yield* storageRead("source", memoryNodes.get(id)).pipe(
       Effect.flatMap(Effect.fromNullishOr),
       Effect.filterOrFail(inScope(allowed)),
     );
-    const page = yield* memoryEntries.page(memoryEntry, offset);
+    const page = yield* memoryNodes.page(memoryNode, offset);
     // A visible source whose provenance cannot be traced is still evidence, reported as untraced.
     const { trace, chain } = yield* visibleTrace(id, allowed).pipe(
       Effect.catchTag("NoSuchElementError", () =>
-        Effect.succeed({ trace: null, chain: EffectArray.empty<MemoryEntry>() }),
+        Effect.succeed({ trace: null, chain: EffectArray.empty<MemoryNode>() }),
       ),
     );
     const changes = collectChanges(chain, trace, yield* pendingChanges(chain));
-    return assemble(memoryEntry, page, trace, chain, [...changes.applied, ...changes.unconfirmed]);
+    return assemble(memoryNode, page, trace, chain, [...changes.applied, ...changes.unconfirmed]);
   },
   Effect.catchTag("NoSuchElementError", () => Effect.succeed(null)),
 );
 
 /**
- * Provenance and changes of a memory entry under the same scope and authority rules as read_evidence.
- * A missing or out-of-scope memory entry succeeds with null.
+ * Provenance and changes of a memory node under the same scope and authority rules as read_evidence.
+ * A missing or out-of-scope memory node succeeds with null.
  */
 export const traceStructuredEvidence = Effect.fn("Memory.traceStructuredEvidence")(
   function* (

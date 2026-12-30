@@ -40,7 +40,7 @@ claude mcp add --transport http context-agent http://127.0.0.1:5173/mcp \
 
 ```bash
 context-agent memory find-memory "메모리 검색 결정" --limit 5
-context-agent memory read-evidence <메모리 항목 id>
+context-agent memory read-evidence <메모리 노드 id>
 context-agent memory checkpoints list <대화 id>
 context-agent memory --help
 ```

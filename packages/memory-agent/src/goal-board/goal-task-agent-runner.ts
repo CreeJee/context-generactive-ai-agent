@@ -65,7 +65,7 @@ import {
   type AgentFailureCode,
 } from "./goal-task-failure-reasons.ts";
 import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
-import { PlanMemoryEntries } from "../goals/plan-memory-entries.ts";
+import { PlanMemoryNodes } from "../goals/plan-memory-nodes.ts";
 import {
   recordAgentAssumption,
   recordGoalTaskAssumption,
@@ -296,7 +296,7 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const worktrees = yield* GoalTaskWorktrees;
   const goalStates = yield* GoalStates;
-  const planMemoryEntries = yield* PlanMemoryEntries;
+  const planMemoryNodes = yield* PlanMemoryNodes;
   const agentDelegations = yield* AgentDelegations;
   const ruleContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const wiki = yield* Wiki;
@@ -346,7 +346,7 @@ const make = Effect.gen(function* () {
     memoryTools.toolsFor({ projectId, sessionId }, MemoryToolScope.Project());
 
   /**
-   * The memory entry of the Plan version the session runs as an attempt starts: where a Goal task
+   * The memory node of the Plan version the session runs as an attempt starts: where a Goal task
    * session's work comes from. A running Goal task cannot be edited, so it is the version the Goal task
    * follows. None when there is no Plan or it could not be recorded.
    */
@@ -357,8 +357,8 @@ const make = Effect.gen(function* () {
           onNone: () => Effect.succeedNone,
           onSome: (plan) =>
             Effect.map(
-              planMemoryEntries.forVersion(sessionId, plan.version),
-              Option.map((memoryEntry) => memoryEntry.id),
+              planMemoryNodes.forVersion(sessionId, plan.version),
+              Option.map((memoryNode) => memoryNode.id),
             ),
         }),
       ),

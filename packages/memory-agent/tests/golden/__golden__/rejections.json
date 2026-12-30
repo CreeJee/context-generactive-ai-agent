@@ -108,7 +108,7 @@
         "thread_id": "<session>"
       }
     ],
-    "memoryEntries": [
+    "memoryNodes": [
       {
         "detail": {},
         "kind": "user",
@@ -283,7 +283,7 @@
     "execution": [],
     "goalState": [],
     "interrupts": [],
-    "memoryEntries": [
+    "memoryNodes": [
       {
         "detail": {},
         "kind": "user",

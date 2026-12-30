@@ -177,7 +177,7 @@ const deliveredCompletions = (sessionId: string) =>
 
 const userEntries = (sessionId: string) =>
   count(
-    "SELECT count(*) AS count FROM memory_entries WHERE session_id = ? AND kind = 'user'",
+    "SELECT count(*) AS count FROM memory_nodes WHERE session_id = ? AND kind = 'user'",
     sessionId,
   );
 

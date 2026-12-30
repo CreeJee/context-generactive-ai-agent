@@ -1,9 +1,9 @@
 import { Array as Arr, Effect, FileSystem, Option, Record, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { KnowledgeTrackingState, WikiProposalJobState } from "../../src/api/engine-api/projects.ts";
+import { MemoryTrackingState, WikiDraftingState } from "../../src/api/engine-api/projects.ts";
 import { Interpretations } from "../../src/memory/interpretations.ts";
-import { ProjectKnowledgeJobs } from "../../src/memory/knowledge-jobs.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { ProjectMemoryBatches } from "../../src/memory/memory-batches.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { meaningfulEntryFilter } from "../../src/memory/maintenance-rules.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -31,9 +31,9 @@ const awaitUntil = <A, E>(
 const decodeClusterPayload = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
-      memoryEntries: Schema.optional(
+      memoryNodes: Schema.optional(
         Schema.Array(
-          Schema.Struct({ memoryEntryId: Schema.String, kind: Schema.String, text: Schema.String }),
+          Schema.Struct({ memoryNodeId: Schema.String, kind: Schema.String, text: Schema.String }),
         ),
       ),
     }),
@@ -70,10 +70,10 @@ const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponde
   seenProposalPrompts.push(text);
   const rawJson = text.match(/Evidence cluster \(JSON\): (.*)$/s)?.[1] ?? "{}";
   const payload = Option.getOrUndefined(decodeClusterPayload(rawJson));
-  const firstEntry = payload?.memoryEntries?.find((memoryEntry) => memoryEntry.kind === "user");
-  const memoryEntryId = firstEntry?.memoryEntryId ?? "missing-entry";
+  const firstEntry = payload?.memoryNodes?.find((memoryNode) => memoryNode.kind === "user");
+  const memoryNodeId = firstEntry?.memoryNodeId ?? "missing-entry";
   const noteEntryId =
-    payload?.memoryEntries?.find((memoryEntry) => memoryEntry.kind === "note")?.memoryEntryId ??
+    payload?.memoryNodes?.find((memoryNode) => memoryNode.kind === "note")?.memoryNodeId ??
     "missing-entry";
   return {
     text: answerInSectionsOf(instructions, {
@@ -82,21 +82,21 @@ const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponde
           slug: "refund-policy",
           title: "환불 정책",
           summary: "결제 취소 및 환불 기준을 설명합니다.",
-          memoryEntryId,
+          memoryNodeId,
           quote: firstEntry?.text.slice(0, 60) ?? "",
         },
         {
           slug: "hallucinated-page",
           title: "유령 페이지",
           summary: "없는 노드 인용",
-          memoryEntryId: "does-not-exist",
+          memoryNodeId: "does-not-exist",
           quote: "invalid",
         },
         {
           slug: "note-backed-page",
           title: "에이전트가 지은 개념",
           summary: "사용자 발언 없이 노트만 근거로 든 페이지",
-          memoryEntryId: noteEntryId,
+          memoryNodeId: noteEntryId,
           quote: "정산",
         },
       ],
@@ -105,21 +105,21 @@ const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponde
           slug: "refund-policy",
           ruleId: "window",
           body: "환불은 결제 후 14일 안에 신청할 수 있다.",
-          memoryEntryId,
+          memoryNodeId,
           quote: "14일",
         },
         {
           slug: "refund-policy",
           ruleId: "impure-path",
           body: "apps/agent/src/index.ts 파일에서 검사한다.",
-          memoryEntryId,
+          memoryNodeId,
           quote: "impure",
         },
         {
           slug: "refund-policy",
           ruleId: "note-backed-rule",
           body: "정산은 영업일 기준 3일 안에 끝나야 한다.",
-          memoryEntryId: noteEntryId,
+          memoryNodeId: noteEntryId,
           quote: "영업일",
         },
       ],
@@ -131,7 +131,7 @@ const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponde
           body: "국내 카드사 정산은 보통 영업일 기준 2~3일이 걸린다.",
           isReusable: true,
           relatedDomainSlugs: ["refund-policy"],
-          memoryEntryId: noteEntryId,
+          memoryNodeId: noteEntryId,
           quote: "영업일 기준",
         },
         {
@@ -141,7 +141,7 @@ const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponde
           body: "환불 승인은 반드시 관리자만 처리해야 한다.",
           isReusable: true,
           relatedDomainSlugs: ["refund-policy"],
-          memoryEntryId,
+          memoryNodeId,
           quote: "반드시",
         },
         {
@@ -151,7 +151,7 @@ const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponde
           body: "릴리스 빌드가 한 번 실패한 뒤 다시 돌려 통과했다.",
           isReusable: false,
           relatedDomainSlugs: [],
-          memoryEntryId: noteEntryId,
+          memoryNodeId: noteEntryId,
           quote: "정산",
         },
       ],
@@ -162,7 +162,7 @@ const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponde
           englishName: "RefundRequest",
           meaning: "고객이 결제 취소를 요청한 건",
           forbiddenSynonyms: ["취소건"],
-          memoryEntryId,
+          memoryNodeId,
           quote: "환불",
         },
       ],
@@ -171,45 +171,45 @@ const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponde
 };
 
 testAgent({ testProvider: { responder: wikiProposalResponder } })(
-  "project knowledge jobs",
+  "project memory batches",
   (it) => {
     it.effect(
-      "uses memory_entries_meaningful_kind index for project kind counts and top topics",
+      "uses memory_nodes_meaningful_kind index for project kind counts and top topics",
       () =>
         Effect.gen(function* () {
           const countsPlan = yield* Schema.decodeUnknownEffect(Schema.Array(PlanRow))(
             yield* sqlAll(
               `EXPLAIN QUERY PLAN
-           SELECT memory_entry.kind AS kind, count(*) AS count
-           FROM memory_entries memory_entry
-           WHERE memory_entry.project_id = ?
- AND memory_entry.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
+           SELECT memory_node.kind AS kind, count(*) AS count
+           FROM memory_nodes memory_node
+           WHERE memory_node.project_id = ?
+ AND memory_node.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
  AND ${meaningfulEntryFilter}
-           GROUP BY memory_entry.kind`,
+           GROUP BY memory_node.kind`,
               "p1",
             ),
           );
           expect(
-            countsPlan.some((row) => row.detail.includes("memory_entries_meaningful_kind")),
+            countsPlan.some((row) => row.detail.includes("memory_nodes_meaningful_kind")),
           ).toBe(true);
 
           const topicsPlan = yield* Schema.decodeUnknownEffect(Schema.Array(PlanRow))(
             yield* sqlAll(
               `EXPLAIN QUERY PLAN
-           SELECT memory_entry.id AS topic_id, memory_entry.text AS label, count(e.from_id) AS linked_count
-           FROM memory_entries memory_entry
-           JOIN memory_links e ON e.to_id = memory_entry.id AND e.kind = 'about'
-           WHERE memory_entry.project_id = ?
- AND memory_entry.kind = 'topic'
+           SELECT memory_node.id AS topic_id, memory_node.text AS label, count(e.from_id) AS linked_count
+           FROM memory_nodes memory_node
+           JOIN memory_edges e ON e.to_id = memory_node.id AND e.kind = 'about'
+           WHERE memory_node.project_id = ?
+ AND memory_node.kind = 'topic'
  AND ${meaningfulEntryFilter}
-           GROUP BY memory_entry.id
-           ORDER BY linked_count DESC, memory_entry.seq DESC
+           GROUP BY memory_node.id
+           ORDER BY linked_count DESC, memory_node.seq DESC
            LIMIT 24`,
               "p1",
             ),
           );
           expect(
-            topicsPlan.some((row) => row.detail.includes("memory_entries_meaningful_kind")),
+            topicsPlan.some((row) => row.detail.includes("memory_nodes_meaningful_kind")),
           ).toBe(true);
         }),
     );
@@ -223,23 +223,23 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
           yield* fs.makeTempDirectory({ directory: env.base }),
         );
         const session = yield* (yield* Sessions).create(project.id);
-        const memoryEntries = yield* MemoryEntries;
-        const first = yield* memoryEntries.append({
+        const memoryNodes = yield* MemoryNodes;
+        const first = yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
           text: "DB는 SQLite로 간다 #database",
         });
-        yield* memoryEntries.append({
+        yield* memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
           text: "아니 Postgres로 바꾸자 [corrects:SQLite] #database",
         });
         // Simulate imported history that skipped interpret_jobs.
-        yield* sqlRun("DELETE FROM interpret_jobs WHERE memory_entry_id = ?", first.id);
+        yield* sqlRun("DELETE FROM interpret_jobs WHERE memory_node_id = ?", first.id);
 
-        const jobs = yield* ProjectKnowledgeJobs;
+        const jobs = yield* ProjectMemoryBatches;
         const before = yield* jobs.status(project.id);
         expect(before.coverage.eligibleStatements).toBe(2);
         expect(before.coverage.unqueuedStatements).toBe(1);
@@ -247,9 +247,9 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
         yield* jobs.startTracking(project.id, { retryFailed: true });
         const finished = yield* awaitUntil(
           jobs.status(project.id),
-          (view) => !KnowledgeTrackingState.guards.running(view.tracking),
+          (view) => !MemoryTrackingState.guards.running(view.tracking),
         );
-        expect(KnowledgeTrackingState.guards.completed(finished.tracking)).toBe(true);
+        expect(MemoryTrackingState.guards.completed(finished.tracking)).toBe(true);
         expect(finished.coverage.trackedStatements).toBe(2);
         expect(finished.coverage.unqueuedStatements).toBe(0);
       }),
@@ -267,27 +267,27 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
             yield* fs.makeTempDirectory({ directory: env.base }),
           );
           const session = yield* (yield* Sessions).create(project.id);
-          const memoryEntries = yield* MemoryEntries;
-          const oldEntry = yield* memoryEntries.append({
+          const memoryNodes = yield* MemoryNodes;
+          const oldEntry = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "user",
             text: "초기 환불 기한은 7일이다 (superseded-sentinel).",
           });
-          const newEntry = yield* memoryEntries.append({
+          const newEntry = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "user",
             text: "환불 기한은 14일로 변경한다.",
           });
-          yield* memoryEntries.append({
+          yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "note",
             text: "환불은 결제 후 14일 안에 신청하며 국내 카드사 정산은 영업일 기준 2~3일이 걸린다.",
           });
           yield* (yield* Interpretations).record({
-            memoryEntryId: newEntry.id,
+            memoryNodeId: newEntry.id,
             kind: "corrects",
             targetId: oldEntry.id,
             status: "applied",
@@ -295,18 +295,18 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
             model: "fast-1",
           });
 
-          const jobs = yield* ProjectKnowledgeJobs;
-          yield* jobs.startWiki(project.id);
+          const jobs = yield* ProjectMemoryBatches;
+          yield* jobs.startWikiDrafting(project.id);
           const finished = yield* awaitUntil(
             jobs.status(project.id),
-            (view) => !WikiProposalJobState.guards.running(view.wikiProposalJob),
+            (view) => !WikiDraftingState.guards.running(view.wikiDrafting),
           );
-          expect(WikiProposalJobState.guards.completed(finished.wikiProposalJob)).toBe(true);
-          if (WikiProposalJobState.guards.completed(finished.wikiProposalJob)) {
-            expect(finished.wikiProposalJob.skippedImpure).toBe(2);
-            expect(finished.wikiProposalJob.skippedWithoutUserStatement).toBe(2);
-            expect(finished.wikiProposalJob.skippedNonReusableKnowledge).toBe(1);
-            expect(finished.wikiProposalJob.added).toEqual({
+          expect(WikiDraftingState.guards.completed(finished.wikiDrafting)).toBe(true);
+          if (WikiDraftingState.guards.completed(finished.wikiDrafting)) {
+            expect(finished.wikiDrafting.skippedImpure).toBe(2);
+            expect(finished.wikiDrafting.skippedWithoutUserStatement).toBe(2);
+            expect(finished.wikiDrafting.skippedNonReusableKnowledge).toBe(1);
+            expect(finished.wikiDrafting.added).toEqual({
               domainPages: 1,
               domainRules: 1,
               knowledgeArticles: 1,
@@ -362,27 +362,27 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
             yield* fs.makeTempDirectory({ directory: env.base }),
           );
           const session = yield* (yield* Sessions).create(project.id);
-          const memoryEntries = yield* MemoryEntries;
-          const oldEntry = yield* memoryEntries.append({
+          const memoryNodes = yield* MemoryNodes;
+          const oldEntry = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "user",
             text: "초기 환불 기한은 7일이다.",
           });
-          const newEntry = yield* memoryEntries.append({
+          const newEntry = yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "user",
             text: "환불 기한은 14일로 변경한다.",
           });
-          yield* memoryEntries.append({
+          yield* memoryNodes.append({
             projectId: project.id,
             sessionId: session.id,
             kind: "note",
             text: "환불은 결제 후 14일 안에 신청하며 국내 카드사 정산은 영업일 기준 2~3일이 걸린다.",
           });
           yield* (yield* Interpretations).record({
-            memoryEntryId: newEntry.id,
+            memoryNodeId: newEntry.id,
             kind: "corrects",
             targetId: oldEntry.id,
             status: "applied",
@@ -390,17 +390,17 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
             model: "fast-1",
           });
 
-          const jobs = yield* ProjectKnowledgeJobs;
-          const runWikiProposalJobUntilDone = Effect.gen(function* () {
-            yield* jobs.startWiki(project.id);
+          const jobs = yield* ProjectMemoryBatches;
+          const runWikiDraftingUntilDone = Effect.gen(function* () {
+            yield* jobs.startWikiDrafting(project.id);
             return yield* awaitUntil(
               jobs.status(project.id),
-              (view) => !WikiProposalJobState.guards.running(view.wikiProposalJob),
+              (view) => !WikiDraftingState.guards.running(view.wikiDrafting),
             );
           });
-          const firstRunOverlays = (yield* runWikiProposalJobUntilDone).pendingWikiProposals;
+          const firstRunOverlays = (yield* runWikiDraftingUntilDone).pendingWikiProposals;
           expect(firstRunOverlays).toHaveLength(1);
-          const secondRunOverlays = (yield* runWikiProposalJobUntilDone).pendingWikiProposals;
+          const secondRunOverlays = (yield* runWikiDraftingUntilDone).pendingWikiProposals;
           expect(secondRunOverlays).toHaveLength(1);
           const firstRunOverlay = yield* Effect.fromOption(Arr.head(firstRunOverlays));
           const secondRunOverlay = yield* Effect.fromOption(Arr.head(secondRunOverlays));

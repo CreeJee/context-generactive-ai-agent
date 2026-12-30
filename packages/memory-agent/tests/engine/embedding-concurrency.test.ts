@@ -6,7 +6,7 @@ import { EmbedderRuntime, Embedder } from "../../src/memory/embedding/embedder.t
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { fakeVector } from "../../src/testing/fake-embedder.ts";
 import { LifecycleResult } from "../../src/agent-delegations/contracts.ts";
@@ -43,14 +43,14 @@ testAgent({ embedder, vectorIndex: nativeVectorIndexLayer })(
     it.effect("keeps removal intents created while another agent is saving a removal", () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
-        const memoryEntries = yield* MemoryEntries;
-        const first = yield* memoryEntries.append({
+        const memoryNodes = yield* MemoryNodes;
+        const first = yield* memoryNodes.append({
           projectId: env.project.id,
           sessionId: env.session.id,
           kind: "user",
           text: "first removal",
         });
-        const second = yield* memoryEntries.append({
+        const second = yield* memoryNodes.append({
           projectId: env.project.id,
           sessionId: env.session.id,
           kind: "user",
@@ -64,10 +64,10 @@ testAgent({ embedder, vectorIndex: nativeVectorIndexLayer })(
           beforeSave,
           Deferred.succeed(saving, undefined).pipe(Effect.andThen(Deferred.await(release))),
         );
-        yield* sqlRun("DELETE FROM memory_entry_vectors WHERE memory_entry_seq=?", first.seq);
+        yield* sqlRun("DELETE FROM memory_node_vectors WHERE memory_node_seq=?", first.seq);
         const flush = yield* vectors.flushRemovals.pipe(Effect.forkChild);
         yield* Deferred.await(saving);
-        yield* sqlRun("DELETE FROM memory_entry_vectors WHERE memory_entry_seq=?", second.seq);
+        yield* sqlRun("DELETE FROM memory_node_vectors WHERE memory_node_seq=?", second.seq);
         yield* Ref.set(beforeSave, Effect.void);
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(flush);
@@ -90,7 +90,7 @@ testAgent({ embedder, vectorIndex: nativeVectorIndexLayer })(
     it.effect("rejects a purged parent at commit without stopping other agents' searches", () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
-        yield* (yield* MemoryEntries).append({
+        yield* (yield* MemoryNodes).append({
           projectId: env.project.id,
           sessionId: env.session.id,
           kind: "user",

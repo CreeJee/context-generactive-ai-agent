@@ -41,7 +41,7 @@ alone("superseded-read repairs look up file references without scanning the proj
     expect(plan).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          detail: expect.stringContaining("memory_entry_refs_ref (ref=?)"),
+          detail: expect.stringContaining("memory_node_refs_ref (ref=?)"),
         }),
       ]),
     );
@@ -60,7 +60,7 @@ alone("other fibers can run between repair batches", () =>
     yield* Effect.forEach(
       Array.from({ length: 256 }, (_, i) => `유효한 문장 ${i}`),
       (text) =>
-        c.memoryEntries.append({
+        c.memoryNodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
@@ -89,7 +89,7 @@ alone("a crash after saving removals resumes the queue before index size reconci
     const embedder = yield* Embedder;
     const vectors = yield* VectorIndex;
     yield* sqlRun(
-      "INSERT INTO suppressed_memory_entries VALUES (?, 1, 'empty_statement_topic')",
+      "INSERT INTO suppressed_memory_nodes VALUES (?, 1, 'empty_statement_topic')",
       c.topic.seq,
     );
     yield* sqlRun(
@@ -105,7 +105,7 @@ alone("a crash after saving removals resumes the queue before index size reconci
     expect(yield* env.use(indexAll)).toBe(0);
     expect(yield* sqlAll("SELECT * FROM memory_vector_removals")).toEqual([]);
     expect(
-      yield* sqlAll("SELECT * FROM memory_entry_vectors WHERE memory_entry_seq = ?", c.topic.seq),
+      yield* sqlAll("SELECT * FROM memory_node_vectors WHERE memory_node_seq = ?", c.topic.seq),
     ).toEqual([]);
   }),
 );
@@ -135,8 +135,8 @@ alone("a failed index save resumes targeted removals without rebuilding valid ve
     yield* asOlderStore;
     yield* run;
     expect(yield* overview).toMatchObject({ status: "failed" });
-    expect(yield* sqlAll("SELECT memory_entry_seq FROM memory_vector_removals")).toEqual([
-      { memory_entry_seq: c.topic.seq },
+    expect(yield* sqlAll("SELECT memory_node_seq FROM memory_vector_removals")).toEqual([
+      { memory_node_seq: c.topic.seq },
     ]);
     yield* fs.chmod(directory, 0o700);
     yield* fs.chmod(file, 0o600);
@@ -184,7 +184,7 @@ alone(
       expect(yield* vectorCount).toBe(4);
       expect(yield* (yield* Indexer).pending).toBe(0);
       expect(
-        yield* sqlGet("SELECT count(*) AS n FROM memory_link_repairs WHERE action = 'reverse'"),
+        yield* sqlGet("SELECT count(*) AS n FROM memory_edge_repairs WHERE action = 'reverse'"),
       ).toEqual({ n: 1 });
     }),
   { embedder: gatedEmbedder },

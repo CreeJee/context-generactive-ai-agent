@@ -1,7 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { MemoryEntries } from "../../src/memory/entries.ts";
-import { PlanMemoryEntries } from "../../src/goals/plan-memory-entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
+import { PlanMemoryNodes } from "../../src/goals/plan-memory-nodes.ts";
 import { GoalTools } from "../../src/goals/tools.ts";
 import { GoalStates } from "../../src/goals/goal-state.ts";
 import { callTool } from "../support/run-tools.ts";
@@ -36,13 +36,13 @@ const plan = {
   status: "ready" as const,
 };
 
-testAgent()("PlanMemoryEntries", (it) => {
-  it.effect("a Plan version's memory entry holds the Plan and cites the call that saved it", () =>
+testAgent()("PlanMemoryNodes", (it) => {
+  it.effect("a Plan version's memory node holds the Plan and cites the call that saved it", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const id = yield* freshSession;
-      const memoryEntries = yield* MemoryEntries;
-      const planMemoryEntries = yield* PlanMemoryEntries;
+      const memoryNodes = yield* MemoryNodes;
+      const planMemoryNodes = yield* PlanMemoryNodes;
       const goalStates = yield* GoalStates;
       yield* goalStates.writeGoal(id, goal);
       const runId = `${id}:run`;
@@ -52,7 +52,7 @@ testAgent()("PlanMemoryEntries", (it) => {
         id,
       );
       // The model's write_plan call, as the recorder writes it before the tool runs.
-      const call = yield* memoryEntries.append({
+      const call = yield* memoryNodes.append({
         projectId: env.project.id,
         sessionId: id,
         runId,
@@ -63,36 +63,36 @@ testAgent()("PlanMemoryEntries", (it) => {
       const tools = (yield* GoalTools).toolsFor(id, "planning", runId);
       yield* callTool(tools, "write_plan", plan);
 
-      const first = yield* planMemoryEntries.forVersion(id, 1);
-      const memoryEntry = Option.getOrThrow(first);
-      expect(memoryEntry).toMatchObject({
+      const first = yield* planMemoryNodes.forVersion(id, 1);
+      const memoryNode = Option.getOrThrow(first);
+      expect(memoryNode).toMatchObject({
         kind: "plan",
         runId,
         detail: { planVersion: 1 },
       });
       const saved = yield* Schema.decodeEffect(
         Schema.fromJsonString(Schema.Struct({ version: Schema.Int, summary: Schema.String })),
-      )(memoryEntry.text);
+      )(memoryNode.text);
       expect(saved).toEqual({ version: 1, summary: plan.summary });
-      const memoryLinks = yield* memoryEntries.linksOf(memoryEntry.id);
-      expect(memoryLinks.map(({ fromId, toId, kind }) => ({ fromId, toId, kind }))).toEqual([
-        { fromId: memoryEntry.id, toId: call.id, kind: "cites" },
+      const memoryEdges = yield* memoryNodes.linksOf(memoryNode.id);
+      expect(memoryEdges.map(({ fromId, toId, kind }) => ({ fromId, toId, kind }))).toEqual([
+        { fromId: memoryNode.id, toId: call.id, kind: "cites" },
       ]);
 
-      // Written once: a Goal task that starts later, after Goal tasks moved, gets the same memory entry.
+      // Written once: a Goal task that starts later, after Goal tasks moved, gets the same memory node.
       yield* goalStates.move(id, "run");
-      expect(Option.map(yield* planMemoryEntries.forVersion(id, 1), ({ id }) => id)).toEqual(
-        Option.some(memoryEntry.id),
+      expect(Option.map(yield* planMemoryNodes.forVersion(id, 1), ({ id }) => id)).toEqual(
+        Option.some(memoryNode.id),
       );
 
       // A version saved from the board has no call to cite.
       yield* goalStates.writePlan(id, { ...plan, summary: "Record Plan versions again" });
-      const second = Option.getOrThrow(yield* planMemoryEntries.forVersion(id, 2));
+      const second = Option.getOrThrow(yield* planMemoryNodes.forVersion(id, 2));
       expect(second.detail).toMatchObject({ planVersion: 2 });
-      expect(second.id).not.toBe(memoryEntry.id);
-      expect(yield* memoryEntries.linksOf(second.id)).toEqual([]);
+      expect(second.id).not.toBe(memoryNode.id);
+      expect(yield* memoryNodes.linksOf(second.id)).toEqual([]);
 
-      expect(yield* planMemoryEntries.forVersion(id, 9)).toEqual(Option.none());
+      expect(yield* planMemoryNodes.forVersion(id, 9)).toEqual(Option.none());
     }),
   );
 });

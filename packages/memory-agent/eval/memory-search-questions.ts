@@ -10,7 +10,7 @@ import {
 import { Embedder, EmbedderRuntime, EmbeddingError } from "../src/memory/embedding/embedder.ts";
 import { Indexer } from "../src/memory/embedding/indexer.ts";
 import { localModel } from "../src/memory/embedding/models.ts";
-import { MemoryEntries } from "../src/memory/entries.ts";
+import { MemoryNodes } from "../src/memory/nodes.ts";
 import { MemorySearch } from "../src/memory/search.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
 import {
@@ -43,7 +43,7 @@ export const noEmbedder = Layer.succeed(Embedder, {
 
 type StatementKeys = MutableHashMap.MutableHashMap<string, string>;
 
-/** Records the conversations, each as a session. Gives each statement's key by the memory entry that holds it. */
+/** Records the conversations, each as a session. Gives each statement's key by the memory node that holds it. */
 export const recordSessions = Effect.fn("eval.recordSessions")(function* ({
   projectId,
   sessions,
@@ -51,7 +51,7 @@ export const recordSessions = Effect.fn("eval.recordSessions")(function* ({
   readonly projectId: string;
   readonly sessions: MemorySearchSet["sessions"];
 }) {
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const recorded = yield* Effect.forEach(
     sessions,
     Effect.fnUntraced(function* (statements) {
@@ -60,13 +60,13 @@ export const recordSessions = Effect.fn("eval.recordSessions")(function* ({
         statements,
         (statement) =>
           Effect.map(
-            memoryEntries.append({
+            memoryNodes.append({
               projectId,
               sessionId: session.id,
               kind: statement.kind ?? "user",
               text: statement.text,
             }),
-            (memoryEntry) => [memoryEntry.id, statement.key] as const,
+            (memoryNode) => [memoryNode.id, statement.key] as const,
           ),
         { concurrency: 1 },
       );

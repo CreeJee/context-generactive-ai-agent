@@ -10,12 +10,12 @@
  * embedder and the lexical index. The set and anything holding memory text stay inside the copy, which is
  * outside git; this script prints only counts and scores.
  *
- * Rule: a recorded find_memory call is a query; the memory entries of its result that the same run then
+ * Rule: a recorded find_memory call is a query; the memory nodes of its result that the same run then
  * opened with read_evidence or trace_evidence, before its next find_memory call, are its relevant
- * memory entries. Calls whose result the model opened nothing from are left out. This only knows what the
- * search returned then, so it rewards keeping those memory entries, not finding better ones elsewhere.
+ * memory nodes. Calls whose result the model opened nothing from are left out. This only knows what the
+ * search returned then, so it rewards keeping those memory nodes, not finding better ones elsewhere.
  * `recall` items join the three user statements before the call (as the search for related memories does) and keep
- * the same relevant memory entries, with limit 16.
+ * the same relevant memory nodes, with limit 16.
  */
 import * as Num from "effect/Number";
 import { DatabaseSync } from "node:sqlite";
@@ -144,7 +144,7 @@ const argumentsOf = <S extends Schema.Top & { readonly DecodingServices: never }
   }
 };
 
-/** The memory entry ids a find_memory result listed: parsed, or every id when the text is cut. */
+/** The memory node ids a find_memory result listed: parsed, or every id when the text is cut. */
 const resultIds = (text: string) => {
   try {
     return Option.match(Schema.decodeUnknownOption(ResultIds)(JSON.parse(text)), {
@@ -164,18 +164,18 @@ const build = Effect.gen(function* () {
       .prepare(
         `SELECT c.id, c.seq, c.run_id, c.session_id, c.project_id, c.text,
           json_extract(c.detail, '$.toolName') AS tool,
-          (SELECT r.text FROM memory_entries r WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
+          (SELECT r.text FROM memory_nodes r WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
             AND json_extract(r.detail, '$.toolCallId') = json_extract(c.detail, '$.toolCallId')
             LIMIT 1) AS result
-        FROM memory_entries c WHERE c.kind = 'tool_call'
+        FROM memory_nodes c WHERE c.kind = 'tool_call'
           AND json_extract(c.detail, '$.toolName') IN ('find_memory', 'read_evidence', 'trace_evidence')
         ORDER BY c.seq`,
       )
       .all(),
   );
-  const exists = db.prepare("SELECT 1 AS found FROM memory_entries WHERE id = ?");
+  const exists = db.prepare("SELECT 1 AS found FROM memory_nodes WHERE id = ?");
   const usersBefore = db.prepare(
-    "SELECT text FROM memory_entries WHERE session_id = ? AND kind = 'user' AND seq < ? ORDER BY seq DESC LIMIT 3",
+    "SELECT text FROM memory_nodes WHERE session_id = ? AND kind = 'user' AND seq < ? ORDER BY seq DESC LIMIT 3",
   );
   const items: Item[] = [];
   const seen = { run: 0, result: 0, parsed: 0, listed: 0, opened: 0 };
@@ -235,7 +235,7 @@ const build = Effect.gen(function* () {
       }),
     { discard: true, concurrency: 1 },
   );
-  // One item per distinct query and project; the later call's opened memory entries win.
+  // One item per distinct query and project; the later call's opened memory nodes win.
   const unique = Array.from(
     MutableHashMap.values(
       MutableHashMap.fromIterable(

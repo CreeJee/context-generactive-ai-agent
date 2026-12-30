@@ -8,7 +8,7 @@ import { ActiveProvider } from "../providers/active-provider.ts";
 import { ApiUsage, recordUsage } from "../agent/api-usage.ts";
 import { singleAnswer } from "../model/single-call.ts";
 import type { ModelSelection } from "../providers/contracts.ts";
-import { MemoryEntries } from "../memory/entries.ts";
+import { MemoryNodes } from "../memory/nodes.ts";
 import type { Project } from "../projects/projects.ts";
 import { gitBranchListArguments } from "../shell/read-only.ts";
 import { scriptLines } from "../shell/script-text.ts";
@@ -144,18 +144,12 @@ function routineShellVerdictBody(toolName: string, argumentsJson: string): Verdi
 const make = Effect.gen(function* () {
   const active = yield* ActiveProvider;
   const usageRecords = yield* ApiUsage;
-  const memoryEntries = yield* MemoryEntries;
+  const memoryNodes = yield* MemoryNodes;
   const crypto = yield* SecureRandom.SecureRandom;
 
   const prompt = Effect.fnUntraced(function* (request: ReviewRequest) {
-    const statements = (yield* memoryEntries.recentOfKind(
-      request.sessionId,
-      "user",
-      userStatements,
-    ))
-      .map(
-        (memoryEntry, index) => `${index + 1}. ${memoryEntry.text.slice(0, statementCharacters)}`,
-      )
+    const statements = (yield* memoryNodes.recentOfKind(request.sessionId, "user", userStatements))
+      .map((memoryNode, index) => `${index + 1}. ${memoryNode.text.slice(0, statementCharacters)}`)
       .join("\n");
     return [
       `Project root: ${request.project.root}`,

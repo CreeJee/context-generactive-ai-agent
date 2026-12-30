@@ -27,7 +27,7 @@ export const NativeReadInput = Schema.Struct({
   shortTerms: ids,
   /** The question; the lexical index splits it into morph terms itself. */
   morphQuery: Schema.String,
-  /** Only memory entries stored before this seq are read: what memory held when that memory entry was stored. */
+  /** Only memory nodes stored before this seq are read: what memory held when that memory node was stored. */
   beforeSeq: Schema.optional(Count),
   vectorK: Count.check(Schema.makeFilter((value) => value <= maxVectorK)),
   textK: Count,
@@ -113,9 +113,9 @@ export type NativeCoverageInput = typeof NativeCoverageInput.Type;
 export const NativeCoverage = Schema.Struct({
   /** Statements the embedder has not embedded yet, over every project. */
   unindexed: Count,
-  /** Journaled memory entry changes the lexical index has not applied yet, over every project. */
+  /** Journaled memory node changes the lexical index has not applied yet, over every project. */
   lexicalPending: Count,
-  /** Searchable memory entries of the allowed projects whose interpretation is not done. */
+  /** Searchable memory nodes of the allowed projects whose interpretation is not done. */
   uninterpreted: Count,
 });
 export type NativeCoverage = typeof NativeCoverage.Type;

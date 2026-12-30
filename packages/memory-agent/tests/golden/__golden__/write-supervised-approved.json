@@ -42,7 +42,7 @@
       "thread_id": "<session>"
     }
   ],
-  "memoryEntries": [
+  "memoryNodes": [
     {
       "detail": {},
       "kind": "user",

@@ -1,6 +1,6 @@
 import type { Match } from "../memory/search.ts";
 
-/** A related memory's source as the model reads it: the day, the project and the kind of the memory entry. */
+/** A related memory's source as the model reads it: the day, the project and the kind of the memory node. */
 export const relatedMemorySource = (match: Match): string =>
   `${match.createdAt.slice(0, 10)} · ${match.projectName} · ${match.kind}`;
 

@@ -3,7 +3,7 @@ import { Option, Schema } from "effect";
 /**
  * Tool argument fields treated as references to a file or URL. Both spellings of a path argument
  * are here because the engine's own tools use `path`, while Claude Code and many MCP servers send
- * `file_path`; a transcript from either should produce the same `touches` memory links.
+ * `file_path`; a transcript from either should produce the same `touches` memory edges.
  */
 const RefArguments = Schema.fromJsonString(
   Schema.Struct({

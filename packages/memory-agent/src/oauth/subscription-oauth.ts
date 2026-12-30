@@ -475,7 +475,7 @@ export class OAuthKeychain extends Context.Service<
   );
 }
 
-// Only a definite refresh-token rejection signs the account out. A 403 is also what a memory link proxy,
+// Only a definite refresh-token rejection signs the account out. A 403 is also what a memory edge proxy,
 // region block or rate limiter returns, other 400s can be our own request's fault, and an
 // unreadable success body says nothing about the stored token: those keep the login.
 export const invalidatesStoredCredential = (error: SubscriptionOAuthError) =>

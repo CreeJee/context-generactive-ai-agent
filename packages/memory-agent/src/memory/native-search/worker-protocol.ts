@@ -54,7 +54,7 @@ export type ReaderSetup = typeof ReaderSetup.Type;
 export const WorkerSetup = Schema.Union([OwnerSetup, ReaderSetup]);
 export type WorkerSetup = typeof WorkerSetup.Type;
 
-/** A memory entry as the lexical index holds it: its text, searched in its project. */
+/** A memory node as the lexical index holds it: its text, searched in its project. */
 export const LexicalDocument = Schema.Struct({
   seq: Schema.Int,
   project: Schema.String,

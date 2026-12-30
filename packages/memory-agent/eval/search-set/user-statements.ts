@@ -9,8 +9,8 @@
  * needs rarely have one (their statements are mostly short). So user statements are drawn in two
  * groups: `any` statement, and `long` ones whose query is longer than the reranker reads. Each is a
  * `recall` need (the judge reads the statements, latest last) with one `latest-first` item, the
- * app's query. The memory is what was stored before the first memory entry of the run it started. They are
- * drawn in an order fixed by a hash of the user memory entry's id, at most one per session over both groups.
+ * app's query. The memory is what was stored before the first memory node of the run it started. They are
+ * drawn in an order fixed by a hash of the user memory node's id, at most one per session over both groups.
  */
 import { Array as Arr, Console, Effect, HashSet, Iterable, Option, Order, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
@@ -19,7 +19,7 @@ import { namesSomethingExactly } from "../../src/memory/search.ts";
 import { sha256 } from "../../src/runtime/synchronous-crypto.ts";
 import { engineRerankTokenizer } from "./engine-reranker.ts";
 import { appendRows, languageOf, type Need, readRows, setFiles, textId } from "./files.ts";
-import { statementsBefore } from "./memory-entries.ts";
+import { statementsBefore } from "./memory-nodes.ts";
 
 /** The longest lookup query, as the engine cuts the joined statements. */
 const queryCharacters = 6_000;
@@ -42,7 +42,7 @@ const UserStatement = Schema.Struct({
   id: Schema.String,
   session_id: Schema.String,
   project_id: Schema.String,
-  /** The first memory entry the run it started stored after it. */
+  /** The first memory node the run it started stored after it. */
   next_seq: Schema.Finite,
 });
 type UserStatement = typeof UserStatement.Type;
@@ -68,7 +68,7 @@ export const writeUserStatements = Effect.fn("searchSet.userStatements")(functio
       Result: UserStatement,
       execute: () => sql`
         SELECT u.id, u.session_id, u.project_id, min(n.seq) AS next_seq
-        FROM memory_entries u JOIN memory_entries n ON n.run_id = u.run_id AND n.seq > u.seq
+        FROM memory_nodes u JOIN memory_nodes n ON n.run_id = u.run_id AND n.seq > u.seq
         WHERE u.kind = 'user' AND u.run_id IS NOT NULL
         GROUP BY u.id`,
     })(undefined),

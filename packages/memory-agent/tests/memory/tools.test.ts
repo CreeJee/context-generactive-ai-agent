@@ -1,9 +1,9 @@
 import { Array as EffectArray, Effect, FileSystem, Schema, Tracer } from "effect";
 import { expect } from "vite-plus/test";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
-import { MemoryLinkSearch, MemoryLinkReadFailed } from "../../src/memory/link-search.ts";
+import { MemoryEdgeSearch, MemoryEdgeReadFailed } from "../../src/memory/edge-search.ts";
 import { Interpretations } from "../../src/memory/interpretations.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -21,8 +21,8 @@ import { TestEnv, testAgent } from "../support/test-env.ts";
 const environment = Effect.gen(function* () {
   return {
     search: yield* MemorySearch,
-    memoryEntries: yield* MemoryEntries,
-    linkSearch: yield* MemoryLinkSearch,
+    memoryNodes: yield* MemoryNodes,
+    linkSearch: yield* MemoryEdgeSearch,
     interpretations: yield* Interpretations,
   };
 });
@@ -62,31 +62,31 @@ testAgent()("structured memory evidence", (it) => {
     Effect.gen(function* () {
       const at = yield* freshSession;
       const env = yield* environment;
-      const original = yield* env.memoryEntries.append({
+      const original = yield* env.memoryNodes.append({
         ...at,
         kind: "user",
         text: "original ".repeat(600),
       });
-      const replacement = yield* env.memoryEntries.append({
+      const replacement = yield* env.memoryNodes.append({
         ...at,
         kind: "user",
         text: "x".repeat(599) + "😀 replacement",
       });
       yield* env.interpretations.record({
-        memoryEntryId: replacement.id,
+        memoryNodeId: replacement.id,
         targetId: original.id,
         kind: "corrects",
         status: "applied",
         reason: "changed decision",
         model: "fixture",
       });
-      const retraction = yield* env.memoryEntries.append({
+      const retraction = yield* env.memoryNodes.append({
         ...at,
         kind: "user",
         text: "Withdraw that replacement.",
       });
       yield* env.interpretations.record({
-        memoryEntryId: retraction.id,
+        memoryNodeId: retraction.id,
         targetId: replacement.id,
         kind: "retracts",
         status: "applied",
@@ -96,9 +96,9 @@ testAgent()("structured memory evidence", (it) => {
       yield* Effect.forEach(
         Array.from({ length: 9 }, (_, index) => `possible change ${index}`),
         Effect.fnUntraced(function* (text) {
-          const pending = yield* env.memoryEntries.append({ ...at, kind: "user", text });
+          const pending = yield* env.memoryNodes.append({ ...at, kind: "user", text });
           yield* env.interpretations.record({
-            memoryEntryId: pending.id,
+            memoryNodeId: pending.id,
             targetId: original.id,
             kind: "corrects",
             status: "unconfirmed",
@@ -113,7 +113,7 @@ testAgent()("structured memory evidence", (it) => {
       expect(result).toHaveProperty("evidenceContext.changes.length", 8);
       expect(result).toHaveProperty("evidenceContext.changes.0.source.id", replacement.id);
       expect(result).toMatchObject({
-        ...(yield* env.memoryEntries.page(original, 4000)),
+        ...(yield* env.memoryNodes.page(original, 4000)),
         evidenceContext: {
           assessment: { kind: "recorded_change" },
           hasUnconfirmedChanges: true,
@@ -157,13 +157,13 @@ testAgent()("structured memory evidence", (it) => {
       Effect.gen(function* () {
         const at = yield* freshSession;
         const env = yield* environment;
-        const older = yield* env.memoryEntries.append({
+        const older = yield* env.memoryNodes.append({
           ...at,
           kind: "user",
           text: "earlier statement",
         });
-        const original = yield* env.memoryEntries.append({ ...at, kind: "user", text: "decision" });
-        const assistant = yield* env.memoryEntries.append({
+        const original = yield* env.memoryNodes.append({ ...at, kind: "user", text: "decision" });
+        const assistant = yield* env.memoryNodes.append({
           ...at,
           kind: "assistant",
           text: "I changed your decision",
@@ -172,7 +172,7 @@ testAgent()("structured memory evidence", (it) => {
           [older, assistant],
           (source) =>
             env.interpretations.record({
-              memoryEntryId: source.id,
+              memoryNodeId: source.id,
               targetId: original.id,
               kind: "corrects",
               status: "applied",
@@ -185,13 +185,13 @@ testAgent()("structured memory evidence", (it) => {
         expect(yield* read({ id: original.id })).toMatchObject({
           evidenceContext: { assessment: { kind: "no_recorded_change" }, changes: [] },
         });
-        const pending = yield* env.memoryEntries.append({
+        const pending = yield* env.memoryNodes.append({
           ...at,
           kind: "user",
           text: "Maybe change that",
         });
         yield* env.interpretations.record({
-          memoryEntryId: pending.id,
+          memoryNodeId: pending.id,
           targetId: original.id,
           kind: "retracts",
           status: "unconfirmed",
@@ -213,7 +213,7 @@ testAgent()("structured memory evidence", (it) => {
           },
         });
         yield* env.interpretations.record({
-          memoryEntryId: pending.id,
+          memoryNodeId: pending.id,
           targetId: original.id,
           kind: "retracts",
           status: "applied",
@@ -234,18 +234,18 @@ testAgent()("structured memory evidence", (it) => {
     Effect.gen(function* () {
       const at = yield* freshSession;
       const env = yield* environment;
-      const older = yield* env.memoryEntries.append({ ...at, kind: "user", text: "earlier note" });
-      const original = yield* env.memoryEntries.append({
+      const older = yield* env.memoryNodes.append({ ...at, kind: "user", text: "earlier note" });
+      const original = yield* env.memoryNodes.append({
         ...at,
         kind: "user",
         text: "배포 창구는 화요일 오후로 정했다",
       });
-      const assistant = yield* env.memoryEntries.append({
+      const assistant = yield* env.memoryNodes.append({
         ...at,
         kind: "assistant",
         text: "changed it",
       });
-      const later = yield* env.memoryEntries.append({
+      const later = yield* env.memoryNodes.append({
         ...at,
         kind: "user",
         text: "수요일 오전으로 바꾸자",
@@ -254,7 +254,7 @@ testAgent()("structured memory evidence", (it) => {
         [older, assistant, later],
         (source) =>
           env.interpretations.record({
-            memoryEntryId: source.id,
+            memoryNodeId: source.id,
             targetId: original.id,
             kind: "corrects",
             status: "applied",
@@ -264,7 +264,7 @@ testAgent()("structured memory evidence", (it) => {
         { discard: true, concurrency: 1 },
       );
       yield* env.interpretations.record({
-        memoryEntryId: later.id,
+        memoryNodeId: later.id,
         targetId: original.id,
         kind: "corrects",
         status: "unconfirmed",
@@ -300,7 +300,7 @@ testAgent()("structured memory evidence", (it) => {
     Effect.gen(function* () {
       const at = yield* freshSession;
       const env = yield* environment;
-      const user = (text: string) => env.memoryEntries.append({ ...at, kind: "user", text });
+      const user = (text: string) => env.memoryNodes.append({ ...at, kind: "user", text });
       const change = (
         source: { readonly id: string },
         target: { readonly id: string },
@@ -308,7 +308,7 @@ testAgent()("structured memory evidence", (it) => {
         status: "applied" | "unconfirmed" = "applied",
       ) =>
         env.interpretations.record({
-          memoryEntryId: source.id,
+          memoryNodeId: source.id,
           targetId: target.id,
           kind,
           status,
@@ -356,14 +356,14 @@ testAgent()("structured memory evidence", (it) => {
       const at = yield* freshSession;
       const env = yield* environment;
       const read = Effect.fnUntraced(function* (content: string, sha256: string) {
-        const call = yield* env.memoryEntries.append({
+        const call = yield* env.memoryNodes.append({
           ...at,
           kind: "tool_call",
           text: 'read_file {"path":"config.toml"}',
           detail: { toolName: "read_file" },
           refs: ["config.toml"],
         });
-        const result = yield* env.memoryEntries.append({
+        const result = yield* env.memoryNodes.append({
           ...at,
           kind: "tool_result",
           text: yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
@@ -372,7 +372,7 @@ testAgent()("structured memory evidence", (it) => {
             content,
           }),
           detail: { toolName: "read_file", ok: true },
-          links: [{ kind: "returns", memoryEntryId: call.id }],
+          links: [{ kind: "returns", memoryNodeId: call.id }],
         });
         return { call, result };
       });
@@ -395,38 +395,38 @@ testAgent()("structured memory evidence", (it) => {
     Effect.gen(function* () {
       const at = yield* freshSession;
       const env = yield* environment;
-      const user = yield* env.memoryEntries.append({
+      const user = yield* env.memoryNodes.append({
         ...at,
         kind: "user",
         text: "Read the staging settings.",
       });
-      const assistant = yield* env.memoryEntries.append({
+      const assistant = yield* env.memoryNodes.append({
         ...at,
         kind: "assistant",
         text: "Reading staging",
         detail: { partial: true },
-        links: [{ kind: "reply", memoryEntryId: user.id }],
+        links: [{ kind: "reply", memoryNodeId: user.id }],
       });
-      const tool = yield* env.memoryEntries.append({
+      const tool = yield* env.memoryNodes.append({
         ...at,
         kind: "tool_call",
         text: "read settings",
-        links: [{ kind: "calls", memoryEntryId: assistant.id }],
+        links: [{ kind: "calls", memoryNodeId: assistant.id }],
       });
-      const result = yield* env.memoryEntries.append({
+      const result = yield* env.memoryNodes.append({
         ...at,
         kind: "tool_result",
         text: "read failed",
         detail: { ok: false },
-        links: [{ kind: "returns", memoryEntryId: tool.id }],
+        links: [{ kind: "returns", memoryNodeId: tool.id }],
       });
-      const changed = yield* env.memoryEntries.append({
+      const changed = yield* env.memoryNodes.append({
         ...at,
         kind: "user",
         text: "I meant production.",
       });
       yield* env.interpretations.record({
-        memoryEntryId: changed.id,
+        memoryNodeId: changed.id,
         targetId: user.id,
         kind: "corrects",
         status: "applied",
@@ -465,7 +465,7 @@ testAgent()("structured memory evidence", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const other = yield* projects.add(yield* fs.makeTempDirectory({ directory: base }));
       const session = yield* (yield* Sessions).create(other.id);
-      const hidden = yield* env.memoryEntries.append({
+      const hidden = yield* env.memoryNodes.append({
         projectId: other.id,
         sessionId: session.id,
         kind: "user",
@@ -493,7 +493,7 @@ testAgent()("structured memory evidence", (it) => {
     Effect.gen(function* () {
       const at = yield* freshSession;
       const env = yield* environment;
-      const memoryEntry = yield* env.memoryEntries.append({
+      const memoryNode = yield* env.memoryNodes.append({
         ...at,
         kind: "user",
         text: "evidence",
@@ -502,7 +502,7 @@ testAgent()("structured memory evidence", (it) => {
         { ...env, linkSearch: { ...env.linkSearch, trace: () => Effect.succeed(null) } },
         at.projectId,
       ).read;
-      expect(yield* untraced({ id: memoryEntry.id })).toMatchObject({
+      expect(yield* untraced({ id: memoryNode.id })).toMatchObject({
         evidenceContext: { assessment: { kind: "untraced" } },
       });
       const broken = reads(
@@ -512,7 +512,7 @@ testAgent()("structured memory evidence", (it) => {
             ...env.linkSearch,
             trace: () =>
               Effect.fail(
-                MemoryLinkReadFailed.make({
+                MemoryEdgeReadFailed.make({
                   cause: new DOMException("private storage detail", "InvalidStateError"),
                 }),
               ),
@@ -521,7 +521,7 @@ testAgent()("structured memory evidence", (it) => {
         at.projectId,
       ).read;
       // The model reads the failure's tag, never the storage detail.
-      const failure = yield* Effect.flip(broken({ id: memoryEntry.id }));
+      const failure = yield* Effect.flip(broken({ id: memoryNode.id }));
       expect(failure).toMatchObject({ tag: "EvidenceReadFailed" });
       expect(
         yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(failure),
@@ -565,7 +565,7 @@ testAgent()("memory tools per run", (it) => {
       const addProject = Effect.flatMap(fs.makeTempDirectory({ directory: base }), projects.add);
       const store = (projectId: string) =>
         Effect.flatMap(sessions.create(projectId), (session) =>
-          env.memoryEntries.append({
+          env.memoryNodes.append({
             projectId,
             sessionId: session.id,
             kind: "user",

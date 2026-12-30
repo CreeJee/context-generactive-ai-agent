@@ -81,7 +81,7 @@ const fixture = Effect.fnUntraced(function* () {
       ["f1", "f2", "f3"],
       Effect.fnUntraced(function* (id) {
         yield* sqlRun(
-          `INSERT INTO memory_entries (id, project_id, session_id, kind, text, detail, created_at)
+          `INSERT INTO memory_nodes (id, project_id, session_id, kind, text, detail, created_at)
          VALUES (?, ?, 's1', 'tool_result', 'Error: cannot open /a.ts', ?, ?)`,
           id,
           project.id,

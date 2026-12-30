@@ -19,7 +19,7 @@ import type { GeneratedImage } from "../../src/api/engine-api/image-generation.t
 import { maxPageSize } from "../../src/api/chat-api.ts";
 import { RunStore } from "../../src/runs/store.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
-import { MemoryEntries } from "../../src/memory/entries.ts";
+import { MemoryNodes } from "../../src/memory/nodes.ts";
 import { type AccountLoginState, SubscriptionAccountsView } from "../../src/oauth/contracts.ts";
 import type { PermissionMode } from "../../src/projects/contracts.ts";
 import { Projects } from "../../src/projects/projects.ts";
@@ -343,9 +343,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect((yield* prompt(sessionId, "hello from zed")).stopReason).toBe("end_turn");
       expect(text()).toBe("Hello from fast-1");
       expect(
-        (yield* (yield* MemoryEntries).session(sessionId)).map((memoryEntry) => [
-          memoryEntry.kind,
-          memoryEntry.text,
+        (yield* (yield* MemoryNodes).session(sessionId)).map((memoryNode) => [
+          memoryNode.kind,
+          memoryNode.text,
         ]),
       ).toEqual([
         ["user", "hello from zed"],
@@ -372,9 +372,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         "<t3_code_instructions>\n안내문 텍스트\n</t3_code_instructions>\n\n<user_request>\nhello from t3code\n</user_request>",
       );
       expect(
-        (yield* (yield* MemoryEntries).session(sessionId)).map((memoryEntry) => [
-          memoryEntry.kind,
-          memoryEntry.text,
+        (yield* (yield* MemoryNodes).session(sessionId)).map((memoryNode) => [
+          memoryNode.kind,
+          memoryNode.text,
         ]),
       ).toEqual([
         ["user", "hello from t3code"],
@@ -415,8 +415,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         { type: "text", text: "<runtime_info>In case you're asked: …</runtime_info>" },
       ]);
       expect(
-        (yield* (yield* MemoryEntries).session(sessionId)).flatMap((memoryEntry) =>
-          memoryEntry.kind === "user" ? [memoryEntry.text] : [],
+        (yield* (yield* MemoryNodes).session(sessionId)).flatMap((memoryNode) =>
+          memoryNode.kind === "user" ? [memoryNode.text] : [],
         ),
       ).toEqual(["first", "second"]);
       const systems = provider!.invocations
@@ -464,8 +464,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         expect(yield* catalog).toEqual(["review"]);
         yield* prompt(sessionId, "$review 하고 $deploy 도 해 주세요");
         expect(
-          (yield* (yield* MemoryEntries).session(sessionId)).flatMap((memoryEntry) =>
-            memoryEntry.kind === "user" ? [memoryEntry.text] : [],
+          (yield* (yield* MemoryNodes).session(sessionId)).flatMap((memoryNode) =>
+            memoryNode.kind === "user" ? [memoryNode.text] : [],
           ),
         ).toEqual([
           [
@@ -1040,12 +1040,12 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         );
       expect(yield* userContents(forked.sessionId)).toEqual(["first question"]);
       // The copied turn is read where the source recorded it, not recorded again.
-      expect(yield* (yield* MemoryEntries).session(forked.sessionId)).toEqual([]);
+      expect(yield* (yield* MemoryNodes).session(forked.sessionId)).toEqual([]);
       expect((yield* prompt(forked.sessionId, "third question")).stopReason).toBe("end_turn");
       expect(
-        (yield* (yield* MemoryEntries).session(forked.sessionId)).map((memoryEntry) => [
-          memoryEntry.kind,
-          memoryEntry.text,
+        (yield* (yield* MemoryNodes).session(forked.sessionId)).map((memoryNode) => [
+          memoryNode.kind,
+          memoryNode.text,
         ]),
       ).toEqual([
         ["user", "third question"],
@@ -1089,10 +1089,11 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const sessionId = yield* newSession;
       yield* prompt(sessionId, "first line");
       yield* prompt(sessionId, "follow-up without instructions");
-      const memoryEntries = yield* (yield* MemoryEntries).session(sessionId);
-      expect(
-        memoryEntries.map((memoryEntry) => [memoryEntry.kind, memoryEntry.text]),
-      ).toContainEqual(["user", "follow-up without instructions"]);
+      const memoryNodes = yield* (yield* MemoryNodes).session(sessionId);
+      expect(memoryNodes.map((memoryNode) => [memoryNode.kind, memoryNode.text])).toContainEqual([
+        "user",
+        "follow-up without instructions",
+      ]);
     }),
   );
 
@@ -1234,9 +1235,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect(permissions).toEqual(["명령 실행"]);
       expect(text()).toContain("Shell said");
       expect(
-        (yield* (yield* MemoryEntries).session(sessionId))
-          .filter((memoryEntry) => memoryEntry.kind === "user")
-          .map((memoryEntry) => memoryEntry.text)
+        (yield* (yield* MemoryNodes).session(sessionId))
+          .filter((memoryNode) => memoryNode.kind === "user")
+          .map((memoryNode) => memoryNode.text)
           .slice(-2),
       ).toEqual(["shell: printf from-page $1", "hello after the approval"]);
     }),
@@ -1265,9 +1266,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         ),
       ).toContainEqual(expect.stringContaining("User declined tool execution"));
       expect(
-        (yield* (yield* MemoryEntries).session(sessionId))
-          .filter((memoryEntry) => memoryEntry.kind === "user")
-          .map((memoryEntry) => memoryEntry.text)
+        (yield* (yield* MemoryNodes).session(sessionId))
+          .filter((memoryNode) => memoryNode.kind === "user")
+          .map((memoryNode) => memoryNode.text)
           .slice(-2),
       ).toEqual(["shell: printf from-page $1", "hello instead"]);
     }),
@@ -1290,9 +1291,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect((yield* prompt(sessionId, "hello from the editor")).stopReason).toBe("end_turn");
       yield* Fiber.join(answering);
       expect(
-        (yield* (yield* MemoryEntries).session(sessionId))
-          .filter((memoryEntry) => memoryEntry.kind === "user")
-          .map((memoryEntry) => memoryEntry.text),
+        (yield* (yield* MemoryNodes).session(sessionId))
+          .filter((memoryNode) => memoryNode.kind === "user")
+          .map((memoryNode) => memoryNode.text),
       ).toEqual(["slow", "hello from the editor"]);
       expect(text()).toContain("Hello from fast-1");
     }),
@@ -1385,9 +1386,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect((yield* prompt(sessionId, "hello from the steer")).stopReason).toBe("end_turn");
       expect((yield* Fiber.join(first)).stopReason).toBe("end_turn");
       expect(
-        (yield* (yield* MemoryEntries).session(sessionId))
-          .filter((memoryEntry) => memoryEntry.kind === "user")
-          .map((memoryEntry) => memoryEntry.text),
+        (yield* (yield* MemoryNodes).session(sessionId))
+          .filter((memoryNode) => memoryNode.kind === "user")
+          .map((memoryNode) => memoryNode.text),
       ).toEqual(["slow", "hello from the steer"]);
       // The message cut into the slow answer, which never got to say it was done.
       expect(text()).not.toContain("done");
@@ -1438,8 +1439,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         // Nothing waits for a confirmation the editor cannot give, or goes out on its own later.
         expect((yield* api.queuedMessages(sessionId)).items).toEqual([]);
         expect(
-          (yield* (yield* MemoryEntries).session(sessionId)).flatMap((memoryEntry) =>
-            memoryEntry.kind === "user" ? [memoryEntry.text] : [],
+          (yield* (yield* MemoryNodes).session(sessionId)).flatMap((memoryNode) =>
+            memoryNode.kind === "user" ? [memoryNode.text] : [],
           ),
         ).toEqual([sleepCommand]);
       }),
@@ -1720,7 +1721,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       // `/goal` alone only changes the mode: nothing is said to the model.
       yield* prompt(opened.sessionId, "/goal");
       expect(yield* phase).toBe("planning");
-      expect(yield* (yield* MemoryEntries).session(opened.sessionId)).toEqual([]);
+      expect(yield* (yield* MemoryNodes).session(opened.sessionId)).toEqual([]);
       expect(text()).toContain("Goal 모드");
 
       yield* prompt(opened.sessionId, "/chat");
@@ -1730,9 +1731,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       yield* prompt(opened.sessionId, "/goal hello from the goal");
       expect(yield* phase).toBe("planning");
       expect(
-        (yield* (yield* MemoryEntries).session(opened.sessionId)).map((memoryEntry) => [
-          memoryEntry.kind,
-          memoryEntry.text,
+        (yield* (yield* MemoryNodes).session(opened.sessionId)).map((memoryNode) => [
+          memoryNode.kind,
+          memoryNode.text,
         ]),
       ).toContainEqual(["user", "hello from the goal"]);
 
@@ -1751,9 +1752,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       yield* prompt(opened.sessionId, "/goal --stage staged goal text");
       expect([yield* phase, yield* stageOnly]).toEqual(["planning", true]);
       expect(
-        (yield* (yield* MemoryEntries).session(opened.sessionId)).map((memoryEntry) => [
-          memoryEntry.kind,
-          memoryEntry.text,
+        (yield* (yield* MemoryNodes).session(opened.sessionId)).map((memoryNode) => [
+          memoryNode.kind,
+          memoryNode.text,
         ]),
       ).toContainEqual(["user", "staged goal text"]);
 
@@ -1853,7 +1854,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         "이미지를 만들었습니다. 모델: gpt-image-1.\n\n![](</data/attachments/a1.png>)",
       );
       // Nothing reached the model.
-      expect(yield* (yield* MemoryEntries).session(sessionId)).toEqual([]);
+      expect(yield* (yield* MemoryNodes).session(sessionId)).toEqual([]);
     }),
   );
 
@@ -1911,9 +1912,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
 
       // None of it was a message to the model.
       expect(
-        (yield* (yield* MemoryEntries).session(sessionId)).flatMap((memoryEntry) =>
-          memoryEntry.kind === "user" && memoryEntry.text.startsWith("/board")
-            ? [memoryEntry.text]
+        (yield* (yield* MemoryNodes).session(sessionId)).flatMap((memoryNode) =>
+          memoryNode.kind === "user" && memoryNode.text.startsWith("/board")
+            ? [memoryNode.text]
             : [],
         ),
       ).toEqual([]);
@@ -2173,10 +2174,11 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const { newSession, prompt } = yield* editor();
       const sessionId = yield* newSession;
       yield* prompt(sessionId, "/clear");
-      const memoryEntries = yield* (yield* MemoryEntries).session(sessionId);
-      expect(
-        memoryEntries.map((memoryEntry) => [memoryEntry.kind, memoryEntry.text]),
-      ).toContainEqual(["user", "/clear"]);
+      const memoryNodes = yield* (yield* MemoryNodes).session(sessionId);
+      expect(memoryNodes.map((memoryNode) => [memoryNode.kind, memoryNode.text])).toContainEqual([
+        "user",
+        "/clear",
+      ]);
     }),
   );
 });

@@ -1,4 +1,4 @@
-import type { MemoryEntryKind } from "../src/memory/entries.ts";
+import type { MemoryNodeKind } from "../src/memory/nodes.ts";
 
 /**
  * A small Korean memory search set for comparing search channels. Statements are grouped into sessions
@@ -8,8 +8,8 @@ import type { MemoryEntryKind } from "../src/memory/entries.ts";
  */
 export interface SampleStatement {
   readonly key: string;
-  /** What kind of memory entry it is stored as; a user statement unless set. */
-  readonly kind?: MemoryEntryKind;
+  /** What kind of memory node it is stored as; a user statement unless set. */
+  readonly kind?: MemoryNodeKind;
   readonly text: string;
 }
 

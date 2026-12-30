@@ -6,7 +6,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
  * long-lived connection: every table when the engine starts, then the tables queried since every
  * hour. Without statistics the planner
  * guessed: a search's lookups for each match walked every later entry of the match's project by
- * `memory_entries_project` instead of starting from the match, 65 ms to 2 s each.
+ * `memory_nodes_project` instead of starting from the match, 65 ms to 2 s each.
  */
 
 /**
@@ -30,7 +30,7 @@ const drainedTables = HashSet.make(
   "memory_chunk_vector_removals",
   "memory_vector_removals",
   "secret_redaction_permits",
-  "memory_entry_project_moves",
+  "memory_node_project_moves",
   "persisted_queue_items",
   "queued_messages",
   "run_log_entries",

@@ -1,6 +1,6 @@
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { MemoryEntries } from "../src/memory/entries.ts";
+import { MemoryNodes } from "../src/memory/nodes.ts";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
 import type { ScriptedResponder } from "../src/testing/scripted-model.ts";
 import { readDeferredToolsName } from "../src/tools/deferred.ts";
@@ -61,12 +61,10 @@ testAgent({ testProvider: { responder } })("deferred tools", (it) => {
       expect(invocations[1]?.toolNames).toContain("read_outside_file");
       expect(toolResults(events).join("\n")).toContain("OUTSIDE CONTENT");
       // Asking for a tool is not work the memory keeps.
-      const calls = (yield* (yield* MemoryEntries).session(session)).filter(
-        (memoryEntry) => memoryEntry.kind === "tool_call",
+      const calls = (yield* (yield* MemoryNodes).session(session)).filter(
+        (memoryNode) => memoryNode.kind === "tool_call",
       );
-      expect(calls.map((memoryEntry) => memoryEntry.detail.toolName)).toEqual([
-        "read_outside_file",
-      ]);
+      expect(calls.map((memoryNode) => memoryNode.detail.toolName)).toEqual(["read_outside_file"]);
     }),
   );
 });

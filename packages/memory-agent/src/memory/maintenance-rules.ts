@@ -1,7 +1,7 @@
-import type { MemoryEntryKind } from "./entries.ts";
+import type { MemoryNodeKind } from "./nodes.ts";
 
 /**
- * Version of the rules that repair memory links and leave memory entries out of search. 2 stopped demoting
+ * Version of the rules that repair memory edges and leave memory nodes out of search. 2 stopped demoting
  * cross-session `corrects`/`retracts` and restores those version 1 demoted. 3 leaves out read
  * results a later read of the same file superseded. 4 leaves out self-referential memory lookup
  * calls and results (`find_memory`, `read_evidence`, `trace_evidence`, `read_tool_result`). 5 also
@@ -38,34 +38,34 @@ export const isRemovedMemoEntry = ({
   kind,
   memo,
 }: {
-  readonly kind: MemoryEntryKind;
+  readonly kind: MemoryNodeKind;
   readonly memo: string | null | undefined;
 }): boolean => kind === "note" && memo === "removed";
 
 export const removedMemoSql = (detailColumn: string) =>
   `json_extract(${detailColumn}, '$.memo') = 'removed'`;
 
-/** Empty tool-phase assistant memory entries remain evidence, but are not semantic statements. */
+/** Empty tool-phase assistant memory nodes remain evidence, but are not semantic statements. */
 export const hasStatementText = (text: string) => text.trim().length > 0;
 
 /**
  * Only internal column names are passed here; user input must never become SQL. The
- * `memory_entries_embeddable` and `memory_entries_meaningful_kind` indexes repeat this expression; change both or
- * searches and project counts scan every memory entry.
+ * `memory_nodes_embeddable` and `memory_nodes_meaningful_kind` indexes repeat this expression; change both or
+ * searches and project counts scan every memory node.
  */
 export const nonBlankTextSql = (column: string) =>
   `length(trim(${column}, char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279))) > 0`;
 
-/** SQL counterpart used with the memory entries table aliased as n. */
-export const meaningfulEntryFilter = `${nonBlankTextSql("memory_entry.text")}
-  AND NOT EXISTS (SELECT 1 FROM suppressed_memory_entries suppressed_entry WHERE suppressed_entry.memory_entry_seq = memory_entry.seq)`;
+/** SQL counterpart used with the memory nodes table aliased as n. */
+export const meaningfulEntryFilter = `${nonBlankTextSql("memory_node.text")}
+  AND NOT EXISTS (SELECT 1 FROM suppressed_memory_nodes suppressed_entry WHERE suppressed_entry.memory_node_seq = memory_node.seq)`;
 
 /**
  * Kinds whose text is embedded: what people and the model said, and topics. Tool calls and results
  * are found by text match and reached from the statements around them; embedding them took most of
  * the indexing time and crowded statements out of the vector ranking.
  */
-const embeddedKinds = ["user", "assistant", "topic"] as const satisfies readonly MemoryEntryKind[];
+const embeddedKinds = ["user", "assistant", "topic"] as const satisfies readonly MemoryNodeKind[];
 
 /**
  * Only internal column names are passed here; user input must never become SQL. Matches statements
@@ -75,6 +75,6 @@ const embeddedKinds = ["user", "assistant", "topic"] as const satisfies readonly
 const notBoardRunSql = (detailColumn: string) =>
   `json_extract(${detailColumn}, '$.boardRun') IS NOT 1`;
 
-/** `node.kind` limited to {@link embeddedKinds} excluding board child steps, for memory entries aliased `node`. */
-export const embeddedKindFilter = `memory_entry.kind IN (${embeddedKinds.map((kind) => `'${kind}'`).join(", ")})
-  AND ${notBoardRunSql("memory_entry.detail")}`;
+/** `node.kind` limited to {@link embeddedKinds} excluding board child steps, for memory nodes aliased `node`. */
+export const embeddedKindFilter = `memory_node.kind IN (${embeddedKinds.map((kind) => `'${kind}'`).join(", ")})
+  AND ${notBoardRunSql("memory_node.detail")}`;

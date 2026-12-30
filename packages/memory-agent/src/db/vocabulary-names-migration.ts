@@ -333,7 +333,7 @@ const renamedTools: ReadonlyArray<RenamedTool> = [
         term: "entry",
         domainTerm: "koreanName",
         codeTerm: "englishName",
-        nodeId: "memoryEntryId",
+        nodeId: "memoryNodeId",
       },
       values: { action: { put: "save" }, kind: { glossary_term: "vocabulary_entry" } },
     },
