@@ -110,7 +110,7 @@
 ## 메모리와 위키 초안
 
 - 메모리 노드(Memory Node, `MemoryNode`)는 메모리에 저장된 기록 한 건이다. 메모리 엣지(Memory Edge, `MemoryEdge`)는 두 노드 사이의 방향이 있는 관계다.
-- 메모리 배치 위키 초안 작성(Memory Batch Wiki Drafting, `ProjectMemoryBatches.startWikiDrafting`)은 메모리에서 위키 변경 제안을 만든다. 메모리 색인·정정 추적과 별도로 실행하며, 사용자가 승인한 제안만 Wiki Base에 반영한다.
+- 메모리 배치 위키 초안 작성(Memory Batch Wiki Drafting, `ProjectMemoryBatches.startWikiDrafting`)은 메모리에서 위키 변경 제안을 만든다. 메모리 검색 색인 갱신 및 정정 추적과 별도로 실행하며, 사용자가 승인한 제안만 Wiki Base에 반영한다.
 
 ## 저장하고 주고받는 이름
 
