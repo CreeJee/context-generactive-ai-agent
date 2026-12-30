@@ -40,7 +40,7 @@ import {
   DeveloperDecisions,
   type DecisionCloseReason,
 } from "./developer-decision.ts";
-import { areAllGoalTasksSuspended } from "./all-goal-tasks-suspended.ts";
+import { isWaitingForGoalTaskResume } from "./all-goal-tasks-suspended.ts";
 import { GoalOrchestration } from "./goal-orchestration.ts";
 import {
   goalTaskBranchName,
@@ -309,10 +309,10 @@ const make = Effect.gen(function* () {
     patch: GoalTaskPatch,
     text: string,
     author: BoardAuthor,
-    fresh: boolean,
+    reassign: boolean,
   ) {
     yield* goalTaskEdits.editGoalTask(goal.sessionId, goalTask.id, patch, author);
-    yield* note(goal, goalTask.id, text, fresh ? 1 : 0);
+    yield* note(goal, goalTask.id, text, reassign ? 1 : 0);
     yield* Effect.when(
       interrupt(
         goal,
@@ -820,10 +820,10 @@ const make = Effect.gen(function* () {
         status: "applied" | "reassigned" | "rejected",
         reason: string | null,
       ) => attempts.resolveChangeRequest(requestId, { status, reason });
-      const apply = Effect.fnUntraced(function* (fresh: boolean) {
+      const apply = Effect.fnUntraced(function* (reassign: boolean) {
         yield* UserChange.match(change, {
           Cancel: () =>
-            fresh
+            reassign
               ? Effect.fail(refuse("reassign_needs_edit"))
               : Effect.gen(function* () {
                   const goalTask = yield* goalTaskOf(sessionId, request.goal_task_id);
@@ -841,13 +841,13 @@ const make = Effect.gen(function* () {
                 patch,
                 `The user changed this Goal task (${describePatch(patch)}).`,
                 author,
-                fresh,
+                reassign,
               ),
             ),
         });
-        yield* recordResolution(fresh ? "reassigned" : "applied", null);
+        yield* recordResolution(reassign ? "reassigned" : "applied", null);
         yield* goalOrchestration.poke(goal.goalInstanceId);
-        return { status: fresh ? ("reassigned" as const) : ("applied" as const) };
+        return { status: reassign ? ("reassigned" as const) : ("applied" as const) };
       });
       return yield* Match.valueTags(decision, {
         Reject: ({ reason }) =>
@@ -988,7 +988,7 @@ const make = Effect.gen(function* () {
       const openDecisions = yield* decisions.countOpen(
         DecisionScope.Goal({ sessionId, goalInstanceId }),
       );
-      const allGoalTasksSuspended = areAllGoalTasksSuspended({
+      const allGoalTasksSuspended = isWaitingForGoalTaskResume({
         active: state.plan?.status === "executing",
         goalPaused,
         orchestration,

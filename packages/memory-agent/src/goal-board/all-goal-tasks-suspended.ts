@@ -4,7 +4,7 @@ import type { GoalTask } from "../goals/contracts.ts";
 import type { SupervisedRetryHealth } from "../runtime/supervised-retry.ts";
 import type { GoalChange } from "./contracts.ts";
 
-/** What `areAllGoalTasksSuspended` reads of a Goal task, with its progress's `notBefore`. */
+/** What `isWaitingForGoalTaskResume` reads of a Goal task, with its progress's `notBefore`. */
 export interface BoardGoalTaskState {
   readonly id: string;
   readonly status: GoalTask["status"];
@@ -14,7 +14,7 @@ export interface BoardGoalTaskState {
   readonly notBefore: number | null;
 }
 
-export interface AllGoalTasksSuspendedInput {
+export interface GoalTaskResumeWaitInput {
   /** The board runs: its Plan is executing. */
   readonly active: boolean;
   readonly goalPaused: boolean;
@@ -29,7 +29,7 @@ export interface AllGoalTasksSuspendedInput {
  * time, approval, a decision or a block, and every backlog/ready Goal task is suspended or depends
  * (transitively, through unfinished Goal tasks) on a suspended unfinished Goal task. Moves no Goal task.
  */
-export const areAllGoalTasksSuspended = (input: AllGoalTasksSuspendedInput): boolean => {
+export const isWaitingForGoalTaskResume = (input: GoalTaskResumeWaitInput): boolean => {
   const unfinished = input.goalTasks.filter((goalTask) => goalTask.status !== "done");
   const byId = HashMap.fromIterable(
     Iterable.map(unfinished, (goalTask) => [goalTask.id, goalTask] as const),

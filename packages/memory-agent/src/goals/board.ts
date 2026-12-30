@@ -1,10 +1,12 @@
 import { Array as Arr, Context, Effect, HashMap, Iterable, Layer, Option, Schema } from "effect";
+import { goalWikiQueries } from "../wiki/goal-history.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { currentStatesSql } from "./state-rows.ts";
 import { goalExecutionOrderSql } from "../goal-board/goal-execution-order.ts";
 import { planEnded, UserChange, UserChangeRequestStatus } from "./board-edit-rules.ts";
 import { BoardAuthor, type GoalTaskCounts, noGoalTasks } from "./goal-task.ts";
 import {
+  StoredGoalPhase,
   GoalArtifact,
   type BoardGoalTask,
   type BoardRevision,
@@ -68,17 +70,21 @@ export class Boards extends Context.Service<
     Boards,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const { specVersion } = goalWikiQueries(sql);
       const expectedResultVerdicts = yield* ExpectedResultVerdicts;
       const currentStates = sql.literal(currentStatesSql);
       const current = SqlSchema.findOneOption({
         Request: Schema.String,
         Result: Schema.Struct({
           plan_json: Schema.NullOr(Schema.String),
+          phase: StoredGoalPhase,
+          stageOnly: Schema.BooleanFromBit,
+          projectId: Schema.String,
           goal_json: Schema.NullOr(Schema.fromJsonString(GoalArtifact)),
           goal_instance_id: Schema.NullOr(Schema.String),
         }),
         execute: (sessionId) =>
-          sql`SELECT r.plan_json, r.goal_json, (SELECT g.goal_instance_id
+          sql`SELECT r.plan_json, r.goal_json, r.phase, w.stage_only AS stageOnly,(SELECT project_id FROM sessions WHERE id=w.session_id) AS projectId, (SELECT g.goal_instance_id
               FROM goal_identities g WHERE g.session_id = w.session_id) AS goal_instance_id
             FROM ${currentStates} WHERE w.session_id = ${sessionId}`,
       });
@@ -198,7 +204,22 @@ export class Boards extends Context.Service<
                   ]),
               ),
             );
+            const source = Option.getOrNull(row);
+            const goal = source?.goal_json;
             const view: BoardView = {
+              goalInstanceId: source?.goal_instance_id ?? null,
+              goal: goal != null ? { statement: goal.statement, status: goal.status } : null,
+              stageOnly: source?.stageOnly ?? false,
+              phase: source?.phase ?? "chat",
+              ...(source?.goal_instance_id != null &&
+                goal != null && {
+                  approval: {
+                    goalInstanceId: source.goal_instance_id,
+                    goalVersion: goal.version,
+                    planVersion: plan?.version ?? null,
+                    specVersion: yield* specVersion(source.projectId, source.goal_instance_id),
+                  },
+                }),
               plan:
                 plan === null
                   ? null
@@ -238,7 +259,10 @@ export class Boards extends Context.Service<
               })),
             };
             return view;
-          }).pipe(Effect.mapError((cause) => GoalStateStorageError.make({ cause }))),
+          }).pipe(
+            sql.withTransaction,
+            Effect.mapError((cause) => GoalStateStorageError.make({ cause })),
+          ),
       });
     }),
   );

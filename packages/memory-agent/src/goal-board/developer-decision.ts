@@ -12,6 +12,7 @@ import {
 } from "effect";
 import { SqlClient, type Statement } from "effect/sql";
 import { Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
+import { goalWikiQueries } from "../wiki/goal-history.ts";
 import { ChangeEvents } from "../events/changes.ts";
 import { BoardStorageFailed, BoardStorageReason } from "./goal-task-attempts.ts";
 import { BoardAuthor, type GoalTaskStatus } from "../goals/goal-task.ts";
@@ -86,6 +87,13 @@ const answeredGoalTaskStatus: (answer: DecisionAnswer) => GoalTaskStatus | null 
 export type DecisionState = DecisionStateCases;
 export const DecisionState = Data.taggedEnum<DecisionState>();
 
+/** Closing a merge decision makes the next request distinct even at the same head and spec. */
+interface MergeDecisionOccasion {
+  readonly head: string;
+  readonly closed: number;
+  readonly specVersion: string;
+}
+
 /**
  * What a request asks about, one case per kind. The same occasion of a Goal task is the same request,
  * however its facts changed meanwhile.
@@ -94,15 +102,11 @@ export type DecisionOccasion = Data.TaggedEnum<{
   IntegrationConflict: { readonly attemptNo: number; readonly answered: number };
   ImpactUnclear: { readonly fromVersion: number; readonly toVersion: number };
   RetryExhausted: { readonly attemptNo: number };
-  ProtectedBranchMerge: { readonly head: string };
+  ProtectedBranchMerge: MergeDecisionOccasion;
   MergeConflict: { readonly goalHead: string; readonly targetHead: string };
   FileOverlap: { readonly otherGoalInstanceId: string };
   SpecVerificationRejected: { readonly answered: number };
-  /**
-   * Keyed by the Goal head, so a rework's new head asks anew, and by the Goal's closed reviews,
-   * so a review a 4-A answer closed is asked anew at the same head.
-   */
-  GoalMergeReview: { readonly head: string; readonly closed: number };
+  GoalMergeReview: MergeDecisionOccasion;
 }>;
 export const DecisionOccasion = Data.taggedEnum<DecisionOccasion>();
 
@@ -113,11 +117,13 @@ const occasionKey = (occasion: DecisionOccasion) =>
       `integration_conflict:${attemptNo}:${answered}`,
     ImpactUnclear: ({ fromVersion, toVersion }) => `impact_unclear:${fromVersion}:${toVersion}`,
     RetryExhausted: ({ attemptNo }) => `retry_exhausted:${attemptNo}`,
-    ProtectedBranchMerge: ({ head }) => `protected_branch:${head}`,
+    ProtectedBranchMerge: ({ head, closed, specVersion }) =>
+      `protected_branch:${head}:${closed}:${specVersion}`,
     MergeConflict: ({ goalHead, targetHead }) => `merge_conflict:${goalHead}:${targetHead}`,
     FileOverlap: ({ otherGoalInstanceId }) => `file_overlap:${otherGoalInstanceId}`,
     SpecVerificationRejected: ({ answered }) => `spec_verification_rejected:${answered}`,
-    GoalMergeReview: ({ head, closed }) => `goal_merge_review:${head}:${closed}`,
+    GoalMergeReview: ({ head, closed, specVersion }) =>
+      `goal_merge_review:${head}:${closed}:${specVersion}`,
   });
 
 /** An occasion and the facts seen at it, both of one kind. */
@@ -269,6 +275,7 @@ const make = Effect.gen(function* () {
   const workflowStarts = yield* DurableWorkflowStarts;
   const goalStates = yield* GoalStates;
   const sql = yield* SqlClient.SqlClient;
+  const { specVersion } = goalWikiQueries(sql);
   const subjects = yield* executionSubjects;
   // Requests ride on board changes, so pages refresh them with the board.
   const events = yield* ChangeEvents;
@@ -609,6 +616,24 @@ const make = Effect.gen(function* () {
             ),
             Effect.map(pointer(input.sessionId), (current) => current !== request.goalInstanceId),
           );
+          if (
+            DecisionKind.guards.GoalMergeReview(request.kind) ||
+            DecisionKind.guards.ProtectedBranchMerge(request.kind)
+          ) {
+            const project = yield* mapStoreFailure(
+              sql<{
+                readonly project_id: string;
+              }>`SELECT project_id FROM sessions WHERE id=${input.sessionId}`,
+            );
+            const id = project[0]?.project_id;
+            if (
+              id === undefined ||
+              request.kind.specVersion === undefined ||
+              request.kind.specVersion !==
+                (yield* mapStoreFailure(specVersion(id, request.goalInstanceId)))
+            )
+              return yield* DeveloperDecisionRefused.make({ reason: "facts_changed" });
+          }
           const token = DurableDeferred.tokenFromExecutionId(DecisionAnswered, {
             workflow: DeveloperDecisionExecution,
             executionId: request.requestId,

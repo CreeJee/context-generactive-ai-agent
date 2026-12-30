@@ -1,34 +1,13 @@
-import { Array, Effect, Option, Schema } from "effect";
-import { type OverlayChanges, overlayChangesFields, OverlayStatus } from "../wiki/contracts.ts";
+import { Array, Effect, Option } from "effect";
+import type { OverlayChanges, WikiDiff } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
-import { AgentAssumption, DomainQuestion } from "../questions/contracts.ts";
+import type { GoalMergeBriefingView } from "./contracts.ts";
 import { DomainQuestions } from "../questions/questions.ts";
 
 /**
  * Goal 병합 브리핑: what the Goal's Overlay changes against Base, its domain
  * questions and agent assumptions. Never a code diff.
  */
-
-/** What a Goal's Overlay changes against Base, with a Korean markdown summary. */
-export const WikiDiff = Schema.Struct({
-  ...overlayChangesFields,
-  summaryMarkdown: Schema.String,
-});
-export type WikiDiff = typeof WikiDiff.Type;
-
-export const GoalMergeBriefingView = Schema.Struct({
-  goalInstanceId: Schema.String,
-  overlayStatus: Schema.NullOr(OverlayStatus),
-  wikiDiff: WikiDiff,
-  questions: Schema.Struct({
-    implementedDefaults: Schema.Array(DomainQuestion),
-    answered: Schema.Array(DomainQuestion),
-    reconcilingCount: Schema.Int,
-  }),
-  assumptions: Schema.Array(AgentAssumption),
-  canRelease: Schema.Boolean,
-});
-export type GoalMergeBriefingView = typeof GoalMergeBriefingView.Type;
 
 const section = <A>(
   heading: string,
@@ -104,26 +83,31 @@ export const goalMergeBriefing = Effect.fn("goalMergeBriefing")(function* (
   goalInstanceId: string,
 ) {
   const wiki = yield* Wiki;
-  const store = yield* DomainQuestions;
-  const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
-  const changes = yield* wiki.readOverlayChanges(projectId, goalInstanceId);
-  const questions = yield* store.listQuestions(projectId, goalInstanceId);
-  const assumptions = yield* store.listAssumptions(projectId, goalInstanceId);
-  const overlayStatus = Option.getOrNull(Option.map(overlay, ({ status }) => status));
-  const reconcilingCount = Array.countBy(
-    questions,
-    (question) => question.answer?.resolution === "reconciling",
+  return yield* wiki.readConsistently(
+    Effect.gen(function* () {
+      const store = yield* DomainQuestions;
+      const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
+      const changes = yield* wiki.readOverlayChanges(projectId, goalInstanceId);
+      const questions = yield* store.listQuestions(projectId, goalInstanceId);
+      const assumptions = yield* store.listAssumptions(projectId, goalInstanceId);
+      const overlayStatus = Option.getOrNull(Option.map(overlay, ({ status }) => status));
+      const reconcilingCount = Array.countBy(
+        questions,
+        (question) => question.answer?.resolution === "reconciling",
+      );
+      return {
+        goalInstanceId,
+        overlayStatus,
+        specVersion: yield* wiki.specVersion(projectId, goalInstanceId),
+        wikiDiff: wikiDiff(changes),
+        questions: {
+          implementedDefaults: questions.filter((question) => question.answer === null),
+          answered: questions.filter((question) => question.answer !== null),
+          reconcilingCount,
+        },
+        assumptions,
+        canRelease: overlayStatus !== "draft" && reconcilingCount === 0,
+      } satisfies GoalMergeBriefingView;
+    }),
   );
-  return {
-    goalInstanceId,
-    overlayStatus,
-    wikiDiff: wikiDiff(changes),
-    questions: {
-      implementedDefaults: questions.filter((question) => question.answer === null),
-      answered: questions.filter((question) => question.answer !== null),
-      reconcilingCount,
-    },
-    assumptions,
-    canRelease: overlayStatus !== "draft" && reconcilingCount === 0,
-  } satisfies GoalMergeBriefingView;
 });

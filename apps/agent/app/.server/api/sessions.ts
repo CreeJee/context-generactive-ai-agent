@@ -1,4 +1,5 @@
 import { Array as Arr, Effect, Match, Option, Predicate } from "effect";
+import { SqlClient } from "effect/sql";
 import { HttpApiBuilder } from "effect/http-api";
 import {
   ActiveProvider,
@@ -41,6 +42,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
   EngineApi,
   "sessions",
   Effect.fn(function* (handlers) {
+    const sql = yield* SqlClient.SqlClient;
     const sessions = yield* Sessions;
     const projects = yield* Projects;
     const events = yield* ChangeEvents;
@@ -183,26 +185,36 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           return {
             goalInstanceId,
             overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
+            changedRules: yield* wiki.changedRules(projectId, goalInstanceId),
+            specVersion: yield* wiki.specVersion(projectId, goalInstanceId),
             view: yield* wiki.readGoalView(projectId, goalInstanceId),
             diff: wikiDiff(yield* wiki.readOverlayChanges(projectId, goalInstanceId)),
             conflicts: yield* wiki.detectOverlayConflicts(projectId, goalInstanceId),
           };
-        }).pipe(Effect.catchTags(factoryReadRefusals)),
+        }).pipe(sql.withTransaction, Effect.catchTags(factoryReadRefusals)),
       changeWiki: ({ params: { session }, payload }) =>
         Effect.gen(function* () {
           const { projectId, goalInstanceId } = yield* goalOf(session);
-          yield* WikiCommand.match(payload, {
-            ApproveOverlay: () => Effect.asVoid(wiki.approveOverlay(projectId, goalInstanceId)),
-            ReopenOverlay: () => wiki.reopenOverlay(goalInstanceId),
-          });
-          const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
-          yield* events.publishSession(session, "run-state");
-          // An active board looks again now: the lock decides whether its Goal may merge.
-          yield* goalOrchestration.poke(goalInstanceId);
-          return { overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)) };
+          const overlayStatus = yield* wiki.changeSpec(
+            projectId,
+            goalInstanceId,
+            payload.approval,
+            WikiCommand.guards.ApproveOverlay(payload) ? "approve" : "reopen",
+          );
+          return { goalInstanceId, overlayStatus };
         }).pipe(
+          sql.withTransaction,
+          Effect.tap(({ goalInstanceId, overlayStatus }) =>
+            Effect.andThen(
+              events.publishSession(session, "run-state"),
+              goalOrchestration.specChanged(goalInstanceId, overlayStatus),
+            ),
+          ),
           Effect.catchTags({
             ...factoryReadRefusals,
+            BoardStorageFailed: boardRefusal.BoardStorageFailed,
+            GoalMergeSettingsStorageFailed: boardRefusal.GoalMergeSettingsStorageFailed,
+            SpecChanged: () => Effect.fail({ error: "spec_changed" } as const),
             OverlayEmpty: () => Effect.fail({ error: "spec_empty" } as const),
             DomainLayerImpure: ({ field, matched }) =>
               Effect.fail({ error: "domain_impure", reason: `${field}: ${matched}` } as const),
@@ -216,6 +228,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           const questions = yield* domainQuestions.listQuestions(projectId, goalInstanceId);
           return {
             goalInstanceId,
+            specVersion: yield* wiki.specVersion(projectId, goalInstanceId),
             questions,
             reconcilingCount: Arr.countBy(
               questions,
@@ -224,7 +237,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             bundles: domainQuestionBundles(questions),
             allCopyText: allCopyText(questions),
           };
-        }).pipe(Effect.catchTags(factoryReadRefusals)),
+        }).pipe(sql.withTransaction, Effect.catchTags(factoryReadRefusals)),
       answerQuestion: ({ params: { session, question }, payload }) =>
         actions.answerQuestion({ ...payload, sessionId: session, questionId: question }).pipe(
           Effect.tap(() => events.publishSession(session, "run-state")),
@@ -314,9 +327,9 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         sessions.get(session).pipe(
           Effect.andThen(
             Match.valueTags(payload, {
-              Start: () =>
+              Start: ({ approval }) =>
                 goalOrchestration
-                  .start(session)
+                  .start(session, approval ?? null)
                   .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
               RestartOrchestration: () =>
                 Effect.as(actions.restartOrchestration(session), { restarted: true } as const),
@@ -404,9 +417,9 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
               sessions
                 .rename(session, title)
                 .pipe(Effect.tap(() => events.publishProject(projectId, "sessions"))),
-            Move: ({ move, stageOnly }) =>
+            Move: ({ move, stageOnly, approval }) =>
               chat
-                .moveGoalPhase(session, move, stageOnly)
+                .moveGoalPhase(session, move, stageOnly, approval)
                 .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
             Control: ({ goalAction }) =>
               chat

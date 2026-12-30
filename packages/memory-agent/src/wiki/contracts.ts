@@ -135,6 +135,39 @@ export const WikiEntryKind = Schema.Literals([
 ]);
 export type WikiEntryKind = typeof WikiEntryKind.Type;
 
+export const SpecVersion = Schema.Struct({
+  goalInstanceId: Schema.NonEmptyString,
+  specVersion: Schema.NonEmptyString,
+});
+export type SpecVersion = typeof SpecVersion.Type;
+
+export const WikiHistoryEntry = Schema.Struct({
+  kind: WikiEntryKind,
+  key: Schema.String,
+  before: Schema.NullOr(Schema.String),
+  after: Schema.NullOr(Schema.String),
+  dependency: Schema.Boolean,
+});
+
+export const GoalWikiHistory = Schema.Struct({
+  statement: Schema.NullOr(Schema.String),
+  planVersion: Schema.NullOr(Schema.Int),
+  commits: Schema.Array(Schema.String),
+  assumptions: Schema.Array(Schema.String),
+  id: Schema.Int,
+  action: Schema.Literals(["approved", "reopened", "promoted", "discarded"]),
+  recordedAt: Schema.String,
+  baseRevision: Schema.Int,
+  revisionId: Schema.NullOr(Schema.Int),
+  entries: Schema.Array(
+    Schema.Struct({
+      ...WikiHistoryEntry.fields,
+      current: Schema.NullOr(Schema.String),
+    }),
+  ),
+  questions: Schema.Array(Schema.String),
+});
+
 /** An effective-view value; `fromOverlay` marks one the Goal's Overlay changed. */
 const Viewed = <S extends Schema.Top>(value: S) =>
   Schema.Struct({ value, fromOverlay: Schema.Boolean });
@@ -209,7 +242,7 @@ const Changes = <S extends Schema.Top>(value: S) =>
  * Overlay's entry, removed the Base entry it deletes. An ADR the Overlay newly marks superseded is
  * listed under `superseded`, not `modified`.
  */
-export const overlayChangesFields = {
+const overlayChangesFields = {
   domainPages: Changes(DomainPageHeader),
   domainRules: Changes(DomainRule),
   knowledgeArticles: Changes(KnowledgeArticle),
@@ -218,6 +251,13 @@ export const overlayChangesFields = {
 } as const;
 export const OverlayChanges = Schema.Struct(overlayChangesFields);
 export type OverlayChanges = typeof OverlayChanges.Type;
+
+/** What a Goal's Overlay changes against Base, with a Korean markdown summary. */
+export const WikiDiff = Schema.Struct({
+  ...overlayChangesFields,
+  summaryMarkdown: Schema.String,
+});
+export type WikiDiff = typeof WikiDiff.Type;
 
 /** The keys Base holds, each kind apart; the vocabulary's names lowercased. */
 export const BaseKeys = Schema.Struct({

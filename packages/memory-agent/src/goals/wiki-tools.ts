@@ -1,5 +1,4 @@
 import { Effect, Match, Option, Schema } from "effect";
-import { Tool } from "effect/ai";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { readCodeGraph } from "../code-analysis/code-graph.ts";
 import { PlanGoalTask } from "../code-analysis/contracts.ts";
@@ -106,7 +105,10 @@ const WikiEdit = Schema.Union([
   remove("knowledge_article", { slug: Schema.String }),
   remove("adr", { adrId: Schema.String }),
   remove("vocabulary_entry", { koreanName: Schema.String }),
-  Schema.Struct({ action: Schema.Literal("approve") }),
+  Schema.Struct({
+    action: Schema.Literal("approve"),
+    specVersion: Schema.optionalKey(Schema.NonEmptyString),
+  }),
 ]);
 export const EditWikiOverlayInput = Schema.Struct({ edit: WikiEdit });
 export type EditWikiOverlayInput = typeof EditWikiOverlayInput.Type;
@@ -117,16 +119,19 @@ const ReadPlanCodeDependencyAnalysisInput = Schema.Struct({
   }),
 });
 
+const ReadWikiInput = Schema.Struct({
+  previousGoalInstanceId: Schema.optionalKey(Schema.NonEmptyString),
+});
 export const readWiki = {
   name: "read_wiki",
   description:
-    "Read the project wiki as this Goal sees it: Base with the Goal's active Overlay applied (fromOverlay marks what the Overlay changed), the Overlay's status (draft, approved or null when it has none) and conflicts with other Goals' Overlays or Base changes made after it opened.",
-  parameters: Tool.EmptyParams,
+    "Read the project wiki as this Goal sees it: Base with the Goal's active Overlay applied (fromOverlay marks what the Overlay changed), the Overlay's status (draft, approved or null when it has none) and conflicts with other Goals' Overlays or Base changes made after it opened. For a follow-up, select a previousGoalInstanceId from previousGoals to compare its historical decisions with current Base. Earlier approvals, assumptions and verification do not carry over. Respect later corrections and check the scope before reusing a rule.",
+  parameters: ReadWikiInput,
 } as const;
 
 export const editWikiOverlay = {
   name: "edit_wiki_overlay",
-  description: `Save or delete one wiki entry in this Goal's draft Overlay, or lock it again. Send it as edit: in edit, action is save, delete or approve; kind is domain_page, domain_rule, knowledge_article, adr or vocabulary_entry. A save sends the whole entry as page, rule, article, adr or entry; a delete sends its key (slug, slug+ruleId, adrId or koreanName) and takes the entry out of Base when the Goal merges, even one this Overlay saved. knowledge_article holds reusable, non-normative domain background knowledge only (no code paths or prescriptive rule wording). approve (no kind) locks the draft spec again after it was reopened, and the Goal branch's failed verification runs again at the same head. Refusals answer an error code:
+  description: `Save or delete one wiki entry in this Goal's draft Overlay, or lock it again. Send it as edit: in edit, action is save, delete or approve; kind is domain_page, domain_rule, knowledge_article, adr or vocabulary_entry. A save sends the whole entry as page, rule, article, adr or entry; a delete sends its key (slug, slug+ruleId, adrId or koreanName) and takes the entry out of Base when the Goal merges, even one this Overlay saved. knowledge_article holds reusable, non-normative domain background knowledge only (no code paths or prescriptive rule wording). approve (with specVersion from read_wiki, no kind) locks the draft spec again after it was reopened, and the Goal branch's failed verification runs again at the same head. Refusals answer an error code:
 - spec_empty: approve found no domain page, rule, knowledge article or ADR in the Overlay.
 - overlay_locked: the spec is approved while the board runs; it reopens when the Goal returns to planning.
 - domain_impure: a domain page/rule names a repository path or code file extension, or a knowledge_article names one or contains normative prescription wording; keep each layer pure.
@@ -169,42 +174,64 @@ const MemoryNodeRow = Schema.Struct({ id: Schema.String });
 
 /** The tools' handlers over the calling session. */
 export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E, R>) => {
-  const readWikiHandler = () =>
+  const readWikiHandler = ({ previousGoalInstanceId }: typeof ReadWikiInput.Type = {}) =>
     Effect.gen(function* () {
       const wiki = yield* Wiki;
-      const { projectId, goalInstanceId } = yield* session;
-      const overlay = yield* Option.match(Option.fromNullishOr(goalInstanceId), {
-        onNone: () => Effect.succeedNone,
-        onSome: (goal) => wiki.activeOverlay(projectId, goal),
-      });
-      const view = yield* Option.match(overlay, {
-        onNone: () => wiki.readBase(projectId),
-        onSome: wiki.readOverlayView,
-      });
-      const conflicts = yield* Option.match(overlay, {
-        onNone: () => Effect.succeed([]),
-        onSome: (active) => wiki.detectOverlayConflicts(projectId, active.goalInstanceId),
-      });
-      return {
-        baseRevision: yield* wiki.readBaseRevision(projectId),
-        goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
-        overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
-        domainPages: view.domainPages.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
-        knowledgeArticles: view.knowledgeArticles.map(({ value, fromOverlay }) => ({
-          ...value,
-          fromOverlay,
-        })),
-        adrs: view.adrs.map(({ value, fromOverlay }) => ({
-          ...value,
-          status: adrStatusOut(value.status),
-          fromOverlay,
-        })),
-        vocabularyEntries: view.vocabularyEntries.map(({ value, fromOverlay }) => ({
-          ...value,
-          fromOverlay,
-        })),
-        conflicts: conflicts.map(conflictOut),
-      };
+      return yield* wiki.readConsistently(
+        Effect.gen(function* () {
+          const { projectId, goalInstanceId } = yield* session;
+          const overlay = yield* Option.match(Option.fromNullishOr(goalInstanceId), {
+            onNone: () => Effect.succeedNone,
+            onSome: (goal) => wiki.activeOverlay(projectId, goal),
+          });
+          const view = yield* Option.match(overlay, {
+            onNone: () => wiki.readBase(projectId),
+            onSome: wiki.readOverlayView,
+          });
+          const conflicts = yield* Option.match(overlay, {
+            onNone: () => Effect.succeed([]),
+            onSome: (active) => wiki.detectOverlayConflicts(projectId, active.goalInstanceId),
+          });
+          return {
+            ...(goalInstanceId && {
+              specVersion: yield* wiki.specVersion(projectId, goalInstanceId),
+            }),
+            previousGoals: yield* wiki.goalHistorySources(projectId),
+            ...(previousGoalInstanceId && {
+              previousGoal: yield* wiki.readGoalHistory({
+                projectId,
+                goalInstanceId: previousGoalInstanceId,
+              }),
+            }),
+            ...(goalInstanceId && {
+              changedRules: yield* wiki.changedRules(projectId, goalInstanceId),
+            }),
+            baseRevision: yield* wiki.readBaseRevision(projectId),
+            goalInstanceId: Option.getOrNull(
+              Option.map(overlay, (active) => active.goalInstanceId),
+            ),
+            overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
+            domainPages: view.domainPages.map(({ value, fromOverlay }) => ({
+              ...value,
+              fromOverlay,
+            })),
+            knowledgeArticles: view.knowledgeArticles.map(({ value, fromOverlay }) => ({
+              ...value,
+              fromOverlay,
+            })),
+            adrs: view.adrs.map(({ value, fromOverlay }) => ({
+              ...value,
+              status: adrStatusOut(value.status),
+              fromOverlay,
+            })),
+            vocabularyEntries: view.vocabularyEntries.map(({ value, fromOverlay }) => ({
+              ...value,
+              fromOverlay,
+            })),
+            conflicts: conflicts.map(conflictOut),
+          };
+        }),
+      );
     });
 
   const provenanceRefusal = (
@@ -243,9 +270,14 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
       );
     });
 
-  const approve = (goal: { readonly projectId: string; readonly goalInstanceId: string }) =>
+  const approve = (goal: {
+    readonly projectId: string;
+    readonly goalInstanceId: string;
+    readonly specVersion: string | undefined;
+  }) =>
     approveSpec(goal).pipe(
       Effect.map(({ status }) => ({ approved: true as const, status })),
+      Effect.catchTag("SpecChanged", () => Effect.succeed({ error: "spec_changed" as const })),
       Effect.catchTags({
         OverlayNotFound: () => Effect.succeed({ error: "overlay_not_found" as const }),
         OverlayEmpty: () => Effect.succeed({ error: "spec_empty" as const }),
@@ -265,7 +297,8 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
       if (goal === null) return { error: "no_goal" as const };
       const { projectId } = current;
       const edit = input.edit;
-      if (edit.action === "approve") return yield* approve({ projectId, goalInstanceId: goal });
+      if (edit.action === "approve")
+        return yield* approve({ projectId, goalInstanceId: goal, specVersion: edit.specVersion });
       const { provenance, impurity, write } = Match.value(edit).pipe(
         Match.discriminatorsExhaustive("action")({
           save: (save) =>

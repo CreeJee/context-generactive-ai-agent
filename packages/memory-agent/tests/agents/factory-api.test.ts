@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { expect } from "vite-plus/test";
 import { createEngineApi } from "../../src/acp/engine-api.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
@@ -7,6 +7,12 @@ import { GoalStates } from "../../src/goals/goal-state.ts";
 import { sqlGet } from "../support/sql.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 import { engineFetch } from "./engine-fetch.ts";
+import { idleBoard } from "./agent-env.ts";
+import {
+  GoalMergeSettingsStore,
+  GoalMergeState,
+} from "../../src/goal-board/goal-merge-settings.ts";
+import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 
 const goal = {
   statement: "Refunds go out the same day",
@@ -61,6 +67,10 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
     Effect.gen(function* () {
       const { api, id, project, goalId } = yield* withGoal;
       const wiki = yield* Wiki;
+      const approval = Effect.map(api.wiki(id), (view) => ({
+        goalInstanceId: goalId,
+        specVersion: view.specVersion ?? "",
+      }));
       // A vocabulary alone is no spec to lock.
       yield* wiki.overlay.saveVocabularyEntry(project, goalId, {
         koreanName: "환불",
@@ -69,7 +79,11 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
         forbiddenSynonyms: [],
         provenance: { source: "user", quote: "said so" },
       });
-      expect(yield* refusedCode(api.changeWiki(id, { _tag: "ApproveOverlay" }))).toBe("spec_empty");
+      expect(
+        yield* refusedCode(
+          api.changeWiki(id, { _tag: "ApproveOverlay", approval: yield* approval }),
+        ),
+      ).toBe("spec_empty");
       yield* wiki.overlay.saveDomainPage(project, goalId, {
         slug: "refund",
         title: "환불",
@@ -82,10 +96,24 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
         conflicts: [],
       });
       expect(shown.diff.domainPages.added).toHaveLength(1);
-      expect(yield* api.changeWiki(id, { _tag: "ApproveOverlay" })).toEqual({
+      const stale = yield* approval;
+      yield* wiki.overlay.saveDomainPage(project, goalId, {
+        slug: "refund",
+        title: "환불",
+        summary: "환불은 14일 이내",
+      });
+      expect(
+        yield* refusedCode(api.changeWiki(id, { _tag: "ApproveOverlay", approval: stale })),
+      ).toBe("spec_changed");
+      expect((yield* api.wiki(id)).overlayStatus).toBe("draft");
+      expect(
+        yield* api.changeWiki(id, { _tag: "ApproveOverlay", approval: yield* approval }),
+      ).toEqual({
         overlayStatus: "approved",
       });
-      expect(yield* api.changeWiki(id, { _tag: "ReopenOverlay" })).toEqual({
+      expect(
+        yield* api.changeWiki(id, { _tag: "ReopenOverlay", approval: yield* approval }),
+      ).toEqual({
         overlayStatus: "draft",
       });
       yield* wiki.overlay.saveDomainRule(project, goalId, {
@@ -94,11 +122,42 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
         body: "환불은 refund.ts 가 처리한다",
         provenance: { source: "user", quote: "said so" },
       });
-      const impure = yield* Effect.flip(api.changeWiki(id, { _tag: "ApproveOverlay" }));
+      const impure = yield* Effect.flip(
+        api.changeWiki(id, { _tag: "ApproveOverlay", approval: yield* approval }),
+      );
       expect([impure.code, impure.refusalReason]).toEqual(["domain_impure", "body: .ts"]);
       // A closed Overlay still shows its status.
       yield* wiki.discardOverlay(goalId);
       expect((yield* api.wiki(id)).overlayStatus).toBe("discarded");
+    }),
+  );
+
+  it.effect("resumes a failed Goal verification at the same head only after spec approval", () =>
+    Effect.gen(function* () {
+      const { api, id, project, goalId } = yield* withGoal;
+      yield* idleBoard({ goalInstanceId: goalId, projectRoot: (yield* TestEnv).project.root });
+      const settings = yield* GoalMergeSettingsStore;
+      const failed = GoalMergeState.cases.VerifyFailed.make({
+        head: "a".repeat(40),
+        verdict: VerdictFailure.cases.Rejected.make({ note: "spec" }),
+      });
+      yield* settings.setMerge(goalId, failed);
+      yield* (yield* Wiki).overlay.saveDomainPage(project, goalId, {
+        slug: "refund",
+        title: "Refunds",
+        summary: "Paid the same day",
+      });
+      const merge = Effect.map(
+        settings.get(goalId),
+        Option.map((row) => row.merge),
+      );
+      expect(yield* merge).toEqual(Option.some(failed));
+      const { specVersion } = yield* api.wiki(id);
+      yield* api.changeWiki(id, {
+        _tag: "ApproveOverlay",
+        approval: { goalInstanceId: goalId, specVersion: specVersion ?? "" },
+      });
+      expect(yield* merge).toEqual(Option.some(null));
     }),
   );
 
@@ -121,6 +180,7 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
         affectedGoalTaskIds: [],
       });
       const listed = yield* api.questions(id);
+      expect(listed.specVersion).toEqual((yield* api.briefing(id)).specVersion);
       expect(listed.questions.map((question) => question.questionId)).toEqual(["q"]);
       expect(listed.bundles).toMatchObject([{ recipientRole: "운영 담당자", questionIds: ["q"] }]);
       expect(listed.allCopyText).toContain("환불은 언제 처리할까요?");

@@ -2134,9 +2134,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
               onNone: () => sendGoal(argument),
             }),
       execute: () =>
-        change(
-          SessionChange.cases.Move.make({ move: "run" }),
-          msg`Plan을 승인했습니다. 보드가 Goal 태스크를 시작합니다.`,
+        Effect.flatMap(api.board(sessionId), ({ approval }) =>
+          change(
+            SessionChange.cases.Move.make({ move: "run", ...(approval && { approval }) }),
+            msg`Plan을 승인했습니다. 보드가 Goal 태스크를 시작합니다.`,
+          ),
         ),
       chat: () =>
         change(SessionChange.cases.Move.make({ move: "chat" }), msg`Chat 모드로 돌아왔습니다.`),

@@ -4,6 +4,7 @@ import { freshSession, TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlAll, sqlGet } from "../support/sql.ts";
 import { replaceGoal } from "../../src/testing/goal-board.ts";
 import { Boards } from "../../src/goals/board.ts";
+import { Wiki } from "../../src/wiki/wiki.ts";
 import { BoardAuthor } from "../../src/goals/goal-task.ts";
 import { GoalStates } from "../../src/goals/goal-state.ts";
 import {
@@ -383,13 +384,21 @@ testAgent()("developer decisions", (it) => {
     Effect.gen(function* () {
       const decisions = yield* DeveloperDecisions;
       const { sessionId, goalInstanceId } = yield* boardSession();
+      const specVersion = yield* (yield* Wiki).specVersion(
+        (yield* TestEnv).project.id,
+        goalInstanceId,
+      );
       const ask = (prAvailable: boolean) =>
         decisions.request({
           sessionId,
           goalInstanceId,
           goalTaskId: goalWideDecisionId,
-          occasion: DecisionOccasion.ProtectedBranchMerge({ head: "abc" }),
-          kind: DecisionKind.cases.ProtectedBranchMerge.make({ targetBranch: "main", prAvailable }),
+          occasion: DecisionOccasion.ProtectedBranchMerge({ head: "abc", closed: 0, specVersion }),
+          kind: DecisionKind.cases.ProtectedBranchMerge.make({
+            targetBranch: "main",
+            prAvailable,
+            specVersion,
+          }),
           author: plannerRun,
         });
       const facts = (requestId: string) =>
@@ -446,12 +455,17 @@ testAgent()("developer decisions", (it) => {
           Effect.gen(function* () {
             expect(goalMergeReviewChoices({ protectedBranch, prAvailable })).toEqual(allowed);
             const { sessionId, goalInstanceId } = yield* boardSession();
+            const specVersion = yield* (yield* Wiki).specVersion(
+              (yield* TestEnv).project.id,
+              goalInstanceId,
+            );
             const asked = yield* decisions.request({
               sessionId,
               goalInstanceId,
               goalTaskId: goalWideDecisionId,
-              occasion: DecisionOccasion.GoalMergeReview({ head: "abc", closed: 0 }),
+              occasion: DecisionOccasion.GoalMergeReview({ head: "abc", closed: 0, specVersion }),
               kind: DecisionKind.cases.GoalMergeReview.make({
+                specVersion,
                 targetBranch: "main",
                 protectedBranch,
                 prAvailable,

@@ -4656,6 +4656,25 @@ export const migrations: readonly string[] = [
   boardRunNodesMigration,
   externalAgentsDropMigration,
   vocabularyNamesMigration,
+  `
+  ALTER TABLE goal_merge_settings ADD COLUMN verified_spec_version TEXT;
+  ALTER TABLE expected_result_verdicts ADD COLUMN spec_version TEXT;
+  ALTER TABLE wiki_overlays ADD COLUMN awaiting_spec_approval INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE wiki_goal_history (
+    id INTEGER PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal_instance_id TEXT NOT NULL,
+    revision_id INTEGER,
+    action TEXT NOT NULL CHECK(action IN ('approved','reopened','promoted','discarded')),
+    base_revision INTEGER NOT NULL,
+    entries TEXT NOT NULL,
+    questions TEXT NOT NULL,
+    assumptions TEXT NOT NULL,
+    commits TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+  );
+  CREATE INDEX wiki_goal_history_by_goal ON wiki_goal_history(project_id, goal_instance_id, id);
+  `,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

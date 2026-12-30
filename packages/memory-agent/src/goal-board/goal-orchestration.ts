@@ -29,6 +29,7 @@ import { Projects } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { Wiki } from "../wiki/wiki.ts";
+import type { OverlayStatus } from "../wiki/contracts.ts";
 import { DomainQuestions } from "../questions/questions.ts";
 import { GoalTaskApprovalChange, type BoardEditRefused } from "../goals/board-edit-rules.ts";
 import { BoardAuthor, goalTaskWaitsForNobody, type GoalTaskStatus } from "../goals/goal-task.ts";
@@ -83,7 +84,7 @@ import {
   type DecisionAnswer,
   type DeveloperDecisionRequest,
 } from "./developer-decision.ts";
-import { GoalMergeSettingsStore, mergeDelivers } from "./goal-merge-settings.ts";
+import { GoalMergeSettingsStore, mergeAllowsGoalCompletion } from "./goal-merge-settings.ts";
 import {
   ExpectedResultVerdicts,
   expectedResultStandings,
@@ -1567,7 +1568,7 @@ const make = (options: GoalOrchestrationOptions) =>
       const goalCompleted =
         readyToMerge &&
         (goal.mode === "sequential" ||
-          Option.exists(mergeSettings, (found) => mergeDelivers(found.merge)));
+          Option.exists(mergeSettings, (found) => mergeAllowsGoalCompletion(found.merge)));
       yield* Effect.when(
         goalStates.completeFromExpectedResults(
           goal.sessionId,
@@ -1819,14 +1820,31 @@ const make = (options: GoalOrchestrationOptions) =>
        * Runs the session's current Goal as a Goal board. The Plan must be executing. A project
        * that cannot have worktrees runs its Goal tasks one at a time in the project itself.
        */
-      start: Effect.fn("GoalOrchestration.start")(function* (sessionId: string) {
+      start: Effect.fn("GoalOrchestration.start")(function* (
+        sessionId: string,
+        approval?: import("../goals/contracts.ts").GoalApproval | null,
+        expectedGoalInstanceId = approval?.goalInstanceId,
+      ) {
         const goalInstanceId = yield* goalStates.goalInstanceId(sessionId);
         const state = yield* goalStates.get(sessionId);
-        if (goalInstanceId === null || state.goal === null)
+        if (
+          goalInstanceId === null ||
+          state.goal === null ||
+          (expectedGoalInstanceId !== undefined && expectedGoalInstanceId !== goalInstanceId)
+        )
           return yield* BoardStartRefused.make({ reason: "goal_missing" });
         if (state.phase !== "running" || state.plan?.status !== "executing")
           return yield* BoardStartRefused.make({ reason: "plan_not_executing" });
         const session = yield* sessions.get(sessionId);
+        if (
+          approval !== undefined &&
+          (approval === null ||
+            approval.goalInstanceId !== goalInstanceId ||
+            approval.goalVersion !== state.goal.version ||
+            approval.planVersion !== state.plan.version ||
+            approval.specVersion !== (yield* wiki.specVersion(session.projectId, goalInstanceId)))
+        )
+          return yield* BoardStartRefused.make({ reason: "plan_not_executing" });
         // The Goal runs for its conversation's folder: the project's, or the worktree of the
         // project's repository the conversation was started in. Its branch starts at that
         // folder's HEAD and merges into the branch checked out there.
@@ -1880,6 +1898,14 @@ const make = (options: GoalOrchestrationOptions) =>
 
       /** Wakes a Goal's orchestration now, after a change it should see. */
       poke: (goalInstanceId: string) => PubSub.publish(pokes, goalInstanceId),
+
+      specChanged: Effect.fn("GoalOrchestration.specChanged")(function* (
+        goalInstanceId: string,
+        status: OverlayStatus | null,
+      ) {
+        if (status === "approved") yield* goalMergeQueue.reverify(goalInstanceId);
+        yield* PubSub.publish(pokes, goalInstanceId);
+      }),
 
       /**
        * The user spoke to the planner: the board counts its planner rounds again from zero and

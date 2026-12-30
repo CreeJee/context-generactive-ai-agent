@@ -26,7 +26,7 @@ import { GoalExecutionOrder } from "./goal-execution-order.ts";
 import {
   GoalMergeSettingsStore,
   type GoalMergeSettingsStorageFailed,
-  mergeReleases,
+  unblocksDependentGoals,
 } from "./goal-merge-settings.ts";
 import { DecisionScope, DeveloperDecisions } from "./developer-decision.ts";
 import { GoalTaskWorktrees, goalsInRepositoryOf } from "./worktree.ts";
@@ -338,7 +338,8 @@ const make = Effect.gen(function* () {
       const goalTasksOf = (other: BoardGoal) =>
         Effect.gen(function* () {
           const mergeSettings = yield* mergeSettingsStore.get(other.goalInstanceId);
-          if (Option.exists(mergeSettings, (found) => mergeReleases(found.merge))) return [];
+          if (Option.exists(mergeSettings, (found) => unblocksDependentGoals(found.merge)))
+            return [];
           if ((yield* goalStates.goalInstanceId(other.sessionId)) !== other.goalInstanceId)
             return [];
           const goalTasks = (yield* goalStates.get(other.sessionId)).plan?.goalTasks ?? [];

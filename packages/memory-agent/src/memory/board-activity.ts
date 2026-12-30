@@ -14,7 +14,7 @@ const make = Effect.gen(function* () {
    * Whether a Goal task agent, verifier or conflict resolver of any Goal's board runs now. A board that
    * is paused or waits for a person has none, however long it stays that way.
    */
-  const hasActiveRun: Effect.Effect<boolean> = SqlSchema.findOne({
+  const hasRunningBoardAgents: Effect.Effect<boolean> = SqlSchema.findOne({
     Request: Schema.Void,
     Result: ActiveBoardRunRow,
     execute: () => sql`
@@ -26,7 +26,7 @@ const make = Effect.gen(function* () {
     fallbackLogged("Active board run check failed", () => false),
   );
 
-  const runsEnded = hasActiveRun.pipe(
+  const runsEnded = hasRunningBoardAgents.pipe(
     Effect.repeat({ while: (active) => active, schedule: Schedule.spaced(boardRunCheckEvery) }),
   );
 
@@ -40,7 +40,7 @@ const make = Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const waiting = yield* FiberHandle.make();
     return (work: Effect.Effect<void>) =>
-      Effect.flatMap(hasActiveRun, (active) =>
+      Effect.flatMap(hasRunningBoardAgents, (active) =>
         active
           ? // The work leaves the handle as it starts, so work asked for meanwhile can wait again.
             Effect.asVoid(
@@ -52,7 +52,7 @@ const make = Effect.gen(function* () {
       );
   });
 
-  return { hasActiveRun, afterRuns };
+  return { hasRunningBoardAgents, afterRuns };
 });
 
 /** Whether board runs are active, for background work that gives way to them. */

@@ -1,4 +1,5 @@
 import { Array as Arr, Context, Effect, Layer, Order, Schema, Struct } from "effect";
+import { goalWikiQueries } from "../wiki/goal-history.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
 import {
   type ExpectedResult,
@@ -150,6 +151,7 @@ export class ExpectedResultVerdicts extends Context.Service<
     readonly record: (
       goalInstanceId: string,
       verdict: ExpectedResultVerdict,
+      specVersion?: string,
     ) => Effect.Effect<void, GoalStateStorageError>;
     /** Each expected result's latest verdict. */
     readonly latest: (
@@ -161,22 +163,30 @@ export class ExpectedResultVerdicts extends Context.Service<
     ExpectedResultVerdicts,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const history = goalWikiQueries(sql);
       const insert = SqlSchema.void({
-        Request: Schema.Struct({ goalInstanceId: Schema.String, verdict: StoredVerdict }),
-        execute: ({ goalInstanceId, verdict }) =>
+        Request: Schema.Struct({
+          goalInstanceId: Schema.String,
+          verdict: StoredVerdict,
+          specVersion: Schema.NullOr(Schema.String),
+        }),
+        execute: ({ goalInstanceId, verdict, specVersion }) =>
           sql`INSERT INTO expected_result_verdicts (goal_instance_id, expected_result_id, expected_result_text, met,
-              summary, evidence_json, goal_tasks_json, goal_head, run_id, at)
+              summary, evidence_json, goal_tasks_json, goal_head, run_id, at, spec_version)
             VALUES (${goalInstanceId}, ${verdict.expectedResultId}, ${verdict.expectedResultText}, ${verdict.met},
               ${verdict.summary}, ${verdict.evidence}, ${verdict.goalTasks}, ${verdict.goalHead},
-              ${verdict.runId}, ${verdict.at})`,
+              ${verdict.runId}, ${verdict.at}, ${specVersion})`,
       });
       const latest = SqlSchema.findAll({
         Request: Schema.String,
-        Result: StoredVerdict,
+        Result: Schema.Struct({
+          ...StoredVerdict.fields,
+          specVersion: Schema.NullOr(Schema.String),
+        }),
         execute: (goalInstanceId) =>
           sql`SELECT expected_result_id AS "expectedResultId", expected_result_text AS "expectedResultText", met,
               summary, evidence_json AS evidence, goal_tasks_json AS "goalTasks", goal_head AS "goalHead",
-              run_id AS "runId", at
+              run_id AS "runId", at, spec_version AS "specVersion"
             FROM expected_result_verdicts verdict
             WHERE goal_instance_id = ${goalInstanceId}
               AND id = (SELECT max(id) FROM expected_result_verdicts latest
@@ -186,11 +196,38 @@ export class ExpectedResultVerdicts extends Context.Service<
       });
       const stored = <C>(cause: C) => GoalStateStorageError.make({ cause });
       return {
-        record: (goalInstanceId, verdict) =>
-          insert({ goalInstanceId, verdict: Struct.evolve(verdict, { goalTasks: workOf }) }).pipe(
-            Effect.mapError(stored),
-          ),
-        latest: (goalInstanceId) => latest(goalInstanceId).pipe(Effect.mapError(stored)),
+        record: (goalInstanceId, verdict, specVersion) =>
+          insert({
+            goalInstanceId,
+            specVersion: specVersion ?? null,
+            verdict: Struct.evolve(verdict, { goalTasks: workOf }),
+          }).pipe(Effect.mapError(stored)),
+        latest: (goalInstanceId) =>
+          Effect.gen(function* () {
+            const rows = yield* latest(goalInstanceId);
+            if (rows.length === 0) return [];
+            // Completed Goals keep their evidence, including a manual merge with an approved Overlay.
+            // Compare stamped verdicts even after the last question or assumption was removed.
+            const versioned = rows.some(({ specVersion }) => specVersion !== null);
+            const current = yield* sql<{ readonly project_id: string }>`
+              SELECT s.project_id FROM goal_identities g JOIN sessions s ON g.session_id=s.id
+              JOIN session_goal_states w ON w.session_id=g.session_id
+              JOIN goal_state_revisions r ON r.id=w.revision_id
+              LEFT JOIN wiki_overlays o ON o.project_id=s.project_id AND o.goal_instance_id=g.goal_instance_id
+              WHERE g.goal_instance_id=${goalInstanceId} AND r.phase <> 'completed'
+                AND (o.status IN ('draft','approved') OR (o.status IS NULL AND (
+                  ${versioned ? 1 : 0}
+                  OR EXISTS (SELECT 1 FROM domain_questions q WHERE q.project_id=s.project_id
+                    AND q.goal_instance_id=g.goal_instance_id)
+                  OR EXISTS (SELECT 1 FROM agent_assumptions a WHERE a.project_id=s.project_id
+                    AND a.goal_instance_id=g.goal_instance_id))))`;
+            const project = current[0]?.project_id;
+            const version =
+              project === undefined ? null : yield* history.specVersion(project, goalInstanceId);
+            return rows.flatMap(({ specVersion, ...verdict }) =>
+              version === null || version === specVersion ? [verdict] : [],
+            );
+          }).pipe(sql.withTransaction, Effect.mapError(stored)),
       };
     }),
   );

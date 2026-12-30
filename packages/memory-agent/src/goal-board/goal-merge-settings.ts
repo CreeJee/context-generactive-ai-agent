@@ -30,16 +30,17 @@ export { GoalMergeState };
 const defaultProtectedBranches = ["main", "staging"] as const;
 
 /** Choosing to merge by hand unblocks dependent Goals immediately. Opening a pull request does not. */
-export const mergeReleases = (state: GoalMergeState | null) =>
+export const unblocksDependentGoals = (state: GoalMergeState | null) =>
   state !== null &&
   (GoalMergeState.guards.Merged(state) || GoalMergeState.guards.ManualMerge(state));
 
-export const mergeDelivers = (state: GoalMergeState | null) =>
-  mergeReleases(state) || (state !== null && GoalMergeState.guards.PullRequestCreated(state));
+export const mergeAllowsGoalCompletion = (state: GoalMergeState | null) =>
+  unblocksDependentGoals(state) ||
+  (state !== null && GoalMergeState.guards.PullRequestCreated(state));
 
 /** Once the engine tries to open a pull request, even a failed push requires a follow-up Goal. */
 export const mergePreventsApplyingAnswer = (state: GoalMergeState | null) =>
-  mergeDelivers(state) ||
+  mergeAllowsGoalCompletion(state) ||
   (state !== null &&
     (GoalMergeState.guards.PullRequestPending(state) ||
       GoalMergeState.guards.PullRequestUncertain(state) ||
@@ -62,7 +63,7 @@ const queueFinished = GoalMergeState.match({
   ManualMerge: () => true,
 });
 
-export const mergeCompleted = (state: GoalMergeState | null) =>
+export const isGoalMergeQueueProcessingFinished = (state: GoalMergeState | null) =>
   state !== null && queueFinished(state);
 
 export interface GoalMergeSettings {
@@ -73,6 +74,7 @@ export interface GoalMergeSettings {
   readonly upstreamPending: boolean;
   readonly merge: GoalMergeState | null;
   readonly verifiedHead: string | null;
+  readonly verifiedSpecVersion?: string | null;
 }
 
 export class GoalMergeSettingsRefused extends Schema.TaggedError<
@@ -105,6 +107,7 @@ const MergeSettingsRow = Schema.Struct({
   upstream_pending: Schema.Literals([0, 1]),
   merge_json: Schema.NullOr(Schema.fromJsonString(GoalMergeState)),
   verified_head: Schema.NullOr(Schema.String),
+  verified_spec_version: Schema.NullOr(Schema.String),
 });
 const DependencyMergeRow = Schema.Struct({
   goal_instance_id: Schema.String,
@@ -136,6 +139,7 @@ const toMergeSettings = (row: typeof MergeSettingsRow.Type): GoalMergeSettings =
   upstreamPending: row.upstream_pending === 1,
   merge: row.merge_json,
   verifiedHead: row.verified_head,
+  verifiedSpecVersion: row.verified_spec_version,
 });
 
 const make = Effect.gen(function* () {
@@ -169,7 +173,7 @@ const make = Effect.gen(function* () {
     JOIN goal_instances g ON g.goal_instance_id = s.goal_instance_id
     JOIN sessions ss ON ss.id = g.session_id`;
   const columns = sql`s.goal_instance_id, ss.project_id, s.target_branch, s.upstream_pending,
-    s.merge_json, s.verified_head`;
+    s.merge_json, s.verified_head, s.verified_spec_version`;
   const get = (goalInstanceId: string) =>
     Effect.map(
       mergeSettingsStore(
@@ -198,7 +202,7 @@ const make = Effect.gen(function* () {
         ORDER BY ${dependencyOrder}`.pipe(
       rows(DependencyMergeRow),
       Effect.mapBoth({
-        onSuccess: (found) => found.filter((row) => !mergeReleases(row.merge_json)),
+        onSuccess: (found) => found.filter((row) => !unblocksDependentGoals(row.merge_json)),
         onFailure: failed,
       }),
     );
@@ -382,16 +386,23 @@ const make = Effect.gen(function* () {
         found
           .filter(
             (mergeSettings) =>
-              mergeSettings.targetBranch === target && !mergeCompleted(mergeSettings.merge),
+              mergeSettings.targetBranch === target &&
+              !isGoalMergeQueueProcessingFinished(mergeSettings.merge),
           )
           .map((mergeSettings) => mergeSettings.goalInstanceId),
         sql`upstream_pending = 1`,
       );
     }),
 
-    setVerifiedHead: (goalInstanceId: string, head: string | null) =>
+    setVerifiedHead: (
+      goalInstanceId: string,
+      head: string | null,
+      specVersion: string | null = null,
+    ) =>
       touch(
-        (at) => sql`UPDATE goal_merge_settings SET verified_head = ${head}, updated_at = ${at}
+        (
+          at,
+        ) => sql`UPDATE goal_merge_settings SET verified_head = ${head}, verified_spec_version=${specVersion}, updated_at = ${at}
             WHERE goal_instance_id = ${goalInstanceId}`,
       ),
 

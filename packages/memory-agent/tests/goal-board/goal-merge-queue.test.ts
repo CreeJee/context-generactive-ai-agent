@@ -45,6 +45,7 @@ import {
 } from "../../src/goal-board/developer-decision.ts";
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 import { Projects } from "../../src/projects/projects.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { followMergeInWiki, GoalMergeQueue } from "../../src/goal-board/goal-merge-queue.ts";
@@ -470,6 +471,55 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
+    "verifies a new assumption before accepting a protected branch decision at the same head",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* boardFixture;
+        const write = yield* writer;
+        const expectedChecks = yield* Ref.make(0);
+        const run = yield* openBoardOwner(fixture, yield* Effect.scope, {
+          agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
+          verifyExpectedResult: () => Effect.as(Ref.update(expectedChecks, Num.increment), passed),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const decisions = yield* DeveloperDecisions;
+            const board = yield* executingPlan(fixture, [goalTask("a1")]);
+            const orchestration = yield* GoalOrchestration;
+            yield* orchestration.start(board.sessionId);
+            const [request] = yield* eventually(decisions.pending(board.sessionId), (pending) =>
+              pending.some(({ kind }) => DecisionKind.guards.ProtectedBranchMerge(kind)),
+            );
+            yield* (yield* DomainQuestions).recordAgentAssumption(
+              board.projectId,
+              board.goalInstanceId,
+              {
+                assumptionId: "period",
+                summary: "Refunds take one day",
+                rationale: "Default",
+                goalTaskId: null,
+                recordedBy: "planner",
+              },
+            );
+            const refused = yield* Effect.flip(
+              decisions.answer({
+                ...request,
+                answer: DecisionAnswer.cases.ProtectedBranchMerge.make({ choice: "manual_merge" }),
+              }),
+            );
+            expect(refused).toMatchObject({ reason: "facts_changed" });
+            yield* orchestration.poke(board.goalInstanceId);
+            const review = yield* answerGoalMergeReview(board, "manual_merge");
+            expect(review.kind).toMatchObject({ assumptions: 1 });
+            expect(yield* Ref.get(expectedChecks)).toBe(2);
+            yield* eventually(mergeOf(board.goalInstanceId), mergeIs("ManualMerge"));
+          }).pipe(withQuestions),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
     "asks only the Goal merge review, not ProtectedBranchMerge, for a wiki Goal into a protected branch",
     () =>
       Effect.gen(function* () {
@@ -565,6 +615,85 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           }).pipe(withQuestions),
         );
         expect(yield* git(fixture.project, "rev-parse", "main")).toBe(before);
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "rejects an old Goal merge review and verifies the same commit again when a related rule changes",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* boardFixture;
+        const write = yield* writer;
+        const checks = yield* Ref.make(0);
+        const expectedChecks = yield* Ref.make(0);
+        const executions = yield* Ref.make(0);
+        const run = yield* openBoardOwner(fixture, yield* Effect.scope, {
+          agent: (agent) =>
+            Effect.andThen(
+              Ref.update(executions, Num.increment),
+              Effect.as(write(agent, "a1.txt", "a1\n"), finished),
+            ),
+          verifyGoal: () => Effect.as(Ref.update(checks, Num.increment), passed),
+          verifyExpectedResult: () => Effect.as(Ref.update(expectedChecks, Num.increment), passed),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(fixture, [goalTask("a1")]);
+            const goal = board.goalInstanceId;
+            const wiki = yield* ownWiki;
+            const period = (id: string, body: string) =>
+              Effect.andThen(
+                wiki.overlay.saveDomainRule(board.projectId, id, {
+                  slug: "order",
+                  ruleId: "period",
+                  body,
+                  provenance: { source: "user", quote: body },
+                }),
+                wiki.promoteOverlay(id),
+              );
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
+            yield* period("prior", "7 days");
+            yield* openOverlay(board.projectId, goal);
+            yield* approveOverlay(board.projectId, goal);
+            const orchestration = yield* GoalOrchestration;
+            const state = yield* (yield* GoalStates).get(board.sessionId);
+            const approval = {
+              goalInstanceId: goal,
+              goalVersion: state.goal?.version ?? -1,
+              planVersion: state.plan?.version ?? null,
+              specVersion: yield* wiki.specVersion(board.projectId, goal),
+            };
+            const start = orchestration.start(board.sessionId, approval);
+            yield* Effect.all([start, start], { concurrency: 2 });
+            const reviews = goalMergeReviewsOf(board.sessionId, goal);
+            const [first] = yield* eventually(reviews, (found) => found.length === 1);
+            const head = yield* git(fixture.project, "rev-parse", `ctx/goal/${goal}`);
+            yield* period("other", "14 days");
+            const decisions = yield* DeveloperDecisions;
+            const answer = yield* Effect.flip(
+              decisions.answer({
+                ...first,
+                answer: DecisionAnswer.cases.GoalMergeReview.make({ choice: "merge" }),
+              }),
+            );
+            expect(answer).toMatchObject({ reason: "facts_changed" });
+            yield* orchestration.poke(goal);
+            yield* eventually(reviews, (found) => found.length === 2);
+            expect(yield* Ref.get(checks)).toBe(2);
+            expect(yield* Ref.get(expectedChecks)).toBe(2);
+            expect(yield* Ref.get(executions)).toBe(1);
+            expect(yield* git(fixture.project, "rev-parse", `ctx/goal/${goal}`)).toBe(head);
+            yield* answerGoalMergeReview(board, "merge");
+            yield* eventually(mergeOf(goal), mergeIs("Merged"));
+            const history = yield* wiki.readGoalHistory({
+              projectId: board.projectId,
+              goalInstanceId: goal,
+            });
+            expect(history[0]).toMatchObject({ action: "promoted", baseRevision: 3 });
+            expect(history[0]?.commits).toHaveLength(1);
+          }).pipe(Effect.scoped),
+        );
       }),
     gitTimeout,
   );

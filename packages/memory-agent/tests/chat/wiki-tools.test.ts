@@ -8,7 +8,7 @@ import { GoalMergeState } from "../../src/goal-board/contracts.ts";
 import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { GoalTools } from "../../src/goals/tools.ts";
 import { GoalStates } from "../../src/goals/goal-state.ts";
-import { freshSession, testAgent } from "../support/test-env.ts";
+import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 import { callTool } from "../support/run-tools.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
@@ -170,7 +170,9 @@ describe("wiki tools", () => {
       yield* seed;
       const wiki = yield* Wiki;
       const tools = session({ version: 2, status: "active" });
-      const approve = tools.editWikiOverlay({ edit: { action: "approve" } });
+      const approve = Effect.flatMap(wiki.specVersion("project", "g1"), (specVersion) =>
+        tools.editWikiOverlay({ edit: { action: "approve", specVersion } }),
+      );
       const page = (summary: string) =>
         wiki.overlay.saveDomainPage("project", "g1", { slug: "refund", title: "환불", summary });
       yield* wiki.overlay.deleteDomainPage("project", "g1", "refund");
@@ -182,6 +184,47 @@ describe("wiki tools", () => {
       expect(yield* approve).toEqual({ approved: true, status: "approved" });
       const overlay = yield* wiki.activeOverlay("project", "g1");
       expect(overlay.pipe(Option.map(({ status }) => status))).toEqual(Option.some("approved"));
+    }).pipe(withWiki),
+  );
+
+  it.effect("reads an earlier Goal by request without adopting its rules or approval", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const wiki = yield* Wiki;
+      const period = (id: string, summary: string) =>
+        Effect.gen(function* () {
+          yield* wiki.overlay.saveDomainPage("project", id, {
+            slug: "refund",
+            title: "환불",
+            summary,
+          });
+          yield* wiki.approveOverlay("project", id);
+          yield* wiki.promoteOverlay(id);
+        });
+      yield* period("before", "7일");
+      yield* period("current", "14일");
+      yield* wiki.overlay.saveDomainPage("project", "stopped", {
+        slug: "refund",
+        title: "환불",
+        summary: "30일",
+      });
+      yield* wiki.discardOverlay("stopped");
+      const tools = session({ version: 1, status: "active" });
+      const initial = yield* tools.readWiki();
+      expect(initial.previousGoals.map(({ goalInstanceId }) => goalInstanceId)).toEqual([
+        "current",
+        "before",
+      ]);
+      expect(initial.previousGoal).toBeUndefined();
+      const old = yield* tools.readWiki({ previousGoalInstanceId: "before" });
+      expect(old.previousGoal?.[0]?.entries[0]?.after).toContain("7일");
+      expect(old.previousGoal?.[0]?.entries[0]?.current).toContain("14일");
+      expect(old.domainPages[0]?.summary).toBe("14일");
+      expect(old.overlayStatus).toBeNull();
+      expect(old.specVersion).toBe(initial.specVersion);
+      expect(
+        (yield* tools.readWiki({ previousGoalInstanceId: "stopped" })).previousGoal?.[0]?.action,
+      ).toBe("discarded");
     }).pipe(withWiki),
   );
 
@@ -296,7 +339,11 @@ testAgent()("GoalTools wiki approval", (it) => {
           },
         },
       });
-      yield* callTool(tools, "edit_wiki_overlay", { edit: { action: "approve" } });
+      const specVersion = yield* (yield* Wiki).specVersion(
+        (yield* TestEnv).project.id,
+        goalId ?? "missing",
+      );
+      yield* callTool(tools, "edit_wiki_overlay", { edit: { action: "approve", specVersion } });
       expect(yield* Ref.get(reverified)).toEqual([goalId]);
     }).pipe(Effect.scoped),
   );
@@ -359,7 +406,11 @@ testAgent()("GoalTools wiki approval", (it) => {
       });
       const before = yield* mergeSettingsStore.get(goalId);
       expect(Option.map(before, ({ merge }) => merge?._tag)).toEqual(Option.some("VerifyFailed"));
-      yield* callTool(tools, "edit_wiki_overlay", { edit: { action: "approve" } });
+      const specVersion = yield* (yield* Wiki).specVersion(
+        (yield* TestEnv).project.id,
+        goalId ?? "missing",
+      );
+      yield* callTool(tools, "edit_wiki_overlay", { edit: { action: "approve", specVersion } });
       const mergeSettings = yield* mergeSettingsStore.get(goalId);
       expect(Option.map(mergeSettings, ({ merge }) => merge)).toEqual(Option.some(null));
     }).pipe(Effect.scoped),

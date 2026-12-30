@@ -38,7 +38,13 @@ import { optionalProperty } from "../optional-property.ts";
 import { SessionChange } from "../api/engine-api/sessions.ts";
 import { retryStopped } from "../runtime/supervised-retry.ts";
 import { GoalTaskRisk, type GoalTaskStatus } from "../goals/goal-task.ts";
-import { BoardEdit, BoardIntent, type GoalTaskPatch, type PlanStatus } from "../goals/contracts.ts";
+import {
+  BoardEdit,
+  BoardIntent,
+  GoalApproval,
+  type GoalTaskPatch,
+  type PlanStatus,
+} from "../goals/contracts.ts";
 
 /**
  * A Goal's board as tools outside the engine's page read and change it: the ACP bridge's `/board`
@@ -166,6 +172,7 @@ export interface RunningBoard {
 
 /** A conversation's Plan as a board, and whether Goal orchestration runs the Goal tasks. */
 export interface GoalBoard {
+  readonly approval?: BoardSummary["approval"];
   readonly plan: {
     readonly version: number;
     readonly status: PlanStatus;
@@ -274,8 +281,12 @@ export const BoardChange = actionUnion([
     goalTask: GoalTaskName,
     to: GoalName,
   }),
+  Schema.Struct({
+    action: Schema.Literal("start"),
+    approval: Schema.optionalKey(GoalApproval),
+  }),
   eachAction({
-    actions: ["close", "start", "restart", "reverify", "retarget", "pause"],
+    actions: ["close", "restart", "reverify", "retarget", "pause"],
     fields: {},
   }),
   eachAction({ actions: ["wait", "unwait"], fields: { goal: GoalName } }),
@@ -417,6 +428,7 @@ const shownBoard = (
   runningBoard: RunningBoardSummary,
   decisions: ReadonlyArray<DeveloperDecisionRequest>,
 ): GoalBoard => ({
+  ...(view.approval && { approval: view.approval }),
   plan: view.plan,
   running: runningBoard.active ? runningBoardOf(runningBoard) : null,
   goalTasks: view.goalTasks.map(({ goalTask }, index) => ({
@@ -736,11 +748,17 @@ export const goalBoard = (api: GoalBoardApi) => {
           close: () =>
             edit(BoardEdit.cases.ClosePlan.make({ planVersion: plan.version }), Option.none()),
           // A ready Plan is approved as Move run does (it starts runningBoard and clears stageOnly).
-          start: () =>
+          start: ({ approval = before.approval }) =>
             command(
               plan.status === "ready"
-                ? api.changeGoalState(sessionId, SessionChange.cases.Move.make({ move: "run" }))
-                : api.startBoard(sessionId),
+                ? api.changeGoalState(
+                    sessionId,
+                    SessionChange.cases.Move.make({
+                      move: "run",
+                      ...(approval && { approval }),
+                    }),
+                  )
+                : api.startBoard(sessionId, approval),
             ),
           restart: () => command(api.restartGoalOrchestration(sessionId)),
           reverify: () => command(api.retryVerification(sessionId)),

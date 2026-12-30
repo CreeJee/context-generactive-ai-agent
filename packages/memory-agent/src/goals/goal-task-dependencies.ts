@@ -12,9 +12,9 @@ import {
 } from "effect";
 import {
   goalTaskWaitsForNobody,
-  goalTaskProgressStatus,
+  summarizeGoalTaskStatus,
   type GoalTaskStatus,
-  type GoalTaskProgressStatus,
+  type GoalTaskStatusSummary,
 } from "./goal-task.ts";
 import type { GoalTask } from "./goal-state.ts";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
@@ -229,7 +229,7 @@ export const verifyDependencies = (goalTasks: readonly GoalTask[]) => {
 export interface UnmetDependency {
   readonly id: string;
   /** In the model-facing progress vocabulary, which plan texts keep. */
-  readonly status: GoalTaskProgressStatus;
+  readonly status: GoalTaskStatusSummary;
 }
 
 export interface WaitingGoalTask {
@@ -281,7 +281,7 @@ export function goalTaskDependencyState(goalTasks: readonly GoalTask[]): GoalTas
     goalTaskId: goalTask.id,
     unmet: edges(goalTask).flatMap((id): UnmetDependency[] => {
       const dependency = Option.getOrElse(HashMap.get(status, id), (): GoalTaskStatus => "done");
-      return dependency === "done" ? [] : [{ id, status: goalTaskProgressStatus(dependency) }];
+      return dependency === "done" ? [] : [{ id, status: summarizeGoalTaskStatus(dependency) }];
     }),
   }));
   const ready = notStarted

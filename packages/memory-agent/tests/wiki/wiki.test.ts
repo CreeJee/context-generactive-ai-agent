@@ -48,6 +48,54 @@ const seedBase = Effect.gen(function* () {
 });
 
 describe("Wiki", () => {
+  it.effect("keeps the reviewed rules separate from Base and rejects a stale approval", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seedBase;
+      const save = (goal: string, ruleId: string, body: string) =>
+        wiki.overlay.saveDomainRule("project", goal, {
+          slug: "refund",
+          ruleId,
+          body,
+          provenance: { source: "user", quote: body },
+        });
+      yield* save("initial", "period", "7일");
+      yield* wiki.promoteOverlay("initial");
+      yield* save("notice", "notify", "만료 전날 알림");
+      const approval = Effect.map(wiki.specVersion("project", "notice"), (specVersion) => ({
+        goalInstanceId: "notice",
+        specVersion,
+      }));
+      const initial = yield* approval;
+      yield* wiki.changeSpec("project", "notice", initial, "approve");
+      yield* save("next", "period", "14일");
+      yield* wiki.promoteOverlay("next");
+      const records = yield* wiki.readGoalHistory({
+        projectId: "project",
+        goalInstanceId: "notice",
+      });
+      const rule = records[0]?.entries.find((entry) => entry.dependency);
+      expect(rule?.after).toContain("7일");
+      expect(rule?.current).toContain("14일");
+      expect(yield* wiki.changedRules("project", "notice")).toEqual(["refund/period"]);
+      expect(
+        (yield* wiki.goalHistorySources("project")).map((goal) => goal.goalInstanceId),
+      ).toContain("next");
+      expect(yield* wiki.goalHistorySources("other")).toEqual([]);
+      expect(yield* wiki.readGoalHistory({ projectId: "other", goalInstanceId: "notice" })).toEqual(
+        [],
+      );
+      yield* wiki.changeSpec("project", "notice", yield* approval, "reopen");
+      expect(yield* wiki.relockForVerification("project", "notice")).toBe(false);
+      expect(
+        (yield* Effect.flip(wiki.changeSpec("project", "notice", initial, "approve")))._tag,
+      ).toBe("SpecChanged");
+      expect(
+        (yield* wiki.readGoalHistory({ projectId: "project", goalInstanceId: "notice" })).map(
+          (h) => h.action,
+        ),
+      ).toEqual(["reopened", "approved"]);
+    }).pipe(withWiki),
+  );
   it.effect("refuses to rewrite or remove a promotion, and still lets a draft change", () =>
     Effect.gen(function* () {
       yield* seedBase;
