@@ -2,9 +2,8 @@ import { Array as Arr, Option } from "effect";
 import type { BoardAgent, BoardAgentRole } from "../subagents/subagent-state.ts";
 
 /**
- * Run ids of the runs the Goal board starts: its own orchestration, Goal task agents and verifiers.
- * They begin with `board:` and the Goal, so an agent under one is the board's, not one the chat
- * started.
+ * Identifies the board action as an author or a delegation parent. A redelivered Goal task
+ * attempt keeps this parent ID but can start a new subagent execution with its own event log.
  */
 export const boardRunId = (goalInstanceId: string, ...parts: ReadonlyArray<string | number>) =>
   ["board", goalInstanceId, ...parts].join(":");
@@ -37,12 +36,12 @@ const boardAgentNames: ReadonlyArray<{ readonly role: BoardAgentRole; readonly n
  * name; none for an agent a chat run started, whatever it is named.
  */
 export const boardAgentOf = (agent: {
-  readonly runId: string;
+  readonly parentRunId: string;
   readonly name: string | null;
 }): Option.Option<BoardAgent> =>
   Option.all({
-    goalInstanceId: Option.filter(Arr.get(agent.runId.split(":"), 1), () =>
-      isBoardRun(agent.runId),
+    goalInstanceId: Option.filter(Arr.get(agent.parentRunId.split(":"), 1), () =>
+      isBoardRun(agent.parentRunId),
     ),
     named: Option.flatMap(Option.fromNullishOr(agent.name), (name) =>
       Arr.findFirst(boardAgentNames, ({ role, name: pattern }) =>

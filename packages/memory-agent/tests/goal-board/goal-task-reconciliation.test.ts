@@ -273,7 +273,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "suggests a follow-up Goal after handoff even when pull request creation failed",
+    "suggests a follow-up Goal after merging, choosing manual merge or trying to open a pull request",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -292,10 +292,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q1"));
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q2"));
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q3"));
+            yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q4"));
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(holding);
 
-            const handedOff = [
+            const mergeCases = [
               ["q1", GoalMergeState.cases.Merged.make({ commit: "abc" })],
               [
                 "q2",
@@ -304,9 +305,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 }),
               ],
               ["q3", GoalMergeState.cases.PullRequestFailed.make({ stage: "create" })],
+              ["q4", GoalMergeState.cases.ManualMerge.make({})],
             ] as const;
             yield* Effect.forEach(
-              handedOff,
+              mergeCases,
               ([questionId, merge]) =>
                 Effect.gen(function* () {
                   yield* mergeSettingsStore.setMerge(board.goalInstanceId, merge);

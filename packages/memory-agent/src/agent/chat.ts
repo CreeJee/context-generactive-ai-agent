@@ -164,7 +164,7 @@ import { createLiveRuns } from "./live-runs.ts";
 import { imageCallArguments, imageMessages, imageResult, imageToolName } from "./image-record.ts";
 import { RunCancellations, serviceShutdown } from "../runtime/run-cancellation.ts";
 import { shownRunErrors } from "./run-errors.ts";
-import { StartingRuns, goalRunBindings } from "../goals/run-bindings.ts";
+import { StartingRuns, goalExecutionBindings } from "../goals/run-bindings.ts";
 import { RunLogSignals, sqliteRunLog } from "../goals/durable-stream.ts";
 import {
   serverRestartedCode,
@@ -449,7 +449,7 @@ const make = Effect.gen(function* () {
     ),
   );
   const sessions = yield* Sessions;
-  const runBindings = yield* goalRunBindings;
+  const runBindings = yield* goalExecutionBindings;
   const startingRuns = yield* StartingRuns;
   const sql = yield* SqlClient.SqlClient;
   const withSql = Effect.provideService(SqlClient.SqlClient, sql);
@@ -1445,7 +1445,7 @@ const make = Effect.gen(function* () {
     const child: Omit<SubagentBinding, "abortSignal"> = {
       project,
       sessionId,
-      runId,
+      parentRunId: runId,
       selection,
       tools: [
         // A new word needs the user's word for it, and a child cannot ask.
@@ -1599,10 +1599,10 @@ const make = Effect.gen(function* () {
             latest.goal_instance_id !== boundRun.goal_instance_id)
         )
           return refused({ error: "goal_state_changed" });
-        // A new run of a session with a Goal is a Goal run, admitted once it is ready to start.
+        // Wait until the conversation is ready before binding its execution to the active Goal.
         if (isTruthy(latest?.goal_instance_id) && isTruthy(boundRun))
           return refused({ error: "automatic_goal_admission_unavailable" });
-        const newGoalRun = isTruthy(latest?.goal_instance_id)
+        const goalToStart = isTruthy(latest?.goal_instance_id)
           ? { goalInstanceId: latest.goal_instance_id }
           : null;
         const goalExecutionPayload = yield* Ref.make<GoalExecutionPayload | null>(null);
@@ -1682,7 +1682,7 @@ const make = Effect.gen(function* () {
             ? Effect.succeed(memoryNode.id)
             : Effect.die(UserStatementReadEarly.make({})),
         );
-        if (newGoalRun === null) yield* persistUserStatement;
+        if (goalToStart === null) yield* persistUserStatement;
         if (!isTruthy(yield* Ref.get(userEntry)) && newStatement === null)
           return refused({ error: "no_user_statement" });
 
@@ -1771,7 +1771,7 @@ const make = Effect.gen(function* () {
           (yield* attachments
             .inSession(sessionId)
             .pipe(fallbackLogged("Session images unknown", () => true)));
-        /** The run holds the session now: its Goal run starts, and the page and queue hear of it. */
+        /** Notify the page and queue once this execution owns the session. */
         const runStarted = Effect.gen(function* () {
           yield* Effect.when(
             execution.start(sessionId, runId, goalState, newStatement !== null),
@@ -1804,7 +1804,7 @@ const make = Effect.gen(function* () {
          * Binds a Goal's new run and starts its durable execution, or answers the refusal of the
          * run.
          */
-        const admitGoalRun = (goalInstanceId: string, goalStateRevisionId: number) =>
+        const admitGoalExecution = (goalInstanceId: string, goalStateRevisionId: number) =>
           Effect.gen(function* () {
             const payload = GoalExecutionPayload.make({
               identity: {
@@ -1867,7 +1867,7 @@ const make = Effect.gen(function* () {
             ),
           );
 
-        const goalRun = newGoalRun !== null || isTruthy(boundRun);
+        const usesGoalExecution = goalToStart !== null || isTruthy(boundRun);
         const answers = { projectId, sessionId, runId, replyTo: Effect.asSome(userEntryId) };
         const {
           situation,
@@ -2033,7 +2033,7 @@ const make = Effect.gen(function* () {
           }),
         ];
         // A Goal's new run is bound now that it is ready to start; only then is its statement recorded.
-        if (newGoalRun !== null) {
+        if (goalToStart !== null) {
           // The board moves Goal tasks while the run gets ready, each move a new revision: the run is
           // bound to the Goal as it is now, and only another Goal instance refuses it. A move
           // between this read and the binding is read again.
@@ -2043,8 +2043,8 @@ const make = Effect.gen(function* () {
             Option.match({
               onNone: () => Effect.succeed(changed),
               onSome: (current) =>
-                current.goal_instance_id === newGoalRun.goalInstanceId
-                  ? admitGoalRun(newGoalRun.goalInstanceId, current.id)
+                current.goal_instance_id === goalToStart.goalInstanceId
+                  ? admitGoalExecution(goalToStart.goalInstanceId, current.id)
                   : Effect.succeed(changed),
             }),
           );
@@ -2105,15 +2105,15 @@ const make = Effect.gen(function* () {
             Effect.ensuring(Scope.close(modelScope, Exit.void)),
           ),
         );
-        // A Goal run's answer is never cut: stopping it early would end the run.
+        // Interrupting the answer would end the ongoing Goal execution.
         yield* Effect.when(
           Ref.update(steeringMessageCuts, HashMap.set(sessionId, cuttable.steer)),
-          Effect.succeed(!goalRun),
+          Effect.succeed(!usesGoalExecution),
         );
         yield* Ref.set(stopSteeringOnExit, stopSteering(sessionId, cuttable.steer));
         yield* runStarted;
         const chunks = yield* cancellation.publish(
-          goalRun ? boundRunDelivered(chatEvents) : chatEvents,
+          usesGoalExecution ? boundRunDelivered(chatEvents) : chatEvents,
         );
         const delivered = claim.track(chunks).pipe(
           Stream.ensuring(finalizeGoalState),
@@ -2122,8 +2122,8 @@ const make = Effect.gen(function* () {
           // Its run is in the store before its output ends; until then it is still starting.
           Stream.ensuring(startingRuns.leave(runId)),
         );
-        // A Goal run's page reads its committed output.
-        const log = goalRun
+        // The page reads committed output while a Goal is active.
+        const log = usesGoalExecution
           ? yield* committedLog({ sessionId, runId })
           : yield* runLogs.open(runId);
         yield* Effect.forkIn(filledLog(delivered, log, { sessionId, runId }), scope, {
@@ -2429,7 +2429,7 @@ const make = Effect.gen(function* () {
       ),
 
     /** Pauses, resumes or permanently stops the active Goal and cancels its run when needed. */
-    controlGoalRun: (sessionId: string, action: GoalAction) =>
+    controlGoal: (sessionId: string, action: GoalAction) =>
       Effect.gen(function* () {
         yield* sessions.get(sessionId);
         const live = yield* liveRuns.get(sessionId);
@@ -2907,7 +2907,7 @@ const make = Effect.gen(function* () {
           if (yield* agentDelegations.parentNoticesSuspended(sessionId)) return;
           // Never resume approval waits, cancelled runs, or failed parent runs automatically; a
           // notice or a planner request that came after a failed run still starts a run of its
-          // own. A Goal run a restart cut off continues its Plan, whether or not it ran a tool. Any
+          // own. A Goal interrupted by a restart continues its Plan, whether or not it ran a tool. Any
           // other run a restart cut off still wakes its conversation for what waits on it, as a
           // finished run does, unless its execution waits on something else, such as a blocker the
           // user resolves.
@@ -2965,7 +2965,7 @@ const make = Effect.gen(function* () {
             }
           }
           // A retrying Goal answers its board, notices and failure retries as a ready one
-          // does. Its cut Goal run is not continued in a new run: `resumesFrom` picks that only
+          // does. A retry does not resume the interrupted execution: `resumesFrom` picks that only
           // while the execution is idle.
           yield* Option.match(yield* nextAutomatic(afterFailure), {
             onNone: () => Effect.void,
@@ -3053,7 +3053,7 @@ const make = Effect.gen(function* () {
       ),
     { discard: true, concurrency: 1 },
   );
-  // A Goal run the previous process was still running never reached `finalize`, and startup has
+  // An interrupted Goal execution never reached `finalize`, and startup has
   // marked it failed. Close its durable execution and let the Plan continue; calls it left without
   // a result reach the next run as a notice. The run is not replayed. An execution that cannot be
   // closed stays fenced, as before.
@@ -3102,7 +3102,7 @@ const make = Effect.gen(function* () {
     wakeForNotices,
     { discard: true, concurrency: 1 },
   );
-  // A Goal run a restart cut off continues in a new run, whether or not it ran a tool. The ended
+  // After a restart the Goal continues in a new execution, whether or not it ran a tool. The ended
   // run is not replayed.
   yield* Effect.forEach(
     yield* execution.retryingSessions(),

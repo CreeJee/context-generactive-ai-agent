@@ -31,8 +31,8 @@ export interface RunBinding {
   readonly runId: string;
   /**
    * The memory node this run answers: the user statement, or in a subagent's session the parent's memory node its
-   * task came from. Assistant memory nodes get a `reply` memory edge to it; none gives them no memory edge. A Goal run
-   * admits its statement after the run is prepared, so it is read when a memory node needs it.
+   * task came from. Assistant memory nodes get a `reply` memory edge to it; none gives them no memory edge. For a Goal,
+   * the statement is recorded only after admission, so read it when a memory node needs it.
    */
   readonly replyTo: Effect.Effect<Option.Option<string>>;
   /** Set when a Goal board child (Goal task agent, verifier, or conflict resolver) writes the run. */

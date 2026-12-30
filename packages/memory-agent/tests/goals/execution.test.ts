@@ -582,9 +582,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           "Hold the Goal task for the resume test",
         );
         yield* Deferred.succeed(gate, undefined);
-        yield* env.use(
-          Effect.flatMap(AgentChat, (chat) => chat.controlGoalRun(session.id, "resume")),
-        );
+        yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.controlGoal(session.id, "resume")));
         expect(
           yield* env.use(
             Effect.flatMap(AgentDelegations, (trace) => trace.parentNoticesSuspended(session.id)),
@@ -642,9 +640,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         );
         expect((yield* runsOf).map((run) => run.status)).toEqual(["aborted"]);
 
-        yield* env.use(
-          Effect.flatMap(AgentChat, (chat) => chat.controlGoalRun(session.id, "resume")),
-        );
+        yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.controlGoal(session.id, "resume")));
         const goalInstanceId = (yield* env.use(
           Effect.flatMap(GoalStates, (goalStates) => goalStates.goalInstanceId(session.id)),
         ))!;

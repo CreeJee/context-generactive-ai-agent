@@ -52,7 +52,10 @@ import {
   GoalTaskAttemptResult,
   GoalTaskAttempts,
 } from "../../src/goal-board/goal-task-attempts.ts";
-import { GoalTaskRuns, handleGoalTaskRun } from "../../src/goal-board/goal-task-queue.ts";
+import {
+  ActiveGoalTaskAgents,
+  handleGoalTaskAttempt,
+} from "../../src/goal-board/goal-task-queue.ts";
 import {
   GoalTaskFailure,
   GoalTaskPendingReason,
@@ -187,7 +190,9 @@ const disconnectedDeliveredAgain = (registers: boolean) =>
     const disconnectedDelivery =
       (runId: string, started: Deferred.Deferred<number>) => (agent: GoalTaskAgentRun) =>
         Effect.andThen(
-          registers ? Effect.orDie(agent.register({ runId, traceAttemptId: null })) : Effect.void,
+          registers
+            ? Effect.orDie(agent.register({ subagentRunId: runId, traceAttemptId: null }))
+            : Effect.void,
           Effect.andThen(Deferred.succeed(started, agent.attemptNo), Effect.never),
         );
 
@@ -380,7 +385,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               }
               if (agent.attemptNo === 1) {
                 yield* agent
-                  .register({ runId: "b-attempt-1", traceAttemptId: null })
+                  .register({ subagentRunId: "b-attempt-1", traceAttemptId: null })
                   .pipe(Effect.orDie);
                 yield* Deferred.succeed(bStarted, undefined);
                 yield* Deferred.await(aMerged);
@@ -1494,7 +1499,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const goalStates = yield* GoalStates;
             yield* Deferred.await(started);
             // The agent signals before its delivery registers it; close once it can be stopped.
-            const { running } = yield* GoalTaskRuns;
+            const { running } = yield* ActiveGoalTaskAgents;
             yield* eventually(FiberMap.has(running, `${board.goalInstanceId}:a`), Boolean);
             const planVersion = (yield* goalStates.get(board.sessionId)).plan?.version ?? 0;
             yield* goalStates.editBoard(
@@ -1618,7 +1623,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const goalOrchestration = yield* GoalOrchestration;
             const attempts = yield* GoalTaskAttempts;
             yield* Deferred.await(started);
-            const { running } = yield* GoalTaskRuns;
+            const { running } = yield* ActiveGoalTaskAgents;
             yield* eventually(FiberMap.has(running, `${board.goalInstanceId}:a`), Boolean);
             yield* goalStates.controlGoal(board.sessionId, "pause");
             yield* goalOrchestration.stopGoalTasks(board.sessionId);
@@ -1677,7 +1682,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const state = yield* goalStates.get(board.sessionId);
             expect(status(state.plan?.goalTasks ?? [], "a")).toBe("in_progress");
             // A second delivery of the Goal task, as one waiting in the queue would be taken.
-            const result = yield* handleGoalTaskRun({
+            const result = yield* handleGoalTaskAttempt({
               sessionId: board.sessionId,
               goalInstanceId: board.goalInstanceId,
               goalTaskId: "a",
@@ -1717,7 +1722,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* startBoard(fixture, [goalTask("a")]);
             yield* Deferred.await(started);
-            const { running } = yield* GoalTaskRuns;
+            const { running } = yield* ActiveGoalTaskAgents;
             yield* eventually(FiberMap.has(running, `${board.goalInstanceId}:a`), Boolean);
 
             // A deleted conversation's records go right after this; nothing may still run then.

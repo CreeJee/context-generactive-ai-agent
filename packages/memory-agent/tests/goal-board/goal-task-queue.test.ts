@@ -139,7 +139,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         fixture,
         (agent) =>
           Effect.gen(function* () {
-            yield* agent.register({ runId: `run-${agent.attemptNo}`, traceAttemptId: null });
+            yield* agent.register({
+              subagentRunId: `run-${agent.attemptNo}`,
+              traceAttemptId: null,
+            });
             yield* Queue.offer(told, {
               attemptNo: agent.attemptNo,
               previousRun: agent.previousRun,
@@ -178,12 +181,20 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           }));
           expect(yield* deliverNext).toEqual({
             attemptNo: 2,
-            previousRun: Option.some({ runId: "run-1", redelivered: false, sameGeneration: false }),
+            previousRun: Option.some({
+              subagentRunId: "run-1",
+              redelivered: false,
+              sameGeneration: false,
+            }),
           });
           // The attempt after it stays in that conversation.
           expect(yield* deliverNext).toEqual({
             attemptNo: 3,
-            previousRun: Option.some({ runId: "run-2", redelivered: false, sameGeneration: true }),
+            previousRun: Option.some({
+              subagentRunId: "run-2",
+              redelivered: false,
+              sameGeneration: true,
+            }),
           });
         }),
       );

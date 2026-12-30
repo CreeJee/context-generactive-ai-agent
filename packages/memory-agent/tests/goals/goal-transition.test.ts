@@ -5,7 +5,7 @@ import { Boards } from "../../src/goals/board.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { JsonValue } from "../../src/json.ts";
-import { goalRunBindings } from "../../src/goals/run-bindings.ts";
+import { goalExecutionBindings } from "../../src/goals/run-bindings.ts";
 import { BoardAuthor } from "../../src/goals/goal-task.ts";
 import { GoalTools } from "../../src/goals/tools.ts";
 import {
@@ -112,7 +112,7 @@ const latestRevision = (session: string) =>
   });
 
 const bindRun = Effect.fnUntraced(function* (session: string, runId: string) {
-  yield* (yield* goalRunBindings).bind(session, runId, yield* latestRevision(session));
+  yield* (yield* goalExecutionBindings).bind(session, runId, yield* latestRevision(session));
 });
 
 const startRun = (session: string, runId: string, status: string) =>

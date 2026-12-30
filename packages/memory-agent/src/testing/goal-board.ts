@@ -41,7 +41,7 @@ import {
   goalTaskQueueFactoryLayer,
   GoalTaskQueueGate,
   goalTaskQueueWorkerLayer,
-  GoalTaskRuns,
+  ActiveGoalTaskAgents,
 } from "../goal-board/goal-task-queue.ts";
 import { gitGoalTaskWorktreesLayer } from "../goal-board/git-worktrees.ts";
 import { persistedQueueStoreLayer } from "../goal-board/goal-task-queue-store.ts";
@@ -50,7 +50,7 @@ import { GoalTaskWorktrees } from "../goal-board/worktree.ts";
 import { Projects } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { durableWorkflowEngineLayer } from "../durable-workflows/engine.ts";
-import { StartingRuns, goalRunBindings } from "../goals/run-bindings.ts";
+import { StartingRuns, goalExecutionBindings } from "../goals/run-bindings.ts";
 import { BoardAuthor } from "../goals/goal-task.ts";
 import {
   NewGoalResolution,
@@ -149,7 +149,7 @@ const goalTaskQueueOwnerBase = (fixture: BoardFixture, cores: number) =>
         GoalStates.layer,
         DeveloperDecisions.layer,
         GoalTaskAttempts.layer,
-        GoalTaskRuns.layer,
+        ActiveGoalTaskAgents.layer,
         GoalExecutionOrder.layer,
         GoalMergeSettingsStore.layer,
         gitGoalTaskWorktreesLayer(fixture.worktrees),
@@ -495,7 +495,7 @@ export const replaceGoal = Effect.fn("replaceGoal")(function* (sessionId: string
   yield* goalStates.move(sessionId, "goal");
   const [revision] = yield* sql<{ readonly id: number | null }>`SELECT MAX(id) AS id
     FROM goal_state_revisions WHERE session_id = ${sessionId}`;
-  yield* (yield* goalRunBindings).bind(sessionId, runId, Number(revision?.id));
+  yield* (yield* goalExecutionBindings).bind(sessionId, runId, Number(revision?.id));
   yield* sql`INSERT INTO chat_runs (run_id, thread_id, status, started_at)
     VALUES (${runId}, ${sessionId}, 'running', 0)`;
   yield* goalStates.requestNewGoal(sessionId, runId, {

@@ -27,7 +27,7 @@ import {
   VerificationResult,
   type GoalTaskAgentRun,
 } from "../../src/goal-board/goal-task-agent.ts";
-import { GoalTaskRuns } from "../../src/goal-board/goal-task-queue.ts";
+import { ActiveGoalTaskAgents } from "../../src/goal-board/goal-task-queue.ts";
 import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 
@@ -125,7 +125,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) =>
             Effect.gen(function* () {
               yield* Effect.orDie(
-                agent.register({ runId: `run-${agent.attemptNo}`, traceAttemptId: null }),
+                agent.register({ subagentRunId: `run-${agent.attemptNo}`, traceAttemptId: null }),
               );
               const { attemptNo, generation, notes, previousRun } = agent;
               const earlier = yield* Ref.getAndUpdate(
@@ -150,7 +150,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(secondStarted);
             // The board can stop the agent once its run is kept with the Goal task.
-            const goalTaskRuns = yield* GoalTaskRuns;
+            const goalTaskRuns = yield* ActiveGoalTaskAgents;
             yield* FiberMap.has(goalTaskRuns.running, `${board.goalInstanceId}:a`).pipe(
               Effect.repeat({ until: (has) => has, schedule: Schedule.spaced("10 millis") }),
             );
@@ -176,7 +176,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 generation: 2,
                 notes: ["The verifier did not pass your last work: add.js is missing"],
                 previousRun: Option.some({
-                  runId: "run-1",
+                  subagentRunId: "run-1",
                   redelivered: false,
                   sameGeneration: false,
                 }),
@@ -187,7 +187,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 generation: 1,
                 notes: ["The user wrote to you: keep add.js"],
                 previousRun: Option.some({
-                  runId: "run-1",
+                  subagentRunId: "run-1",
                   redelivered: false,
                   sameGeneration: true,
                 }),

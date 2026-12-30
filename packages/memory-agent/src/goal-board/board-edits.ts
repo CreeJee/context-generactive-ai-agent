@@ -50,7 +50,11 @@ import {
   WorktreeDisposition,
 } from "./worktree.ts";
 import { Sessions } from "../sessions/sessions.ts";
-import { GoalMergeState, GoalMergeSettingsStore, mergeHandedOff } from "./goal-merge-settings.ts";
+import {
+  GoalMergeState,
+  GoalMergeSettingsStore,
+  mergePreventsApplyingAnswer,
+} from "./goal-merge-settings.ts";
 import { DomainQuestions } from "../questions/questions.ts";
 import {
   QuestionAnswerRefused,
@@ -1128,7 +1132,7 @@ const make = Effect.gen(function* () {
 
     /**
      * Takes the answer to a domain question (Goal 태스크 재조정). The same choice as the one the work follows only
-     * updates the note. After handoff or completion a changed answer suggests a follow-up Goal.
+     * updates the note. If the answer can no longer change this Goal, suggest a follow-up Goal.
      * Otherwise it applies directly before the board or affected work starts, or
      * stops the affected Goal tasks (QuestionReconciling, no failure counted), closes the Goal's open
      * merge reviews and wakes the planner with goal_task_reconciliation.
@@ -1166,11 +1170,10 @@ const make = Effect.gen(function* () {
         Option.map(yield* mergeSettingsStore.get(goalInstanceId), (found) => found.merge),
       );
       const cannotApplyToCurrentGoal =
-        mergeHandedOff(merge) ||
+        mergePreventsApplyingAnswer(merge) ||
         state.goal?.status === "completed" ||
         state.plan?.status === "completed" ||
         state.plan?.status === "closed";
-      // Merged work and completed Goals stay as they are; a follow-up Goal is only suggested.
       if (cannotApplyToCurrentGoal)
         return yield* save({
           ...answered,

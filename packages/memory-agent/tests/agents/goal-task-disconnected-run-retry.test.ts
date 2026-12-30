@@ -87,15 +87,18 @@ const deliveries = Effect.fnUntraced(function* (id: string) {
       previousRun,
       notes: [],
       generation,
-      register: ({ runId }) => Effect.sync(() => registered.push(runId)),
+      register: ({ subagentRunId }) => Effect.sync(() => registered.push(subagentRunId)),
     });
   /** The run the latest delivery started, with its marks. */
   const lastRun = Effect.gen(function* () {
-    const runId = registered.at(-1) ?? "";
+    const subagentRunId = registered.at(-1) ?? "";
     return {
-      runId,
+      subagentRunId,
       marks: yield* Effect.flatMap(
-        sqlGet("SELECT resumes_disconnected, saved_steps FROM chat_runs WHERE run_id = ?", runId),
+        sqlGet(
+          "SELECT resumes_disconnected, saved_steps FROM chat_runs WHERE run_id = ?",
+          subagentRunId,
+        ),
         Schema.decodeUnknownEffect(RunRow),
       ),
     };
@@ -117,7 +120,11 @@ testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (
       expect(
         yield* deliver(
           2,
-          Option.some({ runId: first.runId, redelivered: false, sameGeneration: true }),
+          Option.some({
+            subagentRunId: first.subagentRunId,
+            redelivered: false,
+            sameGeneration: true,
+          }),
         ),
       ).toEqual(agentFailed);
       expect((yield* lastRun).marks).toEqual({ resumes_disconnected: 1, saved_steps: 0 });
@@ -132,7 +139,11 @@ testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (
       expect(
         yield* deliver(
           2,
-          Option.some({ runId: first.runId, redelivered: false, sameGeneration: true }),
+          Option.some({
+            subagentRunId: first.subagentRunId,
+            redelivered: false,
+            sameGeneration: true,
+          }),
         ),
       ).toEqual(cutOff);
       expect((yield* lastRun).marks).toEqual({ resumes_disconnected: 1, saved_steps: 1 });
@@ -158,13 +169,17 @@ testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (
         yield* sqlRun(
           `UPDATE chat_runs SET status = 'failed', error_code = 'server_restarted', resumes_disconnected = 1,
              saved_steps = 0 WHERE run_id = ?`,
-          first.runId,
+          first.subagentRunId,
         );
         const before = provider!.invocations.length;
         expect(
           yield* deliver(
             1,
-            Option.some({ runId: first.runId, redelivered: true, sameGeneration: true }),
+            Option.some({
+              subagentRunId: first.subagentRunId,
+              redelivered: true,
+              sameGeneration: true,
+            }),
           ),
         ).toEqual(agentFailed);
         expect(provider!.invocations.length).toBe(before);
@@ -179,15 +194,21 @@ testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (
       // The next start ended the run the restart cut off.
       yield* sqlRun(
         "UPDATE chat_runs SET status = 'failed', error_code = 'server_restarted' WHERE run_id = ?",
-        first.runId,
+        first.subagentRunId,
       );
       expect(
         yield* deliver(
           1,
-          Option.some({ runId: first.runId, redelivered: true, sameGeneration: true }),
+          Option.some({
+            subagentRunId: first.subagentRunId,
+            redelivered: true,
+            sameGeneration: true,
+          }),
         ),
       ).toMatchObject({ _tag: "Finished" });
-      expect((yield* lastRun).marks).toMatchObject({ resumes_disconnected: 1 });
+      const continued = yield* lastRun;
+      expect(continued.subagentRunId).not.toBe(first.subagentRunId);
+      expect(continued.marks).toMatchObject({ resumes_disconnected: 1 });
     }),
   );
 
@@ -200,7 +221,11 @@ testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (
       expect(
         yield* deliver(
           2,
-          Option.some({ runId: first.runId, redelivered: false, sameGeneration: false }),
+          Option.some({
+            subagentRunId: first.subagentRunId,
+            redelivered: false,
+            sameGeneration: false,
+          }),
           2,
         ),
       ).toEqual(cutOff);

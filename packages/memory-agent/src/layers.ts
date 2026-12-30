@@ -39,7 +39,7 @@ import {
   goalTaskQueueFactoryLayer,
   GoalTaskQueueGate,
   goalTaskQueueWorkerLayer,
-  GoalTaskRuns,
+  ActiveGoalTaskAgents,
 } from "./goal-board/goal-task-queue.ts";
 import { GoalOrchestration } from "./goal-board/goal-orchestration.ts";
 import { GoalTaskApprovalReviewer } from "./goal-board/goal-task-approval.ts";
@@ -375,7 +375,7 @@ function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOp
       Layer.mergeAll(
         GoalTaskQueueGate.layer,
         GoalTaskAttempts.layer,
-        GoalTaskRuns.layer,
+        ActiveGoalTaskAgents.layer,
         GoalExecutionOrder.layer,
         GoalMergeSettingsStore.layer,
         durableWorkflowEngineLayer,

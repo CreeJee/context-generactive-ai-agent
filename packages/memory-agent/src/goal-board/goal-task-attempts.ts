@@ -213,8 +213,8 @@ const StoredProgress = Schema.fromJsonString(
   }),
 );
 const NumberRow = Schema.Struct({ value: Schema.NullOr(Schema.Finite) });
-const GoalTaskRun = Schema.Struct({
-  runId: Schema.String,
+const GoalTaskExecutionRow = Schema.Struct({
+  subagentRunId: Schema.String,
   attemptNo: Schema.Int,
   generation: Schema.NullOr(Schema.Int),
 });
@@ -538,7 +538,7 @@ const make = Effect.gen(function* () {
     registerRun: Effect.fn("GoalTaskAttempts.registerRun")(function* (
       key: GoalTaskAttemptKey,
       generation: number,
-      run: { readonly runId: string; readonly traceAttemptId: string | null },
+      run: { readonly subagentRunId: string; readonly traceAttemptId: string | null },
       notes: readonly string[],
     ) {
       const at = yield* now;
@@ -547,10 +547,10 @@ const make = Effect.gen(function* () {
         yield* sql`INSERT OR IGNORE INTO goal_task_runs
             (run_id, goal_instance_id, goal_task_id, attempt_no, generation, trace_attempt_id,
               created_at)
-            VALUES (${run.runId}, ${key.goalInstanceId}, ${key.goalTaskId}, ${key.attemptNo},
+            VALUES (${run.subagentRunId}, ${key.goalInstanceId}, ${key.goalTaskId}, ${key.attemptNo},
               ${generation}, ${run.traceAttemptId}, ${at})`;
         // The delivery's own run, so the next delivery of the attempt sees whether it left one.
-        yield* sql`UPDATE goal_task_attempts SET delivery_run_id = ${run.runId}, updated_at = ${at}
+        yield* sql`UPDATE goal_task_attempts SET delivery_run_id = ${run.subagentRunId}, updated_at = ${at}
             WHERE goal_instance_id = ${key.goalInstanceId} AND goal_task_id = ${key.goalTaskId}
               AND attempt_no = ${key.attemptNo}`;
         // Only while the Goal task still begins with them: an attempt's second run finds them gone.
@@ -633,11 +633,11 @@ const make = Effect.gen(function* () {
      * back to that agent's generation, whose runs are older than the latest.
      */
     lastRun: (goalInstanceId: string, goalTaskId: string, generation: number) =>
-      sql`SELECT run_id AS "runId", attempt_no AS "attemptNo", generation FROM goal_task_runs
+      sql`SELECT run_id AS "subagentRunId", attempt_no AS "attemptNo", generation FROM goal_task_runs
           WHERE goal_instance_id = ${goalInstanceId} AND goal_task_id = ${goalTaskId}
           ORDER BY coalesce(generation = ${generation}, 0) DESC, created_at DESC, rowid DESC
           LIMIT 1`.pipe(
-        rows(GoalTaskRun),
+        rows(GoalTaskExecutionRow),
         Effect.mapBoth({
           onSuccess: (found) => Option.fromUndefinedOr(found[0]),
           onFailure: failed("run"),

@@ -382,7 +382,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) =>
             Effect.gen(function* () {
               yield* agent
-                .register({ runId: `run-${agent.attemptNo}`, traceAttemptId: null })
+                .register({ subagentRunId: `run-${agent.attemptNo}`, traceAttemptId: null })
                 .pipe(Effect.orDie);
               yield* Ref.update(told, Arr.append({ attempt: agent.attemptNo, notes: agent.notes }));
               return finished;

@@ -1,7 +1,7 @@
 import { DateTime, Effect, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
 import { GoalExecutionStartRefused } from "../../src/goals/goal-execution-contracts.ts";
-import { StartingRuns, goalRunBindings } from "../../src/goals/run-bindings.ts";
+import { StartingRuns, goalExecutionBindings } from "../../src/goals/run-bindings.ts";
 import { sqliteRunLog } from "../../src/goals/durable-stream.ts";
 import { GoalStates } from "../../src/goals/goal-state.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
@@ -40,7 +40,7 @@ const goalInstance = (session: string) =>
 
 /** Bind a run to the session's latest revision. */
 const bindLatest = Effect.fnUntraced(function* (session: string, runId: string) {
-  return yield* (yield* goalRunBindings).bind(session, runId, yield* latestRevision(session));
+  return yield* (yield* goalExecutionBindings).bind(session, runId, yield* latestRevision(session));
 });
 
 const finishRun = (session: string, runId: string, status: string) =>
@@ -67,7 +67,7 @@ testAgent()("workflow run bindings", (it) => {
     () =>
       Effect.gen(function* () {
         const session = yield* freshSession;
-        const owner = yield* goalRunBindings;
+        const owner = yield* goalExecutionBindings;
         expect(yield* Effect.flip(owner.bind(session, `${session}:legacy`, 0))).toEqual(
           refused("legacy_unbound"),
         );
@@ -112,7 +112,7 @@ testAgent()("workflow run bindings", (it) => {
         waiting,
         session,
       );
-      const bindings = yield* goalRunBindings;
+      const bindings = yield* goalExecutionBindings;
       const revision = yield* latestRevision(session);
       const next = `${session}:next`;
       expect(yield* Effect.flip(bindings.bind(session, next, revision))).toEqual(
@@ -125,7 +125,7 @@ testAgent()("workflow run bindings", (it) => {
   it.effect("a run this process bound holds back another start until its run ends", () =>
     Effect.gen(function* () {
       const session = yield* withGoal();
-      const bindings = yield* goalRunBindings;
+      const bindings = yield* goalExecutionBindings;
       const revision = yield* latestRevision(session);
       const first = `${session}:first`;
       const second = `${session}:second`;
@@ -146,7 +146,7 @@ testAgent()("workflow run bindings", (it) => {
   it.effect("a start that ended before its run began does not hold the session", () =>
     Effect.gen(function* () {
       const session = yield* withGoal();
-      const bindings = yield* goalRunBindings;
+      const bindings = yield* goalExecutionBindings;
       const revision = yield* latestRevision(session);
       const first = `${session}:first`;
       const second = `${session}:second`;
@@ -167,7 +167,7 @@ testAgent()("workflow run bindings", (it) => {
     Effect.gen(function* () {
       const session = yield* withGoal();
       const revision = yield* latestRevision(session);
-      const bindings = yield* goalRunBindings;
+      const bindings = yield* goalExecutionBindings;
       // An earlier process bound this run and stopped before the run began.
       yield* sqlRun(
         `INSERT INTO goal_run_bindings
