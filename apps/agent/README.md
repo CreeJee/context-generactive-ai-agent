@@ -9,16 +9,16 @@ vp install
 vp run agent#dev
 ```
 
-backend(`127.0.0.1:5180`)는 한 번 빌드해서 HMR 없이 띄우고, 페이지(`localhost:5173`)만 HMR로 띄운다. 페이지 서버가 `/api`와 `/mcp`를 backend로 넘긴다. 첫 빌드에는 Rust와 C++ 빌드 도구가 필요하다([빌드 가이드](../../docs/building.md)).
+엔진(`127.0.0.1:5180`)은 한 번 빌드해서 HMR 없이 띄우고, 페이지(`localhost:5173`)만 HMR로 띄운다. 페이지 서버가 `/api`와 `/mcp`를 엔진으로 넘긴다. 첫 빌드에는 Rust와 C++ 빌드 도구가 필요하다([빌드 가이드](../../docs/building.md)).
 
-- backend 코드를 고치면 페이지가 재시작을 안내하고, 상태를 바꾸는 요청을 막는다. `vp run agent#dev`를 다시 실행한다.
-- 기본 저장 폴더는 설치된 엔진과 같은 `~/.context-generactive-agent`다. 실제 기억을 건드리지 않으려면 저장 폴더와 포트를 따로 준다. 저장 폴더 하나에는 backend 하나만 뜬다.
+- 엔진 코드를 고치면 페이지가 재시작을 안내하고, 상태를 바꾸는 요청을 막는다. `vp run agent#dev`를 다시 실행한다.
+- 기본 저장 폴더는 설치된 엔진과 같은 `~/.context-generactive-agent`다. 실제 메모리를 건드리지 않으려면 저장 폴더와 포트를 따로 준다. 저장 폴더 하나에는 엔진 하나만 뜬다.
 
   ```bash
-  vp run agent#dev --backend-port 15180 --web-port 15173 --storage /tmp/context-agent-dev
+  vp run agent#dev --engine-port 15180 --web-port 15173 --storage /tmp/context-agent-dev
   ```
 
-- 터미널을 둘로 나누려면 `vp run agent#dev:agent`를 먼저, `vp run agent#dev:web`을 나중에 띄운다. 둘에 같은 `--backend-port`나 같은 `--manifest`를 준다.
+- 터미널을 둘로 나누려면 `vp run agent#dev:agent`를 먼저, `vp run agent#dev:web`을 나중에 띄운다. 둘에 같은 `--engine-port`나 같은 `--manifest`를 준다.
 
 ## 실행 파일
 

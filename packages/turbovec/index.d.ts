@@ -71,7 +71,7 @@ export declare class VectorIndex {
   ): ControlledSearchResult;
   remove(id: string): boolean;
   /**
-   * Reads from `session` the node and holder (conversation, or project outside one) of `ids`, or
+   * Reads from `session` the memory entry and holder (conversation, or project outside one) of `ids`, or
    * of every vector when omitted; reads build their allowlist from these. Returns how many vectors
    * are owned.
    */
@@ -100,7 +100,7 @@ export interface NativeReadInput {
   shortTerms: readonly string[];
   /** The question; the lexical index splits it into morph terms itself. */
   morphQuery: string;
-  /** Only nodes stored before this seq are read: what memory held when that node was stored. */
+  /** Only memory entries stored before this seq are read: what memory held when that memory entry was stored. */
   beforeSeq?: number | null | undefined;
   vectorK: number;
   textK: number;
@@ -164,14 +164,14 @@ export interface LexicalApplied {
   /** Reloading the reader so the next search sees the commit. */
   reloadMs: number;
 }
-/** A node as the lexical index holds it. */
+/** A memory entry as the lexical index holds it. */
 export interface LexicalDocument {
   seq: number;
   project: string;
   text: string;
 }
 /**
- * Tantivy index of node text (trigram phrases and Lindera morph terms), derived from SQLite.
+ * Tantivy index of memory entry text (trigram phrases and Lindera morph terms), derived from SQLite.
  * `open` holds the folder's writer lock while open; `openReadOnly` takes none. Synchronous: call it
  * only inside its owning worker.
  */

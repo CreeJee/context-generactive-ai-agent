@@ -4,7 +4,7 @@ import { Config, Deferred, Effect, Fiber, FileSystem, Layer, Option, Path } from
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect, vi } from "vite-plus/test";
 import { layer } from "@effect/vitest";
-import { StorageRoot } from "../../src/config/storage-root.ts";
+import { StorageFolder } from "../../src/settings/storage-folder.ts";
 import { resolveRootPath } from "../../src/files/path-policy.ts";
 import {
   canonicalPathEffect,
@@ -43,7 +43,7 @@ const git = (cwd: string, ...args: ReadonlyArray<string>) =>
     spawner.string(ChildProcess.make("git", args, { cwd })),
   ).pipe(Effect.map((text) => text.trim()));
 
-/** A user repository with one commit on `main`, plus a worktree base and storage root beside it. */
+/** A user repository with one commit on `main`, plus a worktree base and storage folder beside it. */
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -53,7 +53,7 @@ const fixture = Effect.gen(function* () {
   const worktreesLayer = gitGoalTaskWorktreesLayer(path.join(home, "worktrees")).pipe(
     Layer.provide(
       Layer.mergeAll(
-        StorageRoot.layer(path.join(home, ".context-generactive-agent")),
+        StorageFolder.layer(path.join(home, ".context-generactive-agent")),
         NodeCrypto.layer,
       ),
     ),
@@ -99,11 +99,11 @@ const run = <A, E>(
   });
 
 layer(boardTestLayer, { excludeTestServices: true })((it) => {
-  it("keeps an app's Goal task worktrees beside its own storage root", () => {
+  it("keeps an engine's Goal task worktrees beside its own storage folder", () => {
     expect(worktreesBesideStorage("/Users/me/.context-generactive-agent")).toBe(
       "/Users/me/.context-generactive-agent-worktrees",
     );
-    // An app given its own storage never works in the default app's worktrees.
+    // An engine given its own storage never works in the default engine's worktrees.
     expect(worktreesBesideStorage("/tmp/run/storage/")).toBe("/tmp/run/storage-worktrees");
   });
 
@@ -126,7 +126,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "makes Goal and Goal task branches without touching the user's checkout, and keeps or removes worktrees by result",
+    "makes Goal and Goal task branches without touching the user's worktree, and keeps or removes worktrees by result",
     () =>
       run(({ fs, path, home, project }) =>
         Effect.gen(function* () {
@@ -438,7 +438,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           expect((yield* resolveProjectPath(tools.root, "a.txt", "file")).absolute).toBe(
             path.join(own.toolRoot, "a.txt"),
           );
-          // A path in the user's checkout means the same file in the Goal task's own worktree.
+          // A path in the user's worktree means the same file in the Goal task's own worktree.
           expect(
             (yield* resolveRootPath(tools, path.join(project, "a.txt"), "file")).absolute,
           ).toBe(path.join(own.toolRoot, "a.txt"));
@@ -618,7 +618,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "installs the Goal checkout's dependencies again after an install that failed, and only then",
+    "installs the Goal worktree's dependencies again after an install that failed, and only then",
     () =>
       Effect.gen(function* () {
         const setup = yield* fixture;
@@ -637,7 +637,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* worktrees.prepareGoal(goal);
             const head = yield* git(project, "rev-parse", "HEAD");
             const installsAfterCheck = Effect.andThen(
-              Effect.scoped(worktrees.goalCheckout(goal, head)),
+              Effect.scoped(worktrees.goalWorktree(goal, head)),
               Effect.map(fs.readFileString(installs), (text) => text.trim().split("\n").length),
             );
             expect(yield* installsAfterCheck).toBe(1);
@@ -743,7 +743,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             ),
           );
           expect(present).toEqual([true, true, false, false, false, false]);
-          // The copy is the checkout's file, with its modification time kept.
+          // The copy is the worktree's file, with its modification time kept.
           expect(copy[0]).toBe("built\n");
           expect(Option.map(copy[1].mtime, (time) => time.toISOString())).toEqual(
             Option.some("2020-01-01T00:00:00.000Z"),
@@ -752,7 +752,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
       ),
   );
 
-  it.effect("lets one check of a Goal hold the Goal checkout at a time", () =>
+  it.effect("lets one check of a Goal hold the Goal worktree at a time", () =>
     run(({ fs, project }) =>
       Effect.gen(function* () {
         const worktrees = yield* GoalTaskWorktrees;
@@ -764,16 +764,16 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const first = yield* Effect.forkChild(
           Effect.scoped(
             Effect.gen(function* () {
-              const checkout = yield* worktrees.goalCheckout(goal, head);
-              yield* Deferred.succeed(held, checkout.toolRoot);
+              const worktree = yield* worktrees.goalWorktree(goal, head);
+              yield* Deferred.succeed(held, worktree.toolRoot);
               yield* Deferred.await(done);
-              return yield* fs.exists(checkout.toolRoot);
+              return yield* fs.exists(worktree.toolRoot);
             }),
           ),
         );
         const folder = yield* Deferred.await(held);
         // Without the hold, the second check would remove the first one's folder to make its own.
-        const second = yield* worktrees.goalCheckout(goal, head).pipe(
+        const second = yield* worktrees.goalWorktree(goal, head).pipe(
           Effect.map((c) => c.toolRoot),
           Effect.scoped,
           Effect.forkChild,
@@ -788,7 +788,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "starts a Goal from a linked worktree's HEAD and moves that worktree's branch, not the main checkout's",
+    "starts a Goal from a linked worktree's HEAD and moves that worktree's branch, not the main worktree's",
     () =>
       run(({ fs, path, home, project }) =>
         Effect.gen(function* () {
@@ -824,7 +824,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           expect(
             TargetAdvance.$is("Advanced")(yield* worktrees.advanceTarget(goal, "thread", head)),
           ).toBe(true);
-          // The thread's checkout moved with its branch; the main checkout and its branch did not.
+          // The thread's worktree moved with its branch; the main worktree and its branch did not.
           expect(yield* git(thread, "rev-parse", "HEAD")).toBe(head);
           expect(yield* fs.readFileString(path.join(thread, "goalTask.txt"))).toBe("goalTask\n");
           expect(yield* git(project, "rev-parse", "HEAD")).toBe(mainHead);
@@ -834,7 +834,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "keeps a Goal task of a Goal started in a linked worktree out of every checkout of the repository",
+    "keeps a Goal task of a Goal started in a linked worktree out of every worktree of the repository",
     () =>
       run(({ fs, path, home, project }) =>
         Effect.gen(function* () {
@@ -884,17 +884,17 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             "outside_tool_root",
             "allowed",
           ]);
-          // The Goal-level checkout is scoped the same way.
-          const checkout = yield* worktrees.goalCheckout(goal, yield* worktrees.goalHead(goal));
-          expect(checkout.deniedRoots).toEqual(
+          // The Goal-level worktree is scoped the same way.
+          const worktree = yield* worktrees.goalWorktree(goal, yield* worktrees.goalHead(goal));
+          expect(worktree.deniedRoots).toEqual(
             expect.arrayContaining([thread, project, elsewhere]),
           );
-          expect(checkout.deniedRoots).not.toContain(checkout.toolRoot);
+          expect(worktree.deniedRoots).not.toContain(worktree.toolRoot);
         }).pipe(Effect.scoped),
       ),
   );
 
-  it.effect("names a repository the same from its main checkout and from a linked worktree", () =>
+  it.effect("names a repository the same from its main worktree and from a linked worktree", () =>
     run(({ fs, path, home, project }) =>
       Effect.gen(function* () {
         const worktrees = yield* GoalTaskWorktrees;
@@ -929,7 +929,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "reuses the Goal checkout across checks while cleaning untracked files and keeping node_modules",
+    "reuses the Goal worktree across checks while cleaning untracked files and keeping node_modules",
     () =>
       run(({ fs, path, project }) =>
         Effect.gen(function* () {
@@ -947,32 +947,32 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
 
           const cachedPath = yield* Effect.scoped(
             Effect.gen(function* () {
-              const checkout = yield* worktrees.goalCheckout(goal, head1);
-              expect(yield* fs.exists(path.join(checkout.toolRoot, "next.txt"))).toBe(false);
-              yield* fs.makeDirectory(path.join(checkout.toolRoot, "node_modules"), {
+              const worktree = yield* worktrees.goalWorktree(goal, head1);
+              expect(yield* fs.exists(path.join(worktree.toolRoot, "next.txt"))).toBe(false);
+              yield* fs.makeDirectory(path.join(worktree.toolRoot, "node_modules"), {
                 recursive: true,
               });
-              const cached = path.join(checkout.toolRoot, "node_modules", "cached");
+              const cached = path.join(worktree.toolRoot, "node_modules", "cached");
               yield* fs.writeFileString(cached, "keep\n");
-              yield* fs.writeFileString(path.join(checkout.toolRoot, "litter.tmp"), "drop\n");
+              yield* fs.writeFileString(path.join(worktree.toolRoot, "litter.tmp"), "drop\n");
               return cached;
             }),
           );
 
           yield* Effect.scoped(
             Effect.gen(function* () {
-              const checkout = yield* worktrees.goalCheckout(goal, head2);
-              expect(yield* fs.readFileString(path.join(checkout.toolRoot, "next.txt"))).toBe(
+              const worktree = yield* worktrees.goalWorktree(goal, head2);
+              expect(yield* fs.readFileString(path.join(worktree.toolRoot, "next.txt"))).toBe(
                 "v2\n",
               );
-              expect(yield* fs.exists(path.join(checkout.toolRoot, "litter.tmp"))).toBe(false);
+              expect(yield* fs.exists(path.join(worktree.toolRoot, "litter.tmp"))).toBe(false);
               expect(yield* fs.exists(cachedPath)).toBe(true);
               expect(yield* fs.readFileString(cachedPath)).toBe("keep\n");
             }),
           );
 
           expect(yield* worktrees.removeGoalFolder(goal)).toBe(true);
-          expect((yield* worktrees.goalFolder(goal.goalInstanceId)).goalCheckout).toBe(false);
+          expect((yield* worktrees.goalFolder(goal.goalInstanceId)).goalWorktree).toBe(false);
         }),
       ),
   );

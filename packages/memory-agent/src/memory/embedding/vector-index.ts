@@ -96,7 +96,7 @@ export class VectorIndexError extends Schema.TaggedError<
       (owner) => owner.reason,
     );
     return this.operation === "open" && Option.contains(reason, "lease-unavailable")
-      ? "The vector index is held by another process using the same storage root (is another app server running?). Stop it, then start this one again."
+      ? "The vector index is held by another process using the same storage folder (is another engine server running?). Stop it, then start this one again."
       : Option.match(reason, {
           onNone: () => `Vector index ${this.operation} failed.`,
           onSome: (reason) =>
@@ -106,7 +106,7 @@ export class VectorIndexError extends Schema.TaggedError<
 }
 
 export interface VectorHit {
-  /** `nodes.seq` of the matched node. */
+  /** `memory_entries.seq` of the matched memory entry. */
   readonly seq: number;
   /** Inner product of normalized vectors, i.e. cosine similarity. */
   readonly score: number;

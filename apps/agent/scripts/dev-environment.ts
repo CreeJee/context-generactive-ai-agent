@@ -23,16 +23,16 @@ const taskRunnerFolder = (folder: string) => {
 };
 
 /**
- * What the backend's environment drops of what `vp run` added to this repository's task, as
+ * What the engine's environment drops of what `vp run` added to this repository's task, as
  * overrides for a child process that extends the current environment (`undefined` removes).
  *
  * `vp run` puts the repository's `node_modules/.bin` folders and its pinned node and package
- * manager first on `PATH`, and preloads its file-access tracer. The backend runs commands in the
+ * manager first on `PATH`, and preloads its file-access tracer. The engine runs commands in the
  * user's projects (dependency installs, skills, git), which must find the user's own tools as
  * their shell does: a project pinning another pnpm version otherwise fails to install offline.
  * Outside `vp run` nothing changes.
  */
-export const backendEnvironment =
+export const engineEnvironment =
   (platform: NodeJS.Platform) =>
   (environment: NodeJS.ProcessEnv): Record<string, string | undefined> => {
     if (environment.VP_RUN === undefined) return {};

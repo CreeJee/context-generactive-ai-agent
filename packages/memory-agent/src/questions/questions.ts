@@ -282,7 +282,7 @@ const make = Effect.gen(function* () {
         q.question_json,
         q.answer_json
       FROM domain_questions q
-      LEFT JOIN workflow_goal_instances g ON g.goal_instance_id = q.goal_instance_id
+      LEFT JOIN goal_instances g ON g.goal_instance_id = q.goal_instance_id
       LEFT JOIN goal_boards k ON k.goal_instance_id = q.goal_instance_id
       LEFT JOIN sessions s ON s.id = g.session_id
       WHERE q.project_id = ${projectId}
@@ -300,7 +300,7 @@ const make = Effect.gen(function* () {
           'rationale', assumption.rationale, 'goalTaskId', assumption.goal_task_id,
           'recordedBy', assumption.recorded_by, 'createdAt', assumption.created_at) AS assumption
       FROM agent_assumptions assumption
-      LEFT JOIN workflow_goal_instances goal ON goal.goal_instance_id = assumption.goal_instance_id
+      LEFT JOIN goal_instances goal ON goal.goal_instance_id = assumption.goal_instance_id
       LEFT JOIN sessions session ON session.id = goal.session_id
       WHERE assumption.project_id = ${projectId}
       ORDER BY assumption.created_at DESC, assumption.goal_instance_id, assumption.assumption_id`,

@@ -25,13 +25,13 @@ import * as Num from "effect/Number";
 import { DatabaseSync } from "node:sqlite";
 import { getHeapStatistics } from "node:v8";
 
-import { cutCallsMessage } from "../src/agent/app-message.ts";
+import { disconnectedCallsMessage } from "../src/agent/model-notice.ts";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
 import { connectionContext } from "../src/db/database.ts";
 import { migrations } from "../src/db/migrations.ts";
 import { JsonValue } from "../src/json.ts";
-import { RunFailed, runChat } from "../src/loop/run.ts";
-import { CutCallCheck, RunStore } from "../src/loop/store.ts";
+import { RunFailed, runChat } from "../src/run-loop/run.ts";
+import { DisconnectedCallCheck, RunStore } from "../src/run-loop/store.ts";
 import { nodePlatform } from "../src/runtime/node-platform.ts";
 import { runProcess } from "../src/runtime/run-process.ts";
 import { path } from "../src/runtime/synchronous-path.ts";
@@ -157,8 +157,8 @@ const oneRun = Effect.fnUntraced(function* (run: number) {
         tools: [look],
         hooks: [],
         modelFailure: () => RunFailed.make({ message: "The model failed." }),
-        cutCallsMessage,
-        checkCutCall: () => Effect.succeed(CutCallCheck.NotChecked()),
+        disconnectedCallsMessage,
+        checkDisconnectedCall: () => Effect.succeed(DisconnectedCallCheck.NotChecked()),
       },
       {
         threadId,

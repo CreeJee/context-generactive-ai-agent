@@ -29,7 +29,7 @@ const read = (id: string, characters: number): ConversationMessage[] => [
 ];
 
 /**
- * What the child's session recorded of `saved`: each tool result is a memory node, named here
+ * What the child's session recorded of `saved`: each tool result is a memory entry, named here
  * `node-<call id>`.
  */
 const recordedIn = (saved: ReadonlyArray<ConversationMessage>): CompactionSources => ({
@@ -40,11 +40,11 @@ const recordedIn = (saved: ReadonlyArray<ConversationMessage>): CompactionSource
           Iterable.filter(toolCallIds, (id) =>
             saved.some((message) => message.role === "tool" && message.toolCallId === id),
           ),
-          (id) => [id, `node-${id}`] as const,
+          (id) => [id, `entry-${id}`] as const,
         ),
       ),
     ),
-  nodeTexts: () => Effect.succeed(HashMap.empty()),
+  memoryEntryTexts: () => Effect.succeed(HashMap.empty()),
 });
 
 /** A child's request as the conversation's compaction makes it, from the child's own session. */
@@ -65,7 +65,7 @@ const compacted = (
 
 it.effect("a child's run past the window's budget leaves its oldest steps and results out", () =>
   Effect.gen(function* () {
-    // One run: the task, then twelve steps that each read 3,000 characters (750 tokens).
+    // One run: the request, then twelve steps that each read 3,000 characters (750 tokens).
     const steps = Array.from({ length: 12 }, (_, step) => read(`call-${step}`, 3_000));
     const messages = [{ role: "user" as const, content: "find the bug" }, ...steps.flat()];
     expect(estimateConversation(messages)).toBeGreaterThan(budgetFor(10_000).leaveOutAt);
@@ -73,13 +73,13 @@ it.effect("a child's run past the window's budget leaves its oldest steps and re
     const sent = yield* compacted(messages, messages, 10_000);
     expect(estimateConversation(sent)).toBeLessThanOrEqual(budgetFor(10_000).leaveOutAt / 2);
     // The two steps before the latest ten are left out behind a note that points at their outputs'
-    // nodes in the child's session. The task and the latest ten calls stay.
+    // memory entries in the child's session. The request and the latest ten calls stay.
     expect(sent).toHaveLength(messages.length - 3);
     expect(sent[0]?.content).toContain("4 earlier messages");
-    expect(sent[0]?.content).toContain("read_file: read_evidence node-call-0");
+    expect(sent[0]?.content).toContain("read_file: read_evidence entry-call-0");
     expect(sent[1]).toEqual(messages[0]);
-    // The latest steps' oldest results point at their nodes.
-    expect(sent[3]?.content).toBe("[Tool output cleared. Reread: read_evidence node-call-2]");
+    // The latest steps' oldest results point at their memory entries.
+    expect(sent[3]?.content).toBe("[Tool output cleared. Reread: read_evidence entry-call-2]");
     // The latest step's result is what the child asked for to go on: it stays whole.
     expect(sent.at(-1)).toEqual(messages.at(-1));
 
@@ -91,21 +91,21 @@ it.effect("a child's run past the window's budget leaves its oldest steps and re
 );
 
 it.effect(
-  "a child's answered task has its tool output cleared once the next task is answered",
+  "a child's answered request has its tool output cleared once the next request is answered",
   () =>
     Effect.gen(function* () {
       const messages: ConversationMessage[] = [
-        { role: "user", content: "first task" },
+        { role: "user", content: "first request" },
         ...read("first", 40),
         { role: "assistant", content: "first answer" },
-        { role: "user", content: "second task" },
+        { role: "user", content: "second request" },
         ...read("second", 40),
         { role: "assistant", content: "second answer" },
-        { role: "user", content: "third task" },
+        { role: "user", content: "third request" },
       ];
       const sent = yield* compacted(messages, messages, 100_000);
-      expect(sent[2]?.content).toContain("read_evidence node-first");
-      // The latest answered task stays whole: the next request is usually about what it read.
+      expect(sent[2]?.content).toContain("read_evidence entry-first");
+      // The latest answered request stays whole: the next request is usually about what it read.
       expect(sent[6]).toEqual(messages[6]);
     }),
 );

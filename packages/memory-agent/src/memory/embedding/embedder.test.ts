@@ -1,6 +1,6 @@
 import { Option } from "effect";
 import { describe, expect, it } from "vite-plus/test";
-import { GpuCheck } from "../../config/contracts.ts";
+import { GpuCheck } from "../../settings/contracts.ts";
 import { currentGpuCheck, embeddingModeFor, gpuModelFile, planBatches } from "./embedder.ts";
 
 describe("how the model runs", () => {

@@ -3,23 +3,23 @@ import { msg } from "@lingui/core/runtime-macro";
 import { Match, Option } from "effect";
 import { i18n } from "../i18n.ts";
 import { optionalProperty } from "../optional-property.ts";
-import type { ModelCatalog, SessionModel } from "./app-api.ts";
+import type { ModelList, SessionModel } from "./engine-api.ts";
 
 /**
  * The ids of the config options the bridge offers. The effort option is not the t3code fork's
- * `effort`: that fork sets the model itself over the app's HTTP API, and would otherwise send its
+ * `effort`: that fork sets the model itself over the engine's HTTP API, and would otherwise send its
  * own effort choice here too.
  */
 const modelOptionId = "model";
 const effortOptionId = "reasoning_effort";
 
-const compatibleProvider = "openai-compatible";
+const compatibleEndpointProvider = "openai-compatible";
 
 /** One model a conversation may run on, as an editor's model picker offers it. */
 export interface OfferedModel {
   /**
    * The picker's value: the model's id, after its endpoint's for a compatible one, as the t3code
-   * fork names the app's models.
+   * fork names the engine's models.
    */
   readonly value: string;
   readonly name: string;
@@ -32,14 +32,14 @@ export interface OfferedModel {
 }
 
 /**
- * A catalog's models as the picker offers them. A compatible endpoint's models carry the endpoint
+ * A model list's models as the picker offers them. A compatible endpoint's models carry the endpoint
  * in their value and its label in their name, since two endpoints can list the same model.
  */
 export const offeredModels = (options: {
-  readonly catalog: ModelCatalog;
+  readonly modelList: ModelList;
   readonly endpoint: Option.Option<{ readonly id: string; readonly label: string }>;
 }): ReadonlyArray<OfferedModel> =>
-  options.catalog.models.map((model) => {
+  options.modelList.models.map((model) => {
     const endpoint = Option.getOrUndefined(options.endpoint);
     return {
       value: endpoint === undefined ? model.id : `${endpoint.id}:${model.id}`,
@@ -74,7 +74,7 @@ const effortName = (effort: string, compatible: boolean) =>
 
 /**
  * The model and effort pickers of a conversation that runs on `current`: none without a current
- * model. A current model no catalog listed is offered too, so the picker shows what runs. The
+ * model. A current model no model list listed is offered too, so the picker shows what runs. The
  * effort picker shows only for a model with more than one effort.
  */
 export const modelOptions = (options: {
@@ -87,7 +87,7 @@ export const modelOptions = (options: {
       const listed = options.models.find((offered) => offers(offered, current));
       const shown: OfferedModel = listed ?? {
         value:
-          current.provider === compatibleProvider && current.account !== undefined
+          current.provider === compatibleEndpointProvider && current.account !== undefined
             ? `${current.account}:${current.model}`
             : current.model,
         name: current.model,
@@ -100,7 +100,7 @@ export const modelOptions = (options: {
       const efforts = shown.efforts.includes(current.reasoningEffort)
         ? shown.efforts
         : [...shown.efforts, current.reasoningEffort];
-      const compatible = shown.provider === compatibleProvider;
+      const compatible = shown.provider === compatibleEndpointProvider;
       return [
         {
           id: modelOptionId,

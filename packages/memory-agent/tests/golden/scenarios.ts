@@ -88,7 +88,7 @@ export const chatScenarios = (it: It) => {
   scenario("declined tool in ask mode", "approval-declined", "ask", (chat) =>
     Effect.andThen(chat.send("golden:approval"), chat.approve(false)),
   );
-  scenario("permission review asks, then the user approves", "permission-review", "auto", (chat) =>
+  scenario("auto review asks, then the user approves", "auto-review", "auto", (chat) =>
     Effect.andThen(chat.send("golden:review"), chat.approve(true)),
   );
   scenario("reads and a write needing approval in one step", "mixed-step", "ask", (chat) =>
@@ -114,20 +114,32 @@ export const chatScenarios = (it: It) => {
       yield* chat.send("still the new model");
     }),
   );
-  scenario("a queued message reaches the model when a tool call returns", "queue", "ask", (chat) =>
-    chat.sendAndQueue("golden:queue", [["and the second line", "wake"]], releaseResponses),
+  scenario(
+    "a queued message reaches the model when a tool call returns",
+    "queued-message",
+    "ask",
+    (chat) =>
+      chat.sendAndQueue(
+        "golden:queued-message",
+        [["and the second line", "wake"]],
+        releaseResponses,
+      ),
   );
-  scenario("steering cuts the answer and sends the queued messages next", "steer", "ask", (chat) =>
-    chat.sendAndQueue(
-      "golden:steer",
-      [
-        ["and the notes", "wake"],
-        ["shorter please", "interrupt"],
-      ],
-      () => {},
-    ),
+  scenario(
+    "steering cuts the answer and sends the queued messages next",
+    "steering-message",
+    "ask",
+    (chat) =>
+      chat.sendAndQueue(
+        "golden:steering-message",
+        [
+          ["and the notes", "wake"],
+          ["shorter please", "steer"],
+        ],
+        () => {},
+      ),
   );
-  // The model gets an error result and the run goes on. Today the tool_result node's text is
+  // The model gets an error result and the run goes on. Today the tool_result memory entry's text is
   // `[object Object]`.
   scenario("a call to a tool the run never offered", "unknown-tool", "ask", (chat) =>
     chat.send("golden:unknown-tool"),

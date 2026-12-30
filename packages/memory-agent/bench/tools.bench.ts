@@ -19,7 +19,7 @@ import {
   Schema,
 } from "effect";
 import { test, describe, afterAll } from "vite-plus/test";
-import { SecretStore } from "../src/config/secrets.ts";
+import { SecretStore } from "../src/secrets/store.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { fakeEmbedderLayer } from "../src/testing/fake-embedder.ts";

@@ -78,7 +78,7 @@ export interface ProviderProtocol {
   readonly tokenUrl: string;
   readonly scopes: string;
   readonly modelUrl: string;
-  readonly catalogUrl: string;
+  readonly modelListUrl: string;
   /** The internal usage endpoint the provider's own CLI reads. */
   readonly usageUrl: string;
   readonly callbackPath: string;
@@ -99,9 +99,9 @@ export const providerProtocols: Readonly<Record<OAuthProvider, ProviderProtocol>
     clientId: "app_EMoamEEZ73f0CkXaXp7hrann",
     authorizeUrl: "https://auth.openai.com/oauth/authorize",
     tokenUrl: "https://auth.openai.com/oauth/token",
-    scopes: "openid profile email offline_access api.connectors.read api.connectors.invoke",
+    scopes: "openid account email offline_access api.connectors.read api.connectors.invoke",
     modelUrl: "https://chatgpt.com/backend-api/codex/responses",
-    catalogUrl: "https://chatgpt.com/backend-api/codex/models?client_version=1.0.0",
+    modelListUrl: "https://chatgpt.com/backend-api/codex/models?client_version=1.0.0",
     usageUrl: "https://chatgpt.com/backend-api/wham/usage",
     callbackPath: "/auth/callback",
     callbackPort: 1455,
@@ -127,9 +127,9 @@ export const providerProtocols: Readonly<Record<OAuthProvider, ProviderProtocol>
     authorizeUrl: "https://claude.com/cai/oauth/authorize",
     tokenUrl: "https://platform.claude.com/v1/oauth/token",
     scopes:
-      "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload",
+      "org:create_api_key user:account user:inference user:sessions:claude_code user:mcp_servers user:file_upload",
     modelUrl: "https://api.anthropic.com/v1/messages?beta=true",
-    catalogUrl: "https://api.anthropic.com/v1/models",
+    modelListUrl: "https://api.anthropic.com/v1/models",
     usageUrl: "https://api.anthropic.com/api/oauth/usage",
     callbackPath: "/callback",
     callbackPort: null,

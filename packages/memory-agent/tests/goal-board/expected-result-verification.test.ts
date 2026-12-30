@@ -13,12 +13,12 @@ import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.t
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { ExpectedResultLedger } from "../../src/workflow/expected-result-ledger.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { ExpectedResultVerdicts } from "../../src/goals/expected-result-verdicts.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 
 layer(boardTestLayer, { excludeTestServices: true })((it) => {
   it.effect(
-    "verifies expected results again alone, each in a clean checkout, when a verifier edited the one they shared",
+    "verifies expected results again alone, each in a clean worktree, when a verifier edited the one they shared",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -31,11 +31,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const run = yield* openBoardOwner(fixture, yield* Effect.scope, {
           cores: 6,
           agent: () => Effect.succeed(GoalTaskAgentResult.Finished({ report: "done" })),
-          // O1's verifier edits the checkout. The one of O2 runs beside it and ends after the edit,
+          // O1's verifier edits the worktree. The one of O2 runs beside it and ends after the edit,
           // the one of O3 ended before.
-          verifyExpectedResult: ({ expectedResult, checkout }) =>
+          verifyExpectedResult: ({ expectedResult, worktree }) =>
             Effect.gen(function* () {
-              const file = path.join(checkout.toolRoot, "a.txt");
+              const file = path.join(worktree.toolRoot, "a.txt");
               const clean = (yield* fs.readFileString(file)) === "one\n";
               const before = yield* Ref.getAndUpdate(
                 checks,
@@ -60,12 +60,12 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         });
         const latest = yield* run(
           Effect.gen(function* () {
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             const project = yield* (yield* Projects).add(fixture.project);
             const session = yield* (yield* Sessions).create(project.id);
             const expectedResults = ["O1", "O2", "O3"].map((id) => ({ id, text: `${id} holds` }));
-            yield* workflows.writeGoal(session.id, { ...goalInput, expectedResults });
-            yield* workflows.writePlan(session.id, {
+            yield* goalStates.writeGoal(session.id, { ...goalInput, expectedResults });
+            yield* goalStates.writePlan(session.id, {
               summary: "Goal tasks",
               goalTasks: [
                 { ...goalTask("a"), expectedResults: expectedResults.map(({ id }) => id) },
@@ -74,12 +74,12 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               openQuestions: [],
               status: "ready",
             });
-            yield* workflows.move(session.id, "run");
+            yield* goalStates.move(session.id, "run");
             yield* (yield* GoalOrchestration).start(session.id);
             const goalInstanceId = yield* Effect.fromNullishOr(
-              yield* workflows.goalInstanceId(session.id),
+              yield* goalStates.goalInstanceId(session.id),
             );
-            return yield* (yield* ExpectedResultLedger).latest(goalInstanceId).pipe(
+            return yield* (yield* ExpectedResultVerdicts).latest(goalInstanceId).pipe(
               Effect.repeat({
                 until: (found) => found.length === 3,
                 schedule: Schedule.spaced("20 millis"),

@@ -3,9 +3,9 @@ import { Effect, HashMap, Layer, MutableHashMap, MutableRef, Option, Schema } fr
 import { Digest } from "effect/crypto";
 import { expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import { modelHandoffNamespace } from "../src/agent/handoff-state.ts";
+import { modelHandoffNamespace } from "../src/agent/model-handoff-state.ts";
 import {
-  handoffNotice,
+  modelHandoffNotice,
   ModelHandoffFailed,
   modelHandoffHistoryEffect,
   ModelHandoffReason,
@@ -40,7 +40,7 @@ function fixture(stored: ReadonlyArray<StoredMessage>) {
         loadHistory: Effect.succeed(history),
         toolResultIds: lookupSources({
           toolResultId: (toolCallId) => (toolCallId === "old-call" ? "old-result" : null),
-          nodeText: () => null,
+          memoryEntryText: () => null,
         }).toolResultIds,
       }).pipe(Effect.flatMap((restore) => restore(messages)));
   return { restore, metadata };
@@ -64,11 +64,11 @@ const past: Array<StoredMessage> = [
   oldAnswer,
   { role: "tool", toolCallId: "old-call", content: "build completed" },
 ];
-const notice: StoredMessage = { role: "assistant", content: handoffNotice };
+const notice: StoredMessage = { role: "assistant", content: modelHandoffNotice };
 const pointer: StoredMessage = {
   role: "assistant",
   content:
-    "[Earlier tool call run_shell. Its output is kept in memory as node old-result: call read_evidence with that id to read it.]",
+    "[Earlier tool call run_shell. Its output is kept in memory as memory entry old-result: call read_evidence with that id to read it.]",
 };
 
 it.effect("a new model gets the earlier messages as text and pointers, not the old protocol", () =>

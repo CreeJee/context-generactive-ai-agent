@@ -1,8 +1,8 @@
 /**
- * Search runs over the copy for every item. `app` is MemorySearch.find as the app runs it (or with a
+ * Search runs over the copy for every item. `engine` is MemorySearch.find as the engine runs it (or with a
  * tuning override, under another name). `vector`, `text` and `morph` are the native read's own
  * lists before fusion, so the pool also holds what one channel finds and fusion drops. A recorded
- * question searches only the nodes stored before it was asked (`beforeSeq`), as the memory was then.
+ * question searches only the memory entries stored before it was asked (`beforeSeq`), as the memory was then.
  */
 import { Array as Arr, Console, Effect, HashMap, HashSet, Iterable, Option } from "effect";
 import { Embedder } from "../../src/memory/embedding/embedder.ts";
@@ -15,7 +15,7 @@ import { appendRows, type Item, type Need, readRows, type RunRow, setFiles } fro
 /** Ids kept per item and run: the judge pools the top 20, scores read the top 20. */
 export const keptIds = 30;
 
-/** The lists' ids in turns, own project first: the app's merge of text and morph ranks. */
+/** The lists' ids in turns, own project first: the engine's merge of text and morph ranks. */
 export const alternate = (lists: ReadonlyArray<ReadonlyArray<string>>) =>
   Arr.makeBy(Math.max(0, ...lists.map((list) => list.length)), (rank) =>
     lists.flatMap((list) => list.slice(rank, rank + 1)),
@@ -30,18 +30,18 @@ interface Ranked {
 
 export interface SearchRunsInput {
   readonly storage: string;
-  /** The name of the app search's run; none skips it. */
-  readonly app: Option.Option<string>;
+  /** The name of the engine search's run; none skips it. */
+  readonly engine: Option.Option<string>;
   /** Also write the `vector`, `text` and `morph` runs. */
   readonly channels: boolean;
-  /** The app search reorders its matches with the reranker, as find_memory does. */
+  /** The engine search reorders its matches with the reranker, as find_memory does. */
   readonly rerank: boolean;
 }
 
 /** Writes the named runs for every item not yet in all of them, one item at a time. */
 export const searchRuns = Effect.fn("searchSet.searchRuns")(function* ({
   storage,
-  app,
+  engine,
   channels,
   rerank,
 }: SearchRunsInput) {
@@ -49,7 +49,7 @@ export const searchRuns = Effect.fn("searchSet.searchRuns")(function* ({
   const search = yield* MemorySearch;
   const embedder = yield* Embedder;
   const vectors = yield* VectorIndex;
-  const runs = [...Option.toArray(app), ...(channels ? ["vector", "text", "morph"] : [])];
+  const runs = [...Option.toArray(engine), ...(channels ? ["vector", "text", "morph"] : [])];
   const done = yield* Effect.forEach(
     runs,
     (run) =>
@@ -68,7 +68,7 @@ export const searchRuns = Effect.fn("searchSet.searchRuns")(function* ({
   );
   yield* Console.log(`items to search ${items.length}; runs ${runs.join(", ")}`);
 
-  const appRanked = (item: Item, need: Need, name: string) =>
+  const engineRanked = (item: Item, need: Need, name: string) =>
     search
       .find({
         query: item.query,
@@ -122,7 +122,7 @@ export const searchRuns = Effect.fn("searchSet.searchRuns")(function* ({
             Effect.map(Option.map(({ result }) => result)),
             Effect.map(Option.filter((result) => result.kind === "success")),
           );
-      // The own project is read on its own first, as the app reads it, then the others together.
+      // The own project is read on its own first, as the engine reads it, then the others together.
       const scopes = Arr.getSomes(
         yield* Effect.forEach(
           [allowed.slice(0, 1), allowed.slice(1)].filter(Arr.isReadonlyArrayNonEmpty),
@@ -162,9 +162,13 @@ export const searchRuns = Effect.fn("searchSet.searchRuns")(function* ({
     ({ item, need }) =>
       Effect.gen(function* () {
         const ranked: ReadonlyArray<Ranked> = [
-          ...(yield* Effect.forEach(Option.toArray(app), (name) => appRanked(item, need, name), {
-            concurrency: 1,
-          })),
+          ...(yield* Effect.forEach(
+            Option.toArray(engine),
+            (name) => engineRanked(item, need, name),
+            {
+              concurrency: 1,
+            },
+          )),
           ...(channels ? yield* channelRanked(item, need) : []),
         ];
         yield* Effect.forEach(

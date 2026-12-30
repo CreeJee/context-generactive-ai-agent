@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import { LoopHealth } from "../runtime/loop-health.ts";
-import { GoalTaskStatus } from "../workflow/goal-task.ts";
+import { SupervisedRetryHealth } from "../runtime/supervised-retry.ts";
+import { GoalTaskStatus } from "../goals/goal-task.ts";
 import { GoalTaskPendingReason, VerdictFailure } from "./goal-task-failure-reasons.ts";
 import { DecisionKind } from "./developer-decision-schema.ts";
 import { jsonLabeled, JsonTaggedUnion } from "../json-tagged-union.ts";
@@ -8,7 +8,7 @@ import { jsonLabeled, JsonTaggedUnion } from "../json-tagged-union.ts";
 /**
  * Goal boards, decisions and project board settings as the page reads and answers them. This
  * module imports no server code, so the browser bundle can use it; `developer-decision.ts`,
- * `goal-schedules.ts`, `goal-task-attempts.ts` and `board-actions.ts` keep them.
+ * `goal-merge-settings.ts`, `goal-task-attempts.ts` and `board-edits.ts` keep them.
  */
 
 /** Branches a project's Goals never merge into on their own. */
@@ -170,7 +170,7 @@ export type OtherGoalView = typeof OtherGoalView.Type;
  * How the project scheduler treats the board's Goal. Its place in the priority tree is the
  * project board's business (`GoalOrder`), not the Goal's own.
  */
-export const GoalScheduleView = Schema.Struct({
+export const GoalMergeSettingsView = Schema.Struct({
   /** The branch the Goal merges into; none when the board started on a detached HEAD. */
   targetBranch: Schema.NullOr(Schema.String),
   dependsOn: Schema.Array(Schema.String),
@@ -180,7 +180,7 @@ export const GoalScheduleView = Schema.Struct({
   upstreamPending: Schema.Boolean,
   otherGoals: Schema.Array(OtherGoalView),
 });
-export type GoalScheduleView = typeof GoalScheduleView.Type;
+export type GoalMergeSettingsView = typeof GoalMergeSettingsView.Type;
 
 /** An expected result whose verification ended without a verdict, and why. */
 const UnjudgedExpectedResult = Schema.Struct({
@@ -195,9 +195,9 @@ export const RunningBoardView = Schema.Struct({
   mode: BoardMode,
   goalChange: Schema.NullOr(GoalChange),
   goalTasks: Schema.Array(RunningBoardGoalTaskView),
-  schedule: Schema.NullOr(GoalScheduleView),
+  mergeSettings: Schema.NullOr(GoalMergeSettingsView),
   /** How Goal orchestration stands; a stopped one waits for `restartOrchestration`. */
-  orchestration: LoopHealth,
+  orchestration: SupervisedRetryHealth,
   /**
    * The board stopped waking its planner: it woke it several times in a row and no new expected
    * result was met. A user statement in the conversation wakes it again.
@@ -246,8 +246,8 @@ export const BoardStartRefusalReason = Schema.Literals([
   "spec_not_approved",
 ]);
 
-/** Why the board's state does not fit a board action. */
-export const BoardActionRefusalReason = Schema.Literals([
+/** Why the board's state does not fit a board edit. */
+export const BoardIntentRefusalReason = Schema.Literals([
   "board_not_running",
   "goal_task_missing",
   "goal_task_running",
@@ -287,7 +287,7 @@ export const BoardActionRefusalReason = Schema.Literals([
 ]);
 
 /** Why a Goal's dependencies or its place in the project's Goal order are refused. */
-export const GoalScheduleRefusalReason = Schema.Literals([
+export const GoalMergeSettingsRefusalReason = Schema.Literals([
   "goal_missing",
   "self_dependency",
   "other_project",

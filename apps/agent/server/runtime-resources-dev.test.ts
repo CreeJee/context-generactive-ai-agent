@@ -46,13 +46,13 @@ export const result = exportResult;
 `,
           );
           yield* Effect.addFinalizer(() => fs.remove(probe, { force: true }).pipe(Effect.orDie));
-          // The HMR frontend's environment: its loader asks the dev backend, here one that is not
+          // The HMR frontend's environment: its loader asks the dev engine, here one that is not
           // running. Config reads the environment once, when the Vite config first reads it. The
-          // frontend never configures an agent backend, so an agent it started would use
+          // frontend never configures an agent engine, so an agent it started would use
           // CONTEXT_AGENT_HOME.
           yield* Effect.acquireRelease(
             Effect.sync(() => {
-              vi.stubEnv("CONTEXT_AGENT_DEV_BACKEND", "http://127.0.0.1:9");
+              vi.stubEnv("CONTEXT_AGENT_DEV_ENGINE", "http://127.0.0.1:9");
               vi.stubEnv("CONTEXT_AGENT_HOME", storage);
             }),
             () => Effect.sync(() => vi.unstubAllEnvs()),
@@ -84,7 +84,7 @@ export const result = exportResult;
           expect(result.status).toBe(200);
           expect(result.html).toContain("<!DOCTYPE html>");
           expect(result.html).toContain("<html");
-          // The page renders without the backend, and never starts an agent of its own.
+          // The page renders without the engine, and never starts an agent of its own.
           expect(yield* fs.readDirectory(storage)).toEqual([]);
         }),
         services,

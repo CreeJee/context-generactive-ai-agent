@@ -30,7 +30,7 @@ const overlayMark = (fromOverlay: boolean): ReadonlyArray<string> =>
   fromOverlay ? ["> Changed by the Goal Overlay.", ""] : [];
 
 const provenanceLine = (provenance: Provenance): string =>
-  `Provenance: ${provenance.source}${provenance.nodeId === undefined ? "" : ` (${provenance.nodeId})`} — "${provenance.quote}"`;
+  `Provenance: ${provenance.source}${provenance.memoryEntryId === undefined ? "" : ` (${provenance.memoryEntryId})`} — "${provenance.quote}"`;
 
 const ruleLines = (rule: DomainRule): ReadonlyArray<string> => [
   `### ${rule.ruleId}`,

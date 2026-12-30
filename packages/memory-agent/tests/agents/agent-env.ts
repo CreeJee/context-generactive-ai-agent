@@ -11,13 +11,13 @@ import {
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
 import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
-import { GoalSchedules } from "../../src/goal-board/goal-schedules.ts";
-import { RunStore } from "../../src/loop/store.ts";
+import { GoalMergeSettingsStore } from "../../src/goal-board/goal-merge-settings.ts";
+import { RunStore } from "../../src/run-loop/store.ts";
 import { type PermissionMode, Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { goalTask, goalInput } from "../../src/testing/goal-board.ts";
 import type { ScriptedInvocation } from "../../src/testing/scripted-model.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { sendStatement, streamedText } from "../support/chat-client.ts";
 import { defaultTestResponder, joinedNotice } from "../support/provider.ts";
 import { sqlGet } from "../support/sql.ts";
@@ -79,17 +79,17 @@ export const freshProject = Effect.fnUntraced(function* (mode: PermissionMode = 
 export const goalWithGoalTasks = (sessionId: string) =>
   current(
     Effect.gen(function* () {
-      const workflows = yield* Workflows;
-      yield* workflows.move(sessionId, "goal");
-      yield* workflows.writeGoal(sessionId, goalInput);
-      yield* workflows.writePlan(sessionId, {
+      const goalStates = yield* GoalStates;
+      yield* goalStates.move(sessionId, "goal");
+      yield* goalStates.writeGoal(sessionId, goalInput);
+      yield* goalStates.writePlan(sessionId, {
         summary: "Goal tasks",
         goalTasks: [goalTask("a"), goalTask("b"), goalTask("c")],
         risks: [],
         openQuestions: [],
         status: "draft",
       });
-      const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+      const goalInstanceId = yield* goalStates.goalInstanceId(sessionId);
       return goalInstanceId ?? (yield* Effect.die("the Goal has no instance"));
     }),
   );
@@ -110,7 +110,7 @@ export const idleBoard = (board: {
         mode: "sequential",
         goalVersion: 1,
       });
-      yield* (yield* GoalSchedules).register({
+      yield* (yield* GoalMergeSettingsStore).register({
         goalInstanceId: board.goalInstanceId,
         targetBranch: null,
       });
@@ -140,12 +140,12 @@ export const delegatedWorkEnded = (sessionId: string) =>
       Effect.flatMap(
         sqlGet(
           `SELECT
-             (SELECT count(*) FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
+             (SELECT count(*) FROM agent_run_attempts a JOIN agent_delegations t ON t.id = a.delegation_id
               WHERE t.origin_session_id = ?
                 AND a.status IN ('queued', 'running', 'waiting', 'blocked'))
-             + (SELECT count(*) FROM app_notifications n
-                WHERE n.session_id = ? AND n.sender = 'task'
-                  AND json_extract(n.payload, '$.type') = 'TaskStatus' AND n.state = 'waiting') AS busy`,
+             + (SELECT count(*) FROM model_notices n
+                WHERE n.session_id = ? AND n.sender = 'delegation'
+                  AND json_extract(n.payload, '$.type') = 'DelegationStatus' AND n.state = 'waiting') AS busy`,
           sessionId,
           sessionId,
         ),

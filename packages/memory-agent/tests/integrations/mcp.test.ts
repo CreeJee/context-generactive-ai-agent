@@ -10,11 +10,11 @@ import {
   McpServerState,
   mcpToolName,
 } from "../../src/mcp/servers.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
-import { PermissionReviews } from "../../src/permissions/reviews.ts";
+import { MemoryEntries } from "../../src/memory/entries.ts";
+import { ApprovalDecisions } from "../../src/approvals/reviews.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { discoveryToolName } from "../../src/tools/discovery.ts";
+import { readDeferredToolsName } from "../../src/tools/deferred.ts";
 import { openPage, scopedCallId, sessionScopedResponder } from "../support/chat-client.ts";
 import { matchGolden, toolRequestBodies } from "../support/requests.ts";
 import { fakeServer, lines } from "../support/fake-mcp.ts";
@@ -35,7 +35,7 @@ const processAlive = (pid: number) => {
   }
 };
 
-/** An `mcp.json` / `.mcp.json` file as tests write it, including entries the app must reject. */
+/** An `mcp.json` / `.mcp.json` file as tests write it, including entries the engine must reject. */
 interface McpJson {
   readonly mcpServers: Readonly<
     Record<
@@ -160,7 +160,7 @@ testAgent()("MCP servers of a project", (it) => {
         const { project, fake } = yield* freshProject;
         yield* writeJson(fake.config, { mcpServers: { fake: fake.entry() } });
         yield* servers.setTrusted(project, "project", "fake", true);
-        expect((yield* servers.runTools(project)).tools.map((tool) => tool.lazy)).toEqual([
+        expect((yield* servers.runTools(project)).tools.map((tool) => tool.deferred)).toEqual([
           true,
           true,
         ]);
@@ -635,7 +635,7 @@ testAgent()("MCP servers behind OAuth", (it) => {
             : undefined,
         );
         expect(new URL(authorizationUrl).searchParams.get("code_challenge_method")).toBe("S256");
-        // The browser: the authorization server consents at once and sends it back to the app.
+        // The browser: the authorization server consents at once and sends it back to the engine.
         const callback = yield* (yield* testHttpClient()).get(authorizationUrl);
         expect(callback.status).toBe(200);
         const connected = yield* servers.overview(project).pipe(
@@ -719,7 +719,7 @@ const mcpChat = Effect.fnUntraced(function* (mode: "ask" | "auto") {
   yield* (yield* McpServers).setTrusted(project, "project", "fake", true);
   const session = (yield* (yield* Sessions).create(project.id)).id;
   const page = yield* openPage(session);
-  yield* page.send(`call ${discoveryToolName} {"toolNames":["mcp_fake__echo"]}`);
+  yield* page.send(`call ${readDeferredToolsName} {"toolNames":["mcp_fake__echo"]}`);
   return { page, session, callId: scopedCallId("call-mcp_fake__echo", session) };
 });
 
@@ -733,7 +733,7 @@ const editorChat = Effect.fnUntraced(function* (mode: "ask" | "auto" | "supervis
   const session = (yield* (yield* Sessions).create(project.id, null, null, mode)).id;
   yield* (yield* McpServers).setEditorServers(session, [{ ...editorEntry("editor", fake), own }]);
   const page = yield* openPage(session);
-  yield* page.send(`call ${discoveryToolName} {"toolNames":["mcp_editor__echo"]}`);
+  yield* page.send(`call ${readDeferredToolsName} {"toolNames":["mcp_editor__echo"]}`);
   return { page, session, callId: scopedCallId("call-mcp_editor__echo", session) };
 });
 
@@ -773,7 +773,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
             (invocation) => invocation.run.threadId !== session,
           );
           expect(verifier?.toolNames).toEqual(
-            expect.arrayContaining([discoveryToolName, "record_goal_task_verdict"]),
+            expect.arrayContaining([readDeferredToolsName, "record_goal_task_verdict"]),
           );
           expect(verifier?.system.join("\n")).toContain(
             "MCP servers run for the project's main folder",
@@ -814,7 +814,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           );
           // No server is configured or trusted in this project: the MCP rules come with the
           // editor's tools alone.
-          expect(verifier?.toolNames).toContain(discoveryToolName);
+          expect(verifier?.toolNames).toContain(readDeferredToolsName);
           expect(verifier?.system.join("\n")).toContain(
             "that the user's editor attached to this conversation",
           );
@@ -828,17 +828,19 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
       () =>
         Effect.gen(function* () {
           const { page, session, callId } = yield* mcpChat("ask");
-          const nodes = yield* Nodes;
+          const memoryEntries = yield* MemoryEntries;
           yield* page.send('call mcp_fake__echo {"text":"hi from mcp"}');
           expect(page.pending()).toMatchObject([
-            { reason: "permission_review", metadata: { payload: { toolName: "mcp_fake__echo" } } },
+            { reason: "approval_request", metadata: { payload: { toolName: "mcp_fake__echo" } } },
           ]);
-          expect((yield* nodes.session(session)).some((node) => node.kind === "tool_result")).toBe(
-            false,
-          );
+          expect(
+            (yield* memoryEntries.session(session)).some(
+              (memoryEntry) => memoryEntry.kind === "tool_result",
+            ),
+          ).toBe(false);
           yield* page.resolve(() => true);
           expect(page.answer()).toContain("echo: hi from mcp");
-          expect(yield* (yield* PermissionReviews).latest(session, callId)).toMatchObject({
+          expect(yield* (yield* ApprovalDecisions).latest(session, callId)).toMatchObject({
             decision: "approved",
             decidedBy: "user",
           });
@@ -857,9 +859,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           expect(page.answer()).toContain("mcp_fake__echo said");
           expect(page.answer()).not.toContain("echo: never");
           expect(
-            (yield* (yield* Nodes).session(session)).find((node) => node.kind === "tool_result")
-              ?.detail,
-          ).toMatchObject({ ok: false, permission: { decision: "denied" } });
+            (yield* (yield* MemoryEntries).session(session)).find(
+              (memoryEntry) => memoryEntry.kind === "tool_result",
+            )?.detail,
+          ).toMatchObject({ ok: false, approvalDecision: { decision: "denied" } });
         }),
       serverStartTimeout,
     );
@@ -872,7 +875,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           yield* page.send('call mcp_editor__echo {"text":"the editor\'s own"}');
           expect(page.pending()).toHaveLength(0);
           expect(page.answer()).toContain("echo: the editor's own");
-          expect(yield* (yield* PermissionReviews).latest(session, callId)).toBeNull();
+          expect(yield* (yield* ApprovalDecisions).latest(session, callId)).toBeNull();
         }),
       serverStartTimeout,
     );
@@ -889,7 +892,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
             yield* page.send('call mcp_editor__echo {"text":"asked"}');
             expect(page.pending()).toMatchObject([
               {
-                reason: "permission_review",
+                reason: "approval_request",
                 metadata: { payload: { toolName: "mcp_editor__echo" } },
               },
             ]);
@@ -901,16 +904,16 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
     );
 
     it.effect(
-      "auto mode sends MCP calls through the permission review",
+      "auto mode sends MCP calls through the auto review",
       () =>
         Effect.gen(function* () {
           const { page, session, callId } = yield* mcpChat("auto");
           yield* page.send('call mcp_fake__echo {"text":"reviewed"}');
           expect(page.pending()).toHaveLength(0);
           expect(page.answer()).toContain("echo: reviewed");
-          expect(yield* (yield* PermissionReviews).latest(session, callId)).toMatchObject({
+          expect(yield* (yield* ApprovalDecisions).latest(session, callId)).toMatchObject({
             decision: "allow",
-            decidedBy: "classifier",
+            decidedBy: "auto_review",
           });
         }),
       serverStartTimeout,

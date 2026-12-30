@@ -201,17 +201,17 @@ const memoryCredentialStore = (
   };
 };
 
-/** A keychain slot was asked for with an id no profile can have. */
-export class OAuthProfileIdRejected extends Schema.TaggedError<
-  OAuthProfileIdRejected,
+/** A keychain slot was asked for with an id no account can have. */
+export class OAuthAccountIdRejected extends Schema.TaggedError<
+  OAuthAccountIdRejected,
   { readonly brand: unique symbol }
->()("OAuthProfileIdRejected", {}) {
+>()("OAuthAccountIdRejected", {}) {
   override get message() {
-    return "invalid_oauth_profile_id";
+    return "invalid_oauth_account_id";
   }
 }
 
-const profileIdPattern =
+const accountIdPattern =
   /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|legacy-(?:openai|anthropic))$/;
 
 export const SubscriptionOAuthFailure = Schema.Literals([
@@ -244,7 +244,7 @@ const failureMessages: Record<SubscriptionOAuthFailure, string> = {
 const SubscriptionOAuthOperation = Schema.Literals([
   "credential_store",
   "login_callback",
-  "model_catalog",
+  "model_list",
   "model_stream",
   "subscription_usage",
   "token_exchange",
@@ -253,9 +253,9 @@ const SubscriptionOAuthOperation = Schema.Literals([
 type SubscriptionOAuthOperation = typeof SubscriptionOAuthOperation.Type;
 
 /** A fixed explanation appended to the message; never provider text. */
-const SubscriptionOAuthDetail = Schema.Literals(["catalog_pagination_unbounded"]);
+const SubscriptionOAuthDetail = Schema.Literals(["model_list_pagination_unbounded"]);
 const detailMessages: Record<typeof SubscriptionOAuthDetail.Type, string> = {
-  catalog_pagination_unbounded: "Model catalog pagination did not terminate.",
+  model_list_pagination_unbounded: "Model list pagination did not terminate.",
 };
 
 export interface SubscriptionOAuthErrorContext {
@@ -436,10 +436,10 @@ export class SubscriptionOAuthError extends Schema.TaggedError<
 const keychainSlots = (slot: (account: string) => CredentialStore) => ({
   store: slot("subscription-oauth"),
   // Preserve the original 'subscription-oauth' entry for rollback until migration is verified.
-  profileStore: (profileId: string) =>
-    profileIdPattern.test(profileId)
-      ? Effect.succeed(slot(`subscription-oauth-${profileId}`))
-      : Effect.fail(OAuthProfileIdRejected.make()),
+  accountStore: (accountId: string) =>
+    accountIdPattern.test(accountId)
+      ? Effect.succeed(slot(`subscription-oauth-${accountId}`))
+      : Effect.fail(OAuthAccountIdRejected.make()),
 });
 
 /** Where subscription OAuth credentials live: one OS keychain slot per provider and account. */
@@ -448,10 +448,10 @@ export class OAuthKeychain extends Context.Service<
   {
     /** The slot each provider used before local accounts existed. */
     readonly store: CredentialStore;
-    /** The slot of one local account; an id no profile can have is refused. */
-    readonly profileStore: (
-      profileId: string,
-    ) => Effect.Effect<CredentialStore, OAuthProfileIdRejected>;
+    /** The slot of one local account; an id no account can have is refused. */
+    readonly accountStore: (
+      accountId: string,
+    ) => Effect.Effect<CredentialStore, OAuthAccountIdRejected>;
   }
 >()("memory-agent/oauth/subscription-oauth/OAuthKeychain") {
   static readonly keychain = Layer.effect(
@@ -475,7 +475,7 @@ export class OAuthKeychain extends Context.Service<
   );
 }
 
-// Only a definite refresh-token rejection signs the account out. A 403 is also what an edge proxy,
+// Only a definite refresh-token rejection signs the account out. A 403 is also what a memory link proxy,
 // region block or rate limiter returns, other 400s can be our own request's fault, and an
 // unreadable success body says nothing about the stored token: those keep the login.
 export const invalidatesStoredCredential = (error: SubscriptionOAuthError) =>
@@ -553,8 +553,8 @@ export interface SubscriptionOAuthClient {
     readonly timeoutMs?: number;
   }) => Effect.Effect<CallbackLoginAttempt, SubscriptionOAuthError>;
   readonly refreshForValidation: Effect.Effect<OAuthConnectionStatus, SubscriptionOAuthError>;
-  /** The provider's fixed model-catalog pages; credentials never leave the client. */
-  readonly modelCatalog: Effect.Effect<ReadonlyArray<JsonValue>, SubscriptionOAuthError>;
+  /** The provider's fixed model list pages; credentials never leave the client. */
+  readonly modelList: Effect.Effect<ReadonlyArray<JsonValue>, SubscriptionOAuthError>;
   /**
    * One GET of the provider's usage endpoint, refreshing an expiring token first under this
    * client's refresh lock. The response is returned as is; its status is the caller's to read.
@@ -595,11 +595,11 @@ const TokenResponse = Schema.Struct({
 });
 const decodeTokenResponse = Schema.decodeUnknownOption(TokenResponse);
 
-const CatalogPage = Schema.Struct({
+const ModelListPage = Schema.Struct({
   has_more: Schema.optional(Schema.Boolean),
   last_id: Schema.optional(Schema.String),
 });
-const decodeCatalogPage = Schema.decodeUnknownOption(CatalogPage);
+const decodeModelListPage = Schema.decodeUnknownOption(ModelListPage);
 
 const OpenAiIdClaims = Schema.Struct({
   "https://api.openai.com/auth": Schema.Struct({ chatgpt_account_id: Schema.String }),
@@ -948,8 +948,8 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
         onFailure: (error) =>
           callbackResponse(
             error.code === "credential_store_unavailable"
-              ? "Login succeeded, but the system credential store is unavailable. Return to the app for diagnostic details."
-              : "Login could not be completed. Return to the app for diagnostic details.",
+              ? "Login succeeded, but the system credential store is unavailable. Return to the engine for diagnostic details."
+              : "Login could not be completed. Return to the engine for diagnostic details.",
             error.code === "cancelled" ? 410 : 502,
           ),
       });
@@ -1179,12 +1179,12 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
       Effect.filterOrElse((credential) => credential.expiresAt > now() + 30_000, refresh),
     );
 
-  /** One authorized GET of a fixed provider endpoint: the model catalog or the usage windows. */
+  /** One authorized GET of a fixed provider endpoint: the model list or the usage windows. */
   const authorizedGet = Effect.fn("OAuth.authorizedGet")(function* (
     url: URL,
     credential: StoredCredential,
     timeout: AbortSignal,
-    operation: "model_catalog" | "subscription_usage",
+    operation: "model_list" | "subscription_usage",
   ) {
     const headers = new Headers(protocol.modelHeaders);
     headers.set("Accept", "application/json");
@@ -1222,16 +1222,16 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
         : Effect.succeed({ credential, response }),
     );
 
-  /** Fetches only the provider's fixed model-catalog endpoint and never returns credentials. */
-  const modelCatalog = Effect.fn("OAuth.modelCatalog")(function* () {
+  /** Fetches only the provider's fixed model list endpoint and never returns credentials. */
+  const modelList = Effect.fn("OAuth.modelList")(function* () {
     const context: SubscriptionOAuthErrorContext = {
       provider: protocol.provider,
-      operation: "model_catalog",
+      operation: "model_list",
     };
     const credential = yield* freshCredential(context);
 
     // Native HTTP boundary: keep the existing timeout and the Effect owner's
-    // interruption signal across every page/retry of this single catalog load.
+    // interruption signal across every page/retry of this single model list load.
     const timeout = AbortSignal.timeout(30_000);
     /** One page, and where the next starts: its cursor, the credential so far and the pages read. */
     const pageAt = Effect.fnUntraced(function* (at: {
@@ -1240,13 +1240,13 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
       readonly seenCursors: HashSet.HashSet<string>;
       readonly read: number;
     }) {
-      const url = new URL(protocol.catalogUrl);
+      const url = new URL(protocol.modelListUrl);
       if (protocol.provider === "anthropic") {
         url.searchParams.set("limit", "1000");
         if (at.afterId !== undefined) url.searchParams.set("after_id", at.afterId);
       }
       const { credential, response } = yield* refreshingOnce(at.credential, (current) =>
-        authorizedGet(url, current, timeout, "model_catalog"),
+        authorizedGet(url, current, timeout, "model_list"),
       );
       if (!response.ok)
         return yield* SubscriptionOAuthError.fromCode(
@@ -1263,14 +1263,14 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
       const read = at.read + 1;
       const pagination =
         protocol.provider === "anthropic"
-          ? Option.getOrUndefined(decodeCatalogPage(page))
+          ? Option.getOrUndefined(decodeModelListPage(page))
           : undefined;
       if (pagination?.has_more !== true || pagination.last_id === undefined)
         return [Arr.of(page), Option.none()] as const;
       if (read >= 10 || HashSet.has(at.seenCursors, pagination.last_id))
         return yield* SubscriptionOAuthError.fromCode("provider_rejected", null, {
           ...context,
-          detail: "catalog_pagination_unbounded",
+          detail: "model_list_pagination_unbounded",
         });
       return [
         Arr.of(page),
@@ -1282,13 +1282,13 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
         }),
       ] as const;
     });
-    const catalog: ReadonlyArray<JsonValue> = yield* Stream.runCollect(
+    const modelList: ReadonlyArray<JsonValue> = yield* Stream.runCollect(
       Stream.paginate(
         { credential, afterId: undefined, seenCursors: HashSet.empty<string>(), read: 0 },
         pageAt,
       ),
     );
-    return catalog;
+    return modelList;
   });
 
   const streamResponse = Effect.fn("OAuth.streamResponse")(function* (serializedBody: string) {
@@ -1375,7 +1375,7 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
       Effect.flatMap(refresh),
       Effect.andThen(status()),
     ),
-    modelCatalog: modelCatalog(),
+    modelList: modelList(),
     subscriptionUsage: Effect.gen(function* () {
       const credential = yield* freshCredential({
         provider: protocol.provider,

@@ -308,7 +308,7 @@ const ownerWorker = Effect.fnUntraced(function* (
       openReader(binding, databasePath),
     ),
   );
-  // The vector lease above already keeps a second owner of this storage root out; Tantivy's own
+  // The vector lease above already keeps a second owner of this storage folder out; Tantivy's own
   // writer lock guards the folder as well. The index is closed before the worker exits.
   const lexical = yield* Effect.transposeOption(
     Option.map(Option.fromUndefinedOr(setup.lexicalDirectory), (directory) =>
@@ -319,7 +319,7 @@ const ownerWorker = Effect.fnUntraced(function* (
     ),
   );
   /**
-   * Reads which node and conversation each of `ids` (every vector when omitted) belongs to: reads
+   * Reads which memory entry and conversation each of `ids` (every vector when omitted) belongs to: reads
    * build their allowlist from that instead of from SQLite.
    */
   const attachOwners = (ids?: readonly string[]) =>

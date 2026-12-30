@@ -18,12 +18,12 @@ import { Projects } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import type { Project } from "../projects/projects.ts";
 import type { Session } from "../sessions/sessions.ts";
-import { SecretStore } from "../config/secrets.ts";
+import { SecretStore } from "../secrets/store.ts";
 import { Database } from "../db/database.ts";
 import { OAuthKeychain } from "../oauth/subscription-oauth.ts";
-import { OpenAICompatibleSettings } from "../providers/openai-compatible.ts";
-import { fakeEmbedderLayer } from "../testing/fake-embedder.ts";
-import { inMemoryVectorIndexLayer } from "../testing/in-memory-vector-index.ts";
+import { CompatibleEndpointSettings } from "../providers/compatible-endpoint.ts";
+import { fakeEmbedderLayer } from "./fake-embedder.ts";
+import { inMemoryVectorIndexLayer } from "./in-memory-vector-index.ts";
 import {
   testProvider as makeTestProvider,
   type TestProvider,
@@ -38,17 +38,17 @@ type AgentError = Layer.Error<AgentLayer>;
 
 export interface TestEnvOptions extends MemoryAgentLayerOptions {
   readonly testProvider?: TestProviderOptions;
-  /** Runs on the storage root before the first agent opens, e.g. to seed an older release's DB. */
+  /** Runs on the storage folder before the first agent opens, e.g. to seed an older release's DB. */
   readonly beforeOpen?: (
     storage: string,
   ) => Effect.Effect<void, never, FileSystem.FileSystem | Path.Path>;
 }
 
 /**
- * A real memory-agent over a throwaway storage root, with one registered project and session.
+ * A real memory-agent over a throwaway storage folder, with one registered project and session.
  *
  * `TestEnv.layer` provides this service together with every agent service, so a test can yield
- * `Workflows` or `SqlClient` directly. `reopen` restarts the agent over the same storage; services
+ * `GoalStates` or `SqlClient` directly. `reopen` restarts the agent over the same storage; services
  * yielded before it belong to the closed agent, so a test that reopens reads them again through
  * `use`.
  */
@@ -128,7 +128,7 @@ const makeTestEnv = Effect.fnUntraced(function* (overrides: TestEnvOptions) {
   const baseOptions: MemoryAgentLayerOptions = {
     embedder: fakeEmbedderLayer,
     oauthKeychain: OAuthKeychain.memory,
-    compatibleSettings: OpenAICompatibleSettings.memoryLayer,
+    compatibleEndpointSettings: CompatibleEndpointSettings.memoryLayer,
     vectorIndex: inMemoryVectorIndexLayer,
     // Interpretation and summaries are model calls; tests that need them run them by hand.
     interpretAutomatically: false,
@@ -139,8 +139,8 @@ const makeTestEnv = Effect.fnUntraced(function* (overrides: TestEnvOptions) {
     skillsHome: home,
     skillsBuiltin: path.join(base, "builtin-skills"),
     importsHome: home,
-    importsWatching: false,
-    sweepSecrets: false,
+    watchConversationImports: false,
+    redactStoredSecrets: false,
     ...layerOverrides,
   };
   const options: MemoryAgentLayerOptions =

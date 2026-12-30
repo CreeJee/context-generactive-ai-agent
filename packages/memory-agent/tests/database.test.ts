@@ -9,7 +9,7 @@ import {
   assertDatabaseSchema,
 } from "../src/db/database.ts";
 import { migrations } from "../src/db/migrations.ts";
-import { currentStatesSql, revisionStateSql } from "../src/workflow/state-rows.ts";
+import { currentStatesSql, revisionStateSql } from "../src/goals/state-rows.ts";
 import { SqlError } from "effect/sql";
 import { withTestPlatform } from "./support/platform.ts";
 
@@ -20,7 +20,7 @@ const databaseFile = Effect.fn("databaseFile")(function* () {
   return path.join(directory, "nested", "agent.db");
 });
 
-/** The schema boundary itself: the connection the app's open path migrated, read directly. */
+/** The schema boundary itself: the connection the engine's open path migrated, read directly. */
 interface RawDatabase {
   readonly sqlite: DatabaseSync;
 }
@@ -67,7 +67,7 @@ const memoryDatabase = Effect.acquireRelease(
   (sqlite) => Effect.sync(() => sqlite.close()),
 );
 
-function seed(db: RawDatabase) {
+function seed(db: RawDatabase, entriesTable = "memory_entries") {
   const now = DateTime.formatIso(DateTime.nowUnsafe());
   db.sqlite
     .prepare(
@@ -80,7 +80,7 @@ function seed(db: RawDatabase) {
     )
     .run(now);
   const insert = db.sqlite.prepare(
-    "INSERT INTO nodes (id, project_id, session_id, kind, text, created_at) VALUES (?, 'p1', 's1', ?, ?, ?)",
+    `INSERT INTO ${entriesTable} (id, project_id, session_id, kind, text, created_at) VALUES (?, 'p1', 's1', ?, ?, ?)`,
   );
   insert.run("n1", "user", "저장소는 SQLite로 결정했다\r\n", now);
   insert.run("n2", "tool_call", '{"path":"README.md"}', now);
@@ -103,7 +103,7 @@ describe("Database", () => {
         sqlite.exec(
           "PRAGMA user_version=47; CREATE TABLE owner_read_recoveries(existing_data TEXT)",
         );
-        seed({ sqlite });
+        seed({ sqlite }, "nodes");
         const before = sqlite.prepare("SELECT * FROM nodes ORDER BY seq").all();
         expect(yield* sqliteMessage(sqlite)).toMatch(/already exists/);
         expect(sqlite.prepare("PRAGMA user_version").get()).toEqual({ user_version: 47 });
@@ -142,9 +142,9 @@ describe("Database", () => {
           }),
         );
         sqlite.exec(
-          `PRAGMA user_version=${migrations.length}; ALTER TABLE owner_workflow_executions RENAME TO missing_executions`,
+          `PRAGMA user_version=${migrations.length}; ALTER TABLE durable_workflow_executions RENAME TO missing_executions`,
         );
-        expect(() => assertDatabaseSchema(sqlite)).toThrow(/owner_workflow_executions/);
+        expect(() => assertDatabaseSchema(sqlite)).toThrow(/durable_workflow_executions/);
       }),
   );
 
@@ -156,7 +156,7 @@ describe("Database", () => {
         sqlite.exec("PRAGMA foreign_keys=ON");
         migrations.slice(0, 48).forEach((step) => sqlite.exec(step));
         sqlite.exec("PRAGMA user_version=48");
-        seed({ sqlite });
+        seed({ sqlite }, "nodes");
         const before = sqlite.prepare("SELECT * FROM nodes ORDER BY seq").all();
         sqlite.exec("PRAGMA query_only=ON");
         expect(yield* sqliteMessage(sqlite)).toMatch(/readonly|read-only/i);
@@ -170,7 +170,7 @@ describe("Database", () => {
         expect(sqlite.prepare("PRAGMA user_version").get()).toEqual({
           user_version: migrations.length,
         });
-        expect(sqlite.prepare("SELECT * FROM nodes ORDER BY seq").all()).toEqual(before);
+        expect(sqlite.prepare("SELECT * FROM memory_entries ORDER BY seq").all()).toEqual(before);
         expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
         expect(sqlite.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
       }),
@@ -182,11 +182,13 @@ describe("Database", () => {
       yield* withDatabase(file, seed);
       const reopened = yield* withDatabase(file, (db) => ({
         version: db.sqlite.prepare("PRAGMA user_version").get(),
-        nodes: db.sqlite.prepare("SELECT seq, id, text FROM nodes ORDER BY seq").all(),
+        memoryEntries: db.sqlite
+          .prepare("SELECT seq, id, text FROM memory_entries ORDER BY seq")
+          .all(),
       }));
       expect(reopened.version).toEqual({ user_version: migrations.length });
       // Evidence text survives byte-for-byte, CRLF included.
-      expect(reopened.nodes).toEqual([
+      expect(reopened.memoryEntries).toEqual([
         { seq: 1, id: "n1", text: "저장소는 SQLite로 결정했다\r\n" },
         { seq: 2, id: "n2", text: '{"path":"README.md"}' },
       ]);
@@ -221,7 +223,7 @@ describe("Database", () => {
           old.exec("PRAGMA foreign_keys = ON");
           migrations.slice(0, releasedVersion).forEach((step) => old.exec(step));
           old.exec(`PRAGMA user_version = ${releasedVersion}`);
-          seed({ sqlite: old });
+          seed({ sqlite: old }, "nodes");
           old.prepare("INSERT INTO session_workflows VALUES ('s1', ?, 'released')").run(state);
         } finally {
           old.close();
@@ -229,13 +231,15 @@ describe("Database", () => {
         const read = () =>
           withDatabase(file, (db) => ({
             version: db.sqlite.prepare("PRAGMA user_version").get(),
-            nodes: db.sqlite.prepare("SELECT seq, id, text FROM nodes ORDER BY seq").all(),
+            memoryEntries: db.sqlite
+              .prepare("SELECT seq, id, text FROM memory_entries ORDER BY seq")
+              .all(),
             state: db.sqlite
               .prepare(`SELECT ${revisionStateSql("r")} AS state FROM ${currentStatesSql}`)
               .get(),
             revisions: db.sqlite
               .prepare(
-                "SELECT goal_version, plan_version, provenance, goal_instance_id FROM workflow_state_revisions",
+                "SELECT goal_version, plan_version, provenance, goal_instance_id FROM goal_state_revisions",
               )
               .all(),
             executionPins: db.sqlite
@@ -246,12 +250,12 @@ describe("Database", () => {
         const upgraded = yield* read();
         expect(upgraded).toEqual({
           version: { user_version: migrations.length },
-          nodes: [
+          memoryEntries: [
             { seq: 1, id: "n1", text: "저장소는 SQLite로 결정했다\r\n" },
             { seq: 2, id: "n2", text: '{"path":"README.md"}' },
           ],
-          // The state reads back as the released version wrote it, byte for byte.
-          state: { state },
+          // The state reads back as the released version wrote it, with its list under today's name.
+          state: { state: state.replace('"ledger":', '"history":') },
           revisions: [
             {
               goal_version: 4,
@@ -273,7 +277,7 @@ describe("Database", () => {
       Effect.gen(function* () {
         const file = yield* databaseFile();
         yield* withPreBindingCheckDatabase(file, (db) => {
-          seed(db);
+          seed(db, "nodes");
           const now = DateTime.formatIso(DateTime.nowUnsafe());
           db.sqlite
             .prepare(
@@ -285,10 +289,10 @@ describe("Database", () => {
             .run(now);
           const revision = db.sqlite
             .prepare(`
-          INSERT INTO workflow_state_revisions
+                      INSERT INTO workflow_state_revisions
             (session_id, state_json, goal_version, plan_version, provenance, created_at, goal_instance_id)
-          VALUES ('s1', '{"phase":"goal","goal":null,"plan":null,"ledger":[]}', 1, NULL, 'recorded', ?, 'goal-s1')
-        `)
+                      VALUES ('s1', '{"phase":"goal","goal":null,"plan":null,"ledger":[]}', 1, NULL, 'recorded', ?, 'goal-s1')
+                    `)
             .run(now).lastInsertRowid;
           // Simulate a database written by the previous schema, which had no tuple check.
           db.sqlite.exec(`
@@ -296,10 +300,10 @@ describe("Database", () => {
       `);
           db.sqlite
             .prepare(`
-          INSERT INTO workflow_run_bindings
+                      INSERT INTO workflow_run_bindings
             (run_id, session_id, goal_instance_id, goal_version, plan_version, workflow_revision_id, created_at)
-          VALUES ('forged', 's2', 'goal-s1', 1, NULL, ?, ?)
-        `)
+                      VALUES ('forged', 's2', 'goal-s1', 1, NULL, ?, ?)
+                    `)
             .run(revision, now);
         });
         expect(
@@ -336,7 +340,7 @@ describe("Database", () => {
     Effect.gen(function* () {
       const file = yield* databaseFile();
       yield* withPreBindingCheckDatabase(file, (db) => {
-        seed(db);
+        seed(db, "nodes");
         const now = DateTime.formatIso(DateTime.nowUnsafe());
         db.sqlite
           .prepare("INSERT INTO workflow_goal_identities VALUES ('s1', 'goal-s1', ?)")
@@ -346,7 +350,7 @@ describe("Database", () => {
           INSERT INTO workflow_state_revisions
             (session_id, state_json, goal_version, plan_version, provenance, created_at, goal_instance_id)
           VALUES ('s1', '{"phase":"goal","goal":null,"plan":null,"ledger":[]}', 1, NULL, 'recorded', ?, 'goal-s1')
-        `)
+                  `)
           .run(now).lastInsertRowid;
         db.sqlite.exec(`
         PRAGMA user_version = ${migrations.findIndex((step) => step.includes("CREATE TRIGGER workflow_run_bindings_owner_insert"))};
@@ -356,7 +360,7 @@ describe("Database", () => {
           INSERT INTO workflow_run_bindings
             (run_id, session_id, goal_instance_id, goal_version, plan_version, workflow_revision_id, created_at)
           VALUES ('old-run', 's1', 'goal-s1', 1, NULL, ?, ?)
-        `)
+                  `)
           .run(revision, now);
         db.sqlite
           .prepare(`
@@ -368,11 +372,11 @@ describe("Database", () => {
       const reopened = yield* withDatabase(file, (db) => ({
         version: db.sqlite.prepare("PRAGMA user_version").get(),
         bindings: db.sqlite
-          .prepare("SELECT run_id, session_id, goal_version FROM workflow_run_bindings")
+          .prepare("SELECT run_id, session_id, goal_version FROM goal_run_bindings")
           .all(),
         // The run log step drops the receipts and ends the run's delivery log.
-        closures: db.sqlite.prepare("SELECT run_id FROM workflow_run_log_closures").all(),
-        entries: db.sqlite.prepare("SELECT run_id FROM workflow_run_log_entries").all(),
+        closures: db.sqlite.prepare("SELECT run_id FROM run_log_closures").all(),
+        entries: db.sqlite.prepare("SELECT run_id FROM run_log_entries").all(),
       }));
       expect(reopened).toEqual({
         version: { user_version: migrations.length },
@@ -383,16 +387,16 @@ describe("Database", () => {
     }).pipe(withTestPlatform),
   );
 
-  it.live("keeps nodes immutable and journals them for the lexical index", () =>
+  it.live("keeps memory entries immutable and journals them for the lexical index", () =>
     Effect.gen(function* () {
       yield* withDatabase(yield* databaseFile(), (db) => {
         seed(db);
         expect(() =>
-          db.sqlite.prepare("UPDATE nodes SET text = 'changed' WHERE id = 'n1'").run(),
-        ).toThrow("nodes are immutable evidence");
+          db.sqlite.prepare("UPDATE memory_entries SET text = 'changed' WHERE id = 'n1'").run(),
+        ).toThrow("memory entries are immutable evidence");
         const journaled = db.sqlite
           .prepare(
-            "SELECT n.id FROM lexical_changes c JOIN nodes n ON n.seq = c.node_seq WHERE n.id = 'n1'",
+            "SELECT n.id FROM lexical_changes c JOIN memory_entries n ON n.seq = c.memory_entry_seq WHERE n.id = 'n1'",
           )
           .all();
         expect(journaled).toEqual([{ id: "n1" }]);
@@ -400,16 +404,16 @@ describe("Database", () => {
     }).pipe(withTestPlatform),
   );
 
-  it.live("rejects edges to unknown nodes", () =>
+  it.live("rejects memory links to unknown memory entries", () =>
     Effect.gen(function* () {
       yield* withDatabase(yield* databaseFile(), (db) => {
         seed(db);
         const now = DateTime.formatIso(DateTime.nowUnsafe());
-        const edge = db.sqlite.prepare(
-          "INSERT INTO edges VALUES (?, ?, 'calls', 'structure', 1, ?)",
+        const memoryLink = db.sqlite.prepare(
+          "INSERT INTO memory_links VALUES (?, ?, 'calls', 'structure', 1, ?)",
         );
-        edge.run("n1", "n2", now);
-        expect(() => edge.run("n1", "missing", now)).toThrow(/FOREIGN KEY constraint failed/);
+        memoryLink.run("n1", "n2", now);
+        expect(() => memoryLink.run("n1", "missing", now)).toThrow(/FOREIGN KEY constraint failed/);
       });
     }).pipe(withTestPlatform),
   );

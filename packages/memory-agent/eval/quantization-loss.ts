@@ -1,13 +1,13 @@
 /**
  * Measures the vector index's 4-bit quantization loss on a copy of a real storage folder.
  *
- *   node --no-warnings eval/quantization-loss.ts <storage copy> [--nodes 2000] [--queries 40]
+ *   node --no-warnings eval/quantization-loss.ts <storage copy> [--entries 2000] [--queries 40]
  *     [--json <file>]
  *
- * Re-embeds sampled node texts with the model file that made the copy's vectors, adds those
+ * Re-embeds sampled memory entry texts with the model file that made the copy's vectors, adds those
  * vectors to a fresh 4-bit index (the same quantization the production index stores), and compares,
  * per query, the exact inner-product ranking with the 4-bit ranking over the same vectors. Numbers
- * only: the app keeps its quantization; this records what it costs,
+ * only: the engine keeps its quantization; this records what it costs,
  * it does not change it. Query vectors come from the copy's relevance set when it exists, else
  * from the project's newest user texts. Nothing it reads is printed but counts and scores.
  */
@@ -28,7 +28,7 @@ import {
 } from "effect";
 import { loadTurbovec } from "../../turbovec/index.js";
 import { runNativeEffect } from "../src/runtime/native-effect.ts";
-import { StorageRoot } from "../src/config/storage-root.ts";
+import { StorageFolder } from "../src/settings/storage-folder.ts";
 import { Embedder } from "../src/memory/embedding/embedder.ts";
 import { identityMode } from "./copy-storage.ts";
 import { path } from "../src/runtime/synchronous-path.ts";
@@ -38,14 +38,14 @@ const flag = (name: string) => {
   const at = argv.indexOf(name);
   return at === -1 ? undefined : argv.splice(at, 2)[1];
 };
-const nodeCount = Number(flag("--nodes") ?? "2000");
+const memoryEntryCount = Number(flag("--entries") ?? "2000");
 const queryCount = Number(flag("--queries") ?? "40");
 const jsonOut = flag("--json");
 const storage = argv[0];
 if (storage === undefined) {
   await Effect.runPromise(
     Console.error(
-      "usage: quantization-loss.ts <storage copy> [--nodes 2000] [--queries 40] [--json <file>]",
+      "usage: quantization-loss.ts <storage copy> [--entries 2000] [--queries 40] [--json <file>]",
     ),
   );
   process.exit(2);
@@ -59,14 +59,14 @@ const top = (
     )(
       db
         .prepare(
-          "SELECT embedder, count(*) AS n FROM node_vectors GROUP BY embedder ORDER BY n DESC LIMIT 1",
+          "SELECT embedder, count(*) AS n FROM memory_entry_vectors GROUP BY embedder ORDER BY n DESC LIMIT 1",
         )
         .all(),
     ),
   )
 )[0];
 if (top === undefined) throw new Error("no vectors in the copy");
-// The mode whose file made the copy's vectors, the one whose identity they carry: the app
+// The mode whose file made the copy's vectors, the one whose identity they carry: the engine
 // re-embeds with the same weights, so the exact ranking is over production's own vectors.
 const mode = Option.getOrThrowWith(
   identityMode(top.embedder),
@@ -77,7 +77,7 @@ const project = (
     Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ project_id: Schema.String })))(
       db
         .prepare(
-          "SELECT project_id, count(*) AS n FROM nodes GROUP BY project_id ORDER BY n DESC LIMIT 1",
+          "SELECT project_id, count(*) AS n FROM memory_entries GROUP BY project_id ORDER BY n DESC LIMIT 1",
         )
         .all(),
     ),
@@ -88,11 +88,11 @@ const texts = (
     Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ text: Schema.String })))(
       db
         .prepare(
-          // substr keeps a whole-node sample within the model's token window: the production indexer
+          // substr keeps a whole-memory entry sample within the model's token window: the production indexer
           // would chunk longer texts, and a truncated re-embedding would not be its ground truth.
-          "SELECT substr(text, 1, 4000) AS text FROM nodes WHERE project_id = ? AND length(trim(text)) > 0 ORDER BY seq DESC LIMIT ?",
+          "SELECT substr(text, 1, 4000) AS text FROM memory_entries WHERE project_id = ? AND length(trim(text)) > 0 ORDER BY seq DESC LIMIT ?",
         )
-        .all(project, nodeCount),
+        .all(project, memoryEntryCount),
     ),
   )
 ).map((row) => row.text);
@@ -107,7 +107,7 @@ const userTexts = (
     Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ text: Schema.String })))(
       db
         .prepare(
-          "SELECT text FROM nodes WHERE project_id = ? AND kind = 'user' AND length(trim(text)) > 0 ORDER BY seq DESC LIMIT ?",
+          "SELECT text FROM memory_entries WHERE project_id = ? AND kind = 'user' AND length(trim(text)) > 0 ORDER BY seq DESC LIMIT ?",
         )
         .all(project, queryCount),
     ),
@@ -211,7 +211,7 @@ const program = Effect.gen(function* () {
     .map((row) => row.exactTop1QuantRank);
   yield* Console.log(
     [
-      `nodes ${vectors.length} (project ${project.slice(0, 8)}…), queries ${rows.length}, ${top.embedder} -> ${mode}, fresh index bits 4`,
+      `memory entries ${vectors.length} (project ${project.slice(0, 8)}…), queries ${rows.length}, ${top.embedder} -> ${mode}, fresh index bits 4`,
       `| 4-bit vs exact | overlap@5 ${mean(rows.map((row) => row.overlap5)).toFixed(3)} | overlap@12 ${mean(rows.map((row) => row.overlap12)).toFixed(3)} | top1 same ${(mean(rows.map((row) => (row.top1Same ? 1 : 0))) * 100).toFixed(1)}% | exact-top1 quant rank mean ${(quantRankValues.length === 0 ? 0 : mean(quantRankValues)).toFixed(2)} (lost ${rows.length - quantRankValues.length}) | Δscore mean ${mean(rows.map((row) => row.deltaMean)).toExponential(2)} max ${Math.max(0, ...rows.map((row) => row.deltaMax)).toExponential(2)} | 4-bit ${mean(rows.map((row) => row.searchMs)).toFixed(2)} ms | exact ${mean(rows.map((row) => row.exactMs)).toFixed(2)} ms |`,
     ].join("\n"),
   );
@@ -223,7 +223,7 @@ const program = Effect.gen(function* () {
   // @effect-diagnostics-next-line strictEffectProvide:off
   Effect.provide(
     Layer.merge(
-      Embedder.localFile(mode).pipe(Layer.provide(StorageRoot.layer(storage))),
+      Embedder.localFile(mode).pipe(Layer.provide(StorageFolder.layer(storage))),
       NodeFileSystem.layer,
     ),
   ),

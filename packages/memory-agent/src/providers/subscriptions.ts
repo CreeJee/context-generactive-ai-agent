@@ -1,5 +1,5 @@
 import { Effect, Layer } from "effect";
-import { GlobalConfig } from "../config/global-config.ts";
+import { GlobalSettings } from "../settings/global.ts";
 import { SubscriptionAccountClients } from "../oauth/account-bound.ts";
 import { providerProtocols } from "../oauth/protocol.ts";
 import { createSubscriptionProvider } from "./subscription-provider.ts";
@@ -7,19 +7,19 @@ import { ProviderRegistry, providerRegistryFrom } from "./registry.ts";
 import { createSubscriptionRuntime } from "./subscription-runtime.ts";
 
 const make = Effect.gen(function* () {
-  const config = yield* GlobalConfig;
+  const config = yield* GlobalSettings;
   const { openai: openaiClient, anthropic: anthropicClient } = yield* SubscriptionAccountClients;
   const openai = yield* createSubscriptionProvider({
     protocol: providerProtocols.openai,
     config,
     client: openaiClient.client,
-    catalogKey: openaiClient.catalogKey,
+    modelListKey: openaiClient.modelListKey,
   });
   const anthropic = yield* createSubscriptionProvider({
     protocol: providerProtocols.anthropic,
     config,
     client: anthropicClient.client,
-    catalogKey: anthropicClient.catalogKey,
+    modelListKey: anthropicClient.modelListKey,
   });
   return providerRegistryFrom({
     configurations: [openai, anthropic],
@@ -29,19 +29,19 @@ const make = Effect.gen(function* () {
         provider: "openai",
         client: openaiClient.forRun,
         accountClient: openaiClient.forAccount,
-        catalogWindow: openai.contextWindow,
+        modelListWindow: openai.contextWindow,
       }),
       createSubscriptionRuntime({
         provider: "anthropic",
         client: anthropicClient.forRun,
         accountClient: anthropicClient.forAccount,
-        catalogWindow: anthropic.contextWindow,
+        modelListWindow: anthropic.contextWindow,
       }),
     ],
   });
 });
 
-/** Sign-in, model catalogs and runtimes of both subscription providers, over the stored accounts. */
+/** Sign-in, model lists and runtimes of both subscription providers, over the stored accounts. */
 export const SubscriptionProviderRegistry = Layer.effect(ProviderRegistry, make).pipe(
   Layer.provide(SubscriptionAccountClients.layer),
 );

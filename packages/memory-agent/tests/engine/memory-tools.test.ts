@@ -1,9 +1,9 @@
 import { layer } from "@effect/vitest";
 import { Context, Effect, Layer } from "effect";
 import { expect } from "vite-plus/test";
-import { Graph } from "../../src/memory/graph.ts";
+import { MemoryLinkSearch } from "../../src/memory/link-search.ts";
 import { Interpretations } from "../../src/memory/interpretations.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { MemoryEntries } from "../../src/memory/entries.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import {
   MemoryTools,
@@ -19,8 +19,8 @@ import { TestEnv } from "../support/test-env.ts";
 const environment = Effect.gen(function* () {
   return {
     search: yield* MemorySearch,
-    nodes: yield* Nodes,
-    graph: yield* Graph,
+    memoryEntries: yield* MemoryEntries,
+    linkSearch: yield* MemoryLinkSearch,
     interpretations: yield* Interpretations,
   };
 });
@@ -35,10 +35,10 @@ const callers = (tools: ReadonlyArray<RunTool>) => {
   };
 };
 
-/** Every project cross recall allows, with no other project for find_memory to name. */
+/** Every project cross-project memory search allows, with no other project for find_memory to name. */
 const everyAllowedProject = MemoryToolScope.AllowedProjects({ others: [] });
 
-/** A run's memory tools over `env`'s memory of every project cross recall allows. */
+/** A run's memory tools over `env`'s memory of every project cross-project memory search allows. */
 const reads = (env: MemoryToolEnvironment, projectId: string) =>
   callers(
     memoryRunTools({
@@ -69,7 +69,7 @@ layer(
         const envA = yield* environment;
         const envB = yield* second.use(environment);
         const append = (env: typeof envA, fixture: typeof first, text: string) =>
-          env.nodes.append({
+          env.memoryEntries.append({
             projectId: fixture.project.id,
             sessionId: fixture.session.id,
             kind: "user",

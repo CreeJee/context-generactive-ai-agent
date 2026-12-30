@@ -7,8 +7,8 @@ import { Schema } from "effect";
 
 /**
  * How approval-required tools (commands that do not only look, writes outside the project) are allowed.
- * `ask`: the user answers every call. `auto`: a classifier allows, asks or blocks each call first.
- * `full`: approval-required calls run immediately under the app's path and credential restrictions.
+ * `ask`: the user answers every call. `auto`: auto review allows, asks or blocks each call first.
+ * `full`: approval-required calls run immediately under the engine's path and credential restrictions.
  * `supervised`: as `ask`, and the user also answers every file change inside the project.
  *
  * A run works under its conversation's mode when the conversation has one, and under its
@@ -29,7 +29,7 @@ export const Project = Schema.Struct({
   id: Schema.String,
   root: Schema.String,
   name: Schema.String,
-  crossRecallExcluded: Schema.Boolean,
+  crossProjectMemorySearchExcluded: Schema.Boolean,
   permissionMode: PermissionMode,
   createdAt: Schema.String,
   /** When it was taken out of the sidebar; its memory is still there and still searched. */

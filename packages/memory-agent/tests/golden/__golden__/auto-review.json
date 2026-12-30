@@ -1,0 +1,216 @@
+{
+  "attempts": [],
+  "bindings": [],
+  "delegations": [],
+  "events": [],
+  "execution": [],
+  "goalState": [],
+  "interrupts": [
+    {
+      "interrupt_id": "interrupt-<id-6>",
+      "payload": {
+        "id": "interrupt-<id-6>",
+        "message": "검토 결과: ask",
+        "metadata": {
+          "payload": {
+            "arguments": "{\"script\":\"printf ask-me $1\",\"reason\":\"golden scenario\"}",
+            "askedBy": "review",
+            "reason": "검토 결과: ask",
+            "toolCallId": "review@<session>",
+            "toolName": "run_command"
+          }
+        },
+        "reason": "approval_request",
+        "responseSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "approved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "approved"
+          ],
+          "type": "object"
+        }
+      },
+      "response": {
+        "approved": true
+      },
+      "run_id": "<id-4>",
+      "status": "resolved",
+      "thread_id": "<session>"
+    }
+  ],
+  "memoryEntries": [
+    {
+      "detail": {},
+      "kind": "user",
+      "run_id": null,
+      "text": "golden:review"
+    },
+    {
+      "detail": {},
+      "kind": "assistant",
+      "run_id": "<id-4>",
+      "text": ""
+    },
+    {
+      "detail": {
+        "toolCallId": "review@<session>",
+        "toolName": "run_command"
+      },
+      "kind": "tool_call",
+      "run_id": "<id-4>",
+      "text": "run_command {\"script\":\"printf ask-me $1\",\"reason\":\"golden scenario\"}"
+    },
+    {
+      "detail": {
+        "approvalDecision": {
+          "decidedBy": "user",
+          "decision": "approved",
+          "reason": "사용자가 승인했습니다."
+        },
+        "ok": true,
+        "toolCallId": "review@<session>",
+        "toolName": "run_command"
+      },
+      "kind": "tool_result",
+      "run_id": "<id-4>",
+      "text": {
+        "command": "printf ask-me $1",
+        "durationMs": 0,
+        "exitCode": 0,
+        "shell": "<shell>",
+        "signal": null,
+        "status": "succeeded",
+        "stderr": "",
+        "stderrTruncated": false,
+        "stdout": "ask-me",
+        "stdoutTruncated": false,
+        "workdir": "."
+      }
+    },
+    {
+      "detail": {},
+      "kind": "assistant",
+      "run_id": "<id-5>",
+      "text": "review done"
+    }
+  ],
+  "metadata": [
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/model-handoff",
+      "value": {
+        "target": "[\"openai\",\"fast-1\",null]",
+        "type": "baseline"
+      }
+    }
+  ],
+  "notices": [],
+  "queue": [],
+  "runs": [
+    {
+      "cancel_requested": null,
+      "error": null,
+      "error_code": null,
+      "run_id": "<id-4>",
+      "status": "interrupted",
+      "thread_id": "<session>",
+      "usage": null
+    },
+    {
+      "cancel_requested": null,
+      "error": null,
+      "error_code": null,
+      "run_id": "<id-5>",
+      "status": "completed",
+      "thread_id": "<session>",
+      "usage": null
+    }
+  ],
+  "shown": [
+    {
+      "current": 1,
+      "display_format": 1,
+      "display_id": "<id-1>",
+      "first_message_seq": 0,
+      "seq": 0,
+      "thread_id": "<session>"
+    },
+    {
+      "current": 1,
+      "display_format": 1,
+      "display_id": "<id-2>",
+      "first_message_seq": 1,
+      "seq": 1,
+      "thread_id": "<session>"
+    },
+    {
+      "current": 1,
+      "display_format": 1,
+      "display_id": "<id-3>",
+      "first_message_seq": 3,
+      "seq": 2,
+      "thread_id": "<session>"
+    }
+  ],
+  "subagents": [],
+  "summary": [],
+  "threads": [
+    {
+      "messages": [
+        {
+          "content": "golden:review",
+          "createdAt": "<time>",
+          "id": "<id-1>",
+          "role": "user"
+        },
+        {
+          "content": null,
+          "createdAt": "<time>",
+          "finishReason": "tool_calls",
+          "id": "<id-2>",
+          "model": "scripted-1",
+          "role": "assistant",
+          "source": {
+            "api": "text",
+            "model": "scripted-1",
+            "provider": "scripted"
+          },
+          "toolCalls": [
+            {
+              "function": {
+                "arguments": "{\"script\":\"printf ask-me $1\",\"reason\":\"golden scenario\"}",
+                "name": "run_command"
+              },
+              "id": "review@<session>",
+              "type": "function"
+            }
+          ]
+        },
+        {
+          "content": "{\"workdir\":\".\",\"command\":\"printf ask-me $1\",\"shell\":\"<shell>\",\"status\":\"succeeded\",\"exitCode\":0,\"signal\":null,\"durationMs\":0,\"stdout\":\"ask-me\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false}",
+          "role": "tool",
+          "toolCallId": "review@<session>"
+        },
+        {
+          "content": "review done",
+          "createdAt": "<time>",
+          "finishReason": "stop",
+          "id": "<id-3>",
+          "model": "scripted-1",
+          "role": "assistant",
+          "source": {
+            "api": "text",
+            "model": "scripted-1",
+            "provider": "scripted"
+          }
+        }
+      ],
+      "thread_id": "<session>"
+    }
+  ],
+  "usage": []
+}

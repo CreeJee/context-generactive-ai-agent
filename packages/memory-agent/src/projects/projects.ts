@@ -4,7 +4,7 @@ import { SqlClient, SqlError, SqlSchema } from "effect/sql";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
-import { StorageRoot } from "../config/storage-root.ts";
+import { StorageFolder } from "../settings/storage-folder.ts";
 import { canonicalPathEffect, pathsOverlap } from "../files/paths.ts";
 import { PermissionMode, type ProjectPermissionMode, Project } from "./contracts.ts";
 
@@ -14,7 +14,7 @@ const ProjectRow = Schema.Struct({
   id: Schema.String,
   root: Schema.String,
   name: Schema.String,
-  cross_recall_excluded: Schema.Literals([0, 1]),
+  cross_project_memory_search_excluded: Schema.Literals([0, 1]),
   permission_mode: Schema.Literals(["ask", "auto"]),
   permission_full: Schema.Literals([0, 1]),
   created_at: Schema.String,
@@ -25,7 +25,7 @@ function toProject(decoded: typeof ProjectRow.Type): Project {
     id: decoded.id,
     root: decoded.root,
     name: decoded.name,
-    crossRecallExcluded: decoded.cross_recall_excluded === 1,
+    crossProjectMemorySearchExcluded: decoded.cross_project_memory_search_excluded === 1,
     permissionMode: decoded.permission_full === 1 ? "full" : decoded.permission_mode,
     createdAt: decoded.created_at,
     hiddenAt: decoded.hidden_at,
@@ -63,8 +63,8 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const crypto = yield* SecureRandom.SecureRandom;
   const sql = yield* SqlClient.SqlClient;
-  const storage = yield* StorageRoot;
-  const storageRoot = yield* canonicalPathEffect(storage.path).pipe(
+  const storage = yield* StorageFolder;
+  const storageFolder = yield* canonicalPathEffect(storage.path).pipe(
     Effect.mapError((cause) =>
       ProjectHostFailed.make({
         root: storage.path,
@@ -143,7 +143,7 @@ const make = Effect.gen(function* () {
       Request: Schema.Struct({ id: Schema.String, excluded: Schema.Literals([0, 1]) }),
       Result: ProjectRow,
       execute: ({ id, excluded }) =>
-        sql`UPDATE projects SET cross_recall_excluded = ${excluded} WHERE id = ${id} RETURNING *`,
+        sql`UPDATE projects SET cross_project_memory_search_excluded = ${excluded} WHERE id = ${id} RETURNING *`,
     }),
   );
   const permit = one(
@@ -232,14 +232,14 @@ const make = Effect.gen(function* () {
           Effect.fail(ProjectRootRejected.make({ root, reason: "not_directory" })),
           Effect.succeed(info.type !== "Directory"),
         );
-        if (pathsOverlap(root, storageRoot))
+        if (pathsOverlap(root, storageFolder))
           return yield* ProjectRootRejected.make({ root, reason: "overlaps_storage" });
 
         const project: Project = {
           id: yield* crypto.uuidV4(),
           root,
           name: path.basename(root) || root,
-          crossRecallExcluded: false,
+          crossProjectMemorySearchExcluded: false,
           permissionMode: "ask",
           createdAt: DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis)),
           hiddenAt: null,
@@ -252,7 +252,7 @@ const make = Effect.gen(function* () {
       }),
 
     /** R08: excluded projects keep their memory but are not searched from other projects. */
-    setCrossRecallExcluded: (id: string, excluded: boolean) =>
+    setCrossProjectMemorySearchExcluded: (id: string, excluded: boolean) =>
       exclude(id, { id, excluded: excluded ? 1 : 0 }),
 
     /** Choosing `auto` or `full` records the user's standing permission policy. */

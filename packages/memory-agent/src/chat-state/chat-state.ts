@@ -3,9 +3,9 @@ import { sessionMessages } from "../agent/history.ts";
 import { Attachments } from "../attachments/attachments.ts";
 import { threadMessages } from "../chat-store/thread-messages.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { Nodes } from "../memory/nodes.ts";
+import { MemoryEntries } from "../memory/entries.ts";
 import { serverRestartedCode, serverRestartedMessage } from "../agent/run-state.ts";
-import { endCutRunLogs } from "../workflow/durable-stream.ts";
+import { endDisconnectedRunLogs } from "../goals/durable-stream.ts";
 import { displayMessages } from "./display-messages.ts";
 
 const MissingThread = Schema.Struct({ id: Schema.String });
@@ -16,7 +16,7 @@ export type RestartedRun = typeof RestartedRun.Type;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const nodes = yield* Nodes;
+  const memoryEntries = yield* MemoryEntries;
   const attachments = yield* Attachments;
   const rows = yield* threadMessages;
 
@@ -24,13 +24,15 @@ const make = Effect.gen(function* () {
   // This keeps provider migration independent of any provider-side conversation state.
   const fallbackThread = (threadId: string) =>
     Effect.gen(function* () {
-      const session = yield* nodes.session(threadId);
+      const session = yield* memoryEntries.session(threadId);
       // Read the images first: the transcript is built in one synchronous pass.
-      const images = yield* attachments.forNodes(
-        session.filter((node) => node.kind === "user").map((node) => node.id),
+      const images = yield* attachments.forEntries(
+        session
+          .filter((memoryEntry) => memoryEntry.kind === "user")
+          .map((memoryEntry) => memoryEntry.id),
       );
-      return sessionMessages(session, (nodeId) =>
-        Option.getOrElse(HashMap.get(images, nodeId), () => []),
+      return sessionMessages(session, (memoryEntryId) =>
+        Option.getOrElse(HashMap.get(images, memoryEntryId), () => []),
       );
     });
 
@@ -51,7 +53,7 @@ const make = Effect.gen(function* () {
       LEFT JOIN chat_threads ON chat_threads.thread_id = sessions.id
       WHERE sessions.id = ${id} AND chat_threads.thread_id IS NULL`,
   });
-  /** Writes the session's thread as its nodes recorded it, unless the thread exists. */
+  /** Writes the session's thread as its memory entries recorded it, unless the thread exists. */
   const materialize = (threadId: string, updatedAt: number) =>
     Effect.flatMap(fallbackThread(threadId), (messages) =>
       sql`
@@ -64,12 +66,12 @@ const make = Effect.gen(function* () {
     );
 
   // Existing chat threads are authoritative and are never overwritten. The session id remains the
-  // thread id, so titles, memory nodes, attachments and URLs keep pointing at the same
+  // thread id, so titles, memory entries, attachments and URLs keep pointing at the same
   // conversation after the provider runtime migration.
   yield* sql.withTransaction(
     Effect.gen(function* () {
       const updatedAt = yield* Clock.currentTimeMillis;
-      // Sessions are rebuilt one after another: each reads its own nodes and attachments.
+      // Sessions are rebuilt one after another: each reads its own memory entries and attachments.
       yield* Effect.forEach(yield* missingThreads(), ({ id }) => materialize(id, updatedAt), {
         discard: true,
         concurrency: 1,
@@ -80,12 +82,12 @@ const make = Effect.gen(function* () {
   yield* display.prepare();
 
   /**
-   * The conversations whose last run the restart cuts: top-level ones the app's model answers, not
+   * The conversations whose last run the restart cuts: top-level ones the engine's model answers, not
    * archived, with a run no Goal bound. A subagent's thread is continued by its own recovery, and a
-   * Goal's run by its execution. A run that went on with a cut run and saved no step is not
+   * Goal's run by its execution. A run that went on with a disconnected run and saved no step is not
    * continued again.
    */
-  const cutConversations = SqlSchema.findAll({
+  const disconnectedConversations = SqlSchema.findAll({
     Request: Schema.Void,
     Result: RestartedRun,
     execute: () => sql`
@@ -98,8 +100,8 @@ const make = Effect.gen(function* () {
           SELECT latest.run_id FROM chat_runs latest WHERE latest.thread_id = run.thread_id
           ORDER BY latest.started_at DESC, latest.run_id DESC LIMIT 1
         )
-        AND NOT EXISTS (SELECT 1 FROM workflow_run_bindings binding WHERE binding.run_id = run.run_id)
-        AND NOT (run.continues_cut = 1 AND run.saved_steps = 0)
+        AND NOT EXISTS (SELECT 1 FROM goal_run_bindings binding WHERE binding.run_id = run.run_id)
+        AND NOT (run.resumes_disconnected = 1 AND run.saved_steps = 0)
       ORDER BY run.thread_id`,
   });
 
@@ -113,7 +115,7 @@ const make = Effect.gen(function* () {
   const [restarted] = yield* sql.withTransaction(
     Effect.all(
       [
-        cutConversations(),
+        disconnectedConversations(),
         sql`
         UPDATE chat_interrupts
         SET status = 'cancelled', resolved_at = ${restartedAt}
@@ -126,7 +128,7 @@ const make = Effect.gen(function* () {
             error = ${serverRestartedMessage},
             error_code = ${serverRestartedCode}
         WHERE status IN ('running', 'interrupted')`,
-        endCutRunLogs,
+        endDisconnectedRunLogs,
       ],
       { concurrency: 1 },
     ),

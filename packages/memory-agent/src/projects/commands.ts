@@ -10,7 +10,7 @@ import {
   Schema,
 } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { asRunFailed, type RunHook } from "../loop/run.ts";
+import { asRunFailed, type RunHook } from "../run-loop/run.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 
@@ -18,7 +18,7 @@ import { runTool, type RunTool } from "../tools/run-tool.ts";
  * The command lines a project is run with (its tests, build, lint, type check), kept as one list
  * per project. A run's model
  * finds them in the project's own files or by asking its task runner, saves them here, and every
- * later run of the project starts with the list. The app knows no task runner: what a line means
+ * later run of the project starts with the list. The engine knows no task runner: what a line means
  * is the model's to find out, so a list entry is a note and never a permission.
  */
 

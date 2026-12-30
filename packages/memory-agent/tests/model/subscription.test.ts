@@ -24,7 +24,7 @@ import {
   type StreamingOAuthClient,
 } from "../../src/model/subscription.ts";
 import { toPrompt } from "../../src/model/prompt.ts";
-import { DeferredTool, discoveryToolName } from "../../src/tools/discovery.ts";
+import { DeferredTool, readDeferredToolsName } from "../../src/tools/deferred.ts";
 import {
   decodeProviderEvent,
   NormalizedStreamEvent,
@@ -41,7 +41,7 @@ import {
   type SubscriptionClientFailure,
 } from "../../src/oauth/subscription-oauth.ts";
 import type { SubscriptionAccountProvider } from "../../src/providers/contracts.ts";
-import { cutFromOutside } from "../../src/runtime/shown-failure.ts";
+import { disconnectedFromOutside } from "../../src/runtime/shown-failure.ts";
 
 /**
  * The subscription model's stream contract: what it emits for the provider's events, which failures
@@ -774,11 +774,11 @@ describe("subscription language model", () => {
         const { code, message } = yield* shown(failure);
         expect(code).toBe("provider_auth_failed");
         expect(message).toBe(`OpenAI login could not be used: ${failure.code}`);
-        expect(cutFromOutside(code)).toBe(false);
+        expect(disconnectedFromOutside(code)).toBe(false);
       }
       const unreached = yield* shown(SubscriptionOAuthError.fromCode("transport_unavailable"));
       expect(unreached.code).toBe("provider_interrupted");
-      expect(cutFromOutside(unreached.code)).toBe(true);
+      expect(disconnectedFromOutside(unreached.code)).toBe(true);
     }),
   );
 
@@ -848,7 +848,7 @@ describe("subscription request body", () => {
               id: "call-1",
               type: "function",
               function: {
-                name: discoveryToolName,
+                name: readDeferredToolsName,
                 arguments: '{"toolNames":["delete_file","nope"]}',
               },
             },

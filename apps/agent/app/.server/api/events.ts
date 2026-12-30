@@ -1,14 +1,14 @@
 import { Effect } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
-import { AppEvents } from "memory-agent";
-import { AppApi } from "memory-agent/app-api";
+import { ChangeEvents } from "memory-agent";
+import { EngineApi } from "memory-agent/engine-api";
 
-/** The events group of `AppApi`: invalidation streams, ended when the page leaves or the server stops. */
+/** The events group of `EngineApi`: invalidation streams, ended when the page leaves or the server stops. */
 export const EventsApiHandlers = HttpApiBuilder.group(
-  AppApi,
+  EngineApi,
   "events",
   Effect.fn(function* (handlers) {
-    const events = yield* AppEvents;
+    const events = yield* ChangeEvents;
     return handlers.handleAll({
       all: () => events.allStream,
       project: ({ params: { project } }) => events.projectStream(project),

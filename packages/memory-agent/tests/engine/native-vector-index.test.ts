@@ -2,19 +2,19 @@ import { Effect, FileSystem, Layer, Logger, Path } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import { layer } from "@effect/vitest";
 import { expect } from "vite-plus/test";
-import { StorageRoot } from "../../src/config/storage-root.ts";
+import { StorageFolder } from "../../src/settings/storage-folder.ts";
 import { Database } from "../../src/db/database.ts";
 import { EmbedderRuntime, Embedder } from "../../src/memory/embedding/embedder.ts";
 import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
 
-/** The native vector index over a fresh storage root and database, for the test's Scope. */
+/** The native vector index over a fresh storage folder and database, for the test's Scope. */
 const nativeIndex = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "native-vector-factory-" });
   const foundation = Layer.mergeAll(
-    StorageRoot.layer(directory),
+    StorageFolder.layer(directory),
     Database.layer(path.join(directory, "memory.sqlite")),
     Layer.succeed(Embedder, {
       identity: "native-factory-fixture",

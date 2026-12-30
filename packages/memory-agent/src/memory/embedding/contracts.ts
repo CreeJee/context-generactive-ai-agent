@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { EmbeddingChoice, GpuCheck } from "../../config/contracts.ts";
+import { EmbeddingChoice, GpuCheck } from "../../settings/contracts.ts";
 import { JsonTaggedUnion } from "../../json-tagged-union.ts";
 
 /**
@@ -12,7 +12,7 @@ export const EmbeddingDevice = Schema.Literals(["cpu", "webgpu"]);
 export type EmbeddingDevice = typeof EmbeddingDevice.Type;
 
 /**
- * How the local model runs; chosen when the app starts. Each mode runs its own file of the model
+ * How the local model runs; chosen when the engine starts. Each mode runs its own file of the model
  * (`models.ts`).
  * - `cpu`: the quantized file on the CPU. It takes several cores while it works.
  * - `gpu`: the GPU file on WebGPU. A fraction of the CPU; for EmbeddingGemma 2 also about five times
@@ -27,7 +27,7 @@ export const DownloadProgress = Schema.Struct({ loaded: Schema.Finite, total: Sc
 export type DownloadProgress = typeof DownloadProgress.Type;
 
 /**
- * What a downloaded model is for: the embedding model the app runs, the reranker, or the gpu mode's
+ * What a downloaded model is for: the embedding model the engine runs, the reranker, or the gpu mode's
  * file that the settings page's WebGPU check loads. At most one download each.
  */
 export const DownloadPurpose = Schema.Literals(["embedding", "rerank", "gpu-check"]);
@@ -72,8 +72,8 @@ const MaintenanceOverview = Schema.Struct({
   version: Schema.Finite,
   status: Schema.Literals(["pending", "running", "completed", "failed"]),
   scanned: Schema.Finite,
-  repairedEdges: Schema.Finite,
-  suppressedEdges: Schema.Finite,
+  repairedLinks: Schema.Finite,
+  suppressedLinks: Schema.Finite,
   retiredTopics: Schema.Finite,
   error: Schema.NullOr(Schema.String),
 });
@@ -85,7 +85,7 @@ export const EmbeddingOverview = Schema.Struct({
   /** How it will run from the next start, with the settings as they are now. */
   next: EmbeddingMode,
   gpu: GpuState,
-  /** Nodes the running embedder has not embedded yet. */
+  /** Memory entries the running embedder has not embedded yet. */
   unindexed: Schema.Finite,
   maintenance: MaintenanceOverview,
 });

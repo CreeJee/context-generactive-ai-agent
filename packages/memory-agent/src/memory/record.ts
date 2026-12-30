@@ -15,14 +15,14 @@ import { Attachments } from "../attachments/attachments.ts";
 import { picturesIn } from "../attachments/previews.ts";
 import type { StoredMessage, StoredToolCall } from "../chat-store/schema.ts";
 import type { JsonValue } from "../json.ts";
-import { type AnsweredCall, asRunFailed, type RunHook, StepEnded } from "../loop/run.ts";
-import { RunEnd } from "../loop/store.ts";
+import { type AnsweredCall, asRunFailed, type RunHook, StepEnded } from "../run-loop/run.ts";
+import { RunEnd } from "../run-loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
-import { PermissionReviews } from "../permissions/reviews.ts";
+import { ApprovalDecisions } from "../approvals/reviews.ts";
 import type { ToolFailed } from "../tools/failure.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
-import { isDiscoveryCall } from "../tools/discovery.ts";
-import { Nodes, type NodeDetail } from "./nodes.ts";
+import { isReadDeferredToolsCall } from "../tools/deferred.ts";
+import { MemoryEntries, type MemoryEntryDetail } from "./entries.ts";
 import { refsInArguments } from "./refs.ts";
 
 export interface RunBinding {
@@ -30,15 +30,15 @@ export interface RunBinding {
   readonly sessionId: string;
   readonly runId: string;
   /**
-   * The node this run answers: the user statement, or in a subagent's session the parent's node its
-   * task came from. Assistant nodes get a `reply` edge to it; none gives them no edge. A Goal run
-   * admits its statement after the run is prepared, so it is read when a node needs it.
+   * The memory entry this run answers: the user statement, or in a subagent's session the parent's memory entry its
+   * task came from. Assistant memory entries get a `reply` memory link to it; none gives them no memory link. A Goal run
+   * admits its statement after the run is prepared, so it is read when a memory entry needs it.
    */
   readonly replyTo: Effect.Effect<Option.Option<string>>;
   /** Set when a Goal board child (Goal task agent, verifier, or conflict resolver) writes the run. */
   readonly boardRun?: boolean;
   /**
-   * Where the permission review of a call is kept, when not with the run's session under its call
+   * Where the auto review of a call is kept, when not with the run's session under its call
    * id: a subagent's reviews are kept with its parent session's, which the user answers on.
    */
   readonly reviewOf?: (toolCallId: string) => {
@@ -117,8 +117,8 @@ const partialReason = RunEnd.$match({
 const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
   const sql = yield* SqlClient.SqlClient;
   const attachments = yield* Attachments;
-  const nodes = yield* Nodes;
-  const reviews = yield* PermissionReviews;
+  const memoryEntries = yield* MemoryEntries;
+  const reviews = yield* ApprovalDecisions;
   const redactor = yield* SecretRedactor;
 
   /**
@@ -129,11 +129,11 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
   const hide = (text: string) =>
     Effect.map(redactor.redactText(text), (redaction) => redaction.text);
 
-  /** The review behind an approval-required call's result, when permission review decided it. */
+  /** The review behind an approval-required call's result, when auto review decided it. */
   // Read before a hook's check-and-append, which must not yield in between.
   const reviewOf =
     binding.reviewOf ?? ((toolCallId: string) => ({ sessionId: binding.sessionId, toolCallId }));
-  const permissionOf = (toolCallId: string) => {
+  const approvalDecisionOf = (toolCallId: string) => {
     const at = reviewOf(toolCallId);
     return Effect.map(reviews.latest(at.sessionId, at.toolCallId), (review) =>
       isTruthy(review)
@@ -148,31 +148,33 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
     runId: binding.runId,
   };
 
-  const source: NodeDetail = {
+  const source: MemoryEntryDetail = {
     ...optionalProperty("boardRun", binding.boardRun === true ? true : undefined),
   };
 
   /** The text has been through `hide` already. */
   const appendAssistant = (text: string, partial?: { reason: string }) =>
     Effect.flatMap(binding.replyTo, (replyTo) =>
-      nodes.append({
+      memoryEntries.append({
         ...base,
         kind: "assistant",
         text,
         detail:
           partial !== undefined ? { ...source, partial: true, reason: partial.reason } : source,
-        links: Option.toArray(Option.map(replyTo, (nodeId) => ({ kind: "reply", nodeId }))),
+        links: Option.toArray(
+          Option.map(replyTo, (memoryEntryId) => ({ kind: "reply", memoryEntryId })),
+        ),
       }),
     );
 
   /**
    * A step's tool calls with what the model said alongside them. Every write first hides what it
-   * will write, then checks and appends in one transaction, so two writers never both decide a node
+   * will write, then checks and appends in one transaction, so two writers never both decide a memory entry
    * is still missing.
    */
   const recordStep = (text: string, calls: ReadonlyArray<RecordedCall>) =>
     Effect.gen(function* () {
-      const permissions = yield* Effect.forEach(calls, ({ id }) => permissionOf(id), {
+      const approvalDecisions = yield* Effect.forEach(calls, ({ id }) => approvalDecisionOf(id), {
         concurrency: 1,
       });
       const [assistantText, callTexts, callRefs, resultTexts] = yield* Effect.all(
@@ -202,9 +204,11 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
         const recorded = HashMap.fromIterable(
           (yield* Effect.forEach(
             calls,
-            ({ id }) => nodes.toolNode(binding.sessionId, "tool_call", id),
+            ({ id }) => memoryEntries.toolEntry(binding.sessionId, "tool_call", id),
             { concurrency: 1 },
-          )).flatMap((node, index) => (isTruthy(node) ? [[calls[index].id, node] as const] : [])),
+          )).flatMap((memoryEntry, index) =>
+            isTruthy(memoryEntry) ? [[calls[index].id, memoryEntry] as const] : [],
+          ),
         );
         const needsAssistant = text.length > 0 || HashMap.size(recorded) < calls.length;
         const assistant = needsAssistant ? yield* appendAssistant(assistantText) : null;
@@ -213,41 +217,43 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
           calls,
           ({ id, name, result }, index) =>
             Effect.gen(function* () {
-              const callNode = yield* Option.match(HashMap.get(recorded, id), {
+              const callEntry = yield* Option.match(HashMap.get(recorded, id), {
                 onSome: Effect.succeed,
                 onNone: () =>
-                  nodes.append({
+                  memoryEntries.append({
                     ...base,
                     kind: "tool_call",
                     text: callTexts[index] ?? "",
                     detail: { toolName: name, toolCallId: id },
-                    links: isTruthy(assistant) ? [{ kind: "calls", nodeId: assistant.id }] : [],
+                    links: isTruthy(assistant)
+                      ? [{ kind: "calls", memoryEntryId: assistant.id }]
+                      : [],
                     refs: callRefs[index] ?? [],
                   }),
               });
               // Awaiting approval, or recorded already.
               if (
                 Option.isNone(result) ||
-                isTruthy(yield* nodes.toolNode(binding.sessionId, "tool_result", id))
+                isTruthy(yield* memoryEntries.toolEntry(binding.sessionId, "tool_result", id))
               )
                 return;
-              const resultNode = yield* nodes.append({
+              const resultEntry = yield* memoryEntries.append({
                 ...base,
                 // Keep the result in the run that made the call, so history shows them together.
-                runId: callNode.runId ?? binding.runId,
+                runId: callEntry.runId ?? binding.runId,
                 kind: "tool_result",
                 text: resultTexts[index] ?? "",
                 detail: {
                   toolName: name,
                   toolCallId: id,
                   ok: result.value.ok,
-                  permission: permissions[index],
+                  approvalDecision: approvalDecisions[index],
                 },
-                links: [{ kind: "returns", nodeId: callNode.id }],
+                links: [{ kind: "returns", memoryEntryId: callEntry.id }],
               });
-              // A drawing's picture is saved before this node exists; tying it here keeps cleanup
+              // A drawing's picture is saved before this memory entry exists; tying it here keeps cleanup
               // from deleting what the recorded result still points at.
-              yield* attachments.linkStored(resultNode.id, result.value.pictures);
+              yield* attachments.linkStored(resultEntry.id, result.value.pictures);
             }),
           { discard: true, concurrency: 1 },
         );
@@ -289,14 +295,14 @@ export const makeRecordingHook = Effect.fnUntraced(function* (
 ): Effect.fn.Return<
   RunHook,
   never,
-  Attachments | Nodes | PermissionReviews | SecretRedactor | SqlClient.SqlClient
+  Attachments | MemoryEntries | ApprovalDecisions | SecretRedactor | SqlClient.SqlClient
 > {
   const recorder = yield* recorderFor(binding);
 
   const stepCalls = (message: AssistantMessage, answered: ReadonlyArray<AnsweredCall>) =>
-    // Asking for a lazy tool's schema is not part of the work, so it is not remembered.
+    // Asking for a deferred tool's schema is not part of the work, so it is not remembered.
     (message.toolCalls ?? [])
-      .filter((call) => !isDiscoveryCall(call.function.name))
+      .filter((call) => !isReadDeferredToolsCall(call.function.name))
       .map((call): RecordedCall => ({
         ...recordedCallOf(call),
         result: Option.map(
@@ -306,8 +312,8 @@ export const makeRecordingHook = Effect.fnUntraced(function* (
       }));
 
   return {
-    // Nothing the run does next reads these nodes until it ends: a pointer to a tool result is only
-    // given once its node is found, and search indexes them after the run.
+    // Nothing the run does next reads these memory entries until it ends: a pointer to a tool result is only
+    // given once its memory entry is found, and search indexes them after the run.
     stepEnded: (scope, step) =>
       scope.inBackground(
         StepEnded.$match(step, {
@@ -341,7 +347,7 @@ export const makeRecordingHook = Effect.fnUntraced(function* (
 
 const make = Effect.gen(function* () {
   const context = yield* Effect.context<
-    Attachments | Nodes | PermissionReviews | SecretRedactor | SqlClient.SqlClient
+    Attachments | MemoryEntries | ApprovalDecisions | SecretRedactor | SqlClient.SqlClient
   >();
   return {
     /** The recording of one Effect AI run. */
@@ -349,7 +355,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** Records a chat run as memory nodes. The caller appends the user statement before starting it. */
+/** Records a chat run as memory entries. The caller appends the user statement before starting it. */
 export class Recorder extends Context.Service<Recorder, Effect.Success<typeof make>>()(
   "memory-agent/memory/record/Recorder",
 ) {

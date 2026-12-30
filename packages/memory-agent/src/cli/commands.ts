@@ -6,15 +6,15 @@ import { CliFailure, resolveProjectId } from "./project-reference.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../memory/evidence.ts";
 import { MemorySearch } from "../memory/search.ts";
 import { readOnlyMemoryLayer } from "./read-only-storage.ts";
-import { importStatus } from "./import-status.ts";
+import { conversationImportStatus } from "./import-status.ts";
 import { writableMemoryLayer } from "./writable-storage.ts";
-import { runImportPass } from "./import-run.ts";
+import { runConversationImport } from "./import-run.ts";
 import { compactStorage } from "./compact.ts";
 import { listCheckpoints, restoreCheckpoint } from "./checkpoints.ts";
 import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
-import { Checkouts } from "../imports/checkouts.ts";
+import { ProjectWorktrees } from "../conversation-imports/worktree-projects.ts";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
-import { defaultStorageRoot } from "../config/storage-root.ts";
+import { defaultStorageFolder } from "../settings/storage-folder.ts";
 
 /**
  * The memory commands, shared by both entry points: the standalone `bin/context-agent-cli.ts`
@@ -33,19 +33,19 @@ const encodeLine = <A>(value: A) => Schema.encodeEffect(jsonLine)(value).pipe(Ef
 /** One JSON line on stdout, the command's whole output contract. */
 const print = <A>(value: A) => Effect.flatMap(encodeLine(value), Console.log);
 
-/** `--storage`, else `$CONTEXT_AGENT_HOME`, else the default storage root. */
+/** `--storage`, else `$CONTEXT_AGENT_HOME`, else the default storage folder. */
 export const resolveStorage = (given: Option.Option<string>) =>
   Option.match(given, {
     onSome: (value) => Effect.succeed(value),
     onNone: () =>
-      Effect.flatMap(defaultStorageRoot, (fallback) =>
+      Effect.flatMap(defaultStorageFolder, (fallback) =>
         Config.String("CONTEXT_AGENT_HOME").pipe(Config.withDefault(fallback)),
       ),
   });
 
 /**
  * The `--storage` value the memory commands would parse out of raw arguments, before effect/cli
- * runs: the executable's entry must know the storage root to unpack the runtime into before it can
+ * runs: the executable's entry must know the storage folder to unpack the runtime into before it can
  * start the CLI. It reads the same token forms effect/cli's lexer and parser do (`--storage <value>`
  * and `--storage=<value>`, nothing after `--`) and keeps the first occurrence, as a second one fails
  * the command's parse anyway. What would parse as the flag's value stays in sync with the parser:
@@ -65,8 +65,8 @@ export const storageFlagValue = (args: ReadonlyArray<string>): Option.Option<str
   return Option.none();
 };
 
-/** The storage root the memory commands over these raw arguments would read and write. */
-export const resolveStorageRoot = (args: ReadonlyArray<string>) =>
+/** The storage folder the memory commands over these raw arguments would read and write. */
+export const resolveStorageFolder = (args: ReadonlyArray<string>) =>
   resolveStorage(storageFlagValue(args));
 
 /** The project flags plus the working directory the command was started in. */
@@ -136,11 +136,11 @@ const readEvidence = Command.make(
   "read-evidence",
   {
     id: Argument.String("id").pipe(
-      Argument.withDescription("node id to read, as find-memory returned it"),
+      Argument.withDescription("memory entry id to read, as find-memory returned it"),
     ),
     offset: Flag.Int("offset").pipe(
       Flag.withDescription(
-        "UTF-16 offset to read from; a match's matchedSpan.start resumes a node",
+        "UTF-16 offset to read from; a match's matchedSpan.start resumes a memory entry",
       ),
       Flag.withDefault(0),
     ),
@@ -160,17 +160,19 @@ const readEvidence = Command.make(
         Effect.provide(readOnlyMemoryLayer({ storage: root })),
       );
       if (page === null) {
-        return yield* CliFailure.make({ code: "node_not_found", detail: { id } });
+        return yield* CliFailure.make({ code: "memory_entry_not_found", detail: { id } });
       }
       yield* print(page);
     }),
-).pipe(Command.withDescription("read a node's original text with its provenance and changes"));
+).pipe(
+  Command.withDescription("read a memory entry's original text with its provenance and changes"),
+);
 
 const traceEvidence = Command.make(
   "trace-evidence",
   {
     id: Argument.String("id").pipe(
-      Argument.withDescription("node id to trace, as find-memory returned it"),
+      Argument.withDescription("memory entry id to trace, as find-memory returned it"),
     ),
     projectId: projectIdFlag,
     project: projectFlag,
@@ -188,7 +190,7 @@ const traceEvidence = Command.make(
         Effect.provide(readOnlyMemoryLayer({ storage: root })),
       );
       if (trace === null) {
-        return yield* CliFailure.make({ code: "node_not_found", detail: { id } });
+        return yield* CliFailure.make({ code: "memory_entry_not_found", detail: { id } });
       }
       yield* print(trace);
     }),
@@ -210,7 +212,7 @@ const listProjects = Command.make("projects", { storage: storageFlag }, ({ stora
         name: project.name,
         root: project.root,
         hidden: project.hiddenAt !== null,
-        crossRecallExcluded: project.crossRecallExcluded,
+        crossProjectMemorySearchExcluded: project.crossProjectMemorySearchExcluded,
       })),
     );
   }),
@@ -218,12 +220,12 @@ const listProjects = Command.make("projects", { storage: storageFlag }, ({ stora
   Command.withDescription("list the storage's projects, so a caller can name one by id or root"),
 );
 
-const importChats = Command.make(
+const importConversations = Command.make(
   "import",
   {
     interpret: Flag.Boolean("interpret").pipe(
       Flag.withDescription(
-        "queue the imported conversations for interpretation, which the app does later with a provider login (default: off)",
+        "queue the imported conversations for interpretation, which the engine does later with a provider login (default: off)",
       ),
       Flag.withDefault(false),
     ),
@@ -244,7 +246,7 @@ const importChats = Command.make(
   ({ importsHome, interpret, noIndex, storage }) =>
     Effect.gen(function* () {
       const root = yield* resolveStorage(storage);
-      const result = yield* runImportPass({ storage: root, interpret, noIndex }).pipe(
+      const result = yield* runConversationImport({ storage: root, interpret, noIndex }).pipe(
         Effect.scoped,
         // A command handler is its own composition root: the writable layer takes the storage
         // lock for this invocation and gives it back with the command.
@@ -264,7 +266,7 @@ const importChats = Command.make(
   ),
 );
 
-const importStatusCommand = Command.make(
+const conversationImportStatusCommand = Command.make(
   "import-status",
   {
     importsHome: Flag.String("imports-home").pipe(
@@ -278,11 +280,11 @@ const importStatusCommand = Command.make(
   ({ importsHome, storage }) =>
     Effect.gen(function* () {
       const root = yield* resolveStorage(storage);
-      const status = yield* importStatus({
+      const status = yield* conversationImportStatus({
         storage: root,
         importsHome: Option.getOrUndefined(importsHome),
       }).pipe(
-        // Read-only: no lock, so this answers while the app owns the storage folder.
+        // Read-only: no lock, so this answers while the engine owns the storage folder.
         // @effect-diagnostics-next-line strictEffectProvide:off
         Effect.provide(readOnlyMemoryLayer({ storage: root })),
       );
@@ -305,7 +307,7 @@ const compactCommand = Command.make("compact", { storage: storageFlag }, ({ stor
   }),
 ).pipe(
   Command.withDescription(
-    "shrink the database file by rewriting it without its free pages; close the app first. It takes about a minute for every 6 GB and needs free disk space up to twice the file's size",
+    "shrink the database file by rewriting it without its free pages; close the engine first. It takes about a minute for every 6 GB and needs free disk space up to twice the file's size",
   ),
 );
 
@@ -319,7 +321,7 @@ const sessionArgument = Argument.String("session").pipe(
  */
 const checkpointsLayer = (storage: string) =>
   Layer.provideMerge(
-    Layer.merge(WorkCheckpoints.layer, Checkouts.layer),
+    Layer.merge(WorkCheckpoints.layer, ProjectWorktrees.layer),
     readOnlyMemoryLayer({ storage }),
   );
 
@@ -379,14 +381,14 @@ const checkpointsCommand = Command.make("checkpoints").pipe(
  */
 const memoryCommands = (name: string) =>
   Command.make(name).pipe(
-    Command.withDescription("context-agent's memory without the app"),
+    Command.withDescription("context-agent's memory without the engine"),
     Command.withSubcommands([
       findMemory,
       readEvidence,
       traceEvidence,
       listProjects,
-      importChats,
-      importStatusCommand,
+      importConversations,
+      conversationImportStatusCommand,
       compactCommand,
       checkpointsCommand,
     ]),
@@ -415,21 +417,22 @@ export const runMemoryCli = (options: {
       StorageOpenFailed: (error) => refuse("storage_not_found", { storage: error.storage }),
       DatabaseSchemaRejected: (error) =>
         refuse("storage_schema_unsupported", { message: error.message }),
-      // The app (or another CLI) owns this storage folder; the import never takes it from them.
+      // The engine (or another CLI) owns this storage folder; the import never takes it from them.
       StorageLockHeld: (error) =>
         refuse("storage_locked", {
-          storage: error.storageRoot,
+          storage: error.storageFolder,
           port: String(error.port),
           instanceId: error.instanceId,
           pid: String(error.pid),
         }),
       StorageLockFailed: (error) =>
         refuse("storage_lock_failed", {
-          storage: error.storageRoot,
+          storage: error.storageFolder,
           cause: String(error.cause),
         }),
       DatabaseOpenError: (error) => refuse("storage_open_failed", { file: error.file }),
-      ImportWorkerFailed: (error) => refuse("import_failed", { reason: error.reason }),
+      ConversationImportWorkerFailed: (error) =>
+        refuse("conversation_import_failed", { reason: error.reason }),
     }),
     // Nothing reaches the terminal as an unexplained crash: an unexpected failure or defect still
     // prints one JSON line with its cause.

@@ -1,6 +1,6 @@
 /**
  * The memory search evaluation set: needs from recorded searches and from past rounds, pooled
- * results of several search systems, and grades from a model judge. It replaces "the nodes the
+ * results of several search systems, and grades from a model judge. It replaces "the memory entries the
  * model opened" as the only relevance signal, which rewarded returning what the search returned
  * then. Everything that holds memory text stays in <copy>/search-set; this prints counts and scores.
  *
@@ -11,7 +11,7 @@
  * rounds, pool, judge, then score; a new search system writes a run, judge grades what only it
  * returned, and score compares it with the others. `rerank` reorders other runs' top ids with a
  * local reranker model as another run. `user-statements` adds needs in the shape of a run's own lookup query,
- * and `rerank-inputs` runs the app's reranker over the app's candidates with its input made in several
+ * and `rerank-inputs` runs the engine's reranker over the engine's candidates with its input made in several
  * ways, a run each.
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
@@ -39,7 +39,7 @@ const model = Flag.String("model").pipe(
 );
 const provider = Flag.Literals("provider", SubscriptionAccountProvider.literals).pipe(
   Flag.withDescription(
-    "a subscription provider other than the selected one, set up in the app; name its model with --model",
+    "a subscription provider other than the selected one, set up in the engine; name its model with --model",
   ),
   Flag.optional,
 );
@@ -55,7 +55,7 @@ const TuningOverride = Schema.Struct({
   exactTextWeight: Schema.optional(Schema.Finite),
   otherProjectMerge: Schema.optional(Schema.Literals(["alternate", "append"])),
 });
-/** The app's tuning with the fields the flag names replaced. */
+/** The engine's tuning with the fields the flag names replaced. */
 const tuning = Flag.String("tuning").pipe(
   Flag.withDescription("JSON of search tuning fields to replace"),
   Flag.withSchema(Schema.fromJsonString(TuningOverride)),
@@ -97,16 +97,16 @@ const rounds = Command.make(
 );
 
 const pool = Command.make("pool", { copy }, ({ copy }) =>
-  searchRuns({ storage: copy, app: Option.some("app"), channels: true, rerank: false }),
+  searchRuns({ storage: copy, engine: Option.some("engine"), channels: true, rerank: false }),
 ).pipe(
-  Command.withDescription("the app search and the native read's vector, text and morph lists"),
+  Command.withDescription("the engine search and the native read's vector, text and morph lists"),
   Command.provide(({ copy }) =>
     copyLayer({ storage: copy, tuning: Option.none(), reranker: false }),
   ),
 );
 
-const appRun = Command.make(
-  "app-run",
+const engineRun = Command.make(
+  "engine-run",
   {
     copy,
     tuning,
@@ -116,9 +116,9 @@ const appRun = Command.make(
     ),
   },
   ({ copy, name, rerank }) =>
-    searchRuns({ storage: copy, app: Option.some(name), channels: false, rerank }),
+    searchRuns({ storage: copy, engine: Option.some(name), channels: false, rerank }),
 ).pipe(
-  Command.withDescription("the app search alone, with a tuning override, as another run"),
+  Command.withDescription("the engine search alone, with a tuning override, as another run"),
   Command.provide(({ copy, tuning, rerank }) =>
     copyLayer({ storage: copy, tuning, reranker: rerank }),
   ),
@@ -141,7 +141,7 @@ const rerank = Command.make(
       Flag.withDefault(10),
     ),
     maxTokens: Flag.Int("max-tokens").pipe(
-      Flag.withDescription("tokens of one query and node text pair"),
+      Flag.withDescription("tokens of one query and memory entry text pair"),
       Flag.withDefault(256),
     ),
     dtype: Flag.Literals("dtype", RerankDtype.literals).pipe(Flag.withDefault("fp32")),
@@ -187,7 +187,7 @@ const inputs = Command.make(
   ({ copy, name, depth }) => rerankInputs({ storage: copy, name, depth }),
 ).pipe(
   Command.withDescription(
-    "the app's reranker over the app's candidates, its input made in several ways, a run each",
+    "the engine's reranker over the engine's candidates, its input made in several ways, a run each",
   ),
   Command.provide(({ copy }) => copyDatabase(copy)),
 );
@@ -265,7 +265,7 @@ const searchSet = Command.make("search-set").pipe(
     rounds,
     userStatements,
     pool,
-    appRun,
+    engineRun,
     rerank,
     inputs,
     judge,

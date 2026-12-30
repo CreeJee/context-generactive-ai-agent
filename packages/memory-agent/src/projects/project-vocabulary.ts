@@ -1,13 +1,13 @@
 import { Array as Arr, Context, Effect, Layer, Match, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
-import { asRunFailed, type RunHook } from "../loop/run.ts";
+import { asRunFailed, type RunHook } from "../run-loop/run.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { VocabularyEntry, type WikiVocabularyEntry } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
-import { Workflows } from "../workflow/workflow.ts";
+import { GoalStates } from "../goals/goal-state.ts";
 import { ProjectVocabularyCommand } from "./vocabulary-command.ts";
 import {
   maxVocabularyEntries,
@@ -182,7 +182,7 @@ export interface VocabularyConversation {
 
 const make = Effect.gen(function* () {
   const wiki = yield* Wiki;
-  const workflows = yield* Workflows;
+  const goalStates = yield* GoalStates;
   const withoutEnglishName = yield* VocabularyEntriesWithoutEnglishName;
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
@@ -191,7 +191,7 @@ const make = Effect.gen(function* () {
     projectId,
     sessionId,
   }: VocabularyConversation) {
-    const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+    const goalInstanceId = yield* goalStates.goalInstanceId(sessionId);
     const overlay = yield* Option.match(Option.fromNullishOr(goalInstanceId), {
       onNone: () => Effect.succeedNone,
       onSome: (goal) => wiki.activeOverlay(projectId, goal),

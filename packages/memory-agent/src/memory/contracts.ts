@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-export const NodeKind = Schema.Literals([
+export const MemoryEntryKind = Schema.Literals([
   "user",
   "assistant",
   "tool_call",
@@ -12,4 +12,4 @@ export const NodeKind = Schema.Literals([
   /** A version of a session's Plan: where a Goal task session's instructions come from. */
   "plan",
 ]);
-export type NodeKind = typeof NodeKind.Type;
+export type MemoryEntryKind = typeof MemoryEntryKind.Type;

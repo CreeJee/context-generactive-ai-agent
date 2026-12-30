@@ -5,7 +5,7 @@ import { Effect, Exit, Result, Schema, Scope } from "effect";
 import { expect } from "vite-plus/test";
 import { assertPortAvailable } from "../../scripts/dev-process.ts";
 
-it.live("occupied frontend/backend ports fail without disturbing the existing listener", () =>
+it.live("occupied frontend/engine ports fail without disturbing the existing listener", () =>
   Effect.gen(function* () {
     for (const host of ["127.0.0.1", "localhost"]) {
       const occupant = yield* Scope.make();

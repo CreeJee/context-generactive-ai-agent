@@ -7,14 +7,14 @@ const temporaryPromptPlaces = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const projectRoot = yield* fs.makeTempDirectoryScoped({ prefix: "base-prompt-project-" });
-  const storageRoot = yield* fs.makeTempDirectoryScoped({ prefix: "base-prompt-storage-" });
+  const storageFolder = yield* fs.makeTempDirectoryScoped({ prefix: "base-prompt-storage-" });
   yield* fs.makeDirectory(path.join(projectRoot, ".agents"));
   return {
-    promptFilePlaces: { projectRoot, storageRoot },
+    promptFilePlaces: { projectRoot, storageFolder },
     writeProjectFile: (name: string, text: string) =>
       fs.writeFileString(path.join(projectRoot, ".agents", name), text),
     writeGlobalFile: (name: string, text: string) =>
-      fs.writeFileString(path.join(storageRoot, name), text),
+      fs.writeFileString(path.join(storageFolder, name), text),
   };
 });
 

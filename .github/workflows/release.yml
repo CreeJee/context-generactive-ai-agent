@@ -73,8 +73,8 @@ jobs:
           restore-keys: |
             cargo-${{ matrix.target }}-
 
-      # The developer's report webhook is embedded in the executable (docs/reporting.md). Only this
-      # step sees the secret; an unset secret builds an app without report delivery.
+      # The developer's report webhook is embedded in the executable (docs/problem-reports.md). Only
+      # this step sees the secret; an unset secret builds an engine without report delivery.
       - name: Build the executable
         working-directory: apps/agent
         env:

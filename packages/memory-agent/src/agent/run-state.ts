@@ -1,11 +1,11 @@
 import { Schema } from "effect";
 import {
   ProviderRetryView,
-  WorkflowActions,
-  WorkflowDisplay,
-  WorkflowExecutionState,
-  WorkflowState,
-} from "../workflow/contracts.ts";
+  GoalActions,
+  GoalDisplay,
+  GoalExecutionState,
+  GoalState,
+} from "../goals/contracts.ts";
 
 /**
  * Browser-safe shapes of the session run endpoints. This module imports no server code, so the
@@ -78,7 +78,7 @@ export const ContextView = Schema.Struct({
   compactionStage: Schema.NullOr(CompactionStage),
   /** Model-advertised input window, or a fallback used only for compaction. */
   windowTokens: Schema.Finite,
-  /** Whether windowTokens came from the selected model's catalog metadata. */
+  /** Whether windowTokens came from the selected model's model list metadata. */
   windowKnown: Schema.Boolean,
   /** Estimated conversation size past which the oldest messages are left out (`budgetFor(windowTokens).leaveOutAt`). */
   leaveOutAtTokens: Schema.Finite,
@@ -104,14 +104,14 @@ export const SessionRunState = Schema.Struct({
   ),
   context: ContextView,
   /** Durable Goal/Plan phase and artifacts for this conversation. */
-  workflow: WorkflowState,
-  /** A note beside the workflow that its state alone does not show. */
-  display: Schema.optionalKey(Schema.NullOr(WorkflowDisplay)),
-  execution: Schema.optionalKey(WorkflowExecutionState),
+  goalState: GoalState,
+  /** A note beside the Goal state that its state alone does not show. */
+  display: Schema.optionalKey(Schema.NullOr(GoalDisplay)),
+  execution: Schema.optionalKey(GoalExecutionState),
   /** The latest pending wait before resending a provider request that was never sent. */
   providerRetry: Schema.optionalKey(Schema.NullOr(ProviderRetryView)),
   /** Server decisions for this snapshot and requesting page; mutations recheck latest state. */
-  actions: WorkflowActions,
+  actions: GoalActions,
 });
 export type SessionRunState = typeof SessionRunState.Type;
 

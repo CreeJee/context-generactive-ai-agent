@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { healthyLoop, LoopHealth } from "../runtime/loop-health.ts";
-import { BoardAuthor } from "../workflow/goal-task.ts";
+import { healthyRetry, SupervisedRetryHealth } from "../runtime/supervised-retry.ts";
+import { BoardAuthor } from "../goals/goal-task.ts";
 import {
   type BoardGoalTaskState,
   type AllGoalTasksSuspendedInput,
@@ -21,7 +21,7 @@ const goalTask = (id: string, extra: Partial<BoardGoalTaskState> = {}): BoardGoa
 const board = (extra: Partial<AllGoalTasksSuspendedInput> = {}): AllGoalTasksSuspendedInput => ({
   active: true,
   goalPaused: false,
-  orchestration: healthyLoop,
+  orchestration: healthyRetry,
   goalChange: null,
   openDecisions: 0,
   goalTasks: [goalTask("a", { suspended }), goalTask("d", { status: "done" })],
@@ -48,7 +48,7 @@ describe("areAllGoalTasksSuspended", () => {
     ["paused Goal", { goalPaused: true }],
     [
       "stopped orchestration",
-      { orchestration: LoopHealth.cases.Exhausted.make({ error: "Boom" }) },
+      { orchestration: SupervisedRetryHealth.cases.Exhausted.make({ error: "Boom" }) },
     ],
     ["open decision", { openDecisions: 1 }],
     [

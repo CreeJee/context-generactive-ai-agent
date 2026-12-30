@@ -1,5 +1,5 @@
 import { Effect, FileSystem, Function as EffectFunction } from "effect";
-import { Checkouts, ProjectCheckout } from "../imports/checkouts.ts";
+import { ProjectWorktrees, ProjectWorktree } from "../conversation-imports/worktree-projects.ts";
 import type { Project } from "../projects/contracts.ts";
 import { projectUnder, type Session, type SessionSetting } from "./contracts.ts";
 
@@ -12,18 +12,20 @@ type Rooted = Pick<Project, "permissionMode" | "root">;
  *
  * A conversation made here had its folder checked when it was created, so it only has to be on
  * disk. A migrated conversation's folder is another tool's record of where it ran: git is asked,
- * at each run, whether it is the project's place in a checkout of the project's repository, as it
+ * at each run, whether it is the project's place in a worktree of the project's repository, as it
  * is asked for a new conversation. So a migrated conversation goes on in the worktree it ran in,
  * as an editor's own import of it does.
  */
 export const runFolder: {
   (
     session: Pick<Session, "worktreePath" | "importedFrom">,
-  ): (projectRoot: string) => Effect.Effect<string, never, FileSystem.FileSystem | Checkouts>;
+  ): (
+    projectRoot: string,
+  ) => Effect.Effect<string, never, FileSystem.FileSystem | ProjectWorktrees>;
   (
     projectRoot: string,
     session: Pick<Session, "worktreePath" | "importedFrom">,
-  ): Effect.Effect<string, never, FileSystem.FileSystem | Checkouts>;
+  ): Effect.Effect<string, never, FileSystem.FileSystem | ProjectWorktrees>;
 } = EffectFunction.dual(
   2,
   Effect.fnUntraced(function* (
@@ -33,8 +35,8 @@ export const runFolder: {
     const folder = session.worktreePath;
     if (folder === null) return projectRoot;
     if (session.importedFrom !== null) {
-      const checkout = yield* (yield* Checkouts).projectCheckout(projectRoot, folder);
-      return ProjectCheckout.$is("OtherCheckout")(checkout) ? checkout.path : projectRoot;
+      const worktree = yield* (yield* ProjectWorktrees).projectWorktree(projectRoot, folder);
+      return ProjectWorktree.$is("OtherWorktree")(worktree) ? worktree.path : projectRoot;
     }
     const fs = yield* FileSystem.FileSystem;
     const present = yield* fs.exists(folder).pipe(Effect.orElseSucceed(() => false));
@@ -49,11 +51,13 @@ export const runFolder: {
 export const projectForRun: {
   (
     session: SessionSetting,
-  ): <P extends Rooted>(project: P) => Effect.Effect<P, never, FileSystem.FileSystem | Checkouts>;
+  ): <P extends Rooted>(
+    project: P,
+  ) => Effect.Effect<P, never, FileSystem.FileSystem | ProjectWorktrees>;
   <P extends Rooted>(
     project: P,
     session: SessionSetting,
-  ): Effect.Effect<P, never, FileSystem.FileSystem | Checkouts>;
+  ): Effect.Effect<P, never, FileSystem.FileSystem | ProjectWorktrees>;
 } = EffectFunction.dual(2, <P extends Rooted>(project: P, session: SessionSetting) =>
   Effect.map(runFolder(project.root, session), (root): P => ({
     ...projectUnder(project, session),

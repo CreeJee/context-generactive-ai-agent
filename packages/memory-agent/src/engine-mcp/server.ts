@@ -23,27 +23,35 @@ import {
 } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
-import type { AppApi, AppRequestFailed, ProjectSummary, RunSummary } from "../acp/app-api.ts";
-import { SessionChange, type SubagentTranscript } from "../api/app-api/sessions.ts";
-import { ProjectKnowledgeJobCommand, ProjectKnowledgeJobsView } from "../api/app-api/projects.ts";
+import type {
+  EngineApi,
+  EngineRequestFailed,
+  ProjectSummary,
+  RunSummary,
+} from "../acp/engine-api.ts";
+import { SessionChange, type SubagentTranscript } from "../api/engine-api/sessions.ts";
+import {
+  ProjectKnowledgeJobCommand,
+  ProjectKnowledgeJobsView,
+} from "../api/engine-api/projects.ts";
 import {
   EmbeddingCommand,
   ImageSettingsCommand,
-  ImportCommand,
+  ConversationImportCommand,
   KagiCommand,
   BoardSettingsCommand,
   ScanCommand,
-} from "../api/app-api/settings.ts";
+} from "../api/engine-api/settings.ts";
 import {
-  CrossProviderMediaConsentMode,
+  CrossProviderImageConsentMode,
   EmbeddingChoice,
   GoalTaskConcurrency,
-  ContextEngineId,
+  ContextStrategyId,
   SummaryStartPercent,
-} from "../config/contracts.ts";
-import { StorageRoot } from "../config/storage-root.ts";
-import { ImportOverview } from "../imports/contracts.ts";
-import { ScanState } from "../improve/contracts.ts";
+} from "../settings/contracts.ts";
+import { StorageFolder } from "../settings/storage-folder.ts";
+import { ConversationImportOverview } from "../conversation-imports/contracts.ts";
+import { ScanState } from "../improvements/contracts.ts";
 import {
   BoardChange,
   type BoardChangeRefused,
@@ -55,10 +63,10 @@ import {
   type ShownDecision,
 } from "../goal-board-client/goal-board-client.ts";
 import { goalBranchOf } from "../goal-board-client/goal-branch.ts";
-import { AppEvents } from "../events/app-events.ts";
+import { ChangeEvents } from "../events/changes.ts";
 import { GoalMergeState, ProtectedBranches } from "../goal-board/contracts.ts";
 import { GoalTaskPendingReason, VerdictFailure } from "../goal-board/goal-task-failure-reasons.ts";
-import { BoardActions } from "../goal-board/board-actions.ts";
+import { BoardEdits } from "../goal-board/board-edits.ts";
 import { approveSpec } from "../goal-board/merge-queue.ts";
 import { GoalOrchestration } from "../goal-board/goal-orchestration.ts";
 import {
@@ -67,9 +75,9 @@ import {
   ModelDownload,
 } from "../memory/embedding/contracts.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../memory/evidence.ts";
-import type { Graph } from "../memory/graph.ts";
+import type { MemoryLinkSearch } from "../memory/link-search.ts";
 import type { Interpretations } from "../memory/interpretations.ts";
-import type { Nodes } from "../memory/nodes.ts";
+import type { MemoryEntries } from "../memory/entries.ts";
 import { MemorySearch } from "../memory/search.ts";
 import { closedJsonSchema } from "../model/tool-schema.ts";
 import { SubscriptionQuotaReport } from "../oauth/contracts.ts";
@@ -81,8 +89,8 @@ import {
   ProviderId,
   SubscriptionAccountProvider,
 } from "../providers/contracts.ts";
-import { CompatibleModelInput } from "../providers/openai-compatible-config.ts";
-import { roleSlotAccountMode } from "../providers/role-account-pins.ts";
+import { CompatibleEndpointModelInput } from "../providers/compatible-endpoint-settings.ts";
+import { roleSlotAccountMode } from "../providers/role-accounts.ts";
 import {
   type ListedProject,
   PermissionMode,
@@ -91,32 +99,32 @@ import {
 import { projectOfFolder } from "../projects/folder-project.ts";
 import { ProjectVocabulary } from "../projects/project-vocabulary.ts";
 import { EditVocabularyInput, editVocabularySpec } from "../projects/vocabulary-entries.ts";
-import { preReleaseBriefing } from "../questions/briefing.ts";
+import { preReleaseBriefing } from "../goal-board/pre-release-briefing.ts";
 import { sessionProjectFinder } from "../sessions/session-project.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
 import { allCopyText, domainQuestionBundles } from "../questions/markdown.ts";
 import { DomainQuestions } from "../questions/questions.ts";
-import { UserMessageDelivery } from "../queue/queue-state.ts";
+import { UserMessageDelivery } from "../queued-messages/queue-state.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
 import { type Adr, AdrStatus } from "../wiki/contracts.ts";
 import { type Overlay, Wiki } from "../wiki/wiki.ts";
-import { noGoalTasks } from "../workflow/goal-task.ts";
+import { noGoalTasks } from "../goals/goal-task.ts";
 import { engineMcpToken, mcpTokenFile } from "./token.ts";
 import { waitForBoard } from "./wait-board.ts";
 
-/** The services the memory tools read with: the search, and what reading and tracing a node use. */
-type MemoryReads = MemorySearch | Nodes | Graph | Interpretations;
+/** The services the memory tools read with: the search, and what reading and tracing a memory entry use. */
+type MemoryReads = MemorySearch | MemoryEntries | MemoryLinkSearch | Interpretations;
 
 /** What the wiki tools use: the wiki, the vocabulary, and the store that names a conversation's Goal. */
 type WikiUses = Wiki | ProjectVocabulary | SqlClient.SqlClient;
 
 /** What the question, briefing and Overlay tools use besides the wiki's. */
-type FactoryUses = DomainQuestions | BoardActions | GoalOrchestration | AppEvents;
+type FactoryUses = DomainQuestions | BoardEdits | GoalOrchestration | ChangeEvents;
 
 type ToolAnswer = Effect.Effect<
   CallToolResult,
-  AppRequestFailed,
+  EngineRequestFailed,
   | MemoryReads
   | WikiUses
   | FactoryUses
@@ -131,30 +139,30 @@ const destructiveTool = { readOnlyHint: false, destructiveHint: true, openWorldH
 /**
  * The engine's MCP endpoint: Goals, their boards and stored memory as tools for other agents (a
  * Claude or Codex thread in t3code, any MCP client on this computer). The tools hold no engine
- * logic: the board goes through the app's HTTP API as the `/board` command does, and memory
+ * logic: the board goes through the engine's HTTP API as the `/board` command does, and memory
  * through the same search `find_memory` runs.
  */
 
-/** The app API calls the tools make: the board's, and the ones that list Goals. */
+/** The engine API calls the tools make: the board's, and the ones that list Goals. */
 export type EngineMcpApi = GoalBoardApi &
   Pick<
-    AppApi,
+    EngineApi,
     | "version"
     | "sessionState"
     | "sessions"
     | "createSession"
-    | "changeWorkflow"
+    | "changeGoalState"
     | "models"
     | "subscriptionAccounts"
     | "selectAccount"
-    | "compatibleAccounts"
-    | "selectCompatibleAccount"
+    | "compatibleEndpoints"
+    | "selectCompatibleEndpoint"
     | "selectDefaultModel"
     | "setRoleModel"
     | "setSessionModel"
     | "accountQuota"
     | "boardSettings"
-    | "skillRouterSettings"
+    | "skillSelectionSettings"
     | "improvementModelSettings"
     | "selectedModel"
     | "listedProjects"
@@ -167,16 +175,16 @@ export type EngineMcpApi = GoalBoardApi &
     | "setBoardSettings"
     | "conversationSettings"
     | "setConversationSettings"
-    | "recallSettings"
-    | "setRecallSettings"
+    | "memorySearchSettings"
+    | "setMemorySearchSettings"
     | "embeddingSettings"
     | "embeddingAction"
     | "modelDownloads"
     | "retryModelDownload"
     | "interpretationSettings"
     | "retryInterpretation"
-    | "importSettings"
-    | "importAction"
+    | "conversationImports"
+    | "editConversationImports"
     | "kagiSettings"
     | "kagiAction"
     | "imageSettings"
@@ -187,18 +195,18 @@ export type EngineMcpApi = GoalBoardApi &
     | "createCompatibleEndpoint"
     | "connectCompatibleEndpoint"
     | "removeCompatibleEndpoint"
-    | "discoverCompatibleModels"
-    | "saveCompatibleModel"
-    | "removeCompatibleModel"
-    | "testCompatibleModel"
+    | "discoverCompatibleEndpointModels"
+    | "saveCompatibleEndpointModel"
+    | "removeCompatibleEndpointModel"
+    | "testCompatibleEndpointModel"
     | "subagentStatuses"
     | "subagentTranscript"
     | "messageSubagent"
     | "goalTaskFolder"
     | "answerApproval"
-    | "enqueue"
-    | "queue"
-    | "removeQueued"
+    | "addQueuedMessage"
+    | "queuedMessages"
+    | "removeQueuedMessage"
     | "setSessionPermissionMode"
     | "sessionSkills"
     | "setDisabledSkills"
@@ -330,8 +338,7 @@ const ListAccountsInput = Schema.Struct({
   provider: Schema.optionalKey(AccountProvider),
   includeModels: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description:
-        "True includes each signed-in provider's or endpoint's selectable model catalog.",
+      description: "True includes each signed-in provider's or endpoint's selectable model list.",
     }),
   ),
 });
@@ -342,15 +349,15 @@ const SelectAccountInput = Schema.Struct({
   }),
 });
 const ModelSelectionTarget = Schema.Literals(["default", ...ModelRole.literals, "conversation"]);
-const SetModelSelectionInput = Schema.Struct({
+const EditModelSelectionInput = Schema.Struct({
   target: ModelSelectionTarget.annotate({
     description:
-      "Which model slot to update: default (the app's global selected model), planner, executor, verifier, skillRouter, improvement, or conversation.",
+      "Which model slot to update: default (the engine's global selected model), planner, goalTaskAgent, verifier, skillSelection, improvement, or conversation.",
   }),
   conversation: Schema.optionalKey(Conversation),
   model: Schema.NullOr(ModelSelection).annotate({
     description:
-      "Model selection ({ provider, model, reasoningEffort, account? }; account is required for openai-compatible and optional on roles/conversations for anthropic/openai to pin a profile id or label), or null (turns skillRouter off; clears a role or conversation override to follow the default model; not allowed for default).",
+      "Model selection ({ provider, model, reasoningEffort, account? }; account is required for openai-compatible and optional on roles/conversations for anthropic/openai to pin an account id or label), or null (turns skillSelection off; clears a role or conversation override to follow the default model; not allowed for default).",
   }),
 });
 const ReadEvidenceInput = Schema.Struct({ ...readEvidence.parameters.fields, folder: Folder });
@@ -380,12 +387,12 @@ const EngineSettingsEdit = Schema.Union([
     summaryStartPercent: SummaryStartPercent,
   }),
   Schema.Struct({
-    setting: Schema.Literal("context_engine"),
-    contextEngine: ContextEngineId,
+    setting: Schema.Literal("context_strategy"),
+    contextStrategy: ContextStrategyId,
   }),
   Schema.Struct({
-    setting: Schema.Literal("recall"),
-    crossProjectRecall: Schema.optionalKey(Schema.Boolean),
+    setting: Schema.Literal("memory_search"),
+    crossProjectMemorySearch: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({
     setting: Schema.Literal("embedding_mode"),
@@ -398,8 +405,8 @@ const EngineSettingsEdit = Schema.Union([
   }),
   Schema.Struct({ setting: Schema.Literal("retry_interpretation") }),
   Schema.Struct({
-    setting: Schema.Literal("imports"),
-    action: Schema.Literals(["run", "enable", "disable", "restart_watch", "set_interpret"]),
+    setting: Schema.Literal("conversation_imports"),
+    action: Schema.Literals(["run", "enable", "disable", "restart", "set_interpret"]),
     interpret: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({
@@ -411,8 +418,8 @@ const EngineSettingsEdit = Schema.Union([
     enabled: Schema.Boolean,
   }),
   Schema.Struct({
-    setting: Schema.Literal("cross_provider_media"),
-    mode: CrossProviderMediaConsentMode,
+    setting: Schema.Literal("cross_provider_image"),
+    mode: CrossProviderImageConsentMode,
   }),
   Schema.Struct({
     setting: Schema.Literal("improvement_scan"),
@@ -437,7 +444,7 @@ const ReadProjectInput = Schema.Union([
   }),
   ProjectFolder,
 ]);
-const ConfigureProjectInput = Schema.Union([
+const EditProjectInput = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("register"),
     folder: Folder,
@@ -447,7 +454,7 @@ const ConfigureProjectInput = Schema.Union([
     project: Schema.optionalKey(Schema.NonEmptyString),
     folder: Schema.optionalKey(Folder),
     permissionMode: Schema.optionalKey(ProjectPermissionMode),
-    crossRecallExcluded: Schema.optionalKey(Schema.Boolean),
+    crossProjectMemorySearchExcluded: Schema.optionalKey(Schema.Boolean),
     hidden: Schema.optionalKey(Schema.Boolean),
     protectedBranches: Schema.optionalKey(ProtectedBranches),
   }),
@@ -481,7 +488,7 @@ const CompatibleEndpointChange = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("write_model"),
     endpoint: Schema.NonEmptyString,
-    model: CompatibleModelInput,
+    model: CompatibleEndpointModelInput,
   }),
   Schema.Struct({
     action: Schema.Literal("remove_model"),
@@ -494,9 +501,9 @@ const CompatibleEndpointChange = Schema.Union([
     modelId: Schema.NonEmptyString,
   }),
 ]);
-const ConfigureCompatibleEndpointInput = Schema.Struct({ change: CompatibleEndpointChange });
+const EditProviderAccountInput = Schema.Struct({ change: CompatibleEndpointChange });
 
-const ReadGoalAgentsInput = Schema.Struct({
+const ReadSubagentsInput = Schema.Struct({
   conversation: Conversation,
   subagent: Schema.optionalKey(
     Schema.NonEmptyString.annotate({
@@ -519,7 +526,7 @@ const ReadGoalAgentsInput = Schema.Struct({
   ),
 });
 
-const ControlGoalSessionCommand = Schema.Union([
+const ControlConversationCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("answer_approval"),
     approvalId: Schema.NonEmptyString,
@@ -531,13 +538,13 @@ const ControlGoalSessionCommand = Schema.Union([
     text: Schema.NonEmptyString,
   }),
   Schema.Struct({
-    action: Schema.Literal("enqueue_message"),
+    action: Schema.Literal("add_queued_message"),
     text: Schema.NonEmptyString,
     delivery: Schema.optionalKey(UserMessageDelivery),
   }),
-  Schema.Struct({ action: Schema.Literal("read_queue") }),
+  Schema.Struct({ action: Schema.Literal("read_queued_messages") }),
   Schema.Struct({
-    action: Schema.Literal("remove_queued"),
+    action: Schema.Literal("remove_queued_message"),
     messageId: Schema.NonEmptyString,
   }),
   Schema.Struct({
@@ -556,12 +563,12 @@ const ControlGoalSessionCommand = Schema.Union([
   Schema.Struct({ action: Schema.Literal("cancel_run") }),
   Schema.Struct({ action: Schema.Literal("compact") }),
 ]);
-const ControlGoalSessionInput = Schema.Struct({
+const ControlConversationInput = Schema.Struct({
   conversation: Conversation,
-  command: ControlGoalSessionCommand,
+  command: ControlConversationCommand,
 });
 
-const ManageKnowledgeJobsInput = Schema.Struct({
+const ControlKnowledgeJobsInput = Schema.Struct({
   folder: Schema.optionalKey(Folder),
   projectId: Schema.optionalKey(
     Schema.String.annotate({
@@ -578,17 +585,17 @@ const encodeKnowledgeJobsView = Schema.encodeEffect(ProjectKnowledgeJobsView);
 const instructions = `Tools of the context-agent engine on this computer: its Goals, their boards, and its stored memory.
 A Goal belongs to one engine conversation. Its Goal board shows the Goal tasks of its Plan; when the Plan is approved the board runs and Goal task agents work the Goal tasks in their own git worktrees.
 Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with edit_goal_board (a Goal task, the Plan, or the board as a whole), wait on a board without polling with wait_goal_board (it returns when the board needs you or changes), and answer a decision the board waits for with answer_developer_decision. A change acts at once, as a person's change on the board does; the engine refuses what a Goal task's state does not allow and answers with a reason code.
-Inspect a Goal's subagents, Goal task worktree folder and transcript with read_goal_agents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_goal_session.
+Inspect a Goal's subagents, Goal task worktree folder and transcript with read_subagents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_conversation.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user statement it answered, with the corrections made since, with trace_evidence.
 Read the project's wiki (domain pages and rules, ADRs, vocabulary) with list_wiki, read_wiki_page and read_vocabulary; pass a conversation to see its Goal's Overlay on top of Base. Add, change or remove a word as the user confirmed it with edit_vocabulary.
 A Goal's domain questions read with read_domain_questions (copy-paste text per role) and take an answer with answer_domain_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
-Read and edit global engine settings with read_engine_settings and edit_engine_settings, and manage registered projects and protected branches with list_projects, read_project and configure_project.
-list_provider_accounts shows each provider's subscription accounts, compatible endpoints (with URL, key presence and registered models), quota, optional model catalogs and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; set_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, executor, verifier, skillRouter, improvement); configure_compatible_endpoint manages compatible endpoints, renames accounts/endpoints, discovers models, registers/removes models and tests models without ever taking or returning credentials.`;
+Read and edit global engine settings with read_engine_settings and edit_engine_settings, and manage registered projects and protected branches with list_projects, read_project and edit_project.
+list_provider_accounts shows each provider's subscription accounts, compatible endpoints (with URL, key presence and registered models), quota, optional model lists and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; edit_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, goalTaskAgent, verifier, skillSelection, improvement); edit_provider_account manages compatible endpoints, renames accounts/endpoints, discovers models, registers/removes models and tests models without ever taking or returning credentials.`;
 
 const jsonText = Schema.fromJsonString(Schema.Unknown);
 const encodeEmbedding = Schema.encodeEffect(EmbeddingOverview);
 const encodeDownloads = Schema.encodeEffect(Schema.Array(ModelDownload));
-const encodeImports = Schema.encodeEffect(ImportOverview);
+const encodeConversationImports = Schema.encodeEffect(ConversationImportOverview);
 const encodeScanState = Schema.encodeEffect(ScanState);
 
 const TRANSCRIPT_TEXT_LIMIT = 16_000;
@@ -659,10 +666,10 @@ const answered = <A>(value: A, isError = false) =>
 const refused = <A>(value: A) => answered(value, true);
 
 /** The Goal of a conversation's state: none in Chat or before one is written. */
-const goalOf = ({ workflow }: RunSummary) =>
-  workflow.phase === "chat" || workflow.goal === null
+const goalOf = ({ goalState }: RunSummary) =>
+  goalState.phase === "chat" || goalState.goal === null
     ? null
-    : { statement: workflow.goal.statement, status: workflow.goal.status };
+    : { statement: goalState.goal.statement, status: goalState.goal.status };
 
 /** A decision as the model reads it: what it asks under `kind`, its facts apart, no `_tag`. */
 const decisionView = (decision: ShownDecision) => ({
@@ -674,9 +681,9 @@ const decisionView = (decision: ShownDecision) => ({
   choices: decision.choices,
 });
 
-type PendingApproval = AppApi["approvals"] extends (
+type PendingApproval = EngineApi["approvals"] extends (
   sessionId: string,
-) => Effect.Effect<ReadonlyArray<infer Approval>, AppRequestFailed>
+) => Effect.Effect<ReadonlyArray<infer Approval>, EngineRequestFailed>
   ? Approval
   : never;
 
@@ -855,7 +862,7 @@ const unauthorized = () =>
  * it. The token is read (or made) once, here.
  */
 export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: EngineMcpApi) {
-  const storage = yield* StorageRoot;
+  const storage = yield* StorageFolder;
   const token = yield* engineMcpToken(storage.path);
   const context = yield* Effect.context<
     | MemoryReads
@@ -870,7 +877,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   );
   const board = goalBoard(api);
 
-  /** A folder as the app stores project roots: resolved through its links when it exists. */
+  /** A folder as the engine stores project roots: resolved through its links when it exists. */
   const realFolder = Effect.fn("EngineMcp.realFolder")(function* (folder: string) {
     const fileSystem = yield* FileSystem.FileSystem;
     const absolute = path.resolve(folder);
@@ -899,7 +906,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       goalInstanceId === null
         ? null
         : yield* goalBranchOf(project.root, goalInstanceId, running?.mode ?? null);
-    return { goalInstanceId, goalBranch, stageOnly: state.workflow.stageOnly ?? false };
+    return { goalInstanceId, goalBranch, stageOnly: state.goalState.stageOnly ?? false };
   });
 
   /** A project's open Plans, then its conversations with a draft Goal and no Plan yet. */
@@ -915,7 +922,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               title: listed.sessionTitle,
               goal: goalOf(state),
               plan: listed.plan,
-              order: listed.rank + 1,
+              order: listed.position + 1,
               boardRunning: listed.boardRunning,
               counts: listed.counts,
               awaitingApproval: listed.awaitingApproval.map(({ goalTaskId, title }) => ({
@@ -939,7 +946,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               goal !== null &&
               goal.status !== "completed" &&
               goal.status !== "failed" &&
-              state.workflow.plan === null;
+              state.goalState.plan === null;
             return draft
               ? Effect.map(goalIdsOf(project, session.id, false, state), (ids) => [
                   {
@@ -1012,7 +1019,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       goal: goalOf(state),
       goalInstanceId,
       goalBranch,
-      stageOnly: state.workflow.stageOnly ?? false,
+      stageOnly: state.goalState.stageOnly ?? false,
       ...(yield* boardView(shown, { goalBranch, ...optionalProperty("view", view) })),
       approvals: approvals.map(approvalView),
     };
@@ -1045,7 +1052,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     timeoutMs,
     waitForChange,
   }: typeof WaitBoardInput.Type) {
-    const events = yield* AppEvents;
+    const events = yield* ChangeEvents;
     const read = Effect.gen(function* () {
       const { answer, projectId } = yield* boardSnapshot(conversation);
       return { ...answer, overlay: yield* overlayOf(projectId, answer.goalInstanceId) };
@@ -1130,8 +1137,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   });
 
   /**
-   * A memory node's original page or its trace, read as the engine's own tools read it but only
-   * in the folder's project: a node of another project is not found.
+   * A memory entry's original page or its trace, read as the engine's own tools read it but only
+   * in the folder's project: a memory entry of another project is not found.
    */
   const memoryRead = <A, E>(
     id: string,
@@ -1178,7 +1185,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         goal_instance_id: Schema.NullOr(Schema.String),
       }),
       execute: (id) => sql`SELECT s.project_id, g.goal_instance_id FROM sessions s
-        LEFT JOIN workflow_goal_identities g ON g.session_id = s.id
+        LEFT JOIN goal_identities g ON g.session_id = s.id
         WHERE s.id = ${id}`,
     })(conversation).pipe(Effect.orElseSucceed(() => Option.none()));
     return Option.getOrNull(
@@ -1200,7 +1207,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     const identity = SqlSchema.findOneOption({
       Request: Schema.Struct({ projectId: Schema.String, conversation: Schema.String }),
       Result: Schema.Struct({ goal_instance_id: Schema.String }),
-      execute: (input) => sql`SELECT g.goal_instance_id FROM workflow_goal_identities g
+      execute: (input) => sql`SELECT g.goal_instance_id FROM goal_identities g
         JOIN sessions s ON s.id = g.session_id
         WHERE g.session_id = ${input.conversation} AND s.project_id = ${input.projectId}`,
     });
@@ -1266,7 +1273,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           knowledgeArticles: index.knowledgeArticles,
           adrs: index.adrs,
           vocabularyEntryCount: index.vocabularyEntryCount,
-          challengedProvenance: challenged.map(({ nodeId }) => nodeId),
+          challengedProvenance: challenged.map(({ memoryEntryId }) => memoryEntryId),
         });
       }),
     );
@@ -1367,10 +1374,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         : refused({ error: "conversation_not_found", conversation: input.conversation });
     const { conversation, projectId } = target.value;
     const before = yield* api.sessionState(conversation);
-    if (before.workflow.phase === "running")
+    if (before.goalState.phase === "running")
       return yield* refused({ error: "goal_already_running", conversation });
-    if (before.workflow.phase !== "planning" || input.stageOnly !== undefined)
-      yield* api.changeWorkflow(
+    if (before.goalState.phase !== "planning" || input.stageOnly !== undefined)
+      yield* api.changeGoalState(
         conversation,
         SessionChange.cases.Move.make({
           move: "goal",
@@ -1381,8 +1388,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     return yield* answered({
       conversation,
       projectId,
-      phase: after.workflow.phase,
-      stageOnly: after.workflow.stageOnly ?? false,
+      phase: after.goalState.phase,
+      stageOnly: after.goalState.stageOnly ?? false,
       goalInstanceId: Option.getOrNull(yield* goalInstanceOf(projectId, conversation)),
     });
   });
@@ -1498,8 +1505,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             : candidate.number === Number(number),
         );
         if (found === undefined) return yield* refused({ error: "question_not_found", question });
-        const actions = yield* BoardActions;
-        const events = yield* AppEvents;
+        const actions = yield* BoardEdits;
+        const events = yield* ChangeEvents;
         return yield* actions
           .answerQuestion({
             sessionId: conversation,
@@ -1558,7 +1565,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
       Effect.gen(function* () {
         const wiki = yield* Wiki;
-        const events = yield* AppEvents;
+        const events = yield* ChangeEvents;
         const goalOrchestration = yield* GoalOrchestration;
         /** The Overlay's status after the change, with the board told and its orchestration woken. */
         const changed = Effect.gen(function* () {
@@ -1598,14 +1605,14 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   const resolveAccountId = Effect.fn("EngineMcp.resolveAccountId")(function* (
     provider: ProviderId,
     account: string,
-  ): Effect.fn.Return<Result.Result<string, AccountResolutionFailure>, AppRequestFailed> {
-    const profiles: ReadonlyArray<{ readonly id: string; readonly label: string }> =
+  ): Effect.fn.Return<Result.Result<string, AccountResolutionFailure>, EngineRequestFailed> {
+    const accounts: ReadonlyArray<{ readonly id: string; readonly label: string }> =
       provider === "openai-compatible"
-        ? (yield* api.compatibleAccounts).accounts
-        : (yield* api.subscriptionAccounts(provider)).profiles;
-    const exact = profiles.find(({ id }) => id === account);
+        ? (yield* api.compatibleEndpoints).accounts
+        : (yield* api.subscriptionAccounts(provider)).accounts;
+    const exact = accounts.find(({ id }) => id === account);
     if (exact !== undefined) return Result.succeed(exact.id);
-    const byLabel = profiles.filter(({ label }) => label.toLowerCase() === account.toLowerCase());
+    const byLabel = accounts.filter(({ label }) => label.toLowerCase() === account.toLowerCase());
     if (byLabel.length > 1) {
       return Result.fail<AccountResolutionFailure>({
         error: "account_ambiguous",
@@ -1618,7 +1625,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       : Result.succeed(named.id);
   });
 
-  const catalogView = (target: { readonly provider: string; readonly account?: string }) =>
+  const modelListView = (target: { readonly provider: string; readonly account?: string }) =>
     api.models(target).pipe(
       Effect.map(({ models }) =>
         models.map(({ id, displayName, defaultReasoningEffort, supportedReasoningEfforts }) => ({
@@ -1631,7 +1638,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       Effect.option,
     );
 
-  const withOptionalCatalog = <A extends object, M>(
+  const withOptionalModelList = <A extends object, M>(
     base: A,
     models: Option.Option<ReadonlyArray<M>> | undefined,
   ) =>
@@ -1642,9 +1649,9 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           onSome: (list) => ({ ...base, models: list }),
         });
 
-  const readCompatibleSection = Effect.fnUntraced(function* (includeModels: boolean) {
-    const { accounts } = yield* api.compatibleAccounts;
-    const selectedCompatibleModel =
+  const readCompatibleEndpointSection = Effect.fnUntraced(function* (includeModels: boolean) {
+    const { accounts } = yield* api.compatibleEndpoints;
+    const selectedCompatibleEndpointModel =
       accounts.length === 0
         ? null
         : yield* api.models({ provider: "openai-compatible" }).pipe(
@@ -1655,9 +1662,9 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       accounts,
       Effect.fnUntraced(function* (endpoint) {
         const models = includeModels
-          ? yield* catalogView({ provider: "openai-compatible", account: endpoint.id })
+          ? yield* modelListView({ provider: "openai-compatible", account: endpoint.id })
           : undefined;
-        return withOptionalCatalog(
+        return withOptionalModelList(
           {
             id: endpoint.id,
             label: endpoint.label,
@@ -1671,12 +1678,12 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       }),
       { concurrency: "unbounded" },
     );
-    return { compatibleEndpoints, selectedCompatibleModel };
+    return { compatibleEndpoints, selectedCompatibleEndpointModel };
   });
 
   /**
    * Each subscription provider's accounts, compatible endpoints, quota, selected model, optional
-   * model catalogs and every role slot's model/mode. Never reads a token, apiKey or credential.
+   * model lists and every role slot's model/mode. Never reads a token, apiKey or credential.
    */
   const providerAccounts = Effect.fn("EngineMcp.providerAccounts")(function* (
     providerFilter: ProviderId | undefined,
@@ -1688,7 +1695,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         : providerFilter === "openai-compatible"
           ? []
           : [providerFilter];
-    const wantsCompatible = providerFilter === undefined || providerFilter === "openai-compatible";
+    const wantsCompatibleEndpoint =
+      providerFilter === undefined || providerFilter === "openai-compatible";
     const providerViews = yield* Effect.forEach(
       providers,
       Effect.fnUntraced(function* (provider) {
@@ -1702,11 +1710,11 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           ],
           { concurrency: "unbounded" },
         );
-        const models = includeModels ? yield* catalogView({ provider }) : undefined;
-        return withOptionalCatalog(
+        const models = includeModels ? yield* modelListView({ provider }) : undefined;
+        return withOptionalModelList(
           {
             provider,
-            profiles: accounts.profiles.map(({ id, label, selected }) => ({ id, label, selected })),
+            accounts: accounts.accounts.map(({ id, label, selected }) => ({ id, label, selected })),
             ...Option.match(quota, {
               onNone: () => ({ quotaUnavailable: true }),
               onSome: (report) => ({ quota: report.accounts, quotaCheckedAt: report.checkedAt }),
@@ -1718,24 +1726,26 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       }),
       { concurrency: "unbounded" },
     );
-    const compatibleSection = wantsCompatible
-      ? yield* readCompatibleSection(includeModels)
+    const compatibleEndpointSection = wantsCompatibleEndpoint
+      ? yield* readCompatibleEndpointSection(includeModels)
       : undefined;
-    const [boardSettings, skillRouter, improvement] = yield* Effect.all(
-      [api.boardSettings, api.skillRouterSettings, api.improvementModelSettings],
+    const [boardSettings, skillSelection, improvement] = yield* Effect.all(
+      [api.boardSettings, api.skillSelectionSettings, api.improvementModelSettings],
       { concurrency: "unbounded" },
     );
     const summary = {
       providers: providerViews,
       roleSlots: {
         planner: roleSlot("planner", boardSettings.roleModels.planner),
-        executor: roleSlot("executor", boardSettings.roleModels.executor),
+        goalTaskAgent: roleSlot("goalTaskAgent", boardSettings.roleModels.goalTaskAgent),
         verifier: roleSlot("verifier", boardSettings.roleModels.verifier),
-        skillRouter: roleSlot("skillRouter", skillRouter.model),
+        skillSelection: roleSlot("skillSelection", skillSelection.model),
         improvement: roleSlot("improvement", improvement.model),
       },
     };
-    return compatibleSection === undefined ? summary : { ...summary, ...compatibleSection };
+    return compatibleEndpointSection === undefined
+      ? summary
+      : { ...summary, ...compatibleEndpointSection };
   });
 
   const listProviderAccounts = Effect.fn("EngineMcp.listProviderAccounts")(function* ({
@@ -1753,7 +1763,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     const resolved = yield* resolveAccountId(provider, account);
     if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
     yield* provider === "openai-compatible"
-      ? api.selectCompatibleAccount(resolved.success)
+      ? api.selectCompatibleEndpoint(resolved.success)
       : api.selectAccount(provider, resolved.success);
     return yield* answered(yield* providerAccounts(provider, false));
   });
@@ -1767,7 +1777,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     chosen: ModelSelectionType | null,
   ): Effect.fn.Return<
     Result.Result<ModelSelectionType | null, AccountResolutionFailure>,
-    AppRequestFailed
+    EngineRequestFailed
   > {
     if (chosen === null) return Result.succeed<ModelSelectionType | null>(null);
     if (chosen.account === undefined) return Result.succeed<ModelSelectionType | null>(chosen);
@@ -1777,11 +1787,11 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   });
 
   /** Explicitly updates one model slot (global default, role slot, or conversation) without affecting others. */
-  const setModelSelection = Effect.fn("EngineMcp.setModelSelection")(function* ({
+  const editModelSelection = Effect.fn("EngineMcp.editModelSelection")(function* ({
     target,
     conversation,
     model,
-  }: typeof SetModelSelectionInput.Type) {
+  }: typeof EditModelSelectionInput.Type) {
     if (target === "conversation" && conversation === undefined) {
       return yield* refused({ error: "invalid_input", target });
     }
@@ -1809,10 +1819,16 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               answered({ target, conversation, model: saved.model ?? null }),
             ),
       ),
-      Match.whenOr("planner", "executor", "verifier", "skillRouter", "improvement", (role) =>
-        Effect.flatMap(api.setRoleModel(role, selection), (saved) =>
-          answered({ target, slot: roleSlot(role, saved) }),
-        ),
+      Match.whenOr(
+        "planner",
+        "goalTaskAgent",
+        "verifier",
+        "skillSelection",
+        "improvement",
+        (role) =>
+          Effect.flatMap(api.setRoleModel(role, selection), (saved) =>
+            answered({ target, slot: roleSlot(role, saved) }),
+          ),
       ),
       Match.exhaustive,
     );
@@ -1829,7 +1845,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   /**
    * What a project list shows of a project: enough to tell projects apart (names repeat, roots
    * do not) and to name one to read_project. `order` is its place in the order the Goal scheduler
-   * serves projects, counted from 0, and absent when the app has not placed it; `hidden` appears
+   * serves projects, counted from 0, and absent when the engine has not placed it; `hidden` appears
    * only on an archived project.
    */
   const projectSummary = (project: ListedProject, projectOrder: ReadonlyArray<string>) => {
@@ -1856,7 +1872,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       root: project.root,
       ...optionalProperty("order", order === -1 ? undefined : order),
       permissionMode: project.permissionMode,
-      crossRecallExcluded: project.crossRecallExcluded,
+      crossProjectMemorySearchExcluded: project.crossProjectMemorySearchExcluded,
       hiddenAt: project.hiddenAt,
       folderMissing: project.folderMissing,
       protectedBranches: boardSettings.protectedBranches,
@@ -1942,25 +1958,25 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       concurrency: { configured: boardSettings.configured, effective: boardSettings.effective },
     }));
     const readMemory = Effect.gen(function* () {
-      const [conversation, recall, embedding, downloads, interpretation, imports] =
+      const [conversation, memorySearch, embedding, downloads, interpretation, imports] =
         yield* Effect.all(
           [
             api.conversationSettings,
-            api.recallSettings,
+            api.memorySearchSettings,
             api.embeddingSettings,
             api.modelDownloads,
             api.interpretationSettings,
-            api.importSettings,
+            api.conversationImports,
           ],
           { concurrency: "unbounded" },
         );
       return {
         ...conversation,
-        recall: { crossProjectRecall: recall.crossProjectRecall },
+        memorySearch: { crossProjectMemorySearch: memorySearch.crossProjectMemorySearch },
         embedding: yield* encodeEmbedding(embedding).pipe(Effect.orDie),
         modelDownloads: yield* encodeDownloads(downloads).pipe(Effect.orDie),
         interpretation,
-        imports: yield* encodeImports(imports).pipe(Effect.orDie),
+        imports: yield* encodeConversationImports(imports).pipe(Effect.orDie),
       };
     });
     const readTools = Effect.gen(function* () {
@@ -1971,7 +1987,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         kagi,
         image: {
           enabled: image.imageGenerationEnabled,
-          crossProviderMediaConsent: image.crossProviderMediaConsent,
+          crossProviderImageConsent: image.crossProviderImageConsent,
         },
       };
     });
@@ -2044,17 +2060,21 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           answered({ setting: "summary_start", summaryStartPercent: saved.summaryStartPercent }),
         ),
       ),
-      Match.when({ setting: "context_engine" }, ({ contextEngine }) =>
-        Effect.flatMap(api.setConversationSettings({ contextEngine }), (saved) =>
-          answered({ setting: "context_engine", contextEngine: saved.contextEngine }),
+      Match.when({ setting: "context_strategy" }, ({ contextStrategy }) =>
+        Effect.flatMap(api.setConversationSettings({ contextStrategy }), (saved) =>
+          answered({ setting: "context_strategy", contextStrategy: saved.contextStrategy }),
         ),
       ),
-      Match.when({ setting: "recall" }, ({ crossProjectRecall }) =>
+      Match.when({ setting: "memory_search" }, ({ crossProjectMemorySearch }) =>
         Effect.flatMap(
-          api.setRecallSettings({
-            ...optionalProperty("crossProjectRecall", crossProjectRecall),
+          api.setMemorySearchSettings({
+            ...optionalProperty("crossProjectMemorySearch", crossProjectMemorySearch),
           }),
-          (saved) => answered({ setting: "recall", crossProjectRecall: saved.crossProjectRecall }),
+          (saved) =>
+            answered({
+              setting: "memory_search",
+              crossProjectMemorySearch: saved.crossProjectMemorySearch,
+            }),
         ),
       ),
       Match.when({ setting: "embedding_mode" }, ({ choice }) =>
@@ -2082,27 +2102,27 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           answered({ setting: "retry_interpretation", interpretation }),
         ),
       ),
-      Match.when({ setting: "imports" }, ({ action, interpret }) => {
+      Match.when({ setting: "conversation_imports" }, ({ action, interpret }) => {
         if (action === "set_interpret" && interpret === undefined) {
           return refused({
             error: "invalid_input",
-            setting: "imports",
+            setting: "conversation_imports",
             reason: "interpret required",
           });
         }
         const command = Match.value(action).pipe(
-          Match.when("run", () => ImportCommand.cases.run.make({})),
-          Match.when("enable", () => ImportCommand.cases.enable.make({})),
-          Match.when("disable", () => ImportCommand.cases.disable.make({})),
-          Match.when("restart_watch", () => ImportCommand.cases.restart_watch.make({})),
+          Match.when("run", () => ConversationImportCommand.cases.run.make({})),
+          Match.when("enable", () => ConversationImportCommand.cases.enable.make({})),
+          Match.when("disable", () => ConversationImportCommand.cases.disable.make({})),
+          Match.when("restart", () => ConversationImportCommand.cases.restart.make({})),
           Match.when("set_interpret", () =>
-            ImportCommand.cases.interpret.make({ interpret: interpret === true }),
+            ConversationImportCommand.cases.interpret.make({ interpret: interpret === true }),
           ),
           Match.exhaustive,
         );
-        return api.importAction(command).pipe(
-          Effect.flatMap((overview) => encodeImports(overview).pipe(Effect.orDie)),
-          Effect.flatMap((imports) => answered({ setting: "imports", imports })),
+        return api.editConversationImports(command).pipe(
+          Effect.flatMap((overview) => encodeConversationImports(overview).pipe(Effect.orDie)),
+          Effect.flatMap((imports) => answered({ setting: "conversation_imports", imports })),
         );
       }),
       Match.when({ setting: "kagi" }, ({ enabled }) =>
@@ -2121,20 +2141,20 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               setting: "image_generation",
               image: {
                 enabled: image.imageGenerationEnabled,
-                crossProviderMediaConsent: image.crossProviderMediaConsent,
+                crossProviderImageConsent: image.crossProviderImageConsent,
               },
             }),
         ),
       ),
-      Match.when({ setting: "cross_provider_media" }, ({ mode }) =>
+      Match.when({ setting: "cross_provider_image" }, ({ mode }) =>
         Effect.flatMap(
-          api.imageAction(ImageSettingsCommand.cases.cross_provider_media.make({ mode })),
+          api.imageAction(ImageSettingsCommand.cases.cross_provider_image.make({ mode })),
           (image) =>
             answered({
-              setting: "cross_provider_media",
+              setting: "cross_provider_image",
               image: {
                 enabled: image.imageGenerationEnabled,
-                crossProviderMediaConsent: image.crossProviderMediaConsent,
+                crossProviderImageConsent: image.crossProviderImageConsent,
               },
             }),
         ),
@@ -2153,12 +2173,12 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
   });
 
-  const manageKnowledgeJobs = Effect.fn("EngineMcp.manageKnowledgeJobs")(function* ({
+  const controlKnowledgeJobs = Effect.fn("EngineMcp.controlKnowledgeJobs")(function* ({
     folder,
     projectId,
     action = "status",
     retryFailed,
-  }: typeof ManageKnowledgeJobsInput.Type) {
+  }: typeof ControlKnowledgeJobsInput.Type) {
     if (projectId === undefined && folder === undefined) {
       return yield* refused({ error: "invalid_input", reason: "projectId or folder needed" });
     }
@@ -2271,8 +2291,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     return yield* answered({ project: yield* projectDetail(found, projectOrder) });
   });
 
-  const configureProject = Effect.fn("EngineMcp.configureProject")(function* (
-    input: typeof ConfigureProjectInput.Type,
+  const editProject = Effect.fn("EngineMcp.editProject")(function* (
+    input: typeof EditProjectInput.Type,
   ) {
     return yield* Match.value(input).pipe(
       Match.when({ action: "register" }, ({ folder }) =>
@@ -2289,7 +2309,14 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       ),
       Match.when(
         { action: "update" },
-        ({ project, folder, permissionMode, crossRecallExcluded, hidden, protectedBranches }) =>
+        ({
+          project,
+          folder,
+          permissionMode,
+          crossProjectMemorySearchExcluded,
+          hidden,
+          protectedBranches,
+        }) =>
           Effect.gen(function* () {
             if (project === undefined && folder === undefined) {
               return yield* refused({ error: "invalid_input", reason: "project or folder needed" });
@@ -2302,7 +2329,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             if (Result.isFailure(targetId)) return yield* refused(targetId.failure);
             const patch = {
               ...optionalProperty("permissionMode", permissionMode),
-              ...optionalProperty("crossRecallExcluded", crossRecallExcluded),
+              ...optionalProperty(
+                "crossProjectMemorySearchExcluded",
+                crossProjectMemorySearchExcluded,
+              ),
               ...optionalProperty("hidden", hidden),
             };
             if (Object.keys(patch).length > 0) {
@@ -2327,86 +2357,84 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
   });
 
-  const configureCompatibleEndpoint = Effect.fn("EngineMcp.configureCompatibleEndpoint")(
-    function* ({ change }: typeof ConfigureCompatibleEndpointInput.Type) {
-      return yield* Match.value(change).pipe(
-        Match.when({ action: "add_endpoint" }, ({ baseUrl, label }) =>
-          Effect.flatMap(
-            api.createCompatibleEndpoint({ baseUrl, ...optionalProperty("label", label) }),
-            () =>
-              Effect.flatMap(providerAccounts("openai-compatible", false), (view) =>
-                answered(view),
-              ),
-          ),
+  const editProviderAccount = Effect.fn("EngineMcp.editProviderAccount")(function* ({
+    change,
+  }: typeof EditProviderAccountInput.Type) {
+    return yield* Match.value(change).pipe(
+      Match.when({ action: "add_endpoint" }, ({ baseUrl, label }) =>
+        Effect.flatMap(
+          api.createCompatibleEndpoint({ baseUrl, ...optionalProperty("label", label) }),
+          () =>
+            Effect.flatMap(providerAccounts("openai-compatible", false), (view) => answered(view)),
         ),
-        Match.when({ action: "edit_endpoint" }, ({ endpoint, baseUrl }) =>
-          Effect.gen(function* () {
-            const resolved = yield* resolveAccountId("openai-compatible", endpoint);
-            if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
-            yield* api.connectCompatibleEndpoint(resolved.success, baseUrl);
-            return yield* answered(yield* providerAccounts("openai-compatible", false));
-          }),
-        ),
-        Match.when({ action: "rename" }, ({ provider, account, label }) =>
-          Effect.gen(function* () {
-            const resolved = yield* resolveAccountId(provider, account);
-            if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
-            yield* api.renameAccount(provider, resolved.success, label);
-            return yield* answered(yield* providerAccounts(provider, false));
-          }),
-        ),
-        Match.when({ action: "remove_endpoint" }, ({ endpoint }) =>
-          Effect.gen(function* () {
-            const resolved = yield* resolveAccountId("openai-compatible", endpoint);
-            if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
-            yield* api.removeCompatibleEndpoint(resolved.success);
-            return yield* answered(yield* providerAccounts("openai-compatible", false));
-          }),
-        ),
-        Match.when({ action: "discover_models" }, ({ endpoint }) =>
-          Effect.gen(function* () {
-            const resolved = yield* resolveAccountId("openai-compatible", endpoint);
-            if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
-            const { models } = yield* api.discoverCompatibleModels(resolved.success);
-            return yield* answered({ endpointId: resolved.success, models });
-          }),
-        ),
-        Match.when({ action: "write_model" }, ({ endpoint, model }) =>
-          Effect.gen(function* () {
-            const resolved = yield* resolveAccountId("openai-compatible", endpoint);
-            if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
-            yield* api.saveCompatibleModel(resolved.success, model);
-            return yield* answered(yield* providerAccounts("openai-compatible", true));
-          }),
-        ),
-        Match.when({ action: "remove_model" }, ({ endpoint, modelId }) =>
-          Effect.gen(function* () {
-            const resolved = yield* resolveAccountId("openai-compatible", endpoint);
-            if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
-            yield* api.removeCompatibleModel(resolved.success, modelId);
-            return yield* answered(yield* providerAccounts("openai-compatible", true));
-          }),
-        ),
-        Match.when({ action: "test_model" }, ({ endpoint, modelId }) =>
-          Effect.gen(function* () {
-            const resolved = yield* resolveAccountId("openai-compatible", endpoint);
-            if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
-            const result = yield* api.testCompatibleModel(resolved.success, modelId);
-            return yield* answered({ endpointId: resolved.success, modelId, ok: result.ok });
-          }),
-        ),
-        Match.exhaustive,
-      );
-    },
-  );
+      ),
+      Match.when({ action: "edit_endpoint" }, ({ endpoint, baseUrl }) =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveAccountId("openai-compatible", endpoint);
+          if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
+          yield* api.connectCompatibleEndpoint(resolved.success, baseUrl);
+          return yield* answered(yield* providerAccounts("openai-compatible", false));
+        }),
+      ),
+      Match.when({ action: "rename" }, ({ provider, account, label }) =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveAccountId(provider, account);
+          if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
+          yield* api.renameAccount(provider, resolved.success, label);
+          return yield* answered(yield* providerAccounts(provider, false));
+        }),
+      ),
+      Match.when({ action: "remove_endpoint" }, ({ endpoint }) =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveAccountId("openai-compatible", endpoint);
+          if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
+          yield* api.removeCompatibleEndpoint(resolved.success);
+          return yield* answered(yield* providerAccounts("openai-compatible", false));
+        }),
+      ),
+      Match.when({ action: "discover_models" }, ({ endpoint }) =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveAccountId("openai-compatible", endpoint);
+          if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
+          const { models } = yield* api.discoverCompatibleEndpointModels(resolved.success);
+          return yield* answered({ endpointId: resolved.success, models });
+        }),
+      ),
+      Match.when({ action: "write_model" }, ({ endpoint, model }) =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveAccountId("openai-compatible", endpoint);
+          if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
+          yield* api.saveCompatibleEndpointModel(resolved.success, model);
+          return yield* answered(yield* providerAccounts("openai-compatible", true));
+        }),
+      ),
+      Match.when({ action: "remove_model" }, ({ endpoint, modelId }) =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveAccountId("openai-compatible", endpoint);
+          if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
+          yield* api.removeCompatibleEndpointModel(resolved.success, modelId);
+          return yield* answered(yield* providerAccounts("openai-compatible", true));
+        }),
+      ),
+      Match.when({ action: "test_model" }, ({ endpoint, modelId }) =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveAccountId("openai-compatible", endpoint);
+          if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
+          const result = yield* api.testCompatibleEndpointModel(resolved.success, modelId);
+          return yield* answered({ endpointId: resolved.success, modelId, ok: result.ok });
+        }),
+      ),
+      Match.exhaustive,
+    );
+  });
 
-  const readGoalAgents = Effect.fn("EngineMcp.readGoalAgents")(function* ({
+  const readSubagents = Effect.fn("EngineMcp.readSubagents")(function* ({
     conversation,
     subagent,
     goalTask,
     limit,
     before,
-  }: typeof ReadGoalAgentsInput.Type) {
+  }: typeof ReadSubagentsInput.Type) {
     const statuses = yield* api.subagentStatuses(conversation);
     if (subagent !== undefined) {
       const resolved = resolveSubagentId(statuses, subagent);
@@ -2446,10 +2474,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     return yield* answered({ conversation, agents: statuses });
   });
 
-  const controlGoalSession = Effect.fn("EngineMcp.controlGoalSession")(function* ({
+  const controlConversation = Effect.fn("EngineMcp.controlConversation")(function* ({
     conversation,
     command,
-  }: typeof ControlGoalSessionInput.Type) {
+  }: typeof ControlConversationInput.Type) {
     return yield* Match.value(command).pipe(
       Match.when({ action: "answer_approval" }, ({ approvalId, approved }) =>
         Effect.gen(function* () {
@@ -2489,15 +2517,15 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           return yield* answered({ conversation, subagentId: resolved.success, ...delivered });
         }),
       ),
-      Match.when({ action: "enqueue_message" }, ({ text, delivery }) => {
+      Match.when({ action: "add_queued_message" }, ({ text, delivery }) => {
         const chosen = delivery ?? "wake";
         return Effect.flatMap(
-          api.enqueue(conversation, { text, attachmentIds: [], delivery: chosen }),
+          api.addQueuedMessage(conversation, { text, attachmentIds: [], delivery: chosen }),
           ({ id }) => answered({ conversation, messageId: id, delivery: chosen }),
         );
       }),
-      Match.when({ action: "read_queue" }, () =>
-        Effect.flatMap(api.queue(conversation), ({ items }) =>
+      Match.when({ action: "read_queued_messages" }, () =>
+        Effect.flatMap(api.queuedMessages(conversation), ({ items }) =>
           answered({
             conversation,
             items: items.map(({ id, state }) => ({
@@ -2508,8 +2536,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           }),
         ),
       ),
-      Match.when({ action: "remove_queued" }, ({ messageId }) =>
-        Effect.flatMap(api.removeQueued(conversation, messageId), () =>
+      Match.when({ action: "remove_queued_message" }, ({ messageId }) =>
+        Effect.flatMap(api.removeQueuedMessage(conversation, messageId), () =>
           answered({ conversation, removed: messageId }),
         ),
       ),
@@ -2546,14 +2574,14 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   });
 
   /**
-   * Runs a tool in the app's services. The app's refusal (or an app that did not answer) is the
+   * Runs a tool in the engine's services. The engine's refusal (or an engine that did not answer) is the
    * tool's answer with its code; a failure the tool did not expect is logged and answered without
    * its details.
    */
   const run = (answer: ToolAnswer, signal?: AbortSignal) =>
     Effect.runPromiseWith(context)(
       answer.pipe(
-        Effect.catchTag("AppRequestFailed", ({ code, refusalReason }) =>
+        Effect.catchTag("EngineRequestFailed", ({ code, refusalReason }) =>
           refused({ error: code, ...optionalProperty("reason", refusalReason) }),
         ),
         Effect.catchCause((cause) =>
@@ -2681,7 +2709,7 @@ requeue (of a blocked Goal task), approve, restart, retarget, wait and unwait ne
 - ProtectedBranchMerge (the Goal would merge into a protected branch): create_pr (only when available), manual_merge.
 - MergeConflict (the target branch conflicts with the Goal branch): resolved, stop.
 - FileOverlap (another Goal changed the same files and has not merged): wait, proceed.
-- SpecVerificationRejected (a decision about the whole Goal: the Goal branch's spec verification, the interface review or the behavioral specs, rejected it twice in a row; the decision shows the spec summary, the extracted signature and the rejection reason): redesign (rework the Goal's code to meet the spec), update_wiki (change the wiki spec, then verify again). No answer skips the verification.
+- SpecVerificationRejected (a decision about the whole Goal: the Goal branch's spec verification, the wiki rule verification or the behavioral tests, rejected it twice in a row; the decision shows the spec summary, the extracted signature and the rejection reason): redesign (rework the Goal's code to meet the spec), update_wiki (change the wiki spec, then verify again). No answer skips the verification.
 - PreReleaseReview (a decision about the whole Goal: it passed its verification and stops before merging so a person reviews the pre-release briefing): merge (unprotected target only), create_pr (protected target, only when available), manual_merge (protected target), rework.
 Answer only what the user decided. Answers the decision, the Goal task before and after, and the board, or \`{ error }\`: decision_not_found, choice_invalid (with the \`choices\` it takes), facts_changed (read the board again and ask anew), answer_conflict, request_closed, goal_superseded.`,
       },
@@ -2692,7 +2720,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
       {
         input: FindMemoryInput,
         annotations: readOnlyTool,
-        description: `Search what the engine remembers of a project (earlier conversations, decisions, facts) for a query. Read-only; only that project's memory. Answers matches with their node ids, a snippet of each and where they came from; read a whole original with read_evidence. ${findMemoryUse}`,
+        description: `Search what the engine remembers of a project (earlier conversations, decisions, facts) for a query. Read-only; only that project's memory. Answers matches with their memory entry ids, a snippet of each and where they came from; read a whole original with read_evidence. ${findMemoryUse}`,
       },
       findMemory,
     ),
@@ -2701,7 +2729,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
       {
         input: ReadEvidenceInput,
         annotations: readOnlyTool,
-        description: `${readEvidence.description} Only nodes of the folder's project; another project's node is not_found.`,
+        description: `${readEvidence.description} Only memory entries of the folder's project; another project's memory entry is not_found.`,
       },
       readMemoryEvidence,
     ),
@@ -2710,7 +2738,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
       {
         input: TraceEvidenceInput,
         annotations: readOnlyTool,
-        description: `${traceEvidence.description} Only nodes of the folder's project; another project's node is not_found.`,
+        description: `${traceEvidence.description} Only memory entries of the folder's project; another project's memory entry is not_found.`,
       },
       traceMemoryEvidence,
     ),
@@ -2720,7 +2748,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
         input: ListWikiInput,
         annotations: readOnlyTool,
         description:
-          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, `ruleCount`), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), `vocabularyEntryCount`, and any memory nodeIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
+          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, `ruleCount`), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), `vocabularyEntryCount`, and any memory memoryEntryIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
       },
       listWiki,
     ),
@@ -2800,7 +2828,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
         input: ListAccountsInput,
         annotations: readOnlyTool,
         description:
-          "List subscription accounts (anthropic, openai), compatible endpoints (openai-compatible), quota, selected models, and each role slot (planner, executor, verifier, skillRouter, improvement) with its `accountMode` (`off`, `follows_selected_model`, `follows_provider_account`, `pinned_account`, `compatible_endpoint`) and `inheritsSelectedAccount`. Pass `provider` to filter to one provider; pass `includeModels: true` to include each signed-in provider's or endpoint's selectable model catalog. Never a token, apiKey, or credential. Read-only.",
+          "List subscription accounts (anthropic, openai), compatible endpoints (openai-compatible), quota, selected models, and each role slot (planner, goalTaskAgent, verifier, skillSelection, improvement) with its `accountMode` (`off`, `follows_selected_model`, `follows_provider_account`, `pinned_account`, `compatible_endpoint`) and `inheritsSelectedAccount`. Pass `provider` to filter to one provider; pass `includeModels: true` to include each signed-in provider's or endpoint's selectable model list. Never a token, apiKey, or credential. Read-only.",
       },
       listProviderAccounts,
     ),
@@ -2810,19 +2838,19 @@ Answer only what the user decided. Answers the decision, the Goal task before an
         input: SelectAccountInput,
         annotations: changingTool,
         description:
-          "Switch the active profile or endpoint of one provider (`anthropic`, `openai`, or `openai-compatible`), without altering any role slot's model or pin: `account` is its id, else its label (case aside). Answers list_provider_accounts for that provider, or `{ error }`: account_ambiguous, account_not_found, or the app's refusal code.",
+          "Switch the active account or endpoint of one provider (`anthropic`, `openai`, or `openai-compatible`), without altering any role slot's model or pin: `account` is its id, else its label (case aside). Answers list_provider_accounts for that provider, or `{ error }`: account_ambiguous, account_not_found, or the engine's refusal code.",
       },
       selectProviderAccount,
     ),
     tool(
-      "set_model_selection",
+      "edit_model_selection",
       {
-        input: SetModelSelectionInput,
+        input: EditModelSelectionInput,
         annotations: changingTool,
         description:
-          "Explicitly set or clear one model slot without affecting other roles or SQLite directly: `target` is `default`, `planner`, `executor`, `verifier`, `skillRouter`, `improvement`, or `conversation` (requires `conversation`). Pass `model: { provider, model, reasoningEffort, account? }` (`account` accepts an id or unique label, is required for openai-compatible, and disallowed on `default` for subscription providers — use select_provider_account for subscription switching), or `null` on a role/conversation (turns skillRouter off; resets other roles/conversations to follow the default model).",
+          "Explicitly set or clear one model slot without affecting other roles or SQLite directly: `target` is `default`, `planner`, `goalTaskAgent`, `verifier`, `skillSelection`, `improvement`, or `conversation` (requires `conversation`). Pass `model: { provider, model, reasoningEffort, account? }` (`account` accepts an id or unique label, is required for openai-compatible, and disallowed on `default` for subscription providers — use select_provider_account for subscription switching), or `null` on a role/conversation (turns skillSelection off; resets other roles/conversations to follow the default model).",
       },
-      setModelSelection,
+      editModelSelection,
     ),
     tool(
       "read_engine_settings",
@@ -2830,7 +2858,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
         input: ReadEngineSettingsInput,
         annotations: readOnlyTool,
         description:
-          "Read the engine's global settings across `goals` (concurrency), `memory` (contextEngine, summaryStartPercent, recall, embedding, modelDownloads, interpretation, imports), `tools` (kagi status without key, image settings), and `improvements` (scan state, and the last scan's reports as repository, report `file` and item titles; read the file for a report's full text). Project order is in list_projects and role slots in list_provider_accounts. Pass `section` to read just one section. Read-only; never returns secrets.",
+          "Read the engine's global settings across `goals` (concurrency), `memory` (contextStrategy, summaryStartPercent, memorySearch, embedding, modelDownloads, interpretation, conversationImports), `tools` (kagi status without key, image settings), and `improvements` (scan state, and the last scan's reports as repository, report `file` and item titles; read the file for a report's full text). Project order is in list_projects and role slots in list_provider_accounts. Pass `section` to read just one section. Read-only; never returns secrets.",
       },
       readEngineSettings,
     ),
@@ -2840,7 +2868,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
         input: EditEngineSettingsInput,
         annotations: changingTool,
         description:
-          "Change one global engine setting without editing SQLite or config files. `change.setting`: `concurrency` (`concurrency`: 1..32 or null), `project_order` (`project`, `before`: id/root/unique name or null), `context_engine` (`contextEngine`: `summary` keeps a running summary of what long conversations leave out, `memory` asks no model and leaves it to the memory search), `summary_start` (`summaryStartPercent`: 0..50), `recall` (`crossProjectRecall?`), `embedding_mode` (`choice`: auto/cpu/gpu), `check_webgpu`, `retry_model_download` (`purpose`: embedding/rerank/gpu-check), `retry_interpretation`, `imports` (`action`: run/enable/disable/restart_watch/set_interpret, `interpret?`), `kagi` (`enabled`, never accepts a key), `image_generation` (`enabled`), `cross_provider_media` (`mode`: disabled/ask/always), or `improvement_scan` (`action`: start/stop).",
+          "Change one global engine setting without editing SQLite or config files. `change.setting`: `concurrency` (`concurrency`: 1..32 or null), `project_order` (`project`, `before`: id/root/unique name or null), `context_strategy` (`contextStrategy`: `summary` keeps a running summary of what long conversations leave out, `memory` asks no model and leaves it to the memory search), `summary_start` (`summaryStartPercent`: 0..50), `memory_search` (`crossProjectMemorySearch?`), `embedding_mode` (`choice`: auto/cpu/gpu), `check_webgpu`, `retry_model_download` (`purpose`: embedding/rerank/gpu-check), `retry_interpretation`, `conversation_imports` (`action`: run/enable/disable/restart/set_interpret, `interpret?`), `kagi` (`enabled`, never accepts a key), `image_generation` (`enabled`), `cross_provider_image` (`mode`: disabled/ask/always), or `improvement_scan` (`action`: start/stop).",
       },
       editEngineSettings,
     ),
@@ -2850,7 +2878,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
         input: ListProjectsInput,
         annotations: readOnlyTool,
         description:
-          "List registered engine projects in the order the Goal scheduler serves them, each with `id`, `name`, `root`, `order` (its place in that order from 0; absent when the app has not placed it) and `hidden: true` on an archived one. Read one project's settings with read_project. Pass `folder` to filter to the project owning that path; pass `includeHidden: true` to include archived projects. Read-only.",
+          "List registered engine projects in the order the Goal scheduler serves them, each with `id`, `name`, `root`, `order` (its place in that order from 0; absent when the engine has not placed it) and `hidden: true` on an archived one. Read one project's settings with read_project. Pass `folder` to filter to the project owning that path; pass `includeHidden: true` to include archived projects. Read-only.",
       },
       listProjects,
     ),
@@ -2860,59 +2888,59 @@ Answer only what the user decided. Answers the decision, the Goal task before an
         input: ReadProjectInput,
         annotations: readOnlyTool,
         description:
-          "Read one registered project, named by `project` (its id, or a name no other project shares) or by `folder` (a path in it): `id`, `name`, `root`, `order`, `permissionMode`, `crossRecallExcluded`, `hiddenAt`, `folderMissing`, `protectedBranches` and `goalOrder`. Archived projects are found too. Read-only.",
+          "Read one registered project, named by `project` (its id, or a name no other project shares) or by `folder` (a path in it): `id`, `name`, `root`, `order`, `permissionMode`, `crossProjectMemorySearchExcluded`, `hiddenAt`, `folderMissing`, `protectedBranches` and `goalOrder`. Archived projects are found too. Read-only.",
       },
       readProject,
     ),
     tool(
-      "configure_project",
+      "edit_project",
       {
-        input: ConfigureProjectInput,
+        input: EditProjectInput,
         annotations: changingTool,
         description:
-          'Register a folder as an engine project (`action: "register"`, `folder`) or update an existing project (`action: "update"`, `project` or `folder`, plus any of `permissionMode` ask/auto/full, `crossRecallExcluded`, `hidden`, `protectedBranches`). Refusals include `{ error, reason }` when the app provides one.',
+          'Register a folder as an engine project (`action: "register"`, `folder`) or update an existing project (`action: "update"`, `project` or `folder`, plus any of `permissionMode` ask/auto/full, `crossProjectMemorySearchExcluded`, `hidden`, `protectedBranches`). Refusals include `{ error, reason }` when the engine provides one.',
       },
-      configureProject,
+      editProject,
     ),
     tool(
-      "configure_compatible_endpoint",
+      "edit_provider_account",
       {
-        input: ConfigureCompatibleEndpointInput,
+        input: EditProviderAccountInput,
         annotations: { ...destructiveTool, openWorldHint: true },
         description:
           "Manage OpenAI-compatible endpoints and account/endpoint labels without accepting or exposing API keys. `change.action`: `add_endpoint` (`baseUrl`, `label?`), `edit_endpoint` (`endpoint`, `baseUrl` — keeps any stored keychain key), `rename` (`provider`, `account`, `label`), `remove_endpoint` (`endpoint`), `discover_models` (`endpoint`), `write_model` (`endpoint`, `model`), `remove_model` (`endpoint`, `modelId`), or `test_model` (`endpoint`, `modelId`).",
       },
-      configureCompatibleEndpoint,
+      editProviderAccount,
     ),
     tool(
-      "read_goal_agents",
+      "read_subagents",
       {
-        input: ReadGoalAgentsInput,
+        input: ReadSubagentsInput,
         annotations: readOnlyTool,
         description:
           "Inspect a Goal conversation's subagents, Goal task worktree folders, and saved transcripts. Without `subagent`, lists subagent statuses (filtered to `goalTask` with its `goalTaskFolder` when `goalTask` is an id or `#number`). With `subagent` (id or unique name), reads its newest `limit` messages (default 50, paged by `before`), summarized tool call states, `activeRun`, and `goalTaskFolder` for board Goal task agents. Read-only.",
       },
-      readGoalAgents,
+      readSubagents,
     ),
     tool(
-      "manage_knowledge_jobs",
+      "control_knowledge_jobs",
       {
-        input: ManageKnowledgeJobsInput,
+        input: ControlKnowledgeJobsInput,
         annotations: changingTool,
         description:
-          "Read or control a project's knowledge base batch jobs without touching SQLite. `action`: `status` (default), `start_tracking` (backfill and run provenance/topic tracking; optional `retryFailed`), `stop_tracking`, `start_wiki` (propose wiki entries from non-superseded memory as a draft wiki proposal; it waits in `pendingWikiProposals` for a person to approve or discard it in the app, and Base does not change until then), or `stop_wiki`. Pass `folder` or `projectId`.",
+          "Read or control a project's knowledge base batch jobs without touching SQLite. `action`: `status` (default), `start_tracking` (backfill and run provenance/topic tracking; optional `retryFailed`), `stop_tracking`, `start_wiki` (propose wiki entries from non-superseded memory as a draft wiki proposal; it waits in `pendingWikiProposals` for a person to approve or discard it in the engine, and Base does not change until then), or `stop_wiki`. Pass `folder` or `projectId`.",
       },
-      manageKnowledgeJobs,
+      controlKnowledgeJobs,
     ),
     tool(
-      "control_goal_session",
+      "control_conversation",
       {
-        input: ControlGoalSessionInput,
+        input: ControlConversationInput,
         annotations: destructiveTool,
         description:
-          "Run a control action on one engine conversation. `command.action`: `answer_approval` (`approvalId`, `approved`), `message_subagent` (`subagent` id or unique name, `text`), `enqueue_message` (`text`, `delivery?`: wake/interrupt), `read_queue`, `remove_queued` (`messageId`), `set_permission_mode` (`permissionMode`: supervised/ask/auto/full or null to inherit project), `read_skills`, `set_disabled_skills` (`disabledSkills`), `rename` (`title` or null), `cancel_run`, or `compact`.",
+          "Run a control action on one engine conversation. `command.action`: `answer_approval` (`approvalId`, `approved`), `message_subagent` (`subagent` id or unique name, `text`), `add_queued_message` (`text`, `delivery?`: wake/steer), `read_queued_messages`, `remove_queued_message` (`messageId`), `set_permission_mode` (`permissionMode`: supervised/ask/auto/full or null to inherit project), `read_skills`, `set_disabled_skills` (`disabledSkills`), `rename` (`title` or null), `cancel_run`, or `compact`.",
       },
-      controlGoalSession,
+      controlConversation,
     ),
   ];
 
@@ -2923,7 +2951,7 @@ Answer only what the user decided. Answers the decision, the Goal task before an
   });
   const allowedHosts = localhostAllowedHostnames();
   const allowedOrigins = localhostAllowedOrigins();
-  // Promise boundary: the app's route answers a web Request with a Response.
+  // Promise boundary: the engine's route answers a web Request with a Response.
   const handle = (request: Request): Promise<Response> => {
     const refusal =
       hostHeaderValidationResponse(request, allowedHosts) ??

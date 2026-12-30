@@ -1,11 +1,11 @@
 import { Effect, FileSystem, Layer, Path, Schema } from "effect";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import { StorageRoot } from "../src/config/storage-root.ts";
+import { StorageFolder } from "../src/settings/storage-folder.ts";
 import type { JsonValue } from "../src/json.ts";
 import type { ToolScope } from "../src/files/paths.ts";
 import { FileTools } from "../src/tools/files.ts";
-import { OutsideTools } from "../src/tools/outside.ts";
+import { OutsideTools } from "../src/tools/outside-project.ts";
 import { withTestPlatform } from "./support/platform.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";
 
@@ -40,7 +40,7 @@ const outsideTools = Effect.fn("outsideTools")(function* (
   toolScope?: ToolScope,
 ) {
   const services = yield* Layer.build(
-    OutsideTools.layer.pipe(Layer.provide([StorageRoot.layer(storage), FileTools.layer])),
+    OutsideTools.layer.pipe(Layer.provide([StorageFolder.layer(storage), FileTools.layer])),
   );
   const service = yield* Effect.provideContext(OutsideTools, services);
   const tools = service.toolsFor({
@@ -48,7 +48,7 @@ const outsideTools = Effect.fn("outsideTools")(function* (
     root: project,
     toolScope,
     name: "project",
-    crossRecallExcluded: false,
+    crossProjectMemorySearchExcluded: false,
     permissionMode: "ask",
     createdAt: "2026-09-14T00:00:00.000Z",
     hiddenAt: null,
@@ -157,7 +157,7 @@ describe("outside tools", () => {
     }).pipe(withTestPlatform),
   );
 
-  it.live("refuses credentials, the storage root and missing paths", () =>
+  it.live("refuses credentials, the storage folder and missing paths", () =>
     Effect.gen(function* () {
       const { project, storage, docs, path } = yield* layout();
       const { readOutside, searchOutside, listOutside } = yield* outsideTools(project, storage);

@@ -199,7 +199,7 @@ export const projectPathOf = Effect.fn("PathPolicy.projectPathOf")(function* (
  */
 export const resolveReadablePath = Effect.fn("PathPolicy.resolveReadablePath")(function* (
   roots: ToolRoots,
-  storageRoot: string,
+  storageFolder: string,
   given: string,
   kind: "file" | "directory",
 ) {
@@ -209,7 +209,7 @@ export const resolveReadablePath = Effect.fn("PathPolicy.resolveReadablePath")(f
         absolute,
         stats,
       })),
-    onNone: () => resolveOutsideToolPath(roots, storageRoot, given, kind),
+    onNone: () => resolveOutsideToolPath(roots, storageFolder, given, kind),
   });
 });
 
@@ -232,7 +232,7 @@ const insideProject = (given: string, below: string) =>
  */
 export const resolveOutsideToolPath = Effect.fn("PathPolicy.resolveOutsideToolPath")(function* (
   roots: ToolRoots,
-  storageRoot: string,
+  storageFolder: string,
   given: string,
   kind: Kind,
 ) {
@@ -240,7 +240,8 @@ export const resolveOutsideToolPath = Effect.fn("PathPolicy.resolveOutsideToolPa
   return yield* PathPlace.$match(yield* placePath(roots, given), {
     Root: ({ relative: below }) => insideProject(given, below),
     Mapped: ({ relative: below }) => insideProject(given, below),
-    Outside: () => resolveScopedOutsidePath(roots.toolScope, roots.root, storageRoot, given, kind),
+    Outside: () =>
+      resolveScopedOutsidePath(roots.toolScope, roots.root, storageFolder, given, kind),
   });
 });
 
@@ -256,7 +257,7 @@ export const temporaryRoots = Effect.flatMap(temporaryDirectory, (temporary) =>
  */
 export const resolveWorkingDirectory = Effect.fn("PathPolicy.resolveWorkingDirectory")(function* (
   roots: ToolRoots,
-  storageRoot: string,
+  storageFolder: string,
   workdir: string,
 ) {
   const inRoot = (below: string, note: Option.Option<string>) =>
@@ -266,7 +267,7 @@ export const resolveWorkingDirectory = Effect.fn("PathPolicy.resolveWorkingDirec
       mappedNote: note,
     }));
   const temporary = Effect.gen(function* () {
-    const directory = yield* resolveOutsidePath(roots.root, storageRoot, workdir, "directory");
+    const directory = yield* resolveOutsidePath(roots.root, storageFolder, workdir, "directory");
     const below = yield* Effect.findFirst(yield* temporaryRoots, (root) =>
       Effect.map(relativeBelow(root, directory.absolute), Option.isSome),
     );

@@ -6,7 +6,7 @@ import { Context, Effect, Exit, FileSystem, Layer, Path, Schema, Semaphore } fro
 import { Migrator, SqlClient, SqlError } from "effect/sql";
 import { migrateTanStackRows } from "../chat-store/tanstack-migration.ts";
 import { migrateDeveloperDecisionRows } from "../goal-board/developer-decision-migration.ts";
-import { migrateBoardChanges } from "../workflow/board-changes-migration.ts";
+import { migrateBoardChanges } from "../goals/board-changes-migration.ts";
 import {
   boardChangesMigration,
   goalHistoryMigration,
@@ -93,7 +93,7 @@ export const migrateDatabase = Effect.fnUntraced(function* (sqlite: DatabaseSync
     ),
   );
   // What the migrations wrote is still in the log. Left there, SQLite copies it into the file on
-  // a later commit, often the import worker's while it holds the app's connection: hundreds of
+  // a later commit, often the import worker's while it holds the engine's connection: hundreds of
   // MB after an upgrade held every query for up to 20 seconds. Copy it now, before anything serves.
   yield* Effect.when(
     attempt(() => sqlite.exec("PRAGMA wal_checkpoint(TRUNCATE)")),
@@ -253,12 +253,12 @@ export function assertDatabaseSchema(sqlite: DatabaseSync) {
   // A version cursor cannot make a missing runtime contract safe; detect damage before execution.
   sqlite.prepare("SELECT run_id,thread_id,status FROM chat_runs LIMIT 0");
   sqlite.prepare(
-    "SELECT run_id,workflow_revision_id,goal_instance_id FROM workflow_run_bindings LIMIT 0",
+    "SELECT run_id,goal_state_revision_id,goal_instance_id FROM goal_run_bindings LIMIT 0",
   );
   sqlite.prepare(
-    "SELECT execution_id,created_at,updated_at FROM owner_workflow_executions LIMIT 0",
+    "SELECT execution_id,created_at,updated_at FROM durable_workflow_executions LIMIT 0",
   );
-  sqlite.prepare("SELECT id,seq,project_id,session_id,kind,text FROM nodes LIMIT 0");
+  sqlite.prepare("SELECT id,seq,project_id,session_id,kind,text FROM memory_entries LIMIT 0");
   return actual;
 }
 
@@ -304,7 +304,7 @@ const make = Effect.fn("Database.make")(function* (
 });
 
 /**
- * `SqlClient` over one open, migrated connection. The caller owns the connection; the app's layer
+ * `SqlClient` over one open, migrated connection. The caller owns the connection; the engine's layer
  * opens it, and tests pass the connection a fixture made. Every statement and transaction leases
  * the connection, so no code reaches it except through the client.
  */

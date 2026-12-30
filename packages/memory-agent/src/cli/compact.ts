@@ -2,15 +2,15 @@
  * `memory compact`: shrinks the database file with one full `VACUUM`, which also turns a file made
  * before 2026-11-04 into one that returns its free pages a little at a time (`FreePages`).
  *
- * The app never runs it: its one connection is synchronous, so a `VACUUM` stops every request for
- * as long as it takes, 41 s on a 6.3 GB copy. Here it runs with the app's `backend.lock`, and
- * refuses with `StorageLockHeld` while the app owns the folder.
+ * The engine never runs it: its one connection is synchronous, so a `VACUUM` stops every request for
+ * as long as it takes, 41 s on a 6.3 GB copy. Here it runs with the engine's `backend.lock`, and
+ * refuses with `StorageLockHeld` while the engine owns the folder.
  */
 import { Context, Effect, FileSystem, Layer, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { Database } from "../db/database.ts";
-import { lockStorageRoot } from "../runtime/storage-lock.ts";
+import { lockStorageFolder } from "../runtime/storage-lock.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { CliFailure } from "./project-reference.ts";
 
@@ -49,13 +49,13 @@ export const compactStorage = Effect.fn("compactStorage")(function* (storage: st
     Effect.fail(CliFailure.make({ code: "storage_not_found", detail: { storage } })),
     Effect.map(fs.exists(file), (exists) => !exists),
   );
-  // Before the database opens: the lock keeps the app out until this scope closes.
-  yield* lockStorageRoot({
-    storageRoot: storage,
+  // Before the database opens: the lock keeps the engine out until this scope closes.
+  yield* lockStorageFolder({
+    storageFolder: storage,
     port: 0,
     instanceId: SecureRandom.uuidV4Unsafe(),
   });
-  // Opening migrates the file, as the app would on its next start.
+  // Opening migrates the file, as the engine would on its next start.
   const sql = Context.get(yield* Layer.build(Database.layer(file)), SqlClient.SqlClient);
   return yield* Effect.gen(function* () {
     const before = { ...(yield* measure), incremental: yield* incremental };

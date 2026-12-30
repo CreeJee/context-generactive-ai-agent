@@ -1,23 +1,12 @@
 {
   "attempts": [],
   "bindings": [],
+  "delegations": [],
   "events": [],
   "execution": [],
+  "goalState": [],
   "interrupts": [],
-  "metadata": [
-    {
-      "key": "<session>",
-      "namespace": "memory-agent/model-handoff",
-      "value": {
-        "anchor": "<fingerprint>",
-        "anchorId": "<id-2>",
-        "target": "[\"openai\",\"deep-1\",null]",
-        "through": 2,
-        "type": "handoff"
-      }
-    }
-  ],
-  "nodes": [
+  "memoryEntries": [
     {
       "detail": {},
       "kind": "user",
@@ -55,7 +44,20 @@
       "text": "Hello from fast-1"
     }
   ],
-  "notifications": [],
+  "metadata": [
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/model-handoff",
+      "value": {
+        "anchor": "<fingerprint>",
+        "anchorId": "<id-2>",
+        "target": "[\"openai\",\"deep-1\",null]",
+        "through": 2,
+        "type": "handoff"
+      }
+    }
+  ],
+  "notices": [],
   "queue": [],
   "runs": [
     {
@@ -138,7 +140,6 @@
   ],
   "subagents": [],
   "summary": [],
-  "tasks": [],
   "threads": [
     {
       "messages": [
@@ -203,6 +204,5 @@
       "thread_id": "<session>"
     }
   ],
-  "usage": [],
-  "workflow": []
+  "usage": []
 }

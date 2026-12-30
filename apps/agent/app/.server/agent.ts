@@ -1,33 +1,33 @@
 import { Config, Effect, Layer, ManagedRuntime, MutableRef } from "effect";
 import { nodePlatformLayer, type NodePlatform } from "memory-agent/node-platform";
-import { defaultStorageRoot, memoryAgentLayer, stopAllCommands } from "memory-agent";
+import { defaultStorageFolder, memoryAgentLayer, stopAllCommands } from "memory-agent";
 import { configureRuntimeRoot } from "memory-agent/runtime-resources";
 import { buildConfigLayer, type BuildServerConfig } from "./build-config.ts";
 import { observabilityLayer } from "./observability.ts";
 
 // Config is evaluated when the runtime first builds its services, after CLI options are applied.
 type MemoryAgentLayer = ReturnType<typeof memoryAgentLayer>;
-const backendConfig = MutableRef.make<{
-  readonly storageRoot: string | undefined;
+const engineConfig = MutableRef.make<{
+  readonly storageFolder: string | undefined;
   readonly buildConfig: BuildServerConfig;
   readonly release: string;
 }>({
-  storageRoot: undefined,
+  storageFolder: undefined,
   buildConfig: {},
   release: "0.0.0-dev",
 });
 
 /** Called by the bundled server entry before the first request builds any agent service. */
-export function configureAgentBackend(options: {
-  readonly storageRoot: string;
+export function configureAgentEngine(options: {
+  readonly storageFolder: string;
   readonly runtimeRoot: string | null;
   /** Settings embedded in the executable; the runtime environment overrides each of them. */
   readonly buildConfig: BuildServerConfig;
   /** The release version this executable was built as; defect reports name it. */
   readonly release: string;
 }): void {
-  MutableRef.set(backendConfig, {
-    storageRoot: options.storageRoot,
+  MutableRef.set(engineConfig, {
+    storageFolder: options.storageFolder,
     buildConfig: options.buildConfig,
     release: options.release,
   });
@@ -38,12 +38,12 @@ const agentLayer: Layer.Layer<
   Layer.Error<MemoryAgentLayer> | Config.ConfigError
 > = Layer.unwrap(
   Effect.suspend(() => {
-    const { storageRoot } = MutableRef.get(backendConfig);
-    return storageRoot === undefined
-      ? Effect.flatMap(defaultStorageRoot, (home) =>
+    const { storageFolder } = MutableRef.get(engineConfig);
+    return storageFolder === undefined
+      ? Effect.flatMap(defaultStorageFolder, (home) =>
           Config.String("CONTEXT_AGENT_HOME").pipe(Config.withDefault(home)),
         )
-      : Effect.succeed(storageRoot);
+      : Effect.succeed(storageFolder);
   }).pipe(Effect.map(memoryAgentLayer)),
 );
 // The tracer sits below the agent services so their construction and every later run are traced.
@@ -53,7 +53,7 @@ const runtimeLayer: Layer.Layer<
 > = agentLayer.pipe(
   Layer.provide(
     Layer.suspend(() => {
-      const { buildConfig, release } = MutableRef.get(backendConfig);
+      const { buildConfig, release } = MutableRef.get(engineConfig);
       return buildConfigLayer({ ...buildConfig, CONTEXT_AGENT_RELEASE: release });
     }),
   ),
@@ -73,7 +73,7 @@ function createAgentRuntime(): AgentRuntime {
 /** The single memory-agent runtime of this server process. Server-only. */
 export const agent = createAgentRuntime();
 
-/** The backend owner's Scope disposes this exact runtime from the server build. */
+/** The engine owner's Scope disposes this exact runtime from the server build. */
 export function disposeAgent(): Promise<void> {
   stopAllCommands();
   return agent.dispose();

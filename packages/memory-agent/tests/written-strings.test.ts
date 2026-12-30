@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { externalToolsIn, writtenIn } from "../src/code/written-strings.ts";
+import { externalToolsIn, writtenIn } from "../src/code-execution/written-strings.ts";
 
 const strings = (code: string) =>
   Effect.map(writtenIn(code), (written) => [...written.strings].toSorted());

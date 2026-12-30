@@ -41,7 +41,7 @@ import type {
   ShownFailure,
   SubscriptionModelSelection,
 } from "../providers/contracts.ts";
-import { DeferredTool, discoveredTools, isDiscoveryCall } from "../tools/discovery.ts";
+import { DeferredTool, foundDeferredTools, isReadDeferredToolsCall } from "../tools/deferred.ts";
 import { providerPrompt } from "./history.ts";
 import { optionsKey, partOptions, toolResultContent, type StoredContent } from "./prompt.ts";
 import { collectResponse } from "./response.ts";
@@ -100,7 +100,7 @@ const providerNames = {
   anthropic: "Anthropic",
 } as const satisfies Record<OAuthProvider, string>;
 
-/** The provider's own words after the app's: `invalid_request_error: messages: …`. */
+/** The provider's own words after the engine's: `invalid_request_error: messages: …`. */
 const providerWords = (error: ProviderErrorDetail | null) =>
   error === null ? "" : `: ${error.type}: ${error.message}`;
 
@@ -527,13 +527,13 @@ const anthropicStoredContent = (content: StoredContent) =>
   );
 
 /**
- * A tool result, or the references to the `deferred` tools a discovery answer found. The names the
+ * A tool result, or the references to the `deferred` tools a read_deferred_tools answer found. The names the
  * same answer did not find are left out: Anthropic documents a result of references alone.
  */
 const anthropicToolContent = (part: Prompt.ToolResultPart, deferred: HashSet.HashSet<string>) => {
   const content = toolResultContent(part);
-  const found = isDiscoveryCall(part.name)
-    ? Arr.dedupe(discoveredTools(content)).filter((name) => HashSet.has(deferred, name))
+  const found = isReadDeferredToolsCall(part.name)
+    ? Arr.dedupe(foundDeferredTools(content)).filter((name) => HashSet.has(deferred, name))
     : [];
   return found.length > 0
     ? found.map((name): ToolReference => ({ type: "tool_reference", tool_name: name }))
@@ -793,7 +793,7 @@ const canonicalTools = (tools: ReadonlyArray<Tool.Any>, schemasInWords: boolean)
       };
       // Anthropic and OpenAI refuse the whole request for one tool with these at its schema's top.
       const { anyOf, oneOf, allOf, ...accepted } = offered.input_schema;
-      return !Tool.isDynamic(tool) || isDiscoveryCall(tool.name)
+      return !Tool.isDynamic(tool) || isReadDeferredToolsCall(tool.name)
         ? offered
         : schemasInWords
           ? toldInWords(offered, offered.input_schema, { type: "object", properties: {} })
@@ -922,7 +922,7 @@ const decodeArguments = Schema.decodeOption(Schema.fromJsonString(Schema.Unknown
 const paramsOf = (serialized: string) =>
   Option.getOrElse(decodeArguments(serialized === "" ? "{}" : serialized), () => serialized);
 
-/** Stream part metadata this app reads: the signature, or the arguments as the model sent them. */
+/** Stream part metadata this engine reads: the signature, or the arguments as the model sent them. */
 const metadata = (value: { readonly signature?: string; readonly arguments?: string }) => ({
   metadata: { [optionsKey]: value },
 });

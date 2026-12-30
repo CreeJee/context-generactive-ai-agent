@@ -49,7 +49,7 @@ describe("isCredentialPath", () => {
     "app/.env",
     "app/.env.production",
     "deploy/server.pem",
-    "config/secrets/prod.json",
+    "secrets/store/prod.json",
     "aws-credentials.txt",
     "private_key.json",
     "home/.npmrc",
@@ -174,7 +174,7 @@ describe("resolveOutsidePath", () => {
     }).pipe(withTestPlatform),
   );
 
-  it.live("refuses relative paths, the project, the storage root and credentials", () =>
+  it.live("refuses relative paths, the project, the storage folder and credentials", () =>
     Effect.gen(function* () {
       const { project, outside, storage, path } = yield* layout();
       expect(yield* reason(resolveOutsidePath(project, storage, "notes.md", "file"))).toBe(
@@ -227,7 +227,7 @@ describe("resolveOutsidePath", () => {
     }).pipe(withTestPlatform),
   );
 
-  it.live("protects the directories a linked project or storage root points to", () =>
+  it.live("protects the directories a linked project or storage folder points to", () =>
     Effect.gen(function* () {
       const { base, project, storage, fs, path } = yield* layout();
       const projectLink = path.join(base, "project-link");

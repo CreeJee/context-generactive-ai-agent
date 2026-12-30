@@ -1,11 +1,11 @@
 import { Effect, Option, Result, Schema } from "effect";
 import { describe, expect, it as plainIt } from "vite-plus/test";
-import { freshSession, TestEnv, testAgent } from "../../tests/support/test-env.ts";
-import { sqlAll, sqlGet } from "../../tests/support/sql.ts";
+import { freshSession, TestEnv, testAgent } from "../support/test-env.ts";
+import { sqlAll, sqlGet } from "../support/sql.ts";
 import { replaceGoal } from "../../src/testing/goal-board.ts";
-import { Boards } from "../../src/workflow/board.ts";
-import { BoardAuthor } from "../../src/workflow/goal-task.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { Boards } from "../../src/goals/board.ts";
+import { BoardAuthor } from "../../src/goals/goal-task.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import {
   type DecisionAsked,
   DecisionAnswer,
@@ -50,9 +50,9 @@ const unclear: DecisionAsked = {
 const boardSession = (sessionId?: string) =>
   Effect.gen(function* () {
     const id = sessionId ?? (yield* freshSession);
-    const workflows = yield* Workflows;
-    yield* workflows.writeGoal(id, goal);
-    yield* workflows.writePlan(
+    const goalStates = yield* GoalStates;
+    yield* goalStates.writeGoal(id, goal);
+    yield* goalStates.writePlan(
       id,
       {
         summary: "Board",
@@ -63,19 +63,19 @@ const boardSession = (sessionId?: string) =>
       },
       plannerRun,
     );
-    const goalInstanceId = yield* workflows.goalInstanceId(id);
+    const goalInstanceId = yield* goalStates.goalInstanceId(id);
     if (goalInstanceId === null) return yield* Effect.die("the Goal has no instance");
     return { sessionId: id, goalInstanceId };
   });
 
 const goalTaskStatus = (sessionId: string, goalTaskId: string) =>
   Effect.map(
-    Workflows.use((workflows) => workflows.get(sessionId)),
+    GoalStates.use((goalStates) => goalStates.get(sessionId)),
     (state) => state.plan?.goalTasks.find((goalTask) => goalTask.id === goalTaskId)?.status,
   );
 
 const executionStatus = (requestId: string) =>
-  sqlGet("SELECT status FROM owner_workflow_executions WHERE execution_id = ?", requestId);
+  sqlGet("SELECT status FROM durable_workflow_executions WHERE execution_id = ?", requestId);
 
 testAgent()("developer decisions", (it) => {
   it.effect("moves the Goal task on request and on the answer, as the user", () =>
@@ -324,7 +324,7 @@ testAgent()("developer decisions", (it) => {
       expect(unfollowed.map(({ request, answer }) => [request.requestId, answer.choice])).toEqual([
         [waited.requestId, "proceed"],
       ]);
-      yield* attempts.markDecisionFollowed({
+      yield* attempts.markDecisionApplied({
         ...board,
         goalTaskId: "a",
         requestId: waited.requestId,

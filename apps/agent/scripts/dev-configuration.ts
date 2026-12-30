@@ -32,19 +32,17 @@ export const readDevConfiguration = Effect.fn("dev.readConfiguration")(function*
       ),
     );
   });
-  const backendPort = yield* port(
-    Option.getOrUndefined(parsed.backendPort) ??
-      environment.CONTEXT_AGENT_DEV_BACKEND_PORT ??
-      "5180",
-    "backend-port",
+  const enginePort = yield* port(
+    Option.getOrUndefined(parsed.enginePort) ?? environment.CONTEXT_AGENT_DEV_ENGINE_PORT ?? "5180",
+    "engine-port",
   );
   const webPort = yield* port(
     Option.getOrUndefined(parsed.webPort) ?? environment.CONTEXT_AGENT_DEV_WEB_PORT ?? "5173",
     "web-port",
   );
-  if (mode === "all" && backendPort === webPort)
+  if (mode === "all" && enginePort === webPort)
     return yield* DevConfigurationError.make({
-      detail: "Backend and web ports must differ in all mode.",
+      detail: "Engine and web ports must differ in all mode.",
     });
   const storage = Option.getOrUndefined(parsed.storage) ?? environment.CONTEXT_AGENT_HOME;
   const manifest = Option.getOrUndefined(parsed.manifest) ?? environment.CONTEXT_AGENT_DEV_MANIFEST;
@@ -52,46 +50,46 @@ export const readDevConfiguration = Effect.fn("dev.readConfiguration")(function*
     ? {
         kind: "local",
         port: yield* port(Option.getOrUndefined(parsed.otlpPort) ?? "4318", "otlp-port"),
-        file: join(app, "build", `dev-spans-${backendPort}.ndjson`),
+        file: join(app, "build", `dev-spans-${enginePort}.ndjson`),
       }
     : { kind: "off" };
   return {
     mode,
     help: parsed.help,
-    backendPort,
+    enginePort,
     webPort,
     storage: storage === undefined ? undefined : resolve(storage),
     manifestFile:
       manifest === undefined
-        ? join(app, "build", `dev-backend-${backendPort}.json`)
+        ? join(app, "build", `dev-engine-${enginePort}.json`)
         : resolve(manifest),
     spans,
   };
 });
 
 /**
- * Where the dev backend's spans go. `local` starts the profiling tool's OTLP collector beside the
- * backend; `off` leaves the backend with the caller's own `OTEL_*` variables, if any.
+ * Where the dev engine's spans go. `local` starts the profiling tool's OTLP collector beside the
+ * engine; `off` leaves the engine with the caller's own `OTEL_*` variables, if any.
  */
 export type DevSpans =
   | { readonly kind: "off" }
   | { readonly kind: "local"; readonly port: number; readonly file: string };
 
 export const devHelp = `Usage: vp run dev [all|agent|web] [options]
-  --backend-port <port>  Backend port (default 5180)
+  --engine-port <port>  Engine port (default 5180)
   --web-port <port>      HMR frontend port (default 5173)
-  --storage <directory> Isolated storage root (default application storage)
-  --manifest <file>     Backend connection file shared by agent/web terminals
+  --storage <directory> Isolated storage folder (default application storage)
+  --manifest <file>     Engine connection file shared by agent/web terminals
   --otlp-port <port>    Local span collector port (default 4318); spans go to
-                        build/dev-spans-<backend-port>.ndjson
+                        build/dev-spans-<engine-port>.ndjson
   --no-otel             Do not start the span collector
   -h, --help            Show configuration help without starting servers
-CLI options override CONTEXT_AGENT_DEV_BACKEND_PORT, CONTEXT_AGENT_DEV_WEB_PORT,
-CONTEXT_AGENT_HOME and CONTEXT_AGENT_DEV_MANIFEST. Backend changes require a manual restart.`;
+CLI options override CONTEXT_AGENT_DEV_ENGINE_PORT, CONTEXT_AGENT_DEV_WEB_PORT,
+CONTEXT_AGENT_HOME and CONTEXT_AGENT_DEV_MANIFEST. Engine changes require a manual restart.`;
 
 const devCommandLine = {
   mode: Argument.Literals("mode", ["all", "agent", "web"]).pipe(Argument.withDefault("all")),
-  backendPort: Flag.String("backend-port").pipe(Flag.optional),
+  enginePort: Flag.String("engine-port").pipe(Flag.optional),
   webPort: Flag.String("web-port").pipe(Flag.optional),
   storage: Flag.String("storage").pipe(Flag.optional),
   manifest: Flag.String("manifest").pipe(Flag.optional),

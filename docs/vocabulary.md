@@ -9,9 +9,9 @@
 | 표준 용어     | 코드 / 영문 | 피할 표현          | 뜻                                                                                                                                                         |
 | ------------- | ----------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 실행          | `Run`       | `Turn`             | 에이전트 루프가 시작해 끝나거나 멈추거나 사용자 입력을 기다릴 때까지의 한 번의 실행입니다. 도구 호출·서브에이전트·중간 개입은 모두 한 `Run` 안에 속합니다. |
-| 발언 / 메시지 | `Statement` | `Turn`, `Raw turn` | 대화와 기억 그래프에 기록되는 사용자 또는 어시스턴트의 개별 발언입니다.                                                                                    |
+| 발언 / 메시지 | `Statement` | `Turn`, `Raw turn` | 대화와 메모리에 기록되는 사용자 또는 어시스턴트의 개별 발언입니다.                                                                                         |
 
-`Turn`은 ACP·외부 프로바이더 프로토콜 경계(`PromptTurn` 등)와 그 어댑터에만 남깁니다. 한 번의 실행을 뜻하면 `Run`, 메시지 하나를 뜻하면 `Statement`, 모델이 한 번 답한 것을 뜻하면 응답(`Response`)으로 나눠 적습니다.
+`Turn`은 ACP·외부 제공자 프로토콜 경계(`PromptTurn` 등)와 그 어댑터에만 남깁니다. 한 번의 실행을 뜻하면 `Run`, 메시지 하나를 뜻하면 `Statement`, 모델이 한 번 답한 것을 뜻하면 응답(`Response`)으로 나눠 적습니다.
 
 | 영역                  | 기존 표현                                     | 표준 표현                                                    |
 | --------------------- | --------------------------------------------- | ------------------------------------------------------------ |
@@ -87,7 +87,7 @@
 | OAuth / MCP 로그인 완료      | `settleLogin`                                                                               | `finishLogin`                                                                                           |
 | Goal 태스크 승인·병합 완료   | `settleCardApproval`, `mergeSettled`, `settledMerge`                                        | `resolveGoalTaskApproval`, `mergeCompleted`, `completedMerge`                                           |
 | 코드 실행의 도구 호출과 결과 | `settleCall`, `settledOf`                                                                   | `answerCall`, `evaluationResult`                                                                        |
-| 하위 에이전트의 끝           | `settled`, `callSettled`, `onSettled`, `subagent_settlement_not_recorded`                   | `ended`, `callFinished`, `onEnded`, `subagent_end_not_recorded`                                         |
+| 서브에이전트의 끝            | `settled`, `callSettled`, `onSettled`, `subagent_settlement_not_recorded`                   | `ended`, `callFinished`, `onEnded`, `subagent_end_not_recorded`                                         |
 | 모델 응답 뒤의 도구 실행     | `settled`                                                                                   | `responseEnded`                                                                                         |
 | 계정 추가 로그인의 끝        | `settle`, `settled`                                                                         | `finishLogin`, `finished`                                                                               |
 | 발언 해석과 색인             | `settled`, `settle`                                                                         | `interpreted`, `writeResult`                                                                            |
@@ -104,5 +104,5 @@ HTTP 경로·필드·값·거절 사유, DB 표·열·JSON, workflow 이름, 모
 - 저장된 이름을 바꿀 때는 마이그레이션으로 한 번에 옮긴다. 두 이름을 모두 읽는 코드나 SQL의 `CASE`를 두지 않는다. JSON 안의 이름은 `src/db/stored-json.ts`로 옮긴다.
 - workflow나 큐의 이름을 바꾸면 실행 id와 큐 항목 id도 바뀐다. 저장된 것을 끝난 것까지 함께 옮긴다. 옮기지 않으면 기다리던 실행이 재시작한 뒤 이어지지 않고, 이미 답한 결정을 다시 묻거나 일하던 Goal 태스크를 처음부터 다시 돌린다.
 - 주고받는 이름을 바꾸면 Context Agent 앱의 `engineRelease.ts`와 읽는 쪽을 같은 릴리스에서 함께 올린다.
-- 사람과 모델이 쓴 글, 메모리 그래프의 노드, 옛 마이그레이션이 읽는 이름은 기록이므로 그대로 둔다.
+- 사람과 모델이 쓴 글, 메모리 항목, 옛 마이그레이션이 읽는 이름은 기록이므로 그대로 둔다.
 - 밖에서 정한 이름은 그대로 둔다. AG-UI의 `RUN_FINISHED.outcome`, ACP의 `outcome`과 `turn`이 여기에 든다. ACP의 turn 하나에는 여러 `Run`이 들어갈 수 있어서 `Run`이라고 부르면 틀린 말이 된다.

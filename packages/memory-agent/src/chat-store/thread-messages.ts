@@ -46,7 +46,7 @@ export const firstChange: {
     ),
 );
 
-/** Reads and writes threads' message rows, on the app's SqlClient. */
+/** Reads and writes threads' message rows, on the engine's SqlClient. */
 export const threadMessages = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // The messages come in `seq` order straight from the primary key. Joining them into one text in

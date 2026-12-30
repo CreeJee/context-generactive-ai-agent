@@ -8,7 +8,7 @@ import {
 } from "../../src/goal-board/goal-task-agent.ts";
 import { Subagents } from "../../src/subagents/subagents.ts";
 import { goalTask, goalInput } from "../../src/testing/goal-board.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { testAgent } from "../support/test-env.ts";
 import { current, delegate, freshProject, heldDefaultResponse } from "./agent-env.ts";
@@ -41,7 +41,7 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("board agents", 
         worktree,
         report: "done",
       });
-      yield* delegate(sessionId, 'call run_subagent {"task":"list what matters"}');
+      yield* delegate(sessionId, 'call run_subagent {"request":"list what matters"}');
 
       const agents = yield* current(
         Effect.flatMap(Subagents, (all) => all.statuses(sessionId, Option.none())),
@@ -66,17 +66,17 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("board agents", 
       Effect.gen(function* () {
         yield* current(selectTestModel());
         const { project, sessionId } = yield* freshProject();
-        const workflows = yield* current(Workflows);
-        yield* workflows.writeGoal(sessionId, goalInput);
-        yield* workflows.writePlan(sessionId, {
+        const goalStates = yield* current(GoalStates);
+        yield* goalStates.writeGoal(sessionId, goalInput);
+        yield* goalStates.writePlan(sessionId, {
           summary: "Goal tasks",
           goalTasks: [goalTask("c1"), goalTask("c2")],
           risks: [],
           openQuestions: [],
           status: "ready",
         });
-        const goalInstanceId = (yield* workflows.goalInstanceId(sessionId))!;
-        const { goal } = yield* workflows.get(sessionId);
+        const goalInstanceId = (yield* goalStates.goalInstanceId(sessionId))!;
+        const { goal } = yield* goalStates.get(sessionId);
         const worktree = { toolRoot: project.root, deniedRoots: [] };
         const runGoalTask = (goalTaskId: string, goalOf: string) =>
           Effect.flatMap(current(GoalTaskAgent), (agents) =>
@@ -103,9 +103,9 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("board agents", 
           goalInstanceId,
           goal: goal!,
           goalTasks: [],
-          checkout: worktree,
+          worktree: worktree,
         });
-        yield* delegate(sessionId, 'call run_subagent {"task":"list what matters"}');
+        yield* delegate(sessionId, 'call run_subagent {"request":"list what matters"}');
 
         const chat = yield* current(AgentChat);
         const all = yield* chat.subagentStatuses(sessionId, undefined);

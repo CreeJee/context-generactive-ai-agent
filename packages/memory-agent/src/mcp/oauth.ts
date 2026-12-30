@@ -40,7 +40,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { NetAddress } from "effect/net";
-import { SecretStore, type SecretName, type SecretStoreFailed } from "../config/secrets.ts";
+import { SecretStore, type SecretName, type SecretStoreFailed } from "../secrets/store.ts";
 import { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { nativePromise, runNativeEffect } from "../runtime/native-effect.ts";
@@ -50,9 +50,9 @@ import {
   expandVariables,
   McpClientAuthentication,
   McpOAuthClient,
-  McpOAuthConfig,
+  McpOAuthSettings,
   type MissingVariable,
-} from "./config.ts";
+} from "./server-settings.ts";
 import { defaultMcpClientName, type McpScope } from "./contracts.ts";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
@@ -197,11 +197,11 @@ export const loginSlot = (server: {
   `mcp-oauth:${server.scope}:${server.scope === "global" ? "" : server.projectId}:${server.name}`;
 
 /** What a login is made for: a stored login for another URL or OAuth setting is not used. */
-export const loginBinding = (server: { readonly url: string; readonly oauth: McpOAuthConfig }) =>
+export const loginBinding = (server: { readonly url: string; readonly oauth: McpOAuthSettings }) =>
   sha256(JSON.stringify([server.url, server.oauth]));
 
 /** Without `oauth`, a server that asks for authorization gets a login by a self-registering client. */
-export const defaultOAuth = McpOAuthConfig.cases.authorizationCode.make({
+export const defaultOAuth = McpOAuthSettings.cases.authorizationCode.make({
   client: McpOAuthClient.cases.automatic.make({}),
 });
 
@@ -213,7 +213,7 @@ const startTimeoutMs = 30_000;
 
 /** What the configuration says about the client, with its `${NAME}` secrets read. */
 interface ClientSetup {
-  /** A person logs in (authorization code), rather than the app as itself (client credentials). */
+  /** A person logs in (authorization code), rather than the engine as itself (client credentials). */
   readonly interactive: boolean;
   /** Client information known before any login; none when the client registers itself. */
   readonly registered: Option.Option<StoredClient>;
@@ -270,7 +270,7 @@ const registeredClient = (
 
 type Setup = Effect.Effect<ClientSetup, MissingVariable>;
 
-const setupOf = McpOAuthConfig.match({
+const setupOf = McpOAuthSettings.match({
   authorizationCode: (login): Setup =>
     McpOAuthClient.match(login.client, {
       automatic: (client) =>
@@ -343,7 +343,7 @@ const loginFailureOf = <C>(cause: C): ShownFailure<McpLoginFailureCode> => {
     : { code: "login_failed", detail: error instanceof Error ? error.message : String(error) };
 };
 
-/** The app as itself asks for a token by client credentials, for the scope `auth()` passes. */
+/** The engine as itself asks for a token by client credentials, for the scope `auth()` passes. */
 const clientCredentialsRequest = (scope?: string) =>
   new URLSearchParams({ grant_type: "client_credentials", ...optionalProperty("scope", scope) });
 
@@ -365,11 +365,11 @@ export interface McpCredentials {
   readonly signedIn: Effect.Effect<boolean>;
   /**
    * The name a person's next login registers the client under: the one chosen last, else the
-   * default. None when the client is registered beforehand or the app logs in as itself.
+   * default. None when the client is registered beforehand or the engine logs in as itself.
    */
   readonly clientName: Effect.Effect<Option.Option<string>>;
   /**
-   * A call was refused for scope (403 `insufficient_scope`). A client that is the app itself gets a
+   * A call was refused for scope (403 `insufficient_scope`). A client that is the engine itself gets a
    * token with the wider scope; a person logs in again, and the next login asks for it.
    */
   readonly stepUp: (
@@ -388,7 +388,7 @@ export interface McpCredentials {
 export const openMcpCredentials = Effect.fnUntraced(function* (options: {
   readonly slot: SecretName;
   readonly url: URL;
-  readonly config: McpOAuthConfig;
+  readonly config: McpOAuthSettings;
   readonly binding: string;
 }): Effect.fn.Return<McpCredentials, MissingVariable, SecretStore | SecureRandom.SecureRandom> {
   const secrets = yield* SecretStore;
@@ -840,10 +840,16 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
         yield* finalizeResponse(result);
         return McpLoginResult.$match(result, {
           succeeded: () =>
-            respond(i18n._(msg`로그인했습니다. 이 창을 닫고 앱으로 돌아가 주십시오.`), 200),
+            respond(
+              i18n._(msg`로그인했습니다. 이 창을 닫고 Context Agent로 돌아가 주십시오.`),
+              200,
+            ),
           cancelled: () => respond(i18n._(msg`로그인을 취소했습니다.`), 410),
           failed: () =>
-            respond(i18n._(msg`로그인하지 못했습니다. 앱에서 이유를 확인해 주십시오.`), 400),
+            respond(
+              i18n._(msg`로그인하지 못했습니다. Context Agent에서 이유를 확인해 주십시오.`),
+              400,
+            ),
         });
       });
       yield* Effect.provideContext(

@@ -121,7 +121,7 @@ testAgent({ testProvider: {} })("Goal task verifier wiki", (it) => {
       yield* verify("g1");
       expect(systemOfVerifier(env.provider!.invocations, session)).not.toContain("주문");
       yield* sqlExec(
-        `INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at)
+        `INSERT INTO goal_identities (session_id, goal_instance_id, created_at)
          VALUES ('${session}', 'g1', 'now')`,
       );
       yield* verify("g1");

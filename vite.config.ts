@@ -282,7 +282,7 @@ export default defineConfig({
         files: [
           "packages/memory-agent/src/tools/input-repair.ts",
           "packages/memory-agent/tests/engine/native-vector-index.test.ts",
-          "packages/memory-agent/tests/model/compatible.test.ts",
+          "packages/memory-agent/tests/model/compatible-endpoint.test.ts",
           "packages/memory-agent/tests/model/subscription.test.ts",
         ],
         rules: {

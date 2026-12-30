@@ -2,13 +2,13 @@ import { Schema } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import {
   ImagePart,
-  AppMessageNote,
+  ModelNoticeNote,
   StoredInterruptPayload,
   StoredUserMessage,
   TextPart,
 } from "../chat-store/schema.ts";
 import { JsonValue } from "../json.ts";
-import { AgUiEvent } from "../loop/chunks.ts";
+import { AgUiEvent } from "../run-loop/chunks.ts";
 import { refusalStatusIn, refusalWith, SameSite } from "./refusal.ts";
 
 export { SameSite };
@@ -41,23 +41,23 @@ const Conflict = chatRefusal(409, [
   "run_id_conflict",
   "approval_pending",
   "run_already_completed",
-  "workflow_changed",
+  "goal_state_changed",
   "legacy_unbound",
   "owner_mismatch",
   "automatic_goal_admission_unavailable",
   "queued_message_not_next",
   "no_user_statement",
   "model_unavailable_for_account",
-  "notification_followup_deferred",
+  "automatic_run_deferred",
   "approval_not_pending",
 ]);
 const PreconditionFailed = chatRefusal(412, ["model_selection_required"]);
 const Unprocessable = chatRefusal(422, ["images_not_supported"]);
-const Internal = chatRefusal(500, ["goal_workflow_admission_failed"]);
+const Internal = chatRefusal(500, ["goal_execution_start_failed"]);
 const Unavailable = chatRefusal(503, [
   "provider_auth_unavailable",
   "provider_unavailable",
-  "goal_workflow_saturated",
+  "goal_executions_saturated",
 ]);
 
 /** What the endpoints refuse with; the cross-site refusal belongs to `SameSite`. */
@@ -176,8 +176,8 @@ export const ChatMessage = Schema.Union([
   }),
   Schema.Struct({
     id: Schema.String,
-    role: Schema.Literal("app"),
-    note: AppMessageNote,
+    role: Schema.Literal("engine"),
+    note: ModelNoticeNote,
     parts: Schema.Array(MessagePart),
   }),
 ]);

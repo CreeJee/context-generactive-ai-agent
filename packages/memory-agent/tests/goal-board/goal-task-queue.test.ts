@@ -2,7 +2,7 @@ import * as Num from "effect/Number";
 import { Deferred, Effect, Layer, Option, Queue, Ref, Scope } from "effect";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
-import { BoardSettings } from "../../src/config/board-settings.ts";
+import { BoardSettings } from "../../src/settings/board-settings.ts";
 import {
   assignGoalTask,
   attemptResult,
@@ -15,7 +15,7 @@ import {
   scriptedAgent,
   type BoardFixture,
 } from "../../src/testing/goal-board.ts";
-import { executionSubjects } from "../../src/workflow/execution-subjects.ts";
+import { executionSubjects } from "../../src/goals/execution-subjects.ts";
 import {
   GoalTaskAgentResult,
   type GoalTaskAgentRun,

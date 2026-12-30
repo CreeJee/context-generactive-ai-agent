@@ -24,9 +24,9 @@ import {
   TxRef,
 } from "effect";
 import { RpcClient, type RpcClientError } from "effect/rpc";
-import { type EmbeddingChoice, GpuCheck } from "../../config/contracts.ts";
-import { GlobalConfig, type Settings } from "../../config/global-config.ts";
-import { StorageRoot } from "../../config/storage-root.ts";
+import { type EmbeddingChoice, GpuCheck } from "../../settings/contracts.ts";
+import { GlobalSettings, type Settings } from "../../settings/global.ts";
+import { StorageFolder } from "../../settings/storage-folder.ts";
 import { onnxWorker } from "../onnx-worker.ts";
 import { type ChunkSpan, chunkPolicy } from "./chunks.ts";
 import {
@@ -81,7 +81,7 @@ export interface EmbedderApi {
     role: EmbeddingRole,
     priority?: EmbeddingPriority,
   ) => Effect.Effect<Float32Array[], EmbeddingError>;
-  /** Local document windows; custom evaluation embedders may keep one vector per node. */
+  /** Local document windows; custom evaluation embedders may keep one vector per memory entry. */
   readonly chunks?: (
     texts: readonly string[],
   ) => Effect.Effect<readonly (readonly ChunkSpan[])[], EmbeddingError>;
@@ -169,7 +169,7 @@ const modeOfChoice = {
   gpu: "gpu",
 } as const satisfies Record<EmbeddingChoice, EmbeddingMode>;
 
-/** The mode the app runs with, given the settings it starts with. */
+/** The mode the engine runs with, given the settings it starts with. */
 export const embeddingModeFor = (settings: Settings): EmbeddingMode =>
   modeOfChoice[settings.embeddingDevice ?? "auto"];
 
@@ -228,7 +228,7 @@ const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
 /**
  * The model in a worker thread, started on the first request and kept. onnxruntime-node runs a
  * session synchronously, so on the main thread a backlog of batches held up every request the
- * server answered meanwhile: a start with ~1,100 nodes to embed kept settings waiting for over a
+ * server answered meanwhile: a start with ~1,100 memory entries to embed kept settings waiting for over a
  * minute. Releasing the model when idle was measured and dropped: the freed memory mostly stays with
  * the allocator (granite quint8: ~40 MB back) and each reload grows the footprint a little.
  *
@@ -242,7 +242,7 @@ export const modelWorker = Effect.fnUntraced(function* (
     data: EmbeddingWorkerData,
   ) => Effect.Effect<ModelSession, EmbeddingWorkerFailed, Scope.Scope>,
 ) {
-  // The worker's download shows on the page when the app tracks downloads.
+  // The worker's download shows on the page when the engine tracks downloads.
   const open = connect ?? rpcSession(yield* ModelDownloads.report(setup.purpose, localModel.id));
   const data: EmbeddingWorkerData = {
     cacheDir,
@@ -404,7 +404,7 @@ export const modelWorker = Effect.fnUntraced(function* (
   };
 });
 
-/** What a local embedder is for: the app (run as settings say) or evaluating a model file. */
+/** What a local embedder is for: the engine (run as settings say) or evaluating a model file. */
 type LocalPurpose = Data.TaggedEnum<{
   app: { readonly mode: EmbeddingMode };
   evaluation: {};
@@ -413,7 +413,7 @@ const LocalPurpose = Data.taggedEnum<LocalPurpose>();
 
 const makeLocal = (setup: ModelSetup, purpose: LocalPurpose) =>
   Effect.gen(function* () {
-    const storage = yield* StorageRoot;
+    const storage = yield* StorageFolder;
     const paths = yield* Path.Path;
     const model = yield* modelWorker(paths.join(storage.path, "models"), setup);
     return {
@@ -433,12 +433,12 @@ const makeLocal = (setup: ModelSetup, purpose: LocalPurpose) =>
  * Whether the `gpu` mode's model file loads and runs on WebGPU here, in a worker of its own that
  * ends afterwards. Downloads that model file first when it is not cached yet.
  */
-export const checkGpu = (storageRoot: string) =>
+export const checkGpu = (storageFolder: string) =>
   Effect.scoped(
     Effect.gen(function* () {
       const paths = yield* Path.Path;
 
-      const model = yield* modelWorker(paths.join(storageRoot, "models"), {
+      const model = yield* modelWorker(paths.join(storageFolder, "models"), {
         mode: "gpu",
         devices: ["webgpu"],
         purpose: "gpu-check",
@@ -473,7 +473,7 @@ export class Embedder extends Context.Service<Embedder, EmbedderApi>()(
   static readonly local = Layer.effect(
     Embedder,
     Effect.gen(function* () {
-      const mode = embeddingModeFor(yield* (yield* GlobalConfig).read);
+      const mode = embeddingModeFor(yield* (yield* GlobalSettings).read);
       return yield* makeLocal(modes[mode], LocalPurpose.app({ mode }));
     }),
   ).pipe(Layer.provide(NodePath.layer));

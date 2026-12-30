@@ -1,19 +1,19 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { SessionUpdate, ToolCallUpdate } from "@agentclientprotocol/sdk";
 import { Effect, Option, Ref } from "effect";
-import type { GeneratedImage } from "../api/app-api/media.ts";
-import type { CrossProviderMediaRunApproval } from "../providers/image-generation-contracts.ts";
-import { requestFailure } from "./app-api.ts";
+import type { GeneratedImage } from "../api/engine-api/image-generation.ts";
+import type { CrossProviderImageRunApproval } from "../providers/image-generation-contracts.ts";
+import { requestFailure } from "./engine-api.ts";
 import { fileImageMarkdown, runImageCommand } from "./image-command.ts";
 
 const made: GeneratedImage = {
   file: "/data/attachments/a1.png",
-  executorMediaModel: "gpt-image-1",
+  imageModel: "gpt-image-1",
 };
-const approval: CrossProviderMediaRunApproval = {
+const approval: CrossProviderImageRunApproval = {
   runId: "run-1",
   initiatorChatRouteId: "chat:anthropic:claude-sonnet",
-  executorMediaRouteId: "media:openai:gpt-image-1",
+  imageRouteId: "media:openai:gpt-image-1",
   capability: "media.image.generate",
 };
 const crossProvider = requestFailure({
@@ -38,7 +38,7 @@ const imageCommand = Effect.fnUntraced(function* (
 ) {
   const answers = yield* Ref.make(options.answers ?? []);
   const choices = yield* Ref.make(options.choices ?? []);
-  const generated: Array<CrossProviderMediaRunApproval | undefined> = [];
+  const generated: Array<CrossProviderImageRunApproval | undefined> = [];
   const consents: string[] = [];
   const questions: ToolCallUpdate[] = [];
   const told: SessionUpdate[] = [];

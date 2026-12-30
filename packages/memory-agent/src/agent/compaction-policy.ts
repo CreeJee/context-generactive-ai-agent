@@ -11,9 +11,9 @@ export const summaryCharacters = 6_000;
 export const summaryInputCharacters = 60_000;
 /** How much of one user message is carried where the message itself is not sent, in characters. */
 export const userMessageCharacters = 3_000;
-/** Maximum memory leads added after compaction omitted original content. */
-export const retrievalLeadLimit = 5;
-/** Estimated-token ceiling for the variable retrieval appendix. */
+/** Maximum related memories added after compaction omitted original content. */
+export const relatedMemoryLimit = 5;
+/** Estimated-token ceiling for the variable related memories. */
 export const retrievalTokenLimit = 600;
 /**
  * The most the first request of a run holds in all once the provider let the conversation's latest

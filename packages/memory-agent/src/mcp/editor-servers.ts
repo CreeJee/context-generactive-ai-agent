@@ -88,7 +88,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** The editor's MCP servers of each conversation, kept in memory while the app runs. */
+/** The editor's MCP servers of each conversation, kept in memory while the engine runs. */
 export class EditorMcpServers extends Context.Service<
   EditorMcpServers,
   Effect.Success<typeof make>

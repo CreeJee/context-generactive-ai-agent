@@ -87,7 +87,7 @@ const connectTimeout = () =>
     }),
   );
 
-it.live("catalog interruption aborts the native HTTP signal without credential writes", () =>
+it.live("model list interruption aborts the native HTTP signal without credential writes", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const runSdk = yield* nativeRunner();
@@ -122,9 +122,9 @@ it.live("catalog interruption aborts the native HTTP signal without credential w
             }),
           ),
       });
-      const catalog = yield* Effect.forkChild(client.modelCatalog, { startImmediately: true });
+      const modelList = yield* Effect.forkChild(client.modelList, { startImmediately: true });
       yield* Deferred.await(starting);
-      yield* Fiber.interrupt(catalog);
+      yield* Fiber.interrupt(modelList);
       expect(MutableRef.get(observed)?.aborted).toBe(true);
       expect(store.writes).toBe(1);
     }),
@@ -211,15 +211,15 @@ const fakeProvider = Effect.fn("fakeOAuthProvider")(function* (provider: OAuthPr
   const tokenRequests = MutableRef.make(0);
   const refreshRequests = MutableRef.make(0);
   const modelRequests = MutableRef.make(0);
-  const catalogRequests = MutableRef.make(0);
+  const modelListRequests = MutableRef.make(0);
   const forceUnauthorized = MutableRef.make(false);
   const rejectRefresh = MutableRef.make<number | null>(null);
   const authorizations: string[] = [];
   const tokenBodies: string[] = [];
   const modelBodies: string[] = [];
   const modelHeaders: Array<Record<string, string | string[] | undefined>> = [];
-  const catalogHeaders: Array<Record<string, string | string[] | undefined>> = [];
-  const catalogUrls: string[] = [];
+  const modelListHeaders: Array<Record<string, string | string[] | undefined>> = [];
+  const modelListUrls: string[] = [];
   const { url: base } = yield* testHttpServer(
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
@@ -258,10 +258,10 @@ const fakeProvider = Effect.fn("fakeOAuthProvider")(function* (provider: OAuthPr
           expires_in: 3600,
         });
       }
-      if (url.pathname === "/catalog") {
-        MutableRef.increment(catalogRequests);
-        catalogHeaders.push(request.headers);
-        catalogUrls.push(url.toString());
+      if (url.pathname === "/model-list") {
+        MutableRef.increment(modelListRequests);
+        modelListHeaders.push(request.headers);
+        modelListUrls.push(url.toString());
         if (
           MutableRef.get(forceUnauthorized) &&
           request.headers.authorization === "Bearer access-secret-1"
@@ -320,7 +320,7 @@ const fakeProvider = Effect.fn("fakeOAuthProvider")(function* (provider: OAuthPr
     authorizeUrl: `${base}/authorize`,
     tokenUrl: `${base}/token`,
     modelUrl: `${base}/model`,
-    catalogUrl: `${base}/catalog`,
+    modelListUrl: `${base}/model-list`,
     callbackPort: null,
     // Keep each provider's production hostname while using an ephemeral callback port.
     callbackRedirectHost: original.callbackRedirectHost,
@@ -331,13 +331,13 @@ const fakeProvider = Effect.fn("fakeOAuthProvider")(function* (provider: OAuthPr
     tokenBodies,
     modelBodies,
     modelHeaders,
-    catalogHeaders,
-    catalogUrls,
+    modelListHeaders,
+    modelListUrls,
     counts: () => ({
       tokenRequests: MutableRef.get(tokenRequests),
       refreshRequests: MutableRef.get(refreshRequests),
       modelRequests: MutableRef.get(modelRequests),
-      catalogRequests: MutableRef.get(catalogRequests),
+      modelListRequests: MutableRef.get(modelListRequests),
     }),
     requireRefresh: () => {
       MutableRef.set(forceUnauthorized, true);
@@ -741,7 +741,7 @@ describe.each(["openai", "anthropic"] as const)("%s subscription OAuth client", 
         ).pipe(withOAuthTestPlatform),
     );
 
-  it.live("fetches the fixed catalog, paginates, and returns no credentials", () =>
+  it.live("fetches the fixed model list, paginates, and returns no credentials", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fake = yield* fakeProvider(provider);
@@ -750,22 +750,22 @@ describe.each(["openai", "anthropic"] as const)("%s subscription OAuth client", 
           store: new MemoryCredentialStore(),
         });
         yield* login(oauthClient);
-        const pages = yield* oauthClient.modelCatalog;
+        const pages = yield* oauthClient.modelList;
 
         expect(pages).toHaveLength(provider === "anthropic" ? 2 : 1);
         expect(jsonStringify(pages)).not.toContain("secret");
-        expect(fake.catalogHeaders[0]?.authorization).toBe("Bearer access-secret-1");
-        expect(fake.catalogHeaders[0]?.accept).toBe("application/json");
-        expect(fake.catalogHeaders[0]?.["content-type"]).toBeUndefined();
+        expect(fake.modelListHeaders[0]?.authorization).toBe("Bearer access-secret-1");
+        expect(fake.modelListHeaders[0]?.accept).toBe("application/json");
+        expect(fake.modelListHeaders[0]?.["content-type"]).toBeUndefined();
         if (provider === "anthropic") {
-          expect(fake.catalogUrls[0]).toContain("limit=1000");
-          expect(fake.catalogUrls[1]).toContain("after_id=page-1");
+          expect(fake.modelListUrls[0]).toContain("limit=1000");
+          expect(fake.modelListUrls[1]).toContain("after_id=page-1");
         }
       }),
     ).pipe(withOAuthTestPlatform),
   );
 
-  it.live("refreshes once when the fixed catalog rejects the current token", () =>
+  it.live("refreshes once when the fixed model list rejects the current token", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fake = yield* fakeProvider(provider);
@@ -775,10 +775,10 @@ describe.each(["openai", "anthropic"] as const)("%s subscription OAuth client", 
         });
         yield* login(oauthClient);
         fake.requireRefresh();
-        yield* oauthClient.modelCatalog;
+        yield* oauthClient.modelList;
 
         expect(fake.counts().refreshRequests).toBe(1);
-        expect(fake.catalogHeaders.at(-1)?.authorization).toBe("Bearer access-secret-2");
+        expect(fake.modelListHeaders.at(-1)?.authorization).toBe("Bearer access-secret-2");
       }),
     ).pipe(withOAuthTestPlatform),
   );

@@ -37,7 +37,7 @@ export interface ServeOptions {
   readonly exposure: Exposure;
   /** React Router's client build (`build/client`). */
   readonly clientDirectory: string;
-  /** Present only for the stable development backend behind the HMR frontend. */
+  /** Present only for the stable development engine behind the HMR frontend. */
   readonly developmentBuildId?: string;
   readonly runtimeInstanceId: string;
 }
@@ -154,7 +154,7 @@ const decodeListenAddress = Schema.decodeUnknownOption(Schema.Struct({ port: Sch
 
 /**
  * A port the system has free on the exposure's address, for `--port auto`. The probe listens on
- * port 0 and closes at once; another program could take the port before the app listens, and the
+ * port 0 and closes at once; another program could take the port before the engine listens, and the
  * app then fails to start as on any taken port.
  */
 export const freePort = (exposure: Exposure) =>
@@ -176,7 +176,7 @@ export const freePort = (exposure: Exposure) =>
   });
 
 /**
- * Serves the app per its exposure: client files directly, everything else through React Router.
+ * Serves the engine per its exposure: client files directly, everything else through React Router.
  * Answers are compressed as the browser accepts (`br`, then `gzip`).
  */
 export function serve(options: ServeOptions) {
@@ -215,8 +215,8 @@ export function serve(options: ServeOptions) {
           // Native stdout/stderr or SDK logging boundary preserves the existing output format.
           nodePlatform.runFork(
             Console.warn(
-              `[dev-backend] blocked ${request.method ?? "UNKNOWN"} ${pathname}: ${decision.error} ` +
-                `(backend=${decision.backendBuildId}, browser=${decision.presentedBuildId ?? "missing"})`,
+              `[dev-engine] blocked ${request.method ?? "UNKNOWN"} ${pathname}: ${decision.error} ` +
+                `(engine=${decision.engineBuildId}, browser=${decision.presentedBuildId ?? "missing"})`,
             ),
           );
         response

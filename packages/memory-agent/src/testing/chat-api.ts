@@ -4,7 +4,7 @@ import { HttpApiTest } from "effect/http-api";
 import { ChatApi, SameSite } from "../api/chat-api.ts";
 import { ChatApiHandlers } from "../api/chat-api-live.ts";
 
-// The app checks the request's Origin; these requests come from the caller itself.
+// The engine checks the request's Origin; these requests come from the caller itself.
 const sameSite = Layer.succeed(SameSite, (httpEffect) => httpEffect);
 
 /** A typed client of the chat API, answered in-process by the agent in context. */

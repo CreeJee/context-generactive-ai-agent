@@ -6,8 +6,8 @@ const fusionK = 60;
 
 /**
  * Merges ranked id lists by Reciprocal Rank Fusion. Cosine and BM25 scores are not comparable,
- * so only ranks are used. A node first in every list gets 1; first in one of two equally weighted
- * lists gets 0.5. Equal scores keep the order of the lists: a node the first list holds comes out
+ * so only ranks are used. A memory entry first in every list gets 1; first in one of two equally weighted
+ * lists gets 0.5. Equal scores keep the order of the lists: a memory entry the first list holds comes out
  * ahead.
  */
 export function fuseRanks(input: {

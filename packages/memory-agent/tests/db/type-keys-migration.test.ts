@@ -80,7 +80,7 @@ describe("stored JSON from 0.2.0", () => {
         yield* Effect.gen(function* () {
           expect(
             yield* sqlAll(
-              "SELECT execution_id, payload_json, result_json FROM owner_workflow_executions ORDER BY execution_id",
+              "SELECT execution_id, payload_json, result_json FROM durable_workflow_executions ORDER BY execution_id",
             ),
           ).toEqual([
             {
@@ -106,7 +106,7 @@ describe("stored JSON from 0.2.0", () => {
               result_json: null,
             },
           ]);
-          expect(yield* sqlAll("SELECT exit_json FROM owner_workflow_deferreds")).toEqual([
+          expect(yield* sqlAll("SELECT exit_json FROM durable_workflow_deferreds")).toEqual([
             {
               exit_json: json({
                 _tag: "Success",
@@ -117,9 +117,7 @@ describe("stored JSON from 0.2.0", () => {
           expect(yield* sqlAll("SELECT kind_json FROM developer_decision_facts")).toEqual([
             { kind_json: json({ type: "RetryExhausted", attempts: 3 }) },
           ]);
-          expect(
-            yield* sqlAll("SELECT author_json, plan_json FROM workflow_state_revisions"),
-          ).toEqual([
+          expect(yield* sqlAll("SELECT author_json, plan_json FROM goal_state_revisions")).toEqual([
             {
               author_json: json({ type: "User" }),
               plan_json: json({
@@ -129,19 +127,19 @@ describe("stored JSON from 0.2.0", () => {
               }),
             },
           ]);
-          expect(yield* sqlAll("SELECT payload FROM app_notifications")).toEqual([
+          expect(yield* sqlAll("SELECT payload FROM model_notices")).toEqual([
             {
               payload: json({
-                type: "TaskStatus",
-                taskId: "t",
+                type: "DelegationStatus",
                 detail: { failure: { reason: { type: "ServerRestarted" }, stage: "restart" } },
+                delegationId: "t",
               }),
             },
           ]);
           // Revisions are immutable again once the step is done.
           expect(
             Exit.isFailure(
-              yield* Effect.exit(sqlAll("UPDATE workflow_state_revisions SET author_json = '{}'")),
+              yield* Effect.exit(sqlAll("UPDATE goal_state_revisions SET author_json = '{}'")),
             ),
           ).toBe(true);
         }).pipe(

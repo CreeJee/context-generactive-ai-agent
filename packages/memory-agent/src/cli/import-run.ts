@@ -4,8 +4,8 @@
  * the result; the services here are the ones that assembly brings up.
  */
 import { Console, Duration, Effect, Fiber, Schedule } from "effect";
-import { GlobalConfig } from "../config/global-config.ts";
-import { Importer } from "../imports/importer.ts";
+import { GlobalSettings } from "../settings/global.ts";
+import { ConversationImporter } from "../conversation-imports/importer.ts";
 import { Indexer } from "../memory/embedding/indexer.ts";
 
 /** Progress of a running pass, printed on stderr so stdout stays one JSON line. */
@@ -22,10 +22,10 @@ const passLine = (progress: {
  * importer's own activity, and a line is printed only when it says something new.
  */
 const followPass = Effect.gen(function* () {
-  const importer = yield* Importer;
+  const conversationImporter = yield* ConversationImporter;
   let last = "";
   return yield* Effect.gen(function* () {
-    const overview = yield* importer.overview;
+    const overview = yield* conversationImporter.overview;
     const activity = overview.activity;
     if (activity === null || activity._tag !== "running") return;
     const line = passLine(activity);
@@ -62,27 +62,29 @@ const drainIndex = Effect.gen(function* () {
  * Interpretation is a model call the CLI has no login for, so the setting this run needs is put in
  * place and the previous value is restored when the caller's scope closes.
  */
-export const runImportPass = Effect.fnUntraced(function* (options: {
+export const runConversationImport = Effect.fnUntraced(function* (options: {
   readonly storage: string;
   readonly interpret: boolean;
   readonly noIndex: boolean;
 }) {
-  const importer = yield* Importer;
+  const conversationImporter = yield* ConversationImporter;
   const indexer = yield* Indexer;
-  const config = yield* GlobalConfig;
-  const before = (yield* config.read).importsInterpret;
-  yield* Effect.acquireRelease(config.update({ importsInterpret: options.interpret }), () =>
-    before === undefined
-      ? Effect.void
-      : config.update({ importsInterpret: before }).pipe(Effect.ignore),
+  const config = yield* GlobalSettings;
+  const before = (yield* config.read).interpretImportedConversations;
+  yield* Effect.acquireRelease(
+    config.update({ interpretImportedConversations: options.interpret }),
+    () =>
+      before === undefined
+        ? Effect.void
+        : config.update({ interpretImportedConversations: before }).pipe(Effect.ignore),
   );
   yield* Console.error(`importing into ${options.storage}`);
   const progress = yield* Effect.forkChild(followPass);
-  yield* importer.runOnce.pipe(Effect.ensuring(Fiber.interrupt(progress)));
+  yield* conversationImporter.runOnce.pipe(Effect.ensuring(Fiber.interrupt(progress)));
   const indexed = options.noIndex
     ? { skipped: true, reason: null, unindexed: yield* indexer.pending }
     : yield* drainIndex;
-  const overview = yield* importer.overview;
+  const overview = yield* conversationImporter.overview;
   const activity = overview.activity;
   return {
     storage: options.storage,

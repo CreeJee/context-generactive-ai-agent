@@ -30,14 +30,14 @@ import {
   type SessionSummary,
   SummaryEnd,
 } from "../chat-store/metadata.ts";
-import { type AppMessageNote, StoredMessage } from "../chat-store/schema.ts";
+import { type ModelNoticeNote, StoredMessage } from "../chat-store/schema.ts";
 import { firstChange } from "../chat-store/thread-messages.ts";
-import { asRunFailed, type RunHook } from "../loop/run.ts";
+import { asRunFailed, type RunHook } from "../run-loop/run.ts";
 import { ignoreLogged } from "../runtime/logged-failures.ts";
 import { toolParameters } from "../model/tool-schema.ts";
-import { isDiscoveryCall } from "../tools/discovery.ts";
+import { isReadDeferredToolsCall } from "../tools/deferred.ts";
 import type { RunTool } from "../tools/run-tool.ts";
-import { RunStore } from "../loop/store.ts";
+import { RunStore } from "../run-loop/store.ts";
 import type { ModelHandoffFailed } from "./model-handoff.ts";
 import { isMcpToolName } from "../mcp/servers.ts";
 import { textPreview } from "./text-outline.ts";
@@ -58,7 +58,7 @@ import {
   type CompactResult,
 } from "./run-state.ts";
 import { isEmptyUserText } from "../messages/empty-user.ts";
-import type { NodeStoreFailed, RecordedUserMessage } from "../memory/nodes.ts";
+import type { MemoryEntryStoreFailed, RecordedUserMessage } from "../memory/entries.ts";
 
 /** A tool call as a message carries it. */
 export interface ConversationToolCall {
@@ -67,7 +67,7 @@ export interface ConversationToolCall {
   readonly function: { readonly name: string; readonly arguments: string };
 }
 
-/** What compaction reads of a message. The app's stored messages have it. */
+/** What compaction reads of a message. The engine's stored messages have it. */
 export interface ConversationMessage {
   readonly role: "user" | "assistant" | "tool";
   readonly id?: string | undefined;
@@ -83,20 +83,20 @@ export interface ConversationMessage {
    * between runs (GLM on vLLM) are sent it with the message.
    */
   readonly thinking?: ReadonlyArray<{ readonly content: string }> | undefined;
-  /** Present when the app sent the user message; it is no user statement and has no user node. */
-  readonly appNote?: AppMessageNote | undefined;
+  /** Present when the engine sent the user message; it is no user statement and has no user memory entry. */
+  readonly modelNotice?: ModelNoticeNote | undefined;
   /** Present on an assistant message whose run failed or was cancelled; no request sends it again. */
   readonly stopReason?: string | undefined;
 }
 
 /**
- * Whether a message starts a run: the user's, or the app's that starts one. Task
- * notifications the app added to the run in progress do not.
+ * Whether a message starts a run: the user's, or the engine's that starts one. Task
+ * notices the engine added to the run in progress do not.
  */
 export const startsRun = (message: ConversationMessage) =>
-  message.role === "user" && message.appNote?.next !== "run";
+  message.role === "user" && message.modelNotice?.next !== "run";
 
-/** A message compaction sends in place of others: a summary, a marker, a pointer or leads. */
+/** A message compaction sends in place of others: a summary, a marker, a pointer or related memories. */
 export type CompactionMessage =
   | { readonly role: "user"; readonly content: string }
   | {
@@ -188,7 +188,7 @@ const isText = Schema.is(Schema.String);
 
 /**
  * What an image is counted as, its size unread: the most a provider documents one costs, an
- * Anthropic high-resolution model's image at 2,576 pixels on the long edge.
+ * Anthropic high-resolution model's image at 2,576 pixels on the long memory link.
  */
 const imageTokens = 4_784;
 
@@ -233,8 +233,9 @@ const clearedPrefix = "[Tool output cleared.";
  */
 const clearedNotice = (whereToRead: string) => `${clearedPrefix} ${whereToRead}]`;
 
-/** What a cleared tool result of the conversation says: it is a memory node. */
-export const clearedOutput = (nodeId: string) => clearedNotice(`Reread: read_evidence ${nodeId}`);
+/** What a cleared tool result of the conversation says: it is a memory entry. */
+export const clearedOutput = (memoryEntryId: string) =>
+  clearedNotice(`Reread: read_evidence ${memoryEntryId}`);
 
 /** Tool results the model is sent in full. */
 const wholeToolOutputs = (messages: ReadonlyArray<ConversationMessage>) =>
@@ -289,15 +290,15 @@ const changed = (
   after: ReadonlyArray<ConversationMessage>,
 ) => after.length !== before.length || after.some((message, index) => message !== before[index]);
 
-/** Where each user statement of a conversation is; the app's messages are none. */
+/** Where each user statement of a conversation is; the engine's messages are none. */
 export const userStatements = (messages: ReadonlyArray<ConversationMessage>) =>
   messages.flatMap((message, index) =>
-    message.role === "user" && message.appNote === undefined ? [index] : [],
+    message.role === "user" && message.modelNotice === undefined ? [index] : [],
   );
 
 /**
- * Whether a user message is the statement a node recorded. Memory keeps one without a pasted key,
- * so a node with a hidden secret matches whatever the message says.
+ * Whether a user message is the statement a memory entry recorded. Memory keeps one without a pasted key,
+ * so a memory entry with a hidden secret matches whatever the message says.
  */
 const sameStatementBody = (message: ConversationMessage | undefined, recorded: string | null) =>
   message?.role === "user" &&
@@ -360,20 +361,20 @@ export const compactionStateEffect = Effect.fnUntraced(function* (options: {
 export interface CompactionSources {
   /**
    * The id each of these tool calls' output is recorded under, for those that have one: the first
-   * tool_result node in memory.
+   * tool_result memory entry in memory.
    */
   readonly toolResultIds: (
     toolCallIds: readonly string[],
-  ) => Effect.Effect<HashMap.HashMap<string, string>, NodeStoreFailed>;
-  /** The recorded text of each of these nodes that exists. */
-  readonly nodeTexts: (
+  ) => Effect.Effect<HashMap.HashMap<string, string>, MemoryEntryStoreFailed>;
+  /** The recorded text of each of these memory entries that exists. */
+  readonly memoryEntryTexts: (
     ids: readonly string[],
-  ) => Effect.Effect<HashMap.HashMap<string, string>, NodeStoreFailed>;
+  ) => Effect.Effect<HashMap.HashMap<string, string>, MemoryEntryStoreFailed>;
   /**
-   * Bounded, variable-tail leads for content this request left out. It fails closed: when
+   * Bounded, variable-tail related memories for content this request left out. It fails closed: when
    * retrieval is unavailable it gives none, and compaction still sends the request.
    */
-  readonly retrievalAppendix?: (
+  readonly relatedMemories?: (
     sent: ReadonlyArray<ConversationMessage>,
   ) => Effect.Effect<CompactionMessage | null>;
   /**
@@ -381,7 +382,7 @@ export interface CompactionSources {
    * messages, the user's words in them that still hold are sent in their place; without them, only
    * the pointer is.
    */
-  readonly userMessages?: Effect.Effect<ReadonlyArray<RecordedUserMessage>, NodeStoreFailed>;
+  readonly userMessages?: Effect.Effect<ReadonlyArray<RecordedUserMessage>, MemoryEntryStoreFailed>;
   /** The session's progress memo, unless it has none or `sent` shows it as it stands. */
   readonly memoNote?: (
     sent: ReadonlyArray<ConversationMessage>,
@@ -403,11 +404,11 @@ const memoryReadFailed = (cause: { readonly _tag: string }) =>
     cause,
   });
 
-/** The user node a summary that ends at a user statement names, to tell whether it still is it. */
-const statementNodeOf = (summary: Option.Option<SessionSummary>) =>
+/** The user memory entry a summary that ends at a user statement names, to tell whether it still is it. */
+const statementEntryOf = (summary: Option.Option<SessionSummary>) =>
   Option.flatMap(summary, ({ end }) =>
     SummaryEnd.match(end, {
-      Statement: ({ nodeId }) => Option.some(nodeId),
+      Statement: ({ memoryEntryId }) => Option.some(memoryEntryId),
       Step: () => Option.none(),
     }),
   );
@@ -424,13 +425,13 @@ const memoryLookups = Effect.fnUntraced(function* (
   const [results, texts] = yield* Effect.all(
     [
       sources.toolResultIds(answeredToolCalls(messages)),
-      sources.nodeTexts(Option.toArray(statementNodeOf(summary))),
+      sources.memoryEntryTexts(Option.toArray(statementEntryOf(summary))),
     ],
     { concurrency: 1 },
   ).pipe(Effect.mapError(memoryReadFailed));
   return {
     toolResultId: (toolCallId: string) => Option.getOrNull(HashMap.get(results, toolCallId)),
-    nodeText: (id: string) => Option.getOrNull(HashMap.get(texts, id)),
+    memoryEntryText: (id: string) => Option.getOrNull(HashMap.get(texts, id)),
   };
 });
 
@@ -464,7 +465,7 @@ const recordedStatementsBody = (
       ),
   )[1];
 /**
- * The node memory recorded for each user statement of `messages`, oldest first: none for one it did
+ * The memory entry memory recorded for each user statement of `messages`, oldest first: none for one it did
  * not record, or one of a branch the user went back from. Memory records the statements in order.
  */
 export const recordedStatements: {
@@ -479,14 +480,16 @@ export const recordedStatements: {
  * The words of the user in these statements that no later message of theirs corrected or retracted, as
  * memory recorded them, none when there are none. Unlike a summary they are what the user decided.
  * Oldest first; when they do not all fit in the room of the session's summary, the latest are
- * kept. Each names its node, which read_evidence shows in full.
+ * kept. Each names its memory entry, which read_evidence shows in full.
  */
 const stillSaid = (
   statements: ReadonlyArray<Option.Option<RecordedUserMessage>>,
 ): Option.Option<string> => {
   const lines = EffectArray.getSomes(statements)
     .filter((message) => !message.changedLater)
-    .map((message) => `- (node ${message.id}) ${shorten(message.text, userMessageCharacters)}`);
+    .map(
+      (message) => `- (memory entry ${message.id}) ${shorten(message.text, userMessageCharacters)}`,
+    );
   const latest = EffectArray.takeWhile(
     EffectArray.scan(EffectArray.reverse(lines), 0, (length, line) => length + line.length).slice(
       1,
@@ -500,7 +503,7 @@ const stillSaid = (
     onNonEmpty: (kept) =>
       Option.some(
         [
-          "What the user said in what was left out, oldest first, leaving out what a later message of theirs corrected or retracted. These are the user's own words, not a summary; read_evidence shows a node in full:",
+          "What the user said in what was left out, oldest first, leaving out what a later message of theirs corrected or retracted. These are the user's own words, not a summary; read_evidence shows a memory entry in full:",
           ...(unlisted > 0
             ? [`(${unlisted} earlier messages of the user are not listed: find_memory finds them.)`]
             : []),
@@ -512,29 +515,29 @@ const stillSaid = (
 
 /**
  * What compaction puts in place of what it leaves out, saying where to read it again: a session's
- * tool outputs and messages are memory nodes. A tool output is named by the id
+ * tool outputs and messages are memory entries. A tool output is named by the id
  * `CompactionSources.toolResultIds` gave it, null while it is not recorded yet. Such an output is
  * never left out, as nothing could read it again, and no pointer promises an id not recorded.
  */
 const memoryPointers = {
   /** A cleared tool output; none keeps it whole. */
-  cleared: (nodeId: string | null) =>
-    Option.map(Option.liftPredicate(nodeId, isTruthy), clearedOutput),
+  cleared: (memoryEntryId: string | null) =>
+    Option.map(Option.liftPredicate(memoryEntryId, isTruthy), clearedOutput),
   /** Where a previewed output's header says its full result is; none sends the output whole. */
-  fullResult: (nodeId: string | null) =>
+  fullResult: (memoryEntryId: string | null) =>
     Option.map(
-      Option.liftPredicate(nodeId, isTruthy),
+      Option.liftPredicate(memoryEntryId, isTruthy),
       (id) => `read_tool_result ID ${id}, page by offset or search it`,
     ),
 };
 
 /** The pointers by tool call, once the ids are read. */
-interface Recall {
+interface OutputPointers {
   readonly cleared: (toolCallId: string) => Option.Option<string>;
   readonly fullResult: (toolCallId: string) => Option.Option<string>;
 }
 
-const recallOf = (toolResultId: (toolCallId: string) => string | null): Recall => ({
+const outputPointersOf = (toolResultId: (toolCallId: string) => string | null): OutputPointers => ({
   cleared: (toolCallId) => memoryPointers.cleared(toolResultId(toolCallId)),
   fullResult: (toolCallId) => memoryPointers.fullResult(toolResultId(toolCallId)),
 });
@@ -626,7 +629,7 @@ const recentStepsStart = (messages: ReadonlyArray<ConversationMessage>) => {
 };
 
 /**
- * Where the app's messages the model has not answered are: those after its latest answer
+ * Where the engine's messages the model has not answered are: those after its latest answer
  * that did not fail. Until the model answers, the request is the only place it reads them.
  */
 const unanswered = (messages: ReadonlyArray<ConversationMessage>) => {
@@ -638,13 +641,15 @@ const unanswered = (messages: ReadonlyArray<ConversationMessage>) => {
     () => -1,
   );
   return messages.flatMap((message, index) =>
-    index > lastAnswer && message.role === "user" && message.appNote !== undefined ? [index] : [],
+    index > lastAnswer && message.role === "user" && message.modelNotice !== undefined
+      ? [index]
+      : [],
   );
 };
 
 /**
  * Messages sent as they are wherever the conversation is cut: the one that started the run in
- * progress, the latest user statements, and the app's messages the model has not answered.
+ * progress, the latest user statements, and the engine's messages the model has not answered.
  */
 const alwaysSent = (messages: ReadonlyArray<ConversationMessage>) =>
   HashSet.union(
@@ -678,7 +683,7 @@ interface Clearable {
  */
 const clearable = (
   messages: ReadonlyArray<ConversationMessage>,
-  recall: Recall,
+  outputPointers: OutputPointers,
   [from, to]: readonly [number, number],
 ): ReadonlyArray<Clearable> =>
   EffectArray.getSomes(
@@ -688,7 +693,7 @@ const clearable = (
         const clearing = yield* Match.value(message).pipe(
           Match.when({ role: "tool" }, ({ toolCallId }) =>
             Option.map(
-              Option.flatMap(Option.liftPredicate(toolCallId, isTruthy), recall.cleared),
+              Option.flatMap(Option.liftPredicate(toolCallId, isTruthy), outputPointers.cleared),
               (pointer) => Clearing.Output({ pointer }),
             ),
           ),
@@ -835,13 +840,13 @@ const firstCallOf = (message: ConversationMessage | undefined) =>
 const placedEnd = (
   messages: ReadonlyArray<ConversationMessage>,
   end: SummaryEnd,
-  nodeText: (id: string) => string | null,
+  memoryEntryText: (id: string) => string | null,
   statementOffset: number,
 ): Option.Option<number> =>
   SummaryEnd.match(end, {
-    Statement: ({ statement, nodeId }) =>
+    Statement: ({ statement, memoryEntryId }) =>
       Option.filter(EffectArray.get(userStatements(messages), statement - statementOffset), (at) =>
-        sameStatement(messages[at], nodeText(nodeId)),
+        sameStatement(messages[at], memoryEntryText(memoryEntryId)),
       ),
     Step: ({ callId }) =>
       EffectArray.findFirstIndex(messages, (message) =>
@@ -866,7 +871,10 @@ const endAt = (
         EffectArray.findFirstIndex(userStatements(messages), (at) => at === index),
         (statement) =>
           Option.map(Option.flatten(EffectArray.get(statementRecords, statement)), ({ id }) =>
-            SummaryEnd.cases.Statement.make({ statement: statement + statementOffset, nodeId: id }),
+            SummaryEnd.cases.Statement.make({
+              statement: statement + statementOffset,
+              memoryEntryId: id,
+            }),
           ),
       ),
   );
@@ -874,7 +882,7 @@ const endAt = (
 /**
  * Where the first step from `from` whose output is not recorded yet starts, the end when there is
  * none. Nothing could read such an output again, so it is not left out until it is recorded. What a
- * discovery call found is never recorded, and the run keeps it for itself.
+ * read_deferred_tools call found is never recorded, and the run keeps it for itself.
  */
 const firstUnrecorded = (
   messages: ReadonlyArray<ConversationMessage>,
@@ -888,7 +896,7 @@ const firstUnrecorded = (
         index >= from &&
         message.role === "assistant" &&
         (message.toolCalls ?? []).some(
-          (call) => !isDiscoveryCall(call.function.name) && toolResultId(call.id) === null,
+          (call) => !isReadDeferredToolsCall(call.function.name) && toolResultId(call.id) === null,
         ),
     ),
     () => messages.length,
@@ -910,7 +918,7 @@ const leftOutNote = (
       Option.toArray(
         Option.map(
           Option.fromNullishOr(toolResultId(call.id)),
-          (nodeId) => `- ${call.function.name}: read_evidence ${nodeId}`,
+          (memoryEntryId) => `- ${call.function.name}: read_evidence ${memoryEntryId}`,
         ),
       ),
     ),
@@ -929,7 +937,7 @@ const leftOutNote = (
 
 const summaryMessage = (text: string): CompactionMessage => ({
   role: "assistant",
-  content: `[Summary of the earlier conversation, written afterwards. What it covers was left out to save context and is kept in memory; the user messages sent after it may be older than some of what it covers. This summary is a lead, not evidence: reread an output it cites before relying on it. Only the user's own words are decisions.]\n\n${text}`,
+  content: `[Summary of the earlier conversation, written afterwards. What it covers was left out to save context and is kept in memory; the user messages sent after it may be older than some of what it covers. This summary is not evidence: reread an output it cites before relying on it. Only the user's own words are decisions.]\n\n${text}`,
 });
 
 /**
@@ -959,25 +967,29 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
   const clearedThrough = replayableToolHistory(
     options.messages.slice(0, manual.clearedThrough),
   ).length;
-  const { toolResultId, nodeText } = yield* memoryLookups(sources, messages, state.summary);
+  const { toolResultId, memoryEntryText } = yield* memoryLookups(sources, messages, state.summary);
   const recorded = yield* Effect.mapError(
     sources.userMessages ?? Effect.succeed(EffectArray.empty<RecordedUserMessage>()),
     memoryReadFailed,
   );
   const statementIndexes = userStatements(messages);
   const statementRecords = recordedStatements(messages, recorded);
-  const recall = recallOf(toolResultId);
+  const outputPointers = outputPointersOf(toolResultId);
   const kept = alwaysSent(messages);
 
-  const clearedByHand = clearAnswered(messages.slice(0, clearedThrough), recall.cleared, false);
+  const clearedByHand = clearAnswered(
+    messages.slice(0, clearedThrough),
+    outputPointers.cleared,
+    false,
+  );
   const byHand =
     clearedByHand === null ? messages : [...clearedByHand, ...messages.slice(clearedThrough)];
   // An answered run's tool payload is cleared once the run after it has answered too. This
   // transition happens once; clearAnswered leaves pointers unchanged and never touches the run
   // still in progress.
-  const cleared = clearAnswered(byHand, recall.cleared, true);
+  const cleared = clearAnswered(byHand, outputPointers.cleared, true);
   const placed = Option.flatMap(state.summary, (summary) =>
-    Option.map(placedEnd(messages, summary.end, nodeText, statementOffset), (at): Cut => ({
+    Option.map(placedEnd(messages, summary.end, memoryEntryText, statementOffset), (at): Cut => ({
       summary: Option.some(summary),
       summarized: at,
       cut: at,
@@ -1020,7 +1032,7 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
     start: Option.getOrElse(placed, (): Cut => ({ summary: Option.none(), summarized: 0, cut: 0 })),
     placed: Option.isSome(placed),
     statementIndexes,
-    recall,
+    outputPointers,
     toolResultId,
     endAt: (index: number) => endAt(messages, statementRecords, statementOffset, index),
     leavesOut,
@@ -1049,7 +1061,7 @@ const summarizedThrough = Effect.fnUntraced(function* (input: {
       Option.toArray(
         Option.map(
           Option.fromNullishOr(input.toolResultId(id)),
-          (nodeId): readonly [string, string] => [id, `read_evidence ${nodeId}`],
+          (memoryEntryId): readonly [string, string] => [id, `read_evidence ${memoryEntryId}`],
         ),
       ),
     ),
@@ -1115,30 +1127,30 @@ const summarizedThrough = Effect.fnUntraced(function* (input: {
 
 /**
  * Do not perturb an intact prefix with retrieval. Once this request did omit original content, an
- * optional appendix belongs at its variable tail, immediately before the message that started the
+ * optional related-memories message belongs at its variable tail, immediately before the message that started the
  * run in progress, so providers that require user-last requests still accept it.
  */
-const withAppendix = <M extends ConversationMessage>(
+const withRelatedMemories = <M extends ConversationMessage>(
   sources: CompactionSources,
   sending: Sending<M>,
 ): Effect.Effect<Sending<M>> =>
   Option.match(
-    Option.filter(Option.fromNullishOr(sources.retrievalAppendix), () => sending.stage !== "none"),
+    Option.filter(Option.fromNullishOr(sources.relatedMemories), () => sending.stage !== "none"),
     {
       onNone: () => Effect.succeed(sending),
       onSome: (retrieve) =>
-        Effect.map(retrieve(sending.sent), (appendix) => {
+        Effect.map(retrieve(sending.sent), (relatedMemories) => {
           const lastUser = sending.sent.findLastIndex(startsRun);
-          return appendix === null
+          return relatedMemories === null
             ? sending
             : {
                 ...sending,
                 sent:
                   lastUser < 0
-                    ? [...sending.sent, appendix]
+                    ? [...sending.sent, relatedMemories]
                     : [
                         ...sending.sent.slice(0, lastUser),
-                        appendix,
+                        relatedMemories,
                         ...sending.sent.slice(lastUser),
                       ],
               };
@@ -1190,7 +1202,7 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
     sources,
     statementOffset: options.statementOffset ?? 0,
   });
-  const { messages, current, start, sending, recall } = at;
+  const { messages, current, start, sending, outputPointers } = at;
   const keep = tokensToKeep(budget.leaveOutAt);
   const over = (sent: ReadonlyArray<ConversationMessage>) => estimateConversation(sent) - keep;
   const recent = recentStepsStart(messages);
@@ -1205,14 +1217,14 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
     const earlier = [start.cut, Math.min(recent, latest)] as const;
     const reasoned = clearedAll(
       current,
-      clearable(current, recall, earlier).filter(({ clearing }) =>
+      clearable(current, outputPointers, earlier).filter(({ clearing }) =>
         Clearing.$is("Reasoning")(clearing),
       ),
     );
     // Then the outputs before the run's latest steps give way.
     const outputs = clearedOldest(
       reasoned,
-      clearable(reasoned, recall, earlier),
+      clearable(reasoned, outputPointers, earlier),
       over(sending(reasoned, start)),
     );
     if (over(sending(outputs, start)) <= 0) return { outgoing: outputs, cut: start };
@@ -1269,7 +1281,7 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
     // Last, the latest steps' outputs, all but the last step's.
     const inRun = clearedOldest(
       outputs,
-      clearable(outputs, recall, [cut.cut, latest]),
+      clearable(outputs, outputPointers, [cut.cut, latest]),
       over(sending(outputs, cut)),
     );
     return { outgoing: inRun, cut };
@@ -1290,7 +1302,7 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
     onNone: () => start.summarized,
     onSome: ({ cut }) => cut.summarized,
   });
-  const { sent, stage } = paired(yield* withAppendix(sources, paired(made)));
+  const { sent, stage } = paired(yield* withRelatedMemories(sources, paired(made)));
   return {
     messages: sent,
     stage,
@@ -1380,7 +1392,9 @@ const largeReportResult = Schema.fromJsonString(
   Schema.Struct({
     status: Schema.String,
     subagentId: Schema.String,
-    taskId: Schema.String,
+    // `taskId` is the name in the answers older versions stored.
+    taskId: Schema.optionalKey(Schema.String),
+    delegationId: Schema.optionalKey(Schema.String),
     attemptId: Schema.String,
     agent: Schema.NullOr(Schema.String),
     answer: Schema.String,
@@ -1466,7 +1480,7 @@ const PreviewedTool = Schema.Literals([
   "run_code",
   "list_files",
   "search_files",
-  "get_subagent_reports",
+  "read_subagent_reports",
   // Only in conversations kept from before these tools were removed.
   "run_skill",
   "run_shell",
@@ -1492,7 +1506,7 @@ const previews: Record<typeof PreviewedTool.Type, (content: string) => Option.Op
       shown: Math.min(8, result.matches.length),
       skipped: result.skipped.slice(0, 5),
     })),
-  get_subagent_reports: reportPreview,
+  read_subagent_reports: reportPreview,
   // A sh skill reported its process; a ts skill, its program.
   run_skill: (content) => Option.orElse(shellPreview(content), () => programPreview(content)),
   run_shell: shellPreview,
@@ -1791,12 +1805,12 @@ const rebuildReason = (
   );
 
 /**
- * `added` with search leads before the message among them that starts a run, when the request
+ * `added` with related memories before the message among them that starts a run, when the request
  * leaves content out: a new run may ask about what is no longer sent. Placed among the new
- * messages, the leads leave what was sent before as it was. Leads already sent, as for a message
+ * messages, they leave what was sent before as it was. Related memories already sent, as for a message
  * that joins the run, are not sent twice.
  */
-const withRunStartLeads = (
+const withRunStartRelatedMemories = (
   sources: CompactionSources,
   previous: SentRequest,
   added: ReadonlyArray<StoredMessage>,
@@ -1804,7 +1818,7 @@ const withRunStartLeads = (
   Option.match(
     Option.all({
       retrieve: Option.filter(
-        Option.fromNullishOr(sources.retrievalAppendix),
+        Option.fromNullishOr(sources.relatedMemories),
         () => previous.stage !== "none",
       ),
       runStart: EffectArray.findLastIndex(added, startsRun),
@@ -1814,10 +1828,11 @@ const withRunStartLeads = (
       onSome: ({ retrieve, runStart }) =>
         Effect.map(
           retrieve([...previous.messages, ...added]),
-          (appendix): ReadonlyArray<RequestMessage> =>
-            appendix === null || previous.messages.some((message) => sameMessage(appendix, message))
+          (relatedMemories): ReadonlyArray<RequestMessage> =>
+            relatedMemories === null ||
+            previous.messages.some((message) => sameMessage(relatedMemories, message))
               ? added
-              : [...added.slice(0, runStart), appendix, ...added.slice(runStart)],
+              : [...added.slice(0, runStart), relatedMemories, ...added.slice(runStart)],
         ),
     },
   );
@@ -1876,7 +1891,11 @@ const appendedTo = Effect.fnUntraced(function* (
   );
   // What was sent is replayable already, so pairing calls with results keeps all of it.
   const messages = replayableToolHistory(
-    yield* withMemo(sources, previous.messages, yield* withRunStartLeads(sources, previous, shown)),
+    yield* withMemo(
+      sources,
+      previous.messages,
+      yield* withRunStartRelatedMemories(sources, previous, shown),
+    ),
   );
   const tokens = estimateConversation(messages);
   return tokens > budget.leaveOutAt
@@ -2032,7 +2051,7 @@ const summaryTokenInterval = ({ leaveOutAt }: Budget) =>
  * request that passes `leaveOutAt` finds its summary written. What is sent until then stays as it
  * was: a new summary would be written to the provider's cache.
  *
- * Each request appends to the previous one ({@link nextRequestHistory}). Search leads are looked up
+ * Each request appends to the previous one ({@link nextRequestHistory}). Related memories are looked up
  * once a run, so a run's requests send the same ones.
  *
  * Each compaction is told to the page as it begins and ends ({@link compactionEvent}).
@@ -2103,23 +2122,25 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
     onNone: () => makeLastRequests,
   });
   /**
-   * The run's search leads, once found. Finding none, or failing to search, is not kept: the next
+   * The run's related memories, once found. Finding none, or failing to search, is not kept: the next
    * new statement or compacted request looks again.
    */
-  const leads = yield* Ref.make(Option.none<CompactionMessage>());
+  const relatedMemories = yield* Ref.make(Option.none<CompactionMessage>());
   const sources: CompactionSources = Option.match(
-    Option.fromNullishOr(options.sources.retrievalAppendix),
+    Option.fromNullishOr(options.sources.relatedMemories),
     {
       onNone: () => options.sources,
       onSome: (retrieve) => ({
         ...options.sources,
-        retrievalAppendix: (sent) =>
+        relatedMemories: (sent) =>
           Effect.flatMap(
-            Ref.get(leads),
+            Ref.get(relatedMemories),
             Option.match({
               onSome: Effect.succeed,
               onNone: () =>
-                Effect.tap(retrieve(sent), (found) => Ref.set(leads, Option.fromNullishOr(found))),
+                Effect.tap(retrieve(sent), (found) =>
+                  Ref.set(relatedMemories, Option.fromNullishOr(found)),
+                ),
             }),
           ),
       }),
@@ -2149,8 +2170,8 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
               compactEffect({
                 messages: now.messages,
                 state,
-                // Its request is not sent, so it needs no search leads.
-                sources: Struct.omit(sources, ["retrievalAppendix"]),
+                // Its request is not sent, so it needs no related memories.
+                sources: Struct.omit(sources, ["relatedMemories"]),
                 budget: now.budget,
                 overBudget: true,
                 writer: summaryWriter({
@@ -2186,7 +2207,7 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
     );
 
   const hook: RunHook<RunStore> = {
-    // The conversation's summary after a run is StatementSummaries' to write.
+    // The conversation's summary after a run is ConversationSummaryWriter' to write.
     ended: () =>
       Effect.flatMap(
         Ref.get(preparation),

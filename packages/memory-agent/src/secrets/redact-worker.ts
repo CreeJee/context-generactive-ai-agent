@@ -1,6 +1,6 @@
-// Hiding secrets in stored text, in a worker thread. The sweep reads every node a start has not
+// Hiding secrets in stored text, in a worker thread. The sweep reads every memory entry a start has not
 // seen yet, and secretlint checks one text after another without giving the event loop a turn: on
-// the server's main thread that held up every request meanwhile. In a checkout Node runs this file
+// the server's main thread that held up every request meanwhile. In a source checkout Node runs this file
 // as TypeScript; the executable ships it bundled (`scripts/package.ts`).
 // The module itself, not the package index: the index loads every Node service and slows each start.
 import * as NodeWorkerRunner from "@effect/platform-node/NodeWorkerRunner";

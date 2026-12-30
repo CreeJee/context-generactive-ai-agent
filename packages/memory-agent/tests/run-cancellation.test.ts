@@ -101,11 +101,11 @@ it.effect.each(["manual", "shutdown"] as const)(
 it.effect("request completion keeps the run alive, owner shutdown cancels it", () =>
   Effect.gen(function* () {
     const { owner, cancellations } = yield* fixture;
-    const run = yield* Effect.scoped(cancellations.allocate("app_shutdown"));
+    const run = yield* Effect.scoped(cancellations.allocate("engine_shutdown"));
     expect(run.controller.signal.aborted).toBe(false);
     yield* Scope.close(owner, Exit.void);
     expect(run.controller.signal.aborted).toBe(true);
-    expect(run.controller.signal.reason).toBe("app_shutdown");
+    expect(run.controller.signal.reason).toBe("engine_shutdown");
   }),
 );
 

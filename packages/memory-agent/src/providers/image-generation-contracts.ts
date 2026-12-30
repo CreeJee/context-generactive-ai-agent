@@ -7,13 +7,13 @@ import { ProviderId } from "./contracts.ts";
  */
 
 /** The user's approval of sending one image prompt to another provider. */
-export const CrossProviderMediaRunApproval = Schema.Struct({
+export const CrossProviderImageRunApproval = Schema.Struct({
   runId: Schema.String,
   initiatorChatRouteId: Schema.TemplateLiteral(["chat:", ProviderId, ":", Schema.String]),
-  executorMediaRouteId: Schema.String,
+  imageRouteId: Schema.String,
   capability: Schema.Literal("media.image.generate"),
 });
-export type CrossProviderMediaRunApproval = typeof CrossProviderMediaRunApproval.Type;
+export type CrossProviderImageRunApproval = typeof CrossProviderImageRunApproval.Type;
 
 /** What the user must approve first: a paid run, or a run on another provider. */
 export const ImageApprovalReason = Schema.Literals(["paid_execution", "cross_provider"]);

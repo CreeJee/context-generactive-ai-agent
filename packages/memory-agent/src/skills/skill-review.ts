@@ -17,7 +17,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { ApiUsage, recordUsage } from "../agent/api-usage.ts";
 import { relativeBySpelling, type WithToolScope } from "../files/paths.ts";
-import type { RunHook } from "../loop/run.ts";
+import type { RunHook } from "../run-loop/run.ts";
 import { singleAnswer } from "../model/single-call.ts";
 import type { Project } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
@@ -38,20 +38,20 @@ import { ProjectSkills } from "./project-skills.ts";
 import { projectSkillsDirectory } from "./skills.ts";
 
 /**
- * The review that decides whether a skill folder found in the user's checkout becomes a promoted
+ * The review that decides whether a skill folder found in the user's own worktree becomes a promoted
  * skill, which every conversation of the project gets.
  * When a run of a
- * conversation ends, the app reads the user's `.agents/skills`: a promoted skill's missing copy is
+ * conversation ends, the engine reads the user's `.agents/skills`: a promoted skill's missing copy is
  * written again, a copy someone changed becomes an edited candidate and stays as it is, and an
  * uncommitted skill folder of another agent becomes an outside candidate. Each candidate new or
  * changed since its last review is put to a cheap model once. A promoted skill is copied to
- * `.agents/skills/<name>` for other coding agents; the app never commits it.
+ * `.agents/skills/<name>` for other coding agents; the engine never commits it.
  */
 
 /** Standing instructions for the reviewer. It sees the skill's files and the other skills. */
 const skillReviewInstructions = `You review a skill found in a software project's folder, and decide whether every conversation of the project should get it.
 
-A skill is a SKILL.md, whose description tells agents when to use it, often with a script they run. It was found in the project's .agents/skills folder, uncommitted: written by the user or another coding agent, or a changed copy of a promoted skill. The app has no record of it being run; judge it by its files. A promoted skill is listed to every conversation and Goal task of the project, and the app copies it into the project's .agents/skills folder, where other coding agents find it.
+A skill is a SKILL.md, whose description tells agents when to use it, often with a script they run. It was found in the project's .agents/skills folder, uncommitted: written by the user or another coding agent, or a changed copy of a promoted skill. The engine has no record of it being run; judge it by its files. A promoted skill is listed to every conversation and Goal task of the project, and the engine copies it into the project's .agents/skills folder, where other coding agents find it.
 
 Decide:
 - "promote": a reusable job the project will need again, not tied to one task; its description says plainly when to use it and what it gives back; no listed skill already does the same job, unless it is the better version of a promoted skill of the same name.
@@ -72,13 +72,13 @@ const reviewTimeoutMs = 60_000;
 /** Longest file shown to the reviewer, in characters. */
 const fileCharacters = 8_000;
 
-/** The most a skill folder the app reads whole may hold; a bigger one is left as it is. */
+/** The most a skill folder the engine reads whole may hold; a bigger one is left as it is. */
 const maxFolderFiles = 32;
 const maxFolderBytes = 256_000;
 
 const skillDocument = "SKILL.md";
 
-/** A skill folder as the app reads it: missing, its text files, or more than it reads. */
+/** A skill folder as the engine reads it: missing, its text files, or more than it reads. */
 type Folder = Data.TaggedEnum<{
   Absent: {};
   Files: { readonly files: SkillFiles };
@@ -91,7 +91,7 @@ const origins = {
   outside:
     "Origin: found uncommitted in the project's .agents/skills folder, written by the user or another coding agent.",
   edited:
-    "Origin: the project's copy of the promoted skill of the same name, changed outside the app. Promoting it replaces that promoted skill.",
+    "Origin: the project's copy of the promoted skill of the same name, changed outside the engine. Promoting it replaces that promoted skill.",
 } satisfies Record<FoundOrigin, string>;
 
 const byPath = Order.mapInput(Order.String, (entry: readonly [string, string]) => entry[0]);
@@ -101,13 +101,13 @@ const make = Effect.gen(function* () {
   const projectSkills = yield* ProjectSkills;
   const active = yield* ActiveProvider;
   const sessions = yield* Sessions;
-  const usageLedger = yield* ApiUsage;
+  const usageRecords = yield* ApiUsage;
   const crypto = yield* SecureRandom.SecureRandom;
   const fs = yield* FileSystem.FileSystem;
   // Two runs of a project ending together would otherwise review one candidate twice.
   const oneAtATime = yield* Semaphore.make(1);
 
-  /** The project's skill folder in the user's checkout, where other coding agents look. */
+  /** The project's skill folder in the user's own worktree, where other coding agents look. */
   const userSkillsOf = (project: WithToolScope<Project>) =>
     projectSkillsDirectory(project.toolScope?.userRoot ?? project.root);
 
@@ -139,7 +139,7 @@ const make = Effect.gen(function* () {
 
   /**
    * Writes a promoted skill to the user's skill folder when the folder is missing or holds what
-   * the app wrote there last. A folder holding anything else is someone's change and stays as it
+   * the engine wrote there last. A folder holding anything else is someone's change and stays as it
    * is; it comes back as found.
    */
   const writeCopy = Effect.fn("SkillReviews.writeCopy")(function* (
@@ -187,7 +187,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Skill folders in the user's checkout that git has not committed and no promoted skill owns:
+   * Skill folders in the user's own worktree that git has not committed and no promoted skill owns:
    * written by the user or another coding agent. Outside git there are none, since every folder
    * is then the project's own.
    */
@@ -220,7 +220,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Brings the user's skill folder and the app's records together: a promoted skill's missing
+   * Brings the user's skill folder and the engine's records together: a promoted skill's missing
    * copy is written again, a changed copy becomes an edited candidate, and an uncommitted folder
    * of another agent an outside one.
    */
@@ -278,7 +278,7 @@ const make = Effect.gen(function* () {
         system: skillReviewInstructions,
         prompt: prompt(candidate, others),
       });
-      yield* recordUsage(usageLedger, {
+      yield* recordUsage(usageRecords, {
         rootSessionId: sessionId,
         purpose: "skill-review",
         provider: selection.provider,
@@ -382,7 +382,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** Reviews the skills found in the user's checkout and promotes the ones every conversation gets. */
+/** Reviews the skills found in the user's own worktree and promotes the ones every conversation gets. */
 export class SkillReviews extends Context.Service<SkillReviews, Effect.Success<typeof make>>()(
   "memory-agent/skills/skill-review/SkillReviews",
 ) {

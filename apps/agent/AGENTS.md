@@ -9,7 +9,7 @@
 - Router: React Router Framework mode
 
 lint와 format은 vite+ 가이드라인을 따르세요.
-이 앱에 남은 화면은 엔진 상태(`/`)와 문제 제보(`/report`)뿐입니다. 채팅과 설정 화면은 Context Agent 앱(ca-desktop)에 있으니 여기에 다시 만들지 마세요.
+엔진에 남은 화면은 엔진 상태(`/`)와 문제 제보(`/report`)뿐입니다. 채팅과 설정 화면은 Context Agent 앱(ca-desktop)에 있으니 여기에 다시 만들지 마세요.
 `app/components/ui`에는 화면이 실제로 쓰는 컴포넌트만 둡니다. Tailwind 임의 값 대신 `app.css`의 토큰을 쓰세요.
 
 ## 서버 측 코드: Effect-First

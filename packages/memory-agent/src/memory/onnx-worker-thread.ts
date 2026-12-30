@@ -18,7 +18,7 @@ import { createRequire } from "node:module";
 import type { PreTrainedModel, PretrainedModelOptions } from "@huggingface/transformers";
 
 /**
- * The CommonJS build, resolved next to this file: in the package in a checkout, in the runtime
+ * The CommonJS build, resolved next to this file: in the package in a source checkout, in the runtime
  * folder in the executable.
  */
 export const transformers: typeof import("@huggingface/transformers") = createRequire(

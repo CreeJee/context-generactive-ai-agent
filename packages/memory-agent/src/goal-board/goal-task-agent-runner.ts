@@ -23,20 +23,26 @@ import { ProjectCommands } from "../projects/commands.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { Subagents } from "../subagents/subagents.ts";
-import { cutOutside, madeProgress, retriedAfter, RunStore, type StoredRun } from "../loop/store.ts";
+import {
+  isDisconnectedRun,
+  madeProgress,
+  retriedAfter,
+  RunStore,
+  type StoredRun,
+} from "../run-loop/store.ts";
 import { RunFailureCode } from "../runtime/shown-failure.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { approvalRequiredToolNamesFor } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
 import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
-import { OutsideTools } from "../tools/outside.ts";
+import { OutsideTools } from "../tools/outside-project.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { SkillTools, type SkillToolset } from "../tools/skills.ts";
-import type { GoalArtifact, GoalTask } from "../workflow/workflow.ts";
-import { referencedRules, type RulePhase, type WorkflowRule } from "../workflow/rules.ts";
-import { koreanNames } from "../workflow/prompts.ts";
-import { projectWorkflowRules } from "../workflow/sources.ts";
-import { goalTaskToolNames } from "../workflow/goal-task-capabilities.ts";
+import type { GoalArtifact, GoalTask } from "../goals/goal-state.ts";
+import { referencedRules, type RulePhase, type WorkRule } from "../goals/work-rules.ts";
+import { koreanNames } from "../goals/prompts.ts";
+import { projectWorkRules } from "../goals/work-rule-files.ts";
+import { goalTaskToolNames } from "../goals/goal-task-capabilities.ts";
 import {
   GoalTaskAgent,
   GoalTaskAgentResult,
@@ -59,15 +65,15 @@ import {
   type AgentFailureCode,
 } from "./goal-task-failure-reasons.ts";
 import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
-import { PlanNodes } from "../workflow/plan-nodes.ts";
+import { PlanMemoryEntries } from "../goals/plan-memory-entries.ts";
 import {
   recordAgentAssumption,
   recordGoalTaskAssumption,
   type RecordAgentAssumptionInput,
-} from "../workflow/question-tools.ts";
-import { Workflows } from "../workflow/workflow.ts";
-import { providerRetryDelay } from "../workflow/provider-retry.ts";
-import { WorkTraceStore, type AttemptHandle } from "../work-trace/store.ts";
+} from "../goals/question-tools.ts";
+import { GoalStates } from "../goals/goal-state.ts";
+import { providerRetryDelay } from "../goals/provider-retry.ts";
+import { AgentDelegations, type AttemptHandle } from "../agent-delegations/store.ts";
 import { boardRunId } from "./board-run.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type { WikiView } from "../wiki/contracts.ts";
@@ -80,12 +86,12 @@ import {
   wikiContextText,
 } from "./goal-task-wiki.ts";
 import { goalTaskChangesTextAt } from "./goal-task-changes.ts";
-import { InterfaceReview, InterfaceReviewer } from "./interface-reviewer.ts";
+import { WikiRuleVerification, WikiRuleVerifier } from "./wiki-rule-verification.ts";
 import {
-  BehavioralSpecResult,
-  BehavioralSpecRunner,
-  SpecCommand,
-} from "./behavioral-spec-runner.ts";
+  BehavioralTestResult,
+  BehavioralTestRunner,
+  TestCommand,
+} from "./behavioral-test-runner.ts";
 
 /**
  * Production Goal task agents: each Goal task attempt and each verification is a named session subagent
@@ -100,7 +106,7 @@ const goalTaskInstructions = [
   "- Do the Goal task's work in that folder and nowhere else. Other Goal tasks may run at the same time in folders of their own.",
   "- Leave your changes in the files and do not commit, branch, merge or otherwise change git state; the owner handles that after you finish. Commands that change git state are refused here. Read-only git commands (git status, git diff, git log, git show) run at once with run_command.",
   "- Run the checks the Goal task needs (tests, a build, a lint) with the lines of the project's command list: run them with run_command. When the list lacks a check, find its command and add it with edit_project_commands, then run it. The Goal task's verifier reads the same list and runs checks the same way.",
-  "- Follow the workflow rules listed with the Goal task, and gather the evidence each one asks for.",
+  "- Follow the work rules listed with the Goal task, and gather the evidence each one asks for.",
   "- When the Goal task is done, reply with a short report of what you changed and how you checked it against the acceptance criteria.",
   "- If you cannot finish, say exactly what is missing; do not claim the Goal task is done.",
   "- Call request_goal_task_decision instead of finishing when you should not do the Goal task yourself: MissingPrerequisite when out-of-scope prerequisite work must be done first, TooLarge when the Goal task should be split, RuleUnclear when a rule or decision it depends on is unclear. Put what is needed in its note; your run ends after that step.",
@@ -111,14 +117,14 @@ const goalTaskInstructions = [
 const verifierInstructions = [
   "You verify one finished Goal task of a Goal board. Your tools are rooted at the folder holding the Goal task's work; read its files and run its checks.",
   "- When the message includes the Goal task's changed files and diff against the Goal branch, review that diff directly instead of re-running git status or git diff, reading full files only where surrounding context or truncated parts are needed.",
-  "- Check every acceptance criterion, every piece of required evidence and the evidence each listed workflow rule asks for. When a criterion depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
+  "- Check every acceptance criterion, every piece of required evidence and the evidence each listed work rule asks for. When a criterion depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_goal_task_verdict exactly once with your verdict before your final message.",
   `- ${koreanNames}`,
 ].join("\n");
 
 const goalVerifierInstructions = [
-  "You verify a whole Goal branch after every Goal task of its Goal board was integrated, before it merges into the user's branch. Your tools are rooted at a checkout of that branch; read its files and run its checks.",
+  "You verify a whole Goal branch after every Goal task of its Goal board was integrated, before it merges into the user's branch. Your tools are rooted at a worktree of that branch; read its files and run its checks.",
   "- Check that the Goal tasks together meet the Goal's expected results and constraints. Run the project's tests or builds with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with edit_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_goal_task_verdict exactly once with your verdict before your final message.",
@@ -144,7 +150,7 @@ const conflictResolverInstructions = [
 
 /** Where the MCP servers a Goal task's agent or verifier calls look, beside their own guides. */
 const mcpFolderNote =
-  "- MCP servers run for the project's main folder or the folder of the Goal's conversation, not the folder you work in: what they return shows that checkout without this Goal task's changes. Check this Goal task's own work with your file tools.";
+  "- MCP servers run for the project's main folder or the folder of the Goal's conversation, not the folder you work in: what they return shows that worktree without this Goal task's changes. Check this Goal task's own work with your file tools.";
 
 /**
  * The run id a verifier's or resolver's agent name ends with. Matched whole, so a Goal task whose id
@@ -177,10 +183,10 @@ const goalOfGoalTaskText = (goal: GoalArtifact) =>
     ...listed("Assumptions", goal.assumptions),
   ].join("\n");
 
-/** The workflow rules a Goal task refers to, with the evidence each asks for; none, nothing. */
-const rulesText = (rules: readonly WorkflowRule[]) =>
+/** The work rules a Goal task refers to, with the evidence each asks for; none, nothing. */
+const rulesText = (rules: readonly WorkRule[]) =>
   listed(
-    "Workflow rules for this Goal task",
+    "Work rules for this Goal task",
     rules.map(
       (rule) =>
         `${rule.title}: ${rule.instruction}${rule.requiredEvidence.length === 0 ? "" : ` Evidence: ${rule.requiredEvidence.join("; ")}`}`,
@@ -288,14 +294,14 @@ const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const worktrees = yield* GoalTaskWorktrees;
-  const workflows = yield* Workflows;
-  const planNodes = yield* PlanNodes;
-  const workTrace = yield* WorkTraceStore;
+  const goalStates = yield* GoalStates;
+  const planMemoryEntries = yield* PlanMemoryEntries;
+  const agentDelegations = yield* AgentDelegations;
   const ruleContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const wiki = yield* Wiki;
   const domainQuestions = yield* DomainQuestions;
-  const interfaceReviewer = yield* InterfaceReviewer;
-  const specRunner = yield* BehavioralSpecRunner;
+  const wikiRuleVerifier = yield* WikiRuleVerifier;
+  const behavioralTestRunner = yield* BehavioralTestRunner;
   const checkContext = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >();
@@ -321,12 +327,12 @@ const make = Effect.gen(function* () {
    */
   const goalTaskRules = (projectId: string, goalTask: GoalTask, phase: RulePhase) =>
     projects.get(projectId).pipe(
-      Effect.flatMap(projectWorkflowRules),
+      Effect.flatMap(projectWorkRules),
       Effect.provideContext(ruleContext),
       Effect.map(({ rules }) =>
         rulesText(referencedRules({ refs: goalTask.ruleRefs, projectRules: rules, phase })),
       ),
-      fallbackLogged("Goal task workflow rules unread", () => ""),
+      fallbackLogged("Goal task work rules unread", () => ""),
     );
 
   /**
@@ -337,19 +343,19 @@ const make = Effect.gen(function* () {
     memoryTools.toolsFor({ projectId, sessionId }, MemoryToolScope.Project());
 
   /**
-   * The memory node of the Plan version the session runs as an attempt starts: where a Goal task
+   * The memory entry of the Plan version the session runs as an attempt starts: where a Goal task
    * session's work comes from. A running Goal task cannot be edited, so it is the version the Goal task
    * follows. None when there is no Plan or it could not be recorded.
    */
   const planOrigin = (sessionId: string) =>
-    workflows.get(sessionId).pipe(
+    goalStates.get(sessionId).pipe(
       Effect.flatMap((state) =>
         Option.match(Option.fromNullishOr(state.plan), {
           onNone: () => Effect.succeedNone,
           onSome: (plan) =>
             Effect.map(
-              planNodes.forVersion(sessionId, plan.version),
-              Option.map((node) => node.id),
+              planMemoryEntries.forVersion(sessionId, plan.version),
+              Option.map((memoryEntry) => memoryEntry.id),
             ),
         }),
       ),
@@ -358,7 +364,7 @@ const make = Effect.gen(function* () {
 
   /** The session's Goal as a Goal task reads it; without one, or unread, the Goal task still runs. */
   const goalOfGoalTask = (sessionId: string) =>
-    workflows.get(sessionId).pipe(
+    goalStates.get(sessionId).pipe(
       Effect.map((state) => (state.goal === null ? "" : goalOfGoalTaskText(state.goal))),
       fallbackLogged("Goal task Goal unread", () => ""),
     );
@@ -427,16 +433,18 @@ const make = Effect.gen(function* () {
   /**
    * A failed Goal task run that something outside cut off after it got somewhere runs again off the
    * progress; one that went on
-   * with a cut run and saved no step, and every other failure, climbs it.
+   * with a disconnected run and saved no step, and every other failure, climbs it.
    */
   const failedRun = (stored: Option.Option<StoredRun>): GoalTaskAgentResult =>
     stored.pipe(
-      Option.filter((run) => cutOutside(run) && madeProgress(run)),
+      Option.filter((run) => isDisconnectedRun(run) && madeProgress(run)),
       Option.flatMap((run) => decodeRunFailureCode(run.error?.code)),
       Option.match({
         onNone: () => failed("failed"),
         onSome: (code) =>
-          GoalTaskAgentResult.Failed({ failure: GoalTaskFailure.cases.CutOff.make({ code }) }),
+          GoalTaskAgentResult.Failed({
+            failure: GoalTaskFailure.cases.Disconnected.make({ code }),
+          }),
       }),
     );
   /** How a Goal task's working agent ended, read with the record of its run. */
@@ -470,11 +478,14 @@ const make = Effect.gen(function* () {
   /**
    * Whether a verifier or resolver try cut off from outside is still wanted after its wait: the
    * session still runs the same Goal, and the person did not stop or remove the try's task in
-   * Work Trace, which leaves it as the failed run left it. Unread, it is not.
+   * agent delegation, which leaves it as the failed run left it. Unread, it is not.
    */
   const stillWanted = (sessionId: string, goalInstanceId: string) => (ran: AttemptHandle) =>
     Effect.all(
-      [workflows.goalInstanceId(sessionId), workTrace.statusOfTask(sessionId, ran.taskId)],
+      [
+        goalStates.goalInstanceId(sessionId),
+        agentDelegations.statusOfDelegation(sessionId, ran.delegationId),
+      ],
       { concurrency: 1 },
     ).pipe(
       Effect.map(
@@ -486,11 +497,11 @@ const make = Effect.gen(function* () {
   /**
    * Runs one verifier or resolver try, and again after a short wait while something outside cuts
    * it off and it gets somewhere. Each try
-   * is a run of its own: `attempt` gets whether it goes on with a cut try. The last try's result
+   * is a run of its own: `attempt` gets whether it goes on with a disconnected try. The last try's result
    * is the result.
    */
-  const whileCutOff = <A, E, R>(
-    attempt: (continuesCut: boolean) => Effect.Effect<
+  const retryWhileDisconnected = <A, E, R>(
+    attempt: (resumesDisconnected: boolean) => Effect.Effect<
       {
         readonly ended: A;
         readonly ran: Option.Option<AttemptHandle>;
@@ -502,22 +513,22 @@ const make = Effect.gen(function* () {
     goesOn: (ran: AttemptHandle) => Effect.Effect<boolean>,
   ) => {
     const go = (
-      continuesCut: boolean,
+      resumesDisconnected: boolean,
     ): Effect.Effect<A, E | Effect.Error<ReturnType<typeof runStore.run>>, R> =>
       Effect.gen(function* () {
-        const { ended, ran, recorded } = yield* attempt(continuesCut);
+        const { ended, ran, recorded } = yield* attempt(resumesDisconnected);
         if (recorded) return ended;
-        const cut = yield* Option.match(ran, {
+        const disconnected = yield* Option.match(ran, {
           onNone: () => Effect.succeedNone,
           onSome: (handle) =>
             Effect.map(runStore.run(handle.chatRunId), (stored) =>
               Option.as(Option.filter(stored, retriedAfter), handle),
             ),
         });
-        if (Option.isNone(cut)) return ended;
+        if (Option.isNone(disconnected)) return ended;
         yield* Effect.sleep(yield* providerRetryDelay);
         // Read after the wait: a Goal stopped or replaced meanwhile, or a stopped task, ends here.
-        return (yield* goesOn(cut.value)) ? yield* go(true) : ended;
+        return (yield* goesOn(disconnected.value)) ? yield* go(true) : ended;
       });
     return go(false);
   };
@@ -546,7 +557,7 @@ const make = Effect.gen(function* () {
           run.sessionId,
           run.projectId,
           run.worktree,
-          "executor",
+          "goalTaskAgent",
         );
         const attempt = (chosen: Option.Option.Value<typeof selection>) =>
           Effect.gen(function* () {
@@ -565,7 +576,7 @@ const make = Effect.gen(function* () {
                   Option.map((stored) => ({ stored, redelivered, sameGeneration })),
                 ),
             });
-            // A restart cut this attempt's earlier delivery off. One that went on with a cut run
+            // A restart cut this attempt's earlier delivery off. One that went on with a disconnected run
             // in this conversation and saved no step is not run again: the failure counts.
             if (
               Option.exists(
@@ -636,10 +647,10 @@ const make = Effect.gen(function* () {
                 role: { prefix: `goal-task-${run.goalTask.id}-g`, rest: /^\d+$/u },
                 // It goes on with a run a restart or a failure on the way cut off, only in the same
                 // conversation: a new generation's first run starts a new one.
-                continuesCut: Option.exists(
+                resumesDisconnected: Option.exists(
                   previous,
                   ({ stored, redelivered, sameGeneration }) =>
-                    sameGeneration && (redelivered || cutOutside(stored)),
+                    sameGeneration && (redelivered || isDisconnectedRun(stored)),
                 ),
               },
               (handle) =>
@@ -668,7 +679,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The tracked files of the checkout at `root` that differ from its HEAD, each with a digest of
+   * The tracked files of the worktree at `root` that differ from its HEAD, each with a digest of
    * its change; none when git could not tell, which the logs say.
    */
   const trackedStateAt = (root: string) =>
@@ -715,7 +726,7 @@ const make = Effect.gen(function* () {
       /** The Goal the verification is for; a try is not run again once the session runs another. */
       readonly goalInstanceId: string;
       readonly worktree: GoalTaskWorktree;
-      /** Each verification is its own run: Work Trace refuses a second invocation under one run. */
+      /** Each verification is its own run: agent delegation refuses a second invocation under one run. */
       readonly runPrefix: string;
       /**
        * Each verification also gets its own agent, named this plus the run's id. A named agent keeps
@@ -735,10 +746,10 @@ const make = Effect.gen(function* () {
       const verified = (chosen: Option.Option.Value<typeof selection>) =>
         Effect.gen(function* () {
           const origin = yield* planOrigin(input.sessionId);
-          // Read before the first try and after the last: a cut try's changes count too.
+          // Read before the first try and after the last: a disconnected try's changes count too.
           const before = yield* trackedStateAt(project.root);
           // Each try is its own run, agent and recorder.
-          const attempt = (continuesCut: boolean) =>
+          const attempt = (resumesDisconnected: boolean) =>
             Effect.gen(function* () {
               const id = yield* crypto.uuidV7();
               const recorder = yield* verdictRecorder;
@@ -766,7 +777,7 @@ const make = Effect.gen(function* () {
                   message: input.message,
                   instructions: input.instructions,
                   role: { prefix: `${input.agent}-`, rest: runIdRest },
-                  continuesCut,
+                  resumesDisconnected,
                 },
                 (handle) => Ref.set(ran, Option.some(handle)),
               );
@@ -778,7 +789,7 @@ const make = Effect.gen(function* () {
                 recorded: Option.isSome(verdict),
               };
             });
-          const { result, verdict, handle } = yield* whileCutOff(
+          const { result, verdict, handle } = yield* retryWhileDisconnected(
             attempt,
             stillWanted(input.sessionId, input.goalInstanceId),
           );
@@ -908,7 +919,7 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * The Goal verification in order: the blind interface review, then the behavioral specs, then the
+   * The Goal verification in order: the blind wiki rule verification, then the behavioral tests, then the
    * verifier subagent. A stage that does not pass ends the check; the later ones do not run.
    */
   const verifyGoal = (input: GoalVerification) =>
@@ -917,7 +928,7 @@ const make = Effect.gen(function* () {
         Option.match(reviewed, {
           onSome: (verdict) => Effect.succeed(verdict),
           onNone: () =>
-            Effect.flatMap(runSpecs(input, view), (specs) =>
+            Effect.flatMap(runBehavioralTests(input, view), (specs) =>
               Option.match(specs, {
                 onSome: (verdict) => Effect.succeed(verdict),
                 onNone: () => runGoalVerifier(input, view),
@@ -927,43 +938,45 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** The interface review's failing verdict; none when it passed or has no target to compare. */
+  /** The wiki rule verification's failing verdict; none when it passed or has no target to compare. */
   const reviewInterface = (input: GoalVerification, view: Option.Option<WikiView>) =>
     Option.match(Option.all({ view, target: Option.fromNullishOr(input.targetBranch) }), {
       onNone: () => Effect.succeed(Option.none<GoalTaskVerdict>()),
       onSome: ({ view: found, target }) =>
         Effect.map(
-          interfaceReviewer.review({
-            checkout: input.checkout.toolRoot,
+          wikiRuleVerifier.review({
+            worktree: input.worktree.toolRoot,
             targetBranch: target,
             view: found,
           }),
           (review) =>
-            InterfaceReview.$match(review, {
+            WikiRuleVerification.$match(review, {
               Passed: () => Option.none<GoalTaskVerdict>(),
               NotPassed: ({ failure }) => Option.some(rejected(failure)),
             }),
         ),
     });
 
-  /** The behavioral specs' failing verdict; none when every spec of the view passed. */
-  const runSpecs = (input: GoalVerification, view: Option.Option<WikiView>) =>
+  /** The behavioral tests' failing verdict; none when every spec of the view passed. */
+  const runBehavioralTests = (input: GoalVerification, view: Option.Option<WikiView>) =>
     Option.match(view, {
       onNone: () => Effect.succeed(Option.none<GoalTaskVerdict>()),
       onSome: (found) =>
-        Effect.map(specRunner.run({ checkout: input.checkout.toolRoot, view: found }), (result) =>
-          BehavioralSpecResult.$match(result, {
-            Passed: () => Option.none<GoalTaskVerdict>(),
-            Rejected: ({ specVerification }) =>
-              Option.some(
-                rejected(
-                  VerdictFailure.cases.Rejected.make({
-                    note: specVerification.rejectionReason,
-                    specVerification,
-                  }),
+        Effect.map(
+          behavioralTestRunner.run({ worktree: input.worktree.toolRoot, view: found }),
+          (result) =>
+            BehavioralTestResult.$match(result, {
+              Passed: () => Option.none<GoalTaskVerdict>(),
+              Rejected: ({ specVerification }) =>
+                Option.some(
+                  rejected(
+                    VerdictFailure.cases.Rejected.make({
+                      note: specVerification.rejectionReason,
+                      specVerification,
+                    }),
+                  ),
                 ),
-              ),
-          }),
+            }),
         ),
     });
 
@@ -972,7 +985,7 @@ const make = Effect.gen(function* () {
       sessionId: input.sessionId,
       projectId: input.projectId,
       goalInstanceId: input.goalInstanceId,
-      worktree: input.checkout,
+      worktree: input.worktree,
       runPrefix: boardRunId(input.goalInstanceId, "goal", "verify"),
       agent: "goal-verify",
       message: [
@@ -997,7 +1010,7 @@ const make = Effect.gen(function* () {
         sessionId: input.sessionId,
         projectId: input.projectId,
         goalInstanceId: input.goalInstanceId,
-        worktree: input.checkout,
+        worktree: input.worktree,
         runPrefix: boardRunId(
           input.goalInstanceId,
           "expected-result",
@@ -1020,7 +1033,7 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * One run of its own per try: the checkout is the same, and the notes say what is left. A run cut
+   * One run of its own per try: the worktree is the same, and the notes say what is left. A run cut
    * off from outside runs again after a short wait while it gets somewhere; the caller sees only
    * how the last one ended.
    */
@@ -1029,13 +1042,13 @@ const make = Effect.gen(function* () {
       const { project, mcp, skills, selection } = yield* goalTaskSetting(
         input.sessionId,
         input.projectId,
-        input.checkout,
-        "executor",
+        input.worktree,
+        "goalTaskAgent",
       );
       const resolved = (chosen: Option.Option.Value<typeof selection>) =>
         Effect.gen(function* () {
           const origin = yield* planOrigin(input.sessionId);
-          const attempt = (continuesCut: boolean) =>
+          const attempt = (resumesDisconnected: boolean) =>
             Effect.gen(function* () {
               const id = yield* crypto.uuidV7();
               const ran = yield* Ref.make(Option.none<AttemptHandle>());
@@ -1063,14 +1076,17 @@ const make = Effect.gen(function* () {
                     ...listed("Since the last try", input.notes),
                   ].join("\n"),
                   instructions: conflictResolverInstructions,
-                  continuesCut,
+                  resumesDisconnected,
                 },
                 (handle) => Ref.set(ran, Option.some(handle)),
               );
               return { ended: result, ran: yield* Ref.get(ran), recorded: false };
             });
           return endedAs(
-            yield* whileCutOff(attempt, stillWanted(input.sessionId, input.goalInstanceId)),
+            yield* retryWhileDisconnected(
+              attempt,
+              stillWanted(input.sessionId, input.goalInstanceId),
+            ),
           );
         });
       return yield* Option.match(selection, {
@@ -1108,8 +1124,8 @@ export const subagentGoalTaskAgentsLayer = Layer.effectContext(
       NodeCrypto.layer,
       Wiki.layer,
       DomainQuestions.layer,
-      InterfaceReviewer.layer,
-      BehavioralSpecRunner.layer.pipe(Layer.provide(SpecCommand.layer)),
+      WikiRuleVerifier.layer,
+      BehavioralTestRunner.layer.pipe(Layer.provide(TestCommand.layer)),
     ),
   ),
 );

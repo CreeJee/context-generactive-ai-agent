@@ -54,7 +54,7 @@ export type ReaderSetup = typeof ReaderSetup.Type;
 export const WorkerSetup = Schema.Union([OwnerSetup, ReaderSetup]);
 export type WorkerSetup = typeof WorkerSetup.Type;
 
-/** A node as the lexical index holds it: its text, searched in its project. */
+/** A memory entry as the lexical index holds it: its text, searched in its project. */
 export const LexicalDocument = Schema.Struct({
   seq: Schema.Int,
   project: Schema.String,
@@ -176,7 +176,7 @@ export class NativeOwnerFailed extends Schema.TaggedError<
 }) {
   override get message() {
     return this.reason === "lease-unavailable"
-      ? "Vector index is held by another process using the same storage root"
+      ? "Vector index is held by another process using the same storage folder"
       : `Native search owner failed: ${this.reason}`;
   }
 }

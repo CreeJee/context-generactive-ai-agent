@@ -4,7 +4,7 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { WorkCheckpoints } from "../../src/checkpoints/work-checkpoints.ts";
 import { listCheckpoints, restoreCheckpoint } from "../../src/cli/checkpoints.ts";
-import { Checkouts } from "../../src/imports/checkouts.ts";
+import { ProjectWorktrees } from "../../src/conversation-imports/worktree-projects.ts";
 import { readOnlyMemoryLayer } from "../../src/cli/read-only-storage.ts";
 import { git } from "../../src/testing/goal-board.ts";
 import type { ScriptedResponder } from "../../src/testing/scripted-model.ts";
@@ -42,7 +42,7 @@ const asCommand = <A, E, R>(storage: string, effect: Effect.Effect<A, E, R>) =>
     // @effect-diagnostics-next-line strictEffectProvide:off
     Effect.provide(
       Layer.provideMerge(
-        Layer.merge(WorkCheckpoints.layer, Checkouts.layer),
+        Layer.merge(WorkCheckpoints.layer, ProjectWorktrees.layer),
         readOnlyMemoryLayer({ storage }),
       ).pipe(Layer.provide(NodeFileSystem.layer)),
     ),

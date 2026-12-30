@@ -3,11 +3,11 @@ import { it } from "@effect/vitest";
 import { Context, Effect, FileSystem, Layer, Option, Path, Ref, Schema } from "effect";
 import { GoalMerges } from "../../src/goal-board/merge-queue.ts";
 import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
-import { GoalSchedules } from "../../src/goal-board/goal-schedules.ts";
+import { GoalMergeSettingsStore } from "../../src/goal-board/goal-merge-settings.ts";
 import { GoalMergeState } from "../../src/goal-board/contracts.ts";
 import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
-import { WorkflowTools } from "../../src/workflow/tools.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import { GoalTools } from "../../src/goals/tools.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { freshSession, testAgent } from "../support/test-env.ts";
 import { callTool } from "../support/run-tools.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -22,7 +22,7 @@ import {
   editWikiOverlay,
   wikiToolHandlers,
   type WikiToolSession,
-} from "../../src/workflow/wiki-tools.ts";
+} from "../../src/goals/wiki-tools.ts";
 
 const migrated = Effect.acquireRelease(
   Effect.gen(function* () {
@@ -46,7 +46,7 @@ const seed = Effect.all(
     ),
     sqlExec("INSERT INTO sessions (id, project_id, created_at) VALUES ('s', 'project', 'now')"),
     sqlExec(
-      "INSERT INTO nodes (id, project_id, session_id, kind, text, created_at) VALUES ('n1', 'project', 's', 'user', 'hi', 'now')",
+      "INSERT INTO memory_entries (id, project_id, session_id, kind, text, created_at) VALUES ('n1', 'project', 's', 'user', 'hi', 'now')",
     ),
   ],
   { concurrency: 1 },
@@ -69,7 +69,7 @@ const session = (goal: { version: number; status: string }, projectRoot = "/test
 const rule = (
   source: "memory" | "code_confirmed",
   body = "환불은 주문 뒤에만 된다",
-  nodeId?: string,
+  memoryEntryId?: string,
 ) => ({
   edit: {
     action: "save" as const,
@@ -78,7 +78,10 @@ const rule = (
       slug: "refund",
       ruleId: "r1",
       body,
-      provenance: nodeId === undefined ? { source, quote: "q" } : { source, quote: "q", nodeId },
+      provenance:
+        memoryEntryId === undefined
+          ? { source, quote: "q" }
+          : { source, quote: "q", memoryEntryId },
     },
   },
 });
@@ -113,15 +116,15 @@ describe("wiki tools", () => {
     expect(toolParameters(tool).type).toBe("object");
   });
 
-  it.effect("refuses memory provenance without a node of the project", () =>
+  it.effect("refuses memory provenance without a memory entry of the project", () =>
     Effect.gen(function* () {
       yield* seed;
       const tools = session({ version: 2, status: "active" });
       expect(yield* tools.editWikiOverlay(rule("memory"))).toMatchObject({
-        error: "unverified_memory_node",
+        error: "unverified_memory_entry",
       });
       expect(yield* tools.editWikiOverlay(rule("memory", undefined, "missing"))).toMatchObject({
-        error: "unverified_memory_node",
+        error: "unverified_memory_entry",
       });
       expect(yield* tools.editWikiOverlay(rule("memory", undefined, "n1"))).toMatchObject({
         saved: true,
@@ -236,7 +239,7 @@ describe("wiki tools", () => {
         adrEdit("adr-old", { state: "superseded", supersededBy: "adr-new" }),
       );
       yield* tools.editWikiOverlay(adrEdit("adr-new", { state: "accepted" }));
-      const report = yield* tools.resolvePlanGraph({});
+      const report = yield* tools.readPlanCodeAnalysis({});
       expect(report).toMatchObject({
         missingDependencies: [{ from: "a", to: "b", fromFile: "a.ts", toFile: "b.ts" }],
         relatedAdrs: [{ goalTaskId: "a", adrIds: ["adr-new"] }],
@@ -248,13 +251,13 @@ describe("wiki tools", () => {
   );
 });
 
-testAgent()("WorkflowTools wiki approval", (it) => {
+testAgent()("GoalTools wiki approval", (it) => {
   it.effect("asks the owner's merge queue to check the Goal again on approve", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
-      const workflows = yield* Workflows;
-      yield* workflows.move(id, "goal");
-      yield* workflows.writeGoal(id, {
+      const goalStates = yield* GoalStates;
+      yield* goalStates.move(id, "goal");
+      yield* goalStates.writeGoal(id, {
         statement: "Approve the spec",
         expectedResults: [{ id: "O1", text: "Approved" }],
         constraints: [],
@@ -263,10 +266,10 @@ testAgent()("WorkflowTools wiki approval", (it) => {
         openQuestions: [],
         status: "active",
       });
-      const goalId = yield* workflows.goalInstanceId(id);
+      const goalId = yield* goalStates.goalInstanceId(id);
       const merges = yield* GoalMerges;
       const reverified = yield* Ref.make<ReadonlyArray<string>>([]);
-      const toolsLayer = WorkflowTools.layer.pipe(
+      const toolsLayer = GoalTools.layer.pipe(
         Layer.provide(
           Layer.succeed(GoalMerges, {
             ...merges,
@@ -281,7 +284,7 @@ testAgent()("WorkflowTools wiki approval", (it) => {
         id,
       );
       const tools = yield* Effect.map(Layer.build(toolsLayer), (context) =>
-        Context.get(context, WorkflowTools).toolsFor(id, "planning", runId),
+        Context.get(context, GoalTools).toolsFor(id, "planning", runId),
       );
       yield* callTool(tools, "edit_wiki_overlay", {
         edit: {
@@ -303,9 +306,9 @@ testAgent()("WorkflowTools wiki approval", (it) => {
   it.effect("starts a failed Goal verification over through the agent's own tools on approve", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
-      const workflows = yield* Workflows;
-      yield* workflows.move(id, "goal");
-      yield* workflows.writeGoal(id, {
+      const goalStates = yield* GoalStates;
+      yield* goalStates.move(id, "goal");
+      yield* goalStates.writeGoal(id, {
         statement: "Approve the spec",
         expectedResults: [{ id: "O1", text: "Approved" }],
         constraints: [],
@@ -314,9 +317,9 @@ testAgent()("WorkflowTools wiki approval", (it) => {
         openQuestions: [],
         status: "active",
       });
-      const goalId = (yield* workflows.goalInstanceId(id)) ?? "missing";
+      const goalId = (yield* goalStates.goalInstanceId(id)) ?? "missing";
       const attempts = yield* GoalTaskAttempts;
-      const schedules = yield* GoalSchedules;
+      const mergeSettingsStore = yield* GoalMergeSettingsStore;
       yield* attempts.registerGoal({
         goalInstanceId: goalId,
         projectRoot: "/test",
@@ -324,11 +327,11 @@ testAgent()("WorkflowTools wiki approval", (it) => {
         goalVersion: 1,
       });
       yield* sqlRun(
-        `INSERT INTO goal_schedules (goal_instance_id, created_at, updated_at)
+        `INSERT INTO goal_merge_settings (goal_instance_id, created_at, updated_at)
          VALUES (?, 1, 1)`,
         goalId,
       );
-      yield* schedules.setMerge(
+      yield* mergeSettingsStore.setMerge(
         goalId,
         GoalMergeState.cases.VerifyFailed.make({
           head: "0".repeat(40),
@@ -341,9 +344,9 @@ testAgent()("WorkflowTools wiki approval", (it) => {
         runId,
         id,
       );
-      // The agent's own WorkflowTools: the fix lets it reach the owner's GoalMerges.
-      const workflowTools = yield* WorkflowTools;
-      const tools = workflowTools.toolsFor(id, "planning", runId);
+      // The agent's own GoalTools: the fix lets it reach the owner's GoalMerges.
+      const goalTools = yield* GoalTools;
+      const tools = goalTools.toolsFor(id, "planning", runId);
       yield* callTool(tools, "edit_wiki_overlay", {
         edit: {
           action: "save",
@@ -356,11 +359,11 @@ testAgent()("WorkflowTools wiki approval", (it) => {
           },
         },
       });
-      const before = yield* schedules.get(goalId);
+      const before = yield* mergeSettingsStore.get(goalId);
       expect(Option.map(before, ({ merge }) => merge?._tag)).toEqual(Option.some("VerifyFailed"));
       yield* callTool(tools, "edit_wiki_overlay", { edit: { action: "approve" } });
-      const schedule = yield* schedules.get(goalId);
-      expect(Option.map(schedule, ({ merge }) => merge)).toEqual(Option.some(null));
+      const mergeSettings = yield* mergeSettingsStore.get(goalId);
+      expect(Option.map(mergeSettings, ({ merge }) => merge)).toEqual(Option.some(null));
     }).pipe(Effect.scoped),
   );
 });

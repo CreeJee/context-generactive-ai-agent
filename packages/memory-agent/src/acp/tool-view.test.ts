@@ -24,11 +24,11 @@ describe("toolTitle", () => {
 
 describe("the title of a tool that keeps its name", () => {
   it.each([
-    ["find_memory", { query: "릴리스 절차" }, "기억 검색 · 릴리스 절차"],
+    ["find_memory", { query: "릴리스 절차" }, "메모리 검색 · 릴리스 절차"],
     // t3code adds the query itself.
     ["kagi_search", { query: "effect 4" }, "웹 검색"],
     ["list_files", { directory: "src", glob: "**/*.ts" }, "파일 목록 · src/**/*.ts"],
-    ["web_fetch", { url: "https://example.com" }, "웹 페이지 읽기 · https://example.com"],
+    ["read_web_page", { url: "https://example.com" }, "웹 페이지 읽기 · https://example.com"],
     ["run_code", { code: "\n  const a = 1;\nreturn a;" }, "코드 실행 · const a = 1;"],
     [
       "edit_memo",
@@ -55,7 +55,7 @@ describe("the title of a tool that keeps its name", () => {
       { edit: { action: "save", kind: "adr", adr: { adrId: "adr-1" } } },
       "위키 편집 · save adr adr-1",
     ],
-    ["__lazy__tool__discovery__", { toolNames: ["delete_file"] }, "도구 찾기 · delete_file"],
+    ["read_deferred_tools", { toolNames: ["delete_file"] }, "도구 찾기 · delete_file"],
     ["mcp_codegraph__explore", { maxFiles: 5, query: "loop" }, "MCP codegraph · explore · loop"],
     ["read_goal_board", {}, "Goal 보드 읽기"],
   ])("%s says what the call is about", (name, args, title) => {

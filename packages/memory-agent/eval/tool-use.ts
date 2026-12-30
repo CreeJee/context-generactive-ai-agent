@@ -19,10 +19,10 @@ import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { messageText } from "../src/agent/compaction.ts";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
-import { GlobalConfig } from "../src/config/global-config.ts";
-import { defaultStorageRoot } from "../src/config/storage-root.ts";
+import { GlobalSettings } from "../src/settings/global.ts";
+import { defaultStorageFolder } from "../src/settings/storage-folder.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
-import { RunStore } from "../src/loop/store.ts";
+import { RunStore } from "../src/run-loop/store.ts";
 import { McpServers } from "../src/mcp/servers.ts";
 import { Projects } from "../src/projects/projects.ts";
 import {
@@ -39,7 +39,7 @@ import { inProcessChatApi } from "../src/testing/chat-api.ts";
 import { ToolFailureResult } from "../src/tools/failure.ts";
 const { dirname, join } = path;
 
-// How the model uses the app's tools, on the model the user selected (copied from their
+// How the model uses the engine's tools, on the model the user selected (copied from their
 // config.json; keys stay in the keychain). Each case is a small project, one request and the
 // expectations its tool calls and answer must meet. Cases come from failures recorded in real
 // conversations. A local model costs nothing to repeat; a subscription model spends its quota.
@@ -487,13 +487,13 @@ const Busy = Schema.Struct({ busy: Schema.Finite });
 const delegatedWorkEnded = (sessionId: string) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql`SELECT
-        (SELECT count(*) FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
+        (SELECT count(*) FROM agent_run_attempts a JOIN agent_delegations t ON t.id = a.delegation_id
          WHERE t.origin_session_id = ${sessionId}
            AND a.status IN ('queued', 'running', 'waiting', 'blocked'))
         + (SELECT count(*) FROM chat_runs WHERE thread_id = ${sessionId} AND status = 'running')
-        + (SELECT count(*) FROM app_notifications n
-           WHERE n.session_id = ${sessionId} AND n.sender = 'task'
-             AND json_extract(n.payload, '$.type') = 'TaskStatus' AND n.state = 'waiting') AS busy`.pipe(
+        + (SELECT count(*) FROM model_notices n
+           WHERE n.session_id = ${sessionId} AND n.sender = 'delegation'
+             AND json_extract(n.payload, '$.type') = 'DelegationStatus' AND n.state = 'waiting') AS busy`.pipe(
       Effect.flatMap((rows) => Schema.decodeUnknownEffect(Busy)(rows[0])),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), while: ({ busy }) => busy > 0 }),
     ),
@@ -520,8 +520,11 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
   const home = join(base, "home");
   yield* fs.makeDirectory(storage, { recursive: true });
   yield* fs.makeDirectory(home);
-  // The user's model selection and compatible accounts; nothing is written back.
-  yield* fs.copyFile(join(yield* defaultStorageRoot, "config.json"), join(storage, "config.json"));
+  // The user's model selection and compatible endpoints; nothing is written back.
+  yield* fs.copyFile(
+    join(yield* defaultStorageFolder, "config.json"),
+    join(storage, "config.json"),
+  );
   const server = yield* paths.fromFileUrl(new URL("./tool-use-mcp-server.ts", import.meta.url));
   const entry = (role: string) => ({
     command: process.execPath,
@@ -539,14 +542,14 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
       interpretAutomatically: false,
       summarizeAutomatically: false,
       importsHome: home,
-      importsWatching: false,
-      sweepSecrets: false,
+      watchConversationImports: false,
+      redactStoredSecrets: false,
       skillsHome: home,
     }),
   );
   return yield* Effect.provideContext(
     Effect.gen(function* () {
-      const settings = yield* (yield* GlobalConfig).read;
+      const settings = yield* (yield* GlobalSettings).read;
       const providerId = yield* Effect.fromNullishOr(settings.provider).pipe(
         Effect.mapError(() => ModelUnavailable.make({ reason: "no provider selected" })),
       );

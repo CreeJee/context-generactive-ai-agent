@@ -20,7 +20,7 @@ const goalTask = {
   koreanName: "Goal task",
   meaning: "One step of a Plan, run by one agent in a folder of its own.",
   source: "code" as const,
-  reference: "src/workflow/goal-task.ts GoalTaskStatus",
+  reference: "src/goals/goal-task.ts GoalTaskStatus",
 };
 
 const goalTaskEntry = {

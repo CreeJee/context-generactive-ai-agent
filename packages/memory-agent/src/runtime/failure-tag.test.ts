@@ -23,7 +23,7 @@ describe("causeTagsOf", () => {
     expect(failureNameOf(locked)).toBe("SqlError:LockTimeoutError");
     expect(causeTagsOf(locked)).toEqual([]);
     const failed = GoalTaskWorktreeFailed.make({
-      operation: "checkout",
+      operation: "goal_worktree",
       reason: GoalTaskWorktreeFailedReason.cases.GitFailed.make({ exitCode: 128 }),
       cause: locked,
     });

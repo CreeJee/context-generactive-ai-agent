@@ -12,10 +12,10 @@ import {
 import { Digest, SecureRandom } from "effect/crypto";
 import { ChildProcessSpawner } from "effect/process";
 import {
-  createProfileCredentialStore,
-  OAuthProfileRejected,
-  OAuthProfiles,
-  type ProfileCredentialStore,
+  createAccountCredentialStore,
+  OAuthAccountRejected,
+  OAuthAccounts,
+  type AccountCredentialStore,
 } from "./accounts.ts";
 import type { AccountLoginState as AccountLoginStateCases } from "./contracts.ts";
 import { providerProtocols, type OAuthProvider } from "./protocol.ts";
@@ -56,22 +56,23 @@ const LoginEntry = Data.taggedEnum<LoginEntry>();
 
 /** Each login gets a fresh keychain slot; the legacy provider client is never used to add accounts. */
 export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (options: {
-  readonly profiles: OAuthProfiles["Service"];
-  readonly accounts?: ProfileCredentialStore | undefined;
+  readonly accounts: OAuthAccounts["Service"];
+  readonly accountCredentials?: AccountCredentialStore | undefined;
   readonly startLogin?: LoginStarter | undefined;
 }) {
-  const store = options.profiles;
+  const store = options.accounts;
   const vault = yield* OAuthKeychain;
   const crypto = yield* SecureRandom.SecureRandom;
   const platform = yield* Effect.context<
     SecureRandom.SecureRandom | Digest.Digest | ChildProcessSpawner.ChildProcessSpawner
   >();
-  const accounts = options.accounts ?? createProfileCredentialStore(vault.profileStore);
+  const accountCredentials =
+    options.accountCredentials ?? createAccountCredentialStore(vault.accountStore);
   const startLogin: LoginStarter =
     options.startLogin ??
     ((provider, id) =>
-      // A fresh slot's id is always a valid profile id.
-      Effect.orDie(vault.profileStore(id)).pipe(
+      // A fresh slot's id is always a valid account id.
+      Effect.orDie(vault.accountStore(id)).pipe(
         Effect.flatMap((slot) =>
           createSubscriptionOAuthClient({ protocol: providerProtocols[provider], store: slot }),
         ),
@@ -115,8 +116,8 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
         }),
       }),
     );
-  const profiles = (provider: OAuthProvider) =>
-    Effect.all({ profiles: store.list(provider), login: state(provider) }, { concurrency: 1 });
+  const accounts = (provider: OAuthProvider) =>
+    Effect.all({ accounts: store.list(provider), login: state(provider) }, { concurrency: 1 });
 
   /** The started login's result, published as an account; the attempt ends either way. */
   const complete = (provider: OAuthProvider, attempt: Attempt, login: CallbackLoginAttempt) =>
@@ -131,12 +132,12 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
             Effect.fail(SubscriptionOAuthError.fromCode("not_connected")),
             Effect.succeed(!connection.connected),
           );
-          yield* store.publish(provider, attempt.id, attempt.label, accounts);
+          yield* store.publish(provider, attempt.id, attempt.label, accountCredentials);
           yield* Effect.when(
-            store.select(provider, attempt.id, accounts),
+            store.select(provider, attempt.id, accountCredentials),
             Effect.map(
               store.list(provider),
-              (listed) => !listed.some((profile) => profile.selected),
+              (listed) => !listed.some((account) => account.selected),
             ),
           );
           yield* recordResult(provider, AccountLoginState.completed());
@@ -146,19 +147,19 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
       // shown as login_failed.
       Effect.catch(() =>
         Effect.flatMap(store.list(provider), (listed) =>
-          listed.some((profile) => profile.id === attempt.id)
+          listed.some((account) => account.id === attempt.id)
             ? recordResult(provider, AccountLoginState.completed())
             : // Best-effort removal of the unpublished slot; the login already failed.
-              accounts.remove(provider, attempt.id).pipe(
+              accountCredentials.remove(provider, attempt.id).pipe(
                 Effect.catchTags({
                   SubscriptionOAuthError: (error) =>
                     Effect.logWarning("OAuth login slot cleanup failed", {
                       error: "SubscriptionOAuthError",
                       code: error.code,
                     }),
-                  OAuthProfileIdRejected: () =>
+                  OAuthAccountIdRejected: () =>
                     Effect.logWarning("OAuth login slot cleanup failed", {
-                      error: "OAuthProfileIdRejected",
+                      error: "OAuthAccountIdRejected",
                     }),
                 }),
                 Effect.andThen(Ref.get(attempt.cancelled)),
@@ -173,7 +174,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
               ),
         ),
       ),
-      Effect.catchTag("OAuthProfileStoreFailed", () =>
+      Effect.catchTag("OAuthAccountStoreFailed", () =>
         recordResult(provider, AccountLoginState.error({ error: "login_failed" })),
       ),
       Effect.ensuring(finishLogin(provider, attempt, login)),
@@ -200,7 +201,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
     label: string,
   ) {
     if (label.trim().length === 0 || label.length > 80)
-      return yield* OAuthProfileRejected.make({ reason: "invalid_oauth_profile" });
+      return yield* OAuthAccountRejected.make({ reason: "invalid_oauth_account" });
     const attempt: Attempt = {
       id: yield* crypto.uuidV4(),
       label: label.trim(),
@@ -226,7 +227,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
       yield* Effect.when(login.cancel, Ref.get(attempt.cancelled));
       // Completion is owned by the login and its explicit cancel, across HTTP requests.
       yield* Effect.forkDetach(complete(provider, attempt, login));
-      return yield* profiles(provider);
+      return yield* accounts(provider);
     }).pipe(
       // A login that cannot start leaves the provider's accounts as they were.
       Effect.catchTag("SubscriptionOAuthError", () =>
@@ -241,7 +242,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
           ),
         ).pipe(
           Effect.andThen(Deferred.succeed(attempt.finished, undefined)),
-          Effect.andThen(profiles(provider)),
+          Effect.andThen(accounts(provider)),
         ),
       ),
     );
@@ -260,7 +261,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
         }),
       ),
     );
-    return yield* profiles(provider);
+    return yield* accounts(provider);
   });
   /** Done once the provider's running login, if any, has finished either way. */
   const finished = (provider: OAuthProvider) =>
@@ -306,27 +307,27 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
     );
     yield* login.receiveCallback(callbackUrl);
     yield* published;
-    const accounts = yield* profiles(provider);
+    const view = yield* accounts(provider);
     // The tokens were stored, but the account could not be published from them.
     yield* Effect.when(
       Effect.fail(
         CallbackLoginRefused.make({ reason: CallbackRefusal.cases.LoginFailed.make({}) }),
       ),
-      Effect.succeed(!AccountLoginState.$is("completed")(accounts.login)),
+      Effect.succeed(!AccountLoginState.$is("completed")(view.login)),
     );
-    return accounts;
+    return view;
   });
-  return { profiles, start, cancel, finished, receiveCallback };
+  return { accounts, start, cancel, finished, receiveCallback };
 });
 
-/** One pending OAuth callback per provider for the app's profile store. */
+/** One pending OAuth callback per provider for the engine's account store. */
 export class OAuthAccountLogins extends Context.Service<
   OAuthAccountLogins,
   Effect.Success<ReturnType<typeof createOAuthAccountLoginManager>>
 >()("memory-agent/oauth/account-login/OAuthAccountLogins") {
-  static readonly layer = OAuthProfiles.pipe(
+  static readonly layer = OAuthAccounts.pipe(
     Effect.service,
-    Effect.flatMap((profiles) => createOAuthAccountLoginManager({ profiles })),
+    Effect.flatMap((accounts) => createOAuthAccountLoginManager({ accounts })),
     Layer.effect(OAuthAccountLogins),
   );
 }

@@ -32,7 +32,7 @@ export type CallPlan<P> = Data.TaggedEnum<{
   AsGiven: {};
   /**
    * With `params`, which do only what a tool without approval does (an outside write that lands in
-   * the project is a project file write), so no approval prompt or permission review asks about it.
+   * the project is a project file write), so no approval prompt or auto review asks about it.
    */
   WithoutApproval: { readonly params: P };
   /** With `params` in place of the given arguments; approval and review hooks see `params`. */
@@ -45,8 +45,8 @@ export const CallPlan = Data.taggedEnum<CallPlanDefinition>();
 
 export interface RunTool {
   readonly tool: Tool.Any;
-  /** Listed by name only until the model asks for it (`discovery.ts`). */
-  readonly lazy: boolean;
+  /** Listed by name only until the model asks for it (`read_deferred_tools.ts`). */
+  readonly deferred: boolean;
   /** The call with these arguments, when they match the tool's schema. */
   readonly prepare: (params: JsonValue) => Effect.Effect<PreparedCall, Schema.SchemaError>;
   /** How a call with these arguments runs; without it, every call runs as given. */
@@ -112,7 +112,7 @@ export const runTool = <
   readonly jsonSchema?: JsonSchema.JsonSchema;
   /** `true`: the call never runs without the user's approval (`definitions.ts`). */
   readonly needsApproval?: boolean;
-  readonly lazy?: boolean;
+  readonly deferred?: boolean;
   /**
    * How a call with these arguments runs. A plan whose arguments are not JSON, like arguments that
    * do not match the schema, leaves the call as given.
@@ -138,7 +138,7 @@ export const runTool = <
       options.jsonSchema === undefined
         ? Tool.make(options.name, { ...definition, parameters: options.parameters })
         : Tool.dynamic(options.name, { ...definition, parameters: options.jsonSchema }),
-    lazy: options.lazy ?? false,
+    deferred: options.deferred ?? false,
     prepare: (params) =>
       Effect.map(decode(params), (decoded) => preparedCall((call) => handler(decoded, call))),
     ...optionalProperty(

@@ -6,8 +6,8 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  * migration that moves 0.0.17 rows can read them without the decision service.
  */
 
-/** Which spec verification judged the Goal branch: its interface, or its behavioral spec. */
-export const SpecVerificationKind = Schema.Literals(["interface", "behavioral_spec"]);
+/** Which spec verification judged the Goal branch: its interface, or its behavioral test. */
+export const SpecVerificationKind = Schema.Literals(["wiki_rule", "behavioral_test"]);
 
 /** What a Goal task waits on a person for. The metadata is safe to show: no provider text or paths. */
 export const DecisionKind = JsonTaggedUnion({

@@ -24,7 +24,7 @@
 
 ## 다른 에이전트 (MCP)
 
-엔진은 Goal, 보드, 기억, 위키, 설정을 다루는 도구를 `http://127.0.0.1:<포트>/mcp`에서 streamable HTTP로 내놓는다. 토큰이 맞고 `Host`가 이 컴퓨터를 가리키는 요청에만 답한다. 엔진은 보통 이 컴퓨터에서만 접속할 수 있다. `--broadcast`로 켜면 다른 기기도 접속할 수 있고, 그때 막아 주는 것은 토큰이다.
+엔진은 Goal, 보드, 메모리, 위키, 설정을 다루는 도구를 `http://127.0.0.1:<포트>/mcp`에서 streamable HTTP로 내놓는다. 토큰이 맞고 `Host`가 이 컴퓨터를 가리키는 요청에만 답한다. 엔진은 보통 이 컴퓨터에서만 접속할 수 있다. `--broadcast`로 켜면 다른 기기도 접속할 수 있고, 그때 막아 주는 것은 토큰이다.
 
 Context Agent 앱의 대화에는 앱이 `context-agent`라는 이름으로 직접 붙이므로 할 일이 없다. 다른 MCP 클라이언트에는 저장 폴더의 `mcp-token`에 있는 토큰을 헤더로 넣는다. Claude Code는 이렇게 등록한다.
 
@@ -40,7 +40,7 @@ claude mcp add --transport http context-agent http://127.0.0.1:5173/mcp \
 
 ```bash
 context-agent memory find-memory "메모리 검색 결정" --limit 5
-context-agent memory read-evidence <노드 id>
+context-agent memory read-evidence <메모리 항목 id>
 context-agent memory checkpoints list <대화 id>
 context-agent memory --help
 ```
@@ -49,16 +49,16 @@ context-agent memory --help
 
 | 명령                                             | 하는 일                                               | 엔진이 켜져 있을 때 |
 | ------------------------------------------------ | ----------------------------------------------------- | ------------------- |
-| `find-memory`, `read-evidence`, `trace-evidence` | 기억을 찾고, 원문을 읽고, 근거를 거슬러 올라간다      | 된다                |
+| `find-memory`, `read-evidence`, `trace-evidence` | 메모리를 찾고, 원문을 읽고, 근거를 거슬러 올라간다    | 된다                |
 | `projects`                                       | 등록된 프로젝트의 id, 이름, 폴더를 보인다             | 된다                |
 | `import-status`                                  | 가져온 대화와 남은 대화의 수를 보인다                 | 된다                |
 | `checkpoints list`, `checkpoints restore`        | 대화가 바꾸기 전의 프로젝트 폴더를 보고 되돌린다      | 된다                |
-| `import`                                         | Claude Code와 Codex의 대화를 기억으로 가져와 색인한다 | 거절한다            |
+| `import`                                         | Claude Code와 Codex의 대화를 메모리로 가져와 색인한다 | 거절한다            |
 | `compact`                                        | DB 파일의 빈자리를 없애 다시 쓴다                     | 거절한다            |
 
 - 저장 폴더는 `--storage`, `$CONTEXT_AGENT_HOME`, `~/.context-generactive-agent` 순서로 정한다.
-- 기억을 읽는 명령의 프로젝트는 `--project-id`, `--project <폴더나 이름>`, 지금 폴더를 품는 가장 깊은 등록 폴더 순서로 정한다. 하나도 맞지 않으면 거절한다. 모르는 채로 모든 프로젝트를 뒤지면 엉뚱한 기억을 근거로 삼기 때문이다.
-- 검색은 다른 프로젝트의 기억도 함께 찾는다. `--this-project-only`를 주면 그 프로젝트만 찾는다.
+- 메모리를 읽는 명령의 프로젝트는 `--project-id`, `--project <폴더나 이름>`, 지금 폴더를 품는 가장 깊은 등록 폴더 순서로 정한다. 하나도 맞지 않으면 거절한다. 모르는 채로 모든 프로젝트를 뒤지면 엉뚱한 메모리를 근거로 삼기 때문이다.
+- 검색은 다른 프로젝트의 메모리도 함께 찾는다. `--this-project-only`를 주면 그 프로젝트만 찾는다.
 - 결과는 stdout에 JSON 한 줄로 나온다. 거절은 stderr에 `{"error":{"code":…,"detail":…}}` 한 줄과 종료 코드 2로 나온다.
 - `import`와 `compact`는 저장 폴더에 쓰므로 엔진과 같은 잠금을 잡고, 엔진이 켜져 있으면 `storage_locked`로 거절한다. 켜져 있는 엔진은 설정에서 가져오기를 켜 두면 새 대화를 스스로 가져온다.
 - `import`는 가져온 대화를 해석하지 않는다. 해석은 모델을 부르는 일이라, `--interpret`를 주면 해석할 일로 남겨 두고 엔진이 나중에 처리한다. 임베딩 모델을 받지 못하면 색인만 남기고 성공으로 끝나며, 남은 수는 `unindexed`에 나온다.

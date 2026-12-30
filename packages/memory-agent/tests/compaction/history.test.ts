@@ -12,15 +12,15 @@ import {
 import { type SessionSummary, SummaryEnd } from "../../src/chat-store/metadata.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import type { JsonValue } from "../../src/json.ts";
-import { modelFailureOf } from "../../src/loop/run.ts";
-import { RunStore } from "../../src/loop/store.ts";
-import { Nodes } from "../../src/memory/nodes.ts";
+import { modelFailureOf } from "../../src/run-loop/run.ts";
+import { RunStore } from "../../src/run-loop/store.ts";
+import { MemoryEntries } from "../../src/memory/entries.ts";
 import { shownReason } from "../../src/model/shown-failure.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { MemoryTools, MemoryToolScope } from "../../src/tools/memory.ts";
 import { runTool, type RunTool } from "../../src/tools/run-tool.ts";
 import type { ScriptedResponse } from "../../src/testing/scripted-model.ts";
-import { scriptedRun } from "../support/loop-run.ts";
+import { scriptedRun } from "../support/run-loop.ts";
 import { callTool } from "../support/run-tools.ts";
 import { sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -28,7 +28,7 @@ import { conversation, nextRequest, noLimit, sourcesOf } from "./fixtures.ts";
 
 const stringifyJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-/** Each test gets its own session in the shared agent, so nodes and metadata never leak. */
+/** Each test gets its own session in the shared agent, so memory entries and metadata never leak. */
 const freshSession = Effect.gen(function* () {
   const { project } = yield* TestEnv;
   const session = yield* (yield* Sessions).create(project.id);
@@ -39,25 +39,27 @@ const metadataStore = Effect.map(RunStore, (store) => store.chatMetadata);
 
 testAgent()("compaction over recorded history", (it) => {
   it.effect(
-    "tool result lookup keeps the first recorded node per call and omits calls without one",
+    "tool result lookup keeps the first recorded memory entry per call and omits calls without one",
     () =>
       Effect.gen(function* () {
         const at = yield* freshSession;
-        const nodes = yield* Nodes;
-        const first = yield* nodes.append({
+        const memoryEntries = yield* MemoryEntries;
+        const first = yield* memoryEntries.append({
           ...at,
           kind: "tool_result",
           text: "first",
           detail: { toolCallId: "same-call" },
         });
-        yield* nodes.append({
+        yield* memoryEntries.append({
           ...at,
           kind: "tool_result",
           text: "second",
           detail: { toolCallId: "same-call" },
         });
         expect(
-          HashMap.toEntries(yield* nodes.toolResultIds(at.sessionId, ["same-call", "missing"])),
+          HashMap.toEntries(
+            yield* memoryEntries.toolResultIds(at.sessionId, ["same-call", "missing"]),
+          ),
         ).toEqual([["same-call", first.id]]);
       }),
   );
@@ -68,11 +70,11 @@ testAgent()("compaction over recorded history", (it) => {
       Effect.gen(function* () {
         const at = yield* freshSession;
         const other = yield* freshSession;
-        const nodes = yield* Nodes;
+        const memoryEntries = yield* MemoryEntries;
         const text = "saved original".repeat(500);
-        const own = yield* nodes.append({ ...at, kind: "tool_result", text });
-        const foreign = yield* nodes.append({ ...other, kind: "tool_result", text });
-        const wrongKind = yield* nodes.append({ ...at, kind: "assistant", text });
+        const own = yield* memoryEntries.append({ ...at, kind: "tool_result", text });
+        const foreign = yield* memoryEntries.append({ ...other, kind: "tool_result", text });
+        const wrongKind = yield* memoryEntries.append({ ...at, kind: "assistant", text });
         const tools = (yield* MemoryTools).toolsFor(at, MemoryToolScope.Project());
         const read = (params: JsonValue) => callTool(tools, "read_tool_result", params);
         expect(yield* read({ id: own.id, offset: 0 })).toMatchObject({
@@ -99,15 +101,15 @@ testAgent()("compaction over recorded history", (it) => {
     Effect.gen(function* () {
       const at = yield* freshSession;
       const other = yield* freshSession;
-      const nodes = yield* Nodes;
+      const memoryEntries = yield* MemoryEntries;
       const lines = Array.from(
         { length: 30 },
         (_, index) =>
           `<frame id="1:${index}" name="${index % 10 === 3 ? "Price Goal task" : "Row"}" />`,
       );
       const text = lines.join("\n");
-      const own = yield* nodes.append({ ...at, kind: "tool_result", text });
-      const foreign = yield* nodes.append({ ...other, kind: "tool_result", text });
+      const own = yield* memoryEntries.append({ ...at, kind: "tool_result", text });
+      const foreign = yield* memoryEntries.append({ ...other, kind: "tool_result", text });
       const tools = (yield* MemoryTools).toolsFor(at, MemoryToolScope.Project());
       const search = (params: JsonValue) => callTool(tools, "read_tool_result", params);
       const offsetOf = (index: number) => text.indexOf(lines[index] ?? "");
@@ -147,7 +149,7 @@ testAgent()("compaction over recorded history", (it) => {
       Effect.gen(function* () {
         const parent = yield* freshSession;
         const other = yield* freshSession;
-        const nodes = yield* Nodes;
+        const memoryEntries = yield* MemoryEntries;
         // A subagent's session under each conversation, as a delegated run makes it.
         const childOf = Effect.fnUntraced(function* (at: typeof parent, name: string) {
           yield* sqlRun(
@@ -163,7 +165,7 @@ testAgent()("compaction over recorded history", (it) => {
         const sibling = yield* childOf(parent, `subagent-${parent.sessionId}-b`);
         const stranger = yield* childOf(other, `subagent-${other.sessionId}`);
         const result = (at: typeof parent) =>
-          nodes.append({ ...at, kind: "tool_result", text: `result of ${at.sessionId}` });
+          memoryEntries.append({ ...at, kind: "tool_result", text: `result of ${at.sessionId}` });
         const [parentResult, childResult, siblingResult, strangerResult] = yield* Effect.all(
           [result(parent), result(child), result(sibling), result(stranger)],
           { concurrency: 1 },
@@ -190,36 +192,40 @@ testAgent()("compaction over recorded history", (it) => {
     () =>
       Effect.gen(function* () {
         const at = yield* freshSession;
-        const nodes = yield* Nodes;
+        const memoryEntries = yield* MemoryEntries;
         const output = "빌드 로그 ".repeat(1_000);
         const lint = "린트 경고 ".repeat(200);
-        yield* nodes.append({ ...at, kind: "user", text: "린트 돌려 줘" });
-        yield* nodes.append({
+        yield* memoryEntries.append({ ...at, kind: "user", text: "린트 돌려 줘" });
+        yield* memoryEntries.append({
           ...at,
           kind: "tool_call",
           text: 'run_shell {"command":"pnpm lint"}',
           detail: { toolName: "run_shell", toolCallId: "older-1" },
         });
-        const lintResult = yield* nodes.append({
+        const lintResult = yield* memoryEntries.append({
           ...at,
           kind: "tool_result",
           text: lint,
           detail: { toolName: "run_shell", toolCallId: "older-1", ok: true },
         });
-        yield* nodes.append({ ...at, kind: "user", text: "빌드 로그 봐 줘" });
-        yield* nodes.append({
+        yield* memoryEntries.append({ ...at, kind: "user", text: "빌드 로그 봐 줘" });
+        yield* memoryEntries.append({
           ...at,
           kind: "tool_call",
           text: 'run_shell {"command":"pnpm build"}',
           detail: { toolName: "run_shell", toolCallId: "old-1" },
         });
-        const result = yield* nodes.append({
+        const result = yield* memoryEntries.append({
           ...at,
           kind: "tool_result",
           text: output,
           detail: { toolName: "run_shell", toolCallId: "old-1", ok: true },
         });
-        const question = yield* nodes.append({ ...at, kind: "user", text: "그 로그 다시 읽어 줘" });
+        const question = yield* memoryEntries.append({
+          ...at,
+          kind: "user",
+          text: "그 로그 다시 읽어 줘",
+        });
         const messages: StoredMessage[] = [
           { role: "user", content: "린트 돌려 줘" },
           {
@@ -255,7 +261,7 @@ testAgent()("compaction over recorded history", (it) => {
         // (about 3,000) is not.
         const budget: Budget = { leaveOutAt: noLimit, inputCeiling: noLimit };
         const compacting = yield* compactionHook({
-          sources: sourcesOf(nodes, at.sessionId),
+          sources: sourcesOf(memoryEntries, at.sessionId),
           budget,
           restore: () => Effect.succeed(null),
           promptCacheFor: Duration.hours(1),
@@ -283,7 +289,7 @@ testAgent()("compaction over recorded history", (it) => {
         const [first, second] = yield* invocations;
         const toolContent = (sent: ReadonlyArray<StoredMessage> | undefined, id: string) =>
           sent?.find((message) => message.role === "tool" && message.toolCallId === id)?.content;
-        // Output answered before the latest answer is replaced by a pointer to its memory node.
+        // Output answered before the latest answer is replaced by a pointer to its memory entry.
         expect(toolContent(first?.history, "older-1")).toBe(clearedOutput(lintResult.id));
         // The latest answered run stays whole until a later run answers.
         expect(toolContent(first?.history, "old-1")).toBe(output);
@@ -324,7 +330,7 @@ testAgent()("compaction over recorded history", (it) => {
         /** The run's second request, after a first step that reads a file. */
         const secondRequest = Effect.fnUntraced(function* (name: string, first: ScriptedResponse) {
           const compacting = yield* compactionHook({
-            sources: sourcesOf(yield* Nodes, at.sessionId),
+            sources: sourcesOf(yield* MemoryEntries, at.sessionId),
             budget: { leaveOutAt: noLimit, inputCeiling: 14_000 },
             restore: () => Effect.succeed(null),
             promptCacheFor: Duration.hours(1),
@@ -372,7 +378,7 @@ testAgent()("compaction over recorded history", (it) => {
         tools: ReadonlyArray<RunTool> = [],
       ) {
         const compacting = yield* compactionHook({
-          sources: sourcesOf(yield* Nodes, at.sessionId),
+          sources: sourcesOf(yield* MemoryEntries, at.sessionId),
           budget: { leaveOutAt: noLimit, inputCeiling: 14_000 },
           restore: () => Effect.succeed(null),
           promptCacheFor: Duration.hours(1),
@@ -413,7 +419,7 @@ testAgent()("compaction over recorded history", (it) => {
       const at = yield* freshSession;
       const earlier = "x".repeat(16_000);
       const compacting = yield* compactionHook({
-        sources: sourcesOf(yield* Nodes, at.sessionId),
+        sources: sourcesOf(yield* MemoryEntries, at.sessionId),
         budget: { leaveOutAt: noLimit, inputCeiling: 100_000 },
         restore: () => Effect.succeed(null),
         promptCacheFor: Duration.hours(1),
@@ -445,10 +451,10 @@ testAgent()("compaction over recorded history", (it) => {
     () =>
       Effect.gen(function* () {
         const at = yield* freshSession;
-        const nodes = yield* Nodes;
+        const memoryEntries = yield* MemoryEntries;
         const metadata = yield* metadataStore;
         const long = "배포 절차를 설명해요. ".repeat(50);
-        const { userNodes, messages } = yield* conversation(nodes, at, [
+        const { userEntries, messages } = yield* conversation(memoryEntries, at, [
           long,
           long,
           long,
@@ -457,7 +463,10 @@ testAgent()("compaction over recorded history", (it) => {
         ]);
         const through = (statement: number, text: string): SessionSummary => ({
           text,
-          end: SummaryEnd.cases.Statement.make({ statement, nodeId: userNodes[statement].id }),
+          end: SummaryEnd.cases.Statement.make({
+            statement,
+            memoryEntryId: userEntries[statement].id,
+          }),
         });
         const sent = (conversation: ReadonlyArray<StoredMessage>) =>
           nextRequest(conversation, at.sessionId, budgetFor(200_000));
@@ -494,16 +503,16 @@ testAgent()("compaction over recorded history", (it) => {
     () =>
       Effect.gen(function* () {
         const at = yield* freshSession;
-        const nodes = yield* Nodes;
-        const said = (text: string) => nodes.append({ ...at, kind: "user", text });
+        const memoryEntries = yield* MemoryEntries;
+        const said = (text: string) => memoryEntries.append({ ...at, kind: "user", text });
         const kept = yield* said("테스트는 vitest로만 돌려 줘");
         const changed = yield* said("README는 영어로 써 줘");
         const correction = yield* said("아니, README는 한국어로 써 줘");
         const asked = yield* said("파일들을 읽어 줘");
-        const answer = yield* nodes.append({ ...at, kind: "assistant", text: "알겠어요" });
+        const answer = yield* memoryEntries.append({ ...at, kind: "assistant", text: "알겠어요" });
         const linked = (from: string, to: string) =>
           sqlRun(
-            "INSERT INTO edges VALUES (?, ?, 'corrects', 'llm', 0.95, ?)",
+            "INSERT INTO memory_links VALUES (?, ?, 'corrects', 'llm', 0.95, ?)",
             from,
             to,
             DateTime.formatIso(DateTime.nowUnsafe()),
@@ -525,8 +534,8 @@ testAgent()("compaction over recorded history", (it) => {
               messages,
               state: { manual: { clearedThrough: 0, summarizedStatements: 0 }, summary },
               sources: {
-                ...sourcesOf(nodes, at.sessionId),
-                userMessages: nodes.userMessages(at.sessionId),
+                ...sourcesOf(memoryEntries, at.sessionId),
+                userMessages: memoryEntries.userMessages(at.sessionId),
               },
               budget: { leaveOutAt, inputCeiling: noLimit },
             }),
@@ -541,14 +550,14 @@ testAgent()("compaction over recorded history", (it) => {
         const summarized = yield* leftOut(
           Option.some({
             text: "요약",
-            end: SummaryEnd.cases.Statement.make({ statement: 2, nodeId: correction.id }),
+            end: SummaryEnd.cases.Statement.make({ statement: 2, memoryEntryId: correction.id }),
           }),
           3_000,
         );
         expect(summarized[0]?.content).toContain("요약");
         expect(summarized.slice(2)).toEqual([correctionSent, askedSent]);
         [alone[0]?.content, summarized[1]?.content].forEach((note) => {
-          expect(note).toContain(`(node ${kept.id}) ${kept.text}`);
+          expect(note).toContain(`(memory entry ${kept.id}) ${kept.text}`);
           expect(note).not.toContain(changed.text);
           // The latest user statements are sent as they are, not listed.
           expect(note).not.toContain(correction.text);

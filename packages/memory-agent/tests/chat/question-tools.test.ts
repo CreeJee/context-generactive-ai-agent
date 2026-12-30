@@ -15,7 +15,7 @@ import {
   readDomainQuestions,
   recordAgentAssumption,
   recordGoalTaskAssumption,
-} from "../../src/workflow/question-tools.ts";
+} from "../../src/goals/question-tools.ts";
 
 const migrated = Effect.acquireRelease(
   Effect.gen(function* () {

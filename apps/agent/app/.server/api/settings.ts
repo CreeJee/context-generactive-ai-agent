@@ -3,52 +3,53 @@ import { HttpApiBuilder } from "effect/http-api";
 import { SqlClient } from "effect/sql";
 import {
   ActiveProvider,
-  AppEvents,
+  ChangeEvents,
   EmbeddingSetup,
-  GlobalConfig,
+  GlobalSettings,
   GoalOrder,
   ImageGenerationSettings,
-  Importer,
+  ConversationImporter,
   Interpreter,
   Kagi,
   BoardSettings,
   ProjectImprovement,
   ProjectScheduler,
   Projects,
-  ContextEngines,
-  StatementSummaries,
+  ContextStrategies,
+  ConversationSummaryWriter,
 } from "memory-agent";
-import { AppApi } from "memory-agent/app-api";
+import { EngineApi } from "memory-agent/engine-api";
 
 const settingsFailed = () => Effect.fail({ error: "settings_failed" } as const);
 // Storage failures are answered with a fixed code; the cause stays on the server.
-const scheduleStorageFailed = () => Effect.fail({ error: "schedule_storage_failed" } as const);
+const mergeSettingsStorageFailed = () =>
+  Effect.fail({ error: "goal_merge_settings_storage_failed" } as const);
 const storageFailed = () => Effect.fail({ error: "storage_failed" } as const);
 const keychainFailed = ({ operation }: { readonly operation: string }) =>
   Effect.fail({ error: "keychain_failed", reason: operation } as const);
 
-const recallView = (settings: { readonly crossProjectRecall?: boolean }) => ({
-  crossProjectRecall: settings.crossProjectRecall === true,
+const memorySearchView = (settings: { readonly crossProjectMemorySearch?: boolean }) => ({
+  crossProjectMemorySearch: settings.crossProjectMemorySearch === true,
 });
 
-/** The settings group of `AppApi` (`/api/settings/*`). */
+/** The settings group of `EngineApi` (`/api/settings/*`). */
 export const SettingsApiHandlers = HttpApiBuilder.group(
-  AppApi,
+  EngineApi,
   "settings",
   Effect.fn(function* (handlers) {
-    const summaries = yield* StatementSummaries;
-    const contextEngines = yield* ContextEngines;
-    const config = yield* GlobalConfig;
+    const summaries = yield* ConversationSummaryWriter;
+    const contextStrategies = yield* ContextStrategies;
+    const config = yield* GlobalSettings;
     const goalTaskConcurrency = yield* BoardSettings;
     const active = yield* ActiveProvider;
     const goalOrder = yield* GoalOrder;
     const projects = yield* Projects;
     const scheduler = yield* ProjectScheduler;
-    const events = yield* AppEvents;
+    const events = yield* ChangeEvents;
     const kagi = yield* Kagi;
     const embedding = yield* EmbeddingSetup;
     const image = yield* ImageGenerationSettings;
-    const importer = yield* Importer;
+    const conversationImporter = yield* ConversationImporter;
     const improvement = yield* ProjectImprovement;
     const interpreter = yield* Interpreter;
     // The importer's and the embedding setup's methods still ask for these per call.
@@ -65,7 +66,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
       const roleModels = yield* Effect.all(
         {
           planner: active.chosenFor("planner"),
-          executor: active.chosenFor("executor"),
+          goalTaskAgent: active.chosenFor("goalTaskAgent"),
           verifier: active.chosenFor("verifier"),
         },
         { concurrency: 1 },
@@ -79,7 +80,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
     });
 
     const conversationSettings = Effect.all(
-      { contextEngine: contextEngines.selected, summaryStartPercent: summaries.startPercent },
+      { contextStrategy: contextStrategies.selected, summaryStartPercent: summaries.startPercent },
       { concurrency: "unbounded" },
     );
 
@@ -91,28 +92,31 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
           Effect.map((release) => ({ release })),
         ),
       conversation: () =>
-        conversationSettings.pipe(Effect.catchTag("GlobalConfigFailed", settingsFailed)),
+        conversationSettings.pipe(Effect.catchTag("GlobalSettingsFailed", settingsFailed)),
       setConversation: ({ payload }) =>
         config
           .update(payload)
           .pipe(
             Effect.andThen(conversationSettings),
-            Effect.catchTag("GlobalConfigFailed", settingsFailed),
+            Effect.catchTag("GlobalSettingsFailed", settingsFailed),
           ),
-      recall: () =>
+      memorySearch: () =>
         config.read.pipe(
-          Effect.map(recallView),
-          Effect.catchTag("GlobalConfigFailed", settingsFailed),
+          Effect.map(memorySearchView),
+          Effect.catchTag("GlobalSettingsFailed", settingsFailed),
         ),
-      setRecall: ({ payload }) =>
+      setMemorySearch: ({ payload }) =>
         config
           .update(payload)
-          .pipe(Effect.map(recallView), Effect.catchTag("GlobalConfigFailed", settingsFailed)),
+          .pipe(
+            Effect.map(memorySearchView),
+            Effect.catchTag("GlobalSettingsFailed", settingsFailed),
+          ),
       boardSettings: () =>
         boardSettings.pipe(
           Effect.catchTags({
-            GlobalConfigFailed: settingsFailed,
-            GoalScheduleStorageFailed: scheduleStorageFailed,
+            GlobalSettingsFailed: settingsFailed,
+            GoalMergeSettingsStorageFailed: mergeSettingsStorageFailed,
           }),
         ),
       setBoardSettings: ({ payload }) =>
@@ -133,7 +137,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
           Effect.andThen(events.publishGlobal("boardSettings")),
           Effect.andThen(boardSettings),
           Effect.catchTags({
-            GlobalConfigFailed: settingsFailed,
+            GlobalSettingsFailed: settingsFailed,
             BoardSettingsRefused: () => Effect.fail({ error: "invalid_board_settings" } as const),
             // A model the provider does not list, or a provider that cannot list its models now.
             ModelUnavailable: () => Effect.fail({ error: "role_model_unavailable" } as const),
@@ -141,24 +145,24 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
             ProviderOperationFailed: () =>
               Effect.fail({ error: "role_model_unavailable" } as const),
             ProjectNotFound: () => Effect.fail({ error: "project_not_found" } as const),
-            GoalScheduleStorageFailed: scheduleStorageFailed,
+            GoalMergeSettingsStorageFailed: mergeSettingsStorageFailed,
             BoardStorageFailed: () => Effect.fail({ error: "board_storage_failed" } as const),
             SqlError: storageFailed,
             SchemaError: storageFailed,
           }),
         ),
-      skillRouter: () =>
-        active.chosenFor("skillRouter").pipe(
+      skillSelection: () =>
+        active.chosenFor("skillSelection").pipe(
           Effect.map((model) => ({ model })),
-          Effect.catchTag("GlobalConfigFailed", settingsFailed),
+          Effect.catchTag("GlobalSettingsFailed", settingsFailed),
         ),
-      setSkillRouter: ({ payload }) =>
-        active.chooseFor("skillRouter", payload.model).pipe(
+      setSkillSelection: ({ payload }) =>
+        active.chooseFor("skillSelection", payload.model).pipe(
           Effect.map((model) => ({ model })),
           // Other windows' skill settings show the model, so they read it again.
-          Effect.tap(() => events.publishGlobal("skillRouter")),
+          Effect.tap(() => events.publishGlobal("skillSelection")),
           Effect.catchTags({
-            GlobalConfigFailed: settingsFailed,
+            GlobalSettingsFailed: settingsFailed,
             // A model the provider does not list, or a provider that cannot list its models now.
             ModelUnavailable: () => Effect.fail({ error: "role_model_unavailable" } as const),
             ProviderUnavailable: () => Effect.fail({ error: "role_model_unavailable" } as const),
@@ -169,7 +173,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
       improvementModel: () =>
         active.chosenFor("improvement").pipe(
           Effect.map((model) => ({ model })),
-          Effect.catchTag("GlobalConfigFailed", settingsFailed),
+          Effect.catchTag("GlobalSettingsFailed", settingsFailed),
         ),
       setImprovementModel: ({ payload }) =>
         active.chooseFor("improvement", payload.model).pipe(
@@ -177,7 +181,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
           // Other windows' improvement settings show the model, so they read it again.
           Effect.tap(() => events.publishGlobal("improvementModel")),
           Effect.catchTags({
-            GlobalConfigFailed: settingsFailed,
+            GlobalSettingsFailed: settingsFailed,
             // A model the provider does not list, or a provider that cannot list its models now.
             ModelUnavailable: () => Effect.fail({ error: "role_model_unavailable" } as const),
             ProviderUnavailable: () => Effect.fail({ error: "role_model_unavailable" } as const),
@@ -189,7 +193,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
         kagi.status.pipe(
           Effect.catchTags({
             SecretStoreFailed: keychainFailed,
-            GlobalConfigFailed: settingsFailed,
+            GlobalSettingsFailed: settingsFailed,
           }),
         ),
       kagiAction: ({ payload }) =>
@@ -201,7 +205,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
         }).pipe(
           Effect.catchTags({
             SecretStoreFailed: keychainFailed,
-            GlobalConfigFailed: settingsFailed,
+            GlobalSettingsFailed: settingsFailed,
             KagiKeyMissing: () => Effect.fail({ error: "kagi_key_required" } as const),
           }),
         ),
@@ -223,20 +227,23 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
       imageAction: ({ payload }) =>
         Match.valueTags(payload, {
           image_generation: ({ enabled }) => image.setEnabled(enabled),
-          cross_provider_media: ({ mode }) => image.setClaudeConsent(mode),
+          cross_provider_image: ({ mode }) => image.setClaudeConsent(mode),
         }).pipe(Effect.andThen(image.read), Effect.orDie),
-      imports: () =>
-        importer.overview.pipe(Effect.orDie, Effect.provideService(SqlClient.SqlClient, sql)),
-      importAction: ({ payload }) =>
+      conversationImports: () =>
+        conversationImporter.overview.pipe(
+          Effect.orDie,
+          Effect.provideService(SqlClient.SqlClient, sql),
+        ),
+      editConversationImports: ({ payload }) =>
         Match.valueTags(payload, {
           // Answered at once; the page follows the pass through `activity`.
-          run: () => importer.start,
-          restart_watch: () => importer.restartWatch,
-          enable: () => importer.setEnabled(true),
-          disable: () => importer.setEnabled(false),
-          interpret: ({ interpret }) => importer.setInterpret(interpret),
+          run: () => conversationImporter.start,
+          restart: () => conversationImporter.restart,
+          enable: () => conversationImporter.setEnabled(true),
+          disable: () => conversationImporter.setEnabled(false),
+          interpret: ({ interpret }) => conversationImporter.setInterpret(interpret),
         }).pipe(
-          Effect.andThen(importer.overview),
+          Effect.andThen(conversationImporter.overview),
           Effect.orDie,
           Effect.provideService(SqlClient.SqlClient, sql),
         ),

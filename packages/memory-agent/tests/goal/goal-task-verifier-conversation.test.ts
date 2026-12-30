@@ -3,7 +3,7 @@ import { expect } from "vite-plus/test";
 import { GoalTaskVerifier } from "../../src/goal-board/goal-task-agent.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { projectWorkflowRulesPath } from "../../src/workflow/sources.ts";
+import { projectWorkRulesPath } from "../../src/goals/work-rule-files.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
@@ -60,7 +60,7 @@ testAgent({ testProvider: {} })("Goal task verifier conversation", (it) => {
       );
       yield* fs.makeDirectory(path.join(project.root, ".agents"));
       yield* fs.writeFileString(
-        path.join(project.root, projectWorkflowRulesPath),
+        path.join(project.root, projectWorkRulesPath),
         `{"rules": [{
           "id": "project.release-check",
           "version": 1,
@@ -85,8 +85,8 @@ testAgent({ testProvider: {} })("Goal task verifier conversation", (it) => {
           acceptanceCriteria: ["The cited message is read"],
           // A planning rule, a verifying one, the project's own and a skill rule of an older Plan.
           ruleRefs: [
-            "workflow.plan.actionable@1",
-            "workflow.plan.testing@1",
+            "built-in.plan.actionable@1",
+            "built-in.plan.testing@1",
             "project.release-check@1",
             "skill.project.gone@1",
           ],
@@ -102,7 +102,7 @@ testAgent({ testProvider: {} })("Goal task verifier conversation", (it) => {
       )
         .map(({ content }) => (Schema.is(Schema.String)(content) ? content : ""))
         .join("\n");
-      expect(sent).toContain("Workflow rules for this Goal task");
+      expect(sent).toContain("Work rules for this Goal task");
       expect(sent).toContain("Plan verification with the change");
       expect(sent).toContain("Check the release notes");
       expect(sent).toContain("The release notes entry");

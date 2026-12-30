@@ -12,7 +12,7 @@ import { SpecVerificationKind } from "./developer-decision-schema.ts";
  */
 
 /**
- * What a spec verification (blind interface review or behavioral spec run) found when it rejected a
+ * What a spec verification (blind wiki rule verification or behavioral test run) found when it rejected a
  * Goal branch. Absent on an ordinary verifier rejection.
  */
 export const SpecVerificationDetail = Schema.Struct({
@@ -100,11 +100,11 @@ const WorktreeFailureReason = Schema.Literals([
 export const GoalTaskFailure = JsonTaggedUnion({
   Agent: { code: AgentFailureCode },
   /**
-   * Something outside the run cut the agent off (`cutFromOutside`) after its run got somewhere, so
+   * Something outside the run cut the agent off (`disconnectedFromOutside`) after its run got somewhere, so
    * the Goal task runs again and no failure is counted. `code` is the run's `RUN_ERROR` code. A run that went on
-   * with a cut one and saved no step is an `Agent` failure instead.
+   * with a disconnected one and saved no step is an `Agent` failure instead.
    */
-  CutOff: { code: RunFailureCode },
+  Disconnected: { code: RunFailureCode },
   Worktree: { reason: WorktreeFailureReason },
   Verification: { verdict: VerdictFailure },
   /** The Goal branch moved during every verification round. */
@@ -183,7 +183,7 @@ export type GoalTaskPendingReason = typeof GoalTaskPendingReason.Type;
 /** The failure as revision details and logs name it: tags only, never a model's words. */
 export const failureCode = GoalTaskFailure.match({
   Agent: (failure) => `agent_${failure.code}`,
-  CutOff: (failure) => `cut_off_${failure.code}`,
+  Disconnected: (failure) => `disconnected_${failure.code}`,
   Worktree: (failure) => `worktree_${failure.reason}`,
   Verification: (failure) => `verification_${tagOf(failure.verdict)}`,
   GoalBranchKeptMoving: () => "goal_branch_kept_moving",

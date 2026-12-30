@@ -20,8 +20,8 @@ import {
   openBoardOwner,
   waitForGoalTasks,
 } from "../../src/testing/goal-board.ts";
-import { BoardAuthor } from "../../src/workflow/goal-task.ts";
-import { BoardActions } from "../../src/goal-board/board-actions.ts";
+import { BoardAuthor } from "../../src/goals/goal-task.ts";
+import { BoardEdits } from "../../src/goal-board/board-edits.ts";
 import {
   GoalTaskAgentResult,
   GoalTaskVerdict,
@@ -87,7 +87,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const board = yield* executingPlan(fixture, [goalTask("a")]);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(verifying);
-            yield* (yield* BoardActions).reopenForMessage(
+            yield* (yield* BoardEdits).reopenForMessage(
               board.sessionId,
               {
                 goalInstanceId: board.goalInstanceId,
@@ -154,7 +154,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* FiberMap.has(goalTaskRuns.running, `${board.goalInstanceId}:a`).pipe(
               Effect.repeat({ until: (has) => has, schedule: Schedule.spaced("10 millis") }),
             );
-            const actions = yield* BoardActions;
+            const boardEdits = yield* BoardEdits;
             const reopen = {
               goalInstanceId: board.goalInstanceId,
               goalTaskId: "a",
@@ -162,7 +162,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               note: "The user wrote to you: keep add.js",
             };
             // The running attempt of the later conversation stops; the Goal task waits to start again.
-            expect(yield* actions.reopenForMessage(board.sessionId, reopen, user)).toEqual(
+            expect(yield* boardEdits.reopenForMessage(board.sessionId, reopen, user)).toEqual(
               Option.some("ready"),
             );
             yield* waitForGoalTasks(
@@ -194,7 +194,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               },
             ]);
             // A Goal task whose work joined the Goal does not reopen.
-            expect(yield* actions.reopenForMessage(board.sessionId, reopen, user)).toEqual(
+            expect(yield* boardEdits.reopenForMessage(board.sessionId, reopen, user)).toEqual(
               Option.none(),
             );
           }),

@@ -7,15 +7,15 @@ import { JsonTaggedUnion, jsonTagged } from "../json-tagged-union.ts";
  * module imports no server code, so the browser bundle can use it.
  */
 
-/** A local OAuth profile, without its credential. */
-export const OAuthProfile = Schema.Struct({
+/** A local OAuth account, without its credential. */
+export const OAuthAccount = Schema.Struct({
   id: Schema.String,
   provider: SubscriptionAccountProvider,
   label: Schema.String,
   selected: Schema.Boolean,
   createdAt: Schema.Finite,
 });
-export type OAuthProfile = typeof OAuthProfile.Type;
+export type OAuthAccount = typeof OAuthAccount.Type;
 
 const LoginState = JsonTaggedUnion({
   idle: {},
@@ -26,9 +26,9 @@ const LoginState = JsonTaggedUnion({
 /** Where a provider's add-account login stands, as the account page shows it. */
 export type AccountLoginState = typeof LoginState.Type;
 
-/** One provider's profiles and its add-account login, tagged by connection kind. */
+/** One provider's accounts and its add-account login, tagged by connection kind. */
 export const SubscriptionAccountsView = Schema.TaggedStruct("subscription", {
-  profiles: Schema.Array(OAuthProfile),
+  accounts: Schema.Array(OAuthAccount),
   login: LoginState,
 }).pipe(jsonTagged);
 export type SubscriptionAccountsView = typeof SubscriptionAccountsView.Type;

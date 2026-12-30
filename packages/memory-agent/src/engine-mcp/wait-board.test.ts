@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Queue, Ref, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import type { AppEventFrame } from "../events/contracts.ts";
+import type { ChangeStreamFrame } from "../events/contracts.ts";
 import { type WaitSnapshot, waitForBoard, wakeReason } from "./wait-board.ts";
 
 const goalTask = {
@@ -35,7 +35,7 @@ const quiet: WaitSnapshot = {
   overlay: { status: null, specEntries: 0 },
 };
 
-const changedFrame: AppEventFrame = {
+const changedFrame: ChangeStreamFrame = {
   id: "1",
   event: "changed",
   data: { scope: "session", projectId: "p", sessionId: "s", topic: "run-state", revision: 1 },
@@ -106,7 +106,7 @@ describe("wakeReason", () => {
 /** A fake session stream that starts with its ready frame and records when it ends. */
 const fakeBoard = (snapshot: WaitSnapshot) =>
   Effect.gen(function* () {
-    const frames = yield* Queue.unbounded<AppEventFrame>();
+    const frames = yield* Queue.unbounded<ChangeStreamFrame>();
     yield* Queue.offer(frames, { event: "ready", data: { revision: 0 } });
     const closed = yield* Ref.make(false);
     const board = yield* Ref.make(snapshot);

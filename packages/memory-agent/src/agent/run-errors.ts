@@ -1,5 +1,5 @@
 import { Effect, Function as EffectFunction, Stream } from "effect";
-import type { AgUiEvent } from "../loop/chunks.ts";
+import type { AgUiEvent } from "../run-loop/chunks.ts";
 import type { SecretRedactor } from "../secrets/redactor.ts";
 
 /**

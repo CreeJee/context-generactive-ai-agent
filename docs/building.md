@@ -31,14 +31,14 @@ cd context-generactive-ai-agent
 vp install
 
 cd apps/agent
-vp run package         # turbovec(cargo) → memory-agent → 앱 빌드 → 실행 파일
+vp run package         # turbovec(cargo) → memory-agent → 엔진 빌드 → 실행 파일
 vp run smoke-package   # 저장소 밖에서 실행해 확인
 ```
 
 - 결과물: `apps/agent/dist/context-agent-<플랫폼>-<아키텍처>/context-agent`(Windows는 `.exe`)와 `.sha256`.
 - `vp run package`는 필요한 네이티브 파일(turbovec, onnxruntime, keyring, sharp)이 하나라도 없으면 무엇을 해야 하는지 알리고 멈춥니다.
 - 빌드 결과는 Vite Task가 캐시합니다. 소스를 바꾸지 않았다면 turbovec은 cargo 없이 캐시에서 복원됩니다.
-- 루트에서 `vp run package`를 실행해도 같습니다. 루트의 `vp run build`는 실행 파일을 만들지 않고 패키지와 앱만 빌드합니다.
+- 루트에서 `vp run package`를 실행해도 같습니다. 루트의 `vp run build`는 실행 파일을 만들지 않고 패키지와 엔진 서버만 빌드합니다.
 - 루트의 `build`와 `package` 스크립트는 `vp run -r <같은 이름>`으로만 씁니다. 그 안에서 다른 작업을 부르면 `vp run -r build`가 같은 빌드를 두 번 동시에 돌리고, 두 빌드가 서로의 결과물을 지웁니다.
 - 개발 서버는 루트에서 `vp run dev`([apps/agent](../apps/agent/README.md)).
 
@@ -103,7 +103,7 @@ vp run notarize          # dist/context-agent-darwin-arm64.dmg (+ .sha256)
 
 테스트를 거치지 않고 올리려면 `.github/workflows/release-without-checks.yml`("Release binaries without checks")을 손으로 실행하고 `tag`에 발행한 릴리스의 태그(예: `0.1.0`)를 넣습니다. `gh workflow run release-without-checks.yml -f tag=0.1.0`도 같습니다. 그 태그를 checkout해 같은 두 플랫폼에서 `vp run package`만 돌리고, 위와 같은 이름의 압축을 그 릴리스에 덮어 올립니다. 태그에 릴리스가 없으면 빌드 전에 멈추고, pre-release면 prerelease 채널로 빌드합니다. 이 워크플로는 저절로 돌지 않습니다.
 
-문제 제보의 개발자 Discord 웹훅은 저장소 secret `DISCORD_WEBHOOK_URL`에서 실행 파일 빌드 단계로만 넘어가 실행 파일에 들어갑니다. secret이 없으면 웹훅 없이 빌드됩니다. 로컬 빌드도 `DISCORD_WEBHOOK_URL`을 주고 `vp run package`를 실행하면 같습니다. 실행 파일을 가진 누구나 이 주소를 꺼낼 수 있으니 [제보 문서](./reporting.md#웹훅-주소의-노출과-교체)의 주의를 보세요.
+문제 제보의 개발자 Discord 웹훅은 저장소 secret `DISCORD_WEBHOOK_URL`에서 실행 파일 빌드 단계로만 넘어가 실행 파일에 들어갑니다. secret이 없으면 웹훅 없이 빌드됩니다. 로컬 빌드도 `DISCORD_WEBHOOK_URL`을 주고 `vp run package`를 실행하면 같습니다. 실행 파일을 가진 누구나 이 주소를 꺼낼 수 있으니 [제보 문서](./problem-reports.md#웹훅-주소의-노출과-교체)의 주의를 보세요.
 
 워크플로가 만든 macOS 실행 파일은 ad-hoc 서명입니다. 서명과 공증한 `.dmg`는 위 "macOS 서명과 공증"대로 로컬에서 만들어 같은 릴리스에 올립니다.
 

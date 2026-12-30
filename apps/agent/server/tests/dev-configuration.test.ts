@@ -5,21 +5,21 @@ import { expect } from "vite-plus/test";
 import { readDevConfiguration } from "../../scripts/dev-configuration.ts";
 
 layer(NodeServices.layer)("development configuration", (it) => {
-  it.effect("CLI overrides environment and separates connection manifests by backend port", () =>
+  it.effect("CLI overrides environment and separates connection manifests by engine port", () =>
     Effect.gen(function* () {
       const configuration = yield* readDevConfiguration(
-        ["agent", "--backend-port", "5280", "--storage", "/tmp/dev-storage"],
-        { CONTEXT_AGENT_DEV_BACKEND_PORT: "5180", CONTEXT_AGENT_DEV_WEB_PORT: "5273" },
+        ["agent", "--engine-port", "5280", "--storage", "/tmp/dev-storage"],
+        { CONTEXT_AGENT_DEV_ENGINE_PORT: "5180", CONTEXT_AGENT_DEV_WEB_PORT: "5273" },
         "/tmp/app",
       );
       expect(configuration).toMatchObject({
         mode: "agent",
-        backendPort: 5280,
+        enginePort: 5280,
         webPort: 5273,
         storage: "/tmp/dev-storage",
-        manifestFile: "/tmp/app/build/dev-backend-5280.json",
+        manifestFile: "/tmp/app/build/dev-engine-5280.json",
       });
-      const web = yield* readDevConfiguration(["web", "--backend-port", "5280"], {}, "/tmp/app");
+      const web = yield* readDevConfiguration(["web", "--engine-port", "5280"], {}, "/tmp/app");
       expect(web.manifestFile).toBe(configuration.manifestFile);
       expect((yield* readDevConfiguration([], {}, "/tmp/app")).manifestFile).not.toBe(
         web.manifestFile,
@@ -48,10 +48,10 @@ layer(NodeServices.layer)("development configuration", (it) => {
     Effect.gen(function* () {
       const results = yield* Effect.forEach(
         [
-          ["--backend-port", "NaN"],
+          ["--engine-port", "NaN"],
           ["--web-port", "0"],
           ["--web-port", "65536"],
-          ["--backend-port", "5173"],
+          ["--engine-port", "5173"],
           ["unknown-mode"],
           ["web", "extra"],
           ["--unknown"],

@@ -1,7 +1,7 @@
-/** Subagent state as the app API and the editor bridge send it. */
+/** Subagent state as the engine API and the editor bridge send it. */
 import { Schema } from "effect";
-import { QueuedMessage } from "../queue/queue-state.ts";
-import { GoalTaskStatus } from "../workflow/goal-task.ts";
+import { QueuedMessage } from "../queued-messages/queue-state.ts";
+import { GoalTaskStatus } from "../goals/goal-task.ts";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 export const SubagentStatus = Schema.Literals([
@@ -40,7 +40,7 @@ export const SubagentView = Schema.Struct({
   /** null for a one-off run. */
   name: Schema.NullOr(Schema.String),
   status: SubagentStatus,
-  lastTask: Schema.String,
+  lastRequest: Schema.String,
   lastAnswer: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   createdAt: Schema.Finite,
@@ -62,7 +62,7 @@ const TitledBoardAgent = Schema.Struct({
 type TitledBoardAgent = typeof TitledBoardAgent.Type;
 
 /**
- * Where one subagent stands, without its task or answer.
+ * Where one subagent stands, without its request or answer.
  * Its conversation is read on its own.
  */
 export const SubagentStatusView = Schema.Struct({

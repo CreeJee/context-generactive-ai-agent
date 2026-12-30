@@ -10,7 +10,7 @@ import {
 } from "../../src/goal-board/goal-task-agent.ts";
 import { GoalTaskFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { goalTask } from "../../src/testing/goal-board.ts";
-import type { GoalTask } from "../../src/workflow/contracts.ts";
+import type { GoalTask } from "../../src/goals/contracts.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -64,7 +64,7 @@ const planGoalTask = (id: string): GoalTask => ({
   evidence: [],
 });
 
-const RunRow = Schema.Struct({ continues_cut: Schema.Finite, saved_steps: Schema.Finite });
+const RunRow = Schema.Struct({ resumes_disconnected: Schema.Finite, saved_steps: Schema.Finite });
 
 /** Deliveries of one Goal task to its agent, each told the run the one before it started. */
 const deliveries = Effect.fnUntraced(function* (id: string) {
@@ -95,7 +95,7 @@ const deliveries = Effect.fnUntraced(function* (id: string) {
     return {
       runId,
       marks: yield* Effect.flatMap(
-        sqlGet("SELECT continues_cut, saved_steps FROM chat_runs WHERE run_id = ?", runId),
+        sqlGet("SELECT resumes_disconnected, saved_steps FROM chat_runs WHERE run_id = ?", runId),
         Schema.decodeUnknownEffect(RunRow),
       ),
     };
@@ -105,7 +105,7 @@ const deliveries = Effect.fnUntraced(function* (id: string) {
 
 const failedWith = (failure: GoalTaskFailure) => GoalTaskAgentResult.Failed({ failure });
 const agentFailed = failedWith(GoalTaskFailure.cases.Agent.make({ code: "failed" }));
-const cutOff = failedWith(GoalTaskFailure.cases.CutOff.make({ code: "provider_failed" }));
+const cutOff = failedWith(GoalTaskFailure.cases.Disconnected.make({ code: "provider_failed" }));
 
 testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (it) => {
   it.effect("a Goal task cut off again without saving a step counts a failure", () =>
@@ -113,14 +113,14 @@ testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (
       const { deliver, lastRun } = yield* deliveries("outage-twice");
       expect(yield* deliver(1, Option.none())).toEqual(cutOff);
       const first = yield* lastRun;
-      expect(first.marks).toEqual({ continues_cut: 0, saved_steps: 0 });
+      expect(first.marks).toEqual({ resumes_disconnected: 0, saved_steps: 0 });
       expect(
         yield* deliver(
           2,
           Option.some({ runId: first.runId, redelivered: false, sameGeneration: true }),
         ),
       ).toEqual(agentFailed);
-      expect((yield* lastRun).marks).toEqual({ continues_cut: 1, saved_steps: 0 });
+      expect((yield* lastRun).marks).toEqual({ resumes_disconnected: 1, saved_steps: 0 });
     }),
   );
 
@@ -135,7 +135,7 @@ testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (
           Option.some({ runId: first.runId, redelivered: false, sameGeneration: true }),
         ),
       ).toEqual(cutOff);
-      expect((yield* lastRun).marks).toEqual({ continues_cut: 1, saved_steps: 1 });
+      expect((yield* lastRun).marks).toEqual({ resumes_disconnected: 1, saved_steps: 1 });
     }),
   );
 
@@ -147,16 +147,16 @@ testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (
   );
 
   it.effect(
-    "a delivery after a restart cut off a run that went on with a cut one and saved no step climbs the progress",
+    "a delivery after a restart cut off a run that went on with a disconnected one and saved no step climbs the progress",
     () =>
       Effect.gen(function* () {
         const { provider } = yield* TestEnv;
         const { deliver, lastRun } = yield* deliveries("restart-stalled");
         yield* deliver(1, Option.none());
         const first = yield* lastRun;
-        // The restart cut this delivery's run, which itself went on with a cut run, before it saved.
+        // The restart cut this delivery's run, which itself went on with a disconnected run, before it saved.
         yield* sqlRun(
-          `UPDATE chat_runs SET status = 'failed', error_code = 'server_restarted', continues_cut = 1,
+          `UPDATE chat_runs SET status = 'failed', error_code = 'server_restarted', resumes_disconnected = 1,
              saved_steps = 0 WHERE run_id = ?`,
           first.runId,
         );
@@ -187,11 +187,11 @@ testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (
           Option.some({ runId: first.runId, redelivered: true, sameGeneration: true }),
         ),
       ).toMatchObject({ _tag: "Finished" });
-      expect((yield* lastRun).marks).toMatchObject({ continues_cut: 1 });
+      expect((yield* lastRun).marks).toMatchObject({ resumes_disconnected: 1 });
     }),
   );
 
-  it.effect("a new generation's first run is not marked as going on with a cut run", () =>
+  it.effect("a new generation's first run is not marked as going on with a disconnected run", () =>
     Effect.gen(function* () {
       const { deliver, lastRun } = yield* deliveries("outage-twice");
       expect(yield* deliver(1, Option.none(), 1)).toEqual(cutOff);
@@ -204,7 +204,7 @@ testAgent({ testProvider: { responder } })("Goal task agent cut from outside", (
           2,
         ),
       ).toEqual(cutOff);
-      expect((yield* lastRun).marks).toEqual({ continues_cut: 0, saved_steps: 0 });
+      expect((yield* lastRun).marks).toEqual({ resumes_disconnected: 0, saved_steps: 0 });
     }),
   );
 });

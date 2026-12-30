@@ -15,7 +15,7 @@ import {
 import type { PathRejected } from "../src/files/paths.ts";
 import { withTestPlatform } from "./support/platform.ts";
 
-/** A user's project, a Goal task worktree copy of it, a folder outside both, and the storage root. */
+/** A user's project, a Goal task worktree copy of it, a folder outside both, and the storage folder. */
 const layout = Effect.fn("pathPolicy.layout")(function* () {
   const context = yield* Layer.build(Layer.merge(NodeFileSystem.layer, NodePath.layer));
   return yield* Effect.gen(function* () {

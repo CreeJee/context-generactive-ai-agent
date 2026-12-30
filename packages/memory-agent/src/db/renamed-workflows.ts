@@ -3,7 +3,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import { Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 
 /**
- * The ids that follow the names `vocabularyNamesMigration` gave two workflows, the Goal task queue
+ * The ids that follow the names `vocabularyNamesMigration` gave three workflows, the Goal task queue
  * and the board's runs: an execution's id hashes its workflow's name and what its key holds, and a
  * queue item's id its execution's id and the queue's name. The workflows are written here as the
  * step names them, apart from the code that runs them, which may change after it.
@@ -20,7 +20,7 @@ const executionsOf = Effect.fnUntraced(function* <Payload>(
   const rows = yield* SqlSchema.findAll({
     Request: Schema.String,
     Result: ExecutionRow,
-    execute: (name) => sql`SELECT execution_id, payload_json FROM owner_workflow_executions
+    execute: (name) => sql`SELECT execution_id, payload_json FROM durable_workflow_executions
       WHERE workflow_name = ${name}`,
   })(workflowName);
   return rows.flatMap(({ execution_id: before, payload_json: json }) =>
@@ -39,11 +39,11 @@ interface IdColumn {
 
 /** Every column that holds an execution's id, whatever its workflow. */
 const executionIdColumns: ReadonlyArray<IdColumn> = [
-  "owner_workflow_executions",
-  "owner_workflow_deferreds",
-  "owner_workflow_activities",
-  "owner_workflow_clocks",
-  "workflow_execution_subjects",
+  "durable_workflow_executions",
+  "durable_workflow_deferreds",
+  "durable_workflow_activities",
+  "durable_workflow_clocks",
+  "durable_workflow_subjects",
 ].map((table) => ({ table, column: "execution_id" }));
 
 const moveId = Effect.fnUntraced(function* (
@@ -73,7 +73,7 @@ const decisionIdColumns: ReadonlyArray<IdColumn> = [
   ...executionIdColumns,
   { table: "developer_decision_facts", column: "execution_id" },
   { table: "developer_decision_closures", column: "execution_id" },
-  { table: "developer_decision_followups", column: "request_id" },
+  { table: "applied_developer_decisions", column: "request_id" },
 ];
 
 /**
@@ -93,7 +93,7 @@ const moveDecisions = Effect.gen(function* () {
       Effect.gen(function* () {
         const after = yield* DeveloperDecision.executionId(payload);
         yield* moveId({ before, after }, decisionIdColumns);
-        yield* sql`UPDATE goal_schedules SET merge_json = json_set(merge_json, '$.requestId', ${after})
+        yield* sql`UPDATE goal_merge_settings SET merge_json = json_set(merge_json, '$.requestId', ${after})
           WHERE merge_json ->> '$.requestId' = ${before}`;
       }),
     { discard: true, concurrency: 1 },
@@ -148,7 +148,7 @@ const moveGoalTaskAttempts = Effect.gen(function* () {
         const answer = DurableDeferred.make(`${goalTaskQueue.after}/${item.after}`);
         yield* moveId({ before, after }, executionIdColumns);
         yield* moveId(item, [{ table: "goal_task_attempts", column: "queue_item_id" }]);
-        yield* sql`UPDATE owner_workflow_deferreds SET deferred_name = ${answer.name}
+        yield* sql`UPDATE durable_workflow_deferreds SET deferred_name = ${answer.name}
           WHERE execution_id = ${after} AND deferred_name = ${`${goalTaskQueue.before}/${item.before}`}`;
         // The worker answers the execution through the token.
         yield* sql`UPDATE persisted_queue_items SET id = ${item.after}, element_json = json_set(
@@ -164,7 +164,7 @@ const moveGoalTaskAttempts = Effect.gen(function* () {
     WHERE queue_name = ${goalTaskQueue.before}`;
 });
 
-const RelayedApproval = Workflow.make("RelayedApprovalExecution", {
+const SubagentApprovalRequest = Workflow.make("SubagentApprovalRequestExecution", {
   payload: Schema.Struct({
     sessionId: Schema.String,
     runId: Schema.String,
@@ -175,18 +175,19 @@ const RelayedApproval = Workflow.make("RelayedApprovalExecution", {
 });
 
 /**
- * Gives each approval a board's agent asked for the id its run's new id gives it: an answer finds
- * the request by it, and would otherwise start a second request and leave the first one waiting.
+ * Gives each approval a subagent asked for the id its renamed workflow, and a board run's new id,
+ * give it: an answer finds the request by it, and would otherwise start a second request and leave
+ * the first one waiting.
  */
 const moveApprovals = Effect.gen(function* () {
   const approvals = yield* executionsOf(
-    RelayedApproval._tag,
-    Schema.decodeOption(Schema.fromJsonString(RelayedApproval.payloadSchema)),
+    SubagentApprovalRequest._tag,
+    Schema.decodeOption(Schema.fromJsonString(SubagentApprovalRequest.payloadSchema)),
   );
   yield* Effect.forEach(
-    approvals.filter(({ payload }) => payload.runId.startsWith("board:")),
+    approvals,
     ({ before, payload }) =>
-      Effect.flatMap(RelayedApproval.executionId(payload), (after) =>
+      Effect.flatMap(SubagentApprovalRequest.executionId(payload), (after) =>
         moveId({ before, after }, executionIdColumns),
       ),
     { discard: true, concurrency: 1 },

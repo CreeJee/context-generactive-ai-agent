@@ -20,11 +20,11 @@ import {
 import { FileTools } from "../src/tools/files.ts";
 
 import { MemoryToolScope, MemoryTools } from "../src/tools/memory.ts";
-import { OutsideTools } from "../src/tools/outside.ts";
+import { OutsideTools } from "../src/tools/outside-project.ts";
 import { SkillTools } from "../src/tools/skills.ts";
-import { WebTools } from "../src/tools/web-fetch.ts";
-import { recordAgentAssumption } from "../src/workflow/question-tools.ts";
-import { WorkflowTools } from "../src/workflow/tools.ts";
+import { WebTools } from "../src/tools/web-page.ts";
+import { recordAgentAssumption } from "../src/goals/question-tools.ts";
+import { GoalTools } from "../src/goals/tools.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
 
 const unclassified = (names: readonly string[]) =>
@@ -51,9 +51,9 @@ testAgent()("builtin tool effects", (it) => {
         const approved = (yield* ApprovedTools).toolsFor(project);
         const skills = yield* (yield* SkillTools).toolsFor(project, session.id);
         const web = yield* (yield* WebTools).runTools;
-        const workflowTools = yield* WorkflowTools;
+        const goalTools = yield* GoalTools;
         const workflow = (["chat", "planning", "running", "completed"] as const).flatMap((phase) =>
-          workflowTools.toolsFor(session.id, phase, binding.runId),
+          goalTools.toolsFor(session.id, phase, binding.runId),
         );
         const boardTools = (yield* BoardTools).toolsFor(session.id, binding.runId);
         const memos = (yield* ProgressMemos).toolFor(binding);
@@ -132,7 +132,7 @@ testAgent()("builtin tool effects", (it) => {
           "find_memory",
           "get_background_result",
           "get_subagent_report",
-          "get_subagent_reports",
+          "read_subagent_reports",
           "wait_subagents",
           "list_report_evidence",
           "read_report_item",

@@ -1,31 +1,12 @@
 {
   "attempts": [],
   "bindings": [],
+  "delegations": [],
   "events": [],
   "execution": [],
+  "goalState": [],
   "interrupts": [],
-  "metadata": [
-    {
-      "key": "<session>",
-      "namespace": "memory-agent/context-usage",
-      "value": {
-        "cachedTokens": 1000,
-        "compactionStage": "none",
-        "estimatedTokens": 96,
-        "inputTokens": 1200,
-        "respondedAt": "<time>"
-      }
-    },
-    {
-      "key": "<session>",
-      "namespace": "memory-agent/model-handoff",
-      "value": {
-        "target": "[\"openai\",\"fast-1\",null]",
-        "type": "baseline"
-      }
-    }
-  ],
-  "nodes": [
+  "memoryEntries": [
     {
       "detail": {},
       "kind": "user",
@@ -73,7 +54,28 @@
       "text": "The notes have two lines."
     }
   ],
-  "notifications": [],
+  "metadata": [
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/context-usage",
+      "value": {
+        "cachedTokens": 1000,
+        "compactionStage": "none",
+        "estimatedTokens": 96,
+        "inputTokens": 1200,
+        "respondedAt": "<time>"
+      }
+    },
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/model-handoff",
+      "value": {
+        "target": "[\"openai\",\"fast-1\",null]",
+        "type": "baseline"
+      }
+    }
+  ],
+  "notices": [],
   "queue": [],
   "runs": [
     {
@@ -121,7 +123,6 @@
   ],
   "subagents": [],
   "summary": [],
-  "tasks": [],
   "threads": [
     {
       "messages": [
@@ -203,6 +204,5 @@
       "run_id": "<id-4>",
       "thread_id": "<session>"
     }
-  ],
-  "workflow": []
+  ]
 }

@@ -2,7 +2,7 @@ import { it } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
-import { sqlExec } from "../../tests/support/sql.ts";
+import { sqlExec } from "../support/sql.ts";
 import { Database, migrateDatabase } from "../../src/db/database.ts";
 import type { Adr, WikiVocabularyEntry, KnowledgeArticle } from "../../src/wiki/contracts.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
@@ -23,16 +23,16 @@ const withWiki = <A, E, R>(program: Effect.Effect<A, E, R>) =>
 const vocabularyEntry = (
   koreanName: string,
   englishName: string,
-  nodeId?: string,
+  memoryEntryId?: string,
 ): WikiVocabularyEntry => ({
   koreanName,
   englishName,
   meaning: `${koreanName} meaning`,
   forbiddenSynonyms: [],
   provenance:
-    nodeId === undefined
+    memoryEntryId === undefined
       ? { source: "user", quote: "said so" }
-      : { source: "memory", quote: "said so", nodeId },
+      : { source: "memory", quote: "said so", memoryEntryId },
 });
 
 const page = (slug: string, title: string) => ({ slug, title, summary: `${title} 요약` });
@@ -223,15 +223,15 @@ describe("Wiki narrow reads", () => {
     }).pipe(withWiki),
   );
 
-  it.effect("summarizes the challenges of the memory nodes the view cites", () =>
+  it.effect("summarizes the challenges of the memory entries the view cites", () =>
     Effect.gen(function* () {
       const wiki = yield* seededBase;
-      yield* sqlExec(`INSERT INTO nodes (id, project_id, kind, text, created_at) VALUES
+      yield* sqlExec(`INSERT INTO memory_entries (id, project_id, kind, text, created_at) VALUES
         ('cited', 'project', 'topic', '옛 기준', '2026-01-01'),
         ('fix-1', 'project', 'topic', '새 기준', '2026-01-02'),
         ('fix-2', 'project', 'topic', '더 새 기준', '2026-01-03')`);
       yield* sqlExec(`INSERT INTO interpretations
-        (node_id, kind, target_id, status, reason, model, created_at) VALUES
+        (memory_entry_id, kind, target_id, status, reason, model, created_at) VALUES
         ('fix-1', 'corrects', 'cited', 'applied', '정책 변경', 'test', '2026-01-02'),
         ('fix-2', 'retracts', 'cited', 'unconfirmed', '다시 변경', 'test', '2026-01-03')`);
       yield* wiki.overlay.saveVocabularyEntry(
@@ -243,11 +243,11 @@ describe("Wiki narrow reads", () => {
 
       expect(yield* wiki.listChallengedProvenance("project", overlay)).toEqual([
         {
-          nodeId: "cited",
+          memoryEntryId: "cited",
           appliedCount: 1,
           unconfirmedCount: 1,
           latestReason: "다시 변경",
-          latestChallengingNodeId: "fix-2",
+          latestChallengingEntryId: "fix-2",
         },
       ]);
       expect(yield* wiki.listChallengedProvenance("project", Option.none())).toEqual([]);

@@ -3,41 +3,41 @@ import { Tool } from "effect/ai";
 import type { PlatformError } from "effect/PlatformError";
 import type { SqlError } from "effect/sql";
 import { actionUnion, eachAction } from "../each-action.ts";
-import { AppEvents } from "../events/app-events.ts";
+import { ChangeEvents } from "../events/changes.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import {
   GoalTaskDraft,
   GoalTaskPatch,
   goalTaskTransitions,
   BoardEditRefused,
-} from "../workflow/board-edit.ts";
-import type { PlanDependenciesRejected } from "../workflow/goal-task-dependencies.ts";
+} from "../goals/board-edit-rules.ts";
+import type { PlanDependenciesRejected } from "../goals/goal-task-dependencies.ts";
 import {
   type PlanExpectedResultsRejected,
   unknownGoalTaskExpectedResultText,
-} from "../workflow/goal-task-expected-results.ts";
+} from "../goals/goal-task-expected-results.ts";
 import {
-  ExpectedResultLedger,
+  ExpectedResultVerdicts,
   expectedResultStandings,
   ExpectedResultStatus,
   expectedResultStatusWord,
   type ExpectedResultStanding,
-} from "../workflow/expected-result-ledger.ts";
-import { Workflows, type WorkflowStorageError } from "../workflow/workflow.ts";
-import { Boards } from "../workflow/board.ts";
-import { BoardAuthor, GoalTaskStatus } from "../workflow/goal-task.ts";
+} from "../goals/expected-result-verdicts.ts";
+import { GoalStates, type GoalStateStorageError } from "../goals/goal-state.ts";
+import { Boards } from "../goals/board.ts";
+import { BoardAuthor, GoalTaskStatus } from "../goals/goal-task.ts";
 import {
   ChangeDecision,
   GoalChangeVerdict,
-  BoardActions,
-  type BoardActionRefused,
-} from "./board-actions.ts";
+  BoardEdits,
+  type BoardIntentRefused,
+} from "./board-edits.ts";
 import type { BoardStorageFailed } from "./goal-task-attempts.ts";
-import type { GoalScheduleStorageFailed } from "./goal-schedules.ts";
+import type { GoalMergeSettingsStorageFailed } from "./goal-merge-settings.ts";
 import type { DeveloperDecisionRefused } from "./developer-decision.ts";
 import type { PersistedQueueItemsFailed } from "./goal-task-queue-store.ts";
 import type { GoalTaskWorktreeFailed } from "./worktree.ts";
-import type { BoardAttentionReason } from "./attention.ts";
+import type { PlannerRequestReason } from "./planner-requests.ts";
 import type { QuestionAnswerRefused, QuestionNotFound } from "../questions/contracts.ts";
 
 /**
@@ -55,7 +55,7 @@ const GoalTaskId = Schema.String.annotate({
 const ModelGoalTaskStatus = Schema.toType(GoalTaskStatus);
 
 /*
- * The model writes plain keys (`action`, `verdict`, `decision`), not the app's `_tag`;
+ * The model writes plain keys (`action`, `verdict`, `decision`), not the engine's `_tag`;
  * the handlers turn them into the board actions' tagged unions.
  */
 
@@ -170,7 +170,7 @@ class MoveRefused extends Schema.TaggedError<MoveRefused, { readonly brand: uniq
 ) {}
 
 type ActionFailure =
-  | BoardActionRefused
+  | BoardIntentRefused
   | BoardEditRefused
   | MoveRefused
   | DeveloperDecisionRefused
@@ -178,9 +178,9 @@ type ActionFailure =
   | PlanExpectedResultsRejected
   | BoardStorageFailed
   | GoalTaskWorktreeFailed
-  | GoalScheduleStorageFailed
+  | GoalMergeSettingsStorageFailed
   | PersistedQueueItemsFailed
-  | WorkflowStorageError
+  | GoalStateStorageError
   | QuestionAnswerRefused
   | QuestionNotFound
   | SqlError.SqlError
@@ -230,11 +230,11 @@ const expectedResultView = ({
 });
 
 const make = Effect.gen(function* () {
-  const events = yield* AppEvents;
+  const events = yield* ChangeEvents;
   const boards = yield* Boards;
-  const workflows = yield* Workflows;
-  const ledger = yield* ExpectedResultLedger;
-  const runtime = yield* Effect.context<BoardActions | Boards>();
+  const goalStates = yield* GoalStates;
+  const expectedResultVerdicts = yield* ExpectedResultVerdicts;
+  const runtime = yield* Effect.context<BoardEdits | Boards>();
 
   /** The tools' calls in `sessionId`, each change saved as the run `runId`'s. */
   const callsFor = (sessionId: string, runId: string) => {
@@ -244,13 +244,13 @@ const make = Effect.gen(function* () {
      * call's answer and tells no one.
      */
     const change = <A>(
-      effect: (actions: BoardActions["Service"]) => Effect.Effect<A, ActionFailure>,
+      effect: (boardEdits: BoardEdits["Service"]) => Effect.Effect<A, ActionFailure>,
     ) =>
-      Effect.flatMap(BoardActions, effect).pipe(
+      Effect.flatMap(BoardEdits, effect).pipe(
         Effect.tap(() => events.publishSession(sessionId, "run-state")),
         Effect.catchTags({
-          BoardActionRefused: (refused) =>
-            Effect.succeed({ error: "board_action_refused" as const, reason: refused.reason }),
+          BoardIntentRefused: (refused) =>
+            Effect.succeed({ error: "board_intent_refused" as const, reason: refused.reason }),
           BoardEditRefused: (refused) =>
             Effect.succeed({ error: "board_edit_refused" as const, reason: refused.reason }),
           MoveRefused: ({ reason, status, allowed }) =>
@@ -293,19 +293,19 @@ const make = Effect.gen(function* () {
     return {
       readBoard: () =>
         Effect.gen(function* () {
-          return yield* Option.match(yield* (yield* BoardActions).view(sessionId), {
+          return yield* Option.match(yield* (yield* BoardEdits).view(sessionId), {
             onNone: () => Effect.succeed({ error: "board_not_running" as const }),
             onSome: (view) =>
               Effect.gen(function* () {
                 const board = yield* boards.view(sessionId);
-                const state = yield* workflows.get(sessionId);
+                const state = yield* goalStates.get(sessionId);
                 const titles = HashMap.fromIterable(
                   Iterable.map(board.goalTasks, ({ goalTask }) => [goalTask.id, goalTask]),
                 );
                 const expectedResults = expectedResultStandings({
                   expectedResults: state.goal?.expectedResults ?? [],
                   goalTasks: state.plan?.goalTasks ?? [],
-                  latest: yield* ledger.latest(view.goalInstanceId),
+                  latest: yield* expectedResultVerdicts.latest(view.goalInstanceId),
                 });
                 return {
                   ...view,
@@ -327,37 +327,43 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.provideContext(runtime)),
 
       editBoard: ({ edit }: typeof EditBoardInput.Type) =>
-        change((actions) =>
+        change((boardEdits) =>
           Match.value(edit).pipe(
             Match.discriminatorsExhaustive("action")({
               split: ({ goalTaskId, parts }) =>
-                actions.splitGoalTask(sessionId, goalTaskId, parts, author),
+                boardEdits.splitGoalTask(sessionId, goalTaskId, parts, author),
               merge: ({ goalTaskIds, goalTask }) =>
-                actions.mergeGoalTasks(sessionId, goalTaskIds, goalTask, author),
+                boardEdits.mergeGoalTasks(sessionId, goalTaskIds, goalTask, author),
               insert_prerequisite: ({ goalTask, goalTaskIds }) =>
-                actions.insertPrerequisite(sessionId, goalTask, goalTaskIds, author),
+                boardEdits.insertPrerequisite(sessionId, goalTask, goalTaskIds, author),
               mark_reconciled: ({ questionIds, reconciledGoalTaskIds }) =>
-                actions.markReconciled({ sessionId, questionIds, reconciledGoalTaskIds }, author),
-              cancel: ({ goalTaskId }) => actions.cancelGoalTask(sessionId, goalTaskId, author),
+                boardEdits.markReconciled(
+                  { sessionId, questionIds, reconciledGoalTaskIds },
+                  author,
+                ),
+              cancel: ({ goalTaskId }) => boardEdits.cancelGoalTask(sessionId, goalTaskId, author),
               move: ({ goalTaskId, from, to }) =>
-                actions
+                boardEdits
                   .moveGoalTask(sessionId, { goalTaskId, from, to }, author)
                   .pipe(Effect.catchTag("BoardEditRefused", refusedMove(goalTaskId))),
               requeue: ({ goalTaskId }) =>
-                Effect.map(actions.requeueGoalTask(sessionId, goalTaskId, author), (requeued) => ({
-                  requeued,
-                })),
+                Effect.map(
+                  boardEdits.requeueGoalTask(sessionId, goalTaskId, author),
+                  (requeued) => ({
+                    requeued,
+                  }),
+                ),
               resolve_change_request: (request) =>
-                actions.resolveChangeRequest(
+                boardEdits.resolveChangeRequest(
                   sessionId,
                   request.requestId,
                   toDecision(request),
                   author,
                 ),
               apply_goal_change: ({ verdicts }) =>
-                actions.applyGoalChange(sessionId, verdicts.map(toVerdict), author),
-              retarget: () => actions.retarget(sessionId),
-              reverify: () => actions.rerunUnjudgedVerifications(sessionId),
+                boardEdits.applyGoalChange(sessionId, verdicts.map(toVerdict), author),
+              retarget: () => boardEdits.retarget(sessionId),
+              reverify: () => boardEdits.rerunUnjudgedVerifications(sessionId),
             }),
           ),
         ),
@@ -418,10 +424,10 @@ const reasonText = {
     "A Goal task agent stopped its Goal task with request_goal_task_decision: read each such Goal task's reason and note on the board. MissingPrerequisite: merge the requests that ask for the same work into one insert_prerequisite call listing every such Goal task. TooLarge: split the Goal task. RuleUnclear: decide or ask the user.",
   question_answered:
     "A domain question was answered with a choice other than the one the work followed, before the merge. The Goal tasks it affects wait with a QuestionReconciling pending reason (running ones were stopped without a failure; done Goal tasks stay done). Change, add or split Goal tasks for the new choice, then call edit_goal_board mark_reconciled with the question ids and the Goal tasks that may continue; the Goal does not verify or merge until then.",
-} as const satisfies { readonly [Reason in BoardAttentionReason]: string };
+} as const satisfies { readonly [Reason in PlannerRequestReason]: string };
 
 /** The automatic follow-up prompt when Goal orchestration needs the model. */
-export const boardAttentionPrompt = (reasons: readonly BoardAttentionReason[]) =>
+export const plannerRequestPrompt = (reasons: readonly PlannerRequestReason[]) =>
   [
     "This is an automatic Goal board follow-up, not a new user request or approval. Read the board with read_goal_board and handle:",
     ...reasons.map((reason) => `- ${reasonText[reason]}`),

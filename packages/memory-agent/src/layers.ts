@@ -8,31 +8,31 @@ import { optionalProperty } from "./optional-property.ts";
 import { Effect, Layer } from "effect";
 import {
   ProviderUnavailable,
-  type CatalogTarget,
+  type ModelListTarget,
   type ModelSelection,
   type ProviderId,
 } from "./providers/contracts.ts";
 import { AgentChat } from "./agent/chat.ts";
-import { ProjectImprovement } from "./improve/discovery.ts";
+import { ProjectImprovement } from "./improvements/discovery.ts";
 import { ApiUsage } from "./agent/api-usage.ts";
-import { ContextEngines } from "./agent/context-engine.ts";
-import { StatementSummaries } from "./agent/statement-summaries.ts";
-import { ReportDiagnoser } from "./report/diagnosis.ts";
-import { StructuredGeneration } from "./generation/generate.ts";
+import { ContextStrategies } from "./agent/context-strategy.ts";
+import { ConversationSummaryWriter } from "./agent/conversation-summary-writer.ts";
+import { ReportDiagnoser } from "./problem-reports/diagnosis.ts";
+import { TextGeneration } from "./text-generation/generate.ts";
 import { ChatState } from "./chat-state/chat-state.ts";
-import { RunStore } from "./loop/store.ts";
-import { RelayedApprovals } from "./approvals/relayed.ts";
+import { RunStore } from "./run-loop/store.ts";
+import { SubagentApprovalRequests } from "./approvals/subagent-requests.ts";
 import { Attachments } from "./attachments/attachments.ts";
 import { DrawingPreviews } from "./attachments/previews.ts";
-import { GlobalConfig } from "./config/global-config.ts";
-import { BoardSettings } from "./config/board-settings.ts";
+import { GlobalSettings } from "./settings/global.ts";
+import { BoardSettings } from "./settings/board-settings.ts";
 import {
   persistedQueueCleanupLayer,
   persistedQueueStoreLayer,
 } from "./goal-board/goal-task-queue-store.ts";
 import { DeveloperDecisions } from "./goal-board/developer-decision.ts";
 import { gitGoalTaskWorktreesLayer, worktreesBesideStorage } from "./goal-board/git-worktrees.ts";
-import { BoardActions } from "./goal-board/board-actions.ts";
+import { BoardEdits } from "./goal-board/board-edits.ts";
 import { GoalTaskAttempts } from "./goal-board/goal-task-attempts.ts";
 import {
   goalTaskAttemptExecutionLayer,
@@ -43,33 +43,33 @@ import {
 } from "./goal-board/goal-task-queue.ts";
 import { GoalOrchestration } from "./goal-board/goal-orchestration.ts";
 import { GoalTaskApprovalReviewer } from "./goal-board/goal-task-approval.ts";
-import { GoalTaskWorkspaceJanitor } from "./goal-board/workspace-janitor.ts";
+import { GoalTaskWorktreeCleanup } from "./goal-board/worktree-cleanup.ts";
 import { subagentGoalTaskAgentsLayer } from "./goal-board/goal-task-agent-runner.ts";
 import { GoalOrder } from "./goal-board/goal-order.ts";
-import { GoalSchedules } from "./goal-board/goal-schedules.ts";
-import { BoardHealth } from "./goal-board/board-health.ts";
+import { GoalMergeSettingsStore } from "./goal-board/goal-merge-settings.ts";
+import { GoalOrchestrationHealth } from "./goal-board/goal-orchestration-health.ts";
 import { GoalMerges } from "./goal-board/merge-queue.ts";
-import { ProjectScheduler } from "./goal-board/scheduler.ts";
+import { ProjectScheduler } from "./goal-board/project-scheduler.ts";
 import { BoardTools } from "./goal-board/tools.ts";
-import { ownerWorkflowEngineLayer } from "./workflow/owner-workflow-engine.ts";
-import { SecretStore } from "./config/secrets.ts";
+import { durableWorkflowEngineLayer } from "./durable-workflows/engine.ts";
+import { SecretStore } from "./secrets/store.ts";
 import { SubscriptionQuota, SubscriptionUsage } from "./oauth/subscription-quota.ts";
-import { defectReportsLayer } from "./report/defect-reports.ts";
-import { ReportDelivery } from "./report/discord-webhook.ts";
-import { leftoverStorageCleanup, StorageRoot } from "./config/storage-root.ts";
+import { defectReportsLayer } from "./problem-reports/defect-reports.ts";
+import { ReportDelivery } from "./problem-reports/discord-webhook.ts";
+import { leftoverStorageCleanup, StorageFolder } from "./settings/storage-folder.ts";
 import { Database } from "./db/database.ts";
 import { FreePages } from "./db/free-pages.ts";
 import { PlannerStatistics } from "./db/planner-statistics.ts";
-import { AppEvents } from "./events/app-events.ts";
+import { ChangeEvents } from "./events/changes.ts";
 import { Kagi } from "./kagi/kagi.ts";
-import { BulkNodes } from "./imports/bulk.ts";
-import { Importer } from "./imports/importer.ts";
+import { BulkMemoryEntries } from "./conversation-imports/bulk.ts";
+import { ConversationImporter } from "./conversation-imports/importer.ts";
 import { EditorMcpServers } from "./mcp/editor-servers.ts";
 import { McpServers } from "./mcp/servers.ts";
 import { Skills } from "./skills/skills.ts";
 import { ProjectSkills } from "./skills/project-skills.ts";
 import { SkillReviews } from "./skills/skill-review.ts";
-import { CutCallChecks } from "./agent/cut-call-check.ts";
+import { DisconnectedCallChecks } from "./agent/disconnected-call-check.ts";
 import { Subagents } from "./subagents/subagents.ts";
 import type { SqlClient } from "effect/sql";
 import { Embedder } from "./memory/embedding/embedder.ts";
@@ -79,22 +79,22 @@ import { Reranker } from "./memory/rerank/reranker.ts";
 import { Indexer } from "./memory/embedding/indexer.ts";
 import { EmbeddingSetup } from "./memory/embedding/setup.ts";
 import { nativeVectorIndexLayer } from "./memory/embedding/native-vector-index.ts";
-import { Graph } from "./memory/graph.ts";
-import { Interpreter } from "./memory/interpret.ts";
+import { MemoryLinkSearch } from "./memory/link-search.ts";
+import { Interpreter } from "./memory/interpreter.ts";
 import { ProjectKnowledgeJobs } from "./memory/knowledge-jobs.ts";
 import { Interpretations } from "./memory/interpretations.ts";
-import { Nodes } from "./memory/nodes.ts";
-import { PlanNodes } from "./workflow/plan-nodes.ts";
+import { MemoryEntries } from "./memory/entries.ts";
+import { PlanMemoryEntries } from "./goals/plan-memory-entries.ts";
 import { LinkedSessions } from "./memory/linked-sessions.ts";
 import { ProgressMemos } from "./memory/progress-memo.ts";
 import { Recorder } from "./memory/record.ts";
 import { MemorySearch, type SearchTuning } from "./memory/search.ts";
-import { PermissionClassifier } from "./permissions/classifier.ts";
+import { AutoReview } from "./approvals/auto-review.ts";
 import { SecretRedactor } from "./secrets/redactor.ts";
-import { SecretSweep } from "./secrets/sweep.ts";
-import { PermissionApproval } from "./permissions/approval.ts";
+import { StoredSecretRedaction } from "./secrets/redact-stored.ts";
+import { ApprovalHooks } from "./approvals/approval.ts";
 import { WorkCheckpoints } from "./checkpoints/work-checkpoints.ts";
-import { PermissionReviews } from "./permissions/reviews.ts";
+import { ApprovalDecisions } from "./approvals/reviews.ts";
 import { ProjectCommands } from "./projects/commands.ts";
 import { ProjectVocabulary } from "./projects/project-vocabulary.ts";
 import { VocabularyEntriesWithoutEnglishName } from "./projects/vocabulary-entries.ts";
@@ -103,62 +103,62 @@ import { ActiveProvider } from "./providers/active-provider.ts";
 import { ProviderRegistry } from "./providers/registry.ts";
 import { SubscriptionProviderRegistry } from "./providers/subscriptions.ts";
 import { SubscriptionAccountClients } from "./oauth/account-bound.ts";
-import { OAuthProfiles } from "./oauth/accounts.ts";
+import { OAuthAccounts } from "./oauth/accounts.ts";
 import { OAuthAccountLogins } from "./oauth/account-login.ts";
 import { OAuthKeychain } from "./oauth/subscription-oauth.ts";
-import { ImageGenerationSettings } from "./config/image-generation-settings.ts";
+import { ImageGenerationSettings } from "./settings/image-generation-settings.ts";
 import { ImageGeneration } from "./providers/image-generation.ts";
-import { QueueDelivery } from "./queue/delivery.ts";
-import { MessageQueue } from "./queue/queue.ts";
-import { AppNotifications } from "./sessions/app-notifications.ts";
+import { QueuedMessageDelivery } from "./queued-messages/delivery.ts";
+import { QueuedMessages } from "./queued-messages/queue.ts";
+import { ModelNotices } from "./sessions/model-notices.ts";
 import { Sessions } from "./sessions/sessions.ts";
 import { SessionForks } from "./sessions/fork.ts";
 import { ApprovedTools } from "./tools/approved.ts";
 import { CodeTools } from "./tools/code.ts";
 import { FileTools } from "./tools/files.ts";
 import { KagiTools } from "./tools/kagi.ts";
-import { WebTools } from "./tools/web-fetch.ts";
+import { WebTools } from "./tools/web-page.ts";
 import { SkillTools } from "./tools/skills.ts";
 import { MemoryTools } from "./tools/memory.ts";
-import { OutsideTools } from "./tools/outside.ts";
-import { WorkTraceStore } from "./work-trace/store.ts";
-import { Workflows } from "./workflow/workflow.ts";
+import { OutsideTools } from "./tools/outside-project.ts";
+import { AgentDelegations } from "./agent-delegations/store.ts";
+import { GoalStates } from "./goals/goal-state.ts";
 import { Wiki } from "./wiki/wiki.ts";
 import { DomainQuestions } from "./questions/questions.ts";
-import { Boards } from "./workflow/board.ts";
-import { ExpectedResultLedger } from "./workflow/expected-result-ledger.ts";
-import { WorkflowExecution } from "./workflow/execution.ts";
-import { RunLogSignals } from "./workflow/durable-stream.ts";
-import { StartingRuns } from "./workflow/run-bindings.ts";
-import { goalExecutionLayer } from "./workflow/goal-execution.ts";
-import { providerRetryLayer } from "./workflow/provider-retry.ts";
-import { WorkflowTools } from "./workflow/tools.ts";
-import { OpenAICompatibleSettings } from "./providers/openai-compatible.ts";
-import { ExecutionAdmission } from "./runtime/execution-admission.ts";
+import { Boards } from "./goals/board.ts";
+import { ExpectedResultVerdicts } from "./goals/expected-result-verdicts.ts";
+import { GoalExecutionStates } from "./goals/execution.ts";
+import { RunLogSignals } from "./goals/durable-stream.ts";
+import { StartingRuns } from "./goals/run-bindings.ts";
+import { goalExecutionLayer } from "./goals/goal-execution.ts";
+import { providerRetryLayer } from "./goals/provider-retry.ts";
+import { GoalTools } from "./goals/tools.ts";
+import { CompatibleEndpointSettings } from "./providers/compatible-endpoint.ts";
+import { ExecutionSlots } from "./runtime/execution-slots.ts";
 
 export interface MemoryAgentLayerOptions {
   readonly openDatabase?: Parameters<typeof Database.layer>[1];
   /** Defaults to the OS keychain; tests keep OAuth credentials in memory. */
   readonly oauthKeychain?: Layer.Layer<OAuthKeychain>;
   /** Isolated evaluation transport; production uses its endpoint-bound keyring. */
-  readonly compatibleSettings?: typeof OpenAICompatibleSettings.layer;
+  readonly compatibleEndpointSettings?: typeof CompatibleEndpointSettings.layer;
   /** Defaults to the native worker/turbovec index; tests can use an in-memory index. */
   readonly vectorIndex?: Layer.Layer<
     VectorIndex,
     VectorIndexError,
-    SqlClient.SqlClient | Embedder | StorageRoot
+    SqlClient.SqlClient | Embedder | StorageFolder
   >;
   /** Defaults to the local embedding model; tests pass a deterministic one. */
-  readonly embedder?: Layer.Layer<Embedder, never, StorageRoot | GlobalConfig>;
+  readonly embedder?: Layer.Layer<Embedder, never, StorageFolder | GlobalSettings>;
   /** Defaults to the local reranker where the local embedder runs on the GPU. */
-  readonly reranker?: Layer.Layer<Reranker, never, Embedder | StorageRoot>;
+  readonly reranker?: Layer.Layer<Reranker, never, Embedder | StorageFolder>;
   /** Provider-neutral registry override for tests. Production uses subscription providers. */
   readonly providerRegistry?: Layer.Layer<
     ProviderRegistry,
     never,
-    | GlobalConfig
+    | GlobalSettings
     | OAuthKeychain
-    | OAuthProfiles
+    | OAuthAccounts
     | SecureRandom.SecureRandom
     | Digest.Digest
     | ChildProcessSpawner.ChildProcessSpawner
@@ -173,22 +173,22 @@ export interface MemoryAgentLayerOptions {
   readonly kagiBaseUrl?: string;
   /** Home directory whose `.agents/skills` holds global skills; tests use a temporary one. */
   readonly skillsHome?: string;
-  /** Directory of the app's own skills; tests use an empty one so only what they write is listed. */
+  /** Directory of the engine's own skills; tests use an empty one so only what they write is listed. */
   readonly skillsBuiltin?: string;
   /**
    * Home directory holding other coding agents' transcripts (`.claude`, `.codex`), and whether to
    * keep following them in the background. Default: the real home, following. Tests set both.
    */
   readonly importsHome?: string;
-  readonly importsWatching?: boolean;
+  readonly watchConversationImports?: boolean;
   /** Search fusion settings override; defaults to {@link searchTuning}. Evaluations vary it. */
   readonly searchTuning?: Partial<SearchTuning>;
   /**
    * Sweep secrets out of text stored before they were hidden on the way in, in the background at
    * start. Default true; tests run the sweep themselves.
    */
-  readonly sweepSecrets?: boolean;
-  /** Folder holding Goal task worktrees; beside the storage root unless given. */
+  readonly redactStoredSecrets?: boolean;
+  /** Folder holding Goal task worktrees; beside the storage folder unless given. */
   readonly goalTaskWorktreesBase?: string;
 }
 
@@ -196,27 +196,30 @@ export interface MemoryAgentLayerOptions {
 export const memoryAgentLayer: {
   (
     options: MemoryAgentLayerOptions,
-  ): (storageRoot: string) => ReturnType<typeof memoryAgentLayerBody>;
-  (storageRoot: string): ReturnType<typeof memoryAgentLayerBody>;
-  (storageRoot: string, options: MemoryAgentLayerOptions): ReturnType<typeof memoryAgentLayerBody>;
+  ): (storageFolder: string) => ReturnType<typeof memoryAgentLayerBody>;
+  (storageFolder: string): ReturnType<typeof memoryAgentLayerBody>;
+  (
+    storageFolder: string,
+    options: MemoryAgentLayerOptions,
+  ): ReturnType<typeof memoryAgentLayerBody>;
 } = EffectFunction.dual((args) => Schema.is(Schema.String)(args[0]), memoryAgentLayerBody);
-function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOptions = {}) {
+function memoryAgentLayerBody(storageFolder: string, options: MemoryAgentLayerOptions = {}) {
   // Each tier only depends on the tiers below it.
   // The settings are read by services in every tier above, the embedder among them.
   // Defects anywhere above are reported through the webhook the report page uses, when one is set.
   const defectReports = defectReportsLayer.pipe(
     Layer.provide(Layer.merge(ReportDelivery.layer(), SecretRedactor.layer)),
   );
-  const foundation = OAuthProfiles.layer.pipe(
+  const foundation = OAuthAccounts.layer.pipe(
     Layer.provideMerge(options.oauthKeychain ?? OAuthKeychain.keychain),
     Layer.provideMerge(defectReports),
     Layer.provideMerge(
-      GlobalConfig.layer.pipe(
+      GlobalSettings.layer.pipe(
         Layer.provideMerge(
           Layer.mergeAll(
-            StorageRoot.layer(storageRoot),
-            Database.layer(join(storageRoot, "agent.db"), options.openDatabase),
-            ExecutionAdmission.layer(),
+            StorageFolder.layer(storageFolder),
+            Database.layer(join(storageFolder, "agent.db"), options.openDatabase),
+            ExecutionSlots.layer(),
             // Below the local models' workers, which report their downloads to it.
             ModelDownloads.layer,
           ),
@@ -225,16 +228,16 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
       ),
     ),
   );
-  const compatibleSettings = (options.compatibleSettings ?? OpenAICompatibleSettings.layer).pipe(
-    Layer.provide(foundation),
-  );
+  const compatibleEndpointSettings = (
+    options.compatibleEndpointSettings ?? CompatibleEndpointSettings.layer
+  ).pipe(Layer.provide(foundation));
   const providerRegistry =
     options.providerRegistry ??
     Layer.effect(
       ProviderRegistry,
       Effect.gen(function* () {
         const subscriptions = yield* ProviderRegistry;
-        const settings = yield* OpenAICompatibleSettings;
+        const settings = yield* CompatibleEndpointSettings;
         const compatible = settings.services;
         return {
           ...subscriptions,
@@ -243,7 +246,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
             provider === compatible.provider
               ? Effect.succeed(compatible)
               : subscriptions.get(provider),
-          configurationOf: (target: CatalogTarget) =>
+          configurationOf: (target: ModelListTarget) =>
             target.provider === "openai-compatible"
               ? Effect.succeed(settings.configurationOf(target))
               : subscriptions.configurationOf(target),
@@ -259,45 +262,47 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
               : subscriptions.runtime(selection),
         };
       }),
-    ).pipe(Layer.provide(SubscriptionProviderRegistry), Layer.provide(compatibleSettings));
+    ).pipe(Layer.provide(SubscriptionProviderRegistry), Layer.provide(compatibleEndpointSettings));
   // One store per owner: the cleanup schedule shares it with the Goal task queue.
   const persistedQueueStore = persistedQueueStoreLayer();
   const goalBoard = Layer.mergeAll(
     persistedQueueStore,
     persistedQueueCleanupLayer().pipe(Layer.provide(persistedQueueStore)),
     BoardSettings.layer(),
-    gitGoalTaskWorktreesLayer(options.goalTaskWorktreesBase ?? worktreesBesideStorage(storageRoot)),
+    gitGoalTaskWorktreesLayer(
+      options.goalTaskWorktreesBase ?? worktreesBesideStorage(storageFolder),
+    ),
     DeveloperDecisions.layer,
   );
   const stores = Layer.mergeAll(
     goalBoard,
-    AppEvents.layer,
+    ChangeEvents.layer,
     ApiUsage.layer,
     Projects.layer,
     ProjectCommands.layer,
     VocabularyEntriesWithoutEnglishName.layer,
     Wiki.layer,
     DomainQuestions.layer,
-    Nodes.layer,
-    PermissionReviews.layer,
+    MemoryEntries.layer,
+    ApprovalDecisions.layer,
     Attachments.layer,
     FreePages.layer,
     PlannerStatistics.layer,
-    MessageQueue.layer,
-    AppNotifications.layer,
+    QueuedMessages.layer,
+    ModelNotices.layer,
     Interpretations.layer,
-    RelayedApprovals.layer,
-    BulkNodes.layer,
+    SubagentApprovalRequests.layer,
+    BulkMemoryEntries.layer,
     SecretRedactor.layer,
-    Workflows.layer,
-    Boards.layer.pipe(Layer.provide([GoalOrder.layer, ExpectedResultLedger.layer])),
-    ExpectedResultLedger.layer,
-    WorkflowExecution.layer,
+    GoalStates.layer,
+    Boards.layer.pipe(Layer.provide([GoalOrder.layer, ExpectedResultVerdicts.layer])),
+    ExpectedResultVerdicts.layer,
+    GoalExecutionStates.layer,
     goalExecutionLayer,
     providerRetryLayer,
     RunLogSignals.layer,
     StartingRuns.layer,
-    WorkTraceStore.layer,
+    AgentDelegations.layer,
     OAuthAccountLogins.layer,
     SubscriptionQuota.layer.pipe(
       Layer.provide(SubscriptionUsage.layer.pipe(Layer.provide(SubscriptionAccountClients.layer))),
@@ -309,12 +314,12 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
   const memory = Layer.mergeAll(
     Sessions.layer,
     ProjectVocabulary.layer,
-    PlanNodes.layer,
+    PlanMemoryEntries.layer,
     ProgressMemos.layer,
     LinkedSessions.layer,
     Recorder.layer,
     DrawingPreviews.layer,
-    Graph.layer,
+    MemoryLinkSearch.layer,
     options.vectorIndex ?? nativeVectorIndexLayer,
     ChatState.layer,
     RunStore.layer,
@@ -333,7 +338,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     ),
   );
   const providers = Layer.mergeAll(
-    compatibleSettings,
+    compatibleEndpointSettings,
     ActiveProvider.layer.pipe(Layer.provideMerge(providerRegistry)),
     ImageGeneration.layer,
   );
@@ -343,43 +348,43 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
       ? MemorySearch.layer
       : MemorySearch.tuned(options.searchTuning)
     ).pipe(Layer.provideMerge(options.reranker ?? Reranker.local)),
-    PermissionClassifier.layer,
+    AutoReview.layer,
     SkillReviews.layer,
-    QueueDelivery.layer,
-    ContextEngines.layer.pipe(
-      Layer.provideMerge(StatementSummaries.layer(options.summarizeAutomatically)),
+    QueuedMessageDelivery.layer,
+    ContextStrategies.layer.pipe(
+      Layer.provideMerge(ConversationSummaryWriter.layer(options.summarizeAutomatically)),
     ),
     ReportDiagnoser.layer,
-    StructuredGeneration.layer,
+    TextGeneration.layer,
     ProjectImprovement.layer,
   ).pipe(Layer.provideMerge(providers));
   // Goal boards run their Goal tasks as session subagents, so they sit above the tools.
   const boardRuntime = BoardTools.layer.pipe(
-    Layer.provideMerge(BoardActions.layer),
+    Layer.provideMerge(BoardEdits.layer),
     Layer.provideMerge(GoalOrchestration.layer()),
     Layer.provideMerge(GoalTaskApprovalReviewer.layer),
     Layer.provideMerge(GoalMerges.layer),
-    Layer.provideMerge(BoardHealth.layer),
+    Layer.provideMerge(GoalOrchestrationHealth.layer),
     Layer.provideMerge(ProjectScheduler.layer),
     Layer.provideMerge(Layer.mergeAll(goalTaskQueueWorkerLayer, goalTaskAttemptExecutionLayer)),
     Layer.provideMerge(subagentGoalTaskAgentsLayer),
     Layer.provideMerge(goalTaskQueueFactoryLayer),
     // Below the Goal task queue workers and the boards: its sweep runs before either starts.
-    Layer.provideMerge(GoalTaskWorkspaceJanitor.layer),
+    Layer.provideMerge(GoalTaskWorktreeCleanup.layer),
     Layer.provideMerge(
       Layer.mergeAll(
         GoalTaskQueueGate.layer,
         GoalTaskAttempts.layer,
         GoalTaskRuns.layer,
         GoalOrder.layer,
-        GoalSchedules.layer,
-        ownerWorkflowEngineLayer,
+        GoalMergeSettingsStore.layer,
+        durableWorkflowEngineLayer,
       ),
     ),
   );
   return AgentChat.layer.pipe(
     // Above the board runtime, so approving a spec reaches the merge queue.
-    Layer.provideMerge(WorkflowTools.layer),
+    Layer.provideMerge(GoalTools.layer),
     // Above Interpreter, Indexer, Embedder, and Wiki for project batch jobs.
     Layer.provideMerge(ProjectKnowledgeJobs.layer),
     Layer.provideMerge(boardRuntime),
@@ -394,14 +399,14 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
         WebTools.layer,
         SkillTools.layer,
         Subagents.layer,
-        PermissionApproval.layer,
+        ApprovalHooks.layer,
         WorkCheckpoints.layer,
-        // Above retrieval: migrating a transcript hands its nodes straight to the indexer, then to
+        // Above retrieval: migrating a transcript hands its memory entries straight to the indexer, then to
         // the interpreter.
         Layer.unwrap(
           Effect.map(Interpreter, ({ automatic, runPending }) =>
-            Importer.layer(
-              options.importsWatching,
+            ConversationImporter.layer(
+              options.watchConversationImports,
               options.importsHome,
               automatic ? runPending : Effect.void,
             ),
@@ -409,16 +414,16 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
         ).pipe(Layer.provideMerge(Interpreter.layer(options.interpretAutomatically))),
         EmbeddingSetup.layer,
         leftoverStorageCleanup,
-        // Above retrieval too: a swept node's vector and terms are dropped and made again.
-        SecretSweep.layer(options.sweepSecrets),
+        // Above retrieval too: a swept memory entry's vector and terms are dropped and made again.
+        StoredSecretRedaction.layer(options.redactStoredSecrets),
       ),
     ),
     Layer.provideMerge(retrieval),
     Layer.provideMerge(
       Layer.mergeAll(
         CodeTools.layer,
-        CutCallChecks.layer,
-        // Above memory: a fork copies a conversation with the run store and reads its nodes.
+        DisconnectedCallChecks.layer,
+        // Above memory: a fork copies a conversation with the run store and reads its memory entries.
         SessionForks.layer,
       ),
     ),

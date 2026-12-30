@@ -8,7 +8,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Option, Schema } from "effect";
 import { developmentBuildId } from "../server/dev-safety.ts";
 import { devHelp, readDevConfiguration } from "./dev-configuration.ts";
-import { backendEnvironment } from "./dev-environment.ts";
+import { engineEnvironment } from "./dev-environment.ts";
 import { assertPortAvailable } from "./dev-process.ts";
 import { shimCommand } from "./shim-command.ts";
 
@@ -35,12 +35,12 @@ if (configuration.help) {
   await developmentRuntime.runPromise(Console.log(devHelp));
   process.exit(0);
 }
-const { backendPort, webPort, manifestFile, mode, spans } = configuration;
-const backendUrl = `http://127.0.0.1:${backendPort}`;
-const backendLogDirectory = nodePath.join(app, "build", "logs");
+const { enginePort, webPort, manifestFile, mode, spans } = configuration;
+const engineUrl = `http://127.0.0.1:${enginePort}`;
+const engineLogDirectory = nodePath.join(app, "build", "logs");
 
 const Manifest = Schema.Struct({
-  backendUrl: Schema.String,
+  engineUrl: Schema.String,
   buildId: Schema.String,
 });
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(Manifest));
@@ -84,7 +84,7 @@ const run = Effect.fn("dev.run")(function* (
     return yield* new Cause.UnknownError(new Error(`${label} failed with exit code ${code}`));
 });
 
-const waitForBackend = Effect.fn("dev.waitForBackend")(function* (
+const waitForEngine = Effect.fn("dev.waitForEngine")(function* (
   url: string,
   expectedBuildId: string,
 ) {
@@ -104,7 +104,7 @@ const waitForBackend = Effect.fn("dev.waitForBackend")(function* (
       duration: 30_000,
       orElse: () =>
         Effect.fail(
-          new Cause.UnknownError(new Error(`stable backend did not become ready at ${url}`)),
+          new Cause.UnknownError(new Error(`stable engine did not become ready at ${url}`)),
         ),
     }),
   );
@@ -125,7 +125,7 @@ const readManifest = Effect.fn("dev.readManifest")(function* () {
   if (manifest === null)
     return yield* new Cause.UnknownError(
       new Error(
-        "dev backend manifest is invalid; run vp run dev:agent with the same backend-port/manifest first",
+        "dev engine manifest is invalid; run vp run dev:agent with the same engine-port/manifest first",
       ),
     );
   return manifest;
@@ -137,7 +137,7 @@ const removeManifest = Effect.fn("dev.removeManifest")(function* (buildId: strin
   if (current?.buildId === buildId) yield* fs.remove(manifestFile, { force: true });
 }, Effect.ignore());
 
-/** The backend's `OTEL_*` variables for the local collector; the caller's own otherwise. */
+/** The engine's `OTEL_*` variables for the local collector; the caller's own otherwise. */
 const spanExport = () =>
   Match.value(spans).pipe(
     Match.when({ kind: "local" }, ({ port }) => ({
@@ -148,7 +148,7 @@ const spanExport = () =>
     Match.exhaustive,
   );
 
-/** The profiling tool's OTLP collector, appending the backend's spans to `file`. */
+/** The profiling tool's OTLP collector, appending the engine's spans to `file`. */
 const spanCollector = Effect.fnUntraced(function* (port: number, file: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const root = nodePath.join(app, "..", "..");
@@ -171,28 +171,28 @@ const spanCollector = Effect.fnUntraced(function* (port: number, file: string) {
   );
 });
 
-const stableBackend = Effect.fnUntraced(function* (buildId: string) {
+const stableEngine = Effect.fnUntraced(function* (buildId: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const args = [
-    // Node warnings (listener leaks, deprecations) carry their stack into the backend log.
+    // Node warnings (listener leaks, deprecations) carry their stack into the engine log.
     "--trace-warnings",
     "dist/context-agent.mjs",
     "--port",
-    String(backendPort),
+    String(enginePort),
     "--no-open",
-    "--dev-backend",
+    "--dev-engine",
   ];
   if (configuration.storage !== undefined) args.push("--storage", configuration.storage);
   return yield* spawner.spawn(
     ChildProcess.make(process.execPath, args, {
       cwd: app,
       env: {
-        ...backendEnvironment(process.platform)(process.env),
+        ...engineEnvironment(process.platform)(process.env),
         CONTEXT_AGENT_BUILD_ID: buildId,
         ...spanExport(),
       },
       extendEnv: true,
-      // The open stdin pipe is the backend's lifetime, as with the span collector.
+      // The open stdin pipe is the engine's lifetime, as with the span collector.
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
@@ -202,19 +202,19 @@ const stableBackend = Effect.fnUntraced(function* (buildId: string) {
 });
 
 /**
- * The backend's output, shown here as before and written to a log file of its own for each start,
+ * The engine's output, shown here as before and written to a log file of its own for each start,
  * so one file never holds every run. A failed file write stops only the file copy: the terminal
- * keeps draining the backend's pipes.
+ * keeps draining the engine's pipes.
  */
-const recordBackendOutput = Effect.fnUntraced(function* (
-  backend: ChildProcessSpawner.ChildProcessHandle,
+const recordEngineOutput = Effect.fnUntraced(function* (
+  engine: ChildProcessSpawner.ChildProcessHandle,
   buildId: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const stdio = yield* Stdio.Stdio;
   const started = DateTime.formatIso(yield* DateTime.now).replaceAll(/[:.]/gu, "-");
-  const path = nodePath.join(backendLogDirectory, `dev-backend-${backendPort}-${started}.log`);
-  yield* fs.makeDirectory(backendLogDirectory, { recursive: true });
+  const path = nodePath.join(engineLogDirectory, `dev-engine-${enginePort}-${started}.log`);
+  yield* fs.makeDirectory(engineLogDirectory, { recursive: true });
   const file = yield* fs.open(path, { flag: "wx" });
   const writing = yield* Ref.make(true);
   const toFile = (chunk: Uint8Array) =>
@@ -224,13 +224,13 @@ const recordBackendOutput = Effect.fnUntraced(function* (
         .pipe(
           Effect.catchTag("PlatformError", (error) =>
             Ref.set(writing, false).pipe(
-              Effect.andThen(Console.error(`Backend log file stopped: ${error.message}`)),
+              Effect.andThen(Console.error(`Engine log file stopped: ${error.message}`)),
             ),
           ),
         ),
       Ref.get(writing),
     );
-  yield* toFile(new TextEncoder().encode(`=== backend ${buildId} ===\n`));
+  yield* toFile(new TextEncoder().encode(`=== engine ${buildId} ===\n`));
   const copy = <E, R>(
     output: Stream.Stream<Uint8Array, E>,
     terminal: Sink.Sink<void, Uint8Array, never, E, R>,
@@ -238,8 +238,8 @@ const recordBackendOutput = Effect.fnUntraced(function* (
   yield* Effect.forkScoped(
     Effect.all(
       [
-        copy(backend.stdout, stdio.stdout({ endOnDone: false })),
-        copy(backend.stderr, stdio.stderr({ endOnDone: false })),
+        copy(engine.stdout, stdio.stdout({ endOnDone: false })),
+        copy(engine.stderr, stdio.stderr({ endOnDone: false })),
       ],
       { concurrency: "unbounded", discard: true },
     ),
@@ -249,7 +249,7 @@ const recordBackendOutput = Effect.fnUntraced(function* (
 
 function webFrontend(manifest: typeof Manifest.Type) {
   return packageCommand(
-    // Same address as the backend: Vite's default `localhost` binds only IPv6 [::1] on macOS, so
+    // Same address as the engine: Vite's default `localhost` binds only IPv6 [::1] on macOS, so
     // 127.0.0.1 did not reach the frontend. Browsers still reach it as `localhost` over IPv4.
     [
       "exec",
@@ -262,16 +262,16 @@ function webFrontend(manifest: typeof Manifest.Type) {
       "--strictPort",
     ],
     {
-      CONTEXT_AGENT_DEV_BACKEND: manifest.backendUrl,
+      CONTEXT_AGENT_DEV_ENGINE: manifest.engineUrl,
       CONTEXT_AGENT_BUILD_ID: manifest.buildId,
     },
   );
 }
 
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-const buildBackend = Effect.fn("dev.buildBackend")(function* (buildId: string) {
+const buildEngine = Effect.fn("dev.buildEngine")(function* (buildId: string) {
   const env = { CONTEXT_AGENT_BUILD_ID: buildId };
-  yield* Console.log("Building the stable agent backend (HMR disabled)...");
+  yield* Console.log("Building the stable agent engine (HMR disabled)...");
   yield* run(["exec", "react-router", "build"], env, "react-router build");
   yield* run(["exec", "vp", "pack"], env, "vp pack");
 });
@@ -287,38 +287,38 @@ const stop = Effect.fn("dev.stop")(function* (
 const runWebOnly = Effect.fn("dev.runWebOnly")(function* () {
   yield* assertPortAvailable(webPort, "127.0.0.1", "Frontend");
   const manifest = yield* readManifest();
-  yield* waitForBackend(manifest.backendUrl, manifest.buildId);
-  yield* Console.log(`Stable agent backend: ${manifest.backendUrl}`);
+  yield* waitForEngine(manifest.engineUrl, manifest.buildId);
+  yield* Console.log(`Stable agent engine: ${manifest.engineUrl}`);
   const web = yield* webFrontend(manifest);
   process.exitCode = yield* web.exitCode;
 });
 
-const runWithBackend = Effect.fn("dev.runWithBackend")(function* (includeWeb: boolean) {
-  yield* assertPortAvailable(backendPort, "127.0.0.1", "Backend");
+const runWithEngine = Effect.fn("dev.runWithEngine")(function* (includeWeb: boolean) {
+  yield* assertPortAvailable(enginePort, "127.0.0.1", "Engine");
   if (includeWeb) yield* assertPortAvailable(webPort, "127.0.0.1", "Frontend");
   if (spans.kind === "local") yield* assertPortAvailable(spans.port, "127.0.0.1", "Span collector");
   const buildId = yield* nativePromise(() => developmentBuildId(app));
-  yield* buildBackend(buildId);
+  yield* buildEngine(buildId);
   const collector = spans.kind === "local" ? yield* spanCollector(spans.port, spans.file) : null;
   if (spans.kind === "local") yield* Console.log(`Collecting spans into ${spans.file}`);
-  const backend = yield* stableBackend(buildId);
-  yield* Console.log(`Backend log: ${yield* recordBackendOutput(backend, buildId)}`);
+  const engine = yield* stableEngine(buildId);
+  yield* Console.log(`Engine log: ${yield* recordEngineOutput(engine, buildId)}`);
   const web = MutableRef.make<ChildProcessSpawner.ChildProcessHandle | null>(null);
   const stopping = MutableRef.make(false);
   const shutdown = Effect.fn("dev.shutdown")(function* (signal: ChildProcess.Signal) {
     if (MutableRef.getAndSet(stopping, true)) return;
-    yield* Effect.forEach([MutableRef.get(web), backend], (child) => stop(child, signal), {
+    yield* Effect.forEach([MutableRef.get(web), engine], (child) => stop(child, signal), {
       concurrency: "unbounded",
       discard: true,
     });
-    // After the backend: its runtime exports the last spans as it stops.
+    // After the engine: its runtime exports the last spans as it stops.
     yield* stop(collector, signal);
     yield* removeManifest(buildId);
   });
   // A second Ctrl+C while the children drain kills them now instead of leaving them behind.
   // Suspended so it reads the frontend started after this point, not the null it starts as.
   const forceStop = Effect.suspend(() =>
-    Effect.forEach([MutableRef.get(web), backend, collector], (child) => stop(child, "SIGKILL"), {
+    Effect.forEach([MutableRef.get(web), engine, collector], (child) => stop(child, "SIGKILL"), {
       concurrency: "unbounded",
       discard: true,
     }),
@@ -339,37 +339,37 @@ const runWithBackend = Effect.fn("dev.runWithBackend")(function* (includeWeb: bo
     ),
   );
   yield* Effect.raceFirst(
-    waitForBackend(backendUrl, buildId),
-    backend.exitCode.pipe(
+    waitForEngine(engineUrl, buildId),
+    engine.exitCode.pipe(
       Effect.flatMap((code) =>
         Effect.fail(
           new Cause.UnknownError(
-            new Error(`stable backend exited before startup with code ${code}`),
+            new Error(`stable engine exited before startup with code ${code}`),
           ),
         ),
       ),
     ),
   );
-  yield* writeManifest({ backendUrl, buildId });
-  yield* Console.log(`Stable agent backend: ${backendUrl}`);
+  yield* writeManifest({ engineUrl, buildId });
+  yield* Console.log(`Stable agent engine: ${engineUrl}`);
   if (!includeWeb) {
-    process.exitCode = yield* backend.exitCode.pipe(
+    process.exitCode = yield* engine.exitCode.pipe(
       Effect.catchCause((cause) =>
         MutableRef.get(stopping) ? Effect.succeed(0) : Effect.failCause(cause),
       ),
     );
     return;
   }
-  const frontend = yield* webFrontend({ backendUrl, buildId });
+  const frontend = yield* webFrontend({ engineUrl, buildId });
   MutableRef.set(web, frontend);
   yield* Console.log(`HMR frontend: http://127.0.0.1:${webPort}`);
   const first = yield* Effect.raceFirst(
-    backend.exitCode.pipe(Effect.map((code) => ({ child: "backend", code }))),
+    engine.exitCode.pipe(Effect.map((code) => ({ child: "engine", code }))),
     frontend.exitCode.pipe(Effect.map((code) => ({ child: "web", code }))),
   ).pipe(
     Effect.catchCause((cause) =>
       MutableRef.get(stopping)
-        ? Effect.succeed({ child: "backend", code: 0 })
+        ? Effect.succeed({ child: "engine", code: 0 })
         : Effect.failCause(cause),
     ),
   );
@@ -377,7 +377,7 @@ const runWithBackend = Effect.fn("dev.runWithBackend")(function* (includeWeb: bo
 }, Effect.scoped);
 
 const developmentExit = await developmentRuntime.runPromiseExit(
-  mode === "web" ? Effect.scoped(runWebOnly()) : runWithBackend(mode === "all"),
+  mode === "web" ? Effect.scoped(runWebOnly()) : runWithEngine(mode === "all"),
 );
 if (Exit.isFailure(developmentExit)) {
   await developmentRuntime.runPromise(Console.error(Cause.pretty(developmentExit.cause)));

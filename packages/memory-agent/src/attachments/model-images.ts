@@ -1,6 +1,6 @@
 import { Array as Arr, Effect, HashMap, Option, Ref, Schema } from "effect";
 import type { StoredMessage } from "../chat-store/schema.ts";
-import { asRunFailed, type RunHook } from "../loop/run.ts";
+import { asRunFailed, type RunHook } from "../run-loop/run.ts";
 import type { Attachment, AttachmentsApi } from "./attachments.ts";
 import { attachmentIdOf } from "./urls.ts";
 

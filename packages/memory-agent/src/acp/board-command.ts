@@ -19,11 +19,11 @@ import {
   type ShownDecision,
 } from "../goal-board-client/goal-board-client.ts";
 import { i18n } from "../i18n.ts";
-import type { AppRequestFailed } from "./app-api.ts";
+import type { EngineRequestFailed } from "./engine-api.ts";
 import { DecisionKind } from "../goal-board/developer-decision-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
-import type { GoalTaskRisk, GoalTaskStatus } from "../workflow/goal-task.ts";
-import type { PlanStatus } from "../workflow/contracts.ts";
+import type { GoalTaskRisk, GoalTaskStatus } from "../goals/goal-task.ts";
+import type { PlanStatus } from "../goals/contracts.ts";
 
 /**
  * The `/board` composer command: the conversation's Goal board read and changed at once, without
@@ -257,7 +257,7 @@ const helpText = (notice: Option.Option<string>) =>
     ),
   ].join("\n\n");
 
-/** Each column's name, as the app's board names it. */
+/** Each column's name, as the engine's board names it. */
 const columnTexts = {
   backlog: msg({ message: "백로그", comment: "Goal task status: not ready to run yet" }),
   ready: msg({ message: "준비", comment: "Goal task status: waiting for an agent" }),
@@ -271,7 +271,7 @@ const columnTexts = {
   blocked: msg({ message: "막힘", comment: "Goal task status: cannot go on" }),
 } satisfies Record<GoalTaskStatus, MessageDescriptor>;
 
-/** Each Plan status's name, as the app's Goal panel names it. */
+/** Each Plan status's name, as the engine's Goal panel names it. */
 const planStatusTexts = {
   draft: msg({ message: "작성 중", comment: "Plan status: still being written" }),
   ready: msg({ message: "준비 완료", comment: "Plan status: ready to approve and run" }),
@@ -719,7 +719,7 @@ const answeredText = (choice: string, done: DecisionAnswered) =>
   });
 
 /**
- * Why the board refused a change, in plain words, by the app's refusal code. A code without words
+ * Why the board refused a change, in plain words, by the engine's refusal code. A code without words
  * of its own is named as it is.
  */
 const refusalTexts = {
@@ -746,8 +746,8 @@ const refusalTexts = {
   plan_dependencies_rejected: msg`Goal 태스크 사이의 순서(의존 관계)가 맞지 않게 됩니다.`,
   plan_expected_results_rejected: msg`Goal에 없는 기대 결과를 가리키는 Goal 태스크입니다.`,
   nothing_to_change: msg`바꿀 내용이 없습니다.`,
-  session_not_found: msg`이 대화를 앱에서 찾지 못했습니다.`,
-  project_not_found: msg`이 대화의 프로젝트를 앱에서 찾지 못했습니다.`,
+  session_not_found: msg`이 대화를 엔진에서 찾지 못했습니다.`,
+  project_not_found: msg`이 대화의 프로젝트를 엔진에서 찾지 못했습니다.`,
   queue_item_changed: msg`그사이 Goal 태스크가 대기열에서 처리됐습니다. \`/board show\`로 다시 보십시오.`,
   worktree_in_use: msg`Goal 태스크의 작업 폴더를 다른 작업이 쓰고 있습니다. 잠시 뒤에 다시 시도해 주십시오.`,
   goal_missing: msg`이 대화에는 Goal이 없습니다.`,
@@ -804,7 +804,7 @@ const refusalText = ({ reason, goalTask, conversation, decision, choices }: Boar
 /**
  * Answers a `/board` line of the conversation: its help, its board or one Goal task as text, the
  * project's open Plans, or the change or answer it asks for and how the board took it. A refused
- * change answers why; only an app that cannot answer fails.
+ * change answers why; only an engine that cannot answer fails.
  */
 export const answerBoardCommand = Effect.fn("AcpAgent.answerBoardCommand")(function* (request: {
   readonly api: GoalBoardApi;
@@ -813,7 +813,7 @@ export const answerBoardCommand = Effect.fn("AcpAgent.answerBoardCommand")(funct
 }) {
   const board = goalBoard(request.api);
   /** A refusal is the command's answer, in words. */
-  const said = <R>(effect: Effect.Effect<string, AppRequestFailed | BoardChangeRefused, R>) =>
+  const said = <R>(effect: Effect.Effect<string, EngineRequestFailed | BoardChangeRefused, R>) =>
     Effect.catchTag(effect, "BoardChangeRefused", (refused) =>
       Effect.succeed(refusalText(refused)),
     );

@@ -11,7 +11,7 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
 export const Provenance = Schema.Struct({
   source: Schema.Literals(["user", "memory", "code_confirmed"]),
   quote: Schema.String,
-  nodeId: Schema.optional(Schema.String),
+  memoryEntryId: Schema.optional(Schema.String),
 });
 export type Provenance = typeof Provenance.Type;
 
@@ -109,7 +109,7 @@ export type KnowledgeArticle = typeof KnowledgeArticle.Type;
 export const OverlayStatus = Schema.Literals(["draft", "approved", "promoted", "discarded"]);
 
 /**
- * Who opened an Overlay: a Goal, the compile job proposing wiki entries, or the user changing an
+ * Who opened an Overlay: a Goal, the wiki proposal job, or the user changing an
  * entry by hand, whose Overlay is promoted at once.
  */
 export const OverlayOrigin = Schema.Literals(["goal", "wiki_proposal", "user_edit"]);
@@ -230,15 +230,15 @@ export const BaseKeys = Schema.Struct({
 });
 export type BaseKeys = typeof BaseKeys.Type;
 
-/** A memory node a wiki entry cites as provenance that later statements corrected or retracted. */
-export const ChallengedProvenanceNode = Schema.Struct({
-  nodeId: Schema.String,
+/** A memory entry a wiki entry cites as provenance that later statements corrected or retracted. */
+export const ChallengedProvenanceEntry = Schema.Struct({
+  memoryEntryId: Schema.String,
   appliedCount: Schema.Int,
   unconfirmedCount: Schema.Int,
   latestReason: Schema.NullOr(Schema.String),
-  latestChallengingNodeId: Schema.NullOr(Schema.String),
+  latestChallengingEntryId: Schema.NullOr(Schema.String),
 });
-export type ChallengedProvenanceNode = typeof ChallengedProvenanceNode.Type;
+export type ChallengedProvenanceEntry = typeof ChallengedProvenanceEntry.Type;
 
 /** An Overlay of the project as its list shows it: the Goal's conversation, size and conflicts. */
 export const OverlaySummary = Schema.Struct({

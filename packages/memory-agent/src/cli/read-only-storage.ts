@@ -2,11 +2,11 @@
  * The read-only storage assembly for the standalone memory CLI.
  *
  * It provides the memory-read services the CLI commands need over a storage folder opened
- * read-only: `Projects`, `Nodes`, `Graph`, `Interpretations` and `MemorySearch` with the reranker
+ * read-only: `Projects`, `MemoryEntries`, `MemoryLinkSearch`, `Interpretations` and `MemorySearch` with the reranker
  * disabled. It differs from `memoryAgentLayer` (`../layers.ts`): no migration, no writer lease and
  * no lexical writer — the native index, the lexical index and the SQLite read session are opened in
- * this process read-only, so a running app is never locked out. It reads the vectors of the mode
- * the app embeds with (`embeddingModeFor` over the folder's settings), the mode `memory import`
+ * this process read-only, so a running engine is never locked out. It reads the vectors of the mode
+ * the engine embeds with (`embeddingModeFor` over the folder's settings), the mode `memory import`
  * embeds with too. The vector channel degrades (the `FindResult.degraded` contract) when that
  * mode's model file is missing; the text and morph channels degrade when the lexical index cannot
  * be opened.
@@ -16,11 +16,11 @@ import { Cause, Duration, Effect, FileSystem, Layer, Option, Schema, Scope } fro
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import { SecureRandom } from "effect/crypto";
 import { Database, DatabaseSchemaRejected, assertDatabaseSchema } from "../db/database.ts";
-import { StorageRoot } from "../config/storage-root.ts";
+import { StorageFolder } from "../settings/storage-folder.ts";
 import { Projects } from "../projects/projects.ts";
 import { Interpretations } from "../memory/interpretations.ts";
-import { Nodes } from "../memory/nodes.ts";
-import { Graph } from "../memory/graph.ts";
+import { MemoryEntries } from "../memory/entries.ts";
+import { MemoryLinkSearch } from "../memory/link-search.ts";
 import { MemorySearch, searchTuning, type SearchTuning } from "../memory/search.ts";
 import {
   Embedder,
@@ -31,7 +31,7 @@ import {
 } from "../memory/embedding/embedder.ts";
 import type { EmbeddingMode } from "../memory/embedding/contracts.ts";
 import { localModel, modelFile } from "../memory/embedding/models.ts";
-import { Settings } from "../config/global-config.ts";
+import { Settings } from "../settings/global.ts";
 import { Reranker } from "../memory/rerank/reranker.ts";
 import {
   VectorIndex,
@@ -72,8 +72,8 @@ const EmbeddingSettings = Schema.fromJsonString(
 );
 
 /**
- * The mode the app embeds a storage folder with: `embeddingModeFor` over the folder's
- * `config.json`, a missing file being the defaults. The file is only read: `GlobalConfig.read`
+ * The mode the engine embeds a storage folder with: `embeddingModeFor` over the folder's
+ * `config.json`, a missing file being the defaults. The file is only read: `GlobalSettings.read`
  * would write an older file back.
  */
 export const storageEmbeddingMode = Effect.fnUntraced(function* (storage: string) {
@@ -88,11 +88,11 @@ export const storageEmbeddingMode = Effect.fnUntraced(function* (storage: string
 const localEmbeddingModelFile = (storage: string, mode: EmbeddingMode) =>
   path.join(storage, "models", localModel.id, modelFile(mode));
 
-/** The vectors cache folder the app built for the embedder's identity. */
+/** The vectors cache folder the engine built for the embedder's identity. */
 const vectorsDirectory = (storage: string, identity: string) =>
   path.join(storage, "vectors", sha256(identity).slice(0, 16));
 
-/** The lexical index folder the app built for this lexical layout. */
+/** The lexical index folder the engine built for this lexical layout. */
 const lexicalDirectory = (storage: string) =>
   path.join(storage, "lexical", sha256(lexicalLayout).slice(0, 16));
 
@@ -101,9 +101,9 @@ const lexicalDirectory = (storage: string) =>
  *
  * The database opens with `readOnly` and `query_only`, and a schema check fails closed on a
  * schema this build cannot read. The native vector index and SQLite read session are opened in
- * this process without the writer lease (the running app keeps writing), the lexical index is
+ * this process without the writer lease (the running engine keeps writing), the lexical index is
  * opened only when it can be, and the vector channel degrades when the model file is missing.
- * `MemorySearch` keeps the app's measured tuning with the reranker off.
+ * `MemorySearch` keeps the engine's measured tuning with the reranker off.
  */
 /**
  * One-shot CLI invocations cold-load the local ONNX model on CPU (~3–8 s for the 517 MB fp16
@@ -158,11 +158,11 @@ export function readOnlyMemoryLayer(options: {
       // Platform first (crypto/random/filesystem/path, no Terminal: the CLI never reads stdin),
       // then the read services over the read-only database, then MemorySearch with its degraded
       // embedder and in-process native reader.
-      const foundation = Layer.mergeAll(nodePlatformLayer, StorageRoot.layer(storage));
+      const foundation = Layer.mergeAll(nodePlatformLayer, StorageFolder.layer(storage));
       const readServices = Layer.mergeAll(
         Projects.layer,
-        Nodes.layer,
-        Graph.layer,
+        MemoryEntries.layer,
+        MemoryLinkSearch.layer,
         Interpretations.layer,
       ).pipe(Layer.provide(database), Layer.provide(foundation));
       const resolvedEmbedder = options.embedder ?? embedderLayer(storage, mode, modelFound);
@@ -187,14 +187,14 @@ export function readOnlyMemoryLayer(options: {
 }
 
 /**
- * The embedder of `mode` when its model file is there, run on the CPU (the app's gpu mode falls
+ * The embedder of `mode` when its model file is there, run on the CPU (the engine's gpu mode falls
  * back to the same file there, with the same vectors); a degraded embedder that cannot embed when
- * it is not. Both carry the mode's identity, so the coverage counts what the app has not embedded.
+ * it is not. Both carry the mode's identity, so the coverage counts what the engine has not embedded.
  */
 const embedderLayer = (storage: string, mode: EmbeddingMode, modelFound: boolean) =>
   modelFound
     ? Embedder.localFile(mode, { allowDownloads: false }).pipe(
-        Layer.provide(StorageRoot.layer(storage)),
+        Layer.provide(StorageFolder.layer(storage)),
       )
     : Layer.succeed(Embedder, {
         identity: embedderIdentity(mode),
@@ -204,9 +204,9 @@ const embedderLayer = (storage: string, mode: EmbeddingMode, modelFound: boolean
       });
 
 /**
- * Reads the app's vector cache and lexical index in this process, without the writer lease.
+ * Reads the engine's vector cache and lexical index in this process, without the writer lease.
  * `VectorIndex.load` + `attachOwners` never writes, `LexicalIndex.openReadOnly` takes no writer
- * lock, and `MemoryReadSession` opens its own read-only connection; the app's owner keeps its
+ * lock, and `MemoryReadSession` opens its own read-only connection; the engine's owner keeps its
  * lease and its writer lock. Handles open lazily on the first `backend.read` and close when the
  * layer Scope ends.
  */

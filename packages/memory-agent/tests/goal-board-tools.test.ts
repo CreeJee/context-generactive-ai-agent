@@ -18,7 +18,7 @@ testAgent()("board tools", (it) => {
         );
       expect(yield* call(0, {})).toEqual({ error: "board_not_running" });
       expect(yield* call(1, { edit: { action: "cancel", goalTaskId: "missing" } })).toEqual({
-        error: "board_action_refused",
+        error: "board_intent_refused",
         reason: "board_not_running",
       });
     }),

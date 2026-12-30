@@ -24,8 +24,8 @@ import {
 } from "../../src/goal-board/goal-task-attempts.ts";
 import { GoalTaskFailure, VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
-import type { GoalTask } from "../../src/workflow/workflow.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import type { GoalTask } from "../../src/goals/goal-state.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 
 /**
  * Early starts: a Goal task starts on the committed work of its dependencies while they are still in
@@ -391,7 +391,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const attempts = yield* GoalTaskAttempts;
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             const board = yield* executingPlan(fixture, [goalTask("a")]);
             yield* attempts.updateProgress(board.goalInstanceId, "a", (current) => ({
               ...current,
@@ -399,13 +399,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             }));
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* install.started;
-            yield* workflows.controlGoal(board.sessionId, "pause");
+            yield* goalStates.controlGoal(board.sessionId, "pause");
             yield* install.letGo;
             const first = { goalInstanceId: board.goalInstanceId, goalTaskId: "a", attemptNo: 1 };
             expect(yield* attemptResult(first)).toEqual(
               GoalTaskAttemptResult.cases.Stopped.make({ goalTaskStatus: "in_progress" }),
             );
-            yield* workflows.controlGoal(board.sessionId, "resume");
+            yield* goalStates.controlGoal(board.sessionId, "resume");
             yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
             yield* waitForGoalTasks(board.sessionId, allDone);
             expect((yield* attempts.progress(board.goalInstanceId, "a")).notes).toEqual([]);

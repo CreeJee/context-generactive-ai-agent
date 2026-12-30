@@ -9,7 +9,7 @@ import {
   type StoredUserMessage,
   contentText,
 } from "../chat-store/schema.ts";
-import { RunStore } from "../loop/store.ts";
+import { RunStore } from "../run-loop/store.ts";
 import {
   HistoryPageRequest,
   HistoryPageSnapshot,
@@ -90,9 +90,9 @@ const shownMessage = ({
   const [first] = messages;
   const parts = messages.reduce(partsAfter, []);
   if (first.role !== "user") return { id, role: "assistant", parts };
-  return first.appNote === undefined
+  return first.modelNotice === undefined
     ? { id, role: "user", parts }
-    : { id, role: "app", note: first.appNote, parts };
+    : { id, role: "engine", note: first.modelNotice, parts };
 };
 
 const noMessages: Pick<ChatSnapshot, "messages" | "older"> = { messages: [], older: null };

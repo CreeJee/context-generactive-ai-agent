@@ -17,7 +17,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { WithToolScope } from "../files/paths.ts";
-import type { RunHook } from "../loop/run.ts";
+import type { RunHook } from "../run-loop/run.ts";
 import type { Project } from "../projects/projects.ts";
 import { findExecutable } from "../runtime/host.ts";
 import { nulSeparated } from "../runtime/run-process.ts";
@@ -429,7 +429,7 @@ const make = Effect.gen(function* () {
     /**
      * The hook of one chat run: before the run's first call that can change the work folder
      * (`changesWorkFolder`) runs, it takes a point keyed by the run. It is listed after
-     * permission approval hooks, so a call that is asked about or refused takes none. It never decides a call. A run takes at
+     * approval hooks, so a call that is asked about or refused takes none. It never decides a call. A run takes at
      * most one point and does not try again after one that could not be taken. A run the board
      * started (a Goal task's agent, a verifier, a conflict resolver) gets a hook that does nothing.
      */

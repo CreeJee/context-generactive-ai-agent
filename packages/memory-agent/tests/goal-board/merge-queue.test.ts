@@ -33,7 +33,10 @@ import {
   type GoalTaskAgentRun,
   type GoalConflictResolution,
 } from "../../src/goal-board/goal-task-agent.ts";
-import { GoalMergeState, GoalSchedules } from "../../src/goal-board/goal-schedules.ts";
+import {
+  GoalMergeState,
+  GoalMergeSettingsStore,
+} from "../../src/goal-board/goal-merge-settings.ts";
 import {
   DecisionAnswer,
   DecisionKind,
@@ -47,8 +50,8 @@ import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.t
 import { followMergeInWiki, GoalMerges } from "../../src/goal-board/merge-queue.ts";
 import { preReleaseChoices } from "../../src/goal-board/contracts.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
-import { BoardActions } from "../../src/goal-board/board-actions.ts";
-import { BoardAuthor } from "../../src/workflow/goal-task.ts";
+import { BoardEdits } from "../../src/goal-board/board-edits.ts";
+import { BoardAuthor } from "../../src/goals/goal-task.ts";
 import { SqlClient } from "effect/sql";
 
 const finished: GoalTaskAgentResult = GoalTaskAgentResult.Finished({ report: "done" });
@@ -86,7 +89,7 @@ const userCommit = (fixture: BoardFixture, file: string, text: string) =>
     return yield* git(fixture.project, "rev-parse", "HEAD");
   });
 
-/** Reads a checkout's HEAD from inside a verifier, with the test's node services. */
+/** Reads a worktree's HEAD from inside a verifier, with the test's memory entry services. */
 const headReader = Effect.map(
   Effect.context<ChildProcessSpawner.ChildProcessSpawner>(),
   (context) => (folder: string) =>
@@ -95,7 +98,7 @@ const headReader = Effect.map(
 
 const mergeOf = (goalInstanceId: string) =>
   Effect.map(
-    GoalSchedules.use((schedules) => schedules.get(goalInstanceId)),
+    GoalMergeSettingsStore.use((mergeSettingsStore) => mergeSettingsStore.get(goalInstanceId)),
     (found): GoalMergeState | null => Option.getOrNull(Option.map(found, (s) => s.merge)),
   );
 
@@ -113,7 +116,7 @@ const openOverlay = (projectId: string, goalInstanceId: string) =>
     ),
   );
 
-/** Locks the Overlay as approved, as Workflows.move("run") does before a Goal starts. */
+/** Locks the Overlay as approved, as GoalStates.move("run") does before a Goal starts. */
 const approveOverlay = (projectId: string, goalInstanceId: string) =>
   Effect.scoped(Effect.flatMap(ownWiki, (wiki) => wiki.approveOverlay(projectId, goalInstanceId)));
 
@@ -167,12 +170,12 @@ const answerPreRelease = (
 const offered = (kind: DecisionKind | undefined) =>
   DecisionKind.guards.PreReleaseReview(kind) ? preReleaseChoices(kind) : [];
 
-/** The board's planner calls that wait in the conversation, with their reasons. */
+/** The board's planner requests that wait in the conversation, with their reasons. */
 const waitingCalls = (sessionId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     return yield* sql<{ readonly reasons: string }>`
-      SELECT json_extract(payload, '$.reasons') AS reasons FROM app_notifications
+      SELECT json_extract(payload, '$.reasons') AS reasons FROM model_notices
       WHERE session_id = ${sessionId} AND sender = 'board' AND state = 'waiting'`.pipe(
       Effect.orDie,
     );
@@ -214,7 +217,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
           verifyGoal: (input) =>
             Effect.gen(function* () {
-              const head = yield* headOf(input.checkout.toolRoot);
+              const head = yield* headOf(input.worktree.toolRoot);
               const seen = yield* Ref.getAndUpdate(heads, (list) => [...list, head]);
               if (seen.length === 0) {
                 yield* Deferred.succeed(entered, undefined);
@@ -226,7 +229,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const goal = yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* openOverlay(board.projectId, board.goalInstanceId);
             yield* approveOverlay(board.projectId, board.goalInstanceId);
             const before = yield* overlayStatus(board.projectId, board.goalInstanceId);
@@ -292,20 +295,20 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             Effect.gen(function* () {
               yield* Ref.update(asked, Arr.append(input));
               yield* fs
-                .writeFileString(path.join(input.checkout.toolRoot, "a.txt"), "goalTask\nuser\n")
+                .writeFileString(path.join(input.worktree.toolRoot, "a.txt"), "goalTask\nuser\n")
                 .pipe(Effect.orDie);
               return finished;
             }),
           verifyGoal: (input) =>
             Effect.gen(function* () {
-              yield* Ref.update(checked, Arr.append(yield* readHead(input.checkout.toolRoot)));
+              yield* Ref.update(checked, Arr.append(yield* readHead(input.worktree.toolRoot)));
               return passed;
             }),
         });
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(started);
             const user = yield* userCommit(fixture, "a.txt", "user\n");
@@ -350,7 +353,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(started);
             const user = yield* userCommit(fixture, "a.txt", "user\n");
@@ -399,7 +402,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(started);
             const user = yield* userCommit(fixture, "a.txt", "user\n");
@@ -518,9 +521,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const before = yield* git(fixture.project, "rev-parse", "main");
         yield* run(
           Effect.gen(function* () {
-            const schedules = yield* GoalSchedules;
+            const mergeSettingsStore = yield* GoalMergeSettingsStore;
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
-            yield* schedules.setProtectedBranches(board.projectId, []);
+            yield* mergeSettingsStore.setProtectedBranches(board.projectId, []);
             // An agent assumption alone makes a factory briefing.
             yield* (yield* DomainQuestions).recordAgentAssumption(
               board.projectId,
@@ -548,7 +551,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               `ctx/goal/${board.goalInstanceId}`,
             );
             expect(GoalMergeState.guards.VerifyFailed(state) && state.head).toBe(goalHead);
-            const schedule = yield* schedules.get(board.goalInstanceId);
+            const schedule = yield* mergeSettingsStore.get(board.goalInstanceId);
             expect(Option.map(schedule, (found) => found.verifiedHead)).toEqual(Option.some(null));
             // The failed Goal verification wakes the planner.
             const calls = yield* eventually(waitingCalls(board.sessionId), (rows) =>
@@ -575,7 +578,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
             const goal = board.goalInstanceId;
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* openOverlay(board.projectId, goal);
             yield* approveOverlay(board.projectId, goal);
             const before = yield* overlayStatus(board.projectId, goal);
@@ -585,16 +588,16 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               found.some((request) => Predicate.isTagged(request.state, "Pending")),
             );
             const head = yield* git(fixture.project, "rev-parse", `ctx/goal/${goal}`);
-            const actions = yield* BoardActions;
+            const boardEdits = yield* BoardEdits;
             expect(
-              yield* actions.answerQuestion({
+              yield* boardEdits.answerQuestion({
                 sessionId: board.sessionId,
                 questionId: "q",
                 choiceId: "later",
               }),
             ).toMatchObject({ resolution: "reconciling" });
             // Reconciled with no new Goal-branch commit: the head stays the same.
-            yield* actions.markReconciled(
+            yield* boardEdits.markReconciled(
               { sessionId: board.sessionId, reconciledGoalTaskIds: [] },
               BoardAuthor.cases.Run.make({ runId: "planner-run" }),
             );
@@ -636,7 +639,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const store = yield* DomainQuestions;
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
             const goal = board.goalInstanceId;
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* store.saveQuestion(board.projectId, goal, {
               questionId: "q",
               recipientRole: "운영",
@@ -685,7 +688,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "waits while the user's checkout has uncommitted changes and merges once it is clean",
+    "waits while the user's worktree has uncommitted changes and merges once it is clean",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -706,7 +709,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(started);
             yield* fs.writeFileString(`${fixture.project}/a.txt`, "unsaved work\n");
@@ -742,7 +745,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             Effect.as(write(agent, `${agent.goalTask.id}.txt`, `${agent.goalTask.id}\n`), finished),
           verifyGoal: (input) =>
             Effect.gen(function* () {
-              const head = yield* headOf(input.checkout.toolRoot);
+              const head = yield* headOf(input.worktree.toolRoot);
               const seen = yield* Ref.getAndUpdate(checks, (list) => [
                 ...list,
                 { goal: input.goalInstanceId, head },
@@ -758,7 +761,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const goalOrchestration = yield* GoalOrchestration;
             const goalA = yield* executingPlan(fixture, [goalTask("a1")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(goalA.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(goalA.projectId, []);
             const goalB = yield* executingSession(goalA.projectId, [goalTask("b1")]);
             yield* goalOrchestration.start(goalA.sessionId);
             yield* goalOrchestration.start(goalB.sessionId);
@@ -833,7 +836,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const goalOrchestration = yield* GoalOrchestration;
             const goalA = yield* executingPlan(fixture, [goalTask("a1")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(goalA.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(goalA.projectId, []);
             const goalB = yield* executingSession(
               goalA.projectId,
               [goalTask("b1"), goalTask("b2"), goalTask("b3")],
@@ -850,7 +853,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* eventually(Ref.get(reverified), (list) => list.length > 0);
             yield* eventually(
               Effect.map(
-                GoalSchedules.use((schedules) => schedules.get(goalB.goalInstanceId)),
+                GoalMergeSettingsStore.use((mergeSettingsStore) =>
+                  mergeSettingsStore.get(goalB.goalInstanceId),
+                ),
                 (found) => Option.exists(found, (s) => !s.upstreamPending),
               ),
               (done) => done,
@@ -897,21 +902,21 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const project = yield* (yield* Projects).add(fixture.project);
-            yield* (yield* GoalSchedules).setProtectedBranches(project.id, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(project.id, []);
             const board = yield* executingSession(project.id, [goalTask("a1")], {}, thread);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
-            const schedule = yield* (yield* GoalSchedules).get(board.goalInstanceId);
+            const schedule = yield* (yield* GoalMergeSettingsStore).get(board.goalInstanceId);
             expect(Option.map(schedule, (found) => found.targetBranch)).toEqual(
               Option.some("thread"),
             );
           }),
         );
-        // The Goal task's copy came from the thread's branch, and it may write into neither checkout.
+        // The Goal task's copy came from the thread's branch, and it may write into neither worktree.
         const [agent] = yield* Ref.get(seen);
         expect(agent?.hasThreadWork).toBe(true);
         expect(agent?.denied).toEqual(expect.arrayContaining([thread, fixture.project]));
-        // The thread's branch and checkout have the Goal task's work; main and its checkout do not.
+        // The thread's branch and worktree have the Goal task's work; main and its worktree do not.
         expect(yield* git(thread, "show", "thread:a1.txt")).toBe("a1");
         expect(yield* fs.readFileString(path.join(thread, "a1.txt"))).toBe("a1\n");
         expect(yield* git(fixture.project, "rev-parse", "main")).toBe(mainHead);
@@ -921,7 +926,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "merges Goals started in different checkouts of one repository into the same branch one at a time",
+    "merges Goals started in different worktrees of one repository into the same branch one at a time",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -950,9 +955,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const goalOrchestration = yield* GoalOrchestration;
             const project = yield* (yield* Projects).add(fixture.project);
-            yield* (yield* GoalSchedules).setProtectedBranches(project.id, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(project.id, []);
             // Goal A starts in the worktree while `thread` is checked out there. The branch then
-            // moves to the main checkout, where Goal B starts: two folders, one target branch.
+            // moves to the main worktree, where Goal B starts: two folders, one target branch.
             const goalA = yield* executingSession(project.id, [goalTask("a1")], {}, thread);
             const goalB = yield* executingSession(project.id, [goalTask("b1")]);
             yield* goalOrchestration.start(goalA.sessionId);
@@ -1019,7 +1024,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           failure: VerdictFailure.cases.Rejected.make({
             note: "signature differs",
             specVerification: {
-              verification: "interface",
+              verification: "wiki_rule",
               specSummary: "orders are placed once",
               extractedSignature: "export declare const place: () => void;",
               rejectionReason: "signature differs",
@@ -1038,15 +1043,15 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* run(
           Effect.gen(function* () {
-            const schedules = yield* GoalSchedules;
+            const mergeSettingsStore = yield* GoalMergeSettingsStore;
             const decisions = yield* DeveloperDecisions;
             const goalOrchestration = yield* GoalOrchestration;
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
             const goal = board.goalInstanceId;
-            yield* schedules.setProtectedBranches(board.projectId, []);
+            yield* mergeSettingsStore.setProtectedBranches(board.projectId, []);
             yield* openOverlay(board.projectId, goal);
             yield* approveOverlay(board.projectId, goal);
-            const rejections = schedules.specRejections(goal);
+            const rejections = mergeSettingsStore.specRejections(goal);
             const checked = (count: number) =>
               eventually(
                 Effect.all([Ref.get(calls), mergeOf(goal)], { concurrency: 1 }),
@@ -1057,7 +1062,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               Effect.gen(function* () {
                 const count = (yield* Ref.get(calls)) + 1;
                 yield* Ref.set(verdicts, [verdict]);
-                yield* schedules.setMerge(goal, null);
+                yield* mergeSettingsStore.setMerge(goal, null);
                 yield* goalOrchestration.poke(goal);
                 return yield* checked(count);
               });
@@ -1083,7 +1088,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             // 2nd in a row: a Goal-level request, in the existing AwaitingDecision state.
             const [first] = yield* checkAgain(specRejected).pipe(Effect.andThen(pendingSpec));
             expect(first?.goalTaskId).toBe(goalWideDecisionId);
-            expect(first?.kind).toMatchObject({ verification: "interface", rejections: 2 });
+            expect(first?.kind).toMatchObject({ verification: "wiki_rule", rejections: 2 });
             expect(mergeIs("AwaitingDecision")(yield* mergeOf(goal))).toBe(true);
             if (first === undefined) return;
             yield* decisions.answer({
@@ -1131,7 +1136,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           failure: VerdictFailure.cases.Rejected.make({
             note: "orders placed twice",
             specVerification: {
-              verification: "behavioral_spec",
+              verification: "behavioral_test",
               specSummary: "orders are placed once",
               extractedSignature: "",
               rejectionReason: "orders placed twice",
@@ -1149,20 +1154,20 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
           verifyGoal: (input) =>
             Effect.gen(function* () {
-              const head = yield* headOf(input.checkout.toolRoot);
+              const head = yield* headOf(input.worktree.toolRoot);
               yield* Ref.update(heads, (list) => [...list, head]);
               return yield* Ref.modify(verdicts, ([next, ...rest]) => [next ?? passed, rest]);
             }),
         });
         yield* run(
           Effect.gen(function* () {
-            const schedules = yield* GoalSchedules;
+            const mergeSettingsStore = yield* GoalMergeSettingsStore;
             const decisions = yield* DeveloperDecisions;
             const goalOrchestration = yield* GoalOrchestration;
             const merges = yield* GoalMerges;
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
             const goal = board.goalInstanceId;
-            yield* schedules.setProtectedBranches(board.projectId, []);
+            yield* mergeSettingsStore.setProtectedBranches(board.projectId, []);
             yield* openOverlay(board.projectId, goal);
             yield* approveOverlay(board.projectId, goal);
             const checked = (count: number) =>
@@ -1174,7 +1179,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* goalOrchestration.start(board.sessionId);
             yield* checked(1);
             // The 2nd spec verification rejection in a row asks a person, who updates the wiki.
-            yield* schedules.setMerge(goal, null);
+            yield* mergeSettingsStore.setMerge(goal, null);
             yield* goalOrchestration.poke(goal);
             const [request] = yield* eventually(decisions.pending(board.sessionId), (pending) =>
               pending.some((found) => DecisionKind.guards.SpecVerificationRejected(found.kind)),
@@ -1230,10 +1235,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const before = yield* git(fixture.project, "rev-parse", "main");
         yield* run(
           Effect.gen(function* () {
-            const schedules = yield* GoalSchedules;
+            const mergeSettingsStore = yield* GoalMergeSettingsStore;
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
             const goal = board.goalInstanceId;
-            yield* schedules.setProtectedBranches(board.projectId, []);
+            yield* mergeSettingsStore.setProtectedBranches(board.projectId, []);
             yield* openOverlay(board.projectId, goal);
             yield* approveOverlay(board.projectId, goal);
             yield* (yield* GoalOrchestration).start(board.sessionId);
@@ -1254,7 +1259,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 VerdictFailure.guards.Rejected(state.verdict) &&
                 state.verdict.specVerification === undefined,
             ).toBe(true);
-            expect(yield* schedules.specRejections(goal)).toBe(0);
+            expect(yield* mergeSettingsStore.specRejections(goal)).toBe(0);
             expect(yield* Ref.get(calls)).toBe(0);
           }),
         );
@@ -1286,10 +1291,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const store = yield* DomainQuestions;
-            const schedules = yield* GoalSchedules;
+            const mergeSettingsStore = yield* GoalMergeSettingsStore;
             const board = yield* executingPlan(fixture, [goalTask("a1")]);
             const goal = board.goalInstanceId;
-            yield* schedules.setProtectedBranches(board.projectId, []);
+            yield* mergeSettingsStore.setProtectedBranches(board.projectId, []);
             yield* store.saveQuestion(board.projectId, goal, refundQuestion);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(entered);
@@ -1301,11 +1306,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             });
             yield* Deferred.succeed(release, undefined);
             yield* eventually(mergeOf(goal), (state) => state === null);
-            const schedule = yield* schedules.get(goal);
+            const schedule = yield* mergeSettingsStore.get(goal);
             expect(Option.map(schedule, (found) => found.verifiedHead)).toEqual(Option.some(null));
             expect(yield* preReleaseOf(board.sessionId, goal)).toEqual([]);
 
-            yield* (yield* BoardActions).markReconciled(
+            yield* (yield* BoardEdits).markReconciled(
               { sessionId: board.sessionId, reconciledGoalTaskIds: [] },
               BoardAuthor.cases.Run.make({ runId: "planner-run" }),
             );

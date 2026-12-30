@@ -16,9 +16,9 @@ import {
   startsRun,
   userStatements,
 } from "../agent/compaction.ts";
-import { modelHandoffNamespace } from "../agent/handoff-state.ts";
-import { RunStore } from "../loop/store.ts";
-import { Nodes } from "../memory/nodes.ts";
+import { modelHandoffNamespace } from "../agent/model-handoff-state.ts";
+import { RunStore } from "../run-loop/store.ts";
+import { MemoryEntries } from "../memory/entries.ts";
 import { Sessions } from "./sessions.ts";
 
 /**
@@ -90,29 +90,29 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const sessions = yield* Sessions;
   const runStore = yield* RunStore;
-  const nodes = yield* Nodes;
+  const memoryEntries = yield* MemoryEntries;
 
   const seqOf = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: SeqRow,
-    execute: (id) => sql`SELECT seq FROM nodes WHERE id = ${id}`,
+    execute: (id) => sql`SELECT seq FROM memory_entries WHERE id = ${id}`,
   });
   const lastSeq = SqlSchema.findOne({
     Request: Schema.Void,
     Result: SeqRow,
-    execute: () => sql`SELECT coalesce(max(seq), 0) AS seq FROM nodes`,
+    execute: () => sql`SELECT coalesce(max(seq), 0) AS seq FROM memory_entries`,
   });
 
   /**
-   * The last node seq of the source that a fork of its first `cut` messages carries: the node
+   * The last memory entry seq of the source that a fork of its first `cut` messages carries: the memory entry
    * before the first user statement after the cut that memory recorded, or everything recorded so
-   * far. A run the app started between the cut and that statement is carried too; its nodes answer
+   * far. A run the engine started between the cut and that statement is carried too; its memory entries answer
    * no message of the fork.
    */
   const carriedThrough = (sourceId: string, messages: ReadonlyArray<StoredMessage>, cut: number) =>
     Effect.gen(function* () {
       const statementIndexes = userStatements(messages);
-      const records = recordedStatements(messages, yield* nodes.userMessages(sourceId));
+      const records = recordedStatements(messages, yield* memoryEntries.userMessages(sourceId));
       const next = Option.flatten(
         EffectArray.findFirst(
           records,

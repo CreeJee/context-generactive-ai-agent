@@ -125,7 +125,7 @@ export class ModelDownloads extends Context.Service<ModelDownloads, Effect.Succe
   "memory-agent/memory/embedding/downloads/ModelDownloads",
 ) {
   static readonly layer = Layer.effect(ModelDownloads, make);
-  /** The report of one model's download when the app tracks downloads; otherwise none. */
+  /** The report of one model's download when the engine tracks downloads; otherwise none. */
   static readonly report = (purpose: DownloadPurpose, model: string) =>
     Effect.map(
       Effect.serviceOption(ModelDownloads),

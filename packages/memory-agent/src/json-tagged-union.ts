@@ -1,8 +1,8 @@
 import { Schema } from "effect";
 
 /**
- * What the app stores and what its HTTP API sends and receives names a case under `type`, never
- * `_tag`. In the app the value keeps `_tag`, so constructors, `guards`, `isAnyOf` and `match` stay
+ * What the engine stores and what its HTTP API sends and receives names a case under `type`, never
+ * `_tag`. In the engine the value keeps `_tag`, so constructors, `guards`, `isAnyOf` and `match` stay
  * Effect's.
  */
 

@@ -1,7 +1,7 @@
 // What a search has not covered yet, counted by the native search worker apart from its reads.
 import type { DatabaseSync } from "node:sqlite";
 import { Cause, Effect, Schema } from "effect";
-import { embeddedKindFilter, meaningfulNodeFilter } from "../quality.ts";
+import { embeddedKindFilter, meaningfulEntryFilter } from "../maintenance-rules.ts";
 import type { NativeCoverage, NativeCoverageInput } from "./read-protocol.ts";
 
 const decodeCount = Schema.decodeUnknownEffect(Schema.Struct({ count: Schema.Finite }));
@@ -25,9 +25,9 @@ export const readCoverage = Effect.fn("readCoverage")(function* (
   return yield* Effect.all(
     {
       unindexed: count(
-        `SELECT count(*) AS count FROM nodes node
-      LEFT JOIN node_vectors node_vector ON node_vector.node_seq = node.seq AND node_vector.embedder = ?
-      WHERE node_vector.node_seq IS NULL AND ${meaningfulNodeFilter} AND ${embeddedKindFilter}`,
+        `SELECT count(*) AS count FROM memory_entries memory_entry
+      LEFT JOIN memory_entry_vectors memory_entry_vector ON memory_entry_vector.memory_entry_seq = memory_entry.seq AND memory_entry_vector.embedder = ?
+      WHERE memory_entry_vector.memory_entry_seq IS NULL AND ${meaningfulEntryFilter} AND ${embeddedKindFilter}`,
         embedder,
       ),
       lexicalPending: count("SELECT count(*) AS count FROM lexical_changes"),
@@ -35,9 +35,9 @@ export const readCoverage = Effect.fn("readCoverage")(function* (
         allowedProjects.length === 0
           ? Effect.succeed(0)
           : count(
-              `SELECT count(*) AS count FROM interpret_jobs interpret_job CROSS JOIN nodes node ON node.id = interpret_job.node_id
-            WHERE interpret_job.status != 'done' AND ${meaningfulNodeFilter}
-              AND node.project_id IN (${allowedProjects.map(() => "?").join(", ")})`,
+              `SELECT count(*) AS count FROM interpret_jobs interpret_job CROSS JOIN memory_entries memory_entry ON memory_entry.id = interpret_job.memory_entry_id
+            WHERE interpret_job.status != 'done' AND ${meaningfulEntryFilter}
+              AND memory_entry.project_id IN (${allowedProjects.map(() => "?").join(", ")})`,
               ...allowedProjects,
             ),
     },

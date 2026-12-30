@@ -13,7 +13,7 @@ import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import {
   Adr,
   BaseKeys,
-  ChallengedProvenanceNode,
+  ChallengedProvenanceEntry,
   DomainPageHeader,
   DomainRule,
   WikiVocabularyEntry,
@@ -534,7 +534,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The memory nodes the view's rules, knowledge articles and vocabulary entries cite as provenance
+   * The memory entries the view's rules, knowledge articles and vocabulary entries cite as provenance
    * that a later memory corrects or retracts, the most recently challenged first.
    */
   const listChallengedProvenance = Effect.fn("Wiki.listChallengedProvenance")(function* (
@@ -544,27 +544,27 @@ const make = Effect.gen(function* () {
     return yield* Effect.flatMap(
       sql`
         WITH cited AS (
-          SELECT DISTINCT json_extract(entry, '$.provenance.nodeId') AS node_id
+          SELECT DISTINCT json_extract(entry, '$.provenance.memoryEntryId') AS memory_entry_id
           FROM (${effectiveEntries(projectId, overlay)})
-          WHERE kind IN ('domain_rule', 'knowledge_article', 'vocabulary_entry')
-            AND coalesce(json_extract(entry, '$.provenance.nodeId'), '') <> ''),
+WHERE kind IN ('domain_rule', 'knowledge_article', 'vocabulary_entry')
+  AND coalesce(json_extract(entry, '$.provenance.memoryEntryId'), '') <> ''),
         challenge AS (
-          SELECT interpretation.id, interpretation.target_id, interpretation.node_id,
-            interpretation.status, interpretation.reason,
-            row_number() OVER (
-              PARTITION BY interpretation.target_id ORDER BY interpretation.id DESC) AS recency
-          FROM interpretations interpretation
-          JOIN cited ON cited.node_id = interpretation.target_id
-          WHERE interpretation.kind IN ('corrects', 'retracts'))
-        SELECT target_id AS "nodeId",
-          sum(status = 'applied') AS "appliedCount",
-          sum(status = 'unconfirmed') AS "unconfirmedCount",
-          max(CASE WHEN recency = 1 THEN reason END) AS "latestReason",
-          max(CASE WHEN recency = 1 THEN node_id END) AS "latestChallengingNodeId"
+SELECT interpretation.id, interpretation.target_id, interpretation.memory_entry_id,
+  interpretation.status, interpretation.reason,
+  row_number() OVER (
+    PARTITION BY interpretation.target_id ORDER BY interpretation.id DESC) AS recency
+FROM interpretations interpretation
+JOIN cited ON cited.memory_entry_id = interpretation.target_id
+WHERE interpretation.kind IN ('corrects', 'retracts'))
+        SELECT target_id AS "memoryEntryId",
+sum(status = 'applied') AS "appliedCount",
+sum(status = 'unconfirmed') AS "unconfirmedCount",
+max(CASE WHEN recency = 1 THEN reason END) AS "latestReason",
+max(CASE WHEN recency = 1 THEN memory_entry_id END) AS "latestChallengingEntryId"
         FROM challenge
         GROUP BY target_id
         ORDER BY max(id) DESC`,
-      Schema.decodeUnknownEffect(Schema.Array(ChallengedProvenanceNode)),
+      Schema.decodeUnknownEffect(Schema.Array(ChallengedProvenanceEntry)),
     );
   });
 
@@ -1118,7 +1118,7 @@ const make = Effect.gen(function* () {
           (SELECT count(*) FROM conflict
             WHERE conflict.goal_instance_id = overlay.goal_instance_id) AS "conflictCount"
         FROM wiki_overlays overlay
-        LEFT JOIN workflow_goal_instances goal ON goal.goal_instance_id = overlay.goal_instance_id
+        LEFT JOIN goal_instances goal ON goal.goal_instance_id = overlay.goal_instance_id
         LEFT JOIN sessions session ON session.id = goal.session_id
         WHERE overlay.project_id = ${projectId}
         ORDER BY overlay.id DESC`,

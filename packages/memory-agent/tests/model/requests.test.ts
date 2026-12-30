@@ -10,7 +10,7 @@ import { matchGolden, next, requestBodies, system } from "../support/requests.ts
 /**
  * The Effect AI model sends what the TanStack adapter sent for every stored conversation, as the
  * golden requests keep it, and its prompt holds the stored messages without loss. The golden
- * conversations give the shapes the app writes; the cases below give the ones replay rewrites.
+ * conversations give the shapes the engine writes; the cases below give the ones replay rewrites.
  */
 
 const Thread = Schema.Struct({ thread_id: Schema.String, messages: Schema.Array(StoredMessage) });

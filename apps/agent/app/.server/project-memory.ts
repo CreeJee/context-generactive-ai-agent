@@ -11,11 +11,11 @@ import {
   Schema,
 } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { meaningfulNodeFilter, MemorySearch, NodeKind } from "memory-agent";
-import type { ProjectMemoryItem, ProjectMemoryKindFilter } from "memory-agent/app-api";
+import { meaningfulEntryFilter, MemorySearch, MemoryEntryKind } from "memory-agent";
+import type { ProjectMemoryItem, ProjectMemoryKindFilter } from "memory-agent/engine-api";
 
-/** The node kinds each filter of the memory page names. */
-const filterKinds: Record<ProjectMemoryKindFilter, ReadonlyArray<NodeKind>> = {
+/** The memory entry kinds each filter of the memory page names. */
+const filterKinds: Record<ProjectMemoryKindFilter, ReadonlyArray<MemoryEntryKind>> = {
   curated: ["note", "plan", "user", "assistant", "file_observation"],
   all: ["topic", "note", "user", "assistant", "plan", "file_observation"],
   topic: ["topic"],
@@ -25,9 +25,9 @@ const filterKinds: Record<ProjectMemoryKindFilter, ReadonlyArray<NodeKind>> = {
   observation: ["file_observation"],
 };
 
-/** Whether the filter keeps a found node. `curated` keeps notes, Plans, and corrected statements. */
+/** Whether the filter keeps a found memory entry. `curated` keeps notes, Plans, and corrected statements. */
 const matchesKindFilter = (
-  kind: NodeKind,
+  kind: MemoryEntryKind,
   filter: ProjectMemoryKindFilter,
   isChallenged: boolean,
 ): boolean =>
@@ -37,7 +37,7 @@ const matchesKindFilter = (
     Match.orElse((named) => filterKinds[named].includes(kind)),
   );
 
-/** Which stored nodes the page asks for. */
+/** Which stored memory entries the page asks for. */
 interface MemoryListing {
   readonly projectId: string;
   readonly kindFilter: ProjectMemoryKindFilter;
@@ -48,12 +48,12 @@ interface MemoryListing {
 
 const StoredMemory = Schema.Struct({
   seq: Schema.Int,
-  nodeId: Schema.String,
+  memoryEntryId: Schema.String,
   projectId: Schema.String,
   projectName: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
   sessionTitle: Schema.NullOr(Schema.String),
-  kind: NodeKind,
+  kind: MemoryEntryKind,
   text: Schema.String,
   createdAt: Schema.String,
 });
@@ -63,19 +63,19 @@ const labelOf = (topic: string) => topic.slice(0, 120);
 const memoryReads = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const memorySearch = yield* MemorySearch;
-  const meaningful = sql.literal(meaningfulNodeFilter);
+  const meaningful = sql.literal(meaningfulEntryFilter);
   const challengedIds = sql`SELECT target_id FROM interpretations WHERE kind IN ('corrects', 'retracts')`;
 
   const kindCounts = SqlSchema.findAll({
     Request: Schema.String,
-    Result: Schema.Struct({ kind: NodeKind, count: Schema.Int }),
+    Result: Schema.Struct({ kind: MemoryEntryKind, count: Schema.Int }),
     execute: (projectId) => sql`
-      SELECT node.kind, count(*) AS count
-      FROM nodes node
-      WHERE node.project_id = ${projectId}
-        AND node.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
+      SELECT memory_entry.kind, count(*) AS count
+      FROM memory_entries memory_entry
+      WHERE memory_entry.project_id = ${projectId}
+        AND memory_entry.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
         AND ${meaningful}
-      GROUP BY node.kind`,
+      GROUP BY memory_entry.kind`,
   });
 
   const challengedCount = SqlSchema.findOne({
@@ -83,16 +83,17 @@ const memoryReads = Effect.gen(function* () {
     Result: Schema.Struct({ count: Schema.Int }),
     execute: (projectId) => sql`
       SELECT count(*) AS count
-      FROM nodes node
-      WHERE node.project_id = ${projectId} AND node.id IN (${challengedIds}) AND ${meaningful}`,
+      FROM memory_entries memory_entry
+      WHERE memory_entry.project_id = ${projectId} AND memory_entry.id IN (${challengedIds}) AND ${meaningful}`,
   });
 
   const countsOf = (projectId: string) =>
     Effect.all([kindCounts(projectId), challengedCount(projectId)], { concurrency: 1 }).pipe(
       Effect.map(([kinds, challenged]) => {
-        const countOf = (kind: NodeKind) => kinds.find((row) => row.kind === kind)?.count ?? 0;
+        const countOf = (kind: MemoryEntryKind) =>
+          kinds.find((row) => row.kind === kind)?.count ?? 0;
         return {
-          totalNodes: Num.sumAll(kinds.map((row) => row.count)),
+          totalEntries: Num.sumAll(kinds.map((row) => row.count)),
           topicCount: countOf("topic"),
           noteCount: countOf("note"),
           planCount: countOf("plan"),
@@ -109,45 +110,45 @@ const memoryReads = Effect.gen(function* () {
       linkedCount: Schema.Int,
     }),
     execute: (projectId) => sql`
-      SELECT node.id AS "topicId", node.text AS label, count(e.from_id) AS "linkedCount"
-      FROM nodes node
-      JOIN edges e ON e.to_id = node.id AND e.kind = 'about'
-      WHERE node.project_id = ${projectId} AND node.kind = 'topic' AND ${meaningful}
-      GROUP BY node.id
-      ORDER BY "linkedCount" DESC, node.seq DESC
+      SELECT memory_entry.id AS "topicId", memory_entry.text AS label, count(e.from_id) AS "linkedCount"
+      FROM memory_entries memory_entry
+      JOIN memory_links e ON e.to_id = memory_entry.id AND e.kind = 'about'
+      WHERE memory_entry.project_id = ${projectId} AND memory_entry.kind = 'topic' AND ${meaningful}
+      GROUP BY memory_entry.id
+      ORDER BY "linkedCount" DESC, memory_entry.seq DESC
       LIMIT 24`,
   });
 
   const challengesTo = SqlSchema.findAll({
     Request: Schema.Array(Schema.String),
     Result: Schema.Struct({
-      nodeId: Schema.String,
+      memoryEntryId: Schema.String,
       challengerId: Schema.String,
       status: Schema.Literals(["applied", "unconfirmed"]),
     }),
-    execute: (nodeIds) => sql`
-      SELECT target_id AS "nodeId", node_id AS "challengerId", status
+    execute: (memoryEntryIds) => sql`
+      SELECT target_id AS "memoryEntryId", memory_entry_id AS "challengerId", status
       FROM interpretations
-      WHERE ${sql.in("target_id", nodeIds)} AND kind IN ('corrects', 'retracts')
+      WHERE ${sql.in("target_id", memoryEntryIds)} AND kind IN ('corrects', 'retracts')
       ORDER BY id DESC`,
   });
 
   const topicsAbout = SqlSchema.findAll({
     Request: Schema.Array(Schema.String),
-    Result: Schema.Struct({ nodeId: Schema.String, topic: Schema.String }),
-    execute: (nodeIds) => sql`
-      SELECT e.from_id AS "nodeId", topic.text AS topic
-      FROM edges e
-      JOIN nodes topic ON topic.id = e.to_id
-      WHERE e.kind = 'about' AND ${sql.in("e.from_id", nodeIds)} AND topic.kind = 'topic'`,
+    Result: Schema.Struct({ memoryEntryId: Schema.String, topic: Schema.String }),
+    execute: (memoryEntryIds) => sql`
+      SELECT e.from_id AS "memoryEntryId", topic.text AS topic
+      FROM memory_links e
+      JOIN memory_entries topic ON topic.id = e.to_id
+      WHERE e.kind = 'about' AND ${sql.in("e.from_id", memoryEntryIds)} AND topic.kind = 'topic'`,
   });
 
   const correctingAmong = SqlSchema.findAll({
     Request: Schema.Array(Schema.String),
-    Result: Schema.Struct({ nodeId: Schema.String }),
-    execute: (nodeIds) => sql`
-      SELECT DISTINCT node_id AS "nodeId" FROM interpretations
-      WHERE ${sql.in("node_id", nodeIds)} AND kind IN ('corrects', 'retracts')`,
+    Result: Schema.Struct({ memoryEntryId: Schema.String }),
+    execute: (memoryEntryIds) => sql`
+      SELECT DISTINCT memory_entry_id AS "memoryEntryId" FROM interpretations
+      WHERE ${sql.in("memory_entry_id", memoryEntryIds)} AND kind IN ('corrects', 'retracts')`,
   });
 
   const sessionTitles = SqlSchema.findAll({
@@ -156,31 +157,35 @@ const memoryReads = Effect.gen(function* () {
     execute: (sessionIds) => sql`SELECT id, title FROM sessions WHERE ${sql.in("id", sessionIds)}`,
   });
 
-  /** What later statements said about each node, and the topics it is about. */
-  const annotationsOf = (nodeIds: ReadonlyArray<string>) =>
-    Effect.all([challengesTo(nodeIds), topicsAbout(nodeIds)], { concurrency: 1 }).pipe(
+  /** What later statements said about each memory entry, and the topics it is about. */
+  const annotationsOf = (memoryEntryIds: ReadonlyArray<string>) =>
+    Effect.all([challengesTo(memoryEntryIds), topicsAbout(memoryEntryIds)], {
+      concurrency: 1,
+    }).pipe(
       Effect.map(([challenges, topics]) => {
-        const challengesByNode = Arr.groupBy(challenges, (row) => row.nodeId);
-        const topicsByNode = Arr.groupBy(topics, (row) => row.nodeId);
-        return (nodeId: string) => {
+        const challengesByEntry = Arr.groupBy(challenges, (row) => row.memoryEntryId);
+        const topicsByEntry = Arr.groupBy(topics, (row) => row.memoryEntryId);
+        return (memoryEntryId: string) => {
           const challengersWith = (status: "applied" | "unconfirmed") =>
             Arr.dedupe(
-              (challengesByNode[nodeId] ?? [])
+              (challengesByEntry[memoryEntryId] ?? [])
                 .filter((row) => row.status === status)
                 .map((row) => row.challengerId),
             );
           return {
             supersededBy: challengersWith("applied"),
             unconfirmedChallenges: challengersWith("unconfirmed"),
-            topics: Arr.dedupe((topicsByNode[nodeId] ?? []).map((row) => labelOf(row.topic))),
+            topics: Arr.dedupe(
+              (topicsByEntry[memoryEntryId] ?? []).map((row) => labelOf(row.topic)),
+            ),
           };
         };
       }),
     );
 
   /**
-   * The newest nodes that pass the page's filters. Each filter picks node ids in a subquery: joining
-   * the corrections made SQLite read every node's text before the limit.
+   * The newest memory entries that pass the page's filters. Each filter picks memory entry ids in a subquery: joining
+   * the corrections made SQLite read every memory entry's text before the limit.
    */
   const storedMemory = (
     { projectId, kindFilter, topic, challengedOnly, beforeSeq }: MemoryListing,
@@ -192,43 +197,45 @@ const memoryReads = Effect.gen(function* () {
   ) => {
     const isNarrowed = topic !== null || challengedOnly;
     // The plus keeps SQLite on the picked ids: a range on `seq` would read half the project instead.
-    const seq = sql.literal(isNarrowed || kindFilter === "curated" ? "+node.seq" : "node.seq");
+    const seq = sql.literal(
+      isNarrowed || kindFilter === "curated" ? "+memory_entry.seq" : "memory_entry.seq",
+    );
     const conditions = [
-      sql`node.project_id = ${projectId}`,
+      sql`memory_entry.project_id = ${projectId}`,
       meaningful,
       kindFilter === "curated" && !isNarrowed
-        ? sql`node.id IN (
-            SELECT node.id FROM nodes node
-            WHERE node.project_id = ${projectId} AND node.kind IN ('note', 'plan') AND ${meaningful}
+        ? sql`memory_entry.id IN (
+            SELECT memory_entry.id FROM memory_entries memory_entry
+            WHERE memory_entry.project_id = ${projectId} AND memory_entry.kind IN ('note', 'plan') AND ${meaningful}
             UNION ALL ${challengedIds}
-            UNION ALL SELECT node_id FROM interpretations WHERE kind IN ('corrects', 'retracts'))`
-        : sql.in("node.kind", filterKinds[kindFilter]),
+            UNION ALL SELECT memory_entry_id FROM interpretations WHERE kind IN ('corrects', 'retracts'))`
+        : sql.in("memory_entry.kind", filterKinds[kindFilter]),
       ...(topic === null
         ? []
         : [
-            sql`node.id IN (
-              SELECT e.from_id FROM nodes topic
-              JOIN edges e ON e.to_id = topic.id AND e.kind = 'about'
+            sql`memory_entry.id IN (
+              SELECT e.from_id FROM memory_entries topic
+              JOIN memory_links e ON e.to_id = topic.id AND e.kind = 'about'
               WHERE topic.project_id = ${projectId} AND topic.kind = 'topic'
                 AND lower(topic.text) = lower(${topic}))`,
           ]),
-      ...(challengedOnly ? [sql`node.id IN (${challengedIds})`] : []),
+      ...(challengedOnly ? [sql`memory_entry.id IN (${challengedIds})`] : []),
       ...(beforeSeq === null ? [] : [sql`${seq} < ${beforeSeq}`]),
-      ...within.terms.map((term) => sql`instr(lower(node.text), lower(${term})) > 0`),
-      sql`node.id NOT IN ${sql.in(within.excludeIds)}`,
+      ...within.terms.map((term) => sql`instr(lower(memory_entry.text), lower(${term})) > 0`),
+      sql`memory_entry.id NOT IN ${sql.in(within.excludeIds)}`,
     ];
     return SqlSchema.findAll({
       Request: Schema.Void,
       Result: StoredMemory,
       execute: () => sql`
-        SELECT node.seq, node.id AS "nodeId", node.project_id AS "projectId",
-          project.name AS "projectName", node.session_id AS "sessionId",
-          session.title AS "sessionTitle", node.kind, node.text, node.created_at AS "createdAt"
-        FROM nodes node
-        JOIN projects project ON project.id = node.project_id
-        LEFT JOIN sessions session ON session.id = node.session_id
+        SELECT memory_entry.seq, memory_entry.id AS "memoryEntryId", memory_entry.project_id AS "projectId",
+          project.name AS "projectName", memory_entry.session_id AS "sessionId",
+          session.title AS "sessionTitle", memory_entry.kind, memory_entry.text, memory_entry.created_at AS "createdAt"
+        FROM memory_entries memory_entry
+        JOIN projects project ON project.id = memory_entry.project_id
+        LEFT JOIN sessions session ON session.id = memory_entry.session_id
         WHERE ${sql.and(conditions)}
-        ORDER BY node.seq DESC
+        ORDER BY memory_entry.seq DESC
         LIMIT ${within.rowLimit}`,
     })();
   };
@@ -236,9 +243,9 @@ const memoryReads = Effect.gen(function* () {
   const itemsOf = Effect.fn("ProjectMemory.itemsOf")(function* (
     rows: ReadonlyArray<typeof StoredMemory.Type>,
   ) {
-    const annotationsFor = yield* annotationsOf(rows.map((row) => row.nodeId));
+    const annotationsFor = yield* annotationsOf(rows.map((row) => row.memoryEntryId));
     return rows.map(({ seq: _seq, text, ...row }): ProjectMemoryItem => {
-      const annotations = annotationsFor(row.nodeId);
+      const annotations = annotationsFor(row.memoryEntryId);
       return {
         ...row,
         ...annotations,
@@ -282,8 +289,8 @@ const memoryReads = Effect.gen(function* () {
       limit: isFiltered ? 80 : limit,
       rerank: true,
     });
-    const nodeIds = matches.map((match) => match.id);
-    const annotationsFor = yield* annotationsOf(nodeIds);
+    const memoryEntryIds = matches.map((match) => match.id);
+    const annotationsFor = yield* annotationsOf(memoryEntryIds);
     const titleRows = yield* sessionTitles(
       Arr.dedupe(matches.flatMap(({ sessionId }) => (sessionId === null ? [] : [sessionId]))),
     );
@@ -291,7 +298,7 @@ const memoryReads = Effect.gen(function* () {
       Iterable.map(titleRows, (row) => [row.id, row.title] as const),
     );
     const correcting = HashSet.fromIterable(
-      Iterable.map(yield* correctingAmong(nodeIds), (row) => row.nodeId),
+      Iterable.map(yield* correctingAmong(memoryEntryIds), (row) => row.memoryEntryId),
     );
     const ranked = Arr.filterMap(matches, (match) => {
       const { unconfirmedChallenges, topics, ...annotations } = annotationsFor(match.id);
@@ -313,7 +320,7 @@ const memoryReads = Effect.gen(function* () {
         supersededBy,
         unconfirmedChallenges,
         topics,
-        nodeId: match.id,
+        memoryEntryId: match.id,
         projectId: match.projectId,
         projectName: match.projectName,
         fromOtherProject: match.fromOtherProject,
@@ -340,7 +347,7 @@ const memoryReads = Effect.gen(function* () {
     if (!isFiltered || ranked.length === limit) return ranked;
     const rows = yield* storedMemory(listing, {
       terms: Arr.dedupe(query.split(/\s+/u)).slice(0, 6),
-      excludeIds: ranked.map((item) => item.nodeId),
+      excludeIds: ranked.map((item) => item.memoryEntryId),
       rowLimit: limit - ranked.length,
     });
     return [...ranked, ...(yield* itemsOf(rows))];

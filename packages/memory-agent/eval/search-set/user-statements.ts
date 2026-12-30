@@ -1,7 +1,7 @@
 /**
- * Needs in the shape of a run's own memory lookup. When a run's context is compacted, the app looks
+ * Needs in the shape of a run's own memory lookup. When a run's context is compacted, the engine looks
  * up memory with the latest user statements: the one the run answers first, then the ones before
- * it, joined and cut at 6,000 characters (`retrievalAppendix` in src/agent/chat.ts; a workflow run
+ * it, joined and cut at 6,000 characters (`relatedMemories` in src/agent/chat.ts; a workflow run
  * also adds its goal and plan, which the copy does not keep per run). That lookup reranks with the
  * same query.
  *
@@ -9,19 +9,19 @@
  * needs rarely have one (their statements are mostly short). So user statements are drawn in two
  * groups: `any` statement, and `long` ones whose query is longer than the reranker reads. Each is a
  * `recall` need (the judge reads the statements, latest last) with one `latest-first` item, the
- * app's query. The memory is what was stored before the first node of the run it started. They are
- * drawn in an order fixed by a hash of the user node's id, at most one per session over both groups.
+ * app's query. The memory is what was stored before the first memory entry of the run it started. They are
+ * drawn in an order fixed by a hash of the user memory entry's id, at most one per session over both groups.
  */
 import { Array as Arr, Console, Effect, HashSet, Iterable, Option, Order, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { rerankModel } from "../../src/memory/rerank/reranker.ts";
 import { namesSomethingExactly } from "../../src/memory/search.ts";
 import { sha256 } from "../../src/runtime/synchronous-crypto.ts";
-import { appRerankTokenizer } from "./app-reranker.ts";
+import { engineRerankTokenizer } from "./engine-reranker.ts";
 import { appendRows, languageOf, type Need, readRows, setFiles, textId } from "./files.ts";
-import { statementsBefore } from "./nodes.ts";
+import { statementsBefore } from "./memory-entries.ts";
 
-/** The longest lookup query, as the app cuts the joined statements. */
+/** The longest lookup query, as the engine cuts the joined statements. */
 const queryCharacters = 6_000;
 
 /**
@@ -42,7 +42,7 @@ const UserStatement = Schema.Struct({
   id: Schema.String,
   session_id: Schema.String,
   project_id: Schema.String,
-  /** The first node the run it started stored after it. */
+  /** The first memory entry the run it started stored after it. */
   next_seq: Schema.Finite,
 });
 type UserStatement = typeof UserStatement.Type;
@@ -68,13 +68,13 @@ export const writeUserStatements = Effect.fn("searchSet.userStatements")(functio
       Result: UserStatement,
       execute: () => sql`
         SELECT u.id, u.session_id, u.project_id, min(n.seq) AS next_seq
-        FROM nodes u JOIN nodes n ON n.run_id = u.run_id AND n.seq > u.seq
+        FROM memory_entries u JOIN memory_entries n ON n.run_id = u.run_id AND n.seq > u.seq
         WHERE u.kind = 'user' AND u.run_id IS NOT NULL
         GROUP BY u.id`,
     })(undefined),
     Order.mapInput(Order.String, (statement: UserStatement) => sha256(statement.id)),
   );
-  const tokenizer = yield* appRerankTokenizer(storage);
+  const tokenizer = yield* engineRerankTokenizer(storage);
   const queryTokens = (query: string) =>
     tokenizer.encode(query, { add_special_tokens: false }).length;
   const existing = HashSet.fromIterable(

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../src/agent/chat.ts";
-import { AgUiEvent } from "../src/loop/chunks.ts";
+import { AgUiEvent } from "../src/run-loop/chunks.ts";
 import type { ScriptedResponder } from "../src/testing/scripted-model.ts";
 import { sendStatement } from "./support/chat-client.ts";
 import { selectTestModel } from "./support/provider.ts";

@@ -18,10 +18,10 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, type SqlError, type Statement } from "effect/sql";
 import { NodeCrypto } from "@effect/platform-node";
-import { boardCallWrites } from "../sessions/app-notifications.ts";
-import type { BoardAttentionReason } from "./attention.ts";
-import { UserChange, UserChangeRequestStatus } from "../workflow/board-edit.ts";
-import { GoalTaskStatus } from "../workflow/goal-task.ts";
+import { plannerRequestWrites } from "../sessions/model-notices.ts";
+import type { PlannerRequestReason } from "./planner-requests.ts";
+import { UserChange, UserChangeRequestStatus } from "../goals/board-edit-rules.ts";
+import { GoalTaskStatus } from "../goals/goal-task.ts";
 import {
   GoalTaskFailure,
   GoalTaskPendingReason,
@@ -79,7 +79,7 @@ export interface BoardGoal {
  * Where a board's planner stands. `rounds` is how many times in a row the board woke it for work
  * (an open expected result, a replan, a failed Goal verification, a regression) while no new
  * expected result was met, and `met` how many were met then. `situation` is what Goal orchestration last
- * looked at, or null before its first look and after the user spoke: Goal orchestration calls the planner
+ * looked at, or null before its first look and after the user spoke: Goal orchestration asks the planner
  * once per situation.
  */
 export interface PlannerRounds {
@@ -267,7 +267,7 @@ const freshProgress: GoalTaskProgress = {
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const crypto = yield* SecureRandom.SecureRandom;
-  const boardCalls = boardCallWrites(sql);
+  const plannerRequests = plannerRequestWrites(sql);
   const now = Clock.currentTimeMillis;
   // Goal instances with a newly recorded result, for whoever waits on them in this process.
   const recorded = yield* PubSub.unbounded<string>();
@@ -292,7 +292,7 @@ const make = Effect.gen(function* () {
 
   /** Boards `k` with their Goal instance's session and its project. */
   const boards = sql`SELECT k.*, g.session_id, s.project_id FROM goal_boards k
-    JOIN workflow_goal_instances g ON g.goal_instance_id = k.goal_instance_id
+    JOIN goal_instances g ON g.goal_instance_id = k.goal_instance_id
     JOIN sessions s ON s.id = g.session_id`;
   /** Attempts `attempt` with their Goal instance's session. */
   const attempts = sql`SELECT attempt.goal_instance_id AS "goalInstanceId",
@@ -300,7 +300,7 @@ const make = Effect.gen(function* () {
       attempt.goal_version AS "goalVersion", attempt.plan_version AS "planVersion",
       attempt.result_json AS result, attempt.handled
     FROM goal_task_attempts attempt
-    JOIN workflow_goal_instances goal ON goal.goal_instance_id = attempt.goal_instance_id`;
+    JOIN goal_instances goal ON goal.goal_instance_id = attempt.goal_instance_id`;
   /** A `goal_tasks` row's progress as one JSON object. */
   const progressObject = sql`json_object('failureStreak', failure_streak, 'replans', replans,
     'generation', generation, 'notBefore', not_before, 'reason', json(reason),
@@ -422,13 +422,13 @@ const make = Effect.gen(function* () {
 
     /**
      * Records where the Goal's planner stands. `call` is given when the situation Goal orchestration looked
-     * at changed: the board's calls of the Goal that still wait are dropped, and the reasons in
+     * at changed: the board's planner requests of the Goal that still wait are dropped, and the reasons in
      * `call`, when there are any, wait as the new call. Both are stored together.
      */
     recordPlanner: (
       goal: Pick<BoardGoal, "goalInstanceId" | "sessionId">,
       planner: PlannerRounds,
-      call: Option.Option<ReadonlyArray<BoardAttentionReason>>,
+      call: Option.Option<ReadonlyArray<PlannerRequestReason>>,
     ) =>
       Effect.gen(function* () {
         const at = yield* now;
@@ -440,10 +440,10 @@ const make = Effect.gen(function* () {
           onNone: () => Effect.void,
           onSome: (reasons) =>
             Effect.flatMap(crypto.uuidV7(), (id) =>
-              boardCalls.replace({
+              plannerRequests.replace({
                 id,
                 sessionId: goal.sessionId,
-                call: { _tag: "BoardCall", goalInstanceId: goal.goalInstanceId, reasons },
+                request: { _tag: "PlannerRequest", goalInstanceId: goal.goalInstanceId, reasons },
               }),
             ),
         });
@@ -645,13 +645,13 @@ const make = Effect.gen(function* () {
       ),
 
     /** Records that Goal orchestration did an answered decision's follow-up. */
-    markDecisionFollowed: Effect.fn("GoalTaskAttempts.markDecisionFollowed")(function* (request: {
+    markDecisionApplied: Effect.fn("GoalTaskAttempts.markDecisionApplied")(function* (request: {
       readonly requestId: string;
       readonly goalInstanceId: string;
       readonly goalTaskId: string;
     }) {
       const at = yield* now;
-      yield* sql`INSERT OR IGNORE INTO developer_decision_followups
+      yield* sql`INSERT OR IGNORE INTO applied_developer_decisions
           (request_id, goal_instance_id, goal_task_id, created_at)
           VALUES (${request.requestId}, ${request.goalInstanceId}, ${request.goalTaskId}, ${at})`.pipe(
         Effect.mapError(failed("decision")),

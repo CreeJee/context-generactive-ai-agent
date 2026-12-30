@@ -41,12 +41,11 @@
       "includeEntryExports": true,
       // tests/support/{bundled-script,fake-mcp}.ts import `vite/rolldown`.
       "ignoreDependencies": ["vite"],
-      // Individual append-only migrations and the public imageRouteContracts alias stay exported.
+      // Individual append-only migrations stay exported.
       "ignoreIssues": {
         // The Lingui CLI loads its default export.
         "lingui.config.ts": ["exports"],
         "src/db/migrations.ts": ["exports"],
-        "src/providers/image-contracts.ts": ["duplicates"],
         // Tests read these through `export *` in tests/support, which Knip does not follow.
         "src/testing/{provider,run-cancellation,sql,test-env,wait-until}.ts": ["exports", "types"],
       },

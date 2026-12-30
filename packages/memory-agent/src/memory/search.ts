@@ -22,10 +22,10 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import { Embedder } from "./embedding/embedder.ts";
 import { Reranker } from "./rerank/reranker.ts";
 import { VectorIndex } from "./embedding/vector-index.ts";
-import { changeAuthoritySql } from "./changes.ts";
-import { Graph, type Hop, type Visit } from "./graph.ts";
-import { latestResolver, type LatestEvidence } from "./latest.ts";
-import { NodeKind, textWindow } from "./nodes.ts";
+import { changeAuthoritySql } from "./corrections.ts";
+import { MemoryLinkSearch, type Hop, type Visit } from "./link-search.ts";
+import { latestResolver, type LatestEvidence } from "./latest-statement.ts";
+import { MemoryEntryKind, textWindow } from "./entries.ts";
 import { ChunkSpan } from "./embedding/chunks.ts";
 import { maxVectorK, type NativeReadInput, ReadStage } from "./native-search/read-protocol.ts";
 import { NativeOwnerFailed } from "./native-search/worker-protocol.ts";
@@ -36,34 +36,34 @@ export interface FindInput {
   readonly query: string;
   /** The project the conversation belongs to. */
   readonly projectId: string;
-  /** Also search projects that have not opted out of cross-project recall. Default true. */
+  /** Also search projects that have not opted out of cross-project memory search. Default true. */
   readonly crossProject?: boolean;
   /** With `crossProject`, only these of the other projects, by id. Default: all of them. */
   readonly otherProjects?: readonly string[];
   readonly limit?: number;
   /**
-   * Only nodes stored before this seq are found or reached: what memory held when that node was
+   * Only memory entries stored before this seq are found or reached: what memory held when that memory entry was
    * stored, as interpreting a past statement needs. The matches' corrections are still today's.
    */
   readonly beforeSeq?: number;
   /**
    * Orders the top matches by the local reranker when it runs. Measured on find_memory questions
-   * and on recall questions (recent user statements joined, as compaction's retrieval asks).
+   * and on related-memory questions (recent user statements joined, as compaction's retrieval asks).
    * Interpretation keeps the fused order: its background searches would hold the worker that the
    * user's searches wait for.
    */
   readonly rerank?: boolean;
 }
 
-/** A project cross recall reads, under the label the model names it by in find_memory. */
-export interface RecallProject {
+/** A project cross-project memory search reads, under the label the model names it by in find_memory. */
+export interface MemorySearchProject {
   readonly id: string;
   readonly label: string;
 }
 
 export interface Match {
   readonly id: string;
-  readonly kind: NodeKind;
+  readonly kind: MemoryEntryKind;
   readonly projectId: string;
   readonly sessionId: string | null;
   /**
@@ -78,7 +78,7 @@ export interface Match {
   readonly agent: string | null;
   /**
    * A progress memo entry (`note`): an agent's own note, not anything the user confirmed, with the
-   * nodes it cites and the later entry of its session that replaced it, if one did.
+   * memory entries it cites and the later entry of its session that replaced it, if one did.
    */
   readonly memo?: {
     readonly label: "agent memo, not user-confirmed";
@@ -91,8 +91,8 @@ export interface Match {
   /** Exact original UTF-16 span. Pass start as read_evidence's offset. */
   readonly matchedSpan?: ChunkSpan & { readonly unit: "utf16" };
   readonly utility: number;
-  /** vector/text: matched the query directly. graph: reached by following edges from a match. */
-  readonly foundBy: "vector" | "text" | "graph";
+  /** vector/text: matched the query directly. link: reached by following memory links from a match. */
+  readonly foundBy: "vector" | "text" | "link";
   readonly path: readonly Hop[];
   readonly projectName: string;
   readonly fromOtherProject: boolean;
@@ -110,7 +110,7 @@ export interface Match {
 /** A search's matches, without the counts of what it has not covered. */
 export interface FoundMatches {
   readonly matches: readonly Match[];
-  /** False when more matches exist beyond `limit` or graph expansion stopped at its budget. */
+  /** False when more matches exist beyond `limit` or link expansion stopped at its budget. */
   readonly complete: boolean;
   /**
    * Search paths that failed and were skipped, e.g. vector search without the model, text matching
@@ -123,18 +123,18 @@ export interface FoundMatches {
 
 /**
  * What a search has not covered yet, for the model to judge a miss by. Counting it walks every
- * embeddable node, so only the searches that report it to the model count it, and they answer
+ * embeddable memory entry, so only the searches that report it to the model count it, and they answer
  * without it when the count is slow (`coverageWait`).
  */
 export interface SearchCoverage {
   /**
-   * Statements not embedded yet; they are only reachable by text match or graph edges, as tool calls
+   * Statements not embedded yet; they are only reachable by text match or memory links, as tool calls
    * and results always are.
    */
   readonly unindexed: number;
   /**
-   * Node changes the text index has not taken in yet, over every project: text and morph matching
-   * miss those nodes until it does. After a rebuild of the index this counts every node.
+   * Memory entry changes the text index has not taken in yet, over every project: text and morph matching
+   * miss those memory entries until it does. After a rebuild of the index this counts every memory entry.
    */
   readonly textUnindexed: number;
   /**
@@ -192,7 +192,7 @@ const coverageWait = Duration.seconds(2);
 const queryEmbedWait = Duration.seconds(2);
 /**
  * The seeds with the fused scores of `ranked` handed out again in its order: the reranker decides
- * the order among its candidates, and the fusion keeps the scale the graph walk's utility floor
+ * the order among its candidates, and the fusion keeps the scale the link walk's utility floor
  * reads.
  */
 function reorderSeeds(
@@ -275,7 +275,7 @@ export function namesSomethingExactly(query: string) {
   return exactCount > 0 && terms.length - exactCount <= 3;
 }
 
-const isToolArtifactKind = (kind: NodeKind) =>
+const isToolArtifactKind = (kind: MemoryEntryKind) =>
   kind === "tool_call" || kind === "tool_result" || kind === "file_observation";
 
 const toolRerankPenalty = 1;
@@ -285,7 +285,7 @@ const effectiveRerankScore = ({
   score,
   exact,
 }: {
-  readonly kind: NodeKind;
+  readonly kind: MemoryEntryKind;
   readonly score: number;
   readonly exact: boolean;
 }) => {
@@ -302,7 +302,7 @@ const termSpecificity = (term: string) =>
   isExactTerm(stripTermPunctuation(term)) ? 3 : term.length >= 3 ? 2 : 1;
 
 /**
- * Finds the UTF-16 span to read or rerank inside a node: the vector chunk span if available, or a
+ * Finds the UTF-16 span to read or rerank inside a memory entry: the vector chunk span if available, or a
  * window around the most discriminating query term whose first match extends past the opening
  * snippet.
  */
@@ -378,7 +378,7 @@ const ChainSource = Schema.Struct({
 });
 
 /**
- * How many text terms of each kind one search sends. A recall question joins recent statements (up to
+ * How many text terms of each kind one search sends. A related-memory question joins recent statements (up to
  * 6000 characters) into hundreds of terms, and each one widened the text query, so long questions
  * ran out of the 2 s budget. Real find_memory questions have
  * at most 8 of each. Morph terms are not capped: the lexical index splits the question itself and
@@ -430,7 +430,7 @@ export function searchTerms(query: string) {
   };
 }
 
-/** What the recall evaluation varies; the app searches with {@link searchTuning}. */
+/** What the memory search evaluation varies; the engine searches with {@link searchTuning}. */
 export interface SearchTuning {
   /** Rank by trigram and short substring matches too. */
   readonly text: boolean;
@@ -463,9 +463,9 @@ export interface SearchTuning {
 }
 
 /**
- * The app's tuning, measured against the real-use relevance set and eval:recall:
+ * The engine's tuning, measured against the real-use relevance set and eval:memory-search:
  * a heavier vector channel revived
- * related nodes the other channels pushed out of the top ranks; the appended merge of the
+ * related memory entries the other channels pushed out of the top ranks; the appended merge of the
  * other projects' ranks passed alone but lost MRR when combined with the heavier vector
  * channel, so it stays alternating.
  */
@@ -488,7 +488,7 @@ const make = (tuning: SearchTuning) =>
     const embedder = yield* Embedder;
     const reranker = yield* Reranker;
     const vectors = yield* VectorIndex;
-    const graph = yield* Graph;
+    const link = yield* MemoryLinkSearch;
     const scope = yield* Effect.scope;
     /**
      * `work`'s result if it comes within `wait`, else none. ONNX inference cannot be interrupted
@@ -509,8 +509,8 @@ const make = (tuning: SearchTuning) =>
       Request: Schema.String,
       Result: Challenge,
       execute: (id) => sql`
-        SELECT e.from_id, e.kind FROM edges e
-        JOIN nodes n ON n.id = e.from_id JOIN nodes t ON t.id = e.to_id
+        SELECT e.from_id, e.kind FROM memory_links e
+        JOIN memory_entries n ON n.id = e.from_id JOIN memory_entries t ON t.id = e.to_id
         WHERE e.to_id = ${id} AND e.kind IN ('corrects', 'retracts') AND ${authority}
         ORDER BY n.seq`,
     });
@@ -520,16 +520,16 @@ const make = (tuning: SearchTuning) =>
       Result: Schema.Struct({ count: Schema.Finite }),
       execute: (id) => sql`
         SELECT count(*) AS count FROM interpretations i
-        JOIN nodes n ON n.id = i.node_id JOIN nodes t ON t.id = i.target_id
+        JOIN memory_entries n ON n.id = i.memory_entry_id JOIN memory_entries t ON t.id = i.target_id
         WHERE i.target_id = ${id} AND i.status = 'unconfirmed'
           AND i.kind IN ('corrects', 'retracts') AND ${authority}
-          AND NOT EXISTS (SELECT 1 FROM edges e
-            WHERE e.from_id = i.node_id AND e.to_id = i.target_id AND e.kind = i.kind)`,
+          AND NOT EXISTS (SELECT 1 FROM memory_links e
+            WHERE e.from_id = i.memory_entry_id AND e.to_id = i.target_id AND e.kind = i.kind)`,
     });
     const sourceRow = SqlSchema.findOne({
       Request: Schema.String,
       Result: ChainSource,
-      execute: (id) => sql`SELECT id, seq, text, created_at FROM nodes WHERE id = ${id}`,
+      execute: (id) => sql`SELECT id, seq, text, created_at FROM memory_entries WHERE id = ${id}`,
     });
     // A failed read stops the search instead of hiding later changes.
     const storageRead = <A, E>(read: Effect.Effect<A, E>) =>
@@ -554,9 +554,9 @@ const make = (tuning: SearchTuning) =>
         ),
     });
 
-    const matchAuthority = sql.literal(changeAuthoritySql("source", "node"));
+    const matchAuthority = sql.literal(changeAuthoritySql("source", "memory_entry"));
     /**
-     * What a match shows besides its node, for every match in one read: its project's name, the
+     * What a match shows besides its memory entry, for every match in one read: its project's name, the
      * conversation a subagent's session runs under, its applied and unconfirmed changes, and for a
      * memo entry what it cites and the later entry that replaced it.
      */
@@ -564,40 +564,40 @@ const make = (tuning: SearchTuning) =>
       Request: Schema.Array(Schema.String),
       Result: MatchFacts,
       execute: (ids) => sql`
-        SELECT node.id AS "id",
-          coalesce(project.name, node.project_id) AS "projectName",
+        SELECT memory_entry.id AS "id",
+          coalesce(project.name, memory_entry.project_id) AS "projectName",
           session.parent_session_id AS "parentSessionId",
           subagent.name AS "agent",
           (SELECT json_group_array(
-              json_object('id', edge.from_id, 'relation', edge.kind) ORDER BY source.seq)
-            FROM edges edge JOIN nodes source ON source.id = edge.from_id
-            WHERE edge.to_id = node.id AND edge.kind IN ('corrects', 'retracts')
+              json_object('id', memory_link.from_id, 'relation', memory_link.kind) ORDER BY source.seq)
+            FROM memory_links memory_link JOIN memory_entries source ON source.id = memory_link.from_id
+            WHERE memory_link.to_id = memory_entry.id AND memory_link.kind IN ('corrects', 'retracts')
               AND ${matchAuthority}) AS "supersededBy",
           (SELECT count(*) FROM interpretations interpretation
-            JOIN nodes source ON source.id = interpretation.node_id
-            WHERE interpretation.target_id = node.id AND interpretation.status = 'unconfirmed'
-              AND interpretation.kind IN ('corrects', 'retracts') AND ${matchAuthority}
-              AND NOT EXISTS (SELECT 1 FROM edges applied
-                WHERE applied.from_id = interpretation.node_id
-                  AND applied.to_id = interpretation.target_id
-                  AND applied.kind = interpretation.kind)) AS "unconfirmedChallenges",
-          CASE WHEN node.kind = 'note' THEN json_object(
+            JOIN memory_entries source ON source.id = interpretation.memory_entry_id
+            WHERE interpretation.target_id = memory_entry.id AND interpretation.status = 'unconfirmed'
+AND interpretation.kind IN ('corrects', 'retracts') AND ${matchAuthority}
+AND NOT EXISTS (SELECT 1 FROM memory_links applied
+  WHERE applied.from_id = interpretation.memory_entry_id
+    AND applied.to_id = interpretation.target_id
+    AND applied.kind = interpretation.kind)) AS "unconfirmedChallenges",
+          CASE WHEN memory_entry.kind = 'note' THEN json_object(
             'evidence', json((SELECT json_group_array(cite.to_id ORDER BY cite.created_at, cite.rowid)
-              FROM edges cite WHERE cite.from_id = node.id AND cite.kind = 'cites')),
-            'replacedBy', (SELECT later.id FROM edges replacement
-              JOIN nodes later ON later.id = replacement.from_id
-              WHERE replacement.to_id = node.id AND replacement.kind = 'supersedes'
-                AND later.session_id = node.session_id AND later.seq > node.seq
-              ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
-        FROM nodes node
-        LEFT JOIN projects project ON project.id = node.project_id
-        LEFT JOIN sessions session ON session.id = node.session_id
+FROM memory_links cite WHERE cite.from_id = memory_entry.id AND cite.kind = 'cites')),
+            'replacedBy', (SELECT later.id FROM memory_links replacement
+JOIN memory_entries later ON later.id = replacement.from_id
+WHERE replacement.to_id = memory_entry.id AND replacement.kind = 'supersedes'
+  AND later.session_id = memory_entry.session_id AND later.seq > memory_entry.seq
+ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
+        FROM memory_entries memory_entry
+        LEFT JOIN projects project ON project.id = memory_entry.project_id
+        LEFT JOIN sessions session ON session.id = memory_entry.session_id
         LEFT JOIN subagents subagent
           ON session.parent_session_id IS NOT NULL AND session.id = 'subagent-' || subagent.id
-        WHERE node.id IN ${sql.in(ids)}`,
+        WHERE memory_entry.id IN ${sql.in(ids)}`,
     });
     /**
-     * The projects cross recall reads besides `projectId`, the one with the newest conversation
+     * The projects cross-project memory search reads besides `projectId`, the one with the newest conversation
      * first, each under a label the model can name it by: its name, or its name and folder when
      * another of them has the same name.
      */
@@ -609,7 +609,7 @@ const make = (tuning: SearchTuning) =>
             CASE WHEN count(*) OVER (PARTITION BY project.name) > 1
               THEN project.name || ' (' || project.root || ')' ELSE project.name END AS "label"
           FROM projects project
-          WHERE project.cross_recall_excluded = 0 AND project.id != ${projectId}
+          WHERE project.cross_project_memory_search_excluded = 0 AND project.id != ${projectId}
           ORDER BY (SELECT max(session.created_at) FROM sessions session
               WHERE session.project_id = project.id) DESC NULLS LAST,
             (SELECT max(session.rowid) FROM sessions session
@@ -620,19 +620,23 @@ const make = (tuning: SearchTuning) =>
     const ChunkSpans = Schema.Array(
       Schema.Struct({ vector_id: Schema.Finite, ...ChunkSpan.fields }),
     );
-    /** Spans of the matched chunk ids, in one read; one-vector nodes have none. */
+    /** Spans of the matched chunk ids, in one read; one-vector memory entries have none. */
     const chunkSpans = (vectorIds: readonly number[]) =>
       vectorIds.length === 0
         ? Effect.succeed([])
-        : sql`SELECT vector_id, start_offset AS start, end_offset AS end FROM node_vector_chunks
+        : sql`SELECT vector_id, start_offset AS start, end_offset AS end FROM memory_entry_vector_chunks
             WHERE embedder = ${embedder.identity} AND vector_id IN ${sql.in(vectorIds)}`.pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(ChunkSpans)),
           );
-    const NodeText = Schema.Struct({ id: Schema.String, kind: NodeKind, text: Schema.String });
-    const nodeTexts = SqlSchema.findAll({
+    const MemoryEntryText = Schema.Struct({
+      id: Schema.String,
+      kind: MemoryEntryKind,
+      text: Schema.String,
+    });
+    const memoryEntryTexts = SqlSchema.findAll({
       Request: Schema.Array(Schema.String),
-      Result: NodeText,
-      execute: (ids) => sql`SELECT id, kind, text FROM nodes WHERE id IN ${sql.in(ids)}`,
+      Result: MemoryEntryText,
+      execute: (ids) => sql`SELECT id, kind, text FROM memory_entries WHERE id IN ${sql.in(ids)}`,
     });
     /**
      * The seeds reordered by the reranker over the best of each channel's first ids; the fused order
@@ -649,7 +653,10 @@ const make = (tuning: SearchTuning) =>
       const candidates = rerankCandidates(input);
       if (candidates.length === 0) return input.seeds;
       const byId = HashMap.fromIterable(
-        Iterable.map(yield* storageRead(nodeTexts(candidates)), (row) => [row.id, row] as const),
+        Iterable.map(
+          yield* storageRead(memoryEntryTexts(candidates)),
+          (row) => [row.id, row] as const,
+        ),
       );
       const present = candidates.flatMap((id) =>
         byId.pipe(
@@ -708,7 +715,7 @@ const make = (tuning: SearchTuning) =>
 
     /**
      * The projects a search reads: `projectId` first, then, with `crossProject`, the others cross
-     * recall allows, or only those of them in `only`.
+     * memory search allows, or only those of them in `only`.
      */
     const allowedProjects = (projectId: string, crossProject: boolean, only?: readonly string[]) =>
       crossProject
@@ -970,22 +977,22 @@ const make = (tuning: SearchTuning) =>
             : fused;
         const vectorIds = HashSet.fromIterable(byVector);
 
-        const walk = yield* graph.traverse(seeds, {
+        const walk = yield* link.traverse(seeds, {
           budget: limit * 4,
           minUtility: 0.2,
           projectIds: allowed,
           includeEmpty: false,
           ...optionalProperty("beforeSeq", input.beforeSeq),
         });
-        const maxGraphToolsPerSeed = 2;
-        const graphToolRankFactor = 0.85;
-        const isGraphToolVisit = (visit: Visit) =>
-          visit.path.length > 0 && isToolArtifactKind(visit.node.kind);
+        const maxLinkedToolsPerSeed = 2;
+        const linkedToolRankFactor = 0.85;
+        const isLinkedToolVisit = (visit: Visit) =>
+          visit.path.length > 0 && isToolArtifactKind(visit.memoryEntry.kind);
         const [, rankedVisits] = EffectArray.mapAccum(
           walk.visits,
           HashMap.empty<string, number>(),
           (toolCounts, visit) => {
-            if (!isGraphToolVisit(visit)) {
+            if (!isLinkedToolVisit(visit)) {
               return [toolCounts, { visit, overflow: false, rankScore: visit.utility }] as const;
             }
             const count = Option.getOrElse(HashMap.get(toolCounts, visit.seedId), () => 0);
@@ -993,8 +1000,8 @@ const make = (tuning: SearchTuning) =>
               HashMap.set(toolCounts, visit.seedId, count + 1),
               {
                 visit,
-                overflow: count >= maxGraphToolsPerSeed,
-                rankScore: visit.utility * graphToolRankFactor,
+                overflow: count >= maxLinkedToolsPerSeed,
+                rankScore: visit.utility * linkedToolRankFactor,
               },
             ] as const;
           },
@@ -1010,7 +1017,7 @@ const make = (tuning: SearchTuning) =>
           Iterable.map(
             yield* storageRead(
               EffectArray.isReadonlyArrayNonEmpty(shownVisits)
-                ? matchFacts(shownVisits.map((visit) => visit.node.id))
+                ? matchFacts(shownVisits.map((visit) => visit.memoryEntry.id))
                 : Effect.succeed([]),
             ),
             (facts) => [facts.id, facts] as const,
@@ -1020,25 +1027,28 @@ const make = (tuning: SearchTuning) =>
           shownVisits,
           (visit) =>
             Effect.gen(function* () {
-              const facts = yield* Effect.fromOption(HashMap.get(factsById, visit.node.id), () =>
-                NativeMemorySearchFailed.make({ reason: "read-failed" }),
+              const facts = yield* Effect.fromOption(
+                HashMap.get(factsById, visit.memoryEntry.id),
+                () => NativeMemorySearchFailed.make({ reason: "read-failed" }),
               );
               const latestEvidence: LatestEvidence = EffectArray.isReadonlyArrayNonEmpty(
                 facts.supersededBy,
               )
-                ? yield* latest(visit.node.id)
+                ? yield* latest(visit.memoryEntry.id)
                 : { kind: "unchanged" };
               const matched = locateMatchWindow({
-                text: visit.node.text,
-                recordedSpan: Option.getOrUndefined(MutableHashMap.get(spans, visit.node.id)),
+                text: visit.memoryEntry.text,
+                recordedSpan: Option.getOrUndefined(
+                  MutableHashMap.get(spans, visit.memoryEntry.id),
+                ),
                 terms,
               });
               const start = matched?.start ?? 0;
               const match: Match = {
-                id: visit.node.id,
-                kind: visit.node.kind,
-                projectId: visit.node.projectId,
-                sessionId: visit.node.sessionId,
+                id: visit.memoryEntry.id,
+                kind: visit.memoryEntry.kind,
+                projectId: visit.memoryEntry.projectId,
+                sessionId: visit.memoryEntry.sessionId,
                 parentSessionId: facts.parentSessionId,
                 agent: facts.agent,
                 ...optionalProperty(
@@ -1047,8 +1057,8 @@ const make = (tuning: SearchTuning) =>
                     ? undefined
                     : { label: "agent memo, not user-confirmed" as const, ...facts.memo },
                 ),
-                createdAt: visit.node.createdAt,
-                snippet: textWindow(visit.node.text, start, snippetLength).text,
+                createdAt: visit.memoryEntry.createdAt,
+                snippet: textWindow(visit.memoryEntry.text, start, snippetLength).text,
                 ...optionalProperty(
                   "matchedSpan",
                   matched === undefined ? undefined : { ...matched, unit: "utf16" as const },
@@ -1056,13 +1066,13 @@ const make = (tuning: SearchTuning) =>
                 utility: Num.round(visit.utility, 3),
                 foundBy:
                   visit.path.length > 0
-                    ? "graph"
-                    : HashSet.has(vectorIds, visit.node.id)
+                    ? "link"
+                    : HashSet.has(vectorIds, visit.memoryEntry.id)
                       ? "vector"
                       : "text",
                 path: visit.path,
                 projectName: facts.projectName,
-                fromOtherProject: visit.node.projectId !== input.projectId,
+                fromOtherProject: visit.memoryEntry.projectId !== input.projectId,
                 supersededBy: facts.supersededBy,
                 unconfirmedChallenges: facts.unconfirmedChallenges,
                 latest: latestEvidence,
@@ -1091,7 +1101,7 @@ const make = (tuning: SearchTuning) =>
 
     /**
      * The matches alone, for a caller that shows the model no coverage, such as a run's own
-     * retrieval: counting it walked every embeddable node on each search.
+     * retrieval: counting it walked every embeddable memory entry on each search.
      */
     const findMatches = (input: FindInput) =>
       Effect.map(search(input, false), ({ found }) => found);
@@ -1099,13 +1109,13 @@ const make = (tuning: SearchTuning) =>
     return { find, findMatches, allowedProjects, otherProjects, latest };
   });
 
-/** Finds prior messages: vector and text matches seed a graph walk over the memory. */
+/** Finds prior messages: vector and text matches seed a link walk over the memory. */
 export class MemorySearch extends Context.Service<
   MemorySearch,
   Effect.Success<ReturnType<typeof make>>
 >()("memory-agent/memory/search/MemorySearch") {
   static readonly layer = Layer.effect(MemorySearch, make(searchTuning));
-  /** The search with some settings changed, for the recall evaluation. */
+  /** The search with some settings changed, for the memory search evaluation. */
   static readonly tuned = (tuning: Partial<SearchTuning>) =>
     Layer.effect(MemorySearch, make({ ...searchTuning, ...tuning }));
 }

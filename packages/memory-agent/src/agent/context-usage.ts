@@ -1,7 +1,7 @@
 import { Clock, DateTime, Duration, Effect } from "effect";
 import type { ChatMetadata, ChatMetadataFailed } from "../chat-store/metadata.ts";
-import { asRunFailed, type RunHook } from "../loop/run.ts";
-import { RunStore } from "../loop/store.ts";
+import { asRunFailed, type RunHook } from "../run-loop/run.ts";
+import { RunStore } from "../run-loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { Option, Schema } from "effect";
 import { contextUsageEvent, type CompactionStage, type ContextView } from "./run-state.ts";
@@ -63,7 +63,7 @@ export const contextView = ({
 }: {
   readonly usedTokens: number | null;
   readonly windowTokens: number;
-  /** The size at which the conversation's context engine compacts a request. */
+  /** The size at which the conversation's context strategy compacts a request. */
   readonly leaveOutAtTokens: number;
   readonly cachedTokens?: number | null;
   readonly compactionStage?: CompactionStage | null;
@@ -115,7 +115,7 @@ export const lastContextUsageEffect = (input: {
 /**
  * Keeps how much each model request of a run read, in the run store's chat metadata, and tells the
  * page as it happens. The window and its provenance are read on each request from the current
- * model catalog.
+ * model list.
  */
 export const contextUsageHook = (options: {
   readonly windowTokens: Effect.Effect<number>;

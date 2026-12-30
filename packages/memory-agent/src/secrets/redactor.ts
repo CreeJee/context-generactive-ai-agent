@@ -29,7 +29,7 @@ import { placeholderOf, type HiddenSpan, type RedactedView } from "./restore.ts"
  *   thirty more. Its rules are exact, so hashes, UUIDs and commit ids are left alone, and the
  *   documented example keys (AWS's `AKIAIOSFODNN7EXAMPLE`) are not reported.
  * - A value printed next to a credential-looking name (`API_KEY=…`, `"password": "…"`) is hidden
- *   whatever its format. This covers keys no rule knows, like this app's own Kagi key.
+ *   whatever its format. This covers keys no rule knows, like this engine's own Kagi key.
  *
  * Names alone never decide: a model cannot tell which environment variables are secret, and
  * neither can a list of names. What is hidden is a value that was actually printed.

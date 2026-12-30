@@ -1,15 +1,15 @@
-//! Which node each vector of the index belongs to, and what holds that node: its conversation, or
+//! Which memory entry each vector of the index belongs to, and what holds that memory entry: its conversation, or
 //! its project when it has none. A read builds its allowlist
 //! from here instead of from SQLite, then checks only its hits against the snapshot.
 //!
-//! A conversation never changes (`nodes` triggers forbid it), and a fold moves whole conversations
+//! A conversation never changes (`memory_entries` triggers forbid it), and a fold moves whole conversations
 //! between projects, so a vector held by its conversation stays found under the conversation's
-//! current project. A node outside a conversation is never folded: a project holding one is not
+//! current project. A memory entry outside a conversation is never folded: a project holding one is not
 //! folded. What is held here may still be stale (a vector not committed yet, or one waiting to be
 //! removed): the read's check against SQLite drops those hits.
 use std::collections::HashMap;
 
-/// What holds a node: its conversation, or its project when it has none.
+/// What holds a memory entry: its conversation, or its project when it has none.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Holder {
     Session(String),
@@ -18,7 +18,7 @@ pub(crate) enum Holder {
 
 #[derive(Default)]
 pub(crate) struct Owners {
-    /// Each holder's vectors, vector id to parent node seq.
+    /// Each holder's vectors, vector id to parent memory entry seq.
     groups: HashMap<Holder, HashMap<u64, u64>>,
     /// The holder of each vector, to remove it.
     holder_of: HashMap<u64, Holder>,
@@ -44,7 +44,7 @@ impl Owners {
             }
         }
     }
-    /// The vectors `holder` holds, vector id to parent node seq.
+    /// The vectors `holder` holds, vector id to parent memory entry seq.
     pub(crate) fn group(&self, holder: &Holder) -> Option<&HashMap<u64, u64>> {
         self.groups.get(holder)
     }

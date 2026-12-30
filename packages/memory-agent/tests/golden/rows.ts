@@ -10,8 +10,8 @@ import {
   Schema,
 } from "effect";
 import { expect } from "vite-plus/test";
-import { HandoffState, modelHandoffNamespace } from "../../src/agent/handoff-state.ts";
-import { handoffHistory } from "../../src/agent/model-handoff.ts";
+import { ModelHandoffState, modelHandoffNamespace } from "../../src/agent/model-handoff-state.ts";
+import { modelHandoffHistory } from "../../src/agent/model-handoff.ts";
 import { StoredMessage } from "../../src/chat-store/schema.ts";
 import {
   migrateInterruptPayload,
@@ -19,7 +19,7 @@ import {
   migrateUsage,
 } from "../../src/chat-store/tanstack-migration.ts";
 import { JsonValue } from "../../src/json.ts";
-import { currentStatesSql, revisionStateSql } from "../../src/workflow/state-rows.ts";
+import { currentStatesSql, revisionStateSql } from "../../src/goals/state-rows.ts";
 import { sqlAll } from "../support/sql.ts";
 
 /**
@@ -218,43 +218,43 @@ const conversationRows = Effect.fnUntraced(function* (sessionId: string) {
     execution: yield* rows(
       `SELECT state, run_id, goal_version, plan_version, retry_at, reason, detail,
          (SELECT json_group_array(x.value ORDER BY x.position)
-           FROM workflow_blocker_evidence x WHERE x.session_id = e.session_id) AS evidence
-       FROM workflow_executions e WHERE e.session_id = ?`,
+           FROM goal_blocker_evidence x WHERE x.session_id = e.session_id) AS evidence
+       FROM goal_executions e WHERE e.session_id = ?`,
       sessionId,
     ),
     summary: yield* rows(
-      `SELECT text, next_statement, next_statement_node_id, next_call_id FROM session_summaries
+      `SELECT text, next_statement, next_statement_memory_entry_id, next_call_id FROM session_summaries
        WHERE session_id = ?`,
       sessionId,
     ),
-    nodes: yield* rows(
-      "SELECT kind, run_id, text, detail FROM nodes WHERE session_id = ? ORDER BY seq",
+    memoryEntries: yield* rows(
+      "SELECT kind, run_id, text, detail FROM memory_entries WHERE session_id = ? ORDER BY seq",
       sessionId,
     ),
     subagents: yield* rows(
-      `SELECT id, name, instructions, status, parent_run_id, last_task, last_answer, error
+      `SELECT id, name, instructions, status, parent_run_id, last_request, last_answer, error
        FROM subagents WHERE session_id = ? ORDER BY rowid`,
       sessionId,
     ),
-    tasks: yield* rows(
-      `SELECT id, parent_task_id, parent_run_id, parent_tool_call_id, agent_id, agent_name, status,
-         title, request FROM work_tasks WHERE origin_session_id = ? ORDER BY rowid`,
+    delegations: yield* rows(
+      `SELECT id, parent_delegation_id, parent_run_id, parent_tool_call_id, agent_id, agent_name, status,
+         title, request FROM agent_delegations WHERE origin_session_id = ? ORDER BY rowid`,
       sessionId,
     ),
     attempts: yield* rows(
-      `SELECT a.task_id, a.attempt_number, a.chat_run_id, a.thread_id, a.status, a.resume_reason,
+      `SELECT a.delegation_id, a.attempt_number, a.chat_run_id, a.thread_id, a.status, a.resume_reason,
          a.resumability, a.failure
-       FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
+       FROM agent_run_attempts a JOIN agent_delegations t ON t.id = a.delegation_id
        WHERE t.origin_session_id = ? ORDER BY a.rowid`,
       sessionId,
     ),
-    notifications: yield* rows(
-      `SELECT json_extract(payload, '$.taskId') AS task_id,
+    notices: yield* rows(
+      `SELECT json_extract(payload, '$.delegationId') AS delegation_id,
          json_extract(payload, '$.parentRunId') AS parent_run_id,
          json_extract(payload, '$.kind') AS kind, json_extract(payload, '$.summary') AS summary,
          json_extract(payload, '$.detail') AS payload, delivered_run_id AS delivered_to_run_id
-       FROM app_notifications
-       WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
+       FROM model_notices
+       WHERE session_id = ? AND sender = 'delegation' AND json_extract(payload, '$.type') = 'DelegationStatus'
        ORDER BY rowid`,
       sessionId,
     ),
@@ -266,19 +266,19 @@ const conversationRows = Effect.fnUntraced(function* (sessionId: string) {
        FROM queued_messages q WHERE session_id = ? ORDER BY seq`,
       sessionId,
     ),
-    workflow: yield* rows(
+    goalState: yield* rows(
       `SELECT ${revisionStateSql("r")} AS state_json FROM ${currentStatesSql}
        WHERE w.session_id = ?`,
       sessionId,
     ),
     bindings: yield* rows(
-      `SELECT b.run_id, b.goal_version, b.plan_version FROM workflow_run_bindings b
+      `SELECT b.run_id, b.goal_version, b.plan_version FROM goal_run_bindings b
        WHERE b.session_id = ? ORDER BY ${runOrder("b")}`,
       sessionId,
     ),
     events: toolResultsInIdOrder(
       yield* rows(
-        `SELECT run_id, event_json FROM workflow_run_log_entries
+        `SELECT run_id, event_json FROM run_log_entries
          WHERE run_id IN ${inList(runList.length)} ORDER BY cursor`,
         ...runList,
       ),
@@ -328,11 +328,11 @@ export const withoutChunkMetadata = (chunk: JsonValue): JsonValue => {
   return Object.fromEntries(Object.entries(chunk).flatMap(([key, value]) => entry(key, value)));
 };
 
-const HandoffRow = Schema.Struct({
+const ModelHandoffRow = Schema.Struct({
   messages: Schema.fromJsonString(Schema.Array(StoredMessage)),
-  value: Schema.fromJsonString(HandoffState),
+  value: Schema.fromJsonString(ModelHandoffState),
 });
-const decodeHandoffRow = Schema.decodeUnknownEffect(HandoffRow);
+const decodeModelHandoffRow = Schema.decodeUnknownEffect(ModelHandoffRow);
 
 /**
  * The conversation's rows, which hold nothing the TanStack migration (src/chat-store/tanstack-migration.ts)
@@ -347,7 +347,7 @@ export const migratedRows = Effect.fnUntraced(function* (sessionId: string) {
     runs: migrateColumn(migrated.runs, "usage", migrateUsage(false)),
     interrupts: migrateColumn(migrated.interrupts, "payload", migrateInterruptPayload),
   };
-  // Handoff anchors are fingerprints, which normalizing hides; the replay below checks them.
+  // ModelHandoff anchors are fingerprints, which normalizing hides; the replay below checks them.
   expect(normalized(migrated, [])).toEqual(normalized(expected, []));
   const handoffs = yield* sqlAll(
     `SELECT ${transcript("t")} AS messages, m.value FROM chat_threads t
@@ -358,10 +358,10 @@ export const migratedRows = Effect.fnUntraced(function* (sessionId: string) {
   yield* Effect.forEach(
     handoffs,
     (row) =>
-      Effect.flatMap(decodeHandoffRow(row), ({ messages, value }) =>
-        HandoffState.match(value, {
+      Effect.flatMap(decodeModelHandoffRow(row), ({ messages, value }) =>
+        ModelHandoffState.match(value, {
           baseline: () => Effect.succeed([]),
-          handoff: (saved) => handoffHistory(messages, saved, () => null),
+          handoff: (saved) => modelHandoffHistory(messages, saved, () => null),
         }),
       ),
     { concurrency: 1 },

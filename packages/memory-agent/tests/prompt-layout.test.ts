@@ -6,9 +6,9 @@ describe("prompt layout", () => {
     expect(
       promptLayout(
         ["standing-b", "standing-a"],
-        ["date", "workflow", "notifications"],
+        ["date", "workflow", "notices"],
         ["role", "project"],
       ),
-    ).toEqual(["standing-b", "standing-a", "role", "project", "date", "workflow", "notifications"]);
+    ).toEqual(["standing-b", "standing-a", "role", "project", "date", "workflow", "notices"]);
   });
 });

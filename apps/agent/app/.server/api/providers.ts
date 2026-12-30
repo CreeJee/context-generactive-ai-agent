@@ -2,28 +2,28 @@ import { Effect, Match, Struct } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
 import {
   ActiveProvider,
-  AppEvents,
+  ChangeEvents,
   AuthConnectionState,
-  clearRoleAccountPins,
-  GlobalConfig,
+  clearRoleAccounts,
+  GlobalSettings,
   logFailure,
   OAuthAccountLogins,
-  OAuthProfiles,
-  OpenAICompatibleSettings,
+  OAuthAccounts,
+  CompatibleEndpointSettings,
   providerConnection,
   ProviderRegistry,
   type SubscriptionAccountProvider,
   SubscriptionQuota,
 } from "memory-agent";
 import {
-  AppApi,
+  EngineApi,
   type ProviderAuthState,
   type SubscriptionAccountCommand,
   SubscriptionAccountsView,
-} from "memory-agent/app-api";
+} from "memory-agent/engine-api";
 import { accountRefusal } from "../account-failures.ts";
-import { compatibleAccountAction, compatibleAccounts } from "../compatible-handlers.ts";
-import { compatibleModelRefresh } from "../compatible-model-refresh.ts";
+import { compatibleEndpointAction, compatibleEndpoints } from "../compatible-endpoint-handlers.ts";
+import { compatibleEndpointModelRefresh } from "../compatible-endpoint-model-refresh.ts";
 
 /** The page receives a pending login's URL as `authUrl`. */
 export const browserState = (state: AuthConnectionState): ProviderAuthState =>
@@ -32,14 +32,14 @@ export const browserState = (state: AuthConnectionState): ProviderAuthState =>
     : state;
 
 /**
- * Copies the provider's legacy login into a profile. If the vault is unavailable, the legacy
+ * Copies the provider's legacy login into an account. If the vault is unavailable, the legacy
  * connection stays usable and the next read retries the copy; the request never fails for it.
  */
 const importLegacyLogin = (
-  profiles: OAuthProfiles["Service"],
+  accounts: OAuthAccounts["Service"],
   provider: SubscriptionAccountProvider,
 ) =>
-  profiles
+  accounts
     .importLegacy(provider)
     .pipe(Effect.catch(logFailure("Legacy OAuth account import failed")));
 
@@ -61,14 +61,14 @@ const providerRefusal = {
   ProviderOperationFailed: () => Effect.fail({ error: "auth_failed" } as const),
 };
 
-/** The auth group of `AppApi` (`/api/auth`). */
+/** The auth group of `EngineApi` (`/api/auth`). */
 export const AuthApiHandlers = HttpApiBuilder.group(
-  AppApi,
+  EngineApi,
   "auth",
   Effect.fn(function* (handlers) {
     const registry = yield* ProviderRegistry;
-    const profiles = yield* OAuthProfiles;
-    const events = yield* AppEvents;
+    const accounts = yield* OAuthAccounts;
+    const events = yield* ChangeEvents;
     const active = yield* ActiveProvider;
 
     return handlers.handleAll({
@@ -78,7 +78,7 @@ export const AuthApiHandlers = HttpApiBuilder.group(
           const configured = yield* registry.get(provider);
           // Migrate when the sidebar first checks this provider.
           yield* Match.valueTags(providerConnection(provider), {
-            subscription: ({ accountProvider }) => importLegacyLogin(profiles, accountProvider),
+            subscription: ({ accountProvider }) => importLegacyLogin(accounts, accountProvider),
             "compatible-endpoint": () => Effect.void,
           });
           return browserState(yield* configured.auth.status);
@@ -111,37 +111,37 @@ export const AuthApiHandlers = HttpApiBuilder.group(
   }),
 );
 
-/** The accounts group of `AppApi` (`/api/accounts/*`). */
+/** The accounts group of `EngineApi` (`/api/accounts/*`). */
 export const AccountsApiHandlers = HttpApiBuilder.group(
-  AppApi,
+  EngineApi,
   "accounts",
   Effect.fn(function* (handlers) {
-    const profiles = yield* OAuthProfiles;
+    const accounts = yield* OAuthAccounts;
     const logins = yield* OAuthAccountLogins;
-    const events = yield* AppEvents;
+    const events = yield* ChangeEvents;
     const quota = yield* SubscriptionQuota;
-    const compatibleSettings = yield* OpenAICompatibleSettings;
-    const config = yield* GlobalConfig;
+    const compatibleEndpointSettings = yield* CompatibleEndpointSettings;
+    const config = yield* GlobalSettings;
 
     /**
      * Releases role slots whose pinned `account` was removed so they fall back to the provider's
      * selected account. Pages showing role models read them again when a slot changed.
      */
-    const releaseRolePins = (provider: SubscriptionAccountProvider, accountId: string) =>
+    const clearRolesOfAccount = (provider: SubscriptionAccountProvider, accountId: string) =>
       Effect.gen(function* () {
-        const { patch, changed } = clearRoleAccountPins(yield* config.read, provider, accountId);
+        const { patch, changed } = clearRoleAccounts(yield* config.read, provider, accountId);
         if (changed.length === 0) return;
         yield* config.update(patch);
         yield* Effect.all(
           [
             events.publishGlobal("boardSettings"),
-            events.publishGlobal("skillRouter"),
+            events.publishGlobal("skillSelection"),
             events.publishGlobal("improvementModel"),
           ],
           { concurrency: 1 },
         );
       }).pipe(
-        Effect.catchTag("GlobalConfigFailed", () =>
+        Effect.catchTag("GlobalSettingsFailed", () =>
           Effect.fail({ error: "account_store_unavailable" } as const),
         ),
       );
@@ -165,19 +165,19 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
           cancel: ({ provider }) => logins.cancel(provider),
           select: ({ provider, accountId }) =>
             checkAccountId(accountId).pipe(
-              Effect.andThen(profiles.select(provider, accountId)),
-              Effect.andThen(logins.profiles(provider)),
+              Effect.andThen(accounts.select(provider, accountId)),
+              Effect.andThen(logins.accounts(provider)),
             ),
           remove: ({ provider, accountId }) =>
             checkAccountId(accountId).pipe(
-              Effect.andThen(profiles.remove(provider, accountId)),
-              Effect.andThen(releaseRolePins(provider, accountId)),
-              Effect.andThen(logins.profiles(provider)),
+              Effect.andThen(accounts.remove(provider, accountId)),
+              Effect.andThen(clearRolesOfAccount(provider, accountId)),
+              Effect.andThen(logins.accounts(provider)),
             ),
           rename: ({ provider, accountId, label }) =>
             Effect.all([checkLabel(label), checkAccountId(accountId)], { concurrency: 1 }).pipe(
-              Effect.andThen(profiles.rename(provider, accountId, label)),
-              Effect.andThen(logins.profiles(provider)),
+              Effect.andThen(accounts.rename(provider, accountId, label)),
+              Effect.andThen(logins.accounts(provider)),
             ),
         }),
         Effect.map((accounts) => SubscriptionAccountsView.make(accounts)),
@@ -189,18 +189,22 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
       list: ({ query: { provider } }) =>
         Match.valueTags(providerConnection(provider), {
           subscription: ({ accountProvider }) =>
-            importLegacyLogin(profiles, accountProvider).pipe(
-              Effect.andThen(logins.profiles(accountProvider)),
+            importLegacyLogin(accounts, accountProvider).pipe(
+              Effect.andThen(logins.accounts(accountProvider)),
               Effect.map((accounts) => SubscriptionAccountsView.make(accounts)),
-              Effect.catchTag("OAuthProfileStoreFailed", () =>
+              Effect.catchTag("OAuthAccountStoreFailed", () =>
                 Effect.fail({ error: "account_list_unavailable" } as const),
               ),
             ),
           "compatible-endpoint": () =>
-            Effect.provideService(compatibleAccounts, OpenAICompatibleSettings, compatibleSettings),
+            Effect.provideService(
+              compatibleEndpoints,
+              CompatibleEndpointSettings,
+              compatibleEndpointSettings,
+            ),
         }),
       action: ({ payload }) => {
-        // Models are listed per endpoint and profile, so an editor's model list follows them.
+        // Models are listed per endpoint and account, so an editor's model list follows them.
         // A test changes nothing, and a login is heard as `auth` when it ends.
         const modelsChanged = Effect.when(
           events.publishGlobal("models"),
@@ -208,9 +212,9 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
         );
         return payload.provider === "openai-compatible"
           ? Effect.provideService(
-              compatibleAccountAction(payload),
-              OpenAICompatibleSettings,
-              compatibleSettings,
+              compatibleEndpointAction(payload),
+              CompatibleEndpointSettings,
+              compatibleEndpointSettings,
             ).pipe(Effect.tap(() => modelsChanged))
           : subscriptionAction(payload).pipe(Effect.tap(() => modelsChanged));
       },
@@ -226,19 +230,19 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
   }),
 );
 
-/** The models group of `AppApi` (`/api/models/*`). */
+/** The models group of `EngineApi` (`/api/models/*`). */
 export const ModelsApiHandlers = HttpApiBuilder.group(
-  AppApi,
+  EngineApi,
   "models",
   Effect.fn(function* (handlers) {
     const registry = yield* ProviderRegistry;
-    const events = yield* AppEvents;
+    const events = yield* ChangeEvents;
     const active = yield* ActiveProvider;
-    const refreshCompatibleModels = yield* compatibleModelRefresh(
-      yield* OpenAICompatibleSettings,
+    const refreshCompatibleEndpointModels = yield* compatibleEndpointModelRefresh(
+      yield* CompatibleEndpointSettings,
       Effect.asVoid(events.publishGlobal("models")),
     );
-    const catalogRefusal = {
+    const modelListRefusal = {
       ProviderUnavailable: () => Effect.fail({ error: "provider_unavailable" } as const),
       ProviderOperationFailed: () => Effect.fail({ error: "model_list_failed" } as const),
     };
@@ -257,26 +261,26 @@ export const ModelsApiHandlers = HttpApiBuilder.group(
             } as const);
           const models = yield* configured.models.list;
           if (provider === "openai-compatible")
-            yield* Effect.forkDetach(refreshCompatibleModels({ account, models }));
+            yield* Effect.forkDetach(refreshCompatibleEndpointModels({ account, models }));
           return {
             models,
             // The settings file failing to read stays a 500, as before.
             selected: yield* Effect.orDie(configured.models.selected),
           };
-        }).pipe(Effect.catchTags(catalogRefusal)),
+        }).pipe(Effect.catchTags(modelListRefusal)),
       selection: () =>
         // The settings file failing to read stays a 500, as in `list`.
         active.selected.pipe(
-          Effect.catchTag("GlobalConfigFailed", Effect.die),
+          Effect.catchTag("GlobalSettingsFailed", Effect.die),
           Effect.map((selected) => ({ selected })),
-          Effect.catchTag("ProviderUnavailable", catalogRefusal.ProviderUnavailable),
+          Effect.catchTag("ProviderUnavailable", modelListRefusal.ProviderUnavailable),
         ),
       select: ({ params: { model }, payload: { provider, reasoningEffort } }) =>
         registry.get(provider).pipe(
           Effect.flatMap((configured) => configured.models.select(model, reasoningEffort)),
           Effect.tap(() => events.publishGlobal("models")),
           Effect.catchTags({
-            ...catalogRefusal,
+            ...modelListRefusal,
             ModelUnavailable: (unavailable) =>
               Effect.fail({
                 error: "model_unavailable",

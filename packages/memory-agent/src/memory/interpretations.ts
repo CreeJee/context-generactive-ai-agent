@@ -1,20 +1,20 @@
 import { Array as EffectArray, DateTime, Context, Effect, Layer, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { changeAuthoritySql } from "./changes.ts";
-import { meaningfulNodeFilter } from "./quality.ts";
-import { edgeWeights } from "./edges.ts";
-import { nodeJsonSql } from "./nodes.ts";
-import { Node } from "./nodes.ts";
+import { changeAuthoritySql } from "./corrections.ts";
+import { meaningfulEntryFilter } from "./maintenance-rules.ts";
+import { memoryLinkWeights } from "./links.ts";
+import { memoryEntryJsonSql } from "./entries.ts";
+import { MemoryEntry } from "./entries.ts";
 
 const InterpretedKind = Schema.Literals(["about", "corrects", "retracts", "related"]);
 type InterpretedKind = typeof InterpretedKind.Type;
 
 /** A conclusion of llm-interpret about one statement. */
 export const Interpretation = Schema.Struct({
-  nodeId: Schema.String,
+  memoryEntryId: Schema.String,
   kind: InterpretedKind,
   targetId: Schema.String,
-  /** applied: also an llm edge. unconfirmed: the target was unclear; a question, not a fact. */
+  /** applied: also an llm memory link. unconfirmed: the target was unclear; a question, not a fact. */
   status: Schema.Literals(["applied", "unconfirmed"]),
   reason: Schema.String,
   model: Schema.String,
@@ -24,7 +24,7 @@ export type Interpretation = typeof Interpretation.Type;
 
 /** An unconfirmed correction or retraction, with the statement that may make it. */
 export const PendingChange = Schema.Struct({
-  source: Schema.fromJsonString(Node),
+  source: Schema.fromJsonString(MemoryEntry),
   targetId: Schema.String,
   relation: Schema.Literals(["corrects", "retracts"]),
   reason: Schema.String,
@@ -32,7 +32,7 @@ export const PendingChange = Schema.Struct({
 export type PendingChange = typeof PendingChange.Type;
 
 const Row = Schema.Struct({
-  node_id: Schema.String,
+  memory_entry_id: Schema.String,
   kind: InterpretedKind,
   target_id: Schema.String,
   status: Schema.Literals(["applied", "unconfirmed"]),
@@ -41,7 +41,7 @@ const Row = Schema.Struct({
   created_at: Schema.String,
 });
 const toInterpretation = (row: typeof Row.Type): Interpretation => ({
-  nodeId: row.node_id,
+  memoryEntryId: row.memory_entry_id,
   kind: row.kind,
   targetId: row.target_id,
   status: row.status,
@@ -61,10 +61,13 @@ const mapStoreFailure = <A, E>(effect: Effect.Effect<A, E>) =>
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const validEndpoints = SqlSchema.findOne({
-    Request: Schema.Struct({ nodeId: Schema.String, targetId: Schema.String }),
+    Request: Schema.Struct({ memoryEntryId: Schema.String, targetId: Schema.String }),
     Result: Schema.Struct({ count: Schema.Finite }),
-    execute: ({ nodeId, targetId }) => sql`SELECT count(*) AS count FROM nodes node
-      WHERE node.id IN (${nodeId}, ${targetId}) AND ${sql.literal(meaningfulNodeFilter)}`,
+    execute: ({
+      memoryEntryId,
+      targetId,
+    }) => sql`SELECT count(*) AS count FROM memory_entries memory_entry
+      WHERE memory_entry.id IN (${memoryEntryId}, ${targetId}) AND ${sql.literal(meaningfulEntryFilter)}`,
   });
   const targetingRows = SqlSchema.findAll({
     Request: Schema.Struct({
@@ -79,23 +82,23 @@ const make = Effect.gen(function* () {
     Request: Schema.Array(Schema.String),
     Result: PendingChange,
     execute: (targetIds) => sql`
-      SELECT ${sql.literal(nodeJsonSql("source_node"))} AS source,
+      SELECT ${sql.literal(memoryEntryJsonSql("source_entry"))} AS source,
         interpretation.target_id AS "targetId", interpretation.kind AS relation,
         interpretation.reason
       FROM interpretations interpretation
-      JOIN nodes source_node ON source_node.id = interpretation.node_id
-      JOIN nodes target_node ON target_node.id = interpretation.target_id
+      JOIN memory_entries source_entry ON source_entry.id = interpretation.memory_entry_id
+      JOIN memory_entries target_entry ON target_entry.id = interpretation.target_id
       WHERE interpretation.status = 'unconfirmed'
         AND interpretation.kind IN ('corrects', 'retracts')
         AND interpretation.target_id IN ${sql.in(targetIds)}
-        AND ${sql.literal(changeAuthoritySql("source_node", "target_node"))}
+        AND ${sql.literal(changeAuthoritySql("source_entry", "target_entry"))}
       ORDER BY interpretation.id`,
   });
 
   return {
     /**
-     * Records a conclusion. An applied one also becomes an llm edge from the statement to its target,
-     * so graph walks and traces follow it; an unconfirmed one stays a question.
+     * Records a conclusion. An applied one also becomes an llm memory link from the statement to its target,
+     * so link searches and traces follow it; an unconfirmed one stays a question.
      */
     record: (interpretation: Omit<Interpretation, "createdAt">) =>
       mapStoreFailure(
@@ -103,7 +106,7 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const createdAt = DateTime.formatIso(yield* DateTime.now);
             yield* sql`INSERT INTO interpretations ${sql.insert({
-              node_id: interpretation.nodeId,
+              memory_entry_id: interpretation.memoryEntryId,
               kind: interpretation.kind,
               target_id: interpretation.targetId,
               status: interpretation.status,
@@ -112,8 +115,8 @@ const make = Effect.gen(function* () {
               created_at: createdAt,
             })}`;
             yield* Effect.when(
-              sql`INSERT INTO edges VALUES (${interpretation.nodeId}, ${interpretation.targetId},
-                ${interpretation.kind}, 'llm', ${edgeWeights[interpretation.kind]}, ${createdAt})
+              sql`INSERT INTO memory_links VALUES (${interpretation.memoryEntryId}, ${interpretation.targetId},
+                ${interpretation.kind}, 'llm', ${memoryLinkWeights[interpretation.kind]}, ${createdAt})
                 ON CONFLICT DO NOTHING`,
               Effect.succeed(interpretation.status === "applied"),
             );
@@ -122,7 +125,7 @@ const make = Effect.gen(function* () {
         ).pipe(Effect.asVoid, sql.withTransaction),
       ),
 
-    /** Conclusions whose target is one of these nodes, oldest first. */
+    /** Conclusions whose target is one of these memory entries, oldest first. */
     targeting: (targetIds: readonly string[], status: Interpretation["status"]) =>
       targetIds.length === 0
         ? Effect.succeed(EffectArray.empty<Interpretation>())
@@ -131,7 +134,7 @@ const make = Effect.gen(function* () {
           ),
 
     /**
-     * Unconfirmed corrections and retractions of these nodes whose statement has authority over
+     * Unconfirmed corrections and retractions of these memory entries whose statement has authority over
      * its target, oldest first.
      */
     pendingChanges: (targetIds: readonly string[]) =>

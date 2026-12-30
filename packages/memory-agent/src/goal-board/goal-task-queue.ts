@@ -15,15 +15,15 @@ import {
 } from "effect";
 import { PersistedQueue } from "effect/persistence";
 import { Activity, DurableQueue, Workflow } from "effect/workflow";
-import { goalTaskConcurrencyLimit } from "../config/contracts.ts";
-import { BoardSettings } from "../config/board-settings.ts";
+import { goalTaskConcurrencyLimit } from "../settings/contracts.ts";
+import { BoardSettings } from "../settings/board-settings.ts";
 import {
   dependenciesCommitted,
   dependenciesDone,
   verifyDependencies,
-} from "../workflow/goal-task-dependencies.ts";
-import type { GoalTask } from "../workflow/contracts.ts";
-import { Workflows } from "../workflow/workflow.ts";
+} from "../goals/goal-task-dependencies.ts";
+import type { GoalTask } from "../goals/contracts.ts";
+import { GoalStates } from "../goals/goal-state.ts";
 import { GoalTaskAgent, type GoalTaskAgentResult } from "./goal-task-agent.ts";
 import {
   GoalTaskAttemptResult,
@@ -34,16 +34,16 @@ import {
   type BoardGoal,
 } from "./goal-task-attempts.ts";
 import {
-  goalTaskWorkspace,
+  goalTaskWorktreeOperations,
   GoalTaskWorktrees,
   DependencySeed,
   type GoalTaskRef,
-  type GoalTaskWorkspace,
+  type GoalTaskWorktreeOperations,
   type GoalTaskWorktree,
 } from "./worktree.ts";
 import { GoalTaskFailure, worktreeFailure } from "./goal-task-failure-reasons.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
-import { GoalTaskWorkspaceJanitor } from "./workspace-janitor.ts";
+import { GoalTaskWorktreeCleanup } from "./worktree-cleanup.ts";
 
 /**
  * Goal task assignment on DurableQueue. One
@@ -185,12 +185,12 @@ const DeliveryStart = Data.taggedEnum<DeliveryStart>();
 /** Whether the board as it is now still wants this attempt's agent to run. */
 const readDeliveryStart = Effect.fnUntraced(function* (payload: GoalTaskRunPayload) {
   const attempts = yield* GoalTaskAttempts;
-  const workflows = yield* Workflows;
+  const goalStates = yield* GoalStates;
   // A new Goal instance took over the session: an earlier instance's Goal task never runs.
-  if ((yield* workflows.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId)
+  if ((yield* goalStates.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId)
     return DeliveryStart.Ended({ result: GoalTaskAttemptResult.cases.Superseded.make({}) });
   const goal = yield* attempts.goal(payload.goalInstanceId);
-  const state = yield* workflows.get(payload.sessionId);
+  const state = yield* goalStates.get(payload.sessionId);
   const goalTasks = state.plan?.goalTasks ?? [];
   const goalTask = goalTasks.find((goalTask) => goalTask.id === payload.goalTaskId);
   // A paused Goal starts no Goal task's agent; its Goal task is assigned again once the Goal resumes.
@@ -213,22 +213,25 @@ const readDeliveryStart = Effect.fnUntraced(function* (payload: GoalTaskRunPaylo
  * their work yet. `Missing` when a dependency's work is not there to start on.
  */
 const bringDependencies = Effect.fnUntraced(function* (
-  workspace: GoalTaskWorkspace,
+  worktreeOperations: GoalTaskWorktreeOperations,
   goalTaskRef: GoalTaskRef,
   { goalTask, goalTasks }: { readonly goalTask: GoalTask; readonly goalTasks: readonly GoalTask[] },
   ranBefore: boolean,
 ) {
   if (dependenciesDone(goalTasks)(goalTask)) {
-    const caughtUp = workspace.catchUpWithGoal(goalTaskRef);
+    const caughtUp = worktreeOperations.catchUpWithGoal(goalTaskRef);
     // A Goal task that ran before holds its dependencies' work already; a new one may not.
     yield* ranBefore
       ? caughtUp.pipe(Effect.catch(logFailure("Goal task worktree did not catch up with Goal")))
       : caughtUp;
     return DependencySeed.Seeded();
   }
-  if (yield* workspace.hasOwnWork(goalTaskRef)) return DependencySeed.Seeded();
+  if (yield* worktreeOperations.hasOwnWork(goalTaskRef)) return DependencySeed.Seeded();
   return dependenciesCommitted(goalTasks)(goalTask)
-    ? yield* workspace.seedVerifyDependencies(goalTaskRef, verifyDependencies(goalTasks)(goalTask))
+    ? yield* worktreeOperations.seedVerifyDependencies(
+        goalTaskRef,
+        verifyDependencies(goalTasks)(goalTask),
+      )
     : DependencySeed.Missing();
 });
 
@@ -250,7 +253,7 @@ const deliverGoalTask = Effect.fnUntraced(function* (payload: GoalTaskRunPayload
   const worktrees = yield* GoalTaskWorktrees;
   const agent = yield* GoalTaskAgent;
   const runs = yield* GoalTaskRuns;
-  const janitor = yield* GoalTaskWorkspaceJanitor;
+  const worktreeCleanup = yield* GoalTaskWorktreeCleanup;
   const key = payload satisfies GoalTaskAttemptKey;
   const delivery = yield* attempts.startDelivery(key);
   const { generation } = yield* attempts.progress(payload.goalInstanceId, payload.goalTaskId);
@@ -267,7 +270,7 @@ const deliverGoalTask = Effect.fnUntraced(function* (payload: GoalTaskRunPayload
     goalInstanceId: payload.goalInstanceId,
     goalTaskId: payload.goalTaskId,
   };
-  const workspace = goalTaskWorkspace(worktrees, goal.mode);
+  const worktreeOperations = goalTaskWorktreeOperations(worktrees, goal.mode);
 
   /**
    * The board as it is once the worktree is leased, with the dependencies' work brought in. The
@@ -281,7 +284,7 @@ const deliverGoalTask = Effect.fnUntraced(function* (payload: GoalTaskRunPayload
       Ended: (ended) => Effect.succeed({ start: ended, seed: DependencySeed.Seeded() }),
       GoalTaskMayRun: (found) =>
         Effect.map(
-          bringDependencies(workspace, goalTaskRef, found, Option.isSome(previousRun)),
+          bringDependencies(worktreeOperations, goalTaskRef, found, Option.isSome(previousRun)),
           (seed) => ({ start: found, seed }),
         ),
     });
@@ -328,7 +331,7 @@ const deliverGoalTask = Effect.fnUntraced(function* (payload: GoalTaskRunPayload
           // the owner commits its work to the Goal task branch.
           Finished: ({ report }) =>
             Effect.map(
-              workspace.commitWork(
+              worktreeOperations.commitWork(
                 goalTaskRef,
                 `${goalTask.title}\n\nattempt ${payload.attemptNo}`,
               ),
@@ -344,7 +347,7 @@ const deliverGoalTask = Effect.fnUntraced(function* (payload: GoalTaskRunPayload
 
   const run = Effect.scoped(
     Effect.gen(function* () {
-      const worktree = yield* workspace.lease(goalTaskRef);
+      const worktree = yield* worktreeOperations.lease(goalTaskRef);
       const { start, seed } = yield* readied;
       return yield* DeliveryStart.$match(start, {
         Ended: ({ result }) => Effect.succeed(result),
@@ -367,7 +370,9 @@ const deliverGoalTask = Effect.fnUntraced(function* (payload: GoalTaskRunPayload
       failure.pipe(worktreeFailure, failedWith, Effect.succeed),
     ),
     // The lease is closed: a Goal that ended while the Goal task ran left its worktree to this delivery.
-    Effect.tap(() => janitor.cleanupDeliveredGoalTask(payload.goalInstanceId, payload.goalTaskId)),
+    Effect.tap(() =>
+      worktreeCleanup.cleanupDeliveredGoalTask(payload.goalInstanceId, payload.goalTaskId),
+    ),
   );
 });
 
@@ -386,7 +391,7 @@ export const handleGoalTaskRun = Effect.fn("GoalTaskQueue.handle")(function* (
       onSome: Effect.succeed,
       onNone: () =>
         deliver(payload).pipe(
-          Effect.catchTag("WorkflowStorageError", (cause) =>
+          Effect.catchTag("GoalStateStorageError", (cause) =>
             Effect.fail(
               BoardStorageFailed.make({
                 operation: "goal_task",

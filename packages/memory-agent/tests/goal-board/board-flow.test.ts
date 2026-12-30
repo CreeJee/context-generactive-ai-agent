@@ -31,14 +31,14 @@ import {
   type BoardFixture,
 } from "../../src/testing/goal-board.ts";
 import { SqlClient } from "effect/sql";
-import { AppEvents } from "../../src/events/app-events.ts";
-import { LoopHealth } from "../../src/runtime/loop-health.ts";
+import { ChangeEvents } from "../../src/events/changes.ts";
+import { SupervisedRetryHealth } from "../../src/runtime/supervised-retry.ts";
 import { Projects } from "../../src/projects/projects.ts";
-import { BoardAuthor } from "../../src/workflow/goal-task.ts";
-import { BoardIntent } from "../../src/workflow/contracts.ts";
-import { ExpectedResultLedger } from "../../src/workflow/expected-result-ledger.ts";
-import { Workflows, type GoalTask } from "../../src/workflow/workflow.ts";
-import { GoalChangeVerdict, BoardActions } from "../../src/goal-board/board-actions.ts";
+import { BoardAuthor } from "../../src/goals/goal-task.ts";
+import { BoardIntent } from "../../src/goals/contracts.ts";
+import { ExpectedResultVerdicts } from "../../src/goals/expected-result-verdicts.ts";
+import { GoalStates, type GoalTask } from "../../src/goals/goal-state.ts";
+import { GoalChangeVerdict, BoardEdits } from "../../src/goal-board/board-edits.ts";
 import {
   GoalTaskAgentResult,
   GoalTaskVerdict,
@@ -52,16 +52,19 @@ import {
   GoalTaskDecisionRequestReason,
   VerdictFailure,
 } from "../../src/goal-board/goal-task-failure-reasons.ts";
-import { GoalMergeState, GoalSchedules } from "../../src/goal-board/goal-schedules.ts";
+import {
+  GoalMergeState,
+  GoalMergeSettingsStore,
+} from "../../src/goal-board/goal-merge-settings.ts";
 import {
   DecisionAnswer,
   goalWideDecisionId,
   DeveloperDecisions,
 } from "../../src/goal-board/developer-decision.ts";
 import { tagOf } from "../../src/runtime/failure-tag.ts";
-import { BoardHealth } from "../../src/goal-board/board-health.ts";
+import { GoalOrchestrationHealth } from "../../src/goal-board/goal-orchestration-health.ts";
 import { GoalOrchestration } from "../../src/goal-board/goal-orchestration.ts";
-import { ProjectScheduler } from "../../src/goal-board/scheduler.ts";
+import { ProjectScheduler } from "../../src/goal-board/project-scheduler.ts";
 
 /**
  * Contracts that cross the Goal board slices: a real git project, owner
@@ -97,7 +100,7 @@ const allDone = (goalTasks: ReadonlyArray<GoalTask>) =>
 
 const mergeOf = (goalInstanceId: string) =>
   Effect.map(
-    GoalSchedules.use((schedules) => schedules.get(goalInstanceId)),
+    GoalMergeSettingsStore.use((mergeSettingsStore) => mergeSettingsStore.get(goalInstanceId)),
     (found): GoalMergeState | null => Option.getOrNull(Option.map(found, (s) => s.merge)),
   );
 const mergeIs =
@@ -105,12 +108,12 @@ const mergeIs =
   (state: GoalMergeState | null): boolean =>
     GoalMergeState.guards[tag](state);
 
-/** The board's calls that wait in a conversation, oldest first: their ids and reasons. */
+/** The board's planner requests that wait in a conversation, oldest first: their ids and reasons. */
 const waitingCalls = (sessionId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     return yield* sql<{ readonly id: string; readonly reasons: string }>`
-      SELECT id, json_extract(payload, '$.reasons') AS reasons FROM app_notifications
+      SELECT id, json_extract(payload, '$.reasons') AS reasons FROM model_notices
       WHERE session_id = ${sessionId} AND sender = 'board' AND state = 'waiting'
       ORDER BY created_at, id`.pipe(Effect.orDie);
   });
@@ -131,15 +134,15 @@ const user = BoardAuthor.cases.User.make({});
 
 /** The planner's run adds Goal task `id` to the session's running board, as edit_plan does. */
 const plannerAdds = Effect.fnUntraced(function* (sessionId: string, id: string) {
-  const workflows = yield* Workflows;
-  const planVersion = (yield* workflows.get(sessionId)).plan?.version ?? 0;
-  yield* workflows.editPlan(
+  const goalStates = yield* GoalStates;
+  const planVersion = (yield* goalStates.get(sessionId)).plan?.version ?? 0;
+  yield* goalStates.editPlan(
     sessionId,
     { planVersion, edits: [{ action: "add", goalTask: goalTask(id) }] },
     BoardAuthor.cases.Run.make({ runId: "planner-run" }),
   );
-  // The planner's workflow tools tell the board its Plan changed.
-  yield* (yield* AppEvents).publishSession(sessionId, "run-state");
+  // The planner's Goal tools tell the board its Plan changed.
+  yield* (yield* ChangeEvents).publishSession(sessionId, "run-state");
 });
 
 const goalTaskOf = (goalTasks: ReadonlyArray<GoalTask>, id: string) =>
@@ -171,7 +174,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             Effect.gen(function* () {
               yield* Ref.update(checks, (all) => [...all, input]);
               const present = yield* Effect.filter(["a", "b"], (id) =>
-                fs.exists(path.join(input.checkout.toolRoot, `${id}.txt`)),
+                fs.exists(path.join(input.worktree.toolRoot, `${id}.txt`)),
               );
               yield* Ref.set(seen, present);
               return passed;
@@ -180,7 +183,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a"), goalTask("b")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             // One serving Goal task done is not the expected result done.
             yield* waitForGoalTasks(
@@ -189,9 +192,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             );
             expect(yield* Ref.get(checks)).toEqual([]);
             yield* Deferred.succeed(releaseB, undefined);
-            const ledger = yield* ExpectedResultLedger;
+            const expectedResultVerdicts = yield* ExpectedResultVerdicts;
             const [verdict] = yield* eventually(
-              ledger.latest(board.goalInstanceId),
+              expectedResultVerdicts.latest(board.goalInstanceId),
               (latest) => latest.length > 0,
             );
             expect(verdict).toMatchObject({
@@ -240,7 +243,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a"), goalTask("b")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             const attempts = yield* GoalTaskAttempts;
             const before = yield* attempts.progress(board.goalInstanceId, "a");
             yield* (yield* GoalOrchestration).start(board.sessionId);
@@ -260,11 +263,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             expect(calls.some((row) => row.reasons.includes("goal_task_decision_requested"))).toBe(
               true,
             );
-            const actions = yield* BoardActions;
+            const boardEdits = yield* BoardEdits;
             const author = BoardAuthor.cases.User.make({});
             // A refused move leaves the progress as it was: no restart ran.
             yield* Effect.flip(
-              actions.moveGoalTask(
+              boardEdits.moveGoalTask(
                 board.sessionId,
                 { goalTaskId: "a", from: "ready", to: "backlog" },
                 author,
@@ -273,7 +276,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const refused = yield* attempts.progress(board.goalInstanceId, "a");
             expect(refused.generation).toBe(progress.generation);
             expect(refused.reason).toEqual(progress.reason);
-            yield* actions.moveGoalTask(
+            yield* boardEdits.moveGoalTask(
               board.sessionId,
               { goalTaskId: "a", from: "blocked", to: "backlog" },
               author,
@@ -282,7 +285,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             expect(restarted.generation).toBe(progress.generation + 1);
             expect(restarted.failureStreak).toBe(progress.failureStreak);
             expect(restarted.reason).toBeNull();
-            const moved = (yield* (yield* Workflows).get(board.sessionId)).plan!.goalTasks;
+            const moved = (yield* (yield* GoalStates).get(board.sessionId)).plan!.goalTasks;
             expect(["backlog", "ready", "in_progress", "verify", "done"]).toContain(
               status(moved, "a"),
             );
@@ -330,9 +333,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a"), goalTask("b")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             const attempts = yield* GoalTaskAttempts;
-            const actions = yield* BoardActions;
+            const boardEdits = yield* BoardEdits;
             const author = BoardAuthor.cases.Run.make({ runId: "planner-run" });
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* waitForGoalTasks(
@@ -341,13 +344,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 status(goalTasks, "a") === "blocked" && status(goalTasks, "b") === "blocked",
             );
             const before = yield* attempts.progress(board.goalInstanceId, "a");
-            const { goalTaskId } = yield* actions.insertPrerequisite(
+            const { goalTaskId } = yield* boardEdits.insertPrerequisite(
               board.sessionId,
               { ...goalTask("x"), title: "Goal task x" },
               ["a", "b"],
               author,
             );
-            const goalTasks = (yield* (yield* Workflows).get(board.sessionId)).plan!.goalTasks;
+            const goalTasks = (yield* (yield* GoalStates).get(board.sessionId)).plan!.goalTasks;
             // One Goal task was added: no second prerequisite Goal task exists.
             expect(goalTasks.map((goalTask) => goalTask.id)).toEqual(["a", "b", goalTaskId]);
             expect([goalTaskOf(goalTasks, "a"), goalTaskOf(goalTasks, "b")]).toMatchObject([
@@ -355,7 +358,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               { status: "backlog", dependsOn: [goalTaskId] },
             ]);
             if (goalTaskOf(goalTasks, goalTaskId!)?.approval !== undefined)
-              yield* actions.applyIntent(
+              yield* boardEdits.applyIntent(
                 board.sessionId,
                 BoardIntent.cases.Approve.make({ goalTaskId: goalTaskId! }),
                 BoardAuthor.cases.User.make({}),
@@ -394,13 +397,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* eventually(Ref.get(checks), (count) => count > 0);
             // Looks keep coming every 50ms; the same check on the same Goal head is not one of them.
             yield* Effect.sleep("500 millis");
             expect(yield* Ref.get(checks)).toBe(1);
-            expect(yield* (yield* ExpectedResultLedger).latest(board.goalInstanceId)).toEqual([]);
+            expect(yield* (yield* ExpectedResultVerdicts).latest(board.goalInstanceId)).toEqual([]);
           }),
         );
       }),
@@ -431,7 +434,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* eventually(Ref.get(runs), (seen) => seen.length >= 2);
             // The rejected work stays in the worktree; the conversation it was done in does not.
@@ -472,11 +475,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               { ...goalTask("a"), expectedResults: [] },
               { ...goalTask("b"), expectedResults: [] },
             ]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
             const completed = yield* eventually(
-              (yield* Workflows).get(board.sessionId),
+              (yield* GoalStates).get(board.sessionId),
               (state) => state.phase === "completed",
             );
             expect(completed.goal?.status).toBe("completed");
@@ -507,21 +510,21 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.scoped(
             Effect.gen(function* () {
               const board = yield* executingPlan(fixture, [goalTask("a")]);
-              yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+              yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
               const goalOrchestration = yield* GoalOrchestration;
-              const heard = yield* goalOrchestration.attention.pipe(
-                Stream.filter((attention) => attention.reasons.includes("expected_results_open")),
+              const heard = yield* goalOrchestration.plannerRequests.pipe(
+                Stream.filter((request) => request.reasons.includes("expected_results_open")),
                 Stream.runHead,
                 Effect.forkScoped,
               );
               yield* goalOrchestration.start(board.sessionId);
-              expect(
-                Option.map(yield* Fiber.join(heard), (attention) => attention.sessionId),
-              ).toEqual(Option.some(board.sessionId));
+              expect(Option.map(yield* Fiber.join(heard), (request) => request.sessionId)).toEqual(
+                Option.some(board.sessionId),
+              );
               const called = yield* waitingCalls(board.sessionId);
               expect(called.map((call) => call.reasons)).toEqual(['["expected_results_open"]']);
               expect(
-                yield* (yield* ExpectedResultLedger).latest(board.goalInstanceId),
+                yield* (yield* ExpectedResultVerdicts).latest(board.goalInstanceId),
               ).toMatchObject([
                 { expectedResultId: "O1", met: false, summary: "search is missing" },
               ]);
@@ -529,8 +532,8 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               yield* Effect.sleep("300 millis");
               expect(yield* mergeOf(board.goalInstanceId)).toBeNull();
               expect(yield* Ref.get(goalVerifications)).toBe(0);
-              const workflows = yield* Workflows;
-              expect((yield* workflows.get(board.sessionId)).goal?.status).toBe("active");
+              const goalStates = yield* GoalStates;
+              expect((yield* goalStates.get(board.sessionId)).goal?.status).toBe("active");
               // The later looks found the same situation: the call is the one row it was.
               expect(yield* waitingCalls(board.sessionId)).toEqual(called);
             }),
@@ -541,7 +544,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "calls the planner once for a situation across a restart",
+    "asks the planner once for a situation across a restart",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -558,7 +561,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const before = yield* first(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length === 1);
             yield* Effect.sleep("300 millis");
@@ -611,7 +614,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               goalTask("a"),
               { ...goalTask("b"), expectedResults: [] },
             ]);
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             const attempts = yield* GoalTaskAttempts;
             const goalOrchestration = yield* GoalOrchestration;
             yield* goalOrchestration.start(board.sessionId);
@@ -624,7 +627,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             // A new expected result concerns no Goal task: the board only records the Goal version.
             const saved = { id: "O1", text: "Goal tasks are done" };
             const listed = { id: "O2", text: "Goal tasks are listed" };
-            yield* workflows.writeGoal(board.sessionId, {
+            yield* goalStates.writeGoal(board.sessionId, {
               ...goalInput,
               expectedResults: [saved, listed],
             });
@@ -636,14 +639,14 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             expect(Option.map(yield* stored, (goal) => goal.goalChange)).toEqual(Option.some(null));
             // The Plan follows the new version, so the board runs on without a new approval.
             const followed = yield* eventually(
-              workflows.get(board.sessionId),
+              goalStates.get(board.sessionId),
               (state) => state.plan?.goalVersion === 2,
             );
             expect(followed.phase).toBe("running");
 
             // O1 is reworded, so a, which serves it, waits; b serves no changed expected result and
             // goes on.
-            yield* workflows.writeGoal(board.sessionId, {
+            yield* goalStates.writeGoal(board.sessionId, {
               ...goalInput,
               expectedResults: [{ ...saved, text: "Goal tasks are done twice" }, listed],
             });
@@ -656,7 +659,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               Option.some({ _tag: "GoalChanged", fromVersion: 2, toVersion: 3, goalTasks: ["a"] }),
             );
             // While a Goal task waits the Plan stays with the earlier version.
-            expect((yield* workflows.get(board.sessionId)).plan?.goalVersion).toBe(2);
+            expect((yield* goalStates.get(board.sessionId)).plan?.goalVersion).toBe(2);
             yield* Deferred.succeed(release, undefined);
             const goalTasks = yield* waitForGoalTasks(
               board.sessionId,
@@ -665,13 +668,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             // a finished against the earlier Goal; it waits for its verdict.
             expect(status(goalTasks, "a")).toBe("in_progress");
 
-            yield* (yield* BoardActions).applyGoalChange(
+            yield* (yield* BoardEdits).applyGoalChange(
               board.sessionId,
               [GoalChangeVerdict.cases.Continue.make({ goalTaskId: "a" })],
               plannerRun,
             );
             yield* eventually(
-              workflows.get(board.sessionId),
+              goalStates.get(board.sessionId),
               (state) => state.plan?.goalVersion === 3,
             );
             yield* waitForGoalTasks(board.sessionId, allDone);
@@ -716,7 +719,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               goalTask("b"),
               { ...goalTask("c"), dependsOn: ["a", "b"] },
             ]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             yield* (yield* GoalOrchestration).start(board.sessionId);
             // a and b run together; c waits for both.
             expect([yield* Queue.take(started), yield* Queue.take(started)].toSorted()).toEqual([
@@ -731,13 +734,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
             expect(yield* waitForGoalTasks(board.sessionId, allDone)).toHaveLength(3);
             const integrated = Option.getOrUndefined(
-              yield* (yield* BoardActions).view(board.sessionId),
+              yield* (yield* BoardEdits).view(board.sessionId),
             );
             // Merged with its one expected result met, the Goal and its Plan complete from the
             // verdict.
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             const completed = yield* eventually(
-              workflows.get(board.sessionId),
+              goalStates.get(board.sessionId),
               (state) => state.phase === "completed",
             );
             expect(completed.goal).toMatchObject({
@@ -795,7 +798,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "after a crash before the result was recorded, continues Goal tasks in their worktrees without asking about a cut run",
+    "after a crash before the result was recorded, continues Goal tasks in their worktrees without asking about a disconnected run",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -953,8 +956,8 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const other = yield* executingSession(broken.projectId, [goalTask("b")]);
             yield* (yield* GoalOrchestration).start(other.sessionId);
             yield* waitForGoalTasks(other.sessionId, allDone);
-            const health = yield* (yield* BoardHealth).get(broken.goalInstanceId);
-            expect(LoopHealth.guards.Healthy(health)).toBe(false);
+            const health = yield* (yield* GoalOrchestrationHealth).get(broken.goalInstanceId);
+            expect(SupervisedRetryHealth.guards.Healthy(health)).toBe(false);
           }),
         );
       }),
@@ -993,7 +996,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* goalOrchestration.start(goalM.sessionId);
             // Goal W waits for Goal M to merge.
             const goalW = yield* executingSession(goalU.projectId, [goalTask("w")]);
-            yield* (yield* GoalSchedules).register({
+            yield* (yield* GoalMergeSettingsStore).register({
               goalInstanceId: goalW.goalInstanceId,
               targetBranch: "main",
             });
@@ -1072,18 +1075,18 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const goalInstanceId = yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a")]);
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             yield* (yield* GoalOrchestration).start(board.sessionId);
             expect(yield* Queue.take(runs)).toMatchObject({ attemptNo: 1, notes: [] });
 
-            yield* workflows.writeGoal(board.sessionId, { ...goalInput, statement: "Run v2" });
+            yield* goalStates.writeGoal(board.sessionId, { ...goalInput, statement: "Run v2" });
             yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
             const view = Effect.map(
-              (yield* BoardActions).view(board.sessionId),
+              (yield* BoardEdits).view(board.sessionId),
               Option.getOrUndefined,
             );
             yield* eventually(view, (found) => found?.goalChange !== null);
-            yield* (yield* BoardActions).applyGoalChange(
+            yield* (yield* BoardEdits).applyGoalChange(
               board.sessionId,
               [
                 GoalChangeVerdict.cases.Amend.make({
@@ -1132,16 +1135,16 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         const goalInstanceId = yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a")]);
-            const workflows = yield* Workflows;
-            const actions = yield* BoardActions;
+            const goalStates = yield* GoalStates;
+            const boardEdits = yield* BoardEdits;
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(verifying);
 
-            yield* workflows.writeGoal(board.sessionId, { ...goalInput, statement: "Run v2" });
+            yield* goalStates.writeGoal(board.sessionId, { ...goalInput, statement: "Run v2" });
             yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
-            const view = Effect.map(actions.view(board.sessionId), Option.getOrUndefined);
+            const view = Effect.map(boardEdits.view(board.sessionId), Option.getOrUndefined);
             yield* eventually(view, (found) => found?.goalChange !== null);
-            yield* actions.applyGoalChange(
+            yield* boardEdits.applyGoalChange(
               board.sessionId,
               [
                 GoalChangeVerdict.cases.Amend.make({
@@ -1183,19 +1186,19 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a")]);
-            const actions = yield* BoardActions;
+            const boardEdits = yield* BoardEdits;
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(verifying);
 
-            const folder = yield* actions.goalTaskFolder(board.sessionId, "a");
+            const folder = yield* boardEdits.goalTaskFolder(board.sessionId, "a");
             expect(Option.getOrThrow(folder).branch).toBe(
               `ctx/goal-task/${board.goalInstanceId}/a`,
             );
             expect(Option.getOrThrow(folder).folder).toContain(board.goalInstanceId);
             // A Goal task the board never started has no folder.
-            expect(Option.isNone(yield* actions.goalTaskFolder(board.sessionId, "missing"))).toBe(
-              true,
-            );
+            expect(
+              Option.isNone(yield* boardEdits.goalTaskFolder(board.sessionId, "missing")),
+            ).toBe(true);
 
             yield* Deferred.succeed(releaseVerify, undefined);
             yield* waitForGoalTasks(board.sessionId, allDone);
@@ -1220,7 +1223,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const attempts = yield* GoalTaskAttempts;
             // Goal orchestration assigned the Goal task with a person's note and opened its attempt, then died
             // before the attempt's workflow started.
-            yield* (yield* Workflows).transitionGoalTask(
+            yield* (yield* GoalStates).transitionGoalTask(
               board.sessionId,
               { goalTaskId: "a", from: "ready", to: "in_progress" },
               plannerRun,
@@ -1268,7 +1271,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingBoard(fixture, [goalTask("a")]);
             const attempts = yield* GoalTaskAttempts;
-            const actions = yield* BoardActions;
+            const boardEdits = yield* BoardEdits;
             yield* attempts.updateProgress(board.goalInstanceId, "a", (current) => ({
               ...current,
               notBefore: Number.MAX_SAFE_INTEGER,
@@ -1276,14 +1279,14 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 failure: GoalTaskFailure.cases.GoalBranchKeptMoving.make({}),
               }),
             }));
-            yield* actions.applyIntent(
+            yield* boardEdits.applyIntent(
               board.sessionId,
               BoardIntent.cases.Suspend.make({ goalTaskId: "a" }),
               BoardAuthor.cases.User.make({}),
             );
             const progress = yield* attempts.progress(board.goalInstanceId, "a");
             expect([progress.notBefore, progress.reason]).toEqual([null, null]);
-            const view = Option.getOrThrow(yield* actions.view(board.sessionId));
+            const view = Option.getOrThrow(yield* boardEdits.view(board.sessionId));
             expect(view.allGoalTasksSuspended).toBe(true);
           }),
         );
@@ -1312,7 +1315,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* failing("a");
             yield* failing("b");
 
-            yield* (yield* Workflows).writePlan(
+            yield* (yield* GoalStates).writePlan(
               board.sessionId,
               {
                 summary: "Goal tasks",
@@ -1351,7 +1354,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingBoard(fixture, [goalTask("a"), goalTask("b")]);
             const attempts = yield* GoalTaskAttempts;
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             yield* Effect.forEach(
               ["a", "b"],
               (goalTaskId) =>
@@ -1360,7 +1363,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                     ...current,
                     reason: GoalTaskPendingReason.cases.ReplanRequested.make({ failure: null }),
                   })),
-                  workflows.transitionGoalTask(
+                  goalStates.transitionGoalTask(
                     board.sessionId,
                     { goalTaskId, from: "ready", to: "blocked" },
                     plannerRun,
@@ -1369,7 +1372,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               { concurrency: 1 },
             );
             // The planner's run moved one Goal task back; the other stays blocked.
-            yield* workflows.transitionGoalTask(
+            yield* goalStates.transitionGoalTask(
               board.sessionId,
               { goalTaskId: "b", from: "blocked", to: "ready" },
               plannerRun,
@@ -1413,7 +1416,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
 
             yield* plannerAdds(board.sessionId, "b");
             const added = goalTaskOf(
-              (yield* (yield* Workflows).get(board.sessionId)).plan!.goalTasks,
+              (yield* (yield* GoalStates).get(board.sessionId)).plan!.goalTasks,
               "b",
             );
             expect([added?.status, added?.approval?.requestedBy]).toEqual([
@@ -1429,7 +1432,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             expect(goalTaskOf(waiting, "b")?.status).toBe("backlog");
             expect(yield* Queue.size(runs)).toBe(0);
 
-            yield* (yield* BoardActions).applyIntent(
+            yield* (yield* BoardEdits).applyIntent(
               board.sessionId,
               BoardIntent.cases.Approve.make({ goalTaskId: "b" }),
               user,
@@ -1463,13 +1466,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a")]);
             const goalOrchestration = yield* GoalOrchestration;
-            const workflows = yield* Workflows;
+            const goalStates = yield* GoalStates;
             yield* goalOrchestration.start(board.sessionId);
             expect(yield* Queue.take(runs)).toBe("a");
 
             // Back in planning the board stays active while the planner rewrites the Plan.
-            yield* workflows.move(board.sessionId, "goal");
-            yield* workflows.writePlan(
+            yield* goalStates.move(board.sessionId, "goal");
+            yield* goalStates.writePlan(
               board.sessionId,
               {
                 summary: "Goal tasks",
@@ -1481,13 +1484,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               BoardAuthor.cases.Run.make({ runId: "planner-run" }),
             );
             const written = goalTaskOf(
-              (yield* workflows.get(board.sessionId)).plan!.goalTasks,
+              (yield* goalStates.get(board.sessionId)).plan!.goalTasks,
               "b",
             );
             expect(written?.approval).toBeUndefined();
 
             // Approving the Plan approves the Goal tasks written with it.
-            yield* workflows.move(board.sessionId, "run");
+            yield* goalStates.move(board.sessionId, "run");
             yield* goalOrchestration.poke(board.goalInstanceId);
             expect(yield* Queue.take(runs)).toBe("b");
             yield* Deferred.succeed(releaseA, undefined);
@@ -1548,7 +1551,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               status: "backlog",
               approval: { review: { decision: "ask", reason: "The Goal never asked for c." } },
             });
-            yield* (yield* BoardActions).applyIntent(
+            yield* (yield* BoardEdits).applyIntent(
               board.sessionId,
               BoardIntent.cases.Approve.make({ goalTaskId: "c" }),
               user,
@@ -1588,9 +1591,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               yield* (yield* Projects).setPermissionMode(board.projectId, "full");
               const goalOrchestration = yield* GoalOrchestration;
               const heard = yield* Queue.unbounded<string>();
-              yield* goalOrchestration.attention.pipe(
-                Stream.filter((attention) => attention.reasons.includes("expected_results_open")),
-                Stream.runForEach((attention) => Queue.offer(heard, attention.sessionId)),
+              yield* goalOrchestration.plannerRequests.pipe(
+                Stream.filter((request) => request.reasons.includes("expected_results_open")),
+                Stream.runForEach((request) => Queue.offer(heard, request.sessionId)),
                 Effect.forkScoped,
               );
               yield* goalOrchestration.start(board.sessionId);
@@ -1602,7 +1605,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 { discard: true, concurrency: 1 },
               );
               const stalled = Effect.map(
-                (yield* BoardActions).view(board.sessionId),
+                (yield* BoardEdits).view(board.sessionId),
                 Option.exists((view) => view.plannerStalled),
               );
               yield* eventually(stalled, (found) => found);
@@ -1644,7 +1647,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const goalOrchestration = yield* GoalOrchestration;
             yield* goalOrchestration.start(board.sessionId);
             const unjudged = Effect.map(
-              (yield* BoardActions).view(board.sessionId),
+              (yield* BoardEdits).view(board.sessionId),
               (view) => Option.getOrUndefined(view)?.unjudgedExpectedResults ?? [],
             );
             expect(yield* eventually(unjudged, (found) => found.length > 0)).toEqual([
@@ -1659,7 +1662,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* Ref.set(chosen, true);
             yield* goalOrchestration.rerunUnjudgedVerifications(board.sessionId);
             const [verdict] = yield* eventually(
-              (yield* ExpectedResultLedger).latest(board.goalInstanceId),
+              (yield* ExpectedResultVerdicts).latest(board.goalInstanceId),
               (latest) => latest.length > 0,
             );
             expect(verdict).toMatchObject({ expectedResultId: "O1", met: true });
@@ -1691,15 +1694,15 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             Effect.gen(function* () {
               const board = yield* executingPlan(fixture, [goalTask("a")]);
               const goalOrchestration = yield* GoalOrchestration;
-              const actions = yield* BoardActions;
+              const boardEdits = yield* BoardEdits;
               const heard = yield* Queue.unbounded<string>();
-              yield* goalOrchestration.attention.pipe(
-                Stream.filter((attention) => attention.reasons.includes("verifications_unjudged")),
-                Stream.runForEach((attention) => Queue.offer(heard, attention.sessionId)),
+              yield* goalOrchestration.plannerRequests.pipe(
+                Stream.filter((request) => request.reasons.includes("verifications_unjudged")),
+                Stream.runForEach((request) => Queue.offer(heard, request.sessionId)),
                 Effect.forkScoped,
               );
               yield* goalOrchestration.start(board.sessionId);
-              const viewOf = Effect.map(actions.view(board.sessionId), Option.getOrUndefined);
+              const viewOf = Effect.map(boardEdits.view(board.sessionId), Option.getOrUndefined);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
               const firstView = yield* viewOf;
               expect(firstView?.goalTasks.find((entry) => entry.goalTaskId === "a")).toMatchObject({
@@ -1717,9 +1720,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               ]);
               expect(yield* Ref.get(agentRuns)).toBe(1);
               expect(
-                yield* Effect.flip(actions.rerunUnjudgedVerifications(board.sessionId)),
+                yield* Effect.flip(boardEdits.rerunUnjudgedVerifications(board.sessionId)),
               ).toMatchObject({
-                _tag: "BoardActionRefused",
+                _tag: "BoardIntentRefused",
                 reason: "needs_user",
               });
 
@@ -1737,7 +1740,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
 
               // A failure that passes: the planner checks the Goal task again without re-coding it.
               yield* Ref.set(goalTaskFailure, null);
-              expect(yield* actions.rerunUnjudgedVerifications(board.sessionId)).toEqual({
+              expect(yield* boardEdits.rerunUnjudgedVerifications(board.sessionId)).toEqual({
                 rerun: 1,
               });
               yield* waitForGoalTasks(
@@ -1777,16 +1780,16 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             Effect.gen(function* () {
               const board = yield* executingPlan(fixture, [goalTask("a")]);
               const goalOrchestration = yield* GoalOrchestration;
-              const actions = yield* BoardActions;
+              const boardEdits = yield* BoardEdits;
               const heard = yield* Queue.unbounded<string>();
-              yield* goalOrchestration.attention.pipe(
-                Stream.filter((attention) => attention.reasons.includes("verifications_unjudged")),
-                Stream.runForEach((attention) => Queue.offer(heard, attention.sessionId)),
+              yield* goalOrchestration.plannerRequests.pipe(
+                Stream.filter((request) => request.reasons.includes("verifications_unjudged")),
+                Stream.runForEach((request) => Queue.offer(heard, request.sessionId)),
                 Effect.forkScoped,
               );
               yield* goalOrchestration.start(board.sessionId);
               const unjudged = Effect.map(
-                actions.view(board.sessionId),
+                boardEdits.view(board.sessionId),
                 (view) => Option.getOrUndefined(view)?.unjudgedExpectedResults ?? [],
               );
               // The verifier's account limit is spent: the planner hears of it, but only the user
@@ -1805,9 +1808,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 { reasons: '["verifications_unjudged"]' },
               ]);
               expect(
-                yield* Effect.flip(actions.rerunUnjudgedVerifications(board.sessionId)),
+                yield* Effect.flip(boardEdits.rerunUnjudgedVerifications(board.sessionId)),
               ).toMatchObject({
-                _tag: "BoardActionRefused",
+                _tag: "BoardIntentRefused",
                 reason: "needs_user",
               });
 
@@ -1822,18 +1825,18 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
 
               // A failure that passes: the planner verifies it again itself.
               yield* Ref.set(verificationFailure, null);
-              expect(yield* actions.rerunUnjudgedVerifications(board.sessionId)).toEqual({
+              expect(yield* boardEdits.rerunUnjudgedVerifications(board.sessionId)).toEqual({
                 rerun: 1,
               });
               const [verdict] = yield* eventually(
-                (yield* ExpectedResultLedger).latest(board.goalInstanceId),
+                (yield* ExpectedResultVerdicts).latest(board.goalInstanceId),
                 (latest) => latest.length > 0,
               );
               expect(verdict).toMatchObject({ expectedResultId: "O1", met: true });
               expect(
-                yield* Effect.flip(actions.rerunUnjudgedVerifications(board.sessionId)),
+                yield* Effect.flip(boardEdits.rerunUnjudgedVerifications(board.sessionId)),
               ).toMatchObject({
-                _tag: "BoardActionRefused",
+                _tag: "BoardIntentRefused",
                 reason: "nothing_to_reverify",
               });
             }),
@@ -1861,12 +1864,12 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a")]);
-            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* GoalMergeSettingsStore).setProtectedBranches(board.projectId, []);
             const goalOrchestration = yield* GoalOrchestration;
-            const actions = yield* BoardActions;
+            const boardEdits = yield* BoardEdits;
             yield* goalOrchestration.start(board.sessionId);
             const unjudgedGoal = Effect.map(
-              actions.view(board.sessionId),
+              boardEdits.view(board.sessionId),
               (view) => Option.getOrUndefined(view)?.unjudgedGoal ?? null,
             );
             expect(yield* eventually(unjudgedGoal, (found) => found !== null)).toEqual({
@@ -1878,7 +1881,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length > 0),
             ).toMatchObject([{ reasons: '["verifications_unjudged"]' }]);
             yield* Ref.set(goalFailure, null);
-            expect(yield* actions.rerunUnjudgedVerifications(board.sessionId)).toEqual({
+            expect(yield* boardEdits.rerunUnjudgedVerifications(board.sessionId)).toEqual({
               rerun: 1,
             });
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
@@ -1901,8 +1904,8 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [goalTask("a")]);
             const goalOrchestration = yield* GoalOrchestration;
-            const actions = yield* BoardActions;
-            const schedules = yield* GoalSchedules;
+            const boardEdits = yield* BoardEdits;
+            const mergeSettingsStore = yield* GoalMergeSettingsStore;
             yield* goalOrchestration.start(board.sessionId);
             yield* waitForGoalTasks(
               board.sessionId,
@@ -1914,12 +1917,12 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                 verdict: VerdictFailure.cases.Rejected.make({ note: "search is missing" }),
               });
             const merge = Effect.map(
-              actions.view(board.sessionId),
-              (view) => Option.getOrUndefined(view)?.schedule?.merge ?? null,
+              boardEdits.view(board.sessionId),
+              (view) => Option.getOrUndefined(view)?.mergeSettings?.merge ?? null,
             );
             // Rejected at a head the Goal branch moved on from: the Goal tasks added since are checked
             // at merge, so the planner is not told to add more and the board shows no failure.
-            yield* schedules.setMerge(board.goalInstanceId, rejectedAt("0".repeat(40)));
+            yield* mergeSettingsStore.setMerge(board.goalInstanceId, rejectedAt("0".repeat(40)));
             yield* goalOrchestration.poke(board.goalInstanceId);
             yield* Effect.sleep("300 millis");
             expect(yield* waitingCalls(board.sessionId)).toEqual([]);
@@ -1931,7 +1934,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               "rev-parse",
               `ctx/goal/${board.goalInstanceId}`,
             );
-            yield* schedules.setMerge(board.goalInstanceId, rejectedAt(head));
+            yield* mergeSettingsStore.setMerge(board.goalInstanceId, rejectedAt(head));
             yield* goalOrchestration.poke(board.goalInstanceId);
             expect(
               yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length > 0),
@@ -1959,8 +1962,8 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               goalTask("a"),
               { ...goalTask("b"), dependsOn: ["a"] },
             ]);
-            const actions = yield* BoardActions;
-            const workflows = yield* Workflows;
+            const boardEdits = yield* BoardEdits;
+            const goalStates = yield* GoalStates;
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* waitForGoalTasks(
               board.sessionId,
@@ -1974,13 +1977,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               expectedResults: ["O1"],
             });
             const goalTasks = Effect.map(
-              workflows.get(board.sessionId),
+              goalStates.get(board.sessionId),
               (s) => s.plan?.goalTasks ?? [],
             );
             const depthOf = (id: string) =>
               Effect.map(goalTasks, (found) => goalTaskOf(found, id)?.splitDepth);
 
-            const first = yield* actions.splitGoalTask(
+            const first = yield* boardEdits.splitGoalTask(
               board.sessionId,
               "b",
               [part("b1"), part("b2")],
@@ -1989,7 +1992,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             expect(yield* Effect.forEach(first.goalTaskIds, depthOf, { concurrency: 1 })).toEqual([
               1, 1,
             ]);
-            const second = yield* actions.splitGoalTask(
+            const second = yield* boardEdits.splitGoalTask(
               board.sessionId,
               first.goalTaskIds[0] ?? "",
               [part("b1x")],
@@ -1999,9 +2002,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               2,
             ]);
 
-            const before = yield* workflows.get(board.sessionId);
+            const before = yield* goalStates.get(board.sessionId);
             const refused = yield* Effect.flip(
-              actions.splitGoalTask(
+              boardEdits.splitGoalTask(
                 board.sessionId,
                 second.goalTaskIds[0] ?? "",
                 [part("b1y")],
@@ -2009,10 +2012,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               ),
             );
             expect(refused).toMatchObject({
-              _tag: "BoardActionRefused",
+              _tag: "BoardIntentRefused",
               reason: "split_too_deep",
             });
-            expect((yield* workflows.get(board.sessionId)).plan).toEqual(before.plan);
+            expect((yield* goalStates.get(board.sessionId)).plan).toEqual(before.plan);
             yield* Deferred.succeed(release, undefined);
           }),
         );

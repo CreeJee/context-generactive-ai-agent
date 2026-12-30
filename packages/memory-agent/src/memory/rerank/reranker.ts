@@ -14,7 +14,7 @@ import {
   Stream,
 } from "effect";
 import { RpcClient, type RpcClientError } from "effect/rpc";
-import { StorageRoot } from "../../config/storage-root.ts";
+import { StorageFolder } from "../../settings/storage-folder.ts";
 import { logFailure } from "../../runtime/logged-failures.ts";
 import { onnxWorker } from "../onnx-worker.ts";
 import {
@@ -32,7 +32,7 @@ import {
 } from "./rerank-rpc.ts";
 
 /**
- * The reranker the app runs: nlpai-lab/KURE-Reranker-nano, a Korean and English cross-encoder,
+ * The reranker the engine runs: nlpai-lab/KURE-Reranker-nano, a Korean and English cross-encoder,
  * exported to ONNX because the original publishes only safetensors. Its fp16 file on WebGPU with
  * 192 tokens per pair took the search set's nDCG@10 from 0.400 to 0.581 at p50 ~1 s.
  */
@@ -117,10 +117,10 @@ const RerankState = Data.taggedEnum<RerankState>();
 /**
  * The reranker in a worker thread on WebGPU, loaded in the background when the layer is built: the
  * first start downloads the model, and a search never waits for that. A worker that fails to load
- * or is lost leaves the reranker off until the app restarts or a retry loads it again.
+ * or is lost leaves the reranker off until the engine restarts or a retry loads it again.
  */
 const makeLocal = Effect.gen(function* () {
-  const storage = yield* StorageRoot;
+  const storage = yield* StorageFolder;
   const paths = yield* Path.Path;
   const scope = yield* Effect.scope;
   const state = yield* Ref.make<RerankState>(RerankState.loading());

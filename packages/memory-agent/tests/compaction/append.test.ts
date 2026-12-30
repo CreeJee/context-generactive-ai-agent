@@ -14,11 +14,11 @@ import {
 import { lookupSources } from "../../src/testing/compaction.ts";
 import { SummaryEnd } from "../../src/chat-store/metadata.ts";
 import { StoredMessage } from "../../src/chat-store/schema.ts";
-import { RunStore } from "../../src/loop/store.ts";
+import { RunStore } from "../../src/run-loop/store.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
-import { scriptedRun } from "../support/loop-run.ts";
+import { scriptedRun } from "../support/run-loop.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { noLimit } from "./fixtures.ts";
 
@@ -35,7 +35,7 @@ const readCall = (id: string): ScriptedResponse => ({
 });
 
 /** Every output can be read again by its call id, so compaction may clear any of them. */
-const sources = lookupSources({ toolResultId: (id) => id, nodeText: () => null });
+const sources = lookupSources({ toolResultId: (id) => id, memoryEntryText: () => null });
 
 /** A progress memo of one entry, for a request that does not show it yet. */
 const memo: CompactionMessage = { role: "user", content: "Progress memo" };
@@ -236,51 +236,59 @@ testAgent()("requests append to the one before", (it) => {
     }),
   );
 
-  it.effect("leads already sent are not sent again before a message that joins the run", () =>
-    Effect.gen(function* () {
-      const { project } = yield* TestEnv;
-      const session = yield* (yield* Sessions).create(project.id);
-      const metadata = (yield* RunStore).chatMetadata;
-      const leads: CompactionMessage = { role: "user", content: "[Retrieval appendix] lead" };
-      const withLeads = { ...sources, retrievalAppendix: () => Effect.succeed(leads) };
-      const asked: StoredMessage = { role: "user", content: "질문" };
-      // A request that left content out, with leads before its run.
-      const previous: SentRequest = {
-        from: [asked],
-        messages: [leads, asked],
-        stage: "leave-out",
-        manual: { clearedThrough: 0, summarizedStatements: 0 },
-        prefix,
-      };
-      const step: ReadonlyArray<StoredMessage> = [
-        {
-          role: "assistant",
-          content: null,
-          toolCalls: [
-            {
-              id: "read-0",
-              type: "function",
-              function: { name: "read_file", arguments: '{"path":"read-0.ts"}' },
-            },
-          ],
-        },
-        { role: "tool", toolCallId: "read-0", content: "y".repeat(4_000) },
-      ];
-      const joined: StoredMessage = { role: "user", content: "그리고 이것도" };
-      const next = yield* nextRequestHistory({
-        metadata,
-        threadId: session.id,
-        messages: [asked, ...step, joined],
-        restored: null,
-        sources: withLeads,
-        budget: { leaveOutAt: noLimit, inputCeiling: noLimit },
-        previous: Option.some(previous),
-        prefix,
-      });
-      expect(next.basis).toEqual(RequestBasis.Appended());
-      expect(next.sent.messages.filter((message) => message === leads)).toHaveLength(1);
-      expect(next.sent.messages.at(-1)).toEqual(joined);
-    }),
+  it.effect(
+    "related memories already sent are not sent again before a message that joins the run",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* TestEnv;
+        const session = yield* (yield* Sessions).create(project.id);
+        const metadata = (yield* RunStore).chatMetadata;
+        const relatedMemories: CompactionMessage = {
+          role: "user",
+          content: "[Related memories] memory",
+        };
+        const withRelatedMemories = {
+          ...sources,
+          relatedMemories: () => Effect.succeed(relatedMemories),
+        };
+        const asked: StoredMessage = { role: "user", content: "질문" };
+        // A request that left content out, with related memories before its run.
+        const previous: SentRequest = {
+          from: [asked],
+          messages: [relatedMemories, asked],
+          stage: "leave-out",
+          manual: { clearedThrough: 0, summarizedStatements: 0 },
+          prefix,
+        };
+        const step: ReadonlyArray<StoredMessage> = [
+          {
+            role: "assistant",
+            content: null,
+            toolCalls: [
+              {
+                id: "read-0",
+                type: "function",
+                function: { name: "read_file", arguments: '{"path":"read-0.ts"}' },
+              },
+            ],
+          },
+          { role: "tool", toolCallId: "read-0", content: "y".repeat(4_000) },
+        ];
+        const joined: StoredMessage = { role: "user", content: "그리고 이것도" };
+        const next = yield* nextRequestHistory({
+          metadata,
+          threadId: session.id,
+          messages: [asked, ...step, joined],
+          restored: null,
+          sources: withRelatedMemories,
+          budget: { leaveOutAt: noLimit, inputCeiling: noLimit },
+          previous: Option.some(previous),
+          prefix,
+        });
+        expect(next.basis).toEqual(RequestBasis.Appended());
+        expect(next.sent.messages.filter((message) => message === relatedMemories)).toHaveLength(1);
+        expect(next.sent.messages.at(-1)).toEqual(joined);
+      }),
   );
 
   it.effect("a request compacted again past leaveOutAt comes down to half, summaries or not", () =>

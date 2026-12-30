@@ -1,12 +1,12 @@
 import { Context, Effect, Layer, Match, Option, Schema } from "effect";
-import { PermissionClassifier } from "../permissions/classifier.ts";
+import { AutoReview } from "../approvals/auto-review.ts";
 import type { Project } from "../projects/projects.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
-import type { GoalTaskApprovalReview } from "../workflow/goal-task.ts";
-import type { GoalArtifact, GoalTask } from "../workflow/workflow.ts";
+import type { GoalTaskApprovalReview } from "../goals/goal-task.ts";
+import type { GoalArtifact, GoalTask } from "../goals/goal-state.ts";
 
 /** Goal tasks the planner added to a board whose project runs in the auto permission mode. */
 export interface GoalTaskApprovalRequest {
@@ -62,11 +62,11 @@ export class GoalTaskApprovalReviewer extends Context.Service<
     ) => Effect.Effect<Option.Option<GoalTaskApprovalReview>>;
   }
 >()("memory-agent/goal-board/goal-task-approval/GoalTaskApprovalReviewer") {
-  /** The permission classifier on the planner's model reviews the Goal tasks as one call. */
+  /** Auto review on the planner's model reviews the Goal tasks as one call. */
   static readonly layer = Layer.effect(
     GoalTaskApprovalReviewer,
     Effect.gen(function* () {
-      const classifier = yield* PermissionClassifier;
+      const autoReview = yield* AutoReview;
       const active = yield* ActiveProvider;
       const sessions = yield* Sessions;
       return {
@@ -79,7 +79,7 @@ export class GoalTaskApprovalReviewer extends Context.Service<
               onSome: (plannerModel) =>
                 encodeReviewed({ goal: request.goal, goalTasks: request.goalTasks }).pipe(
                   Effect.flatMap((argumentsJson) =>
-                    classifier.classify({
+                    autoReview.review({
                       project: request.project,
                       sessionId: request.sessionId,
                       selection: plannerModel,

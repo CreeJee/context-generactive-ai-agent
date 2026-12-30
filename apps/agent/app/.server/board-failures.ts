@@ -2,9 +2,9 @@ import { Effect, Match, Predicate } from "effect";
 import type {
   BoardEditRefused,
   GoalTaskWorktreeFailed,
-  GoalScheduleRefused,
+  GoalMergeSettingsRefused,
   DeveloperDecisionRefused,
-  BoardActionRefused,
+  BoardIntentRefused,
   BoardStartRefused,
   PersistedQueueItemsFailed,
   PlanDependenciesRejected,
@@ -12,7 +12,7 @@ import type {
 } from "memory-agent";
 
 /**
- * The app API refusal for each expected Goal board failure, by tag: refusals and conflicts carry
+ * The engine API refusal for each expected Goal board failure, by tag: refusals and conflicts carry
  * their reason, storage and git failures a fixed code. The cause (SQL, paths, command output)
  * never leaves the server. A handler passes the entries for the tags it can fail with to
  * `Effect.catchTags`.
@@ -20,7 +20,7 @@ import type {
 export const boardRefusal = {
   SessionNotFound: () => Effect.fail({ error: "session_not_found" } as const),
   ProjectNotFound: () => Effect.fail({ error: "project_not_found" } as const),
-  GoalScheduleRefused: ({ reason }: GoalScheduleRefused) =>
+  GoalMergeSettingsRefused: ({ reason }: GoalMergeSettingsRefused) =>
     Effect.fail(
       reason === "invalid_branch"
         ? ({ error: "invalid_board_settings" } as const)
@@ -28,7 +28,7 @@ export const boardRefusal = {
     ),
   DeveloperDecisionRefused: ({ reason }: DeveloperDecisionRefused) =>
     Effect.fail({ error: reason }),
-  BoardActionRefused: ({ reason }: BoardActionRefused) => Effect.fail({ error: reason }),
+  BoardIntentRefused: ({ reason }: BoardIntentRefused) => Effect.fail({ error: reason }),
   BoardEditRefused: ({ reason }: BoardEditRefused) => Effect.fail({ error: reason }),
   BoardStartRefused: ({ reason }: BoardStartRefused) => Effect.fail({ error: reason }),
   PlanDependenciesRejected: ({ issues }: PlanDependenciesRejected) =>
@@ -51,8 +51,9 @@ export const boardRefusal = {
         : ({ error: "worktree_failed" } as const),
     ),
   BoardStorageFailed: () => Effect.fail({ error: "board_storage_failed" } as const),
-  WorkflowStorageError: () => Effect.fail({ error: "workflow_storage_failed" } as const),
-  GoalScheduleStorageFailed: () => Effect.fail({ error: "schedule_storage_failed" } as const),
+  GoalStateStorageError: () => Effect.fail({ error: "goal_state_storage_failed" } as const),
+  GoalMergeSettingsStorageFailed: () =>
+    Effect.fail({ error: "goal_merge_settings_storage_failed" } as const),
   SqlError: () => Effect.fail({ error: "storage_failed" } as const),
   SchemaError: () => Effect.fail({ error: "storage_failed" } as const),
 };

@@ -2,7 +2,7 @@ import * as Num from "effect/Number";
 import { Array as Arr, Context, Effect, FileSystem, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { ChildProcessSpawner } from "effect/process";
-import { StorageRoot } from "../config/storage-root.ts";
+import { StorageFolder } from "../settings/storage-folder.ts";
 import {
   folderMentions,
   isPlainPath,
@@ -35,7 +35,7 @@ import {
 } from "./definitions.ts";
 import { guardedChange, guardedEffect, ToolFailed } from "./failure.ts";
 import { FileTools } from "./files.ts";
-import { byPathPlace } from "./outside.ts";
+import { byPathPlace } from "./outside-project.ts";
 import { CallPlan, runTool, type ToolCall } from "./run-tool.ts";
 
 /** One argument quoted for a POSIX shell. */
@@ -65,7 +65,7 @@ const defaultApprovalMode = (mode: PermissionMode): "prompt" | "reviewed" => {
 };
 
 const make = Effect.gen(function* () {
-  const storage = yield* StorageRoot;
+  const storage = yield* StorageFolder;
   const files = yield* FileTools;
   const fileSystem = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -346,14 +346,14 @@ const make = Effect.gen(function* () {
         runTool({
           ...writeOutsideFileSpec,
           needsApproval,
-          lazy: true,
+          deferred: true,
           plan: projectChange(project),
           handler: calls.writeOutsideFile,
         }),
         runTool({
           ...deleteOutsideFileSpec,
           needsApproval,
-          lazy: true,
+          deferred: true,
           plan: projectChange(project),
           handler: calls.deleteOutsideFile,
         }),

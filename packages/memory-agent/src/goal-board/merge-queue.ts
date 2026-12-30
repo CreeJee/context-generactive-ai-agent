@@ -17,18 +17,18 @@ import {
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
-import { AppEvents } from "../events/app-events.ts";
+import { ChangeEvents } from "../events/changes.ts";
 import { findExecutable } from "../runtime/host.ts";
-import { BoardAuthor } from "../workflow/goal-task.ts";
-import type { GoalArtifact, GoalTask } from "../workflow/contracts.ts";
+import { BoardAuthor } from "../goals/goal-task.ts";
+import type { GoalArtifact, GoalTask } from "../goals/contracts.ts";
 import {
-  ExpectedResultLedger,
+  ExpectedResultVerdicts,
   expectedResultStandings,
   ExpectedResultStatus,
   servingGoalTaskWork,
   servingGoalTasks,
-} from "../workflow/expected-result-ledger.ts";
-import { Workflows } from "../workflow/workflow.ts";
+} from "../goals/expected-result-verdicts.ts";
+import { GoalStates } from "../goals/goal-state.ts";
 import {
   type GoalTaskVerdict,
   GoalTaskVerifier,
@@ -39,7 +39,7 @@ import {
 import { GoalTaskAttempts, type BoardGoal } from "./goal-task-attempts.ts";
 import { GoalTaskPendingReason, VerdictFailure } from "./goal-task-failure-reasons.ts";
 import { forgetUnjudgedVerifications } from "./unjudged-verifications.ts";
-import { GoalMergeState, GoalSchedules, mergeCompleted } from "./goal-schedules.ts";
+import { GoalMergeState, GoalMergeSettingsStore, mergeCompleted } from "./goal-merge-settings.ts";
 import {
   DecisionAnswer,
   type DecisionAsked,
@@ -49,7 +49,7 @@ import {
   DecisionScope,
   DeveloperDecisions,
 } from "./developer-decision.ts";
-import { overlappingBoundaries, ProjectScheduler } from "./scheduler.ts";
+import { overlappingBoundaries, ProjectScheduler } from "./project-scheduler.ts";
 import {
   type GoalTaskWorktree,
   GoalTaskWorktrees,
@@ -58,12 +58,12 @@ import {
   type GoalRef,
   goalsInRepositoryOf,
 } from "./worktree.ts";
-import { BoardHealth } from "./board-health.ts";
-import { LoopStep } from "../runtime/loop-health.ts";
+import { GoalOrchestrationHealth } from "./goal-orchestration-health.ts";
+import { SupervisedStep } from "../runtime/supervised-retry.ts";
 import { fallbackLogged } from "../runtime/logged-failures.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { DomainQuestions } from "../questions/questions.ts";
-import { preReleaseBriefing, type PreReleaseBriefingView } from "../questions/briefing.ts";
+import { preReleaseBriefing, type PreReleaseBriefingView } from "./pre-release-briefing.ts";
 
 /**
  * The merge queue of the project scheduler. A Goal whose Goal tasks are all done and whose expected
@@ -71,7 +71,7 @@ import { preReleaseBriefing, type PreReleaseBriefingView } from "../questions/br
  * verification, and then moves the user's branch to the Goal branch. Merges into one branch run one
  * at a time, by the owner. A conflict with the user's branch is resolved by an agent on the Goal
  * branch and verified again; protected branches, and conflicts the agent leaves, go to a person. A
- * checkout with uncommitted changes is waited for, never overwritten.
+ * worktree with uncommitted changes is waited for, never overwritten.
  *
  * A merged Goal tells the project's other Goals with the same target, which take the change in and
  * verify again only the finished Goal tasks it touches. Every step reads the refs again, so running a
@@ -86,7 +86,7 @@ const queueAuthor = (goalInstanceId: string): BoardAuthor =>
 /** How many times the user's branch may move under one merge before the next look tries again. */
 const mergeRounds = 3;
 
-/** How many read-only expected result verifications share one Goal checkout at the same time. */
+/** How many read-only expected result verifications share one Goal worktree at the same time. */
 const expectedResultVerificationConcurrency = 4;
 
 /** Whether the verifier judged the expected result: met, or not met and why. */
@@ -95,14 +95,14 @@ const expectedResultJudged = Match.typeTags<GoalTaskVerdict>()({
   Failed: ({ failure }) => VerdictFailure.guards.Rejected(failure),
 });
 
-/** Whether the verdict did not count because the checkout changed while the verifier ran. */
-const checkoutEdited = Match.typeTags<GoalTaskVerdict>()({
+/** Whether the verdict did not count because the worktree changed while the verifier ran. */
+const worktreeEdited = Match.typeTags<GoalTaskVerdict>()({
   Passed: () => false,
   Failed: ({ failure }) => VerdictFailure.guards.ChangedWork(failure),
 });
 
 /**
- * How many runs the conflict resolver gets in one checkout before a person is asked; the same as a
+ * How many runs the conflict resolver gets in one worktree before a person is asked; the same as a
  * Goal task's conflict rounds (`conflictRoundsBeforePerson` in Goal orchestration).
  */
 const conflictTries = 3;
@@ -169,7 +169,7 @@ export const followMergeInWiki = (input: {
   });
 
 /** What a step can change about a Goal's schedule. */
-const sameSchedule = Schema.toEquivalence(
+const sameMergeSettings = Schema.toEquivalence(
   Schema.Option(
     Schema.Struct({
       targetBranch: Schema.NullOr(Schema.String),
@@ -181,19 +181,19 @@ const sameSchedule = Schema.toEquivalence(
 );
 
 const make = Effect.gen(function* () {
-  const schedules = yield* GoalSchedules;
+  const mergeSettingsStore = yield* GoalMergeSettingsStore;
   const worktrees = yield* GoalTaskWorktrees;
   const decisions = yield* DeveloperDecisions;
   const goalVerifier = yield* GoalVerifier;
   const conflictResolver = yield* GoalConflictResolver;
   const goalTaskVerifier = yield* GoalTaskVerifier;
   const expectedResultVerifier = yield* ExpectedResultVerifier;
-  const ledger = yield* ExpectedResultLedger;
-  const workflows = yield* Workflows;
+  const expectedResultVerdicts = yield* ExpectedResultVerdicts;
+  const goalStates = yield* GoalStates;
   const attempts = yield* GoalTaskAttempts;
   const scheduler = yield* ProjectScheduler;
-  const health = yield* BoardHealth;
-  const events = yield* AppEvents;
+  const health = yield* GoalOrchestrationHealth;
+  const events = yield* ChangeEvents;
   const wiki = yield* Wiki;
   const questions = yield* DomainQuestions;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -225,7 +225,7 @@ const make = Effect.gen(function* () {
     goalInstanceId: goal.goalInstanceId,
   });
   const setMerge = (goal: BoardGoal, state: GoalMergeState | null) =>
-    schedules.setMerge(goal.goalInstanceId, state).pipe(
+    mergeSettingsStore.setMerge(goal.goalInstanceId, state).pipe(
       Effect.tap(() =>
         followMergeInWiki({ goalInstanceId: goal.goalInstanceId, state }).pipe(
           Effect.provideService(Wiki, wiki),
@@ -270,7 +270,7 @@ const make = Effect.gen(function* () {
   const triedConflicts = yield* Ref.make(HashSet.empty<string>());
 
   /**
-   * Has an agent resolve a conflicted take-in of the target in a checkout of the Goal branch, up to
+   * Has an agent resolve a conflicted take-in of the target in a worktree of the Goal branch, up to
    * {@link conflictTries} runs. The Goal branch's new head once the merge is committed. Otherwise a
    * person is asked, or, when the Goal branch moved meanwhile, the next pass starts over.
    */
@@ -292,14 +292,14 @@ const make = Effect.gen(function* () {
       Option.none<string>(),
     );
     const key = [goal.goalInstanceId, conflict.goalHead, conflict.targetHead].join("\n");
-    const artifact = (yield* workflows.get(goal.sessionId)).goal;
+    const artifact = (yield* goalStates.get(goal.sessionId)).goal;
     if (artifact === null || HashSet.has(yield* Ref.get(triedConflicts), key))
       return yield* askPerson;
     yield* Ref.update(triedConflicts, HashSet.add(key));
     yield* setMerge(goal, merge.ResolvingConflict.make({ files: conflict.files }));
     const resolution = yield* Effect.scoped(
       Effect.gen(function* () {
-        const { checkout, commit } = yield* worktrees.conflictCheckout(goalRef(goal), conflict);
+        const { worktree, commit } = yield* worktrees.conflictWorktree(goalRef(goal), conflict);
         /** One run, then the commit; markers left over give the next run its note. */
         const tryOnce = (notes: readonly string[]) =>
           Effect.flatMap(
@@ -310,7 +310,7 @@ const make = Effect.gen(function* () {
               goal: artifact,
               targetBranch: conflict.targetBranch,
               files: conflict.files,
-              checkout,
+              worktree,
               notes,
             }),
             (result) =>
@@ -389,7 +389,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(pushed))
       return yield* setMerge(goal, merge.PullRequestFailed.make({ stage: "push" }));
     const gh = yield* findExecutable("gh").pipe(Effect.provideService(FileSystem.FileSystem, fs));
-    const statement = (yield* workflows.get(goal.sessionId)).goal?.statement ?? "Goal";
+    const statement = (yield* goalStates.get(goal.sessionId)).goal?.statement ?? "Goal";
     const created =
       gh === null
         ? Option.none<string>()
@@ -483,7 +483,7 @@ const make = Effect.gen(function* () {
                     Match.when("rework", () =>
                       Effect.as(
                         Effect.gen(function* () {
-                          yield* schedules.setVerifiedHead(goal.goalInstanceId, null);
+                          yield* mergeSettingsStore.setVerifiedHead(goal.goalInstanceId, null);
                           yield* verifyFailed(
                             goal,
                             yield* worktrees.goalHead(goalRef(goal)),
@@ -523,8 +523,8 @@ const make = Effect.gen(function* () {
       ? Option.fromUndefinedOr(failure.specVerification)
       : Option.none();
     if (Option.isNone(spec)) return yield* verifyFailed(goal, head, failure);
-    const rejections = (yield* schedules.specRejections(goal.goalInstanceId)) + 1;
-    yield* schedules.setSpecRejections(goal.goalInstanceId, rejections);
+    const rejections = (yield* mergeSettingsStore.specRejections(goal.goalInstanceId)) + 1;
+    yield* mergeSettingsStore.setSpecRejections(goal.goalInstanceId, rejections);
     if (rejections < 2) return yield* verifyFailed(goal, head, failure);
     // An answered request dealt with its rejections; asking again is a new occasion.
     const answered = yield* decisions.count(
@@ -548,7 +548,7 @@ const make = Effect.gen(function* () {
     kind: DecisionKind,
     choice: "redesign" | "update_wiki",
   ) {
-    yield* schedules.setSpecRejections(goal.goalInstanceId, 0);
+    yield* mergeSettingsStore.setSpecRejections(goal.goalInstanceId, 0);
     if (choice === "update_wiki") yield* wiki.reopenOverlay(goal.goalInstanceId);
     const note = DecisionKind.guards.SpecVerificationRejected(kind)
       ? Option.some(kind)
@@ -602,13 +602,13 @@ const make = Effect.gen(function* () {
 
   /** Tells the project's other Goals with the same target that it moved, and wakes them. */
   const announceMerge = Effect.fnUntraced(function* (goal: BoardGoal, target: string) {
-    // Every Goal of the repository, whichever checkout it started in, merges into its branches.
+    // Every Goal of the repository, whichever worktree it started in, merges into its branches.
     const others = yield* goalsInRepositoryOf(
       worktrees,
       goal,
       yield* attempts.otherActiveWorktreeGoals(goal.goalInstanceId),
     );
-    yield* schedules.markUpstreamPending(
+    yield* mergeSettingsStore.markUpstreamPending(
       others.map((other) => other.goalInstanceId),
       target,
     );
@@ -617,17 +617,17 @@ const make = Effect.gen(function* () {
 
   /** One pass of the Goal's merge from where its stored state stands. */
   const mergeGoal = Effect.fnUntraced(function* (goal: BoardGoal) {
-    const found = yield* schedules.get(goal.goalInstanceId);
+    const found = yield* mergeSettingsStore.get(goal.goalInstanceId);
     if (Option.isNone(found) || goal.mode !== "worktree") return;
-    const schedule = found.value;
-    const target = schedule.targetBranch;
+    const mergeSettings = found.value;
+    const target = mergeSettings.targetBranch;
     if (target === null) {
-      if (schedule.merge === null)
+      if (mergeSettings.merge === null)
         yield* setMerge(goal, merge.Stopped.make({ reason: "no_target" }));
       return;
     }
     const ref = goalRef(goal);
-    const state = schedule.merge;
+    const state = mergeSettings.merge;
     const resumes =
       state === null
         ? true
@@ -666,18 +666,18 @@ const make = Effect.gen(function* () {
       const head = synced.value;
       if (verifiedHead !== head) {
         yield* setMerge(goal, merge.Verifying.make({ head }));
-        const workflow = yield* workflows.get(goal.sessionId);
-        const artifact = workflow.goal;
+        const goalState = yield* goalStates.get(goal.sessionId);
+        const artifact = goalState.goal;
         if (artifact === null) return Option.none();
         const verdict = yield* Effect.scoped(
-          Effect.flatMap(worktrees.goalCheckout(ref, head), (checkout) =>
+          Effect.flatMap(worktrees.goalWorktree(ref, head), (worktree) =>
             goalVerifier.verify({
               sessionId: goal.sessionId,
               projectId: goal.projectId,
               goalInstanceId: goal.goalInstanceId,
               goal: artifact,
-              goalTasks: workflow.plan?.goalTasks ?? [],
-              checkout,
+              goalTasks: goalState.plan?.goalTasks ?? [],
+              worktree,
               targetBranch: target,
             }),
           ),
@@ -685,7 +685,7 @@ const make = Effect.gen(function* () {
         // An answer that came in during the check (4-A) voids it: the Goal verifies again once
         // the planner reconciles the answer.
         if (yield* questions.hasReconciling(goal.goalInstanceId)) {
-          yield* schedules.setVerifiedHead(goal.goalInstanceId, null);
+          yield* mergeSettingsStore.setVerifiedHead(goal.goalInstanceId, null);
           yield* setMerge(goal, null);
           return Option.none();
         }
@@ -694,8 +694,8 @@ const make = Effect.gen(function* () {
           Passed: () =>
             Effect.as(
               Effect.andThen(
-                schedules.setSpecRejections(goal.goalInstanceId, 0),
-                schedules.setVerifiedHead(goal.goalInstanceId, head),
+                mergeSettingsStore.setSpecRejections(goal.goalInstanceId, 0),
+                mergeSettingsStore.setVerifiedHead(goal.goalInstanceId, head),
               ),
               true,
             ),
@@ -704,11 +704,13 @@ const make = Effect.gen(function* () {
       }
       // An answer that came in during the check holds the Goal before it is reviewed or merged.
       if (yield* questions.hasReconciling(goal.goalInstanceId)) {
-        yield* schedules.setVerifiedHead(goal.goalInstanceId, null);
+        yield* mergeSettingsStore.setVerifiedHead(goal.goalInstanceId, null);
         yield* setMerge(goal, null);
         return Option.none();
       }
-      const protectedBranch = (yield* schedules.protectedBranches(goal.projectId)).includes(target);
+      const protectedBranch = (yield* mergeSettingsStore.protectedBranches(
+        goal.projectId,
+      )).includes(target);
       const prAvailable = Effect.map(
         findExecutable("gh").pipe(Effect.provideService(FileSystem.FileSystem, fs)),
         (gh) => gh !== null,
@@ -768,7 +770,7 @@ const make = Effect.gen(function* () {
       });
       return mergeRecorded ? Option.none() : Option.some(head);
     });
-    const last = yield* Stream.paginate(schedule.verifiedHead, (verifiedHead) =>
+    const last = yield* Stream.paginate(mergeSettings.verifiedHead, (verifiedHead) =>
       Effect.map(round(verifiedHead), (next) => [Arr.of(next), next] as const),
     ).pipe(Stream.take(mergeRounds), Stream.runLast);
     // The target moved on in every round.
@@ -785,7 +787,7 @@ const make = Effect.gen(function* () {
    * merge, which asks a person.
    */
   const takeUpstream = Effect.fnUntraced(function* (goal: BoardGoal) {
-    const found = yield* schedules.get(goal.goalInstanceId);
+    const found = yield* mergeSettingsStore.get(goal.goalInstanceId);
     if (Option.isNone(found) || !found.value.upstreamPending) return;
     const target = found.value.targetBranch;
     const ref = goalRef(goal);
@@ -798,7 +800,7 @@ const make = Effect.gen(function* () {
           );
     if (Option.isSome(sync) && Predicate.isTagged(sync.value, "Merged")) {
       const { head, files } = sync.value;
-      const goalTasks = ((yield* workflows.get(goal.sessionId)).plan?.goalTasks ?? []).filter(
+      const goalTasks = ((yield* goalStates.get(goal.sessionId)).plan?.goalTasks ?? []).filter(
         (goalTask) =>
           goalTask.status === "done" &&
           ((goalTask.boundaries ?? []).length === 0 ||
@@ -807,7 +809,7 @@ const make = Effect.gen(function* () {
       yield* Effect.when(
         Effect.scoped(
           Effect.gen(function* () {
-            const checkout = yield* worktrees.goalCheckout(ref, head);
+            const worktree = yield* worktrees.goalWorktree(ref, head);
             yield* Effect.forEach(
               goalTasks,
               Effect.fnUntraced(function* (goalTask) {
@@ -816,7 +818,7 @@ const make = Effect.gen(function* () {
                   projectId: goal.projectId,
                   goalInstanceId: goal.goalInstanceId,
                   goalTask,
-                  worktree: checkout,
+                  worktree: worktree,
                   report: `The Goal branch took in ${target ?? ""} after another Goal merged into it; these files changed: ${files.join(", ")}. Check that this finished Goal task still holds.`,
                   onGoalBranch: true,
                 });
@@ -839,7 +841,7 @@ const make = Effect.gen(function* () {
         Effect.succeed(goalTasks.length > 0),
       );
     }
-    yield* schedules.setUpstreamPending(goal.goalInstanceId, false);
+    yield* mergeSettingsStore.setUpstreamPending(goal.goalInstanceId, false);
     yield* events.publishSession(goal.sessionId, "run-state");
   });
 
@@ -852,14 +854,14 @@ const make = Effect.gen(function* () {
   }
 
   /**
-   * Runs one read-only expected result verification against `checkout` without recording or
+   * Runs one read-only expected result verification against `worktree` without recording or
    * cleaning.
    */
   const verifyExpectedResult = (
     goal: BoardGoal,
     artifact: GoalArtifact,
     prepared: PreparedExpectedResult,
-    checkout: GoalTaskWorktree,
+    worktree: GoalTaskWorktree,
   ) =>
     expectedResultVerifier.verify({
       sessionId: goal.sessionId,
@@ -869,7 +871,7 @@ const make = Effect.gen(function* () {
       expectedResult: prepared.expectedResult,
       served: prepared.served,
       goalTasks: prepared.goalTasks,
-      checkout,
+      worktree,
     });
 
   /** Records one expected result's verdict, or that its verification ended without one. */
@@ -883,7 +885,7 @@ const make = Effect.gen(function* () {
     const { expectedResult, attempt, key } = prepared;
     const recorded = (met: boolean, summary: string, evidence: readonly string[]) =>
       Effect.gen(function* () {
-        yield* ledger.record(goal.goalInstanceId, {
+        yield* expectedResultVerdicts.record(goal.goalInstanceId, {
           expectedResultId: expectedResult.id,
           expectedResultText: expectedResult.text,
           met,
@@ -929,7 +931,7 @@ const make = Effect.gen(function* () {
   });
 
   const verifyExpectedResultsOnce = Effect.fnUntraced(function* (goal: BoardGoal) {
-    const state = yield* workflows.get(goal.sessionId);
+    const state = yield* goalStates.get(goal.sessionId);
     const artifact = state.goal;
     const goalTasks = state.plan?.goalTasks ?? [];
     const goalTaskRunning = goalTasks.some(
@@ -940,7 +942,7 @@ const make = Effect.gen(function* () {
     const awaiting = expectedResultStandings({
       expectedResults: artifact.expectedResults,
       goalTasks,
-      latest: yield* ledger.latest(goal.goalInstanceId),
+      latest: yield* expectedResultVerdicts.latest(goal.goalInstanceId),
     }).filter((standing) => ExpectedResultStatus.guards.AwaitingVerification(standing.status));
     if (awaiting.length === 0) return { ran: false, recorded: false };
     const head = goal.mode === "worktree" ? yield* worktrees.goalHead(goalRef(goal)) : null;
@@ -961,12 +963,12 @@ const make = Effect.gen(function* () {
     });
     if (pending.length === 0) return { ran: false, recorded: false };
     /** Judges expected results and records each verdict at once; the ones left without one. */
-    const verifyIn = (items: readonly PreparedExpectedResult[], checkout: GoalTaskWorktree) =>
+    const verifyIn = (items: readonly PreparedExpectedResult[], worktree: GoalTaskWorktree) =>
       Effect.map(
         Effect.forEach(
           items,
           (prepared) =>
-            Effect.flatMap(verifyExpectedResult(goal, artifact, prepared, checkout), (verdict) =>
+            Effect.flatMap(verifyExpectedResult(goal, artifact, prepared, worktree), (verdict) =>
               expectedResultJudged(verdict)
                 ? Effect.as(
                     recordExpectedResultVerdict(goal, goalTasks, prepared, head, verdict),
@@ -982,23 +984,23 @@ const make = Effect.gen(function* () {
       head === null
         ? verifyIn(items, { toolRoot: goal.projectRoot, deniedRoots: [] })
         : Effect.scoped(
-            Effect.flatMap(worktrees.goalCheckout(goalRef(goal), head), (checkout) =>
-              verifyIn(items, checkout),
+            Effect.flatMap(worktrees.goalWorktree(goalRef(goal), head), (worktree) =>
+              verifyIn(items, worktree),
             ),
           );
     const first = yield* verifyFresh(pending);
-    // One verifier that edits a shared checkout voids the verdicts of those beside it too, so each
-    // of these expected results is verified again alone in a fresh checkout.
+    // One verifier that edits a shared worktree voids the verdicts of those beside it too, so each
+    // of these expected results is verified again alone in a fresh worktree.
     const shared = head !== null && pending.length > 1;
     const again = yield* Effect.forEach(
       first,
       (entry) =>
-        shared && checkoutEdited(entry.verdict)
+        shared && worktreeEdited(entry.verdict)
           ? verifyFresh([entry.prepared])
           : Effect.succeed([entry]),
       { concurrency: 1 },
     );
-    // Recorded once the checkout is free, so asking for them again at once finds it so.
+    // Recorded once the worktree is free, so asking for them again at once finds it so.
     const unjudgedExpectedResults = again.flat();
     yield* Effect.forEach(
       unjudgedExpectedResults,
@@ -1011,7 +1013,7 @@ const make = Effect.gen(function* () {
 
   /**
    * Judges each expected result of the Goal whose Goal tasks are all done and that no verdict holds for.
-   * A Goal with worktrees verifies them in parallel against one shared checkout at `head`; one
+   * A Goal with worktrees verifies them in parallel against one shared worktree at `head`; one
    * without worktrees verifies them one at a time in the project between Goal tasks. A verdict is
    * recorded as soon as it is given. Those asked for again meanwhile are verified before it ends.
    */
@@ -1028,7 +1030,7 @@ const make = Effect.gen(function* () {
   /**
    * Runs `work` for the Goal beside its orchestration, once at a time per Goal and per target. The board's
    * look is woken when the step changed the Goal's schedule or stopped. A step that changed nothing
-   * (a decision still unanswered, a busy checkout, a failed head not moved) is not: the look would
+   * (a decision still unanswered, a busy worktree, a failed head not moved) is not: the look would
    * offer the same step again at once. An answer, a Goal task or the poll wakes it instead.
    */
   const runFor = <E extends { readonly _tag: string }>(
@@ -1040,7 +1042,7 @@ const make = Effect.gen(function* () {
     FiberMap.run(
       running,
       `${name}:${goal.goalInstanceId}`,
-      // The target's lock is per repository: Goals started in different checkouts of one
+      // The target's lock is per repository: Goals started in different worktrees of one
       // repository merge into the same branch one at a time.
       Effect.flatMap(worktrees.repositoryKey(goal.projectRoot), (repository) =>
         serially(
@@ -1048,9 +1050,9 @@ const make = Effect.gen(function* () {
           serially(
             `goal:${goal.goalInstanceId}`,
             Effect.gen(function* () {
-              const before = yield* schedules.get(goal.goalInstanceId);
+              const before = yield* mergeSettingsStore.get(goal.goalInstanceId);
               yield* work;
-              return !sameSchedule(before, yield* schedules.get(goal.goalInstanceId));
+              return !sameMergeSettings(before, yield* mergeSettingsStore.get(goal.goalInstanceId));
             }),
           ),
         ),
@@ -1062,7 +1064,10 @@ const make = Effect.gen(function* () {
           Effect.when(
             scheduler.poke(goal.goalInstanceId),
             Effect.succeed(
-              LoopStep.$match(ended, { Continued: ({ value }) => value, Stopped: () => true }),
+              SupervisedStep.$match(ended, {
+                Continued: ({ value }) => value,
+                Stopped: () => true,
+              }),
             ),
           ),
         ),
@@ -1071,15 +1076,15 @@ const make = Effect.gen(function* () {
     );
 
   // A pull request whose result was never recorded is a person's to check; it is never re-run.
-  yield* schedules.markPendingPullRequestsUncertain();
+  yield* mergeSettingsStore.markPendingPullRequestsUncertain();
 
   return {
     /**
      * Starts or continues the merge of a Goal whose Goal tasks are done and expected results all met.
      */
     offer: Effect.fn("GoalMerges.offer")(function* (goal: BoardGoal) {
-      const schedule = yield* schedules.get(goal.goalInstanceId);
-      yield* schedule.pipe(
+      const mergeSettings = yield* mergeSettingsStore.get(goal.goalInstanceId);
+      yield* mergeSettings.pipe(
         Option.filter((found) => !mergeCompleted(found.merge)),
         Option.map((found) => runFor(goal, "merge", mergeGoal(goal), found.targetBranch)),
         Effect.transposeOption,
@@ -1102,7 +1107,10 @@ const make = Effect.gen(function* () {
             Effect.when(
               scheduler.poke(goal.goalInstanceId),
               Effect.succeed(
-                LoopStep.$match(ended, { Continued: ({ value }) => value, Stopped: () => true }),
+                SupervisedStep.$match(ended, {
+                  Continued: ({ value }) => value,
+                  Stopped: () => true,
+                }),
               ),
             ),
           ),
@@ -1137,17 +1145,17 @@ const make = Effect.gen(function* () {
         goalInstanceId: goal.goalInstanceId,
         shouldRerun,
       });
-      const schedule = yield* schedules.get(goal.goalInstanceId);
+      const mergeSettings = yield* mergeSettingsStore.get(goal.goalInstanceId);
       // A rejected Goal verification waits for Goal tasks that fix it; one without a verdict can run
       // again.
       const unjudgedGoal = Option.filter(
         yield* goalVerificationFailure(
           goal,
-          Option.getOrNull(Option.map(schedule, (found) => found.merge)),
+          Option.getOrNull(Option.map(mergeSettings, (found) => found.merge)),
         ),
         (failure) => !VerdictFailure.guards.Rejected(failure),
       );
-      const state = Option.getOrNull(Option.map(schedule, (found) => found.merge));
+      const state = Option.getOrNull(Option.map(mergeSettings, (found) => found.merge));
       // A spec locked again, or a spec verification rejection under a locked spec (the wiki
       // changed, not the code), is verified again at the same head.
       const relocked = Predicate.isTagged(state, "VerifyFailed")
@@ -1172,8 +1180,8 @@ const make = Effect.gen(function* () {
     reverify: Effect.fn("GoalMerges.reverify")(function* (goalInstanceId: string) {
       const goal = yield* attempts.goal(goalInstanceId);
       if (Option.isNone(goal)) return;
-      const schedule = yield* schedules.get(goalInstanceId);
-      if (!Option.exists(schedule, (found) => Predicate.isTagged(found.merge, "VerifyFailed")))
+      const mergeSettings = yield* mergeSettingsStore.get(goalInstanceId);
+      if (!Option.exists(mergeSettings, (found) => Predicate.isTagged(found.merge, "VerifyFailed")))
         return;
       yield* setMerge(goal.value, null);
       yield* scheduler.poke(goalInstanceId);
@@ -1181,8 +1189,8 @@ const make = Effect.gen(function* () {
 
     /** Takes in a target another Goal merged into, when the Goal was told about one. */
     takeUpstream: Effect.fn("GoalMerges.takeUpstream")(function* (goal: BoardGoal) {
-      const schedule = yield* schedules.get(goal.goalInstanceId);
-      yield* schedule.pipe(
+      const mergeSettings = yield* mergeSettingsStore.get(goal.goalInstanceId);
+      yield* mergeSettings.pipe(
         Option.filter((found) => found.upstreamPending),
         Option.map((found) => runFor(goal, "upstream", takeUpstream(goal), found.targetBranch)),
         Effect.transposeOption,

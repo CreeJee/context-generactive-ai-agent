@@ -1,16 +1,19 @@
 import { Cause, Deferred, Effect, Fiber, HashSet, Match, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
-import { RunStore } from "../../src/loop/store.ts";
+import { RunStore } from "../../src/run-loop/store.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { messageText } from "../../src/agent/compaction.ts";
-import { AppNotifications } from "../../src/sessions/app-notifications.ts";
+import { ModelNotices } from "../../src/sessions/model-notices.ts";
 import { boardRunId } from "../../src/goal-board/board-run.ts";
 import { Subagents } from "../../src/subagents/subagents.ts";
 import type { ScriptedInvocation, ScriptedResponse } from "../../src/testing/scripted-model.ts";
-import { AttemptFailureReason, type TaskStatus } from "../../src/work-trace/contracts.ts";
-import { WorkTraceStore } from "../../src/work-trace/store.ts";
-import { Workflows } from "../../src/workflow/workflow.ts";
+import {
+  AttemptFailureReason,
+  type DelegationStatus,
+} from "../../src/agent-delegations/contracts.ts";
+import { AgentDelegations } from "../../src/agent-delegations/store.ts";
+import { GoalStates } from "../../src/goals/goal-state.ts";
 import { joinedNotice, selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import {
@@ -25,7 +28,7 @@ import {
 } from "./agent-env.ts";
 import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 
-const Ids = Schema.Struct({ taskId: Schema.String, attemptId: Schema.String });
+const Ids = Schema.Struct({ delegationId: Schema.String, attemptId: Schema.String });
 const Receipt = Schema.Struct({
   ...Ids.fields,
   status: Schema.Literal("running"),
@@ -45,7 +48,7 @@ const RunSpans = Schema.Array(
 const jsonTail = (answer: string) => answer.slice(answer.indexOf("{"));
 const receiptFrom = (answer: string) =>
   Schema.decodeEffect(Schema.fromJsonString(Receipt))(jsonTail(answer));
-/** The one report a get_subagent_reports call for a single attempt returned. */
+/** The one report a read_subagent_reports call for a single attempt returned. */
 const reportFrom = (answer: string) =>
   Effect.map(
     Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ reports: Schema.Tuple([Report]) })))(
@@ -53,8 +56,8 @@ const reportFrom = (answer: string) =>
     ),
     ({ reports: [report] }) => report,
   );
-const idsOf = ({ taskId, attemptId }: typeof Ids.Type) => ({ taskId, attemptId });
-/** get_subagent_reports for one attempt, as the model calls it. */
+const idsOf = ({ delegationId, attemptId }: typeof Ids.Type) => ({ delegationId, attemptId });
+/** read_subagent_reports for one attempt, as the model calls it. */
 const oneAttempt = (ids: typeof Ids.Type) => ({ attempts: [idsOf(ids)] });
 
 const toolCall = (id: string, name: string, args: JsonValue) =>
@@ -62,7 +65,7 @@ const toolCall = (id: string, name: string, args: JsonValue) =>
     toolCalls: [{ id, name, arguments: json }],
   }));
 
-const followUpPrompt = "This is an automatic task completion follow-up";
+const followUpPrompt = "This is an automatic run after an agent delegation ended";
 
 /** Holds the parent's second step of "delegate and get told" until the test lets it answer. */
 const toldGate = Deferred.makeUnsafe<void>();
@@ -95,7 +98,7 @@ const asyncResponder = Effect.fnUntraced(
             Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Ids)))(
               user.slice("review-batch ".length),
             ),
-            (attempts) => toolCall("call-review-batch", "get_subagent_reports", { attempts }),
+            (attempts) => toolCall("call-review-batch", "read_subagent_reports", { attempts }),
           ),
         ),
       );
@@ -110,7 +113,9 @@ const asyncResponder = Effect.fnUntraced(
         Match.when("call-independent-work", () =>
           Effect.succeed({ text: "Independent parent work finished." }),
         ),
-        Match.orElse(() => toolCall("call-background", "run_subagent", { task: "nap background" })),
+        Match.orElse(() =>
+          toolCall("call-background", "run_subagent", { request: "nap background" }),
+        ),
       );
     if (!internal && user === "delegate and get told")
       return yield* Match.value(lastTool).pipe(
@@ -121,7 +126,7 @@ const asyncResponder = Effect.fnUntraced(
           ),
         ),
         Match.when("call-told-work", () => Effect.succeed({ text: "Told while working." })),
-        Match.orElse(() => toolCall("call-told-dispatch", "run_subagent", { task: "nap told" })),
+        Match.orElse(() => toolCall("call-told-dispatch", "run_subagent", { request: "nap told" })),
       );
     if (!internal && user.startsWith("dispatch only resume ") && lastTool === undefined)
       return {
@@ -164,14 +169,17 @@ const runningRuns = (sessionId: string) =>
 
 const deliveredCompletions = (sessionId: string) =>
   count(
-    `SELECT count(*) AS count FROM app_notifications
-     WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
+    `SELECT count(*) AS count FROM model_notices
+     WHERE session_id = ? AND sender = 'delegation' AND json_extract(payload, '$.type') = 'DelegationStatus'
        AND json_extract(payload, '$.kind') = 'completed' AND state = 'delivered'`,
     sessionId,
   );
 
-const userNodes = (sessionId: string) =>
-  count("SELECT count(*) AS count FROM nodes WHERE session_id = ? AND kind = 'user'", sessionId);
+const userEntries = (sessionId: string) =>
+  count(
+    "SELECT count(*) AS count FROM memory_entries WHERE session_id = ? AND kind = 'user'",
+    sessionId,
+  );
 
 /** Whether the model was asked for the session's automatic follow-up. */
 const followedUp = Effect.fnUntraced(function* (sessionId: string) {
@@ -193,10 +201,10 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
     Effect.gen(function* () {
       const { sessionId, responses } = yield* parentSession;
       const first = yield* receiptFrom(
-        yield* send(sessionId, 'call run_subagent {"task":"nap first dispatch only"}'),
+        yield* send(sessionId, 'call run_subagent {"request":"nap first dispatch only"}'),
       );
       const second = yield* receiptFrom(
-        yield* send(sessionId, 'call run_subagent {"task":"nap second dispatch only"}'),
+        yield* send(sessionId, 'call run_subagent {"request":"nap second dispatch only"}'),
       );
       yield* responses.release("nap", 2);
       const attempts = [idsOf(first), idsOf(second)];
@@ -251,8 +259,8 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         Effect.zipWith(
           children.statuses(sessionId, Option.none()),
           count(
-            `SELECT count(*) AS count FROM app_notifications
-             WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
+            `SELECT count(*) AS count FROM model_notices
+             WHERE session_id = ? AND sender = 'delegation' AND json_extract(payload, '$.type') = 'DelegationStatus'
                AND state = 'waiting'`,
             sessionId,
           ),
@@ -263,7 +271,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       yield* Deferred.succeed(toldGate, undefined);
       expect(yield* Fiber.join(parent)).toBe("Told while working.");
       const notices = (yield* (yield* current(RunStore)).thread(sessionId)).filter(joinedNotice);
-      expect(notices.map((message) => message.role === "user" && message.appNote)).toEqual([
+      expect(notices.map((message) => message.role === "user" && message.modelNotice)).toEqual([
         { next: "run", ended: { background: 0, subagent: 1 } },
       ]);
       // Every request of the run kept the same system prompt.
@@ -301,7 +309,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
           Effect.map(deliveredCompletions(sessionId), (delivered) => delivered === 1),
           "the follow-up delivers the completion",
         );
-        expect(yield* userNodes(sessionId)).toBe(2);
+        expect(yield* userEntries(sessionId)).toBe(2);
         const messages = yield* (yield* current(RunStore)).thread(sessionId);
         expect(
           messages.some(
@@ -310,13 +318,17 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
               messageText(message).includes("Background work completed"),
           ),
         ).toBe(true);
-        // The app's message started the follow-up; no user statement was made up for it.
+        // The engine's message started the follow-up; no user statement was made up for it.
         expect(
-          messages.filter((message) => message.role === "user" && message.appNote === undefined),
+          messages.filter(
+            (message) => message.role === "user" && message.modelNotice === undefined,
+          ),
         ).toHaveLength(2);
         expect(
           messages.flatMap((message) =>
-            message.role === "user" && message.appNote !== undefined ? [message.appNote] : [],
+            message.role === "user" && message.modelNotice !== undefined
+              ? [message.modelNotice]
+              : [],
           ),
         ).toEqual([{ next: "results", ended: { background: 0, subagent: 1 } }]);
       }),
@@ -361,9 +373,9 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       const { project } = yield* TestEnv;
       const { sessionId, responses } = yield* parentSession;
       const children = yield* current(Subagents);
-      const workflows = yield* current(Workflows);
-      yield* workflows.move(sessionId, "goal");
-      yield* workflows.writeGoal(sessionId, {
+      const goalStates = yield* current(GoalStates);
+      yield* goalStates.move(sessionId, "goal");
+      yield* goalStates.writeGoal(sessionId, {
         statement: "Keep the board running",
         expectedResults: [{ id: "O1", text: "The board runs" }],
         constraints: [],
@@ -373,19 +385,19 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         status: "active",
       });
       // A board runs an approved Plan; while the Goal is still planned, tool refusal blocks subagents.
-      yield* workflows.writePlan(sessionId, {
+      yield* goalStates.writePlan(sessionId, {
         summary: "Run the board",
         goalTasks: [],
         risks: [],
         openQuestions: [],
         status: "ready",
       });
-      expect((yield* workflows.move(sessionId, "run")).phase).toBe("running");
+      expect((yield* goalStates.move(sessionId, "run")).phase).toBe("running");
       yield* sqlRun(
         `INSERT INTO goal_boards (goal_instance_id, project_root, mode, goal_version, status,
            created_at, updated_at)
          VALUES (?, ?, 'sequential', 1, 'active', 1, 1)`,
-        String(yield* workflows.goalInstanceId(sessionId)),
+        String(yield* goalStates.goalInstanceId(sessionId)),
         project.root,
       );
       yield* receiptFrom(yield* send(sessionId, "dispatch only"));
@@ -435,7 +447,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
           runningRuns(sessionId),
           (delivered, running) => delivered === 2 && running === 0,
         ),
-        "post-parent notification",
+        "post-parent notice",
       );
       const runs = yield* Schema.decodeUnknownEffect(RunSpans)(
         yield* sqlAll(
@@ -446,7 +458,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       runs.slice(1).forEach((run, index) => {
         expect(run.started_at).toBeGreaterThanOrEqual(runs[index].finished_at);
       });
-      expect(yield* userNodes(sessionId)).toBe(2);
+      expect(yield* userEntries(sessionId)).toBe(2);
     }),
   );
 
@@ -454,13 +466,13 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
     Effect.gen(function* () {
       const { sessionId, responses } = yield* parentSession;
       const ids = idsOf(yield* receiptFrom(yield* send(sessionId, "dispatch only")));
-      expect(yield* callTool(sessionId, "get_subagent_reports", oneAttempt(ids))).toContain(
+      expect(yield* callTool(sessionId, "read_subagent_reports", oneAttempt(ids))).toContain(
         '"status":"running"',
       );
       yield* responses.release("nap");
       yield* delegatedWorkEnded(sessionId);
       const report = yield* reportFrom(
-        yield* callTool(sessionId, "get_subagent_reports", oneAttempt(ids)),
+        yield* callTool(sessionId, "read_subagent_reports", oneAttempt(ids)),
       );
       expect(report.status).toBe("completed");
     }),
@@ -470,32 +482,32 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
     Effect.gen(function* () {
       const { sessionId } = yield* parentSession;
       const children = yield* current(Subagents);
-      const trace = yield* current(WorkTraceStore);
+      const trace = yield* current(AgentDelegations);
       const receipt = yield* receiptFrom(
-        yield* send(sessionId, 'call run_subagent {"task":"shell: printf dispatch only $1"}'),
+        yield* send(sessionId, 'call run_subagent {"request":"shell: printf dispatch only $1"}'),
       );
       yield* until(
         Effect.map(
-          trace.statusOfTask(sessionId, receipt.taskId),
-          Option.contains<TaskStatus>("waiting"),
+          trace.statusOfDelegation(sessionId, receipt.delegationId),
+          Option.contains<DelegationStatus>("waiting"),
         ),
         "child approval wait",
       );
       const agent = yield* current(AgentChat);
       yield* agent.cancel(sessionId);
       expect((yield* children.statuses(sessionId, Option.none()))[0]?.status).toBe("cancelled");
-      expect(yield* trace.statusOfTask(sessionId, receipt.taskId)).toEqual(
+      expect(yield* trace.statusOfDelegation(sessionId, receipt.delegationId)).toEqual(
         Option.some("cancelled"),
       );
       expect(
         yield* count(
           `SELECT count(*) AS count FROM run_events
-           WHERE task_id = ? AND kind = 'tool_completed'`,
-          receipt.taskId,
+           WHERE delegation_id = ? AND kind = 'tool_completed'`,
+          receipt.delegationId,
         ),
       ).toBe(0);
-      // Follow-ups start only from notifications the session does not hold; cancel holds them.
-      expect(yield* (yield* current(AppNotifications)).wakes(sessionId)).toBe(false);
+      // Follow-ups start only from notices the session does not hold; cancel holds them.
+      expect(yield* (yield* current(ModelNotices)).wakes(sessionId)).toBe(false);
       expect((yield* agent.status(sessionId)).running).toBeNull();
       expect(
         yield* count("SELECT count(*) AS count FROM chat_runs WHERE thread_id = ?", sessionId),
@@ -508,9 +520,9 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       const { project } = yield* TestEnv;
       const { sessionId, responses } = yield* parentSession;
       const children = yield* current(Subagents);
-      const trace = yield* current(WorkTraceStore);
+      const trace = yield* current(AgentDelegations);
       const chatChild = yield* receiptFrom(
-        yield* send(sessionId, 'call run_subagent {"task":"nap chat child dispatch only"}'),
+        yield* send(sessionId, 'call run_subagent {"request":"nap chat child dispatch only"}'),
       );
       const boardHandle = yield* Deferred.make<string>();
       const boardChild = yield* Effect.forkChild(
@@ -525,24 +537,26 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
             approvalTools: HashSet.empty(),
           },
           { agent: "goal-task-a-g1", message: "nap board child", instructions: "" },
-          (handle) => Deferred.succeed(boardHandle, handle.taskId),
+          (handle) => Deferred.succeed(boardHandle, handle.delegationId),
         ),
         { startImmediately: true },
       );
-      const boardTaskId = yield* Deferred.await(boardHandle);
+      const boardDelegationId = yield* Deferred.await(boardHandle);
       yield* responses.waitFor("nap chat child");
       yield* responses.waitFor("nap board child");
 
       yield* children.stopSession(sessionId);
       expect(
         yield* sqlGet(
-          "SELECT status, heartbeat_step AS step FROM agent_run_attempts WHERE task_id = ?",
-          chatChild.taskId,
+          "SELECT status, heartbeat_step AS step FROM agent_run_attempts WHERE delegation_id = ?",
+          chatChild.delegationId,
         ),
       ).toEqual({ status: "cancelled", step: "Subagent stopped by the user" });
-      expect(yield* trace.statusOfTask(sessionId, boardTaskId)).toEqual(Option.some("running"));
+      expect(yield* trace.statusOfDelegation(sessionId, boardDelegationId)).toEqual(
+        Option.some("running"),
+      );
 
-      expect(yield* children.stopTask(boardTaskId)).toBe("stopped");
+      expect(yield* children.stopDelegation(boardDelegationId)).toBe("stopped");
       yield* Fiber.join(boardChild);
     }),
   );
@@ -551,31 +565,35 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
     Effect.gen(function* () {
       const { sessionId, responses } = yield* parentSession;
       const children = yield* current(Subagents);
-      const trace = yield* current(WorkTraceStore);
+      const trace = yield* current(AgentDelegations);
       const first = yield* receiptFrom(
         yield* send(
           sessionId,
-          'call run_subagent {"agent":"helper","task":"nap first dispatch only"}',
+          'call run_subagent {"agent":"helper","request":"nap first dispatch only"}',
         ),
       );
       const second = yield* receiptFrom(
         yield* send(
           sessionId,
-          'call run_subagent {"agent":"helper","task":"nap queued dispatch only"}',
+          'call run_subagent {"agent":"helper","request":"nap queued dispatch only"}',
         ),
       );
       expect(first.subagentId).toBe(second.subagentId);
       expect(first.attemptId).not.toBe(second.attemptId);
-      expect(yield* children.stopTask(second.taskId)).toBe("stopped");
-      expect(yield* trace.statusOfTask(sessionId, second.taskId)).toEqual(Option.some("cancelled"));
-      expect(yield* trace.statusOfTask(sessionId, first.taskId)).toEqual(Option.some("running"));
+      expect(yield* children.stopDelegation(second.delegationId)).toBe("stopped");
+      expect(yield* trace.statusOfDelegation(sessionId, second.delegationId)).toEqual(
+        Option.some("cancelled"),
+      );
+      expect(yield* trace.statusOfDelegation(sessionId, first.delegationId)).toEqual(
+        Option.some("running"),
+      );
       yield* responses.release("nap first");
       yield* delegatedWorkEnded(sessionId);
       const firstReport = yield* reportFrom(
-        yield* callTool(sessionId, "get_subagent_reports", oneAttempt(first)),
+        yield* callTool(sessionId, "read_subagent_reports", oneAttempt(first)),
       );
       const secondReport = yield* reportFrom(
-        yield* callTool(sessionId, "get_subagent_reports", oneAttempt(second)),
+        yield* callTool(sessionId, "read_subagent_reports", oneAttempt(second)),
       );
       expect(firstReport.answer).toContain("nap first");
       expect(secondReport.status).toBe("cancelled");
@@ -595,16 +613,16 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         first.attemptId,
       );
       yield* sqlRun(
-        "UPDATE work_tasks SET status = 'resumable', active_attempt_id = NULL WHERE id = ?",
-        first.taskId,
+        "UPDATE agent_delegations SET status = 'resumable', active_attempt_id = NULL WHERE id = ?",
+        first.delegationId,
       );
       const resumed = yield* receiptFrom(
         yield* send(
           sessionId,
-          `dispatch only resume ${yield* encodeJson({ taskId: first.taskId, expectedAttemptId: first.attemptId })}`,
+          `dispatch only resume ${yield* encodeJson({ delegationId: first.delegationId, expectedAttemptId: first.attemptId })}`,
         ),
       );
-      expect(resumed.taskId).toBe(first.taskId);
+      expect(resumed.delegationId).toBe(first.delegationId);
       expect(resumed.attemptId).not.toBe(first.attemptId);
       expect((yield* children.statuses(sessionId, Option.none()))[0]?.status).toBe("running");
       yield* responses.release("nap");
@@ -613,66 +631,66 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
   );
 
   it.effect(
-    "reports survive restart and a notification no conversation tells yet is still given after it",
+    "reports survive restart and a notice no conversation tells yet is still given after it",
     () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
         const { sessionId, responses } = yield* parentSession;
-        const trace = yield* current(WorkTraceStore);
+        const trace = yield* current(AgentDelegations);
         const receipt = yield* receiptFrom(yield* send(sessionId, "dispatch only"));
         yield* responses.release("nap");
         yield* delegatedWorkEnded(sessionId);
         const before = yield* reportFrom(
-          yield* callTool(sessionId, "get_subagent_reports", oneAttempt(receipt)),
+          yield* callTool(sessionId, "read_subagent_reports", oneAttempt(receipt)),
         );
-        const notificationId = yield* trace.notifyParent({
-          taskId: receipt.taskId,
+        const noticeId = yield* trace.notifyParent({
+          delegationId: receipt.delegationId,
           kind: "completed",
           summary: "Undelivered after crash",
           idempotencyKey: `${sessionId}:crash-delivery`,
         });
         expect(
-          (yield* (yield* current(AppNotifications)).untoldTaskNotifications(
+          (yield* (yield* current(ModelNotices)).untoldDelegationNotices(
             sessionId,
             HashSet.empty(),
           )).map((entry) => entry.id),
-        ).toContain(notificationId);
+        ).toContain(noticeId);
         yield* env.reopen;
         expect(
-          (yield* (yield* env.use(AppNotifications)).untoldTaskNotifications(
+          (yield* (yield* env.use(ModelNotices)).untoldDelegationNotices(
             sessionId,
             HashSet.empty(),
           )).map((entry) => entry.id),
-        ).toContain(notificationId);
+        ).toContain(noticeId);
         expect(
           yield* reportFrom(
-            yield* callTool(sessionId, "get_subagent_reports", oneAttempt(receipt)),
+            yield* callTool(sessionId, "read_subagent_reports", oneAttempt(receipt)),
           ),
         ).toEqual(before);
       }),
   );
 
-  it.effect("a held parent notification stays out of automatic follow-up after restart", () =>
+  it.effect("a suspended parent notice stays out of automatic follow-up after restart", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const { sessionId } = yield* parentSession;
-      const trace = yield* current(WorkTraceStore);
+      const trace = yield* current(AgentDelegations);
       const receipt = yield* receiptFrom(yield* send(sessionId, "dispatch only"));
-      yield* trace.holdParentNotifications(sessionId);
-      const notificationId = yield* trace.notifyParent({
-        taskId: receipt.taskId,
+      yield* trace.suspendParentNotices(sessionId);
+      const noticeId = yield* trace.notifyParent({
+        delegationId: receipt.delegationId,
         kind: "completed",
         summary: "Wait for an explicit user statement",
-        idempotencyKey: `${sessionId}:held-notification`,
+        idempotencyKey: `${sessionId}:held-notice`,
       });
-      expect(notificationId).not.toBeNull();
-      expect(yield* (yield* current(AppNotifications)).wakes(sessionId)).toBe(false);
+      expect(noticeId).not.toBeNull();
+      expect(yield* (yield* current(ModelNotices)).wakes(sessionId)).toBe(false);
       yield* env.reopen;
-      const reopened = yield* env.use(WorkTraceStore);
-      const told = yield* env.use(AppNotifications);
-      expect(yield* reopened.parentNotificationsHeld(sessionId)).toBe(true);
+      const reopened = yield* env.use(AgentDelegations);
+      const told = yield* env.use(ModelNotices);
+      expect(yield* reopened.parentNoticesSuspended(sessionId)).toBe(true);
       expect(yield* told.wakes(sessionId)).toBe(false);
-      yield* reopened.resumeParentNotifications(sessionId);
+      yield* reopened.resumeParentNotices(sessionId);
       expect(yield* told.wakes(sessionId)).toBe(true);
     }),
   );
@@ -682,7 +700,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       const env = yield* TestEnv;
       const { sessionId, responses } = yield* parentSession;
       yield* receiptFrom(
-        yield* send(sessionId, 'call run_subagent {"task":"nap cut parent dispatch only"}'),
+        yield* send(sessionId, 'call run_subagent {"request":"nap cut parent dispatch only"}'),
       );
       yield* responses.waitFor("nap cut parent");
       // The parent's run was still going when the server went down.
@@ -700,7 +718,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       ).toBe(1);
       // The child's held response from before the restart and the continued attempt's.
       yield* responses.release("nap cut parent", 2);
-      // The server goes on with the cut run too, so the child's end reaches the parent in that
+      // The server goes on with the disconnected run too, so the child's end reaches the parent in that
       // run or in a follow-up after it.
       yield* until(
         Effect.zipWith(
@@ -721,7 +739,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         const { sessionId } = yield* parentSession;
         const receipt = yield* receiptFrom(yield* send(sessionId, "dispatch only"));
         yield* env.reopen;
-        const trace = yield* env.use(WorkTraceStore);
+        const trace = yield* env.use(AgentDelegations);
         yield* until(
           Effect.map(
             count(

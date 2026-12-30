@@ -4,8 +4,8 @@ import { workerData } from "node:worker_threads";
 import { path } from "./synchronous-path.ts";
 
 /**
- * Packages this app loads from disk at run time rather than bundling: native addons (vector index,
- * file cloning, keychain, image encoding, the parser of a program's code). The app server build keeps them external, and the executable cannot hold them
+ * Packages this engine loads from disk at run time rather than bundling: native addons (vector index,
+ * file cloning, keychain, image encoding, the parser of a program's code). The engine server build keeps them external, and the executable cannot hold them
  * (a Node SEA embeds only JS and cannot load a package from disk with `import`). The embedding
  * runtime is loaded the same way, by its worker script ({@link runtimeWorker}).
  */
@@ -18,7 +18,7 @@ interface RuntimePackages {
 }
 
 /**
- * The runtime folder the executable unpacked into the storage root, or null when running from a
+ * The runtime folder the executable unpacked into the storage folder, or null when running from a
  * checkout. The executable sets it before the agent starts.
  */
 const WorkerRuntime = Schema.Struct({
@@ -55,7 +55,7 @@ export const runtimeWorkerOptions = <A extends object>(setup: A) =>
 
 /**
  * `require` rooted where runtime packages live: the unpacked runtime folder, or this package in a
- * checkout. Resolved from the memory-agent package rather than this module because the app bundles
+ * checkout. Resolved from the memory-agent package rather than this module because the engine bundles
  * this module into its server build.
  */
 const requireAt = (root: string | null) =>
@@ -78,7 +78,7 @@ export const requireRuntime = <Name extends keyof RuntimePackages>(name: Name) =
   );
 
 /**
- * Worker scripts: TypeScript in a checkout, and bundled into one `.mjs` each for the executable.
+ * Worker scripts: TypeScript in a source checkout, and bundled into one `.mjs` each for the executable.
  */
 export type RuntimeWorker =
   | "embed-worker"
@@ -90,7 +90,7 @@ export type RuntimeWorker =
 
 /**
  * A worker script's file. In a checkout it is found through the package exports rather than next to
- * the module that starts it, because the app bundles that module into its server build while the
+ * the module that starts it, because the engine bundles that module into its server build while the
  * worker file stays in the package. The executable unpacks it into its runtime folder, next to
  * `node_modules`.
  */

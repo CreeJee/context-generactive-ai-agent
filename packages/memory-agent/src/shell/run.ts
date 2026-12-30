@@ -64,7 +64,7 @@ export function stopAllCommands(force = false) {
   Array.from(activeCommands).forEach((command) => (force ? command.force : command.cancel)());
 }
 
-// The app installs graceful signal handlers. Its eventual process.exit reaches this final,
+// The engine installs graceful signal handlers. Its eventual process.exit reaches this final,
 // synchronous safety net even if runtime disposal did not interrupt a running command.
 if (!shellProcessState.exitListenerInstalled) {
   shellProcessState.exitListenerInstalled = true;

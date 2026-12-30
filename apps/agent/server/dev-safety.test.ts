@@ -18,18 +18,18 @@ const fixture = Effect.fn("devSafety.fixture")(function* (prefix: string) {
   return { fs, path, root };
 });
 
-describe("stable development backend safety", () => {
-  it.live("fingerprints backend sources but ignores UI-only changes", () =>
+describe("stable development engine safety", () => {
+  it.live("fingerprints engine sources but ignores UI-only changes", () =>
     Effect.gen(function* () {
       const { root, fs, path } = yield* fixture("context-agent-dev-fingerprint-");
       const app = path.join(root, "apps", "agent");
-      const backendSource = path.join(root, "packages", "memory-agent", "src");
+      const engineSource = path.join(root, "packages", "memory-agent", "src");
       const uiSource = path.join(app, "app", "entry");
       yield* fs.makeDirectory(path.join(app, "server"), { recursive: true });
-      yield* fs.makeDirectory(backendSource, { recursive: true });
+      yield* fs.makeDirectory(engineSource, { recursive: true });
       yield* fs.makeDirectory(uiSource, { recursive: true });
       yield* fs.writeFileString(path.join(app, "server", "main.ts"), "export const server = 1;");
-      yield* fs.writeFileString(path.join(backendSource, "index.ts"), "export const runtime = 1;");
+      yield* fs.writeFileString(path.join(engineSource, "index.ts"), "export const runtime = 1;");
       const initial = yield* Effect.tryPromise({
         try: () => developmentBuildId(app),
         catch: (cause) => new Cause.UnknownError(cause),
@@ -49,13 +49,13 @@ describe("stable development backend safety", () => {
           uiBuildId,
         ),
       ).toEqual({ kind: "allow" });
-      yield* fs.writeFileString(path.join(backendSource, "index.ts"), "export const runtime = 2;");
-      const changedBackendId = yield* Effect.tryPromise({
+      yield* fs.writeFileString(path.join(engineSource, "index.ts"), "export const runtime = 2;");
+      const changedEngineId = yield* Effect.tryPromise({
         try: () => developmentBuildId(app),
         catch: (cause) => new Cause.UnknownError(cause),
       });
-      expect(changedBackendId).not.toBe(initial);
-      // Editing disk sources does not change the running backend's identity.
+      expect(changedEngineId).not.toBe(initial);
+      // Editing disk sources does not change the running engine's identity.
       expect(
         developmentRequestDecision(
           createDevelopmentBoundary({ buildId: initial, instanceId: "instance-test" }),
@@ -64,13 +64,13 @@ describe("stable development backend safety", () => {
           initial,
         ),
       ).toEqual({ kind: "allow" });
-      // An unvalidated UI/backend contract must not silently mutate the old backend.
+      // An unvalidated UI/engine contract must not silently mutate the old engine.
       expect(
         developmentRequestDecision(
           createDevelopmentBoundary({ buildId: initial, instanceId: "instance-test" }),
           "POST",
           "/api/projects",
-          changedBackendId,
+          changedEngineId,
         ),
       ).toMatchObject({ kind: "reject", status: 409 });
     }),
@@ -86,15 +86,15 @@ describe("stable development backend safety", () => {
       kind: "allow",
     });
     // OAuth callbacks use a separate loopback listener at /auth/callback or /callback,
-    // not the app's /api route. The build-id gate does not protect that listener.
+    // not the engine's /api route. The build-id gate does not protect that listener.
     expect(developmentRequestDecision(boundary, "GET", "/auth/callback", "build-b")).toEqual({
       kind: "allow",
     });
     expect(developmentRequestDecision(boundary, "POST", "/api/auth", "build-b")).toMatchObject({
       kind: "reject",
       status: 409,
-      error: "backend_restart_required",
-      backendBuildId: "build-a",
+      error: "engine_restart_required",
+      engineBuildId: "build-a",
       presentedBuildId: "build-b",
     });
     expect(developmentRequestDecision(boundary, "POST", "/api/chat", "build-b")).toMatchObject({
@@ -108,8 +108,8 @@ describe("stable development backend safety", () => {
     expect(developmentRequestDecision(boundary, "POST", "/api/chat", "build-a")).toMatchObject({
       kind: "reject",
       status: 503,
-      error: "backend_restarting",
-      backendBuildId: "build-a",
+      error: "engine_restarting",
+      engineBuildId: "build-a",
       presentedBuildId: "build-a",
     });
   });
@@ -123,7 +123,7 @@ describe("stable development backend safety", () => {
         "/api/chat",
         presentedBuildId(boundary, headers),
       );
-    // T3 or the ACP bridge reaching the backend's own port sends no browser headers.
+    // T3 or the ACP bridge reaching the engine's own port sends no browser headers.
     expect(decide({})).toEqual({ kind: "allow" });
     expect(decide({ origin: "http://127.0.0.1:5180" })).toMatchObject({
       kind: "reject",
@@ -139,7 +139,7 @@ describe("stable development backend safety", () => {
     ).toEqual({ kind: "allow" });
   });
 
-  it.live("allows only one live backend owner for a storage root", () =>
+  it.live("allows only one live engine owner for a storage folder", () =>
     Effect.gen(function* () {
       const { root: storage } = yield* fixture("context-agent-dev-lock-");
       const release = yield* Effect.tryPromise({
@@ -150,7 +150,7 @@ describe("stable development backend safety", () => {
       yield* Effect.tryPromise({
         try: () =>
           expect(acquireStorageLock(storage, 5181, "instance-b")).rejects.toThrow(
-            "backend already owns this storage root on port 5180",
+            "engine already owns this storage folder on port 5180",
           ),
         catch: (cause) => new Cause.UnknownError(cause),
       });

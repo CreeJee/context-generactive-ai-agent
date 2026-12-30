@@ -4,7 +4,7 @@ import { Digest } from "effect/crypto";
 import { NodeServices, NodeCrypto } from "@effect/platform-node";
 import { layer } from "@effect/vitest";
 import { expect } from "vite-plus/test";
-import { StorageRoot } from "../../src/config/storage-root.ts";
+import { StorageFolder } from "../../src/settings/storage-folder.ts";
 import { Database } from "../../src/db/database.ts";
 import { EmbedderRuntime, Embedder } from "../../src/memory/embedding/embedder.ts";
 import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
@@ -46,7 +46,7 @@ layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))((it) => {
           Effect.succeed(kind !== "missing"),
         );
         const foundation = Layer.mergeAll(
-          StorageRoot.layer(directory),
+          StorageFolder.layer(directory),
           Database.layer(path.join(directory, "memory.sqlite")),
           Layer.succeed(Embedder, {
             identity,

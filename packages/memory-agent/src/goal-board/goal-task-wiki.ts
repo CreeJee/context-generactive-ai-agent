@@ -1,7 +1,11 @@
 import { Array as Arr, Effect, FileSystem, HashSet, Path } from "effect";
-import { exportedNames, exportedNamesBefore, hasCheckedExports } from "../resolver/code-graph.ts";
-import type { ForbiddenExport } from "../resolver/contracts.ts";
-import { checkVocabularyExports } from "../resolver/vocabulary-exports.ts";
+import {
+  exportedNames,
+  exportedNamesBefore,
+  hasCheckedExports,
+} from "../code-analysis/code-graph.ts";
+import type { ForbiddenExport } from "../code-analysis/contracts.ts";
+import { checkVocabularyExports } from "../code-analysis/vocabulary-exports.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
 import { questionStatusText } from "../questions/markdown.ts";
 import { nulSeparated, runProcess } from "../runtime/run-process.ts";

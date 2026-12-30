@@ -3,7 +3,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import { JsonValue } from "../json.ts";
 
 /**
- * How a startup step rewrites JSON the app stored: every field of every object, at any depth. The
+ * How a startup step rewrites JSON the engine stored: every field of every object, at any depth. The
  * names a step moves are written in the step, apart from the schemas, which may change after it.
  */
 
@@ -80,14 +80,17 @@ export const rewriteStoredJson = Effect.fnUntraced(function* (options: {
 });
 
 /**
- * Runs `step` with the trigger lifted that keeps workflow revisions from changing. Only a step
- * that renames what their JSON holds may.
+ * Runs `step` with the trigger lifted that keeps Goal state revisions from changing. Only a step
+ * that renames what their JSON holds may. `table` is what the step calls them.
  */
-export const withRevisionsOpen = <E, R>(step: Effect.Effect<void, E, R>) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`DROP TRIGGER workflow_state_revisions_no_update`;
-    yield* step;
-    yield* sql`CREATE TRIGGER workflow_state_revisions_no_update BEFORE UPDATE ON workflow_state_revisions
-    BEGIN SELECT RAISE(ABORT, 'workflow revisions are immutable'); END`;
-  });
+export const withRevisionsOpen =
+  (table: "workflow_state_revisions" | "goal_state_revisions") =>
+  <E, R>(step: Effect.Effect<void, E, R>) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const trigger = sql(`${table}_no_update`);
+      yield* sql`DROP TRIGGER ${trigger}`;
+      yield* step;
+      yield* sql`CREATE TRIGGER ${trigger} BEFORE UPDATE ON ${sql(table)}
+    BEGIN SELECT RAISE(ABORT, 'Goal state revisions are immutable'); END`;
+    });
