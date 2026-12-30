@@ -69,7 +69,13 @@ import { GoalScheduler } from "../../src/goal-board/goal-scheduler.ts";
 import { Boards } from "../../src/goals/board.ts";
 import { BoardEditRefused } from "../../src/goals/board-edit-rules.ts";
 import { BoardAuthor } from "../../src/goals/goal-task.ts";
-import { BoardEdit, BoardIntent, GoalAction, GoalPhaseMove } from "../../src/goals/contracts.ts";
+import {
+  BoardEdit,
+  BoardIntent,
+  GoalAction,
+  GoalApproval,
+  GoalPhaseMove,
+} from "../../src/goals/contracts.ts";
 import { GoalStates } from "../../src/goals/goal-state.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
@@ -91,7 +97,11 @@ const ApprovalRequest = Schema.Struct({ approved: Schema.Boolean });
 const SessionChangeRequest = JsonTaggedUnion({
   Rename: { title: Schema.NullOr(Schema.NonEmptyString) },
   Archive: { archived: Schema.Boolean },
-  Move: { move: GoalPhaseMove, stageOnly: Schema.optionalKey(Schema.Boolean) },
+  Move: {
+    move: GoalPhaseMove,
+    approval: Schema.optionalKey(GoalApproval),
+    stageOnly: Schema.optionalKey(Schema.Boolean),
+  },
   Control: { goalAction: GoalAction },
 });
 
@@ -499,10 +509,10 @@ const route = Effect.fnUntraced(function* (
                 listed,
                 Effect.flatMap((changed) => jsonAt("POST /api/sessions/:session", changed)),
               ),
-            Move: ({ move, stageOnly }) =>
+            Move: ({ move, stageOnly, approval }) =>
               answeredAt(
                 "POST /api/sessions/:session",
-                chat.moveGoalPhase(sessionId, move, stageOnly).pipe(goalStateChanged),
+                chat.moveGoalPhase(sessionId, move, stageOnly, approval).pipe(goalStateChanged),
               ),
             Control: ({ goalAction }) =>
               answeredAt(
@@ -643,7 +653,8 @@ const route = Effect.fnUntraced(function* (
         return yield* answeredAt(
           "POST /api/sessions/:session/running-board",
           Match.valueTags(runningBoardRequest, {
-            Start: () => goalOrchestration.start(sessionId).pipe(changed),
+            Start: ({ approval }) =>
+              goalOrchestration.start(sessionId, approval ?? null).pipe(changed),
             RestartOrchestration: () =>
               Effect.as(boardEdits.restartOrchestration(sessionId), { restarted: true } as const),
             RetryVerification: () =>
@@ -708,6 +719,7 @@ const route = Effect.fnUntraced(function* (
               return {
                 goalInstanceId,
                 overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
+                specVersion: yield* wiki.specVersion(projectId, goalInstanceId),
                 view: yield* wiki.readGoalView(projectId, goalInstanceId),
                 diff: wikiDiff(yield* wiki.readOverlayChanges(projectId, goalInstanceId)),
                 conflicts: yield* wiki.detectOverlayConflicts(projectId, goalInstanceId),
@@ -720,16 +732,19 @@ const route = Effect.fnUntraced(function* (
           "POST /api/sessions/:session/wiki",
           Effect.gen(function* () {
             const { projectId, goalInstanceId } = yield* goalOf(sessionId);
-            yield* WikiCommand.match(command, {
-              ApproveOverlay: () => Effect.asVoid(wiki.approveOverlay(projectId, goalInstanceId)),
-              ReopenOverlay: () => wiki.reopenOverlay(goalInstanceId),
-            });
+            yield* wiki.changeSpec(
+              projectId,
+              goalInstanceId,
+              command.approval,
+              WikiCommand.guards.ApproveOverlay(command) ? "approve" : "reopen",
+            );
             const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
             yield* events.publishSession(sessionId, "run-state");
             yield* (yield* GoalOrchestration).poke(goalInstanceId);
             return { overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)) };
           }).pipe(
             Effect.catchTags({
+              SpecChanged: () => Effect.fail({ error: "spec_changed" } as const),
               OverlayEmpty: () => Effect.fail({ error: "spec_empty" }),
               DomainLayerImpure: ({ field, matched }) =>
                 Effect.fail({ error: "domain_impure", reason: `${field}: ${matched}` }),
@@ -750,6 +765,7 @@ const route = Effect.fnUntraced(function* (
               const found = yield* questions.listQuestions(projectId, goalInstanceId);
               return {
                 goalInstanceId,
+                specVersion: yield* (yield* Wiki).specVersion(projectId, goalInstanceId),
                 questions: found,
                 reconcilingCount: Arr.countBy(
                   found,

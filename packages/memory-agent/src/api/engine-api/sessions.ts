@@ -29,6 +29,7 @@ import {
   SubagentView,
 } from "../../subagents/subagent-state.ts";
 import {
+  GoalApproval,
   BoardEdit,
   BoardEditApplied,
   BoardEditRefusalReason,
@@ -61,7 +62,7 @@ import {
 import { jsonTagged, JsonTaggedUnion } from "../../json-tagged-union.ts";
 import { GoalMergeBriefingView, WikiDiff } from "../../goal-board/goal-merge-briefing.ts";
 import { QuestionAnswer, DomainQuestion } from "../../questions/contracts.ts";
-import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
+import { SpecVersion, OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
 
 const engineRefusal = refusalWith(engineRefusalFields);
 
@@ -112,6 +113,8 @@ export type DecisionAnswerInput = typeof DecisionAnswerInput.Type;
 
 /** The conversation's Goal wiki: its effective view, what its Overlay changes and its conflicts. */
 export const SessionWikiView = Schema.Struct({
+  changedRules: Schema.optionalKey(Schema.Array(Schema.String)),
+  specVersion: Schema.optionalKey(Schema.String),
   goalInstanceId: Schema.String,
   overlayStatus: Schema.NullOr(OverlayStatus),
   view: WikiView,
@@ -121,7 +124,10 @@ export const SessionWikiView = Schema.Struct({
 export type SessionWikiView = typeof SessionWikiView.Type;
 
 /** A person locks the Goal's spec or opens it again. */
-export const WikiCommand = JsonTaggedUnion({ ApproveOverlay: {}, ReopenOverlay: {} });
+export const WikiCommand = JsonTaggedUnion({
+  ApproveOverlay: { approval: Schema.optionalKey(SpecVersion) },
+  ReopenOverlay: { approval: Schema.optionalKey(SpecVersion) },
+});
 export type WikiCommand = typeof WikiCommand.Type;
 
 /** The Overlay's status after a wiki command; null when the Goal has no Overlay. */
@@ -137,6 +143,7 @@ const DomainQuestionBundleView = Schema.Struct({
 
 /** The Goal's domain questions with their answers, bundles and all their copy text. */
 export const SessionQuestionsView = Schema.Struct({
+  specVersion: Schema.optionalKey(Schema.String),
   goalInstanceId: Schema.String,
   questions: Schema.Array(DomainQuestion),
   reconcilingCount: Schema.Int,
@@ -155,7 +162,7 @@ export type QuestionAnswerRequest = typeof QuestionAnswerRequest.Type;
 /** The board's own commands; a `BoardIntent` is what a person meant by dragging a Goal task. */
 export const RunningBoardCommand = Schema.Union([
   /** Runs the executing Plan as a Goal board. */
-  Schema.TaggedStruct("Start", {}).pipe(jsonTagged),
+  Schema.TaggedStruct("Start", { approval: Schema.optionalKey(GoalApproval) }).pipe(jsonTagged),
   /** Runs Goal orchestration again after it stopped on exhausted retries or a defect. */
   Schema.TaggedStruct("RestartOrchestration", {}).pipe(jsonTagged),
   /** The Goals this Goal waits for; an empty list lifts the wait. */
@@ -215,7 +222,11 @@ export const SessionChange = JsonTaggedUnion({
   /** Names the conversation; `null` puts the automatic title back. */
   Rename: { title: Schema.NullOr(Schema.NonEmptyString) },
   /** `stageOnly` with `goal` stops at a ready Plan for review; absent keeps the current value. */
-  Move: { move: GoalPhaseMove, stageOnly: Schema.optionalKey(Schema.Boolean) },
+  Move: {
+    move: GoalPhaseMove,
+    approval: Schema.optionalKey(GoalApproval),
+    stageOnly: Schema.optionalKey(Schema.Boolean),
+  },
   Control: { goalAction: GoalAction },
 });
 export type SessionChange = typeof SessionChange.Type;
@@ -335,6 +346,7 @@ const GoalMissing = engineRefusal(409, ["goal_missing"]);
  * never wrote to the wiki.
  */
 const WikiChangeRefused = engineRefusal(409, [
+  "spec_changed",
   "spec_empty",
   "domain_impure",
   "overlay_not_active",

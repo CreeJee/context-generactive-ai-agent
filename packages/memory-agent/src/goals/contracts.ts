@@ -494,7 +494,22 @@ export const BoardRevision = Schema.Struct({
 export type BoardRevision = typeof BoardRevision.Type;
 
 /** `GET /api/sessions/:session/board`: the Plan as a board and how it got there. */
+export const GoalApproval = Schema.Struct({
+  goalInstanceId: Schema.NonEmptyString,
+  goalVersion: Schema.Int,
+  planVersion: Schema.NullOr(Schema.Int),
+  specVersion: Schema.NonEmptyString,
+});
+export type GoalApproval = typeof GoalApproval.Type;
+
 export const BoardView = Schema.Struct({
+  approval: Schema.optionalKey(GoalApproval),
+  goalInstanceId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  goal: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ statement: Schema.String, status: GoalArtifact.fields.status })),
+  ),
+  stageOnly: Schema.optionalKey(Schema.Boolean),
+  phase: Schema.optionalKey(StoredGoalPhase),
   plan: Schema.NullOr(PlanSummary),
   goalTasks: Schema.Array(BoardGoalTask),
   /** The current Goal's expected results, which Goal tasks name by id, each with where it stands. */

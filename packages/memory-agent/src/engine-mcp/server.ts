@@ -276,7 +276,16 @@ const WikiConversation = Schema.optionalKey(
       "An engine conversation of the folder's project, as list_goals names it: its Goal's Overlay is shown on top of Base. Without it, or for a conversation of another project or without a Goal, Base alone.",
   }),
 );
-const ListWikiInput = Schema.Struct({ folder: Folder, conversation: WikiConversation });
+const ListWikiInput = Schema.Struct({
+  folder: Folder,
+  conversation: WikiConversation,
+  previousGoalInstanceId: Schema.optionalKey(
+    Schema.NonEmptyString.annotate({
+      description:
+        "Compare this previous Goal's decisions with the current wiki. Historical approval and verification do not apply to a new Goal.",
+    }),
+  ),
+});
 const ReadWikiPageInput = Schema.Struct({
   folder: Folder,
   kind: Schema.Literals(["domain_page", "adr", "knowledge_article"]).annotate({
@@ -322,6 +331,11 @@ const AnswerQuestionInput = Schema.Struct({
   ),
 });
 const ApproveOverlayInput = Schema.Struct({
+  specVersion: Schema.optionalKey(
+    Schema.NonEmptyString.annotate({
+      description: "The specVersion from read_goal_merge_briefing.",
+    }),
+  ),
   conversation: Conversation,
   action: Schema.Literals(["approve", "reopen"]).annotate({
     description:
@@ -811,6 +825,7 @@ const boardView = Effect.fnUntraced(function* (
 ) {
   const goalTasks = yield* Effect.forEach(board.goalTasks, goalTaskView, { concurrency: 1 });
   return {
+    ...(board.approval && { approval: board.approval }),
     plan: board.plan,
     boardRunning: board.running !== null,
     running: board.running === null ? null : yield* runningView(board.running, options.goalBranch),
@@ -1077,6 +1092,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     conversation,
     change,
   }: typeof EditGoalBoardInput.Type) {
+    if (change.action === "start" && change.approval === undefined)
+      return yield* refused({ error: "plan_outdated" });
     return yield* board.change(conversation, change).pipe(
       Effect.flatMap(
         Effect.fnUntraced(function* (changed) {
@@ -1257,6 +1274,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   const listWiki = Effect.fn("EngineMcp.listWiki")(function* ({
     folder,
     conversation,
+    previousGoalInstanceId,
   }: typeof ListWikiInput.Type) {
     return yield* wikiRead(folder, conversation, ({ wiki, projectId, baseRevision, overlay }) =>
       Effect.gen(function* () {
@@ -1268,6 +1286,13 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         const challenged = yield* wiki.listChallengedProvenance(projectId, overlay);
         return yield* answered({
           baseRevision,
+          previousGoals: yield* wiki.goalHistorySources(projectId),
+          ...(previousGoalInstanceId && {
+            previousGoal: yield* wiki.readGoalHistory({
+              projectId,
+              goalInstanceId: previousGoalInstanceId,
+            }),
+          }),
           goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
           overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
           // Conflicts name their type in a plain field: the model never sees a _tag.
@@ -1564,6 +1589,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   const approveWikiOverlay = Effect.fn("EngineMcp.approveWikiOverlay")(function* ({
     conversation,
     action,
+    specVersion,
   }: typeof ApproveOverlayInput.Type) {
     return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
       Effect.gen(function* () {
@@ -1580,7 +1606,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         });
         return yield* Match.value(action).pipe(
           Match.when("approve", () =>
-            approveSpec({ projectId, goalInstanceId }).pipe(
+            approveSpec({ projectId, goalInstanceId, specVersion }).pipe(
               Effect.andThen(changed),
               Effect.catchTags({
                 OverlayNotFound: () => refused({ error: "overlay_not_found" }),
@@ -1591,8 +1617,25 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               }),
             ),
           ),
-          Match.when("reopen", () => Effect.andThen(wiki.reopenOverlay(goalInstanceId), changed)),
+          Match.when("reopen", () =>
+            Effect.andThen(
+              wiki.changeSpec(
+                projectId,
+                goalInstanceId,
+                specVersion !== undefined ? { goalInstanceId, specVersion } : undefined,
+                "reopen",
+              ),
+              changed,
+            ),
+          ),
           Match.exhaustive,
+          Effect.catchTag("SpecChanged", () => refused({ error: "spec_changed" })),
+          Effect.catchTags({
+            OverlayNotFound: () => refused({ error: "overlay_not_found" }),
+            OverlayNotActive: () => refused({ error: "overlay_not_active" }),
+            OverlayEmpty: () => refused({ error: "spec_empty" }),
+            DomainLayerImpure: () => refused({ error: "domain_impure" }),
+          }),
         );
       }),
     );
@@ -2689,7 +2732,7 @@ Goal tasks:
 - transfer: move a backlog, ready or blocked \`goalTask\` to the end of \`to\`'s Plan, another conversation of the same project. It keeps its contract and loses its dependencies.
 The Plan and its board:
 - close: end the Plan without completing it; Goal tasks not done stay blocked.
-- start: approve a ready Plan and run its board (as Move run; clears stageOnly), or run the board of an executing Plan that does not run yet. When Goal orchestration had stopped it runs again.
+- start: copy the approval object you reviewed from read_goal_board into change.approval. If plan_outdated, review the board again. Approve a ready Plan and run its board (as Move run; clears stageOnly), or run the board of an executing Plan that does not run yet. When Goal orchestration had stopped it runs again.
 - pause / resume: pause the Goal (no new Goal task starts; running ones finish) / resume it (resume without \`goalTask\`).
 - restart: run Goal orchestration again after it stopped (\`running.orchestrationStopped\`).
 - reverify: run again the verifications of Goal tasks, expected results and the Goal that ended without a result (\`running.unverifiedGoalTasks\`, \`running.unverifiedExpectedResults\`, \`running.unverifiedGoal\`).

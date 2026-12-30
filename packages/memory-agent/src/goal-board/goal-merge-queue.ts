@@ -431,6 +431,21 @@ const make = Effect.gen(function* () {
     target: string,
   ) {
     const request = yield* decisions.get(requestId);
+    if (
+      Option.isSome(request) &&
+      DecisionKind.guards.GoalMergeReview(request.value.kind) &&
+      request.value.kind.specVersion !==
+        (yield* wiki.specVersion(goal.projectId, goal.goalInstanceId))
+    ) {
+      yield* decisions.closeKinds(
+        DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId: goal.goalInstanceId }),
+        ["GoalMergeReview"],
+        "planner_cancelled",
+      );
+      yield* mergeSettingsStore.setVerifiedHead(goal.goalInstanceId, null);
+      yield* setMerge(goal, null);
+      return false;
+    }
     return yield* Option.match(request, {
       onNone: () => Effect.as(setMerge(goal, null), true),
       onSome: ({ state, kind }) =>
@@ -574,24 +589,23 @@ const make = Effect.gen(function* () {
       .activeOverlay(goal.projectId, goal.goalInstanceId)
       .pipe(Effect.catchTag("SchemaError", Effect.die));
     if (!Option.exists(overlay, ({ status }) => status === "draft"))
-      return { draft: false, refusal: Option.none<string>() };
-    const refusal = yield* wiki.approveOverlay(goal.projectId, goal.goalInstanceId).pipe(
-      Effect.as(Option.none<string>()),
+      return { draft: false, waiting: false, refusal: Option.none<string>() };
+    const refused = (message: string) =>
+      Effect.succeed({ draft: true, waiting: false, refusal: Option.some(message) });
+    return yield* wiki.relockForVerification(goal.projectId, goal.goalInstanceId).pipe(
+      Effect.map((locked) => ({ draft: true, waiting: !locked, refusal: Option.none<string>() })),
       Effect.catchTags({
         SchemaError: Effect.die,
-        OverlayEmpty: () =>
-          Effect.succeedSome("The Goal's wiki spec is empty, so it cannot be locked again."),
+        OverlayEmpty: () => refused("The Goal's wiki spec is empty, so it cannot be locked again."),
         DomainLayerImpure: ({ kind, key, field, matched }) =>
-          Effect.succeedSome(
+          refused(
             `The Goal's wiki spec is not locked again: ${kind} ${key} ${field} names "${matched}".`,
           ),
         OverlayNotActive: () =>
-          Effect.succeedSome("The Goal's wiki spec is closed, so it cannot be locked again."),
-        OverlayNotFound: () =>
-          Effect.succeedSome("The Goal has no wiki spec, so it cannot be locked again."),
+          refused("The Goal's wiki spec is closed, so it cannot be locked again."),
+        OverlayNotFound: () => refused("The Goal has no wiki spec, so it cannot be locked again."),
       }),
     );
-    return { draft: true, refusal };
   });
 
   /** Whether the stored state is a failed Goal-level verification carrying a spec verification. */
@@ -647,7 +661,8 @@ const make = Effect.gen(function* () {
     if (yield* questions.hasReconciling(goal.goalInstanceId)) return;
     // A draft spec is locked before the Goal branch is checked or merged; one that stays draft
     // never merges. Its failure is no spec verification rejection and leaves the count.
-    const { refusal } = yield* relockOverlay(goal);
+    const { refusal, waiting } = yield* relockOverlay(goal);
+    if (waiting) return;
     if (Option.isSome(refusal))
       return yield* verifyFailed(
         goal,
@@ -665,11 +680,27 @@ const make = Effect.gen(function* () {
       );
       if (Option.isNone(synced)) return Option.none();
       const head = synced.value;
-      if (verifiedHead !== head) {
-        yield* setMerge(goal, merge.Verifying.make({ head }));
+      const specVersion = yield* wiki.specVersion(goal.projectId, goal.goalInstanceId);
+      const changedDuringVerification = Effect.gen(function* () {
+        if (specVersion === (yield* wiki.specVersion(goal.projectId, goal.goalInstanceId)))
+          return false;
+        yield* mergeSettingsStore.setVerifiedHead(goal.goalInstanceId, null);
+        yield* setMerge(goal, null);
+        return true;
+      });
+      if (verifiedHead !== head || mergeSettings.verifiedSpecVersion !== specVersion) {
         const goalState = yield* goalStates.get(goal.sessionId);
         const artifact = goalState.goal;
         if (artifact === null) return Option.none();
+        // A related rule may have changed while the Goal waited for the target branch.
+        const standings = expectedResultStandings({
+          expectedResults: artifact.expectedResults,
+          goalTasks: goalState.plan?.goalTasks ?? [],
+          latest: yield* expectedResultVerdicts.latest(goal.goalInstanceId),
+        });
+        if (!standings.every(({ status }) => ExpectedResultStatus.guards.Met(status)))
+          return Option.none();
+        yield* setMerge(goal, merge.Verifying.make({ head }));
         const verdict = yield* Effect.scoped(
           Effect.flatMap(worktrees.goalWorktree(ref, head), (worktree) =>
             goalVerifier.verify({
@@ -683,6 +714,7 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
+        if (yield* changedDuringVerification) return Option.none();
         // An answer that came in during the check (4-A) voids it: the Goal verifies again once
         // the planner reconciles the answer.
         if (yield* questions.hasReconciling(goal.goalInstanceId)) {
@@ -696,7 +728,7 @@ const make = Effect.gen(function* () {
             Effect.as(
               Effect.andThen(
                 mergeSettingsStore.setSpecRejections(goal.goalInstanceId, 0),
-                mergeSettingsStore.setVerifiedHead(goal.goalInstanceId, head),
+                mergeSettingsStore.setVerifiedHead(goal.goalInstanceId, head, specVersion),
               ),
               true,
             ),
@@ -720,6 +752,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(Wiki, wiki),
         Effect.provideService(DomainQuestions, questions),
       );
+      if (yield* changedDuringVerification) return Option.none();
       if (hasGoalMergeBriefing(briefing)) {
         // Goal merge review: a merge answer for this head goes on; anything else waits for a person.
         // A closed review never answers, so each one closed makes the next ask a new occasion.
@@ -729,8 +762,9 @@ const make = Effect.gen(function* () {
           "Closed",
         );
         const request = yield* requestGoal(goal, {
-          occasion: DecisionOccasion.GoalMergeReview({ head, closed }),
+          occasion: DecisionOccasion.GoalMergeReview({ head, closed, specVersion }),
           kind: DecisionKind.cases.GoalMergeReview.make({
+            specVersion,
             targetBranch: goalTargetBranch,
             protectedBranch,
             prAvailable: yield* prAvailable,
@@ -755,6 +789,7 @@ const make = Effect.gen(function* () {
         });
         return Option.none();
       }
+      if (yield* changedDuringVerification) return Option.none();
       const advanced = yield* worktrees.advanceTarget(ref, goalTargetBranch, head);
       const mergeRecorded = yield* Match.valueTags(advanced, {
         Advanced: ({ commit }) =>
@@ -882,21 +917,26 @@ const make = Effect.gen(function* () {
     prepared: PreparedExpectedResult,
     head: string | null,
     verdict: VerificationResult,
+    specVersion: string,
   ) {
     const { expectedResult, attempt, key } = prepared;
     const recorded = (met: boolean, summary: string, evidence: readonly string[]) =>
       Effect.gen(function* () {
-        yield* expectedResultVerdicts.record(goal.goalInstanceId, {
-          expectedResultId: expectedResult.id,
-          expectedResultText: expectedResult.text,
-          met,
-          summary,
-          evidence,
-          goalTasks: servingGoalTaskWork({ goalTasks, expectedResultId: expectedResult.id }),
-          goalHead: head,
-          runId: null,
-          at: DateTime.formatIso(yield* DateTime.now),
-        });
+        yield* expectedResultVerdicts.record(
+          goal.goalInstanceId,
+          {
+            expectedResultId: expectedResult.id,
+            expectedResultText: expectedResult.text,
+            met,
+            summary,
+            evidence,
+            goalTasks: servingGoalTaskWork({ goalTasks, expectedResultId: expectedResult.id }),
+            goalHead: head,
+            runId: null,
+            at: DateTime.formatIso(yield* DateTime.now),
+          },
+          specVersion,
+        );
         yield* Ref.update(unverified, HashMap.remove(key));
         return true;
       });
@@ -947,6 +987,7 @@ const make = Effect.gen(function* () {
     }).filter((standing) => ExpectedResultStatus.guards.AwaitingVerification(standing.status));
     if (awaiting.length === 0) return { ran: false, recorded: false };
     const head = goal.mode === "worktree" ? yield* worktrees.goalHead(goalRef(goal)) : null;
+    const specVersion = yield* wiki.specVersion(goal.projectId, goal.goalInstanceId);
     const knownUnverified = yield* Ref.get(unverified);
     const pending: readonly PreparedExpectedResult[] = awaiting.flatMap((standing) => {
       const expectedResult = { id: standing.expectedResultId, text: standing.expectedResultText };
@@ -954,7 +995,13 @@ const make = Effect.gen(function* () {
         goalTasks,
         expectedResultId: expectedResult.id,
       });
-      const attempt = [goal.goalInstanceId, expectedResult.id, expectedResult.text, head ?? ""]
+      const attempt = [
+        goal.goalInstanceId,
+        expectedResult.id,
+        expectedResult.text,
+        head ?? "",
+        specVersion,
+      ]
         .concat(serving.map((goalTask) => goalTask.id))
         .join("\n");
       const key = unverifiedKey(goal.goalInstanceId, expectedResult.id);
@@ -972,7 +1019,14 @@ const make = Effect.gen(function* () {
             Effect.flatMap(verifyExpectedResult(goal, artifact, prepared, worktree), (verdict) =>
               expectedResultJudged(verdict)
                 ? Effect.as(
-                    recordExpectedResultVerdict(goal, goalTasks, prepared, head, verdict),
+                    recordExpectedResultVerdict(
+                      goal,
+                      goalTasks,
+                      prepared,
+                      head,
+                      verdict,
+                      specVersion,
+                    ),
                     [],
                   )
                 : Effect.succeed([{ prepared, verdict }]),
@@ -1006,7 +1060,7 @@ const make = Effect.gen(function* () {
     yield* Effect.forEach(
       unverifiedExpectedResults,
       ({ prepared, verdict }) =>
-        recordExpectedResultVerdict(goal, goalTasks, prepared, head, verdict),
+        recordExpectedResultVerdict(goal, goalTasks, prepared, head, verdict, specVersion),
       { discard: true, concurrency: 1 },
     );
     return { ran: true, recorded: unverifiedExpectedResults.length < pending.length };
@@ -1161,8 +1215,11 @@ const make = Effect.gen(function* () {
       // changed, not the code), is verified again at the same head.
       const relocked = Predicate.isTagged(state, "VerifyFailed")
         ? yield* Effect.orDie(relockOverlay(goal))
-        : { draft: false, refusal: Option.some("") };
-      const specAgain = Option.isNone(relocked.refusal) && (relocked.draft || specRejected(state));
+        : { draft: false, waiting: false, refusal: Option.some("") };
+      const specAgain =
+        !relocked.waiting &&
+        Option.isNone(relocked.refusal) &&
+        (relocked.draft || specRejected(state));
       const goalAsked = Option.exists(unverifiedGoal, shouldRerun) || specAgain;
       if (goalAsked || expectedResults.rerun > 0) {
         if (goalAsked) yield* setMerge(goal, null);
@@ -1217,12 +1274,20 @@ export class GoalMergeQueue extends Context.Service<GoalMergeQueue, Effect.Succe
 export const approveSpec = Effect.fn("GoalMergeQueue.approveSpec")(function* ({
   projectId,
   goalInstanceId,
+  specVersion,
 }: {
   readonly projectId: string;
   readonly goalInstanceId: string;
+  readonly specVersion: string | undefined;
 }) {
   const wiki = yield* Wiki;
-  const approved = yield* wiki.approveOverlay(projectId, goalInstanceId);
+  const status = yield* wiki.changeSpec(
+    projectId,
+    goalInstanceId,
+    specVersion !== undefined ? { goalInstanceId, specVersion } : undefined,
+    "approve",
+  );
+  const approved = { status };
   const goalMergeQueue = yield* Effect.serviceOption(GoalMergeQueue);
   yield* Option.match(goalMergeQueue, {
     onNone: () => Effect.void,

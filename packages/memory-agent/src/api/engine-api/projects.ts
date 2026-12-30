@@ -13,6 +13,7 @@ import {
   OverlayStatus,
   OverlaySummary,
   VocabularyEntry,
+  GoalWikiHistory,
   WikiConflict,
   WikiView,
 } from "../../wiki/contracts.ts";
@@ -106,6 +107,7 @@ const ProjectDomainQuestionBundle = Schema.Struct({
 type ProjectDomainQuestionBundle = typeof ProjectDomainQuestionBundle.Type;
 
 const ProjectWikiView = Schema.Struct({
+  history: Schema.optionalKey(Schema.Array(GoalWikiHistory)),
   projectId: Schema.String,
   baseRevision: Schema.Int,
   selectedGoalInstanceId: Schema.NullOr(Schema.String),

@@ -598,11 +598,11 @@ const make = Effect.gen(function* () {
    * Starts the session's Goal board unless one runs: Goal task agents execute the approved Plan and
    * the chat plans. Why it could not start, if so.
    */
-  const startBoard = (sessionId: string) =>
+  const startBoard = (sessionId: string, expectedGoalInstanceId?: string) =>
     Effect.flatMap(isBoardRunning(sessionId), (running) =>
       running
         ? Effect.succeedNone
-        : goalOrchestration.start(sessionId).pipe(
+        : goalOrchestration.start(sessionId, undefined, expectedGoalInstanceId).pipe(
             Effect.tap(() => events.publishSession(sessionId, "run-state")),
             Effect.as(Option.none<string>()),
             Effect.catchTag("BoardStartRefused", ({ reason }) => Effect.succeedSome(reason)),
@@ -2396,16 +2396,23 @@ const make = Effect.gen(function* () {
       ),
 
     /** Moves the Goal to a phase; `run` also records the user's Plan approval. */
-    moveGoalPhase: (sessionId: string, move: GoalPhaseMove, stageOnly?: boolean) =>
+    moveGoalPhase: (
+      sessionId: string,
+      move: GoalPhaseMove,
+      stageOnly?: boolean,
+      approval?: import("../goals/contracts.ts").GoalApproval,
+    ) =>
       Effect.gen(function* () {
         yield* sessions.get(sessionId);
         if (isTruthy(yield* liveRuns.get(sessionId))) return yield* runInProgress();
-        const state = yield* goalStates.move(sessionId, move, stageOnly);
+        const state = yield* goalStates.move(sessionId, move, stageOnly, approval ?? null);
         yield* execution.stop(sessionId);
         yield* stopRetries(sessionId);
         // A board that cannot start shows why, as when the owner approves it, and is offered again from the board
         // panel.
-        const refused = executesPlan(state) ? yield* startBoard(sessionId) : Option.none<string>();
+        const refused = executesPlan(state)
+          ? yield* startBoard(sessionId, approval?.goalInstanceId)
+          : Option.none<string>();
         if (Option.isSome(refused)) {
           // The blocker belongs to a run; a session that never ran keeps the board panel's offer.
           const last = yield* lastRun(sessionId);

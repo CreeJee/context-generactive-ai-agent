@@ -322,7 +322,8 @@ const make = Effect.gen(function* () {
   const wikiCalls = (sessionId: string) => {
     const handlers = wikiToolHandlers(wikiToolSession(sessionId));
     return {
-      readWiki: () => handlers.readWiki().pipe(Effect.provideContext(wikiRuntime)),
+      readWiki: (input: typeof readWiki.parameters.Type) =>
+        handlers.readWiki(input).pipe(Effect.provideContext(wikiRuntime)),
       editWikiOverlay: (input: Parameters<typeof handlers.editWikiOverlay>[0]) =>
         handlers.editWikiOverlay(input).pipe(withGoalMerges, Effect.provideContext(wikiRuntime)),
       readPlanCodeDependencyAnalysis: (

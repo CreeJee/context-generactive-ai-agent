@@ -1,3 +1,4 @@
+import { GoalApproval } from "../../src/goals/contracts.ts";
 import { type Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Effect, FileSystem, Match, Option, Ref, Schema } from "effect";
 import { SqlClient } from "effect/sql";
@@ -177,6 +178,14 @@ const listedItems = Schema.decodeUnknownEffect(
     ),
   }),
 );
+
+const reviewedApproval = Effect.fnUntraced(function* (client: Client, conversation: string) {
+  const read = yield* called(client, "read_goal_board", { conversation });
+  const { approval } = yield* Schema.decodeUnknownEffect(Schema.Struct({ approval: GoalApproval }))(
+    read.value,
+  );
+  return approval;
+});
 
 const decodeAccounts = Schema.decodeUnknownEffect(SubscriptionAccountsView);
 
@@ -643,7 +652,10 @@ testAgent()("engine MCP endpoint", (it) => {
         expect(yield* orderOf).toEqual({ [otherId]: 1, [sessionId]: 2 });
 
         // The board's own commands: a Plan not approved yet has no board to start or to restart.
-        expect((yield* change({ action: "start" })).value).toEqual({ error: "plan_not_executing" });
+        expect(
+          (yield* change({ action: "start", approval: yield* reviewedApproval(client, sessionId) }))
+            .value,
+        ).toEqual({ error: "plan_not_executing" });
         expect((yield* change({ action: "restart" })).value).toEqual({
           error: "board_not_running",
         });
@@ -848,10 +860,12 @@ testAgent()("engine MCP endpoint", (it) => {
         });
 
         // start approves a ready Plan (Move run); an executing Plan without a board starts its board.
-        yield* change({ action: "start" });
-        expect(yield* lastCall).toMatchObject({ move: "run" });
+        expect((yield* change({ action: "start" })).value).toEqual({ error: "plan_outdated" });
+        const approval = yield* reviewedApproval(client, sessionId);
+        yield* change({ action: "start", approval });
+        expect(yield* lastCall).toMatchObject({ move: "run", approval });
         yield* goalStates.move(sessionId, "run");
-        yield* change({ action: "start" });
+        yield* change({ action: "start", approval: yield* reviewedApproval(client, sessionId) });
         expect(yield* lastCall).toBe("startBoard");
         yield* change({ action: "pause" });
         expect(yield* lastCall).toMatchObject({ goalAction: "pause" });
@@ -1213,7 +1227,15 @@ testAgent()("engine MCP endpoint", (it) => {
       expect(yield* encodeJson(briefing.value)).not.toContain('"_tag"');
 
       const overlay = (action: string) =>
-        called(client, "approve_wiki_overlay", { conversation: sessionId, action });
+        Effect.gen(function* () {
+          const wiki = yield* current(Wiki);
+          const specVersion = yield* wiki.specVersion(project.id, goalInstanceId);
+          return yield* called(client, "approve_wiki_overlay", {
+            conversation: sessionId,
+            action,
+            specVersion,
+          });
+        });
       // The board's merge failed its Goal-level verification: locking the spec starts it over.
       yield* idleBoard({ goalInstanceId, projectRoot: project.root });
       const mergeSettingsStore = yield* current(GoalMergeSettingsStore);

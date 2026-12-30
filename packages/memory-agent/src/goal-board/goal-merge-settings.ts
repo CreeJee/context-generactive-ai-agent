@@ -74,6 +74,7 @@ export interface GoalMergeSettings {
   readonly upstreamPending: boolean;
   readonly merge: GoalMergeState | null;
   readonly verifiedHead: string | null;
+  readonly verifiedSpecVersion?: string | null;
 }
 
 export class GoalMergeSettingsRefused extends Schema.TaggedError<
@@ -106,6 +107,7 @@ const MergeSettingsRow = Schema.Struct({
   upstream_pending: Schema.Literals([0, 1]),
   merge_json: Schema.NullOr(Schema.fromJsonString(GoalMergeState)),
   verified_head: Schema.NullOr(Schema.String),
+  verified_spec_version: Schema.NullOr(Schema.String),
 });
 const DependencyMergeRow = Schema.Struct({
   goal_instance_id: Schema.String,
@@ -137,6 +139,7 @@ const toMergeSettings = (row: typeof MergeSettingsRow.Type): GoalMergeSettings =
   upstreamPending: row.upstream_pending === 1,
   merge: row.merge_json,
   verifiedHead: row.verified_head,
+  verifiedSpecVersion: row.verified_spec_version,
 });
 
 const make = Effect.gen(function* () {
@@ -170,7 +173,7 @@ const make = Effect.gen(function* () {
     JOIN goal_instances g ON g.goal_instance_id = s.goal_instance_id
     JOIN sessions ss ON ss.id = g.session_id`;
   const columns = sql`s.goal_instance_id, ss.project_id, s.target_branch, s.upstream_pending,
-    s.merge_json, s.verified_head`;
+    s.merge_json, s.verified_head, s.verified_spec_version`;
   const get = (goalInstanceId: string) =>
     Effect.map(
       mergeSettingsStore(
@@ -390,9 +393,15 @@ const make = Effect.gen(function* () {
       );
     }),
 
-    setVerifiedHead: (goalInstanceId: string, head: string | null) =>
+    setVerifiedHead: (
+      goalInstanceId: string,
+      head: string | null,
+      specVersion: string | null = null,
+    ) =>
       touch(
-        (at) => sql`UPDATE goal_merge_settings SET verified_head = ${head}, updated_at = ${at}
+        (
+          at,
+        ) => sql`UPDATE goal_merge_settings SET verified_head = ${head}, verified_spec_version=${specVersion}, updated_at = ${at}
             WHERE goal_instance_id = ${goalInstanceId}`,
       ),
 

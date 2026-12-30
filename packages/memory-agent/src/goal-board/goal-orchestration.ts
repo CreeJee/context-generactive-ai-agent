@@ -1819,14 +1819,31 @@ const make = (options: GoalOrchestrationOptions) =>
        * Runs the session's current Goal as a Goal board. The Plan must be executing. A project
        * that cannot have worktrees runs its Goal tasks one at a time in the project itself.
        */
-      start: Effect.fn("GoalOrchestration.start")(function* (sessionId: string) {
+      start: Effect.fn("GoalOrchestration.start")(function* (
+        sessionId: string,
+        approval?: import("../goals/contracts.ts").GoalApproval | null,
+        expectedGoalInstanceId = approval?.goalInstanceId,
+      ) {
         const goalInstanceId = yield* goalStates.goalInstanceId(sessionId);
         const state = yield* goalStates.get(sessionId);
-        if (goalInstanceId === null || state.goal === null)
+        if (
+          goalInstanceId === null ||
+          state.goal === null ||
+          (expectedGoalInstanceId !== undefined && expectedGoalInstanceId !== goalInstanceId)
+        )
           return yield* BoardStartRefused.make({ reason: "goal_missing" });
         if (state.phase !== "running" || state.plan?.status !== "executing")
           return yield* BoardStartRefused.make({ reason: "plan_not_executing" });
         const session = yield* sessions.get(sessionId);
+        if (
+          approval !== undefined &&
+          (approval === null ||
+            approval.goalInstanceId !== goalInstanceId ||
+            approval.goalVersion !== state.goal.version ||
+            approval.planVersion !== state.plan.version ||
+            approval.specVersion !== (yield* wiki.specVersion(session.projectId, goalInstanceId)))
+        )
+          return yield* BoardStartRefused.make({ reason: "plan_not_executing" });
         // The Goal runs for its conversation's folder: the project's, or the worktree of the
         // project's repository the conversation was started in. Its branch starts at that
         // folder's HEAD and merges into the branch checked out there.

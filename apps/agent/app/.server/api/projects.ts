@@ -262,6 +262,12 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               return {
                 projectId: project.id,
                 baseRevision: yield* wiki.readBaseRevision(project.id),
+                ...(Option.isSome(selectedGoal) && {
+                  history: yield* wiki.readGoalHistory({
+                    projectId: project.id,
+                    goalInstanceId: selectedGoal.value,
+                  }),
+                }),
                 selectedGoalInstanceId: Option.getOrNull(
                   Option.map(selectedOverlay, ({ goalInstanceId }) => goalInstanceId),
                 ),

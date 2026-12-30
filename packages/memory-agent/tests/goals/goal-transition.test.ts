@@ -1,6 +1,8 @@
 import { Data, Effect, Match, Schema } from "effect";
 import { BoardEdit } from "../../src/goals/board-edit-rules.ts";
-import { expect } from "vite-plus/test";
+import { assert, expect } from "vite-plus/test";
+import { Boards } from "../../src/goals/board.ts";
+import { Wiki } from "../../src/wiki/wiki.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { goalRunBindings } from "../../src/goals/run-bindings.ts";
@@ -258,6 +260,37 @@ const goalTool = Effect.fnUntraced(function* (session: string, runId: string) {
 });
 
 testAgent()("explicit new Goal transition", (it) => {
+  it.effect("runs only the Goal, Plan and spec that were shown together", () =>
+    Effect.gen(function* () {
+      const { goalStates, session, old } = yield* withHistory();
+      const projectId = (yield* TestEnv).project.id;
+      const boards = yield* Boards;
+      const wiki = yield* Wiki;
+      const change = (summary: string) =>
+        wiki.overlay.saveDomainPage(projectId, old, { slug: "refund", title: "Refunds", summary });
+      yield* change("One day before");
+      const shown = (yield* boards.view(session)).approval;
+      assert.isDefined(shown);
+      yield* change("Two days before");
+      const latest = (yield* boards.view(session)).approval;
+      assert.isDefined(latest);
+      for (const approval of [
+        null,
+        shown,
+        { ...latest, goalInstanceId: "another" },
+        { ...latest, planVersion: 99 },
+      ]) {
+        expect(
+          yield* Effect.flip(goalStates.move(session, "run", undefined, approval)),
+        ).toMatchObject({ reason: "plan_outdated" });
+      }
+      expect((yield* goalStates.get(session)).plan?.status).toBe("ready");
+      expect(yield* wiki.readGoalHistory({ projectId, goalInstanceId: old })).toHaveLength(0);
+      expect((yield* goalStates.move(session, "run", undefined, latest)).phase).toBe("running");
+      expect(yield* wiki.readGoalHistory({ projectId, goalInstanceId: old })).toHaveLength(1);
+    }),
+  );
+
   it.effect.each(transitionCases)("a run's new Goal request from $name", (c) =>
     Effect.gen(function* () {
       const history = yield* withHistory();

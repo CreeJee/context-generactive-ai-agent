@@ -9,6 +9,7 @@ import {
   Option,
   Schema,
 } from "effect";
+import { goalWikiQueries } from "./goal-history.ts";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import {
   Adr,
@@ -35,6 +36,7 @@ import {
   WikiConflict,
   WikiEntryKind,
   WikiIndex,
+  type SpecVersion,
   type WikiView,
 } from "./contracts.ts";
 
@@ -138,8 +140,14 @@ export const knowledgeLayerImpurity = (
       ),
   );
 
+export class SpecChanged extends Schema.TaggedError<
+  SpecChanged,
+  { readonly brand: unique symbol }
+>()("SpecChanged", {}) {}
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const history = goalWikiQueries(sql);
   const isoNow = Effect.map(Clock.currentTimeMillis, (millis) =>
     DateTime.formatIso(DateTime.makeUnsafe(millis)),
   );
@@ -935,8 +943,9 @@ max(CASE WHEN recency = 1 THEN memory_node_id END) AS "latestChallengingEntryId"
             return yield* OverlayEmpty.make({ goalInstanceId });
           const impurity = yield* overlayImpurity(projectId, goalInstanceId);
           if (Option.isSome(impurity)) return yield* impurity.value;
+          yield* history.record(projectId, goalInstanceId, "approved", yield* isoNow);
           yield* sql`
-            UPDATE wiki_overlays SET status = 'approved'
+            UPDATE wiki_overlays SET status = 'approved', awaiting_spec_approval = 0
             WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`;
           const approved: Overlay = { ...overlay, status: "approved" };
           return approved;
@@ -947,11 +956,16 @@ max(CASE WHEN recency = 1 THEN memory_node_id END) AS "latestChallengingEntryId"
   }, sql.withTransaction);
 
   /** Unlocks the Goal's spec: an approved Overlay goes back to draft; any other changes nothing. */
-  const reopenOverlay = Effect.fn("Wiki.reopenOverlay")(function* (goalInstanceId: string) {
-    yield* sql`
-      UPDATE wiki_overlays SET status = 'draft'
-      WHERE goal_instance_id = ${goalInstanceId} AND status = 'approved'`;
-  });
+  const reopenOverlay = Effect.fn("Wiki.reopenOverlay")(function* (
+    goalInstanceId: string,
+    awaitApproval: boolean = false,
+  ) {
+    const rows = yield* sql<{ readonly project_id: string }>`
+      UPDATE wiki_overlays SET status = 'draft', awaiting_spec_approval = ${awaitApproval ? 1 : 0}
+      WHERE goal_instance_id = ${goalInstanceId} AND status = 'approved' RETURNING project_id`;
+    for (const row of rows)
+      yield* history.record(row.project_id, goalInstanceId, "reopened", yield* isoNow);
+  }, sql.withTransaction);
 
   /**
    * In one transaction, applies the Goal's active Overlay to Base, raises the project's
@@ -998,6 +1012,7 @@ max(CASE WHEN recency = 1 THEN memory_node_id END) AS "latestChallengingEntryId"
       }),
       Effect.succeed(leftOut.length > 0),
     );
+    yield* history.record(projectId, goalInstanceId, "promoted", yield* isoNow);
     // Every key the Overlay changes leaves Base first, so moving an englishName between entries
     // in one Overlay never trips its unique index.
     yield* sql`
@@ -1022,10 +1037,14 @@ max(CASE WHEN recency = 1 THEN memory_node_id END) AS "latestChallengingEntryId"
   /** Marks the Goal's active Overlay discarded; Base stays. A Goal without one changes nothing. */
   const discardOverlay = Effect.fn("Wiki.discardOverlay")(function* (goalInstanceId: string) {
     const closedAt = yield* isoNow;
+    const rows = yield* sql<{ readonly project_id: string }>`SELECT project_id FROM wiki_overlays
+      WHERE goal_instance_id = ${goalInstanceId} AND status IN ('draft','approved')`;
+    for (const row of rows)
+      yield* history.record(row.project_id, goalInstanceId, "discarded", closedAt);
     yield* sql`
       UPDATE wiki_overlays SET status = 'discarded', closed_at = ${closedAt}
       WHERE goal_instance_id = ${goalInstanceId} AND status IN ('draft', 'approved')`;
-  });
+  }, sql.withTransaction);
 
   /**
    * Every conflict of the project's active Overlays, one row each, under the Overlay it is of
@@ -1172,6 +1191,39 @@ max(CASE WHEN recency = 1 THEN memory_node_id END) AS "latestChallengingEntryId"
   );
 
   return {
+    changeSpec: Effect.fn("Wiki.changeSpec")(function* (
+      projectId: string,
+      goalInstanceId: string,
+      approval: SpecVersion | undefined,
+      action: "approve" | "reopen",
+    ) {
+      if (
+        approval?.goalInstanceId !== goalInstanceId ||
+        approval.specVersion !== (yield* history.specVersion(projectId, goalInstanceId))
+      )
+        return yield* SpecChanged.make({});
+      if (action === "approve") return (yield* approveOverlay(projectId, goalInstanceId)).status;
+      yield* reopenOverlay(goalInstanceId, true);
+      return Option.getOrNull(
+        Option.map(yield* findOverlay(projectId, goalInstanceId), (o) => o.status),
+      );
+    }, sql.withTransaction),
+    // A user reopening the spec must have a chance to edit and approve it before a merge retry.
+    relockForVerification: Effect.fn("Wiki.relockForVerification")(function* (
+      projectId: string,
+      goalInstanceId: string,
+    ) {
+      const awaiting =
+        yield* sql`SELECT 1 FROM wiki_overlays WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId} AND awaiting_spec_approval = 1`;
+      if (awaiting.length > 0) return false;
+      yield* approveOverlay(projectId, goalInstanceId);
+      return true;
+    }, sql.withTransaction),
+    readConsistently: sql.withTransaction,
+    specVersion: history.specVersion,
+    readGoalHistory: history.read,
+    goalHistorySources: history.sources,
+    changedRules: history.changedRules,
     openWikiProposal,
     openUserEdit,
     activeOverlay,

@@ -17,6 +17,7 @@ export const WikiDiff = Schema.Struct({
 export type WikiDiff = typeof WikiDiff.Type;
 
 export const GoalMergeBriefingView = Schema.Struct({
+  specVersion: Schema.optionalKey(Schema.String),
   goalInstanceId: Schema.String,
   overlayStatus: Schema.NullOr(OverlayStatus),
   wikiDiff: WikiDiff,
@@ -104,26 +105,31 @@ export const goalMergeBriefing = Effect.fn("goalMergeBriefing")(function* (
   goalInstanceId: string,
 ) {
   const wiki = yield* Wiki;
-  const store = yield* DomainQuestions;
-  const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
-  const changes = yield* wiki.readOverlayChanges(projectId, goalInstanceId);
-  const questions = yield* store.listQuestions(projectId, goalInstanceId);
-  const assumptions = yield* store.listAssumptions(projectId, goalInstanceId);
-  const overlayStatus = Option.getOrNull(Option.map(overlay, ({ status }) => status));
-  const reconcilingCount = Array.countBy(
-    questions,
-    (question) => question.answer?.resolution === "reconciling",
+  return yield* wiki.readConsistently(
+    Effect.gen(function* () {
+      const store = yield* DomainQuestions;
+      const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
+      const changes = yield* wiki.readOverlayChanges(projectId, goalInstanceId);
+      const questions = yield* store.listQuestions(projectId, goalInstanceId);
+      const assumptions = yield* store.listAssumptions(projectId, goalInstanceId);
+      const overlayStatus = Option.getOrNull(Option.map(overlay, ({ status }) => status));
+      const reconcilingCount = Array.countBy(
+        questions,
+        (question) => question.answer?.resolution === "reconciling",
+      );
+      return {
+        goalInstanceId,
+        overlayStatus,
+        specVersion: yield* wiki.specVersion(projectId, goalInstanceId),
+        wikiDiff: wikiDiff(changes),
+        questions: {
+          implementedDefaults: questions.filter((question) => question.answer === null),
+          answered: questions.filter((question) => question.answer !== null),
+          reconcilingCount,
+        },
+        assumptions,
+        canRelease: overlayStatus !== "draft" && reconcilingCount === 0,
+      } satisfies GoalMergeBriefingView;
+    }),
   );
-  return {
-    goalInstanceId,
-    overlayStatus,
-    wikiDiff: wikiDiff(changes),
-    questions: {
-      implementedDefaults: questions.filter((question) => question.answer === null),
-      answered: questions.filter((question) => question.answer !== null),
-      reconcilingCount,
-    },
-    assumptions,
-    canRelease: overlayStatus !== "draft" && reconcilingCount === 0,
-  } satisfies GoalMergeBriefingView;
 });

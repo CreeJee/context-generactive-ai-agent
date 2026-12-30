@@ -46,6 +46,7 @@ export const DecisionKind = JsonTaggedUnion({
    * stops for a person before it merges. The counts summarize the Goal 병합 브리핑.
    */
   GoalMergeReview: {
+    specVersion: Schema.optionalKey(Schema.String),
     targetBranch: Schema.String,
     protectedBranch: Schema.Boolean,
     prAvailable: Schema.Boolean,

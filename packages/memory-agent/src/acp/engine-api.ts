@@ -89,6 +89,7 @@ import { SupervisedRetryHealth } from "../runtime/supervised-retry.ts";
 import { SubagentMessageSent, SubagentStatusView } from "../subagents/subagent-state.ts";
 import { GoalTaskCounts, GoalTaskRisk, GoalTaskStatus } from "../goals/goal-task.ts";
 import {
+  GoalApproval,
   BoardEdit as BoardEditSchema,
   type BoardEdit,
   BoardIntent as BoardIntentSchema,
@@ -227,6 +228,7 @@ const CompactSummary = Schema.Struct({
  * one.
  */
 const BoardSummary = Schema.Struct({
+  approval: Schema.optionalKey(GoalApproval),
   plan: Schema.NullOr(
     Schema.Struct({ version: Schema.Int, status: PlanStatus, summary: Schema.String }),
   ),
@@ -1014,10 +1016,10 @@ function createEngineApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       ),
 
     /** Runs the executing Plan as a Goal board; refused before the Plan is approved. */
-    startBoard: (sessionId: string) =>
+    startBoard: (sessionId: string, approval?: GoalApproval) =>
       send(
         RunningBoardCommand,
-        RunningBoardCommand.cases.Start.make({}),
+        RunningBoardCommand.cases.Start.make(approval !== undefined ? { approval } : {}),
         BoardStarted,
         `/api/sessions/${encodeURIComponent(sessionId)}/running-board`,
       ),

@@ -447,9 +447,22 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
      * Locks the Goal's spec as its Plan starts running. No Overlay, or one no longer active, leaves
      * the run as it was; an empty or impure spec refuses the run.
      */
-    const approveGoalOverlay = Effect.fnUntraced(function* (sessionId: string) {
+    const approveGoalOverlay = Effect.fnUntraced(function* (
+      sessionId: string,
+      approval?: import("./contracts.ts").GoalApproval | null,
+    ) {
       const identity = yield* goalIdentity(sessionId);
       const projectId = yield* projectOf(sessionId);
+      if (
+        approval !== undefined &&
+        (approval === null ||
+          Option.isNone(identity) ||
+          Option.isNone(projectId) ||
+          approval.goalInstanceId !== identity.value.goal_instance_id ||
+          approval.specVersion !==
+            (yield* wiki.specVersion(projectId.value, identity.value.goal_instance_id)))
+      )
+        return yield* GoalTransitionRefused.make({ reason: "plan_outdated" });
       if (Option.isNone(identity) || Option.isNone(projectId)) return;
       yield* wiki.approveOverlay(projectId.value, identity.value.goal_instance_id).pipe(
         Effect.asVoid,
@@ -1079,7 +1092,12 @@ generation = generation + 1
        * Works in plain chat or shapes the Goal as the user chose, or runs the approved Plan (`run`).
        * `stageOnly` given with `goal` sets the review stop; absent keeps it; `run` and `chat` clear it.
        */
-      move: (sessionId: string, move: GoalPhaseMove, stageOnly?: boolean) =>
+      move: (
+        sessionId: string,
+        move: GoalPhaseMove,
+        stageOnly?: boolean,
+        approval?: import("./contracts.ts").GoalApproval | null,
+      ) =>
         transacted(
           Effect.gen(function* () {
             const current = yield* get(sessionId);
@@ -1092,7 +1110,15 @@ generation = generation + 1
               return yield* GoalTransitionRefused.make({ reason: transition.reason });
             const now = yield* nowIso;
             const next = withStanding(current, transition.standing, now);
-            if (move === "run") yield* approveGoalOverlay(sessionId);
+            if (move === "run") {
+              if (
+                approval != null &&
+                (approval.planVersion !== current.plan?.version ||
+                  approval.goalVersion !== current.goal?.version)
+              )
+                return yield* GoalTransitionRefused.make({ reason: "plan_outdated" });
+              yield* approveGoalOverlay(sessionId, approval);
+            }
             return yield* save(sessionId, {
               ...next,
               stageOnly: move === "goal" && (stageOnly ?? current.stageOnly),
