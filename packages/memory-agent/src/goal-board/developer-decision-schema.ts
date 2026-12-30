@@ -45,7 +45,7 @@ export const DecisionKind = JsonTaggedUnion({
    * Goal checkpoint ②: the Goal passed its Goal-level verification and carries a factory briefing, so it
    * stops for a person before it merges. The counts summarize the 배포 전 브리핑.
    */
-  PreReleaseReview: {
+  GoalMergeReview: {
     targetBranch: Schema.String,
     protectedBranch: Schema.Boolean,
     prAvailable: Schema.Boolean,

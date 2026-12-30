@@ -109,8 +109,8 @@ const conflictTries = 3;
 
 const merge = GoalMergeState.cases;
 
-/** Why a person asked for rework at the pre-release review; the planner reads it as the failure. */
-const reworkNote = "A person asked for rework at the pre-release review.";
+/** Why a person asked for rework at the Goal merge review; the planner reads it as the failure. */
+const reworkNote = "A person asked for rework at the Goal merge review.";
 
 /**
  * Whether the Goal carries a factory briefing (Goal checkpoint ②): a draft or approved wiki Overlay, a
@@ -130,7 +130,7 @@ interface Changes {
 const changeCount = (changes: Changes) =>
   changes.added.length + changes.modified.length + changes.removed.length;
 
-/** The counts of the 배포 전 브리핑 a PreReleaseReview request shows. */
+/** The counts of the 배포 전 브리핑 a GoalMergeReview request shows. */
 const briefingCounts = ({ wikiDiff, questions, assumptions }: PreReleaseBriefingView) => ({
   domainChanges: changeCount(wikiDiff.domainPages) + changeCount(wikiDiff.domainRules),
   adrChanges: changeCount(wikiDiff.adrs) + wikiDiff.adrs.superseded.length,
@@ -438,7 +438,7 @@ const make = Effect.gen(function* () {
           Pending: () => Effect.succeed(false),
           // A 4-A answer closes a pending review: the merge starts over and asks a new one.
           Closed: () =>
-            DecisionKind.guards.PreReleaseReview(kind)
+            DecisionKind.guards.GoalMergeReview(kind)
               ? Effect.as(setMerge(goal, null), true)
               : Effect.as(setMerge(goal, merge.Stopped.make({ reason: "goal_replaced" })), false),
           Answered: ({ answer }) =>
@@ -464,7 +464,7 @@ const make = Effect.gen(function* () {
                     : Effect.as(createPullRequest(goal, target), false),
                 SpecVerificationRejected: ({ choice }) =>
                   Effect.as(followSpecVerificationAnswer(goal, kind, choice), false),
-                PreReleaseReview: ({ choice }) =>
+                GoalMergeReview: ({ choice }) =>
                   Match.value(choice).pipe(
                     // The next round finds the answered request for this head and merges.
                     Match.when("merge", () => Effect.succeed(true)),
@@ -725,12 +725,12 @@ const make = Effect.gen(function* () {
         // A closed review never answers, so each one closed makes the next ask a new occasion.
         const closed = yield* decisions.count(
           DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId: goal.goalInstanceId }),
-          "PreReleaseReview",
+          "GoalMergeReview",
           "Closed",
         );
         const request = yield* requestGoal(goal, {
-          occasion: DecisionOccasion.PreReleaseReview({ head, closed }),
-          kind: DecisionKind.cases.PreReleaseReview.make({
+          occasion: DecisionOccasion.GoalMergeReview({ head, closed }),
+          kind: DecisionKind.cases.GoalMergeReview.make({
             targetBranch: goalTargetBranch,
             protectedBranch,
             prAvailable: yield* prAvailable,
@@ -739,7 +739,7 @@ const make = Effect.gen(function* () {
         });
         const approved =
           Predicate.isTagged(request.state, "Answered") &&
-          DecisionAnswer.guards.PreReleaseReview(request.state.answer) &&
+          DecisionAnswer.guards.GoalMergeReview(request.state.answer) &&
           request.state.answer.choice === "merge";
         if (!approved) {
           yield* setMerge(goal, merge.AwaitingDecision.make({ requestId: request.requestId }));

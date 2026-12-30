@@ -26,7 +26,7 @@ import {
   type DecisionState as DecisionStateCases,
   goalWideDecisionId,
   DeveloperDecisionRequest,
-  preReleaseChoices,
+  goalMergeReviewChoices,
 } from "./contracts.ts";
 import {
   DecisionKind,
@@ -46,7 +46,7 @@ const decisionSubject: (kind: DecisionKind) => "goalTask" | "goal" = DecisionKin
   ProtectedBranchMerge: () => "goal" as const,
   MergeConflict: () => "goal" as const,
   SpecVerificationRejected: () => "goal" as const,
-  PreReleaseReview: () => "goal" as const,
+  GoalMergeReview: () => "goal" as const,
 });
 
 /**
@@ -62,7 +62,7 @@ const decisionChoices = {
   MergeConflict: { resolved: null, stop: null },
   FileOverlap: { wait: "ready", proceed: "ready" },
   SpecVerificationRejected: { redesign: null, update_wiki: null },
-  PreReleaseReview: { merge: null, create_pr: null, manual_merge: null, rework: null },
+  GoalMergeReview: { merge: null, create_pr: null, manual_merge: null, rework: null },
 } as const satisfies {
   readonly [Tag in keyof typeof DecisionAnswer.cases]: Record<
     (typeof DecisionAnswer.cases)[Tag]["to"]["fields"]["choice"]["Type"],
@@ -79,7 +79,7 @@ const answeredGoalTaskStatus: (answer: DecisionAnswer) => GoalTaskStatus | null 
     MergeConflict: ({ choice }) => decisionChoices.MergeConflict[choice],
     FileOverlap: ({ choice }) => decisionChoices.FileOverlap[choice],
     SpecVerificationRejected: ({ choice }) => decisionChoices.SpecVerificationRejected[choice],
-    PreReleaseReview: ({ choice }) => decisionChoices.PreReleaseReview[choice],
+    GoalMergeReview: ({ choice }) => decisionChoices.GoalMergeReview[choice],
   });
 
 /** Where a request stands (`contracts.ts`). */
@@ -102,7 +102,7 @@ export type DecisionOccasion = Data.TaggedEnum<{
    * Keyed by the Goal head, so a rework's new head asks anew, and by the Goal's closed reviews,
    * so a review a 4-A answer closed is asked anew at the same head.
    */
-  PreReleaseReview: { readonly head: string; readonly closed: number };
+  GoalMergeReview: { readonly head: string; readonly closed: number };
 }>;
 export const DecisionOccasion = Data.taggedEnum<DecisionOccasion>();
 
@@ -117,7 +117,7 @@ const occasionKey = (occasion: DecisionOccasion) =>
     MergeConflict: ({ goalHead, targetHead }) => `merge_conflict:${goalHead}:${targetHead}`,
     FileOverlap: ({ otherGoalInstanceId }) => `file_overlap:${otherGoalInstanceId}`,
     SpecVerificationRejected: ({ answered }) => `spec_verification_rejected:${answered}`,
-    PreReleaseReview: ({ head, closed }) => `pre_release_review:${head}:${closed}`,
+    GoalMergeReview: ({ head, closed }) => `goal_merge_review:${head}:${closed}`,
   });
 
 /** An occasion and the facts seen at it, both of one kind. */
@@ -254,9 +254,9 @@ const answerFits = (kind: DecisionKind, answer: DecisionAnswer) =>
       ProtectedBranchMerge: ({ prAvailable }) =>
         DecisionAnswer.guards.ProtectedBranchMerge(answer) &&
         (answer.choice !== "create_pr" || prAvailable),
-      PreReleaseReview: (facts) =>
-        DecisionAnswer.guards.PreReleaseReview(answer) &&
-        preReleaseChoices(facts).includes(answer.choice),
+      GoalMergeReview: (facts) =>
+        DecisionAnswer.guards.GoalMergeReview(answer) &&
+        goalMergeReviewChoices(facts).includes(answer.choice),
     },
     (other) => tagOf(other) === tagOf(answer),
   );

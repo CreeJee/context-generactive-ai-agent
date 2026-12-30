@@ -2713,7 +2713,7 @@ requeue (of a blocked Goal task), approve, restart, retarget, wait and unwait ne
 - MergeConflict (the target branch conflicts with the Goal branch): resolved, stop.
 - FileOverlap (another Goal changed the same files and has not merged): wait, proceed.
 - SpecVerificationRejected (a decision about the whole Goal: the Goal branch's spec verification, the wiki rule verification or the behavioral tests, rejected it twice in a row; the decision shows the spec summary, the extracted signature and the rejection reason): redesign (rework the Goal's code to meet the spec), update_wiki (change the wiki spec, then verify again). No answer skips the verification.
-- PreReleaseReview (a decision about the whole Goal: it passed its verification and stops before merging so a person reviews the pre-release briefing): merge (unprotected target only), create_pr (protected target, only when available), manual_merge (protected target), rework.
+- GoalMergeReview (a decision about the whole Goal: it passed its verification and stops before merging so a person reviews the pre-release briefing): merge (unprotected target only), create_pr (protected target, only when available), manual_merge (protected target), rework.
 Answer only what the user decided. Answers the decision, the Goal task before and after, and the board, or \`{ error }\`: decision_not_found, choice_invalid (with the \`choices\` it takes), facts_changed (read the board again and ask anew), answer_conflict, request_closed, goal_superseded.`,
       },
       answerDecision,

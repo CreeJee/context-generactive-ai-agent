@@ -2056,6 +2056,11 @@ export const vocabularyNamesMigration = `
     || substr(payload_json ->> '$.key', length('spec_check_rejected:') + 1))
   WHERE workflow_name = 'HumanDecisionExecution'
     AND payload_json ->> '$.key' GLOB 'spec_check_rejected:*';
+  UPDATE owner_workflow_executions
+  SET payload_json = json_set(payload_json, '$.key', 'goal_merge_review:'
+    || substr(payload_json ->> '$.key', length('pre_release_review:') + 1))
+  WHERE workflow_name = 'HumanDecisionExecution'
+    AND payload_json ->> '$.key' GLOB 'pre_release_review:*';
   UPDATE owner_workflow_executions SET workflow_name = 'DeveloperDecisionExecution'
   WHERE workflow_name = 'HumanDecisionExecution';
   UPDATE owner_workflow_deferreds

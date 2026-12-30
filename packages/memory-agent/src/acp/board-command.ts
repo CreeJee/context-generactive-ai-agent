@@ -379,7 +379,7 @@ const decisionTexts: (kind: DecisionKind) => {
     title: msg`스펙 검증 연속 거절`,
     detail: msg`Goal 브랜치가 스펙 검증에서 ${{ rejections }}번 연속 거절됐습니다. 스펙 요약: ${{ specSummary }} / 추출 시그니처: ${{ extractedSignature }} / 거절 사유: ${{ rejectionReason }}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검증을 건너뛰는 답은 없습니다.`,
   }),
-  PreReleaseReview: ({
+  GoalMergeReview: ({
     targetBranch,
     domainChanges,
     adrChanges,
@@ -387,8 +387,8 @@ const decisionTexts: (kind: DecisionKind) => {
     unansweredDefaults,
     assumptions,
   }) => ({
-    title: msg`배포 전 검토`,
-    detail: msg`Goal이 ${{ targetBranch }}에 merge되기 전에 검토가 필요합니다. 도메인 변경 ${{ domainChanges }}건, ADR 변경 ${{ adrChanges }}건, 어휘 변경 ${{ vocabularyChanges }}건, 답 없이 기본값으로 진행한 질문 ${{ unansweredDefaults }}건, 에이전트 가정 ${{ assumptions }}건입니다.`,
+    title: msg`Goal 병합 검토`,
+    detail: msg`${{ targetBranch }}에 Goal을 병합하기 전에 다음 내용을 검토하십시오. 도메인 변경 ${{ domainChanges }}건, ADR 변경 ${{ adrChanges }}건, 어휘 변경 ${{ vocabularyChanges }}건, 답 없이 기본값으로 진행한 질문 ${{ unansweredDefaults }}건, 에이전트 가정 ${{ assumptions }}건입니다.`,
   }),
 });
 

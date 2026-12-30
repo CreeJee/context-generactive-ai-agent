@@ -26,20 +26,20 @@ export const DecisionAnswer = JsonTaggedUnion({
   FileOverlap: { choice: Schema.Literals(["wait", "proceed"]) },
   /** No choice skips the spec verification. */
   SpecVerificationRejected: { choice: Schema.Literals(["redesign", "update_wiki"]) },
-  PreReleaseReview: { choice: Schema.Literals(["merge", "create_pr", "manual_merge", "rework"]) },
+  GoalMergeReview: { choice: Schema.Literals(["merge", "create_pr", "manual_merge", "rework"]) },
 });
 export type DecisionAnswer = typeof DecisionAnswer.Type;
 
-type PreReleaseChoice = (typeof DecisionAnswer.cases.PreReleaseReview.Type)["choice"];
+type GoalMergeReviewChoice = (typeof DecisionAnswer.cases.GoalMergeReview.Type)["choice"];
 
 /**
- * The answers a PreReleaseReview takes: an unprotected target merges, a protected one takes a pull
+ * The answers a GoalMergeReview takes: an unprotected target merges, a protected one takes a pull
  * request (only with the GitHub CLI) or a manual merge; rework is always offered.
  */
-export const preReleaseChoices = (facts: {
+export const goalMergeReviewChoices = (facts: {
   readonly protectedBranch: boolean;
   readonly prAvailable: boolean;
-}): ReadonlyArray<PreReleaseChoice> =>
+}): ReadonlyArray<GoalMergeReviewChoice> =>
   facts.protectedBranch
     ? facts.prAvailable
       ? ["create_pr", "manual_merge", "rework"]

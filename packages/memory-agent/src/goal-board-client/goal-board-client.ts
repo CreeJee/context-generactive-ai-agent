@@ -21,7 +21,7 @@ import {
   DecisionAnswer,
   goalWideDecisionId,
   type DeveloperDecisionRequest,
-  preReleaseChoices,
+  goalMergeReviewChoices,
 } from "../goal-board/contracts.ts";
 import type {
   GoalMergeState,
@@ -350,7 +350,7 @@ const choicesOf: (kind: DecisionKind) => ReadonlyArray<DecisionChoice> = Decisio
   FileOverlap: () => DecisionAnswer.cases.FileOverlap.to.fields.choice.literals,
   SpecVerificationRejected: () =>
     DecisionAnswer.cases.SpecVerificationRejected.to.fields.choice.literals,
-  PreReleaseReview: preReleaseChoices,
+  GoalMergeReview: goalMergeReviewChoices,
 });
 
 const decodeAnswer = Schema.decodeUnknownOption(Schema.toType(DecisionAnswer));

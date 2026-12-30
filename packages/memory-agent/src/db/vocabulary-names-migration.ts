@@ -117,7 +117,7 @@ const decisionNames: StoredNames = {
     otherCardId: "otherGoalTaskId",
   },
   values: {
-    type: { SpecCheckRejected: "SpecVerificationRejected" },
+    type: { SpecCheckRejected: "SpecVerificationRejected", PreReleaseReview: "GoalMergeReview" },
     check: specVerificationNames,
   },
 };

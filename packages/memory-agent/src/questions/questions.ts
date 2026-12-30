@@ -255,7 +255,7 @@ const make = Effect.gen(function* () {
 
   /**
    * Whether an answer of the Goal still waits for the planner to reconcile it. While one does,
-   * the Goal does not verify, ask for its pre-release review or merge.
+   * the Goal does not verify, ask for its Goal merge review or merge.
    */
   const reconcilingExists = SqlSchema.findOne({
     Request: Schema.String,

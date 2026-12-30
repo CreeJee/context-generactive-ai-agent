@@ -315,7 +315,7 @@ testAgent()("engine MCP endpoint", (it) => {
         openWorldHint: false,
       });
       const answerDecision = tools.find((tool) => tool.name === "answer_developer_decision");
-      for (const word of ["PreReleaseReview", "merge", "create_pr", "manual_merge", "rework"])
+      for (const word of ["GoalMergeReview", "merge", "create_pr", "manual_merge", "rework"])
         expect(answerDecision?.description).toContain(word);
       // Clients read the arguments as an object of JSON Schema; the change is one of its shapes.
       const change = tools.find((tool) => tool.name === "edit_goal_board")?.inputSchema;

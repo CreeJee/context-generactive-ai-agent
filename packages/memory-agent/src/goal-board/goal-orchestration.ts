@@ -1148,7 +1148,7 @@ const make = (options: GoalOrchestrationOptions) =>
         ProtectedBranchMerge: () => Effect.void,
         MergeConflict: () => Effect.void,
         SpecVerificationRejected: () => Effect.void,
-        PreReleaseReview: () => Effect.void,
+        GoalMergeReview: () => Effect.void,
       });
     };
 

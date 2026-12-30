@@ -40,6 +40,15 @@ const json = (value: JsonValue) => JSON.stringify(value);
 const success = (value: JsonValue) => json({ _tag: "Success", value });
 
 const request = { sessionId: "s", goalInstanceId: "g" };
+const reviewFacts = {
+  targetBranch: "main",
+  protectedBranch: false,
+  prAvailable: true,
+  domainChanges: 1,
+  adrChanges: 0,
+  unansweredDefaults: 0,
+  assumptions: 1,
+};
 const rejection = {
   rejections: 2,
   specSummary: "The outcomes hold.",
@@ -273,6 +282,11 @@ const seed = `
       cardId: "__goal__",
       key: "spec_check_rejected:1",
     })}', 'suspended'),
+    ('review', 'HumanDecisionExecution', '${json({
+      ...request,
+      cardId: "@goal",
+      key: "pre_release_review:abc:2",
+    })}', 'suspended'),
     ('unreadable', 'HumanDecisionExecution', '${json({ sessionId: "s" })}', 'interrupted'),
     ('stopped', 'HumanDecisionExecution', '${json({ sessionId: "s" })}', 'interrupted'),
     ('${attemptIds.execution}', 'KanbanCardAttempt', '${json(attemptBefore)}', 'suspended'),
@@ -296,6 +310,8 @@ const seed = `
     })}');
   INSERT INTO owner_workflow_deferreds VALUES ('waiting', 'HumanDecision/Answer',
     'HumanDecisionExecution', '${success({ type: "SpecCheckRejected", choice: "revise" })}'),
+    ('review', 'HumanDecision/Answer', 'HumanDecisionExecution',
+      '${success({ type: "PreReleaseReview", choice: "rework" })}'),
     ('done', 'GoalExecution/Completion', 'GoalExecution', '${success({
       ...executionSuccess,
       outcome: "completed",
@@ -305,6 +321,11 @@ const seed = `
     type: "SpecCheckRejected",
     check: "behavioral_spec",
     ...rejection,
+  })}', 0);
+  INSERT INTO human_decision_facts VALUES ('review', 1, '${json({
+    type: "PreReleaseReview",
+    ...reviewFacts,
+    glossaryChanges: 3,
   })}', 0);
   INSERT INTO human_decision_closures VALUES ('stopped', 'card_stopped', 'old'),
     ('unreadable', 'orchestrator_cancelled', 'old');
@@ -442,9 +463,22 @@ describe("what 0.11.4 stored", () => {
               payload,
             }),
           ).toMatchObject({ executionId: requestId, status: "suspended" });
+          const reviewId = yield* DeveloperDecisionExecution.executionId({
+            ...request,
+            goalTaskId: "@goal",
+            key: "goal_merge_review:abc:2",
+          });
           expect(
-            yield* sqlAll("SELECT * FROM durable_workflow_deferreds ORDER BY deferred_name"),
+            yield* sqlAll(
+              "SELECT * FROM durable_workflow_deferreds ORDER BY deferred_name, exit_json",
+            ),
           ).toEqual([
+            {
+              execution_id: reviewId,
+              deferred_name: "DeveloperDecision/Answer",
+              workflow_name: developerDecisionWorkflow,
+              exit_json: success({ type: "GoalMergeReview", choice: "rework" }),
+            },
             {
               execution_id: requestId,
               deferred_name: "DeveloperDecision/Answer",
@@ -480,8 +514,16 @@ describe("what 0.11.4 stored", () => {
           expect(
             yield* sqlAll("SELECT execution_id, activity_name FROM durable_workflow_activities"),
           ).toEqual([{ execution_id: requestId, activity_name: "DeveloperDecision/ApplyAnswer" }]);
-          const [facts] = yield* sqlAll(
-            "SELECT execution_id, kind_json FROM developer_decision_facts",
+          const [review, facts] = yield* sqlAll(
+            "SELECT execution_id, kind_json FROM developer_decision_facts ORDER BY kind_json ->> '$.type'",
+          );
+          expect(review?.execution_id).toBe(reviewId);
+          expect(
+            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(DecisionKind))(
+              review?.kind_json,
+            ),
+          ).toEqual(
+            DecisionKind.cases.GoalMergeReview.make({ ...reviewFacts, vocabularyChanges: 3 }),
           );
           expect(facts?.execution_id).toBe(requestId);
           expect(

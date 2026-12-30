@@ -6,42 +6,44 @@
 
 ## 엔진 내부의 실행 단위
 
-| 표준 용어     | 코드 / 영문 | 피할 표현          | 뜻                                                                                                                                                                 |
-| ------------- | ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 실행          | `Run`       | `Turn`             | 에이전트가 작업을 시작해 마치거나 중단되거나 사용자 응답을 기다릴 때까지의 한 번의 실행입니다. 한 `Run` 안에서 모델 호출과 도구 실행이 여러 번 이어질 수 있습니다. |
-| 발언 / 메시지 | `Statement` | `Turn`, `Raw turn` | 대화와 메모리에 기록되는 사용자 또는 어시스턴트의 개별 발언입니다.                                                                                                 |
+| 표준 용어 | 코드 / 영문 | 피할 표현          | 뜻                                                                                                                                                                 |
+| --------- | ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 실행      | `Run`       | `Turn`             | 에이전트가 작업을 시작해 마치거나 중단되거나 사용자 응답을 기다릴 때까지의 한 번의 실행입니다. 한 `Run` 안에서 모델 호출과 도구 실행이 여러 번 이어질 수 있습니다. |
+| 발언      | `Statement` | `Turn`, `Raw turn` | 사용자나 에이전트가 대화에서 한 말 한 건입니다.                                                                                                                    |
+| 메시지    | `Message`   | —                  | 대화에 저장되는 기록 한 건입니다. 발언 외에 도구 호출과 도구 결과도 포함합니다.                                                                                    |
 
-`Turn`은 ACP·외부 제공자 프로토콜 경계(`PromptTurn` 등)와 그 어댑터에만 남깁니다. 화면에서는 에이전트가 무엇을 하는지, 무엇을 기다리는지 설명합니다. 코드에서 한 번의 실행을 뜻하면 `Run`, 메시지 하나를 뜻하면 `Statement`, 모델이 한 번 답한 것을 뜻하면 응답(`Response`)으로 나눠 적습니다.
+`Turn`은 ACP·외부 제공자 프로토콜 경계(`PromptTurn` 등)와 그 어댑터에만 남깁니다. 화면에서는 에이전트가 무엇을 하는지, 무엇을 기다리는지 설명합니다. 코드에서 한 번의 실행을 뜻하면 `Run`, 사용자나 에이전트가 한 말을 뜻하면 `Statement`, 모델이 한 번 답한 것을 뜻하면 응답(`Response`)으로 나눠 적습니다.
 
-| 영역                  | 기존 표현                                     | 표준 표현                                                    |
-| --------------------- | --------------------------------------------- | ------------------------------------------------------------ |
-| 메시지 전달 방식      | `next_turn`                                   | `next_run`                                                   |
-| 대화 압축             | `summarizedTurns`, `summarizeEarlierTurns`    | `summarizedStatements`, `summarizeEarlierConversation`       |
-| 테스트용 모델 응답    | `ScriptedTurn`, `turnGate`, `delayedTurnGate` | `ScriptedResponse`, `responseGate`, `delayedResponseGate`    |
-| 기억 검색 평가 질문지 | `eval/search-set/turns.ts`, `turns` 명령      | `eval/search-set/user-statements.ts`, `user-statements` 명령 |
+| 영역                    | 기존 표현                                     | 표준 표현                                                    |
+| ----------------------- | --------------------------------------------- | ------------------------------------------------------------ |
+| 메시지 전달 방식        | `next_turn`                                   | `next_run`                                                   |
+| 대화 압축               | `summarizedTurns`, `summarizeEarlierTurns`    | `summarizedStatements`, `summarizeEarlierConversation`       |
+| 테스트용 모델 응답      | `ScriptedTurn`, `turnGate`, `delayedTurnGate` | `ScriptedResponse`, `responseGate`, `delayedResponseGate`    |
+| 메모리 검색 평가 질문지 | `eval/search-set/turns.ts`, `turns` 명령      | `eval/search-set/user-statements.ts`, `user-statements` 명령 |
 
 ## Goal의 낱말
 
 뜻 하나에 한국어 이름과 영어 이름을 하나씩만 둡니다. 화면 문구, 문서, 모델에게 주는 지시문이 이 짝을 쓰고, 코드 이름은 영어 이름을 따릅니다.
 
-| 한국어              | 영어                     | 코드                       | 피할 표현                                 | 뜻                                                                                                                                  |
-| ------------------- | ------------------------ | -------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Goal                | Goal                     | `Goal`                     | `목표`                                    | 한 대화가 맡은 전체 작업입니다.                                                                                                     |
-| Goal 태스크         | Goal task                | `GoalTask`                 | `카드`, `card`, `step`, `태스크`          | Plan을 이루는 작업 하나입니다. 에이전트 하나가 맡고, 완료 조건으로 검증받습니다. 앞의 Goal을 떼지 않습니다.                         |
-| Goal 태스크 규칙    | Goal Task Rule           | `GoalTaskRule`             | `작업 규칙`, `Work rule`                  | Goal 태스크가 `ruleRefs`로 참조하는 실행·검증 규칙입니다. Goal 정의나 Plan 작성에만 쓰는 규칙은 제외합니다.                         |
-| Goal 보드           | Goal board               | `goalBoard`, `Board…`      | `칸반`, `kanban`                          | 한 Goal의 Goal 태스크를 상태별로 보여 주고 실행하고 조작하는 곳입니다. Goal마다 하나입니다. 앞뒤로 분명하면 `보드`라고 줄여 씁니다. |
-| Goal 오케스트레이션 | Goal orchestration       | `GoalOrchestration`        | `보드 루프`, `board loop`                 | 승인된 Plan의 Goal 태스크를 정해진 규칙대로 시작하고 검증하고 합치는 일입니다. 모델이 아니라 코드가 합니다.                         |
-| 플래너              | Planner                  | `planner`                  | `계획자`, `Plan 작성자`, `오케스트레이터` | Plan을 쓰고 고치는 에이전트입니다.                                                                                                  |
-| 기대 결과           | Expected result          | `expectedResult`           | `outcome`                                 | Goal이 끝났을 때 이루어져 있어야 할 것입니다.                                                                                       |
-| 완료 조건           | Acceptance criteria      | `acceptanceCriteria`       | —                                         | Goal 태스크 하나가 통과하려면 맞아야 할 것입니다.                                                                                   |
-| Goal 실행 순서      | Goal Execution Order     | `GoalExecutionOrder`       | `Goal order`, `Goal 순서`                 | 프로젝트 안에서 실행 가능한 Goal에 빈자리를 배정하는 순서입니다. 대기 중인 Goal은 건너뜁니다.                                       |
-| 검증                | Verification             | `verify`, `verification`   | `스펙 검사`, `check`                      | Goal 태스크나 기대 결과, Goal이 맞게 됐는지 보는 일입니다.                                                                          |
-| Goal 검증           | Goal Verification        | `GoalVerification`         | `Verdict`, `판정`                         | 병합 전에 Goal 브랜치 전체를 검증합니다. 검증은 통과·실패(Pass / Fail), 승인 요청은 승인·반려(Approval / Rejection)로 구분합니다.   |
-| Plan 검증           | Plan Verification        | `verifyPlanDependencies`   | —                                         | Plan을 저장하거나 편집할 때 의존 관계와 기대 결과 참조를 검사합니다. 실행을 허락하는 Plan 승인과 구분합니다.                        |
-| 미검증              | Unverified               | `Unverified`               | `Unjudged verification`                   | 검증이 결과 없이 끝나 검증만 다시 해야 하는 상태입니다. 검증 실패와 구분합니다.                                                     |
-| Goal 체크포인트     | Goal checkpoint          | `GoalCheckpoint`           | `Board checkpoint`                        | 스펙 승인과 배포 전 검토에서 Goal 전체에 대한 사용자 결정을 기다리는 지점입니다.                                                    |
-| Goal 태스크 재조정  | Goal Task Reconciliation | `goal_task_reconciliation` | —                                         | 병합 전에 바뀐 도메인 질문의 답에 맞춰 플래너가 영향을 받는 Goal 태스크를 고칩니다.                                                 |
-| 결과                | Result                   | `result`                   | `outcome`                                 | 실행이나 요청이 어떻게 끝났는지입니다.                                                                                              |
+| 한국어              | 영어                     | 코드                       | 피할 표현                                 | 뜻                                                                                                                                                  |
+| ------------------- | ------------------------ | -------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Goal                | Goal                     | `Goal`                     | `목표`                                    | 한 대화에서 플래너가 Plan을 세우고 Goal 보드에서 실행하는 전체 작업입니다. 한 대화에서 동시에 하나의 Goal만 진행합니다.                             |
+| Goal 태스크         | Goal task                | `GoalTask`                 | `카드`, `card`, `step`, `태스크`          | Plan을 이루는 작업 하나입니다. 에이전트 하나가 맡고, 완료 조건으로 검증받습니다. 앞의 Goal을 떼지 않습니다.                                         |
+| Goal 태스크 규칙    | Goal Task Rule           | `GoalTaskRule`             | `작업 규칙`, `Work rule`                  | Goal 태스크가 `ruleRefs`로 참조하는 실행·검증 규칙입니다. Goal 정의나 Plan 작성에만 쓰는 규칙은 제외합니다.                                         |
+| Goal 보드           | Goal board               | `goalBoard`, `Board…`      | `칸반`, `kanban`                          | 한 Goal의 Goal 태스크를 상태별로 보여 주고 실행하고 조작하는 곳입니다. Goal마다 하나입니다. 앞뒤로 분명하면 `보드`라고 줄여 씁니다.                 |
+| Goal 오케스트레이션 | Goal orchestration       | `GoalOrchestration`        | `보드 루프`, `board loop`                 | 엔진이 정해진 규칙을 따라 Goal 태스크의 실행, 검증과 병합을 진행하고 마지막에 Goal 병합을 처리하는 일입니다.                                        |
+| 플래너              | Planner                  | `planner`                  | `계획자`, `Plan 작성자`, `오케스트레이터` | Plan을 쓰고 고치는 에이전트입니다.                                                                                                                  |
+| 기대 결과           | Expected result          | `expectedResult`           | `outcome`                                 | Goal이 끝났을 때 사용자가 얻어야 할 결과입니다. Goal 하나에 여럿이 있을 수 있고, 각 Goal 태스크가 기여하는 기대 결과를 지정합니다.                  |
+| 완료 조건           | Acceptance criteria      | `acceptanceCriteria`       | —                                         | 개별 Goal 태스크의 작업을 통과로 판단하기 위해 충족해야 하는 기준입니다. Goal 태스크 검증자가 이 기준으로 검증합니다.                               |
+| Goal 실행 순서      | Goal Execution Order     | `GoalExecutionOrder`       | `Goal order`, `Goal 순서`                 | 프로젝트 안에서 실행 가능한 Goal에 빈자리를 배정하는 순서입니다. 대기 중인 Goal은 건너뜁니다.                                                       |
+| 검증                | Verification             | `verify`, `verification`   | `스펙 검사`, `check`                      | 검증 대상을 기준과 대조하는 일입니다. Goal 태스크에는 완료 조건을, Goal 전체에는 기대 결과와 제약을 적용합니다.                                     |
+| Goal 검증           | Goal Verification        | `GoalVerification`         | `Verdict`, `판정`                         | 병합 전에 Goal 브랜치 전체를 검증합니다. 검증은 통과·실패(Pass / Fail), 승인 요청은 승인·반려(Approval / Rejection)로 구분합니다.                   |
+| Plan 검증           | Plan Verification        | `verifyPlanDependencies`   | —                                         | Plan을 저장하거나 편집할 때 의존 관계와 기대 결과 참조를 검사합니다. 실행을 허락하는 Plan 승인과 구분합니다.                                        |
+| 미검증              | Unverified               | `Unverified`               | `Unjudged verification`                   | 검증이 결과 없이 끝나 검증만 다시 해야 하는 상태입니다. 검증 실패와 구분합니다.                                                                     |
+| Goal 체크포인트     | Goal checkpoint          | `GoalCheckpoint`           | `Board checkpoint`                        | Goal 전체에 대한 사용자 결정을 기다리는 지점입니다. 스펙 초안이 있을 때의 스펙 승인과 검토할 브리핑이 있을 때의 Goal 병합 검토가 여기에 해당합니다. |
+| Goal 병합 검토      | Goal Merge Review        | `GoalMergeReview`          | 배포 전 검토, `PreReleaseReview`          | Goal 검증 후 사용자가 브리핑을 읽고 Goal 병합 방법을 고르거나 플래너에게 재작업을 요청하는 개발자 판단입니다.                                       |
+| Goal 태스크 재조정  | Goal Task Reconciliation | `goal_task_reconciliation` | —                                         | 병합 전에 바뀐 도메인 질문의 답에 맞춰 플래너가 영향을 받는 Goal 태스크를 고칩니다.                                                                 |
+| 결과                | Result                   | `result`                   | `outcome`                                 | 실행이나 요청이 어떻게 끝났는지입니다.                                                                                                              |
 
 `orchestrator`는 세 가지 의미로 쓰여 혼동을 주므로 쓰지 않습니다. Goal 태스크를 정해진 규칙대로 실행하는 일은 Goal 오케스트레이션(`GoalOrchestration`), 판단하는 에이전트는 플래너, 모델에게 상황을 전하는 쪽은 엔진(`engine`)입니다.
 
@@ -59,27 +61,27 @@
 
 프로젝트 위키는 코드 경로·확장자·커밋 해시를 포함하지 않는 **도메인 계층**과 아키텍처 결정을 담는 **개발자 계층**을 나누고, 두 계층을 **어휘(`Vocabulary`)**로 잇습니다.
 
-| 계층   | 표준 용어     | 코드 / 영문         | 피할 표현                                                                    | 뜻                                                                                                                                 |
-| ------ | ------------- | ------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| 도메인 | 도메인 페이지 | `DomainPage`        | —                                                                            | 코드 경로 없이 한국어 개념 요약과 `DomainRule` 목록을 담는 주제 페이지입니다.                                                      |
-| 도메인 | 도메인 규칙   | `DomainRule`        | —                                                                            | `DomainPage`에 속하며 사용자 발언 출처로 뒷받침되는 규범적 제품·비즈니스 규칙입니다.                                               |
-| 도메인 | 배경 지식     | `KnowledgeArticle`  | —                                                                            | 규범적 `DomainRule`이나 기술적 `Adr`과 분리된 재사용 가능한 비규범적 배경 지식 문서입니다.                                         |
-| 도메인 | 도메인 질문   | `DomainQuestion`    | `StakeholderQuestion`, `이해관계자 질문`                                     | 역할별로 묶이고 코드 용어 없이 읽히는 제품 동작 질문입니다. 기본 선택지와 근거가 있으며 답변은 규칙 출처가 됩니다.                 |
-| 도메인 | 에이전트 가정 | `AgentAssumption`   | —                                                                            | 플래너나 Goal 태스크 에이전트가 `DomainQuestion`으로 막지 않고 기록하는 작은 구현 가정입니다.                                      |
-| 개발자 | ADR           | `Adr`               | —                                                                            | 모듈 경로, 불변식, 버린 대안을 담는 아키텍처 결정 기록입니다.                                                                      |
-| 개발자 | 개발자 판단   | `DeveloperDecision` | `HumanDecision`, `human_decision`, `인간 결정`, `사람의 결정`, `사람의 판단` | 충돌·스펙 검증·재시도 소진·보호 브랜치 병합·배포 전 검토처럼 개발자가 고르는 판단입니다. 짧은 화면 라벨로는 `판단`을 씁니다.       |
-| 연결   | 어휘          | `Vocabulary`        | `Glossary`, `ProjectTerms`, `단어사전`, `용어집`                             | 모든 에이전트(엔진 run, Claude/Codex MCP)가 공유하는 어휘 항목의 목록입니다.                                                       |
-| 연결   | 어휘 항목     | `VocabularyEntry`   | `VocabularyTerm`, `glossary term`                                            | 어휘의 한 칸입니다. 한국어 이름(`koreanName`), 영어 이름(`englishName`), 뜻(`meaning`), 피할 표현(`forbiddenSynonyms`)을 담습니다. |
+| 계층   | 표준 용어     | 코드 / 영문         | 피할 표현                                                                    | 뜻                                                                                                                                                               |
+| ------ | ------------- | ------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 도메인 | 도메인 페이지 | `DomainPage`        | —                                                                            | 코드 경로 없이 한국어 개념 요약과 `DomainRule` 목록을 담는 주제 페이지입니다.                                                                                    |
+| 도메인 | 도메인 규칙   | `DomainRule`        | —                                                                            | 제품이 어떤 조건에서 어떻게 동작해야 하는지 정한 규칙입니다. 도메인 페이지에 기록하고 출처를 남깁니다.                                                           |
+| 도메인 | 배경 지식     | `KnowledgeArticle`  | —                                                                            | 여러 작업에서 참고할 수 있는 개념 설명이나 배경 자료입니다. 제품의 필수 동작은 도메인 규칙에, 기술 선택은 ADR에 적습니다.                                        |
+| 도메인 | 도메인 질문   | `DomainQuestion`    | `StakeholderQuestion`, `이해관계자 질문`                                     | 역할별로 묶이고 코드 용어 없이 읽히는 제품 동작 질문입니다. 기본 선택지와 근거가 있으며 답변은 규칙 출처가 됩니다.                                               |
+| 도메인 | 에이전트 가정 | `AgentAssumption`   | —                                                                            | 플래너나 Goal 태스크 에이전트가 `DomainQuestion`으로 막지 않고 기록하는 작은 구현 가정입니다.                                                                    |
+| 개발자 | ADR           | `Adr`               | —                                                                            | 모듈 경로, 불변식, 버린 대안을 담는 아키텍처 결정 기록입니다.                                                                                                    |
+| 개발자 | 개발자 판단   | `DeveloperDecision` | `HumanDecision`, `human_decision`, `인간 결정`, `사람의 결정`, `사람의 판단` | 충돌·검증 실패·재시도 소진·보호 브랜치 병합·Goal 병합 검토 등에서 개발자가 다음 행동을 선택하는 일입니다. 짧은 화면 라벨인 `판단`은 개발자가 응답할 때만 씁니다. |
+| 연결   | 어휘          | `Vocabulary`        | `Glossary`, `ProjectTerms`, `단어사전`, `용어집`                             | 모든 에이전트(엔진 run, Claude/Codex MCP)가 공유하는 어휘 항목의 목록입니다.                                                                                     |
+| 연결   | 어휘 항목     | `VocabularyEntry`   | `VocabularyTerm`, `glossary term`                                            | 프로젝트가 정한 말 한 개의 한국어 이름, 영어 이름, 뜻, 피할 표현을 담습니다. 영어 이름이 없는 항목도 에이전트가 읽을 수 있습니다.                                |
 
 ### 위키 생명주기
 
-| 표준 용어    | 코드 / 영문    | 피할 표현                                           | 뜻                                                                                                              |
-| ------------ | -------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Goal         | `Goal`         | `목표`                                              | 한 대화에 연결되어 승인된 `Plan`에 따라 Goal 보드에서 실행되는 최상위 작업 단위입니다.                          |
-| Plan         | `Plan`         | `계획`, `플랜`                                      | `Goal`을 실행하는 Goal 태스크 목록과 의존 관계 계획입니다.                                                      |
-| Wiki Base    | `Wiki Base`    | —                                                   | 프로젝트의 단일 정본 LLM 위키 원장(`baseRevision`)입니다. 승격된 `Wiki Overlay`로만 바뀝니다.                   |
-| Wiki Overlay | `Wiki Overlay` | —                                                   | `Goal` 단위로 `Wiki Base` 위에 얹는 스펙 변경층(`draft` → `approved` 잠금 → `promoted` 또는 `discarded`)입니다. |
-| 위키 제안    | `WikiProposal` | `DistilledOverlay`, `wiki-distill`, `증류 오버레이` | 위키화 잡이 생성해 사람의 승인·폐기를 기다리는 배치 위키 제안입니다. `Wiki Base`에 바로 올리지 않습니다.        |
+| 표준 용어      | 코드 / 영문    | 피할 표현                                           | 뜻                                                                                                                                                                                       |
+| -------------- | -------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Goal           | `Goal`         | `목표`                                              | 한 대화에 연결되어 승인된 `Plan`에 따라 Goal 보드에서 실행되는 최상위 작업 단위입니다.                                                                                                   |
+| Plan           | `Plan`         | `계획`, `플랜`                                      | 플래너가 Goal을 이루기 위해 작성한 계획입니다. Goal 태스크, 의존 관계, 각 태스크가 기여하는 기대 결과, 위험 요소와 미해결 질문을 담습니다.                                               |
+| Wiki Base      | `Wiki Base`    | —                                                   | 프로젝트에서 확정된 도메인 규칙, 배경 지식, ADR과 어휘를 담는 위키입니다. 위키 승격으로 변경분을 반영할 때마다 개정 번호(`baseRevision`)가 올라갑니다.                                   |
+| Wiki Overlay   | `Wiki Overlay` | —                                                   | Wiki Base 위에 작성한 위키 변경분입니다. Goal에서는 스펙 초안을 승인해 잠근 뒤 병합하면 반영하고 중지하면 폐기합니다. 위키 변경 제안과 사용자 직접 편집에도 같은 저장 구조를 사용합니다. |
+| 위키 변경 제안 | `WikiProposal` | `DistilledOverlay`, `wiki-distill`, `증류 오버레이` | 메모리 배치 위키 초안 작성으로 만든 위키 변경 제안 묶음입니다. 승인하면 위키 승격으로 Wiki Base에 반영하고 폐기하면 원래 내용을 유지합니다.                                              |
 
 ## 모호한 `settle*` 금지 기준
 

@@ -18,7 +18,7 @@ import {
   DeveloperDecisions,
 } from "../../src/goal-board/developer-decision.ts";
 import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
-import { preReleaseChoices } from "../../src/goal-board/contracts.ts";
+import { goalMergeReviewChoices } from "../../src/goal-board/contracts.ts";
 
 const goal = {
   statement: "Run a Goal as a board",
@@ -332,9 +332,9 @@ testAgent()("developer decisions", (it) => {
       expect(yield* decisions.unfollowedAnswers(board.sessionId, board.goalInstanceId)).toEqual([]);
 
       // Closing by kind leaves waits of other kinds.
-      expect(
-        yield* decisions.closeKinds(goalScope, ["PreReleaseReview"], "planner_cancelled"),
-      ).toBe(0);
+      expect(yield* decisions.closeKinds(goalScope, ["GoalMergeReview"], "planner_cancelled")).toBe(
+        0,
+      );
       expect(yield* decisions.closeKinds(goalScope, ["ImpactUnclear"], "planner_cancelled")).toBe(
         1,
       );
@@ -427,10 +427,10 @@ testAgent()("developer decisions", (it) => {
     }),
   );
 
-  it.effect("takes only the PreReleaseReview answers the target branch and gh allow", () =>
+  it.effect("takes only the GoalMergeReview answers the target branch and gh allow", () =>
     Effect.gen(function* () {
       const decisions = yield* DeveloperDecisions;
-      const all = DecisionAnswer.cases.PreReleaseReview.to.fields.choice.literals;
+      const all = DecisionAnswer.cases.GoalMergeReview.to.fields.choice.literals;
       const combos = [
         { protectedBranch: false, prAvailable: true, allowed: ["merge", "rework"] },
         {
@@ -444,14 +444,14 @@ testAgent()("developer decisions", (it) => {
         combos,
         ({ protectedBranch, prAvailable, allowed }) =>
           Effect.gen(function* () {
-            expect(preReleaseChoices({ protectedBranch, prAvailable })).toEqual(allowed);
+            expect(goalMergeReviewChoices({ protectedBranch, prAvailable })).toEqual(allowed);
             const { sessionId, goalInstanceId } = yield* boardSession();
             const asked = yield* decisions.request({
               sessionId,
               goalInstanceId,
               goalTaskId: goalWideDecisionId,
-              occasion: DecisionOccasion.PreReleaseReview({ head: "abc", closed: 0 }),
-              kind: DecisionKind.cases.PreReleaseReview.make({
+              occasion: DecisionOccasion.GoalMergeReview({ head: "abc", closed: 0 }),
+              kind: DecisionKind.cases.GoalMergeReview.make({
                 targetBranch: "main",
                 protectedBranch,
                 prAvailable,
@@ -470,7 +470,7 @@ testAgent()("developer decisions", (it) => {
                 goalTaskId: goalWideDecisionId,
                 requestId: asked.requestId,
                 factsSeq: asked.factsSeq,
-                answer: DecisionAnswer.cases.PreReleaseReview.make({ choice }),
+                answer: DecisionAnswer.cases.GoalMergeReview.make({ choice }),
               });
             yield* Effect.forEach(
               all.filter((choice) => !allowed.includes(choice)),

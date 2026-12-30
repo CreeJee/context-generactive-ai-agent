@@ -1252,7 +1252,7 @@ const make = Effect.gen(function* () {
       // The Goal's merge reviews were about work the answer changes.
       yield* decisions.closeKinds(
         DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId }),
-        ["PreReleaseReview", "ProtectedBranchMerge"],
+        ["GoalMergeReview", "ProtectedBranchMerge"],
         "planner_cancelled",
       );
       yield* mergeSettingsStore.setVerifiedHead(goalInstanceId, null);

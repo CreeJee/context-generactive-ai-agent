@@ -179,8 +179,8 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               sessionId: board.sessionId,
               goalInstanceId: board.goalInstanceId,
               goalTaskId: goalWideDecisionId,
-              occasion: DecisionOccasion.PreReleaseReview({ head: "abc", closed: 0 }),
-              kind: DecisionKind.cases.PreReleaseReview.make({
+              occasion: DecisionOccasion.GoalMergeReview({ head: "abc", closed: 0 }),
+              kind: DecisionKind.cases.GoalMergeReview.make({
                 targetBranch: "main",
                 protectedBranch: false,
                 prAvailable: false,

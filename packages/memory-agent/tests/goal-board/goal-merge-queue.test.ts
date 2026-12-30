@@ -48,7 +48,7 @@ import { Projects } from "../../src/projects/projects.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { VerdictFailure } from "../../src/goal-board/goal-task-failure-reasons.ts";
 import { followMergeInWiki, GoalMergeQueue } from "../../src/goal-board/goal-merge-queue.ts";
-import { preReleaseChoices } from "../../src/goal-board/contracts.ts";
+import { goalMergeReviewChoices } from "../../src/goal-board/contracts.ts";
 import { DomainQuestions } from "../../src/questions/questions.ts";
 import { BoardEdits } from "../../src/goal-board/board-edits.ts";
 import { BoardAuthor } from "../../src/goals/goal-task.ts";
@@ -141,34 +141,34 @@ const withQuestions = <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.scoped,
   );
 
-const preReleaseOf = (sessionId: string, goalInstanceId: string) =>
+const goalMergeReviewsOf = (sessionId: string, goalInstanceId: string) =>
   Effect.map(
     DeveloperDecisions.use((decisions) => decisions.forGoal(sessionId, goalInstanceId)),
-    (all) => all.filter((request) => DecisionKind.guards.PreReleaseReview(request.kind)),
+    (all) => all.filter((request) => DecisionKind.guards.GoalMergeReview(request.kind)),
   );
 
-/** Waits for the Goal's PreReleaseReview, answers it with `choice` and wakes the Goal. */
-const answerPreRelease = (
+/** Waits for the Goal's GoalMergeReview, answers it with `choice` and wakes the Goal. */
+const answerGoalMergeReview = (
   board: { readonly sessionId: string; readonly goalInstanceId: string },
-  choice: (typeof DecisionAnswer.cases.PreReleaseReview.Type)["choice"],
+  choice: (typeof DecisionAnswer.cases.GoalMergeReview.Type)["choice"],
 ) =>
   Effect.gen(function* () {
     const decisions = yield* DeveloperDecisions;
     const pending = yield* eventually(decisions.pending(board.sessionId), (found) =>
-      found.some((request) => DecisionKind.guards.PreReleaseReview(request.kind)),
+      found.some((request) => DecisionKind.guards.GoalMergeReview(request.kind)),
     );
-    const request = pending.find((found) => DecisionKind.guards.PreReleaseReview(found.kind));
-    if (request === undefined) return yield* Effect.die("no PreReleaseReview");
+    const request = pending.find((found) => DecisionKind.guards.GoalMergeReview(found.kind));
+    if (request === undefined) return yield* Effect.die("no GoalMergeReview");
     yield* decisions.answer({
       ...request,
-      answer: DecisionAnswer.cases.PreReleaseReview.make({ choice }),
+      answer: DecisionAnswer.cases.GoalMergeReview.make({ choice }),
     });
     yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
     return request;
   });
 
 const offered = (kind: DecisionKind | undefined) =>
-  DecisionKind.guards.PreReleaseReview(kind) ? preReleaseChoices(kind) : [];
+  DecisionKind.guards.GoalMergeReview(kind) ? goalMergeReviewChoices(kind) : [];
 
 /** The board's planner requests that wait in the conversation, with their reasons. */
 const waitingCalls = (sessionId: string) =>
@@ -237,21 +237,23 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* Deferred.await(entered);
             const user = yield* userCommit(fixture, "user.txt", "user\n");
             yield* Deferred.succeed(release, undefined);
-            // A wiki Goal stops for its pre-release review before an unprotected merge.
-            const review = yield* answerPreRelease(board, "merge");
+            // A wiki Goal stops for its Goal merge review before an unprotected merge.
+            const review = yield* answerGoalMergeReview(board, "merge");
             expect(offered(review.kind)).toEqual(["merge", "rework"]);
             // Taking in the user's commit makes a new Goal head, which is reviewed anew.
             yield* eventually(
-              preReleaseOf(board.sessionId, board.goalInstanceId),
+              goalMergeReviewsOf(board.sessionId, board.goalInstanceId),
               (found) => found.length === 2,
             );
-            yield* answerPreRelease(board, "merge");
+            yield* answerGoalMergeReview(board, "merge");
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
             // Later passes at the same head do not ask again.
             yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
             yield* (yield* GoalOrchestration).poke(board.goalInstanceId);
             yield* Effect.sleep("300 millis");
-            expect(yield* preReleaseOf(board.sessionId, board.goalInstanceId)).toHaveLength(2);
+            expect(yield* goalMergeReviewsOf(board.sessionId, board.goalInstanceId)).toHaveLength(
+              2,
+            );
             // Merged promotes the Goal's Overlay into Base.
             expect(yield* overlayStatus(board.projectId, board.goalInstanceId)).toEqual({
               active: false,
@@ -468,7 +470,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "asks only the pre-release review, not ProtectedBranchMerge, for a wiki Goal into a protected branch",
+    "asks only the Goal merge review, not ProtectedBranchMerge, for a wiki Goal into a protected branch",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -484,7 +486,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* approveOverlay(board.projectId, board.goalInstanceId);
             const wikiBefore = yield* overlayStatus(board.projectId, board.goalInstanceId);
             yield* (yield* GoalOrchestration).start(board.sessionId);
-            const review = yield* answerPreRelease(board, "manual_merge");
+            const review = yield* answerGoalMergeReview(board, "manual_merge");
             expect(review.kind).toMatchObject({
               targetBranch: "main",
               protectedBranch: true,
@@ -499,7 +501,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               board.sessionId,
               board.goalInstanceId,
             );
-            expect(asked.map((request) => request.kind._tag)).toEqual(["PreReleaseReview"]);
+            expect(asked.map((request) => request.kind._tag)).toEqual(["GoalMergeReview"]);
             // A manual merge is not confirmed: the Overlay stays active and Base unchanged.
             expect(yield* overlayStatus(board.projectId, board.goalInstanceId)).toEqual(wikiBefore);
           }),
@@ -537,7 +539,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               },
             );
             yield* (yield* GoalOrchestration).start(board.sessionId);
-            const review = yield* answerPreRelease(board, "rework");
+            const review = yield* answerGoalMergeReview(board, "rework");
             expect(review.kind).toMatchObject({ assumptions: 1, protectedBranch: false });
             const state = yield* eventually(mergeOf(board.goalInstanceId), mergeIs("VerifyFailed"));
             expect(
@@ -568,7 +570,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "asks a new pre-release review at the same head after a 4-A answer closed the pending one",
+    "asks a new Goal merge review at the same head after a 4-A answer closed the pending one",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -586,7 +588,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const before = yield* overlayStatus(board.projectId, goal);
             yield* (yield* DomainQuestions).saveQuestion(board.projectId, goal, refundQuestion);
             yield* (yield* GoalOrchestration).start(board.sessionId);
-            yield* eventually(preReleaseOf(board.sessionId, goal), (found) =>
+            yield* eventually(goalMergeReviewsOf(board.sessionId, goal), (found) =>
               found.some((request) => Predicate.isTagged(request.state, "Pending")),
             );
             const head = yield* git(fixture.project, "rev-parse", `ctx/goal/${goal}`);
@@ -604,7 +606,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               BoardAuthor.cases.Run.make({ runId: "planner-run" }),
             );
             yield* (yield* GoalOrchestration).poke(goal);
-            const reviews = yield* eventually(preReleaseOf(board.sessionId, goal), (found) =>
+            const reviews = yield* eventually(goalMergeReviewsOf(board.sessionId, goal), (found) =>
               found.some((request) => Predicate.isTagged(request.state, "Pending")),
             );
             expect(reviews.map((request) => request.state._tag).toSorted()).toEqual([
@@ -612,7 +614,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
               "Pending",
             ]);
             expect(yield* git(fixture.project, "rev-parse", `ctx/goal/${goal}`)).toBe(head);
-            yield* answerPreRelease(board, "merge");
+            yield* answerGoalMergeReview(board, "merge");
             yield* eventually(mergeOf(goal), mergeIs("Merged"));
             expect(yield* overlayStatus(board.projectId, goal)).toEqual({
               active: false,
@@ -672,15 +674,15 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* Effect.sleep("1 second");
             expect(yield* Ref.get(calls)).toBe(0);
             expect(yield* mergeOf(goal)).toBeNull();
-            expect(yield* preReleaseOf(board.sessionId, goal)).toEqual([]);
-            // Once reconciled, the Goal goes on to its check and pre-release review.
+            expect(yield* goalMergeReviewsOf(board.sessionId, goal)).toEqual([]);
+            // Once reconciled, the Goal goes on to its check and Goal merge review.
             yield* answer("applied_pre_merge");
             yield* (yield* GoalOrchestration).poke(goal);
-            yield* answerPreRelease(board, "merge");
+            yield* answerGoalMergeReview(board, "merge");
             yield* eventually(mergeOf(goal), mergeIs("Merged"));
             yield* (yield* GoalOrchestration).poke(goal);
             yield* Effect.sleep("300 millis");
-            expect(yield* preReleaseOf(board.sessionId, goal)).toHaveLength(1);
+            expect(yield* goalMergeReviewsOf(board.sessionId, goal)).toHaveLength(1);
             expect(yield* Ref.get(calls)).toBe(1);
           }).pipe(withQuestions),
         );
@@ -1206,7 +1208,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* checked(4);
             // approve (edit_wiki_overlay) asks the Goal Merge queue to check again.
             yield* goalMergeQueue.reverify(goal);
-            yield* answerPreRelease(board, "merge");
+            yield* answerGoalMergeReview(board, "merge");
             yield* eventually(mergeOf(goal), mergeIs("Merged"));
             const seen = yield* Ref.get(heads);
             expect(seen.length).toBe(5);
@@ -1312,13 +1314,13 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             yield* eventually(mergeOf(goal), (state) => state === null);
             const schedule = yield* mergeSettingsStore.get(goal);
             expect(Option.map(schedule, (found) => found.verifiedHead)).toEqual(Option.some(null));
-            expect(yield* preReleaseOf(board.sessionId, goal)).toEqual([]);
+            expect(yield* goalMergeReviewsOf(board.sessionId, goal)).toEqual([]);
 
             yield* (yield* BoardEdits).markReconciled(
               { sessionId: board.sessionId, reconciledGoalTaskIds: [] },
               BoardAuthor.cases.Run.make({ runId: "planner-run" }),
             );
-            yield* answerPreRelease(board, "merge");
+            yield* answerGoalMergeReview(board, "merge");
             yield* eventually(mergeOf(goal), mergeIs("Merged"));
             expect(yield* Ref.get(calls)).toBe(2);
           }).pipe(withQuestions),

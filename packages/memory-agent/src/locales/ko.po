@@ -117,6 +117,10 @@ msgstr "{targetBranch}는 보호 브랜치라 자동으로 병합하지 않습�
 msgid "{targetBranch}를 Goal 브랜치에 반영하다 충돌했습니다. 충돌한 파일: {files}"
 msgstr "{targetBranch}를 Goal 브랜치에 반영하다 충돌했습니다. 충돌한 파일: {files}"
 
+#: src/acp/board-command.ts
+msgid "{targetBranch}에 Goal을 병합하기 전에 다음 내용을 검토하십시오. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {vocabularyChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
+msgstr "{targetBranch}에 Goal을 병합하기 전에 다음 내용을 검토하십시오. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {vocabularyChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
+
 #. An agent at work on a Goal task: what it does, then the Goal task's title
 #: src/acp/bridge.ts
 msgid "{work}: {goalTaskTitle}"
@@ -298,6 +302,10 @@ msgid "Goal 변경의 영향 판단"
 msgstr "Goal 변경의 영향 판단"
 
 #: src/acp/board-command.ts
+msgid "Goal 병합 검토"
+msgstr "Goal 병합 검토"
+
+#: src/acp/board-command.ts
 msgid "Goal 병합 충돌"
 msgstr "Goal 병합 충돌"
 
@@ -454,10 +462,6 @@ msgstr "Goal을 중지했습니다."
 #: src/acp/board-command.ts
 msgid "Goal의 판단에 `{choice}`라고 답했습니다."
 msgstr "Goal의 판단에 `{choice}`라고 답했습니다."
-
-#: src/acp/board-command.ts
-msgid "Goal이 {targetBranch}에 merge되기 전에 검토가 필요합니다. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {vocabularyChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
-msgstr "Goal이 {targetBranch}에 merge되기 전에 검토가 필요합니다. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {vocabularyChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
 
 #: src/acp/board-command.ts
 msgid "Goal이 바뀌어 이 판단 요청은 더 쓰이지 않습니다."
@@ -883,10 +887,6 @@ msgstr "반복된 도구 실패"
 #: src/improvements/contracts.ts
 msgid "반복된 정정"
 msgstr "반복된 정정"
-
-#: src/acp/board-command.ts
-msgid "배포 전 검토"
-msgstr "배포 전 검토"
 
 #: src/acp/tool-result.ts
 msgid "백그라운드 실행이 끝나지 못했습니다. ({taskId})"
