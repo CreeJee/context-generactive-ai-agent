@@ -1436,7 +1436,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
           Effect.gen(function* (): Effect.fn.Return<GoalTaskMerge, GoalTaskWorktreeFailed> {
             const worktree = yield* presentWorktree("squash", goalTask);
             const trailer = goalTaskTrailer(goalTask.goalInstanceId, goalTask.goalTaskId);
-            const goalBranch = `refs/heads/${goalBranchName(goalTask.goalInstanceId)}`;
+            const goalTaskTargetBranch = `refs/heads/${goalBranchName(goalTask.goalInstanceId)}`;
             const head = yield* goalHead("squash", worktree.repository, goalTask.goalInstanceId);
             const earlier = lines(
               yield* expect("squash", worktree.repository, [
@@ -1477,7 +1477,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
               "update-ref",
               "-m",
               `ctx: merge Goal task ${goalTask.goalTaskId}`,
-              goalBranch,
+              goalTaskTargetBranch,
               commit,
               head,
             ]).pipe(Effect.uninterruptible);

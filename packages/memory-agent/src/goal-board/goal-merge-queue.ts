@@ -620,8 +620,8 @@ const make = Effect.gen(function* () {
     const found = yield* mergeSettingsStore.get(goal.goalInstanceId);
     if (Option.isNone(found) || goal.mode !== "worktree") return;
     const mergeSettings = found.value;
-    const target = mergeSettings.targetBranch;
-    if (target === null) {
+    const goalTargetBranch = mergeSettings.targetBranch;
+    if (goalTargetBranch === null) {
       if (mergeSettings.merge === null)
         yield* setMerge(goal, merge.Stopped.make({ reason: "no_target" }));
       return;
@@ -637,7 +637,8 @@ const make = Effect.gen(function* () {
               // again.
               VerifyFailed: ({ head }) =>
                 Effect.map(worktrees.goalHead(ref), (current) => current !== head),
-              AwaitingDecision: ({ requestId }) => followDecision(goal, requestId, target),
+              AwaitingDecision: ({ requestId }) =>
+                followDecision(goal, requestId, goalTargetBranch),
             }),
             Match.orElse((other) => Effect.succeed(!mergeCompleted(other))),
           );
@@ -655,10 +656,10 @@ const make = Effect.gen(function* () {
       );
     /**
      * One round of the merge, from the head verified so far. None when the round ended the pass;
-     * the head verified by then when the target moved before it could advance.
+     * the head verified by then when the Goal target branch moved before it could advance.
      */
     const round = Effect.fnUntraced(function* (verifiedHead: string | null) {
-      const synced = yield* worktrees.mergeTargetIntoGoal(ref, target).pipe(
+      const synced = yield* worktrees.mergeTargetIntoGoal(ref, goalTargetBranch).pipe(
         Effect.map((sync) => Option.some(sync.head)),
         Effect.catchTag("GoalMergeConflict", (conflict) => resolveConflict(goal, conflict)),
       );
@@ -678,7 +679,7 @@ const make = Effect.gen(function* () {
               goal: artifact,
               goalTasks: goalState.plan?.goalTasks ?? [],
               worktree,
-              targetBranch: target,
+              targetBranch: goalTargetBranch,
             }),
           ),
         );
@@ -710,7 +711,7 @@ const make = Effect.gen(function* () {
       }
       const protectedBranch = (yield* mergeSettingsStore.protectedBranches(
         goal.projectId,
-      )).includes(target);
+      )).includes(goalTargetBranch);
       const prAvailable = Effect.map(
         findExecutable("gh").pipe(Effect.provideService(FileSystem.FileSystem, fs)),
         (gh) => gh !== null,
@@ -730,7 +731,7 @@ const make = Effect.gen(function* () {
         const request = yield* requestGoal(goal, {
           occasion: DecisionOccasion.PreReleaseReview({ head, closed }),
           kind: DecisionKind.cases.PreReleaseReview.make({
-            targetBranch: target,
+            targetBranch: goalTargetBranch,
             protectedBranch,
             prAvailable: yield* prAvailable,
             ...briefingCounts(briefing),
@@ -748,19 +749,19 @@ const make = Effect.gen(function* () {
         yield* askGoal(goal, {
           occasion: DecisionOccasion.ProtectedBranchMerge({ head }),
           kind: DecisionKind.cases.ProtectedBranchMerge.make({
-            targetBranch: target,
+            targetBranch: goalTargetBranch,
             prAvailable: yield* prAvailable,
           }),
         });
         return Option.none();
       }
-      const advanced = yield* worktrees.advanceTarget(ref, target, head);
+      const advanced = yield* worktrees.advanceTarget(ref, goalTargetBranch, head);
       const mergeRecorded = yield* Match.valueTags(advanced, {
         Advanced: ({ commit }) =>
           Effect.as(
             Effect.andThen(
               setMerge(goal, merge.Merged.make({ commit })),
-              announceMerge(goal, target),
+              announceMerge(goal, goalTargetBranch),
             ),
             true,
           ),

@@ -69,6 +69,7 @@ export const mergeCompleted = mergeReached("released", "delivered", "handed_off"
 export interface GoalMergeSettings {
   readonly goalInstanceId: string;
   readonly projectId: string;
+  /** The user's destination for the Goal merge. Goal tasks always merge into their Goal branch. */
   readonly targetBranch: string | null;
   readonly upstreamPending: boolean;
   readonly merge: GoalMergeState | null;
