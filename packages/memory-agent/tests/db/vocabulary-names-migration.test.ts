@@ -23,7 +23,12 @@ import {
   goalTaskQueueName,
 } from "../../src/goal-board/goal-task-queue.ts";
 import { WikiVocabularyEntry } from "../../src/wiki/contracts.ts";
-import { GoalArtifact, GoalTask } from "../../src/goals/contracts.ts";
+import { ExpectedResultStatus, GoalArtifact, GoalTask } from "../../src/goals/contracts.ts";
+import {
+  expectedResultStandings,
+  ExpectedResultVerdicts,
+} from "../../src/goals/expected-result-verdicts.ts";
+import { DomainQuestions } from "../../src/questions/questions.ts";
 import {
   DurableWorkflowStorage,
   durableWorkflowStorageLayer,
@@ -72,6 +77,19 @@ const step = {
   dependsOn: [],
   acceptanceCriteria: [],
 };
+const question = {
+  questionId: "Q1",
+  recipientRole: "PM",
+  origin: "new_spec",
+  question: "When does delivery start?",
+  context: "After payment",
+  choices: [{ id: "now", label: "Now", experience: "No wait", buildCost: "Low" }],
+  defaultChoiceId: "now",
+  defaultRationale: "No wait",
+  affectedRuleIds: ["delivery"],
+};
+const oldQuestion = { ...question, affectedCardIds: ["S1"] };
+const currentQuestion = { ...question, affectedGoalTaskIds: ["S1"] };
 const entryDetails = {
   meaning: "What a customer asked for.",
   forbiddenSynonyms: ["codeTerm"],
@@ -180,6 +198,10 @@ const calls: ReadonlyArray<{
     after: ["request_goal_task_decision", { reason: { type: "TooLarge", report: "yield_card" } }],
   },
   {
+    before: ["edit_goal_questions", { edit: { action: "add", question: oldQuestion } }],
+    after: ["edit_domain_questions", { edit: { action: "add", question: currentQuestion } }],
+  },
+  {
     before: [
       "edit_goal_questions",
       { edit: { action: "record_assumption", summary: "card", cardId: "S1" } },
@@ -260,11 +282,34 @@ const runIds = [
   { before: "run:outcome:O2:verify:x", after: "run:outcome:O2:verify:x" },
 ];
 
-/** Rows as 0.11.4 stored them. Words in what people and models wrote are not names. */
-const seed = `
+const baseRows = `
   INSERT INTO projects (id, root, name, created_at) VALUES ('p', '/tmp/p', 'p', 'old');
   INSERT INTO sessions (id, project_id, created_at) VALUES ('s', 'p', 'old');
   INSERT INTO workflow_goal_instances VALUES ('g', 's', 'old');
+`;
+
+const migratedDatabase = (rows: string) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const file = yield* tempFile;
+      const before = migrations.indexOf(vocabularyNamesMigration);
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => new DatabaseSync(file)),
+        (sqlite) =>
+          Effect.sync(() => {
+            migrations.slice(0, before).forEach((sql) => sqlite.exec(sql));
+            sqlite.exec(`PRAGMA user_version = ${before}`);
+            sqlite.exec(baseRows);
+            sqlite.exec(rows);
+          }),
+        (sqlite) => Effect.sync(() => sqlite.close()),
+      );
+      return Database.layer(file);
+    }),
+  );
+
+/** Rows as 0.11.4 stored them. Words in what people and models wrote are not names. */
+const seed = `
   INSERT INTO workflow_state_revisions
     (session_id, provenance, created_at, author_json, goal_json, plan_json)
   VALUES ('s', 'recorded', 'old', '${json({ type: "Orchestrator", runId: "kanban-merge:g" })}', '${json(
@@ -415,25 +460,58 @@ const seed = `
 `;
 
 describe("what 0.11.4 stored", () => {
+  const answer = { choiceId: "now", resolution: "applied_pre_merge", answeredAt: "old" };
+  const work = { ...step, ruleRefs: ["workflow.plan.testing@1", "project.release-check@1"] };
+  const database = migratedDatabase(`
+      INSERT INTO goal_questions VALUES ('p', 'g', 'Q1', 1, 'PM', 'new_spec',
+        '${json(oldQuestion)}', '${json({ ...answer, reconciledCardIds: ["S2"] })}', 'old');
+      INSERT INTO workflow_state_revisions (session_id, provenance, created_at, plan_json)
+      VALUES ('s', 'recorded', 'old', '${json({
+        steps: [{ ...work, outcomes: ["O1"], status: "done" }],
+      })}');
+      INSERT INTO workflow_outcome_verdicts
+        (goal_instance_id, outcome_id, outcome_text, met, summary, evidence_json, cards_json, at)
+      VALUES ('g', 'O1', 'one', 1, 'verified', '[]', '${json([work])}', 'old');
+  `);
+  const readers = Layer.merge(DomainQuestions.layer, ExpectedResultVerdicts.layer).pipe(
+    Layer.provideMerge(database),
+  );
+  it.layer(readers)((it) => {
+    it.effect("keeps a domain question and the Goal tasks reconciled by its answer", () =>
+      Effect.gen(function* () {
+        const questions = yield* DomainQuestions;
+        expect(yield* questions.listQuestions("p", "g")).toEqual([
+          { ...currentQuestion, number: 1, answer: { ...answer, reconciledGoalTaskIds: ["S2"] } },
+        ]);
+      }),
+    );
+    it.effect("keeps a passing expected result when the Plan's built-in rule names change", () =>
+      Effect.gen(function* () {
+        const verdicts = yield* ExpectedResultVerdicts;
+        const [revision] = yield* sqlAll(
+          "SELECT plan_json -> '$.goalTasks[0]' AS task FROM goal_state_revisions",
+        );
+        const task = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(GoalTask))(
+          revision?.task,
+        );
+        const [standing] = expectedResultStandings({
+          expectedResults: [{ id: "O1", text: "one" }],
+          goalTasks: [task],
+          latest: yield* verdicts.latest("g"),
+        });
+        expect(standing.status).toEqual(
+          ExpectedResultStatus.cases.Met.make({ summary: "verified" }),
+        );
+      }),
+    );
+  });
+
   it.effect("has the vocabulary's names, and a decision a board waits for is found again", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const file = yield* tempFile;
-        const before = migrations.indexOf(vocabularyNamesMigration);
-        yield* Effect.acquireUseRelease(
-          Effect.sync(() => new DatabaseSync(file)),
-          (sqlite) =>
-            Effect.sync(() => {
-              migrations.slice(0, before).forEach((sql) => sqlite.exec(sql));
-              sqlite.exec(`PRAGMA user_version = ${before}`);
-              sqlite.exec(seed);
-            }),
-          (sqlite) => Effect.sync(() => sqlite.close()),
-        );
-
         const scope = yield* Scope.make();
         const context = yield* Layer.build(
-          durableWorkflowStorageLayer.pipe(Layer.provideMerge(Database.layer(file))),
+          durableWorkflowStorageLayer.pipe(Layer.provideMerge(migratedDatabase(seed))),
         ).pipe(Effect.provideService(Scope.Scope, scope));
         const storage = Context.get(context, DurableWorkflowStorage);
         yield* Effect.gen(function* () {
