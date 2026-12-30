@@ -66,7 +66,7 @@ export const questionStatusText = (question: DomainQuestion): string =>
     : `확정 응답(${question.answer.choiceId})`;
 
 /**
- * The follow-up Goal proposed for an answer that came after the merge. It is only
+ * The follow-up Goal proposed for an answer that could not change the current Goal. It is only
  * suggested: no Goal is made or started from it.
  */
 export const suggestedGoalOf = ({
@@ -80,6 +80,6 @@ export const suggestedGoalOf = ({
   return {
     statement: `${question.question} — 「${choice?.label ?? choiceId}」(으)로 바꾸기`,
     rationale:
-      `병합 뒤에 ${question.recipientRole}의 답이 도착해 이번 Goal에는 반영되지 않았습니다. ${choice?.experience ?? ""}`.trimEnd(),
+      `${question.recipientRole}의 답변은 현재 Goal에 반영되지 않았습니다. ${choice?.experience ?? ""}`.trimEnd(),
   };
 };

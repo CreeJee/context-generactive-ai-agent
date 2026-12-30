@@ -205,7 +205,7 @@ const make = Effect.gen(function* () {
       (found) => Option.firstSomeOf(found),
     );
 
-  const entryCheck = (
+  const checkE2eTestStructure = (
     worktree: string,
     pkg: string,
     anchor: SpecAnchor,
@@ -256,12 +256,15 @@ const make = Effect.gen(function* () {
       const pkg = yield* owningPackage(fs, worktree, path.dirname(absolute));
       const isE2e = anchor.specKind === "e2e";
       const { problems, configFolder } = isE2e
-        ? yield* entryCheck(worktree, pkg, anchor, file, line)
+        ? yield* checkE2eTestStructure(worktree, pkg, anchor, file, line)
         : { problems: [], configFolder: Option.none<string>() };
       const e2eCwd = Option.getOrElse(configFolder, () => worktree);
       const e2eRef = `${path.relative(e2eCwd, absolute)}${Option.match(line, { onNone: () => "", onSome: (n) => `:${n}` })}`;
       if (problems.length > 0) {
-        return yield* rejected(anchor, `entry check of ${file} failed: ${problems.join("; ")}`);
+        return yield* rejected(
+          anchor,
+          `E2E test structure check failed for ${file}: ${problems.join("; ")}`,
+        );
       }
       const binary = isE2e ? "e2e" : "vp";
       const args = isE2e ? ["run", e2eRef, "--no-cache"] : ["test", "run", absolute];

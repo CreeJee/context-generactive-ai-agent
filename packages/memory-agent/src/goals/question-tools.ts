@@ -71,7 +71,7 @@ export type RecordAgentAssumptionInput = typeof RecordAgentAssumptionInput.Type;
 export const readDomainQuestions = {
   name: "read_domain_questions",
   description:
-    "Read this Goal's domain questions (each with its number, choices, default and answer: choiceId, note and resolution confirmed_default, applied_pre_merge, reconciling or unapplied_post_merge) and the agent assumptions the planner and Goal task agents recorded.",
+    "Read this Goal's domain questions (each with its number, choices, default and answer: choiceId, note and resolution confirmed_default, applied_pre_merge, reconciling or unapplied_post_merge, which means the answer was not applied to this Goal and does not imply a completed merge) and the agent assumptions the planner and Goal task agents recorded.",
   parameters: Tool.EmptyParams,
 } as const;
 

@@ -52,8 +52,8 @@ export const wikiContextText = (view: WikiView): string => {
 };
 
 /**
- * The Goal's domain questions as prompt text: an open question is built with its default, an
- * answered one (also while reconciling or after merge) with the answer. "" without questions.
+ * The Goal's domain questions as prompt text: show the default for open questions and the
+ * recorded choice for answered questions, even if the choice was not applied. "" without questions.
  */
 export const questionContextText = (questions: ReadonlyArray<DomainQuestion>): string =>
   questions.length === 0

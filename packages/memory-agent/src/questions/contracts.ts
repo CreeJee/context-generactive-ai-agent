@@ -26,7 +26,7 @@ const AnswerResolution = Schema.Literals([
 ]);
 type AnswerResolution = typeof AnswerResolution.Type;
 
-/** A follow-up Goal proposed for an answer that arrived after the merge; never started on its own. */
+/** A follow-up Goal proposed for an answer not applied to the current Goal; never started on its own. */
 const SuggestedGoal = Schema.Struct({
   statement: Schema.String,
   rationale: Schema.String,

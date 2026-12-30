@@ -100,34 +100,36 @@ layer(NodeServices.layer)("BehavioralTestRunner", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("entry check rejects an empty e2e file, a missing config and a far test line", () =>
-    Effect.gen(function* () {
-      const empty = yield* setup({ ...e2eFiles, "specs/login.e2e.ts": "" }, ok);
-      const emptyReason = reason(
-        yield* empty.run([{ specKind: "e2e", specRef: "specs/login.e2e.ts" }]),
-      );
-      expect(emptyReason).toContain("imports none");
-      expect(emptyReason).toContain("no describe");
-      expect(emptyReason).toContain("no test call");
-      expect(yield* Ref.get(empty.calls)).toEqual([]);
+  it.effect(
+    "E2E test structure check rejects an empty e2e file, a missing config and a far test line",
+    () =>
+      Effect.gen(function* () {
+        const empty = yield* setup({ ...e2eFiles, "specs/login.e2e.ts": "" }, ok);
+        const emptyReason = reason(
+          yield* empty.run([{ specKind: "e2e", specRef: "specs/login.e2e.ts" }]),
+        );
+        expect(emptyReason).toContain("imports none");
+        expect(emptyReason).toContain("no describe");
+        expect(emptyReason).toContain("no test call");
+        expect(yield* Ref.get(empty.calls)).toEqual([]);
 
-      const { "e2e.config.ts": _, ...noConfig } = e2eFiles;
-      const unconfigured = yield* setup(noConfig, ok);
-      expect(
-        reason(yield* unconfigured.run([{ specKind: "e2e", specRef: "specs/login.e2e.ts" }])),
-      ).toContain("e2e.config");
+        const { "e2e.config.ts": _, ...noConfig } = e2eFiles;
+        const unconfigured = yield* setup(noConfig, ok);
+        expect(
+          reason(yield* unconfigured.run([{ specKind: "e2e", specRef: "specs/login.e2e.ts" }])),
+        ).toContain("e2e.config");
 
-      const far = yield* setup(
-        { ...e2eFiles, "specs/login.e2e.ts": goodSpec + "\n".repeat(20) + "// end\n" },
-        ok,
-      );
-      expect(
-        reason(yield* far.run([{ specKind: "e2e", specRef: "specs/login.e2e.ts:20" }])),
-      ).toContain("line 20");
-      expect((yield* far.run([{ specKind: "e2e", specRef: "specs/login.e2e.ts:6" }]))._tag).toBe(
-        "Passed",
-      );
-    }).pipe(Effect.scoped),
+        const far = yield* setup(
+          { ...e2eFiles, "specs/login.e2e.ts": goodSpec + "\n".repeat(20) + "// end\n" },
+          ok,
+        );
+        expect(
+          reason(yield* far.run([{ specKind: "e2e", specRef: "specs/login.e2e.ts:20" }])),
+        ).toContain("line 20");
+        expect((yield* far.run([{ specKind: "e2e", specRef: "specs/login.e2e.ts:6" }]))._tag).toBe(
+          "Passed",
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect("rejects without skipping when the e2e binary is missing", () =>

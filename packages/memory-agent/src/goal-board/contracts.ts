@@ -205,7 +205,7 @@ export const RunningBoardView = Schema.Struct({
   plannerStalled: Schema.Boolean,
   /** The user paused the Goal: the board starts no new Goal task; Goal tasks already running finish. */
   goalPaused: Schema.Boolean,
-  /** A person suspended every Goal task left (areAllGoalTasksSuspended); no Goal task moves for it. */
+  /** Each remaining Goal task is suspended or depends on a suspended Goal task. */
   allGoalTasksSuspended: Schema.Boolean,
   /**
    * Goal tasks whose last verification ended without a result, and why; they stay in verify waiting

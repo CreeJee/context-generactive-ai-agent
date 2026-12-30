@@ -1128,8 +1128,8 @@ const make = Effect.gen(function* () {
 
     /**
      * Takes the answer to a domain question (Goal 태스크 재조정). The same choice as the one the work follows only
-     * updates the note. A different one after the merge is kept as unapplied with a suggested
-     * Goal; before the merge it applies at once while no affected Goal task started, and otherwise
+     * updates the note. After handoff or completion a changed answer suggests a follow-up Goal.
+     * Otherwise it applies directly before the board or affected work starts, or
      * stops the affected Goal tasks (QuestionReconciling, no failure counted), closes the Goal's open
      * merge reviews and wakes the planner with goal_task_reconciliation.
      */
@@ -1165,13 +1165,13 @@ const make = Effect.gen(function* () {
       const merge = Option.getOrNull(
         Option.map(yield* mergeSettingsStore.get(goalInstanceId), (found) => found.merge),
       );
-      const postMerge =
+      const cannotApplyToCurrentGoal =
         mergeHandedOff(merge) ||
         state.goal?.status === "completed" ||
         state.plan?.status === "completed" ||
         state.plan?.status === "closed";
       // Merged work and completed Goals stay as they are; a follow-up Goal is only suggested.
-      if (postMerge)
+      if (cannotApplyToCurrentGoal)
         return yield* save({
           ...answered,
           resolution: "unapplied_post_merge",

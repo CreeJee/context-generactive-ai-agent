@@ -273,7 +273,7 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "keeps an answer that came after the merge as unapplied with a suggested Goal",
+    "suggests a follow-up Goal after handoff even when pull request creation failed",
     () =>
       Effect.gen(function* () {
         const fixture = yield* boardFixture;
@@ -291,10 +291,11 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
             const mergeSettingsStore = yield* GoalMergeSettingsStore;
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q1"));
             yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q2"));
+            yield* store.saveQuestion(board.projectId, board.goalInstanceId, question("q3"));
             yield* (yield* GoalOrchestration).start(board.sessionId);
             yield* Deferred.await(holding);
 
-            const merged = [
+            const handedOff = [
               ["q1", GoalMergeState.cases.Merged.make({ commit: "abc" })],
               [
                 "q2",
@@ -302,9 +303,10 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                   url: "https://example.test/pr/1",
                 }),
               ],
+              ["q3", GoalMergeState.cases.PullRequestFailed.make({ stage: "create" })],
             ] as const;
             yield* Effect.forEach(
-              merged,
+              handedOff,
               ([questionId, merge]) =>
                 Effect.gen(function* () {
                   yield* mergeSettingsStore.setMerge(board.goalInstanceId, merge);
@@ -315,6 +317,9 @@ layer(boardTestLayer, { excludeTestServices: true })((it) => {
                   });
                   expect(answer.resolution).toBe("unapplied_post_merge");
                   expect(answer.suggestedGoal?.statement).toContain("다음 날");
+                  expect(answer.suggestedGoal?.rationale).toContain(
+                    "현재 Goal에 반영되지 않았습니다",
+                  );
                   const goalTasks = (yield* (yield* GoalStates).get(board.sessionId)).plan!
                     .goalTasks;
                   expect(status(goalTasks, "a")).toBe("in_progress");
