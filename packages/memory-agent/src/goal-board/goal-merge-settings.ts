@@ -29,42 +29,41 @@ export { GoalMergeState };
 /** Branches a project protects when the user has not chosen any. */
 const defaultProtectedBranches = ["main", "staging"] as const;
 
-/** How far a merge has taken the Goal's work, from the board to the target. */
-const mergeProgress = GoalMergeState.match({
-  ResolvingConflict: () => "open" as const,
-  Verifying: () => "open" as const,
-  VerifyFailed: () => "open" as const,
-  WaitingWorktree: () => "open" as const,
-  TargetMoving: () => "open" as const,
-  AwaitingDecision: () => "open" as const,
-  Stopped: () => "stopped" as const,
-  PullRequestPending: () => "handed_off" as const,
-  PullRequestUncertain: () => "handed_off" as const,
-  PullRequestFailed: () => "handed_off" as const,
-  PullRequestCreated: () => "delivered" as const,
-  Merged: () => "released" as const,
-  ManualMerge: () => "released" as const,
+/** Choosing to merge by hand unblocks dependent Goals immediately. Opening a pull request does not. */
+export const mergeReleases = (state: GoalMergeState | null) =>
+  state !== null &&
+  (GoalMergeState.guards.Merged(state) || GoalMergeState.guards.ManualMerge(state));
+
+export const mergeDelivers = (state: GoalMergeState | null) =>
+  mergeReleases(state) || (state !== null && GoalMergeState.guards.PullRequestCreated(state));
+
+/** Once the engine tries to open a pull request, even a failed push requires a follow-up Goal. */
+export const mergePreventsApplyingAnswer = (state: GoalMergeState | null) =>
+  mergeDelivers(state) ||
+  (state !== null &&
+    (GoalMergeState.guards.PullRequestPending(state) ||
+      GoalMergeState.guards.PullRequestUncertain(state) ||
+      GoalMergeState.guards.PullRequestFailed(state)));
+
+/** The queue has no further work, even if no commit reached the target. */
+const queueFinished = GoalMergeState.match({
+  ResolvingConflict: () => false,
+  Verifying: () => false,
+  VerifyFailed: () => false,
+  WaitingWorktree: () => false,
+  TargetMoving: () => false,
+  AwaitingDecision: () => false,
+  Stopped: () => true,
+  PullRequestPending: () => true,
+  PullRequestUncertain: () => true,
+  PullRequestFailed: () => true,
+  PullRequestCreated: () => true,
+  Merged: () => true,
+  ManualMerge: () => true,
 });
 
-const mergeReached =
-  (...reached: ReadonlyArray<ReturnType<typeof mergeProgress>>) =>
-  (state: GoalMergeState | null) =>
-    state !== null && reached.includes(mergeProgress(state));
-
-/** A Goal that waits for this one may go on: its work is in the target, or a person took it. */
-export const mergeReleases = mergeReached("released");
-
-/**
- * The Goal's work left the board: it is in the target, a person merges it by hand, or a pull
- * request holds it. A Goal whose expected results are all met completes then.
- */
-export const mergeDelivers = mergeReached("released", "delivered");
-
-/** The merge took the Goal's work out of its hands, also by a pull request that may have failed. */
-export const mergeHandedOff = mergeReached("released", "delivered", "handed_off");
-
-/** A merge that is over: nothing more happens to it without a person. */
-export const mergeCompleted = mergeReached("released", "delivered", "handed_off", "stopped");
+export const mergeCompleted = (state: GoalMergeState | null) =>
+  state !== null && queueFinished(state);
 
 export interface GoalMergeSettings {
   readonly goalInstanceId: string;
