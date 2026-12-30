@@ -18,7 +18,7 @@ import { DisconnectedCallChecks } from "../src/agent/disconnected-call-check.ts"
 import { StorageFolder } from "../src/settings/storage-folder.ts";
 import { sha256 } from "../src/files/text.ts";
 import type { JsonValue } from "../src/json.ts";
-import { DisconnectedCallCheck } from "../src/run-loop/store.ts";
+import { DisconnectedCallCheck } from "../src/runs/store.ts";
 import { optionalProperty } from "../src/optional-property.ts";
 import { listPageCharacters } from "../src/tools/file-pages.ts";
 import { FileTools } from "../src/tools/files.ts";

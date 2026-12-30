@@ -9,7 +9,7 @@ import {
   type StoredUserMessage,
   contentText,
 } from "../chat-store/schema.ts";
-import { RunStore } from "../run-loop/store.ts";
+import { RunStore } from "../runs/store.ts";
 import {
   HistoryPageRequest,
   HistoryPageSnapshot,

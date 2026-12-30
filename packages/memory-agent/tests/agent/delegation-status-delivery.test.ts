@@ -5,11 +5,11 @@ import { ModelNotices, Sessions } from "memory-agent";
 import { messageText } from "../../src/agent/compaction.ts";
 import { delegationNotices } from "../../src/agent/delegation-notices.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlGet } from "../support/sql.ts";
 import { leaveDelegationEnd } from "../support/delegation-end.ts";
-import { scriptedRun } from "../support/run-loop.ts";
+import { scriptedRun } from "../support/scripted-run.ts";
 
 /** The one row of `model_notices` the id names, as fixture SQL reads it. */
 const changeRow = (id: string) =>

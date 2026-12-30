@@ -22,7 +22,7 @@ import type { StoredMessage } from "../src/chat-store/schema.ts";
 import { GlobalSettings } from "../src/settings/global.ts";
 import { defaultStorageFolder } from "../src/settings/storage-folder.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
-import { RunStore } from "../src/run-loop/store.ts";
+import { RunStore } from "../src/runs/store.ts";
 import { McpServers } from "../src/mcp/servers.ts";
 import { Projects } from "../src/projects/projects.ts";
 import {

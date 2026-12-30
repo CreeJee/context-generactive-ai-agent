@@ -3,7 +3,7 @@ import { Effect, FileSystem, Layer, Option, Path } from "effect";
 import { expect } from "vite-plus/test";
 import { WorkCheckpoints } from "../../src/checkpoints/work-checkpoints.ts";
 import type { ToolScope } from "../../src/files/paths.ts";
-import type { RunHook, RunScope } from "../../src/run-loop/run.ts";
+import type { RunHook, RunScope } from "../../src/runs/run.ts";
 import { nodePlatformLayer } from "../../src/runtime/node-platform.ts";
 import { git } from "../../src/testing/goal-board.ts";
 import { committedRepository, emptyRepository } from "./repository.ts";

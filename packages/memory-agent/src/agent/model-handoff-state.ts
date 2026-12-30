@@ -6,7 +6,7 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * The model handoff's saved state and the fingerprints that anchor it, apart from the handoff
- * itself so the startup migration of the TanStack rows reads them without loading the loop.
+ * itself so the startup migration of the TanStack rows reads them without loading runChat.
  */
 
 export const modelHandoffNamespace = "memory-agent/model-handoff";

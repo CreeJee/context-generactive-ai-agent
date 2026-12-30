@@ -2,7 +2,7 @@ import { Array as Arr, Context, Effect, Layer } from "effect";
 import { Attachments } from "../attachments/attachments.ts";
 import { attachmentUrl } from "../attachments/urls.ts";
 import type { StoredMessage } from "../chat-store/schema.ts";
-import { asRunFailed, type RunHook, type RunScope } from "../run-loop/run.ts";
+import { asRunFailed, type RunHook, type RunScope } from "../runs/run.ts";
 import { MemoryEntries } from "../memory/entries.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import { QueuedMessages } from "./queue.ts";

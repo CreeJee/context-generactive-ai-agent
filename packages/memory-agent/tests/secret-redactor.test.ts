@@ -3,7 +3,7 @@ import { it as effectTest } from "@effect/vitest";
 import { Effect } from "effect";
 import { describe, expect, test } from "vite-plus/test";
 import { shownRunErrors } from "../src/agent/run-errors.ts";
-import type { AgUiEvent } from "../src/run-loop/chunks.ts";
+import type { AgUiEvent } from "../src/runs/chunks.ts";
 import { SecretRedactor, mergeFindings } from "../src/secrets/redactor.ts";
 import { ToolFailed } from "../src/tools/failure.ts";
 import { runTool } from "../src/tools/run-tool.ts";

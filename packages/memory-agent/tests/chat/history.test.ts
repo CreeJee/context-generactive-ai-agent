@@ -2,7 +2,7 @@ import { DateTime, Effect, Match } from "effect";
 import { expect } from "vite-plus/test";
 import { sessionMessages } from "../../src/agent/history.ts";
 import { ChatState } from "../../src/chat-state/chat-state.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { MemoryEntries } from "../../src/memory/entries.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";

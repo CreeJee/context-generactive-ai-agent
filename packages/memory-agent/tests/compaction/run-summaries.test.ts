@@ -12,12 +12,12 @@ import { idleInputTokens, summaryFailureLimit } from "../../src/agent/compaction
 import { compactionEvent, CompactionReport } from "../../src/agent/run-state.ts";
 import { summaryPrompt } from "../../src/agent/conversation-summary.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { AgUiEvent } from "../../src/run-loop/chunks.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { AgUiEvent } from "../../src/runs/chunks.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
-import { scriptedRun } from "../support/run-loop.ts";
+import { scriptedRun } from "../support/scripted-run.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { noLimit } from "./fixtures.ts";
 

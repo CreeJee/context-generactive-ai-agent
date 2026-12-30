@@ -2,7 +2,7 @@ import { it } from "@effect/vitest";
 import { Effect, Exit, FileSystem, Path } from "effect";
 import { expect } from "vite-plus/test";
 import { projectInstructionsHook } from "../src/agent/project-instructions.ts";
-import type { RunScope } from "../src/run-loop/run.ts";
+import type { RunScope } from "../src/runs/run.ts";
 import { withTestPlatform } from "./support/platform.ts";
 
 const fixture = Effect.fn("projectInstructions.fixture")(function* () {

@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import { Context, Deferred, Effect, Fiber, Layer, Ref, Stream } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { createLiveRuns } from "../../src/agent/live-runs.ts";
-import { RunFailed } from "../../src/run-loop/run.ts";
+import { RunFailed } from "../../src/runs/run.ts";
 import { RunCancellations } from "../../src/runtime/run-cancellation.ts";
 
 const claimOptions = (sessionId: string) => ({

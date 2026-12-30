@@ -65,11 +65,11 @@ import {
   ContextView,
   contextUsageEvent,
 } from "../agent/run-state.ts";
-import { CallOutput, callOutputEvent } from "../run-loop/call-output.ts";
+import { CallOutput, callOutputEvent } from "../runs/call-output.ts";
 import { EventsGroup } from "../api/engine-api/events.ts";
 import type { ChangeStreamFrame } from "../events/contracts.ts";
 import { attachmentUrl } from "../attachments/urls.ts";
-import { AgUiEvent, RunResult } from "../run-loop/chunks.ts";
+import { AgUiEvent, RunResult } from "../runs/chunks.ts";
 import {
   EngineRequestFailed,
   EngineRequestReason,

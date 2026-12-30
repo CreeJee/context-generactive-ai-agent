@@ -10,8 +10,8 @@ import { GlobalSettings } from "../settings/global.ts";
 import { defaultSummaryStartPercent } from "./compaction-policy.ts";
 import { ApiUsage } from "./api-usage.ts";
 import { fallbackLogged, logDefect } from "../runtime/logged-failures.ts";
-import type { RunHook } from "../run-loop/run.ts";
-import { completedOrInterrupted, RunStore } from "../run-loop/store.ts";
+import type { RunHook } from "../runs/run.ts";
+import { completedOrInterrupted, RunStore } from "../runs/store.ts";
 import {
   budgetFor,
   compactionStateEffect,

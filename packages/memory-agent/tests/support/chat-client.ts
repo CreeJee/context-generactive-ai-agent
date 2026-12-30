@@ -17,7 +17,7 @@ import {
   type RunEvent,
   type RunInput,
 } from "../../src/api/chat-api.ts";
-import { AgUiEvent } from "../../src/run-loop/chunks.ts";
+import { AgUiEvent } from "../../src/runs/chunks.ts";
 import { optionalProperty } from "../../src/optional-property.ts";
 import { chatApi } from "./chat-api.ts";
 import { applyEvent, caughtUp, type ChatView, streamStarted, viewOf } from "./chat-view.ts";

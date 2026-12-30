@@ -3,7 +3,7 @@ import { expect } from "vite-plus/test";
 import { Sessions } from "memory-agent";
 import { messageText } from "../../src/agent/compaction.ts";
 import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { goalInput } from "../../src/testing/goal-board.ts";
 import { GoalStates } from "../../src/goals/goal-state.ts";
 import { send } from "../agents/agent-env.ts";

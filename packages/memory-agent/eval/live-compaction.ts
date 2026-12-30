@@ -14,11 +14,11 @@ import { Array as Arr, DateTime, Effect, Layer, MutableRef, Option, Schema } fro
 import { AgentChat } from "../src/agent/chat.ts";
 import { ApiUsage } from "../src/agent/api-usage.ts";
 import { compactionStateEffect } from "../src/agent/compaction.ts";
-import { RunStore } from "../src/run-loop/store.ts";
+import { RunStore } from "../src/runs/store.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
 import { fakeEmbedderLayer } from "../src/testing/fake-embedder.ts";
 import { inProcessChatApi } from "../src/testing/chat-api.ts";
-import { AgUiEvent } from "../src/run-loop/chunks.ts";
+import { AgUiEvent } from "../src/runs/chunks.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { ActiveProvider } from "../src/providers/active-provider.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";

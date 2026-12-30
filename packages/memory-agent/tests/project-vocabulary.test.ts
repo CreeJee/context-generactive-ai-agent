@@ -1,6 +1,6 @@
 import { Effect, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
-import type { RunScope } from "../src/run-loop/run.ts";
+import type { RunScope } from "../src/runs/run.ts";
 import { ProjectVocabularyCommand } from "../src/projects/vocabulary-command.ts";
 import {
   ProjectVocabulary,

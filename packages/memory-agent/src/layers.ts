@@ -20,7 +20,7 @@ import { ConversationSummaryWriter } from "./agent/conversation-summary-writer.t
 import { ReportDiagnoser } from "./problem-reports/diagnosis.ts";
 import { TextGeneration } from "./text-generation/generate.ts";
 import { ChatState } from "./chat-state/chat-state.ts";
-import { RunStore } from "./run-loop/store.ts";
+import { RunStore } from "./runs/store.ts";
 import { SubagentApprovalRequests } from "./approvals/subagent-requests.ts";
 import { Attachments } from "./attachments/attachments.ts";
 import { DrawingPreviews } from "./attachments/previews.ts";

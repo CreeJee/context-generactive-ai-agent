@@ -8,7 +8,7 @@ import {
   TextPart,
 } from "../chat-store/schema.ts";
 import { JsonValue } from "../json.ts";
-import { AgUiEvent } from "../run-loop/chunks.ts";
+import { AgUiEvent } from "../runs/chunks.ts";
 import { refusalStatusIn, refusalWith, SameSite } from "./refusal.ts";
 
 export { SameSite };

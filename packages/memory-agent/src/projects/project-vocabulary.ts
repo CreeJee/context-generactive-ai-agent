@@ -1,7 +1,7 @@
 import { Array as Arr, Context, Effect, Layer, Match, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
-import { asRunFailed, type RunHook } from "../run-loop/run.ts";
+import { asRunFailed, type RunHook } from "../runs/run.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";

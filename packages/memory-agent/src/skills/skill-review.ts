@@ -17,7 +17,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { ApiUsage, recordUsage } from "../agent/api-usage.ts";
 import { relativeBySpelling, type WithToolScope } from "../files/paths.ts";
-import type { RunHook } from "../run-loop/run.ts";
+import type { RunHook } from "../runs/run.ts";
 import { singleAnswer } from "../model/single-call.ts";
 import type { Project } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";

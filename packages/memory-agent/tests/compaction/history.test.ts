@@ -12,15 +12,15 @@ import {
 import { type SessionSummary, SummaryEnd } from "../../src/chat-store/metadata.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import type { JsonValue } from "../../src/json.ts";
-import { modelFailureOf } from "../../src/run-loop/run.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { modelFailureOf } from "../../src/runs/run.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { MemoryEntries } from "../../src/memory/entries.ts";
 import { shownReason } from "../../src/model/shown-failure.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { MemoryTools, MemoryToolScope } from "../../src/tools/memory.ts";
 import { runTool, type RunTool } from "../../src/tools/run-tool.ts";
 import type { ScriptedResponse } from "../../src/testing/scripted-model.ts";
-import { scriptedRun } from "../support/run-loop.ts";
+import { scriptedRun } from "../support/scripted-run.ts";
 import { callTool } from "../support/run-tools.ts";
 import { sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";

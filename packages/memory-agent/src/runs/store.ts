@@ -832,9 +832,9 @@ next_call_id = excluded.next_call_id`;
   };
 });
 
-/** Chat rows of the Effect AI loop, which the engine reads too. */
+/** Stored conversations and their runs. */
 export class RunStore extends Context.Service<RunStore, Effect.Success<typeof make>>()(
-  "memory-agent/run-loop/store/RunStore",
+  "memory-agent/runs/store/RunStore",
 ) {
   static readonly layer = Layer.effect(RunStore, make).pipe(Layer.provide(HistoryPageReader.layer));
 }

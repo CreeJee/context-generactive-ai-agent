@@ -17,7 +17,7 @@ import {
   userStatements,
 } from "../agent/compaction.ts";
 import { modelHandoffNamespace } from "../agent/model-handoff-state.ts";
-import { RunStore } from "../run-loop/store.ts";
+import { RunStore } from "../runs/store.ts";
 import { MemoryEntries } from "../memory/entries.ts";
 import { Sessions } from "./sessions.ts";
 

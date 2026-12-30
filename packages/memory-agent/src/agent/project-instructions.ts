@@ -1,7 +1,7 @@
 import { Array as Arr, Effect, FileSystem, Match, Order, Path, PlatformError } from "effect";
 import { isCredentialPath, resolveProjectPath } from "../files/paths.ts";
 import { readTextFileEffect } from "../files/text.ts";
-import { asRunFailed, type RunHook } from "../run-loop/run.ts";
+import { asRunFailed, type RunHook } from "../runs/run.ts";
 
 const prefix = "[Project AGENTS.md instructions]";
 

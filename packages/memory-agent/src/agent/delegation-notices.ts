@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import type { SecureRandom } from "effect/crypto";
 import type { StoredMessage } from "../chat-store/schema.ts";
-import { asRunFailed, type RunHook } from "../run-loop/run.ts";
+import { asRunFailed, type RunHook } from "../runs/run.ts";
 import type { ModelNotices } from "../sessions/model-notices.ts";
 import {
   hasDelegationNotices,

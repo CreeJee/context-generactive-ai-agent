@@ -38,17 +38,17 @@ import { modelImagesHook } from "../attachments/model-images.ts";
 import { ContextStrategies } from "../agent/context-strategy.ts";
 import { DisconnectedCallChecks } from "../agent/disconnected-call-check.ts";
 import { disconnectedCallsMessage } from "../agent/model-notice.ts";
-import type { AgUiEvent } from "../run-loop/chunks.ts";
+import type { AgUiEvent } from "../runs/chunks.ts";
 import {
   asRunFailed,
   modelFailureOf,
   type PlannedCall,
   type RunHook,
   runChat,
-} from "../run-loop/run.ts";
-import { memoryRunLogs, runAcceptedEvent, type RunLogFailed } from "../run-loop/run-log.ts";
-import { CallResult } from "../run-loop/tool-call-order.ts";
-import { madeProgress, retriedAfter, RunStore } from "../run-loop/store.ts";
+} from "../runs/run.ts";
+import { memoryRunLogs, runAcceptedEvent, type RunLogFailed } from "../runs/run-log.ts";
+import { CallResult } from "../runs/tool-call-order.ts";
+import { madeProgress, retriedAfter, RunStore } from "../runs/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import type { ModelSelection } from "../providers/contracts.ts";
@@ -446,7 +446,7 @@ const childRunFailed = (run: ChildRun, code: string | undefined): ChildRun => ({
   failure: Option.some(childFailureOf(code)),
 });
 
-/** A child run on the Effect AI loop, one event further. */
+/** A child run after applying one more event. */
 const childRunStep = (run: ChildRun, event: AgUiEvent): ChildRun =>
   Match.value(event).pipe(
     Match.discriminators("type")({
@@ -828,8 +828,7 @@ const make = Effect.gen(function* () {
       fallbackLogged("Agent delegation origin not found", Option.none<string>),
     );
 
-  /** The model run of a child on the Effect AI loop. */
-  const loopChildRun = (
+  const runChildChat = (
     binding: SubagentBinding,
     row: SubagentRow,
     request: string,
@@ -1048,7 +1047,7 @@ const make = Effect.gen(function* () {
         false,
       );
       const progress = yield* Ref.make(childRunStart);
-      yield* loopChildRun(
+      yield* runChildChat(
         binding,
         row,
         request,

@@ -1,5 +1,5 @@
 import { Effect, Stream } from "effect";
-import type { RunLog } from "../run-loop/run-log.ts";
+import type { RunLog } from "../runs/run-log.ts";
 import type { RunEvent } from "./chat-api.ts";
 
 const lost = { error: "run_events_unavailable" } as const;

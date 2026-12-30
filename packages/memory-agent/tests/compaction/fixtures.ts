@@ -6,7 +6,7 @@ import {
 } from "../../src/agent/compaction.ts";
 import { requestHistory } from "../../src/testing/compaction.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { type MemoryEntry, MemoryEntries } from "../../src/memory/entries.ts";
 
 export const noLimit = 1_000_000;

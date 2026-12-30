@@ -4,7 +4,7 @@ import { describe, expect, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { StoredMessage } from "../../src/chat-store/schema.ts";
 import { Database } from "../../src/db/database.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { displayMessages } from "../../src/chat-state/display-messages.ts";
 import {
   HistoryPageRequest,

@@ -1,7 +1,7 @@
 import { Clock, DateTime, Duration, Effect } from "effect";
 import type { ChatMetadata, ChatMetadataFailed } from "../chat-store/metadata.ts";
-import { asRunFailed, type RunHook } from "../run-loop/run.ts";
-import { RunStore } from "../run-loop/store.ts";
+import { asRunFailed, type RunHook } from "../runs/run.ts";
+import { RunStore } from "../runs/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { Option, Schema } from "effect";
 import { contextUsageEvent, type CompactionStage, type ContextView } from "./run-state.ts";

@@ -86,7 +86,7 @@ const options = (fetcher: typeof fetch): CompatibleEndpointModelOptions => ({
   fetcher,
 });
 
-/** The parts the model streams, with tool calls left for the caller as the agent loop leaves them. */
+/** The parts the model streams, with tool calls left for the caller as in a Run. */
 const partsOf = Effect.fnUntraced(function* (modelOptions: CompatibleEndpointModelOptions) {
   const model = yield* compatibleEndpointLanguageModel(modelOptions);
   return yield* Stream.runCollect(

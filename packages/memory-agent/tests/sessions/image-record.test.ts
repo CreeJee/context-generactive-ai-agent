@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { Attachments } from "../../src/attachments/attachments.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import type { GeneratedImageAsset } from "../../src/providers/image-generation.ts";
 import { tinyPng } from "../support/images.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";

@@ -1,6 +1,6 @@
 import { Array as Arr, Context, Data, Effect, Layer, Match, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import type { RunHook } from "../run-loop/run.ts";
+import type { RunHook } from "../runs/run.ts";
 
 /**
  * Conversations the user linked in their own messages.

@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect";
 import { expect } from "vite-plus/test";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { MemoryEntries } from "../../src/memory/entries.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { selectTestModel } from "../support/provider.ts";

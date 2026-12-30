@@ -5,8 +5,8 @@ import { optionalProperty } from "../optional-property.ts";
 import { ToolFailed, ToolFailureResult, toolFailedOf } from "./failure.ts";
 
 /**
- * A run's tools for the Effect AI loop: the Effect AI tool the model is told about, and how a call
- * of it runs. The loop decodes a call's arguments before anything else, so a call that does not match
+ * Each tool pairs an Effect AI declaration with its handler. The engine first decodes the
+ * arguments, so a call that does not match
  * its schema never reaches an admission hook, and runs the call once admission hooks and the
  * scheduler let it. It prepares calls through `prepareRepaired` (`input-repair.ts`), which accepts
  * arguments that fit the schema once converted.

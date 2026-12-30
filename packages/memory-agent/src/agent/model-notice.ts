@@ -14,7 +14,7 @@ import {
   DisconnectedCallCheck,
   completedOrInterrupted,
   type RunEnd,
-} from "../run-loop/store.ts";
+} from "../runs/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type { BackgroundTaskEnd } from "../tools/background-end.ts";
 import { readOnlyToolNames } from "../tools/effects.ts";

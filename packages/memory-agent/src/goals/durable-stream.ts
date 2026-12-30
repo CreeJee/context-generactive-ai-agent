@@ -17,14 +17,9 @@ import {
 } from "effect";
 import * as Num from "effect/Number";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
-import { replacedOutputs, type ToldOutputs } from "../run-loop/call-output.ts";
-import { AgUiEvent } from "../run-loop/chunks.ts";
-import {
-  finishedLogTtl,
-  RunLogFailed,
-  type RunLog,
-  type RunLogEntry,
-} from "../run-loop/run-log.ts";
+import { replacedOutputs, type ToldOutputs } from "../runs/call-output.ts";
+import { AgUiEvent } from "../runs/chunks.ts";
+import { finishedLogTtl, RunLogFailed, type RunLog, type RunLogEntry } from "../runs/run-log.ts";
 
 /** The offsets this log mints: `sdk-stream:v1:{runId}:{cursor}`, which pages already hold. */
 const namespace = "sdk-stream:v1:";

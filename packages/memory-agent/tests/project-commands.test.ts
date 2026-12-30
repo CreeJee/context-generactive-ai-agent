@@ -1,6 +1,6 @@
 import { Array as Arr, Effect, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
-import type { RunScope } from "../src/run-loop/run.ts";
+import type { RunScope } from "../src/runs/run.ts";
 import { maxProjectCommands, ProjectCommands } from "../src/projects/commands.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";

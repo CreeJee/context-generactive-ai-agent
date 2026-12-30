@@ -22,7 +22,7 @@ import { type FindInput, MemorySearch, searchTuning } from "../../src/memory/sea
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { MemoryTools, MemoryToolScope } from "../../src/tools/memory.ts";
-import { scriptedRun } from "../support/run-loop.ts";
+import { scriptedRun } from "../support/scripted-run.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlRun } from "../support/sql.ts";
 

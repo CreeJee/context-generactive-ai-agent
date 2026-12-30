@@ -7,7 +7,7 @@ import {
   Run,
   type StepCall,
   stepScheduler,
-} from "../../src/run-loop/tool-call-order.ts";
+} from "../../src/runs/tool-call-order.ts";
 
 /**
  * The scheduler's rules: a read starts when it is admitted, a write after a complete finish without

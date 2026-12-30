@@ -22,7 +22,7 @@ import { readDeferredToolsName } from "../tools/deferred.ts";
 import { isTruthy } from "../truthy.ts";
 
 /**
- * Provider-free Effect AI model for tests: the agent loop, tools and persistence still run; only
+ * Provider-free Effect AI model for tests: Runs still execute tools and persist messages; only
  * the model's responses are scripted.
  */
 

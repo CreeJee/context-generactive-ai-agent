@@ -5,7 +5,7 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { contextUsageNamespace } from "../../src/agent/context-usage.ts";
 import { SummaryEnd, type SessionSummary } from "../../src/chat-store/metadata.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { MemoryEntries } from "../../src/memory/entries.ts";
 import { forkCut, SessionForks } from "../../src/sessions/fork.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";

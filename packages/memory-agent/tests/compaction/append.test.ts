@@ -14,11 +14,11 @@ import {
 import { lookupSources } from "../../src/testing/compaction.ts";
 import { SummaryEnd } from "../../src/chat-store/metadata.ts";
 import { StoredMessage } from "../../src/chat-store/schema.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
-import { scriptedRun } from "../support/run-loop.ts";
+import { scriptedRun } from "../support/scripted-run.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { noLimit } from "./fixtures.ts";
 

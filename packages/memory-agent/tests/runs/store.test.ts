@@ -6,7 +6,7 @@ import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { connectionContext } from "../../src/db/database.ts";
 import { migrations } from "../../src/db/migrations.ts";
-import { InterruptAnswer, RunStore } from "../../src/run-loop/store.ts";
+import { InterruptAnswer, RunStore } from "../../src/runs/store.ts";
 
 /**
  * An interrupt batch commits whole or not at all: a duplicate, missing or already answered interrupt

@@ -2,7 +2,7 @@ import { optionalProperty } from "../optional-property.ts";
 import { Clock, Context, Effect, Function as EffectFunction, Layer, Option, Schema } from "effect";
 import type { Response } from "effect/ai";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { asRunFailed, type RunHook } from "../run-loop/run.ts";
+import { asRunFailed, type RunHook } from "../runs/run.ts";
 import type { ProviderId } from "../providers/contracts.ts";
 
 export type ApiUsageProvider = ProviderId;

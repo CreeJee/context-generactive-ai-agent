@@ -100,7 +100,7 @@ const modelOf = (provider: SubscriptionAccountProvider, client: StreamingOAuthCl
     promptCache: { retention: "short", key: "thread" },
   });
 
-/** The parts the model streams, with tool calls left for the caller as the agent loop leaves them. */
+/** The parts the model streams, with tool calls left for the caller as in a Run. */
 const partsOf = Effect.fnUntraced(function* (
   provider: SubscriptionAccountProvider,
   client: StreamingOAuthClient,

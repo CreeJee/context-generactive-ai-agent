@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { StoredMessage } from "../chat-store/schema.ts";
 import { boardRunId } from "../goal-board/board-run.ts";
-import { RunEnd } from "../run-loop/store.ts";
+import { RunEnd } from "../runs/store.ts";
 import type { DelegationStatusNotice } from "../agent-delegations/status.ts";
 import { endedDelegations, heardBy, telling, toldIds, toldIn } from "./model-notice.ts";
 

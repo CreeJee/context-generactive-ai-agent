@@ -32,12 +32,12 @@ import {
 } from "../chat-store/metadata.ts";
 import { type ModelNoticeNote, StoredMessage } from "../chat-store/schema.ts";
 import { firstChange } from "../chat-store/thread-messages.ts";
-import { asRunFailed, type RunHook } from "../run-loop/run.ts";
+import { asRunFailed, type RunHook } from "../runs/run.ts";
 import { ignoreLogged } from "../runtime/logged-failures.ts";
 import { toolParameters } from "../model/tool-schema.ts";
 import { isReadDeferredToolsCall } from "../tools/deferred.ts";
 import type { RunTool } from "../tools/run-tool.ts";
-import { RunStore } from "../run-loop/store.ts";
+import { RunStore } from "../runs/store.ts";
 import type { ModelHandoffFailed } from "./model-handoff.ts";
 import { isMcpToolName } from "../mcp/servers.ts";
 import { textPreview } from "./text-outline.ts";
@@ -2033,7 +2033,7 @@ const summaryTokenInterval = ({ leaveOutAt }: Budget) =>
   Math.min(summaryInputCharacters / 4, (leaveOutAt - tokensToKeep(leaveOutAt)) / 4);
 
 /**
- * Compaction in the Effect AI loop: what each model step sends of its conversation. Goes last
+ * Compaction controls how much conversation history each model request sends. Goes last
  * among the hooks that shape the request, before local images are inlined. `stage` is the stage
  * the latest request reached and `sentEstimate` our estimate of its messages, for its usage record.
  *

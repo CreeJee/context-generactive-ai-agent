@@ -12,7 +12,7 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
 import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
 import { GoalMergeSettingsStore } from "../../src/goal-board/goal-merge-settings.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { type PermissionMode, Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { goalTask, goalInput } from "../../src/testing/goal-board.ts";

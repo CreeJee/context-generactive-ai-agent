@@ -8,7 +8,7 @@ import { GoalTaskAgent, GoalTaskVerifier } from "../../src/goal-board/goal-task-
 import { reopenedGoalTaskNote } from "../../src/goal-board/goal-task-agent-messages.ts";
 import { GoalTaskAttempts } from "../../src/goal-board/goal-task-attempts.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { endedBeforeReading, Subagents } from "../../src/subagents/subagents.ts";
 import type { SubagentMessageSent } from "../../src/subagents/subagent-state.ts";
 import type { ScriptedInvocation } from "../../src/testing/scripted-model.ts";

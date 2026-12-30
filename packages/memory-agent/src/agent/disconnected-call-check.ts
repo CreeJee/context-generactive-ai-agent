@@ -7,7 +7,7 @@ import {
   type ToolRoots,
 } from "../files/path-policy.ts";
 import { readTextFileEffect, sha256 } from "../files/text.ts";
-import { type DisconnectedCall, DisconnectedCallCheck } from "../run-loop/store.ts";
+import { type DisconnectedCall, DisconnectedCallCheck } from "../runs/store.ts";
 import { mentionsHidden } from "../secrets/restore.ts";
 import {
   DeleteOutsideFileInput,

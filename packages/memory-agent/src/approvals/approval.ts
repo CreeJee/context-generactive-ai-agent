@@ -1,9 +1,9 @@
 import { Context, Effect, HashSet, Layer, Match, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import type { StoredInterruptPayload } from "../chat-store/schema.ts";
-import { asRunFailed, type RunHook } from "../run-loop/run.ts";
-import { type Admission, CallResult } from "../run-loop/tool-call-order.ts";
-import { InterruptAnswer } from "../run-loop/store.ts";
+import { asRunFailed, type RunHook } from "../runs/run.ts";
+import { type Admission, CallResult } from "../runs/tool-call-order.ts";
+import { InterruptAnswer } from "../runs/store.ts";
 import type { ModelSelection } from "../providers/contracts.ts";
 import type { Project } from "../projects/projects.ts";
 import { AutoReview } from "./auto-review.ts";

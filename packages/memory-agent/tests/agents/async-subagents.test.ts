@@ -1,7 +1,7 @@
 import { Cause, Deferred, Effect, Fiber, HashSet, Match, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { messageText } from "../../src/agent/compaction.ts";
 import { ModelNotices } from "../../src/sessions/model-notices.ts";

@@ -17,7 +17,7 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { ChangeEvents } from "../../src/events/changes.ts";
 import type { GeneratedImage } from "../../src/api/engine-api/image-generation.ts";
 import { maxPageSize } from "../../src/api/chat-api.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
 import { MemoryEntries } from "../../src/memory/entries.ts";
 import { type AccountLoginState, SubscriptionAccountsView } from "../../src/oauth/contracts.ts";

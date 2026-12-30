@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import type { JsonValue } from "../../src/json.ts";
-import { AgUiEvent } from "../../src/run-loop/chunks.ts";
+import { AgUiEvent } from "../../src/runs/chunks.ts";
 import { goalPhaseRefusalCode } from "../../src/goals/tool-refusal.ts";
 import { BoardAuthor } from "../../src/goals/goal-task.ts";
 import { GoalStates } from "../../src/goals/goal-state.ts";

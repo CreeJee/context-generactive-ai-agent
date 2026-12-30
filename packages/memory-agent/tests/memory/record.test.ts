@@ -17,7 +17,7 @@ import { Sessions } from "../../src/sessions/sessions.ts";
 import { SkillSearch } from "../../src/skills/skill-search.ts";
 import { ToolFailed } from "../../src/tools/failure.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
-import { modelFailed, scriptedRun } from "../support/run-loop.ts";
+import { modelFailed, scriptedRun } from "../support/scripted-run.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 /** A one-rectangle SVG; each fill makes a picture of its own. */

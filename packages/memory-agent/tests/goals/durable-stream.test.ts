@@ -6,9 +6,9 @@ import { withTestPlatform } from "../support/platform.ts";
 import { isTruthy } from "../../src/truthy.ts";
 import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
-import { callOutputEvent } from "../../src/run-loop/call-output.ts";
-import type { AgUiEvent } from "../../src/run-loop/chunks.ts";
-import { memoryRunLogs } from "../../src/run-loop/run-log.ts";
+import { callOutputEvent } from "../../src/runs/call-output.ts";
+import type { AgUiEvent } from "../../src/runs/chunks.ts";
+import { memoryRunLogs } from "../../src/runs/run-log.ts";
 import {
   endDisconnectedRunLogs,
   RunLogSignals,

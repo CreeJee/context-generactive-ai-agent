@@ -26,20 +26,16 @@ import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { connectionContext } from "../../src/db/database.ts";
 import { actionUnion, eachAction } from "../../src/each-action.ts";
 import { migrations } from "../../src/db/migrations.ts";
-import type { AgUiEvent } from "../../src/run-loop/chunks.ts";
-import type { ResumeEntry } from "../../src/run-loop/resume.ts";
+import type { AgUiEvent } from "../../src/runs/chunks.ts";
+import type { ResumeEntry } from "../../src/runs/resume.ts";
 import {
   modelFailureOf,
   RunFailed,
   runChat,
   type RunHook,
   type RunSpec,
-} from "../../src/run-loop/run.ts";
-import {
-  type DisconnectedCall,
-  DisconnectedCallCheck,
-  RunStore,
-} from "../../src/run-loop/store.ts";
+} from "../../src/runs/run.ts";
+import { type DisconnectedCall, DisconnectedCallCheck, RunStore } from "../../src/runs/store.ts";
 import { shownReason } from "../../src/model/shown-failure.ts";
 import { optionalProperty } from "../../src/optional-property.ts";
 import { serviceShutdown } from "../../src/runtime/run-cancellation.ts";
@@ -49,7 +45,7 @@ import { ToolFailed } from "../../src/tools/failure.ts";
 import { CallPlan, runTool } from "../../src/tools/run-tool.ts";
 
 /**
- * The run loop's order and bookkeeping, which types cannot check: a call waiting for approval does
+ * The order and bookkeeping of a Run, which types cannot check: a call waiting for approval does
  * not hold the others back, the resume runs only the calls that had no answer and keeps results in
  * call order, a refused resume starts nothing, and a disconnected run keeps what it wrote. A tool's plan can
  * run a call without asking or have it asked about with other arguments.
@@ -200,7 +196,7 @@ const disconnectedCallTexts = (conversation: ReadonlyArray<StoredMessage>) =>
       : [],
   );
 
-describe("run loop", () => {
+describe("Run", () => {
   it.effect("runs the other calls while one waits, then the resume runs only that one", () =>
     withRows(
       Effect.gen(function* () {

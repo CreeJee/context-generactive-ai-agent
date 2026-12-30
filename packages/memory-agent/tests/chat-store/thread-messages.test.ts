@@ -4,7 +4,7 @@ import { expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { Database } from "../../src/db/database.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { StoredMessage } from "../../src/chat-store/schema.ts";
 import { sqlAll, sqlExec, sqlRun } from "../support/sql.ts";
 import { threadRevision, threadText, writeThread } from "../support/chat-thread.ts";

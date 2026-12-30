@@ -4,7 +4,7 @@ import { expect } from "vite-plus/test";
 import { MemoryEntries } from "../../src/memory/entries.ts";
 import { makeRecordingHook } from "../../src/memory/record.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { scriptedRun } from "../support/run-loop.ts";
+import { scriptedRun } from "../support/scripted-run.ts";
 import { TestEnv } from "../support/test-env.ts";
 
 /** A second agent over its own storage, to check what is bound to which owner. */

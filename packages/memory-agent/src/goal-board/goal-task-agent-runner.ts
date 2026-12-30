@@ -29,7 +29,7 @@ import {
   retriedAfter,
   RunStore,
   type StoredRun,
-} from "../run-loop/store.ts";
+} from "../runs/store.ts";
 import { RunFailureCode } from "../runtime/shown-failure.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { approvalRequiredToolNamesFor } from "../tools/definitions.ts";

@@ -612,7 +612,7 @@ type ListedTool = Tool.Tool<
 >;
 
 /**
- * The toolkit a step offers. It only lists the tools to the provider: the loop resolves no call
+ * The toolkit only lists the tools to the provider. runChat resolves no call
  * through it, so none of the services `Tool.Any` leaves open is ever asked for.
  */
 const toolkitOf = ({ tools, deferredTools = [] }: OfferedTools) =>
@@ -755,7 +755,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     };
   };
 
-  /** Whether the call runs: the loop's own checks, then the hooks'. */
+  /** Whether the call runs: runChat checks first, then the hooks. */
   const admission = (offered: OfferedCall) => {
     const { call, written, sent } = offered;
     const approval = HashMap.get(approvals, call.id);
@@ -1023,7 +1023,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         hooks.flatMap((hook) => hook.joining ?? []),
         (joining) => joining(scope, before),
         { concurrency: 1 },
-      ).pipe(Effect.withSpan("RunLoop.joining"));
+      ).pipe(Effect.withSpan("Run.joining"));
       const current = [...before, ...disconnectedMessage, ...joined.flat()];
       // Together: a run stopped between the two would delete the rows of calls whose message it
       // never saved.
@@ -1045,7 +1045,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         hooks.flatMap((hook) => hook.request ?? []),
         (): StepRequest => ({ system: spec.system, history: current, ...stepTools }),
         (sent, hook) => hook(scope, sent),
-      ).pipe(Effect.withSpan("RunLoop.request"));
+      ).pipe(Effect.withSpan("Run.request"));
       const firstRequest = yield* makeRequest;
       const messageId = yield* crypto.uuidV7();
       const createdAt = DateTime.formatIso(yield* DateTime.now);
@@ -1423,7 +1423,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       hooks.flatMap((hook) => hook.started ?? []),
       (hook) => hook(scope, resumed),
       { discard: true, concurrency: 1 },
-    ).pipe(Effect.withSpan("RunLoop.started"));
+    ).pipe(Effect.withSpan("Run.started"));
     const first = Arr.isReadonlyArrayNonEmpty(resumed)
       ? yield* resumeStep(input.conversation)
       : yield* modelStep(input.conversation);

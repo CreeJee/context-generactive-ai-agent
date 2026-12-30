@@ -3,14 +3,14 @@ import { Cause, Fiber } from "effect";
 import { Result, Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { Array as EffectArray, HashMap, HashSet, DateTime, Predicate } from "effect";
-import { modelFailureOf, runChat, type RunHook } from "../run-loop/run.ts";
+import { modelFailureOf, runChat, type RunHook } from "../runs/run.ts";
 import {
   isDisconnectedRun,
   completedOrInterrupted,
   retriedAfter,
   RunStore,
   type StoredRun,
-} from "../run-loop/store.ts";
+} from "../runs/store.ts";
 import { chatSnapshot } from "../chat-state/snapshot.ts";
 import { projectInstructionsHook } from "./project-instructions.ts";
 import { pageStatements, withPageStatements } from "./page-statements.ts";
@@ -18,8 +18,8 @@ import { aborted } from "../runtime/aborted.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { goalActions } from "../goals/actions.ts";
 import { Scope } from "effect";
-import { AgUiEvent } from "../run-loop/chunks.ts";
-import { memoryRunLogs, runAcceptedEvent, type RunLog } from "../run-loop/run-log.ts";
+import { AgUiEvent } from "../runs/chunks.ts";
+import { memoryRunLogs, runAcceptedEvent, type RunLog } from "../runs/run-log.ts";
 import type { Refusal, RunInput } from "../api/chat-api.ts";
 import { runEvents } from "../api/run-events.ts";
 import { ImagePart, StoredUserMessage, TextPart } from "../chat-store/schema.ts";
@@ -424,7 +424,7 @@ const refused = (refusal: Refusal) => ChatStart.Refused({ refusal });
 const cancelRequested = "cancel_requested";
 
 /**
- * Ends when the user cancels the run, or archives or deletes its session; the loop then ends it as
+ * Ends when the user cancels the run, or archives or deletes its session; runChat then marks it as
  * cancelled. The controller aborts for other reasons too: the owner's shutdown, or the end of the
  * fill that reads the run, which shutdown interrupts first. Such a run ends as cut by a restart.
  */
@@ -1227,7 +1227,7 @@ const make = Effect.gen(function* () {
         .pipe(fallbackLogged("Linked conversations unreadable", () => [])),
     );
   /**
-   * The run's context prompts, the same on either loop: skills, working folder and Goal state,
+   * The run's context prompts include skills, working folder and Goal state,
    * the subagent notices since the last run and why an automatic run started. A
    * notice waits until the model answers the message that tells it.
    */
@@ -1536,7 +1536,7 @@ const make = Effect.gen(function* () {
           yield* Ref.update(editorInstructions, HashMap.set(sessionId, sentEditorInstructions));
         // Links this trace to the run, so a report finds the run's failed spans.
         yield* Effect.annotateCurrentSpan(runSpanAttribute, runId);
-        // Match the submitted IDs to an owner-persisted interrupt batch. The loop still validates
+        // Match the submitted IDs to an owner-persisted interrupt batch. runChat still validates
         // response schemas and approval arguments before executing any tool.
         const pendingResume =
           parentRunId !== undefined && (resume?.length ?? 0) > 0
@@ -1748,7 +1748,6 @@ const make = Effect.gen(function* () {
           )
             return refused({ error: "automatic_run_deferred" });
         }
-        // Prepared the same way for either loop.
         const memoryScope = yield* memoryScopeFor(projectId, sessionId);
         const linked = yield* linkedFor(projectId, sessionId);
         const goalStateAfterThisRun = yield* goalStateAfterRun(
@@ -1868,7 +1867,6 @@ const make = Effect.gen(function* () {
             ),
           );
 
-        // Only the Effect AI loop keeps a Goal's history.
         const goalRun = newGoalRun !== null || isTruthy(boundRun);
         const answers = { projectId, sessionId, runId, replyTo: Effect.asSome(userEntryId) };
         const {
@@ -2060,7 +2058,7 @@ const make = Effect.gen(function* () {
           if (Result.isFailure(admitted)) return refused(admitted.failure);
           yield* persistUserStatement;
         }
-        const loopEvents = runChat(
+        const chatEvents = runChat(
           {
             model: cuttable.model,
             source: runModel.source,
@@ -2094,7 +2092,7 @@ const make = Effect.gen(function* () {
           runId,
           controller: abortController,
           releaseResources: cancellation.release,
-          // The loop ends a cancelled run itself, so a cancel only aborts it and the page still
+          // runChat ends a cancelled run itself, so a cancel only aborts it and the page still
           // hears how the run ended.
           cancelExecution: Effect.sync(() => abortController.abort(cancelRequested)),
           afterRun: advanceQueuedMessages(sessionId, runId),
@@ -2115,7 +2113,7 @@ const make = Effect.gen(function* () {
         yield* Ref.set(stopSteeringOnExit, stopSteering(sessionId, cuttable.steer));
         yield* runStarted;
         const chunks = yield* cancellation.publish(
-          goalRun ? boundRunDelivered(loopEvents) : loopEvents,
+          goalRun ? boundRunDelivered(chatEvents) : chatEvents,
         );
         const delivered = claim.track(chunks).pipe(
           Stream.ensuring(finalizeGoalState),

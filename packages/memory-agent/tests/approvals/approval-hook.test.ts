@@ -2,12 +2,12 @@ import * as Num from "effect/Number";
 import { Effect, HashSet, Ref, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { expect } from "vite-plus/test";
-import type { RunHook } from "../../src/run-loop/run.ts";
+import type { RunHook } from "../../src/runs/run.ts";
 import { AutoReview } from "../../src/approvals/auto-review.ts";
 import { createApprovalHook, type ApprovalBinding } from "../../src/approvals/approval.ts";
 import { ApprovalDecisions } from "../../src/approvals/reviews.ts";
 import { runTool, type RunTool } from "../../src/tools/run-tool.ts";
-import { scriptedRun } from "../support/run-loop.ts";
+import { scriptedRun } from "../support/scripted-run.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 
 /** Who decides an approval-required call: auto review in `auto` mode, the user in `ask` mode. */

@@ -5,7 +5,7 @@ import {
   MessagePart,
   type PendingInterrupts,
 } from "../../src/api/chat-api.ts";
-import { AgUiEvent, RunResult } from "../../src/run-loop/chunks.ts";
+import { AgUiEvent, RunResult } from "../../src/runs/chunks.ts";
 
 /** The assistant message a reasoning message belongs to: the first part of its id. */
 const reasoningStepMessage = (reasoningId: string) => reasoningId.split(":", 1)[0] ?? reasoningId;

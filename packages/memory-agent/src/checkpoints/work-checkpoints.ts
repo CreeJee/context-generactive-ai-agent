@@ -17,7 +17,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { WithToolScope } from "../files/paths.ts";
-import type { RunHook } from "../run-loop/run.ts";
+import type { RunHook } from "../runs/run.ts";
 import type { Project } from "../projects/projects.ts";
 import { findExecutable } from "../runtime/host.ts";
 import { nulSeparated } from "../runtime/run-process.ts";

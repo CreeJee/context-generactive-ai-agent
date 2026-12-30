@@ -2,8 +2,8 @@ import { Effect, Stream } from "effect";
 
 import { disconnectedCallsMessage } from "../../src/agent/model-notice.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { RunFailed, runChat, type RunHook, type RunSpec } from "../../src/run-loop/run.ts";
-import { DisconnectedCallCheck } from "../../src/run-loop/store.ts";
+import { RunFailed, runChat, type RunHook, type RunSpec } from "../../src/runs/run.ts";
+import { DisconnectedCallCheck } from "../../src/runs/store.ts";
 import {
   scriptedModel,
   scriptedSource,

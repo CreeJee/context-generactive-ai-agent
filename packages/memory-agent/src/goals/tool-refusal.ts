@@ -9,7 +9,7 @@ import {
 } from "effect";
 import { externalToolsIn } from "../code-execution/written-strings.ts";
 import type { JsonValue } from "../json.ts";
-import { asRunFailed, type RunHook } from "../run-loop/run.ts";
+import { asRunFailed, type RunHook } from "../runs/run.ts";
 import { changesWorkFolder } from "../tools/effects.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import type { GoalPhase } from "./contracts.ts";

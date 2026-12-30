@@ -2,7 +2,7 @@ import { Effect, Fiber, Match, Option, Schedule } from "effect";
 import { SqlError } from "effect/sql";
 import { expect, vi } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
-import { RunStore } from "../../src/run-loop/store.ts";
+import { RunStore } from "../../src/runs/store.ts";
 import { QueuedMessages } from "../../src/queued-messages/queue.ts";
 import {
   NextDelivery,

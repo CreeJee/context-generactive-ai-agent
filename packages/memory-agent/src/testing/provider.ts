@@ -293,7 +293,7 @@ export interface TestProviderOptions {
   readonly delayedResponseGate?: ScriptedResponse["waitFor"];
   /** Run chats on this model instead of the scripted one, such as a provider's own model. */
   readonly runModel?: AgentModelRuntime["model"];
-  /** Wraps the scripted model the Effect AI loop runs on, such as to hold its stream. */
+  /** Wraps the scripted model, for example to hold its stream. */
   readonly model?: (model: LanguageModel.LanguageModel) => LanguageModel.LanguageModel;
 }
 
@@ -356,7 +356,7 @@ export function testProvider(options: TestProviderOptions = {}): TestProvider {
     ),
   );
   const invocations: Array<ScriptedInvocation> = [];
-  /** Each step the loop asks for is recorded, then answered by the responder. */
+  /** Each model request is recorded, then answered by the responder. */
   const respondToStep = (invocation: ScriptedInvocation) => {
     invocations.push(invocation);
     return respond(invocation);
