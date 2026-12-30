@@ -410,7 +410,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
                 .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
             Control: ({ goalAction }) =>
               chat
-                .controlGoalRun(session, goalAction)
+                .controlGoal(session, goalAction)
                 .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
           });
         }).pipe(

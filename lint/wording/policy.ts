@@ -121,16 +121,30 @@ export const preferredSpellings = {
   // The board's top-level unit keeps its product name, as in the board and chat code.
   goal: { use: "Goal", avoid: ["목표"] },
   // One piece of a Goal's work, run by one agent; always with "Goal" in front.
-  goalTask: { use: "Goal 태스크", avoid: ["카드"] },
+  goalTask: {
+    use: "Goal 태스크",
+    avoid: [
+      "카드",
+      "Plan step",
+      "Goal step",
+      "Execution step",
+      "Run step",
+      "실행 단계",
+      "Plan 단계",
+    ],
+  },
   // Where a Goal's Goal tasks show, run and change; short label "보드" stays allowed.
   goalBoard: { use: "Goal 보드", avoid: ["칸반", "kanban"] },
   // The fixed rules that start, verify and merge a Goal's Goal tasks; no model decides them.
-  goalOrchestration: { use: "Goal 오케스트레이션", avoid: ["보드 루프", "board loop"] },
+  goalOrchestration: {
+    use: "Goal 오케스트레이션",
+    avoid: ["보드 루프", "board loop", "실행 루프", "run loop"],
+  },
   // A Goal's Plan keeps its product name too.
   plan: { use: "Plan", avoid: ["계획", "플랜"] },
   // Who writes a Plan, what a Goal and a Goal task must reach, and how both are judged (docs/vocabulary.md).
   planner: { use: "플래너", avoid: ["오케스트레이터", "계획자", "orchestrator", "planner"] },
-  expectedResult: { use: "기대 결과", avoid: ["outcome", "expected result"] },
+  expectedResult: { use: "기대 결과", avoid: ["outcome", "outcomes", "expected result"] },
   acceptanceCriteria: { use: "완료 조건", avoid: ["acceptance criteria"] },
   verification: { use: "검증", avoid: ["스펙 검사", "verification"] },
   // Shared terms and phrases across wiki and project runs (docs/vocabulary.md).

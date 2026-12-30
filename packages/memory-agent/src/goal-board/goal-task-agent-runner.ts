@@ -380,7 +380,7 @@ const make = Effect.gen(function* () {
    * (`everyCallMcpTools`). A server that fails to start is left out, as in the chat.
    */
   const goalTaskMcp = (home: Project, sessionId: string) =>
-    Effect.map(mcpServers.goalTaskRunTools(home, sessionId), (mcp) => ({
+    Effect.map(mcpServers.goalTaskAgentTools(home, sessionId), (mcp) => ({
       tools: mcp.tools,
       approvalTools: HashSet.union(
         approvalRequiredToolNamesFor(home.permissionMode),
@@ -434,9 +434,8 @@ const make = Effect.gen(function* () {
         ),
     });
   /**
-   * A failed Goal task run that something outside cut off after it got somewhere runs again off the
-   * progress; one that went on
-   * with a disconnected run and saved no step, and every other failure, climbs it.
+   * A disconnected attempt can continue from saved progress. Without any progress,
+   * the normal Goal task retry policy applies.
    */
   const failedRun = (stored: Option.Option<StoredRun>): GoalTaskAgentResult =>
     stored.pipe(
@@ -676,7 +675,7 @@ const make = Effect.gen(function* () {
       },
       // A database failure is named with its kind (lock, constraint, ...), never its statement.
       Effect.catch(unavailable),
-      // The Goal task run's tool calls join this span's trace.
+      // The Goal task agent's tool calls join this span's trace.
       Effect.withSpan("GoalTaskAgent.run"),
     ),
   });

@@ -384,7 +384,7 @@ testAgent()("MCP servers of a project", (it) => {
         yield* servers.setTrusted(project, "project", "fake", true);
         const session = (yield* (yield* Sessions).create(project.id)).id;
         yield* servers.setEditorServers(session, [editorEntry("editor", fake)]);
-        const { tools, guides } = yield* servers.goalTaskRunTools(project, session);
+        const { tools, guides } = yield* servers.goalTaskAgentTools(project, session);
         expect(tools.map((tool) => tool.tool.name)).toEqual([
           mcpToolName("fake", "where"),
           mcpToolName("editor", "echo"),
@@ -404,8 +404,9 @@ testAgent()("MCP servers of a project", (it) => {
         yield* writeJson(fake.config, { mcpServers: { fake: fake.entry() } });
         yield* servers.setTrusted(project, "project", "fake", true);
         const session = (yield* (yield* Sessions).create(project.id)).id;
-        const readOnlyNames = Effect.map(servers.goalTaskRunTools(project, session), ({ tools }) =>
-          tools.map((tool) => tool.tool.name),
+        const readOnlyNames = Effect.map(
+          servers.goalTaskAgentTools(project, session),
+          ({ tools }) => tools.map((tool) => tool.tool.name),
         );
         const set = (tool: string, value: boolean | null) =>
           servers.setToolHint(project, {

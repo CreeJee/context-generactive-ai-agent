@@ -176,6 +176,11 @@ export default defineConfig({
     },
     overrides: [
       {
+        files: wordingScope,
+        excludeFiles: ["**/*.test.{ts,tsx}", "**/*.spec.{ts,tsx}", "**/db/*migration*.ts"],
+        rules: { "wording/no-retired-vocabulary": "error" },
+      },
+      {
         files: ["**/*.{tsx,jsx}", "apps/agent/app/**/*.{ts,tsx}"],
         rules: {
           "shadcn/no-restyle": [

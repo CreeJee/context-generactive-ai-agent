@@ -63,8 +63,8 @@ import {
 import {
   GoalTaskAttemptExecution,
   goalTaskQueueName,
-  GoalTaskRuns,
-  type GoalTaskRunPayload,
+  ActiveGoalTaskAgents,
+  type GoalTaskAttemptPayload,
 } from "./goal-task-queue.ts";
 import { PersistedQueueItems } from "./goal-task-queue-store.ts";
 import {
@@ -291,7 +291,7 @@ const make = (options: GoalOrchestrationOptions) =>
     const goalStates = yield* GoalStates;
     const worktrees = yield* GoalTaskWorktrees;
     const verifier = yield* GoalTaskVerifier;
-    const runs = yield* GoalTaskRuns;
+    const agents = yield* ActiveGoalTaskAgents;
     const items = yield* PersistedQueueItems;
     const sessions = yield* Sessions;
     const projects = yield* Projects;
@@ -477,7 +477,7 @@ const make = (options: GoalOrchestrationOptions) =>
      * The execution is admitted here, with its subject, before the engine runs it: the engine
      * takes a refused admission as a defect, while here it is a storage failure of the attempt.
      */
-    const start = Effect.fnUntraced(function* (payload: GoalTaskRunPayload) {
+    const start = Effect.fnUntraced(function* (payload: GoalTaskAttemptPayload) {
       const notStarted = yield* Effect.gen(function* () {
         const executionId = yield* GoalTaskAttemptExecution.executionId(payload);
         const notStarted = Option.isNone(yield* executions.execution(executionId));
@@ -1208,7 +1208,7 @@ const make = (options: GoalOrchestrationOptions) =>
         goalTasks,
         (goalTask) =>
           Effect.andThen(
-            runs.stop(goalInstanceId, goalTask.id),
+            agents.stop(goalInstanceId, goalTask.id),
             FiberMap.remove(goalTaskMerges, `${goalInstanceId}:${goalTask.id}`),
           ),
         { discard: true, concurrency: 1 },
@@ -1998,7 +1998,7 @@ const make = (options: GoalOrchestrationOptions) =>
 
       /** Stops a Goal task's running attempt; its delivery completes as Stopped. */
       stopAttempt: (goalInstanceId: string, goalTaskId: string) =>
-        runs.stop(goalInstanceId, goalTaskId),
+        agents.stop(goalInstanceId, goalTaskId),
 
       /** Runs a change of the board while no look runs, so none starts a Goal task in the middle of it. */
       betweenLooks: looking.withPermits(1),
@@ -2023,7 +2023,7 @@ const make = (options: GoalOrchestrationOptions) =>
                   "in_progress",
                   "ready",
                   `Goal task ${goalTask.id} stopped by the user's stop`,
-                ).pipe(Effect.andThen(runs.stop(goal.goalInstanceId, goalTask.id))),
+                ).pipe(Effect.andThen(agents.stop(goal.goalInstanceId, goalTask.id))),
               { discard: true, concurrency: 1 },
             ),
           { discard: true, concurrency: 1 },

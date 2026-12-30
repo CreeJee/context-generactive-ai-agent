@@ -1353,7 +1353,7 @@ const make = Effect.gen(function* () {
      * so a Goal task gets them whole (decided 2026-12-06). A server's `readOnly` hint is its own claim,
      * and the user's is a judgement, so each call still goes through the permission mode.
      */
-    goalTaskRunTools: (project: Project, sessionId: string) =>
+    goalTaskAgentTools: (project: Project, sessionId: string) =>
       Effect.map(discoveredFor(project, Option.some(sessionId)), (found) =>
         runToolsOf([...readOnlyOf(found.configured), ...found.editor]),
       ),

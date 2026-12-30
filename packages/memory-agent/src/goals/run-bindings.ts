@@ -32,7 +32,7 @@ export class StartingRuns extends Context.Service<
 }
 
 /** A central-owner-only durable claim; it cannot authorize a worker or a tool on its own. */
-export const goalRunBindings = Effect.gen(function* () {
+export const goalExecutionBindings = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const startingRuns = yield* StartingRuns;
   const identity = SqlSchema.findOneOption({

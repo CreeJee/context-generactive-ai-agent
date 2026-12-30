@@ -447,7 +447,7 @@ const childRunFailed = (run: ChildRun, code: string | undefined): ChildRun => ({
 });
 
 /** A child run after applying one more event. */
-const childRunStep = (run: ChildRun, event: AgUiEvent): ChildRun =>
+const applyChildEvent = (run: ChildRun, event: AgUiEvent): ChildRun =>
   Match.value(event).pipe(
     Match.discriminators("type")({
       TEXT_MESSAGE_CONTENT: ({ messageId, delta }) => childRunText(run, messageId, delta),
@@ -1016,7 +1016,7 @@ const make = Effect.gen(function* () {
         Stream.runForEachArray((events) =>
           Effect.andThen(
             logged(log.appendAll(events)),
-            Ref.update(progress, (run) => events.reduce(childRunStep, run)),
+            Ref.update(progress, (run) => events.reduce(applyChildEvent, run)),
           ),
         ),
         Effect.provideService(RunStore, runStore),

@@ -507,7 +507,7 @@ const route = Effect.fnUntraced(function* (
             Control: ({ goalAction }) =>
               answeredAt(
                 "POST /api/sessions/:session",
-                chat.controlGoalRun(sessionId, goalAction).pipe(goalStateChanged),
+                chat.controlGoal(sessionId, goalAction).pipe(goalStateChanged),
               ),
           });
         }

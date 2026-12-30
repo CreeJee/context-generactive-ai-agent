@@ -213,7 +213,7 @@ const StoredProgress = Schema.fromJsonString(
   }),
 );
 const NumberRow = Schema.Struct({ value: Schema.NullOr(Schema.Finite) });
-const GoalTaskRun = Schema.Struct({
+const GoalTaskExecutionRow = Schema.Struct({
   runId: Schema.String,
   attemptNo: Schema.Int,
   generation: Schema.NullOr(Schema.Int),
@@ -637,7 +637,7 @@ const make = Effect.gen(function* () {
           WHERE goal_instance_id = ${goalInstanceId} AND goal_task_id = ${goalTaskId}
           ORDER BY coalesce(generation = ${generation}, 0) DESC, created_at DESC, rowid DESC
           LIMIT 1`.pipe(
-        rows(GoalTaskRun),
+        rows(GoalTaskExecutionRow),
         Effect.mapBoth({
           onSuccess: (found) => Option.fromUndefinedOr(found[0]),
           onFailure: failed("run"),
