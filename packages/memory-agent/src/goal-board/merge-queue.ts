@@ -113,7 +113,7 @@ const merge = GoalMergeState.cases;
 const reworkNote = "A person asked for rework at the pre-release review.";
 
 /**
- * Whether the Goal carries a factory briefing (Checkpoint ②): a draft or approved wiki Overlay, a
+ * Whether the Goal carries a factory briefing (Goal checkpoint ②): a draft or approved wiki Overlay, a
  * domain question or an agent assumption. A Goal without one keeps the old merge path.
  */
 const hasFactoryBriefing = (briefing: PreReleaseBriefingView) =>
@@ -720,7 +720,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(DomainQuestions, questions),
       );
       if (hasFactoryBriefing(briefing)) {
-        // Checkpoint ②: a merge answer for this head goes on; anything else waits for a person.
+        // Goal checkpoint ②: a merge answer for this head goes on; anything else waits for a person.
         // A closed review never answers, so each one closed makes the next ask a new occasion.
         const closed = yield* decisions.count(
           DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId: goal.goalInstanceId }),

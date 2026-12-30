@@ -18,7 +18,7 @@ import { Digest, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { ChildProcessSpawner } from "effect/process";
 import { ActiveProvider } from "../providers/active-provider.ts";
-import type { AgentRole } from "../providers/contracts.ts";
+import type { GoalModelRole } from "../providers/contracts.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
@@ -394,7 +394,7 @@ const make = Effect.gen(function* () {
     sessionId: string,
     projectId: string,
     worktree: GoalTaskWorktree,
-    role: AgentRole,
+    role: GoalModelRole,
   ) {
     // The Goal task works under the permission mode of the Goal's conversation, and its copy stands
     // for that conversation's folder (the scope's `userRoot`), where the Goal started.

@@ -16,7 +16,7 @@ import {
   EmbeddingOverview,
   ModelDownload,
 } from "../../memory/embedding/contracts.ts";
-import { AgentRole, ModelSelection } from "../../providers/contracts.ts";
+import { GoalModelRole, ModelSelection } from "../../providers/contracts.ts";
 import { engineRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import { JsonTaggedUnion } from "../../json-tagged-union.ts";
 
@@ -52,12 +52,12 @@ export const InterpretationOverview = Schema.Struct({
 export type InterpretationOverview = typeof InterpretationOverview.Type;
 
 /** Each role's own model; null runs it on the selected model. */
-const RoleModels = Schema.Struct({
+const GoalRoleModels = Schema.Struct({
   planner: Schema.NullOr(ModelSelection),
   goalTaskAgent: Schema.NullOr(ModelSelection),
   verifier: Schema.NullOr(ModelSelection),
 });
-type RoleModels = typeof RoleModels.Type;
+type GoalRoleModels = typeof GoalRoleModels.Type;
 
 /**
  * Goal tasks run at once across every Goal: the user's value, if any, and the one in use; the
@@ -67,7 +67,7 @@ export const BoardSettings = Schema.Struct({
   configured: Schema.NullOr(GoalTaskConcurrency),
   effective: Schema.Int,
   projectOrder: Schema.Array(Schema.String),
-  roleModels: RoleModels,
+  roleModels: GoalRoleModels,
 });
 export type BoardSettings = typeof BoardSettings.Type;
 
@@ -81,7 +81,7 @@ export const BoardSettingsCommand = JsonTaggedUnion({
   /** The project goes in front of `before`, or last. */
   MoveProject: { projectId: Schema.String, before: Schema.NullOr(Schema.String) },
   /** The role runs on this model from its next run; null goes back to the selected model. */
-  SetRoleModel: { role: AgentRole, selection: Schema.NullOr(ModelSelection) },
+  SetRoleModel: { role: GoalModelRole, selection: Schema.NullOr(ModelSelection) },
 });
 export type BoardSettingsCommand = typeof BoardSettingsCommand.Type;
 

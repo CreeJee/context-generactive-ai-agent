@@ -120,7 +120,7 @@ export const SessionWikiView = Schema.Struct({
 });
 export type SessionWikiView = typeof SessionWikiView.Type;
 
-/** A person locks the Goal's spec (Checkpoint ①) or opens it again. */
+/** A person locks the Goal's spec (Goal checkpoint ①) or opens it again. */
 export const WikiCommand = JsonTaggedUnion({ ApproveOverlay: {}, ReopenOverlay: {} });
 export type WikiCommand = typeof WikiCommand.Type;
 
@@ -450,7 +450,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: QuestionAnswer,
       error: [UnknownSession, GoalMissing, UnknownQuestion, ChoiceInvalid, SessionStorageFailed],
     }),
-    /** The Goal's 배포 전 브리핑 (Checkpoint ②). Never a code diff. */
+    /** The Goal's 배포 전 브리핑 (Goal checkpoint ②). Never a code diff. */
     HttpApiEndpoint.get("briefing", "/api/sessions/:session/briefing", {
       params: session,
       success: PreReleaseBriefingView,

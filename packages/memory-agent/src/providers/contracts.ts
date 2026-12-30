@@ -72,15 +72,19 @@ export type ModelListTarget =
  * The parts a Goal's work is split into: the planner keeps the Goal and writes Plans, the Goal task agent
  * works one Goal task, the verifier judges one.
  */
-export const AgentRole = Schema.Literals(["planner", "goalTaskAgent", "verifier"]);
-export type AgentRole = typeof AgentRole.Type;
+export const GoalModelRole = Schema.Literals(["planner", "goalTaskAgent", "verifier"]);
+export type GoalModelRole = typeof GoalModelRole.Type;
 
 /**
  * The roles the user can give a model of their own: a Goal's roles and the improvement
  * interpreter, which run on the selected model when unset, and find_skill's skill selection model, which
  * is off when unset.
  */
-export const ModelRole = Schema.Literals([...AgentRole.literals, "improvement", "skillSelection"]);
+export const ModelRole = Schema.Literals([
+  ...GoalModelRole.literals,
+  "improvement",
+  "skillSelection",
+]);
 export type ModelRole = typeof ModelRole.Type;
 
 const ModelCapabilities = Schema.Struct({

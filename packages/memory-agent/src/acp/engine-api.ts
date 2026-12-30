@@ -1085,7 +1085,7 @@ function createEngineApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     wiki: (sessionId: string) =>
       request(SessionWikiView, `/api/sessions/${encodeURIComponent(sessionId)}/wiki`),
 
-    /** Locks the Goal's spec (Checkpoint ①) or opens it again. */
+    /** Locks the Goal's spec (Goal checkpoint ①) or opens it again. */
     changeWiki: (sessionId: string, command: WikiCommand) =>
       send(
         WikiCommand,
@@ -1107,7 +1107,7 @@ function createEngineApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(questionId)}`,
       ),
 
-    /** The Goal's 배포 전 브리핑 (Checkpoint ②). */
+    /** The Goal's 배포 전 브리핑 (Goal checkpoint ②). */
     briefing: (sessionId: string) =>
       request(PreReleaseBriefingView, `/api/sessions/${encodeURIComponent(sessionId)}/briefing`),
 
