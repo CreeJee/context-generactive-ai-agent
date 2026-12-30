@@ -2,7 +2,7 @@ import { Array as Arr, Effect, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
 import { optionalProperty } from "../src/optional-property.ts";
 import { ProjectVocabulary } from "../src/projects/project-vocabulary.ts";
-import { maxVocabularyEntries } from "../src/projects/vocabulary-entries.ts";
+import { ProjectVocabularyCommand } from "../src/projects/vocabulary-command.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { Wiki } from "../src/wiki/wiki.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";
@@ -186,7 +186,7 @@ testAgent()("edit_vocabulary", (it) => {
     }),
   );
 
-  it.effect("a list that would be too long is refused and stays as it was", () =>
+  it.effect("the vocabulary can grow beyond a single tool call and still be edited by hand", () =>
     Effect.gen(function* () {
       const { id } = yield* freshProject;
       const vocabulary = yield* ProjectVocabulary;
@@ -197,18 +197,21 @@ testAgent()("edit_vocabulary", (it) => {
       expect(
         yield* callTool(tool, "edit_vocabulary", { entries: numbered(2), remove: ["Plan"] }),
       ).toEqual({ savedEntries: ["word 0", "word 1"], totalEntries: 2, notListed: ["Plan"] });
-      yield* callTool(tool, "edit_vocabulary", { entries: numbered(maxVocabularyEntries) });
-      const [oneMore] = numbered(1, maxVocabularyEntries);
-      expect(yield* failureCode(vocabulary.save(id, { entries: [oneMore] }))).toBe(
-        "too_many_entries",
+      const batch = numbered(500, 2);
+      expect(yield* callTool(tool, "edit_vocabulary", { entries: batch })).toMatchObject({
+        totalEntries: 502,
+      });
+      const updated = yield* vocabulary.edit(
+        id,
+        ProjectVocabularyCommand.cases.save.make({ ...goalTaskEntry, englishName: "GoalTask" }),
       );
-      // A word with a name in English counts too, though the wiki keeps it.
+      expect(updated).toHaveLength(503);
+      expect(yield* vocabulary.promptForExternalAgent(id)).toContain("word 501");
       expect(
-        yield* failureCode(
-          vocabulary.save(id, { entries: [{ ...oneMore, englishName: "oneMore" }] }),
-        ),
-      ).toBe("too_many_entries");
-      expect(yield* vocabulary.read(id)).toHaveLength(maxVocabularyEntries);
+        yield* callTool(tool, "edit_vocabulary", {
+          remove: batch.map((entry) => entry.koreanName),
+        }),
+      ).toEqual({ savedEntries: [], totalEntries: 3 });
     }),
   );
 

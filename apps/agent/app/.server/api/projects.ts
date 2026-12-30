@@ -293,8 +293,6 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               VocabularyEntryNotFound: vocabularyEntryNotFound,
               VocabularyNameTaken: vocabularyNameTaken,
               VocabularyEntryChanged: vocabularyEntryChanged,
-              // The one refusal of a change that has no error of its own: the list is at its limit.
-              ToolFailed: () => Effect.fail({ error: "vocabulary_full" } as const),
             },
             storageFailure,
           ),

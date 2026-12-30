@@ -377,7 +377,6 @@ const VocabularyChangeRefused = engineRefusal(409, [
   "vocabulary_entry_not_found",
   "vocabulary_name_taken",
   "vocabulary_entry_changed",
-  "vocabulary_full",
 ]);
 
 /** The requested memory entry does not exist or is outside the caller's memory scope. */

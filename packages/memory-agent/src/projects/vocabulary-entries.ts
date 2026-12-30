@@ -10,8 +10,7 @@ import { oneLine } from "./one-line.ts";
  * (`project-vocabulary.ts`), so one word keeps one meaning across Goal tasks and across Goals.
  */
 
-/** How many entries one project's vocabulary keeps. Every run is sent them all. */
-export const maxVocabularyEntries = 80;
+const maxVocabularyBatchSize = 500;
 
 /** Where an entry's meaning was found. A guess is not a source: it is a question for the user. */
 const MeaningSource = Schema.Literals(["user", "code", "document", "web"]);
@@ -52,13 +51,13 @@ export type VocabularyEntryWithoutEnglishName = Required<Omit<VocabularyEntryInp
 
 export const EditVocabularyInput = Schema.Struct({
   entries: Schema.optionalKey(
-    Schema.Array(VocabularyEntryInput).check(Schema.isMaxLength(maxVocabularyEntries)).annotate({
+    Schema.Array(VocabularyEntryInput).check(Schema.isMaxLength(maxVocabularyBatchSize)).annotate({
       description:
         "Entries to put in the vocabulary. One that is already there gets the meaning, source and reference given here, and keeps its englishName and forbidden synonyms when none are given.",
     }),
   ),
   remove: Schema.optionalKey(
-    Schema.Array(Schema.String).check(Schema.isMaxLength(maxVocabularyEntries)).annotate({
+    Schema.Array(Schema.String).check(Schema.isMaxLength(maxVocabularyBatchSize)).annotate({
       description:
         "The names of entries to take out of the vocabulary: ones the project no longer uses.",
     }),
@@ -67,7 +66,7 @@ export const EditVocabularyInput = Schema.Struct({
 
 export const editVocabularySpec = {
   name: "edit_vocabulary",
-  description: `Keep what words mean in this project in the project's vocabulary, which every later conversation, Goal task agent and verifier of the project starts with. Save only what the user confirmed: a word, its name in English or a meaning they gave you, or one you proposed and they agreed to. What you found in the code, a document or an outside page is a proposal until then. An entry is worth proposing when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym; its name in English is its englishName, not another entry). When the user corrects a meaning, save the entry again with the corrected one. The vocabulary holds at most ${maxVocabularyEntries} entries. Returns which entries were saved and how many the vocabulary holds.`,
+  description: `Keep what words mean in this project in the project's vocabulary, which every later conversation, Goal task agent and verifier of the project starts with. Save only what the user confirmed: a word, its name in English or a meaning they gave you, or one you proposed and they agreed to. What you found in the code, a document or an outside page is a proposal until then. An entry is worth proposing when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym; its name in English is its englishName, not another entry). When the user corrects a meaning, save the entry again with the corrected one. Each call can save up to ${maxVocabularyBatchSize} entries and remove up to ${maxVocabularyBatchSize} names. Split larger changes across calls. Returns which entries were saved and how many the vocabulary holds.`,
   parameters: EditVocabularyInput,
 } as const;
 

@@ -10,7 +10,6 @@ import { Wiki } from "../wiki/wiki.ts";
 import { GoalStates } from "../goals/goal-state.ts";
 import { ProjectVocabularyCommand } from "./vocabulary-command.ts";
 import {
-  maxVocabularyEntries,
   type EditVocabularyInput,
   editVocabularySpec,
   VocabularyEntriesWithoutEnglishName,
@@ -226,18 +225,15 @@ const make = Effect.gen(function* () {
   /**
    * Takes `replaced` out of the vocabulary and puts the written entries in it. An entry goes to one
    * store only, the wiki when it has an English name, so the next change finds what this one wrote.
-   * A vocabulary grown past {@link maxVocabularyEntries} is refused. Gives the vocabulary as it is
-   * afterwards.
    */
   const replaceEntries = Effect.fn("ProjectVocabulary.replaceEntries")(function* (
     projectId: string,
     change: {
-      readonly entries: ReadonlyArray<VocabularyEntry>;
       readonly replaced: ReadonlyArray<VocabularyEntry>;
       readonly written: ReadonlyArray<ConfirmedVocabularyEntry>;
     },
   ) {
-    const { entries, replaced, written } = change;
+    const { replaced, written } = change;
     const unnamed = written.filter(({ englishName }) => englishName === null);
     const named = written.flatMap((entry) =>
       entry.englishName === null ? [] : [wikiEntryOf(entry, entry.englishName)],
@@ -258,16 +254,7 @@ const make = Effect.gen(function* () {
         named,
       );
     }
-    const now = yield* read(projectId);
-    if (now.length > maxVocabularyEntries && now.length > entries.length) {
-      return yield* ToolFailed.make({
-        code: "too_many_entries",
-        tag: "ProjectVocabularyFull",
-        detail: `The vocabulary would hold ${now.length} entries and holds at most ${maxVocabularyEntries}. In the same call, take off with remove the ones the project no longer uses. Nothing was changed.`,
-        refused: true,
-      });
-    }
-    return now;
+    return yield* read(projectId);
   });
 
   /**
@@ -299,7 +286,6 @@ const make = Effect.gen(function* () {
         );
       }
       const now = yield* replaceEntries(projectId, {
-        entries,
         replaced: entries.filter(isReplaced),
         written,
       });
@@ -357,7 +343,7 @@ const make = Effect.gen(function* () {
     return yield* ProjectVocabularyCommand.match(command, {
       remove: ({ koreanName }) =>
         Effect.flatMap(entryNamed(koreanName), (entry) =>
-          replaceEntries(projectId, { entries, replaced: [entry], written: [] }),
+          replaceEntries(projectId, { replaced: [entry], written: [] }),
         ),
       save: ({ koreanName, englishName, meaning, forbiddenSynonyms, replaces }) =>
         Effect.gen(function* () {
@@ -378,7 +364,6 @@ const make = Effect.gen(function* () {
             return yield* VocabularyNameTaken.make({ koreanName });
           }
           return yield* replaceEntries(projectId, {
-            entries,
             replaced: Option.toArray(replaced),
             written: [written],
           });
